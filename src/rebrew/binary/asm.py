@@ -281,18 +281,22 @@ def _build_import_map(bin_path: Path) -> dict[int, str]:
         return {}
 
 
-def _build_string_map(bin_path: Path) -> dict[int, str]:
-    """String start VA -> decoded text, best-effort (ASCII and UTF-16)."""
+def _build_string_map(bin_path: Path, *, info: Any | None = None) -> dict[int, str]:
+    """String start VA -> decoded text, best-effort (ASCII and UTF-16).
+
+    *info* reuses a BinaryInfo already loaded by the caller (hex mode loads
+    once for NE context); without it this path parses the image itself.
+    """
     try:
         from rebrew.binary.analysis import iter_strings
         from rebrew.formats.binary_loader import load_binary
 
-        info = load_binary(bin_path)
-        strings = iter_strings(info, min_len=4)
+        loaded = info if info is not None else load_binary(bin_path)
+        strings = iter_strings(loaded, min_len=4)
         if not strings:
             # Binaries without data sections (synthetic test PEs) keep
             # strings inside .text; scan it as a fallback.
-            strings = iter_strings(info, min_len=4, section_names=[".text"])
+            strings = iter_strings(loaded, min_len=4, section_names=[".text"])
         return {s.va: s.text for s in strings}
     except Exception:
         logger.debug("string map build failed for %s", bin_path, exc_info=True)
@@ -784,9 +788,12 @@ def _hex_view(
         func_lookup = build_function_lookup(cfg)
 
     # NE context: the segment containing the requested VA (for the header).
+    # One BinaryInfo also feeds string resolution and the --hints lookbehind
+    # text-section clamp (a second/third load_binary was N+1 work).
     ne_seg: int | None = None
     ne_seg_name = ""
     ne_segment_count = 0
+    info: Any | None = None
     try:
         from rebrew.formats.binary_loader import load_binary
 
@@ -800,13 +807,14 @@ def _hex_view(
                     break
     except Exception:  # segment context is cosmetic
         logger.debug("NE segment context lookup failed at 0x%x", va_int, exc_info=True)
+        info = None
 
     import_map: dict[int, str] = {}
     string_map: dict[int, str] = {}
     if resolve_imports:
         import_map = _build_import_map(bin_path)
     if resolve_strings:
-        string_map = _build_string_map(bin_path)
+        string_map = _build_string_map(bin_path, info=info)
 
     data = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, size)
     if not data:
@@ -862,7 +870,8 @@ def _hex_view(
             from rebrew.binary.analysis import section_range
             from rebrew.formats.binary_loader import load_binary
 
-            rng = section_range(load_binary(bin_path), ".text")
+            loaded = info if info is not None else load_binary(bin_path)
+            rng = section_range(loaded, ".text")
             text_start = rng[0] if rng else 0
             pre_va = max(text_start, va_int - 12)
         except Exception:  # lookbehind is best-effort
@@ -901,7 +910,7 @@ def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> l
     # extract_raw_bytes over an unparseable fixture.
     try:
         info = _binary_loader.load_binary(binary)
-    except (OSError, KeyError, ValueError):
+    except OSError, KeyError, ValueError:
         info = None
     read_image: ImageReader = (
         functools.partial(_binary_loader.extract_raw_bytes, binary)
@@ -1202,7 +1211,7 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
     # patch that helper and leave a truncated fixture on disk).
     try:
         info = _binary_loader.load_binary(cfg.target_binary)
-    except (OSError, KeyError, ValueError):
+    except OSError, KeyError, ValueError:
         info = None
     if info is None:
         code = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, extent)
@@ -2324,7 +2333,7 @@ def disassemble(
         # extract_raw_bytes remains the fallback for patched/unparseable fixtures.
         try:
             nasm_info = _binary_loader.load_binary(cfg.target_binary)
-        except (OSError, KeyError, ValueError):
+        except OSError, KeyError, ValueError:
             nasm_info = None
         if nasm_info is None:
             code = _binary_loader.extract_raw_bytes(cfg.target_binary, computed_va, effective_size)

@@ -1267,10 +1267,12 @@ class TestMemo:
         entered = threading.Event()
         release = threading.Event()
         calls = 0
+        calls_lock = threading.Lock()
 
         def slow(path: Path, target: str) -> CoverageSnapshot:
             nonlocal calls
-            calls += 1
+            with calls_lock:
+                calls += 1
             entered.set()
             assert release.wait(5)
             return real(path, target)

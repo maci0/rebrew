@@ -109,9 +109,10 @@ class _Collector:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(
+        self._thread = threading.Thread(
             target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        ).start()
+        )
+        self._thread.start()
 
     def named(self, name: str) -> dict[str, Any]:
         with self.received:
@@ -120,13 +121,18 @@ class _Collector:
             )
             return self.spans[name]
 
+    def close(self) -> None:
+        """Stop ``serve_forever`` and join before releasing the socket."""
+        self.server.shutdown()
+        self._thread.join(timeout=5)
+        self.server.server_close()
+
 
 @pytest.fixture
 def collector() -> Any:
     sink = _Collector()
     yield sink
-    sink.server.shutdown()
-    sink.server.server_close()
+    sink.close()
 
 
 def _run_script(
@@ -3026,7 +3032,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11227), ("br", 10013), ("gzip", None)],
+        [("zstd", 11241), ("br", 10032), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3072,24 +3078,27 @@ class TestEncodingNegotiation:
     def test_append_chunk_and_show_more_step_stay_bounded(self) -> None:
         """Throttled Show-more must not re-grow into a single long layout task.
 
-        A 500-row step with 50-row slices, and later a 250-row step, still
-        recorded a long task on every narrow 4×-CPU sample
-        (docs/PERFORMANCE.md). The wire copy keeps the 100-row step (same as
-        the first page) and 25-row cold slice so a later edit cannot silently
-        undo that. Growing tables shrink the slice (15 at 200 rows, 10 at
-        400) and yield once before the first insert so the Show-more loading
-        label paints instead of sharing the click task with layout.
+        A 500-row step with 50-row slices, and later a 250- then 100- then
+        50-row step, still recorded a long task on every narrow 4×-CPU
+        sample (docs/PERFORMANCE.md). The wire copy keeps the 25-row step
+        (one cold APPEND_CHUNK) so a later edit cannot silently undo that.
+        The first filtered page stays at PAGE_LIMIT (100). Growing tables
+        shrink the slice (15 at 100 rows, 10 at 250, 5 at 400) and yield
+        once before the first insert so the Show-more loading label paints
+        instead of sharing the click task with layout.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
         # PAGE_STEP is published on globalThis so the lazy /views.js module
         # import can read the same binding (classic const alone is invisible).
         assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
-        assert "const PAGE_STEP=100;" in APP_JS_WIRE
+        assert "const PAGE_STEP=25;" in APP_JS_WIRE
+        assert "const PAGE_LIMIT=100;" in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
         assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
         assert "existingCount>=400" in APP_JS_WIRE
-        assert "existingCount>=200" in APP_JS_WIRE
+        assert "existingCount>=250" in APP_JS_WIRE
+        assert "existingCount>=100" in APP_JS_WIRE
         assert "existing>0) await yieldForPaint()" in APP_JS_WIRE
         assert "async function yieldForPaint()" in APP_JS_WIRE
         assert "scheduler.yield" in APP_JS_WIRE
@@ -5831,8 +5840,8 @@ class TestKeepAliveTimeout:
                 assert client.recv(1) == b""
         finally:
             server.shutdown()
-            server.server_close()
             serve.join(timeout=5)
+            server.server_close()
 
 
 class TestConnectionCap:
@@ -5862,8 +5871,8 @@ class TestConnectionCap:
             yield server
         finally:
             server.shutdown()
-            server.server_close()
             serve.join(timeout=5)
+            server.server_close()
             assert not serve.is_alive()
 
     def test_connection_past_the_cap_is_refused_with_the_error_envelope(
@@ -6090,8 +6099,8 @@ class TestResponseFraming:
                     chunks.append(chunk)
         finally:
             server.shutdown()
-            server.server_close()
             serve.join(timeout=5)
+            server.server_close()
         head = b"".join(chunks).partition(b"\r\n\r\n")[0].decode()
         assert "Server:" not in head
         assert head.startswith("HTTP/1.1 200 OK")

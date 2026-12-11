@@ -169,7 +169,8 @@ def scope_metadata_to_module(cfg: ProjectConfig, module: str) -> int:
     project and store locks.
     """
     root = cfg.root.resolve()
-    module = unicodedata.normalize("NFC", module)
+    # Module keys are almost always ASCII (SERVER, GAME); ASCII is already NFC.
+    module = module if module.isascii() else unicodedata.normalize("NFC", module)
     removed = 0
     with project_toml_lock(root):
         for store in _stores(cfg):

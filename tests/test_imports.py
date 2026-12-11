@@ -308,7 +308,9 @@ class TestImportsCli:
         full = CliRunner().invoke(app, ["list", "--json", str(pe_path)])
         assert full.exit_code == 0, full.output
         all_imports = cli_payload(full)["imports"]
-        assert len(all_imports) >= 2
+        # Fixture plants MessageBoxA + GetProcAddress; ``>= 2`` also passes
+        # after one name disappears while pagination still has a page.
+        assert [i["name"] for i in all_imports] == ["MessageBoxA", "GetProcAddress"]
         result = CliRunner().invoke(
             app, ["list", "--json", "--offset", "0", "--limit", "1", str(pe_path)]
         )

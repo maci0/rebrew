@@ -1783,7 +1783,7 @@ def _write_libraries(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -
 _MAX_YAML_DEPTH = 64
 
 
-class _StrictLoader(yaml.SafeLoader):  # type: ignore[misc]
+class _StrictLoader(yaml.SafeLoader):
     """SafeLoader with the subset's scalar rules and duplicate-key refusal.
 
     Keys stay strings. Values coerce only for null, ``~``, true/false (any case),

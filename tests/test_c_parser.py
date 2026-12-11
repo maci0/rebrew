@@ -339,6 +339,28 @@ def test_a_64_bit_stdcall_parameter_takes_8_bytes_whatever_its_sign(sign: str) -
     assert derive_c_symbol("f", f"int __fastcall f(int a, {sign}__int64 x)") == "@f@12"
 
 
+@pytest.mark.parametrize(
+    "param",
+    [
+        "long double x",
+        "DOUBLE x",
+        "int64_t x",
+        "uint64_t x",
+        "DWORD64 x",
+        "DWORDLONG x",
+        "INT64 x",
+        "UINT64 x",
+        "LONG64 x",
+        "ULONG64 x",
+    ],
+)
+def test_typedef_and_long_double_stdcall_params_take_eight_stack_bytes(param: str) -> None:
+    """Missing 8-byte spellings used to fall through to ``_STDCALL_DEFAULT_SIZE`` (4)."""
+    from rebrew.metadata.bindings import derive_c_symbol
+
+    assert derive_c_symbol("f", f"void __stdcall f({param})") == "_f@8"
+
+
 class TestFindExternVariables:
     def test_scalar_global(self) -> None:
         vars_ = find_extern_variables("extern int g_counter;")

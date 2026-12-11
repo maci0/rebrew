@@ -37,7 +37,6 @@ lazy from rebrew.utils import TerminalTable, truncate_text, try_parse_int
 
 logger = logging.getLogger(__name__)
 
-
 app = typer.Typer(
     help="One-shot intelligence dossier for a target binary.",
     rich_markup_mode="rich",
@@ -184,8 +183,6 @@ def _collect_imports(binary: Path, info: Any | None = None) -> dict[str, Any]:
                 # .get(..., 0): a record without iat_va must not KeyError;
                 # any raise reads as "Analyze failed", breaking the contract
                 # that one broken backend never aborts the others.
-                # try_parse_int: bare int() turns True into 1 and truncates
-                # 0x401000.5 onto a wrong IAT slot in the dossier JSON.
                 "iat_va": f"0x{(try_parse_int(rec.get('iat_va', 0)) or 0):08x}",
             }
             for rec in imports
@@ -268,7 +265,6 @@ def _function_list_stats(cfg: Any) -> tuple[int, int]:
     from rebrew.catalog import cached_function_list
 
     funcs = cached_function_list(cfg)
-    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
     return len(funcs), sum(try_parse_int(f.get("size") or 0) or 0 for f in funcs)
 
 
@@ -644,7 +640,6 @@ def build_dossier(
 # ---------------------------------------------------------------------------
 # Per-function drill (--function) and Markdown report (--output)
 # ---------------------------------------------------------------------------
-
 
 #: Sections of the per-function dossier, as ``(markdown label, key)``.
 #: The terminal and Markdown renderers walk the same list.

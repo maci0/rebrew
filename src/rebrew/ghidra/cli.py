@@ -315,8 +315,6 @@ def execute_sync(
 
             # Only the functions the pull created a stub for: a touched global
             # is data, and a touched existing function is already defined.
-            # try_parse_int: bare int() truncates 0x401000.5 and turns True
-            # into VA 1, then create-function would land at the wrong address.
             touched = sorted(
                 va
                 for v in cast("list[Any]", result.get("created_vas") or [])

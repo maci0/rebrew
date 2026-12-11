@@ -70,7 +70,6 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
         t_asm = t.get("disasm", "")
         c_asm = c.get("disasm", "")
 
-        # Register allocation
         if match_char == "RR":
             blockers.add("register allocation")
             continue
@@ -101,9 +100,7 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
     return sorted(blockers)
 
 
-def _global_name_map(
-    cfg: Any, name_to_va: dict[str, int] | None = None
-) -> dict[int, str]:
+def _global_name_map(cfg: Any, name_to_va: dict[str, int] | None = None) -> dict[int, str]:
     """Build a VA → global-name map (inverse of build_name_to_va).
 
     Pass *name_to_va* when the caller already paid for :func:`build_name_to_va`
@@ -124,6 +121,25 @@ def _global_name_map(
             )
             return {}
     return {v: n for n, v in name_to_va.items() if v}
+
+
+if __debug__:
+
+    def _check_global_name_map_reuses_supplied() -> None:
+        # The reuse path must invert the caller's map bit-for-bit (zero VAs
+        # dropped). A drift here would annotate diffs with different names
+        # than the reloc pass that already paid for the scan.
+        supplied = {"g_a": 0x1000, "g_b": 0x2000, "zero": 0, "g_c": 0x3000}
+        got = _global_name_map(object(), supplied)
+        want = {v: n for n, v in supplied.items() if v}
+        if got != want:
+            raise AssertionError(
+                f"global name map reuse diverged from inverse reference: got={got!r} want={want!r}"
+            )
+        if _global_name_map(object(), {}) != {}:
+            raise AssertionError("empty name_to_va must invert to an empty VA map")
+
+    _check_global_name_map_reuses_supplied()
 
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
@@ -347,7 +363,6 @@ def run_diff(
     csv_output: bool,
     fix_blocker: bool,
     json_output: bool,
-    # Build parameters from rebrew.matching.sweep.resolve_arg_params.
     p: Any,
     *,
     dry_run: bool = False,
@@ -356,6 +371,7 @@ def run_diff(
     from rebrew.matcher import compiler as compile_seam
     from rebrew.matcher import diff_functions, structural_similarity
 
+    is_xtensa = getattr(p.cfg, "arch", "") == "xtensa"
     res = compile_seam.build_candidate_obj_only(
         p.seed_src,
         p.cl,
@@ -367,9 +383,9 @@ def run_diff(
         timeout=p.cfg.compile_timeout,
         extra_include_dirs=[str(p.seed_c.parent.resolve())],
         posix_style=bool(getattr(p.cfg, "posix_style", False)),
-        # Use the shared runner to resolve and execute the configured toolchain.
         profile=getattr(p.cfg, "compiler_profile", ""),
         cfg=p.cfg,
+        section_va=p.va_int if is_xtensa else None,
     )
     if not (res.ok and res.obj_bytes):
         error_exit(f"Build failed: {res.error_msg}", json_mode=json_output, code=EXIT_ERROR)
@@ -381,8 +397,8 @@ def run_diff(
 
     invalid_relocs: list[int] = []
     bindings: list[dict[str, Any]] = []
-    reloc_offsets: dict[int, str] | list[int] | None = res.reloc_offsets
-    relocs = getattr(res, "typed_relocs", None) or res.reloc_offsets
+    reloc_offsets: dict[int, str] | list[int] | None = [] if is_xtensa else res.reloc_offsets
+    relocs = None if is_xtensa else (getattr(res, "typed_relocs", None) or res.reloc_offsets)
     # Shared across reloc compare and disasm name annotation: each call
     # rescans sources/catalog (near_diag documents the same cost).
     names: dict[str, int] | None = None
@@ -409,11 +425,26 @@ def run_diff(
         reloc_offsets = sorted(set(valid_relocs) | set(invalid_relocs))
         bindings = relocation_binding_evidence(*reloc_args, **reloc_kw)
 
-    # Both halves of the capstone engine: the mode alone still decodes with
-    # the x86 architecture, so a MIPS/PPC/ARM/SH target disassembles as
-    # garbage and every row below (and the structural exit code) is wrong.
-    cs_arch = getattr(p.cfg, "capstone_arch", capstone.CS_ARCH_X86)
-    cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
+    xtensa_disasm = None
+    if is_xtensa:
+        from rebrew.compiler.xtensa import disassemble_xtensa
+
+        cs_arch = capstone.CS_ARCH_X86
+        cs_mode = capstone.CS_MODE_32
+
+        def _xtensa_disasm(code: bytes) -> list[tuple[int, int, str, str, bytes]]:
+            return [
+                (i.address - p.va_int, len(i.bytes), i.mnemonic, i.op_str, i.bytes)
+                for i in disassemble_xtensa(p.cfg, code, p.va_int)
+            ]
+
+        xtensa_disasm = _xtensa_disasm
+    else:
+        # Both halves of the capstone engine: the mode alone still decodes with
+        # the x86 architecture, so a MIPS/PPC/ARM/SH target disassembles as
+        # garbage and every row below (and the structural exit code) is wrong.
+        cs_arch = getattr(p.cfg, "capstone_arch", capstone.CS_ARCH_X86)
+        cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
     ptr_size = getattr(p.cfg, "pointer_size", 4)
     reloc_widths = {
         rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
@@ -430,6 +461,7 @@ def run_diff(
         cs_mode=cs_mode,
         pointer_size=ptr_size,
         reloc_widths=reloc_widths,
+        disassembler=xtensa_disasm,
     )
     if isinstance(summary, dict):
         from rebrew.compare.alignment import measure_alignment
@@ -462,9 +494,8 @@ def run_diff(
     has_structural = False
     if summary:
         blockers = classify_blockers(summary)
-        # Reuse the display summary when it was built register-aware (the
-        # default-off flag changes the reg counts) — else fall back to the
-        # internal summary_only re-run.
+        # Xtensa already has the correct boundaries and no x86 register mask.
+        # Other targets can reuse a register-aware or invalid-reloc summary.
         sim = structural_similarity(
             p.target_bytes,
             obj_bytes,
@@ -473,7 +504,7 @@ def run_diff(
             cs_mode=cs_mode,
             pointer_size=ptr_size,
             reloc_widths=reloc_widths,
-            _summary=summary if register_aware or invalid_relocs else None,
+            _summary=summary if is_xtensa or register_aware or invalid_relocs else None,
         )
 
         # Short-candidate triage: target instructions with no compiled

@@ -127,8 +127,6 @@ def pair(
     a_va, b_va = parse_int_literal(va_a), parse_int_literal(va_b)
     mod_a, mod_b = target_module(cfg_a), target_module(cfg_b)
     if size is None:
-        # try_parse_int: bare int() truncates a hand-edited float size
-        # (12.9 -> 12) onto a shorter extract, and invents size 1 from bool.
         size = (
             try_parse_int(
                 load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)

@@ -36,6 +36,69 @@ _ADDRESS = re.compile(r"\b0x([0-9a-f]{1,16})\b", re.IGNORECASE)
 _HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 
 
+def _collect_documented_addresses(
+    root: Path,
+    addresses: list[int],
+    *,
+    window: int = 0,
+    documents: list[Path] | None = None,
+    context: int = 0,
+    offset: int = 0,
+    limit: int | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Scan documents once; return ``(page, total)`` without retaining every hit."""
+    if not addresses or any(va < 0 for va in addresses):
+        raise ValueError("give at least one non-negative address")
+    if window < 0 or context < 0:
+        raise ValueError("window and context must be non-negative")
+    if offset < 0 or (limit is not None and limit < 0):
+        raise ValueError("offset and limit must be non-negative")
+    lo, hi = min(addresses) - window, max(addresses) + window
+    paths = documents if documents is not None else sorted((root / "docs").rglob("*.md"))
+    hits: list[dict[str, Any]] = []
+    total = 0
+    end = None if limit is None else offset + limit
+    for document in dict.fromkeys(paths):
+        path = document if document.is_absolute() else root / document
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        try:
+            display = path.relative_to(root).as_posix()
+        except ValueError:
+            display = str(path)
+        heading = "(no heading)"
+        for index, line in enumerate(lines):
+            if match := _HEADING.match(line):
+                heading = match.group(1).strip()
+            # Page rows need a unique sorted VA list; hits outside the page
+            # only advance ``total``, so skip the set/sort there.
+            collecting = total >= offset and (end is None or total < end)
+            if collecting:
+                found = sorted(
+                    {va for m in _ADDRESS.finditer(line) if lo <= (va := int(m[1], 16)) <= hi}
+                )
+                if not found:
+                    continue
+                hit: dict[str, Any] = {
+                    "doc": display,
+                    "line": index + 1,
+                    "va": [f"0x{va:x}" for va in found],
+                    "section": heading,
+                    "text": line.strip(),
+                }
+                if context:
+                    hit["context"] = [
+                        {"line": i + 1, "text": lines[i]}
+                        for i in range(
+                            max(0, index - context), min(len(lines), index + context + 1)
+                        )
+                    ]
+                hits.append(hit)
+            elif not any(lo <= int(m[1], 16) <= hi for m in _ADDRESS.finditer(line)):
+                continue
+            total += 1
+    return hits, total
+
+
 def find_documented_addresses(
     root: Path,
     addresses: list[int],
@@ -52,42 +115,9 @@ def find_documented_addresses(
     Raises :class:`ValueError` when *addresses* is empty or holds a negative
     address, or when *window* or *context* is negative.
     """
-    if not addresses or any(va < 0 for va in addresses):
-        raise ValueError("give at least one non-negative address")
-    if window < 0 or context < 0:
-        raise ValueError("window and context must be non-negative")
-    lo, hi = min(addresses) - window, max(addresses) + window
-    paths = documents if documents is not None else sorted((root / "docs").rglob("*.md"))
-    hits: list[dict[str, Any]] = []
-    for document in dict.fromkeys(paths):
-        path = document if document.is_absolute() else root / document
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        try:
-            display = path.relative_to(root).as_posix()
-        except ValueError:
-            display = str(path)
-        heading = "(no heading)"
-        for index, line in enumerate(lines):
-            if match := _HEADING.match(line):
-                heading = match.group(1).strip()
-            found = sorted(
-                {va for m in _ADDRESS.finditer(line) if lo <= (va := int(m[1], 16)) <= hi}
-            )
-            if not found:
-                continue
-            hit: dict[str, Any] = {
-                "doc": display,
-                "line": index + 1,
-                "va": [f"0x{va:x}" for va in found],
-                "section": heading,
-                "text": line.strip(),
-            }
-            if context:
-                hit["context"] = [
-                    {"line": i + 1, "text": lines[i]}
-                    for i in range(max(0, index - context), min(len(lines), index + context + 1))
-                ]
-            hits.append(hit)
+    hits, _total = _collect_documented_addresses(
+        root, addresses, window=window, documents=documents, context=context
+    )
     return hits
 
 
@@ -116,16 +146,18 @@ def main(
     )
     vas = [parse_va(value, json_mode=json_output) for value in addresses]
     try:
-        hits = find_documented_addresses(
-            root, vas, window=window, documents=documents, context=context
+        hits, total = _collect_documented_addresses(
+            root,
+            vas,
+            window=window,
+            documents=documents,
+            context=context,
+            offset=offset_val,
+            limit=limit_val,
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    total = len(hits)
-    paged = hits[offset_val:]
-    if limit_val is not None:
-        paged = paged[:limit_val]
-    truncated = page_truncated(total, offset_val, len(paged))
+    truncated = page_truncated(total, offset_val, len(hits))
     if json_output:
         json_print(
             {
@@ -135,7 +167,7 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "hits": paged,
+                "hits": hits,
             }
         )
         return
@@ -143,14 +175,14 @@ def main(
     if truncated:
         console.print(
             truncated_notice(
-                len(paged),
+                len(hits),
                 total,
                 offset_val,
                 limit_val,
                 hint="increase --limit or omit it for all",
             )
         )
-    for hit in paged:
+    for hit in hits:
         console.print(f"{hit['doc']}:{hit['line']} [{hit['section']}]", markup=False)
         for line in hit.get("context", [{"line": hit["line"], "text": hit["text"]}]):
             console.print(f"  {line['line']}: {line['text']}", markup=False)

@@ -5,6 +5,7 @@ import struct
 from typing import Any
 lazy from pathlib import Path
 
+import pytest
 from bin_util import append_pe_section, make_pe
 
 from rebrew.formats.binary_loader import load_binary
@@ -94,6 +95,27 @@ class TestSourceUnits:
         result = source_unit_evidence(_image(tmp_path, code), [{"va": 0x401000, "size": 6}])
         assert result["refused"] == [{"function_va": 0x401000, "reason": "no native terminator"}]
         assert all(not path["references"] for path in result["paths"])
+
+    @pytest.mark.parametrize("bad_size", [12.9, True, float("inf"), "12.9", -1, "-8"])
+    def test_corrupt_size_refuses_instead_of_inventing_next_va_span(
+        self, tmp_path: Path, bad_size: object
+    ) -> None:
+        # try_parse_int(12.9)/True used to collapse to 0, then the next-VA
+        # gap (6) was invented as the scan window and claimed the push target.
+        # A negative size (-1) used to stay negative and take the same branch.
+        first = b"\x68" + struct.pack("<I", 0x402000) + b"\xc3"
+        second = b"\x68" + struct.pack("<I", 0x402020) + b"\xc3"
+        info = _image(tmp_path, first + second)
+        result = source_unit_evidence(
+            info,
+            [
+                {"va": 0x401000, "size": bad_size},
+                {"va": 0x401006, "size": len(second)},
+            ],
+        )
+        assert {"function_va": 0x401000, "reason": "no bounded extent"} in result["refused"]
+        paths = {p["path"]: p["references"] for p in result["paths"]}
+        assert paths.get("C:\\old\\first.c", []) == []
 
 
 class TestReachableCodeBounds:

@@ -84,6 +84,7 @@ from rebrew.utils import (
     resolved_path,
     sha256_file,
     split_source_lines,
+    try_parse_int,
 )
 
 logger = logging.getLogger(__name__)
@@ -148,9 +149,14 @@ def mib_or_zero(byte_count: int) -> float:
     one byte short of the limit reads as at the limit. Flooring keeps
     the readout at-or-below the true size, like every stored percent.
     """
-    if isinstance(byte_count, float) and not math.isfinite(byte_count):
-        return 0.0
     if isinstance(byte_count, bool) or not isinstance(byte_count, (int, float)):
+        return 0.0
+    # Non-integral floats must not truncate (1048576.9 -> 1.0 MiB): only a
+    # whole-byte count is a size. Non-finite reads as 0.0 for the same reason
+    # round(inf / MiB) would poison stats JSON (allow_nan=False).
+    if isinstance(byte_count, float) and (
+        not math.isfinite(byte_count) or not byte_count.is_integer()
+    ):
         return 0.0
     if byte_count <= 0:
         return 0.0
@@ -160,7 +166,7 @@ def mib_or_zero(byte_count: int) -> float:
         return 0.0
 
 
-class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
+class NoPickleDisk(diskcache.Disk):
     """diskcache Disk that never pickle-deserializes keys or values.
 
     Upstream diskcache (≤5.6.3, GHSA-w8v5-vhqr-4h9v) calls ``pickle.load`` on
@@ -185,9 +191,9 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
         # bool is an int subclass but type() identity excludes it, matching
         # Disk.put's own branches (str/int-in-range/float/bytes only).
         if type(key) is bytes or type(key) is str or type(key) is float:
-            return super().put(key)  # type: ignore[no-any-return]
+            return super().put(key)
         if type(key) is int and -9223372036854775808 <= key <= 9223372036854775807:
-            return super().put(key)  # type: ignore[no-any-return]
+            return super().put(key)
         raise TypeError(
             f"NoPickleDisk refuses non-primitive keys ({type(key).__name__}); "
             "encode to str or bytes before caching"
@@ -202,7 +208,7 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
                 f"NoPickleDisk refuses non-primitive values ({type(value).__name__}); "
                 "encode to bytes before caching"
             )
-        return super().store(value, read, key=key)  # type: ignore[no-any-return]
+        return super().store(value, read, key=key)
 
     def fetch(self, mode: int, filename: str | None, value: object, read: bool) -> object:
         """Fetch a stored value, refusing MODE_PICKLE rows (mode 4)."""
@@ -320,7 +326,15 @@ class CompileCache:
         try:
             with self._store_lock:
                 store = self._cache
-                return int(store.volume()) if store is not None else 0
+                if store is None:
+                    return 0
+                # try_parse_int: bare int() truncates 1.9 MiB-worth of floats
+                # and reads True as 1 byte; a negative volume is not a size.
+                raw_volume = store.volume()
+                parsed = try_parse_int(raw_volume)
+                if parsed is None or parsed < 0:
+                    raise ValueError(f"cache volume is not a non-negative int: {raw_volume!r}")
+                return parsed
         except Exception as exc:
             # Same once-per-process WARNING as lookup/store/clear/close: a
             # DEBUG log here left ``rebrew cache stats`` reporting an empty
@@ -584,8 +598,10 @@ def _dir_mtimes_match(dir_ids: tuple[tuple[str, int, int, int], ...]) -> bool:
     surface on the next call.
     """
     try:
+        # os.stat: same hot-path convention as the include walk; Path.stat
+        # allocated a Path per directory on every include_fingerprint reuse check.
         for path, mtime_ns, ctime_ns, ino in dir_ids:
-            st = Path(path).stat()
+            st = os.stat(path)  # ruff: ignore[os-stat] -- include-fp hot path
             if (st.st_mtime_ns, st.st_ctime_ns, st.st_ino) != (mtime_ns, ctime_ns, ino):
                 return False
             if is_racy_stat(mtime_ns):
@@ -1636,12 +1652,26 @@ def unresolved_still_missing(
     stay empty for the life of the process and every later edit to the new
     header would be a cache hit.
     """
-    # Each distinct probe once, in order: a header both modes and several
-    # includers miss is recorded once per miss (63% repeats on guild-rebrew).
-    for name, dirs in dict.fromkeys(unresolved):
-        if _find_in_dirs(_include_path(name), [_include_path(d) for d in dirs]) is not None:
-            return False
-    return True
+    # Same per-call directory listing cache as :func:`shadow_unchanged`: a
+    # standalone caller (``source merge``'s post-publish check) otherwise
+    # re-``scandir``s every search root for each distinct missing name.
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    try:
+        # Each distinct probe once, in order: a header both modes and several
+        # includers miss is recorded once per miss (63% repeats on guild-rebrew).
+        # Reuse Path roots for a shared search-dir tuple across different names.
+        roots_for: dict[tuple[str, ...], list[Path]] = {}
+        for name, dirs in dict.fromkeys(unresolved):
+            roots = roots_for.get(dirs)
+            if roots is None:
+                roots = [_include_path(d) for d in dirs]
+                roots_for[dirs] = roots
+            if _find_in_dirs(_include_path(name), roots) is not None:
+                return False
+        return True
+    finally:
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
@@ -1654,10 +1684,16 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     """
     token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     try:
+        # Reuse Path roots for a shared search-dir tuple across distinct probes.
+        roots_for: dict[tuple[str, ...], list[Path]] = {}
         for mode, name, dirs in dict.fromkeys(shadows):
             if mode in {"winner", "escape-winner"}:
                 spelling, expected, parent, *search = dirs
-                roots = [_include_path(d) for d in search]
+                search_key = tuple(search)
+                roots = roots_for.get(search_key)
+                if roots is None:
+                    roots = [_include_path(d) for d in search]
+                    roots_for[search_key] = roots
                 path = _include_path(name)
                 lexical: list[tuple[str, str]] = []
                 if mode == "escape-winner":
@@ -1671,7 +1707,10 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
                 ):
                     return False
                 continue
-            roots = [_include_path(d) for d in dirs]
+            roots = roots_for.get(dirs)
+            if roots is None:
+                roots = [_include_path(d) for d in dirs]
+                roots_for[dirs] = roots
             path = _include_path(name)
             if mode == "escape":
                 found = _resolve_escaping_include(path, roots)

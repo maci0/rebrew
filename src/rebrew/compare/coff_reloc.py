@@ -953,9 +953,7 @@ def _sign16(word: int) -> int:
     return imm - 0x10000 if imm & 0x8000 else imm
 
 
-def _mips_lo16_after(
-    records: Sequence[CoffRelocRecord], buf_len: int
-) -> list[int | None]:
+def _mips_lo16_after(records: Sequence[CoffRelocRecord], buf_len: int) -> list[int | None]:
     """For each R_MIPS_HI16, index of the next in-prefix same-symbol LO16.
 
     Built once per reloc list (backward pass): each HI16 otherwise walks
@@ -1007,6 +1005,104 @@ def _mips_linked_word(
         )
     ahl = ((word & 0xFFFF) << 16) + lo_addend + rec.addend
     return (word & 0xFFFF0000) | (((target_va + ahl + 0x8000) >> 16) & 0xFFFF)
+
+
+if __debug__:
+
+    def _check_mips_lo16_index_matches_scan() -> None:
+        # The O(n) HI16→LO16 index must keep every linked word the forward
+        # scan produced. A missed LO16 (or pairing the wrong one) silently
+        # rewrites HI16 halfwords and still looks like a successful link.
+        fmt = "elf-mips"
+        be = _U32_BE
+
+        def rec(
+            offset: int,
+            rtype: int,
+            symbol: str,
+            *,
+            addend: int = 0,
+            local_offset: int | None = None,
+        ) -> CoffRelocRecord:
+            return CoffRelocRecord(
+                offset,
+                rtype,
+                symbol,
+                format=fmt,
+                addend=addend,
+                local_offset=local_offset,
+            )
+
+        # lui / lw placeholders: hi at 0, lo at 4; second pair at 8/12.
+        buf = bytearray(
+            (0x3C080000).to_bytes(4, "big")
+            + (0x8D080000).to_bytes(4, "big")
+            + (0x3C090000).to_bytes(4, "big")
+            + (0x8D290000).to_bytes(4, "big")
+        )
+        cases: tuple[tuple[list[CoffRelocRecord], int], ...] = (
+            # Simple adjacent HI16/LO16 pair.
+            ([rec(0, _R_MIPS_HI16, "g"), rec(4, _R_MIPS_LO16, "g")], 0x80008000),
+            # Two symbols interleaved: each HI16 must keep its own next LO16.
+            (
+                [
+                    rec(0, _R_MIPS_HI16, "a"),
+                    rec(4, _R_MIPS_LO16, "b"),
+                    rec(8, _R_MIPS_HI16, "b"),
+                    rec(12, _R_MIPS_LO16, "a"),
+                ],
+                0x80100000,
+            ),
+            # Two HI16s sharing one trailing LO16 (scan pairs both to that LO16).
+            (
+                [
+                    rec(0, _R_MIPS_HI16, "g"),
+                    rec(8, _R_MIPS_HI16, "g"),
+                    rec(12, _R_MIPS_LO16, "g"),
+                ],
+                0x80001000,
+            ),
+            # LO16 outside the buffer prefix must not pair (scan skips it).
+            (
+                [
+                    rec(0, _R_MIPS_HI16, "g"),
+                    rec(4, _R_MIPS_LO16, "g"),
+                    rec(16, _R_MIPS_LO16, "g"),  # offset 16 + 4 > len(buf)==16
+                ],
+                0x80002000,
+            ),
+            # HI16 with no following LO16: addend stays 0.
+            ([rec(0, _R_MIPS_HI16, "g"), rec(4, _R_MIPS_26, "jal")], 0x80012340),
+            # local_offset is part of the pair key.
+            (
+                [
+                    rec(0, _R_MIPS_HI16, ".text", local_offset=0x20),
+                    rec(4, _R_MIPS_LO16, ".text", local_offset=0x40),
+                    rec(8, _R_MIPS_HI16, ".text", local_offset=0x40),
+                    rec(12, _R_MIPS_LO16, ".text", local_offset=0x40),
+                ],
+                0x80000100,
+            ),
+        )
+        for records, target_va in cases:
+            indexed = _mips_lo16_after(records, len(buf))
+            for idx, item in enumerate(records):
+                # Only in-prefix slots: an out-of-extent LO16 is what the
+                # index must ignore when pairing, not a word we unpack here.
+                if item.type not in (_R_MIPS_HI16, _R_MIPS_LO16, _R_MIPS_26):
+                    continue
+                if not _slot_in_prefix(item.offset, len(buf)):
+                    continue
+                fast = _mips_linked_word(records, idx, buf, be, target_va, lo16_after=indexed)
+                slow = _mips_linked_word(records, idx, buf, be, target_va)
+                if fast != slow:
+                    raise AssertionError(
+                        f"mips linked-word index diverged from scan at idx={idx} "
+                        f"type={item.type} symbol={item.symbol!r}: "
+                        f"indexed={fast:#010x} scan={slow:#010x} records={records!r}"
+                    )
+
+    _check_mips_lo16_index_matches_scan()
 
 
 def relocation_binding_evidence(
@@ -1216,8 +1312,11 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
 
     Routes through :func:`rebrew.utils.numpy_module` so tests can force the
     scalar lane the same way as span merge / ``ne_compare``; when the probe
-    is empty the walk stays bit-identical to the NumPy count.
+    is empty the walk stays bit-identical to the NumPy count. ``n`` is capped
+    to both buffers so a short view never raises in the NumPy lane while the
+    scalar ``zip(..., strict=True)`` rejects unequal slices.
     """
+    n = min(n, len(left), len(right))
     if n <= 0:
         return 0
     np = numpy_module()
@@ -1232,14 +1331,22 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
 
 
 def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
-    """Aligned zero slots in *obj_bytes* whose target dword is nonzero."""
+    """Aligned zero slots in *obj_bytes* whose target dword is nonzero.
+
+    NumPy dword lanes and the scalar step walk stay bit-identical: ``min_len``
+    is capped to both buffers so a short view never raises in ``frombuffer``
+    while the scalar slice under-reads a shorter window.
+    """
     align = _RELOC_ALIGNMENT
+    min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len < align:
         return []
     zero_slot = b"\x00" * align
     np = numpy_module() if align == 4 else None
     if np is not None:
         n_dwords = min_len // 4
+        if not n_dwords:
+            return []
         ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
         tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
         return (np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist()
@@ -1257,7 +1364,13 @@ def _masked_equal_count(
     valid_relocs: list[int],
     width_by_offset: dict[int, int],
 ) -> int:
-    """Count bytes that match or sit under a valid reloc mask."""
+    """Count bytes that match or sit under a valid reloc mask.
+
+    ``min_len`` is capped to both buffers so NumPy ``frombuffer`` and the
+    scalar index walk share the same window (a short view never raises in
+    one lane while the other under-reads).
+    """
+    min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len <= 0:
         return 0
     np = numpy_module()

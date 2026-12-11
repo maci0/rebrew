@@ -29,6 +29,7 @@ from rebrew.formats.binary_loader import PADDING_BYTES
 lazy from rebrew.compare.coff_reloc import CoffRelocRecord
 lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import is_racy_stat as _is_racy_stat
+lazy from rebrew.utils import try_parse_int
 
 _PADDING_STRIP = bytes(PADDING_BYTES)
 
@@ -244,6 +245,15 @@ def _peek_parsed_coff(path_str: str) -> _ParsedCoff | None:
                 if _COFF_MEMO.get(path_str) is entry:
                     del _COFF_MEMO[path_str]
             return None
+    # Promote only when the memo still holds the snapshot we validated (or an
+    # identical peer republish). Without this, a hot path under ``-j N`` never
+    # refreshes LRU order and the eight-slot memo thrash-evicts live objects,
+    # forcing re-parses that race compiler rewrites of the same path.
+    with _COFF_MEMO_LOCK:
+        peer = _COFF_MEMO.get(path_str)
+        if peer is entry or (peer is not None and peer.stat_key == entry.stat_key):
+            _COFF_MEMO.move_to_end(path_str)
+            return peer
     return entry
 
 
@@ -697,7 +707,13 @@ def _parse_elf_symbol_bytes(
         offset = reloc.address - func_start
         name = _extract_reloc_name(reloc)
         reloc_offsets[offset] = name
-        width = max(int(getattr(reloc, "size", 32)) // 8, 1)
+        # ELF reloc.size is bits; CoffRelocRecord.width is bytes, with 0 =
+        # consumer default. Bare ``int(size)//8`` then ``max(..., 1)`` turned
+        # size 0 (unknown/NONE) into a 1-byte slot, so scoring masked one byte
+        # of a 4-byte abs32 fixup and invented structural diffs. Non-integral
+        # floats and bools truncate or become 1 under ``int()``; reject them.
+        bits = try_parse_int(getattr(reloc, "size", 32))
+        width = (bits // 8) if bits is not None and bits > 0 else 0
         if elf.header.machine_type not in (lief.ELF.ARCH.I386, lief.ELF.ARCH.M68K):
             width = 0
         # A records-less caller gets only offsets, which the four-byte
@@ -705,7 +721,7 @@ def _parse_elf_symbol_bytes(
         if (
             records is None
             and elf.header.machine_type in (lief.ELF.ARCH.I386, lief.ELF.ARCH.M68K)
-            and reloc.size != 32
+            and bits != 32
         ):
             log.warning("ELF relocation width is unsupported by the four-byte matcher")
             return None, None

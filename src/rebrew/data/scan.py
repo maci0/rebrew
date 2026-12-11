@@ -31,7 +31,7 @@ lazy from rebrew.config import (
     target_module,
 )
 lazy from rebrew.metadata.bindings import read_source_bindings
-lazy from rebrew.metadata.data import module_visible_to_target
+lazy from rebrew.metadata.data import module_visible_in_scope, target_scope
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import iter_sources_and_headers
@@ -44,6 +44,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     replace_lone_surrogates,
+    try_parse_int,
 )
 lazy from rebrew.workspace.config import walk_up_to_root
 
@@ -67,7 +68,10 @@ def _target_pointer_size(info: Any) -> int:
         return _DEFAULT_PTR_SIZE
     if getattr(info, "format", "") == "ne":
         return 4
-    size = int(getattr(info, "pointer_size", 0) or 0)
+    # try_parse_int: bare int() truncates 8.9 to 8 and turns True into 1,
+    # inventing a 1-byte pointer width that is not in _PTR_FMT and then
+    # silently falling through to the arch preset.
+    size = try_parse_int(getattr(info, "pointer_size", 0)) or 0
     if size in _PTR_FMT:
         return size
     arch = str(getattr(info, "arch", "") or "")
@@ -96,6 +100,16 @@ class GlobalEntry:
     generated_owners: list[str] = field(default_factory=list)
     conflict: bool = False  # True if files declare this name with different types
     _declared: set[str] = field(default_factory=set, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Align the O(1) membership set with ``declared_in`` after construction.
+
+        Callers (and tests) may pass ``declared_in=[...]`` without ``_declared``.
+        Membership probes use ``_declared``; an empty set there would treat every
+        constructed declarer as absent and skip associations the list still shows.
+        """
+        if self.declared_in:
+            self._declared = set(self.declared_in)
 
     def declare(self, fname: str) -> None:
         """Record *fname* as a declarer, once, in first-seen order.
@@ -204,8 +218,15 @@ class DispatchTable:
 
     @property
     def coverage(self) -> float:
-        """Fraction of entries that have been resolved (0.0–1.0)."""
-        return self.resolved / self.num_entries if self.num_entries else 0.0
+        """Fraction of entries that have been resolved (0.0–1.0).
+
+        Floored in integers like :meth:`to_dict` and verify coverage: a float
+        share of 199/200 can round up to 1.0 and claim a fully resolved table.
+        """
+        total = self.num_entries
+        if not total:
+            return 0.0
+        return (self.resolved * 1_000_000 // total) / 1_000_000
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of the table; ``coverage`` is floored, never rounded up."""
@@ -306,7 +327,10 @@ def _source_visible_to_target(
             for a in parse_address_anchors(text, syntax=getattr(cfg, "address_comments", None))
         ),
     }
-    return cfg is None or not modules or any(module_visible_to_target(m, cfg) for m in modules)
+    if cfg is None or not modules:
+        return True
+    scope = target_scope(cfg)
+    return any(module_visible_in_scope(m, scope) for m in modules)
 
 
 def _bind_stored_data_rows(
@@ -331,11 +355,12 @@ def _bind_stored_data_rows(
     ``(name, None)`` entry is adopted.  A header does not take a ``.c`` row,
     and it does not become the reference type.
     """
+    scope = target_scope(cfg) if cfg is not None else None
     for binding in bindings:
         if not binding.is_data:
             continue
         module, va = binding.module, binding.va
-        if cfg is not None and not module_visible_to_target(module, cfg):
+        if scope is not None and not module_visible_in_scope(module, scope):
             continue
         entry = {**data_entries.get((module, va), {}), "name": binding.name}
         name = str(entry.get("name") or "")
@@ -1001,8 +1026,11 @@ def _collect_scan_file_facts(
         else:
             function_modules[binding.name].add(binding.module)
 
-    has_hidden_function = cfg is not None and any(
-        modules and not any(module_visible_to_target(m, cfg) for m in modules)
+    # One scope for every visibility probe in this file; rebuilding the memo
+    # key and lock per module was pure overhead on multi-target trees.
+    scope = target_scope(cfg) if cfg is not None else None
+    has_hidden_function = scope is not None and any(
+        modules and not any(module_visible_in_scope(m, scope) for m in modules)
         for modules in function_modules.values()
     )
     function_filter_cb: Any = None
@@ -1014,10 +1042,13 @@ def _collect_scan_file_facts(
             *,
             names: dict[int, str] = by_line,
             modules_by_name: dict[str, set[str]] = function_modules,
+            visible_scope: Any = scope,
         ) -> bool:
             modules = modules_by_name.get(names.get(line, ""), set())
             return (
-                cfg is None or not modules or any(module_visible_to_target(m, cfg) for m in modules)
+                visible_scope is None
+                or not modules
+                or any(module_visible_in_scope(m, visible_scope) for m in modules)
             )
 
         function_filter_cb = function_visible
@@ -1032,13 +1063,14 @@ def _collect_scan_file_facts(
         *,
         modules_by_name: dict[str, set[str]] = data_modules,
         anchored_names: set[str] = anchored_data_names,
+        visible_scope: Any = scope,
     ) -> bool:
         modules = modules_by_name.get(name, set())
         return (
-            cfg is None
+            visible_scope is None
             or not modules
             or not (is_definition or name in anchored_names)
-            or any(module_visible_to_target(m, cfg) for m in modules)
+            or any(module_visible_in_scope(m, visible_scope) for m in modules)
         )
 
     roles: tuple[set[str], set[str], set[str]] | None = None

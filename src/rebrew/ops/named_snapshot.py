@@ -41,11 +41,12 @@ def _valid_path(path: str) -> bool:
         encoded = path.encode("utf-8")
     except UnicodeEncodeError:
         return False
+    # ASCII paths are already NFC; skip normalize on the common probe.
     return (
         bool(parts)
         and len(encoded) <= 1024
         and len(parts) <= 32
-        and unicodedata.normalize("NFC", path) == path
+        and (path.isascii() or unicodedata.normalize("NFC", path) == path)
     )
 
 

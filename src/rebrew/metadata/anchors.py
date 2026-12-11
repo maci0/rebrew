@@ -376,9 +376,7 @@ def _scan_anchor_comments(
             or _VA_RE.fullmatch(address) is None
         ):
             raise ValueError(f"line {line}: expected module and hexadecimal va captures")
-        pending.append(
-            (nfc_module(module), int(address, 16), line, end_byte, comment_idx)
-        )
+        pending.append((nfc_module(module), int(address, 16), line, end_byte, comment_idx))
     return pending
 
 
@@ -544,9 +542,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 or _VA_RE.fullmatch(address) is None
             ):
                 return None
-            module = (
-                nfc_module(raw_module)
-            )
+            module = nfc_module(raw_module)
             va_val = int(address, 16)
         # Check the immediately preceding line for a backslash line continuation
         # (a multiline string literal cannot reach this line without one).

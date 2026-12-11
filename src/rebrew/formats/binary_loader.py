@@ -52,6 +52,7 @@ lazy from rebrew.utils import (
     detect_source_encoding,
     is_racy_stat,
     sha256_file,
+    try_parse_int,
     xdg_cache_home,
 )
 
@@ -221,7 +222,9 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     magic = binary.optional_header.magic
     if magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
         raise ValueError("unsupported PE optional-header magic")
-    image_base = binary.optional_header.imagebase
+    image_base = try_parse_int(getattr(binary.optional_header, "imagebase", None))
+    if image_base is None or image_base < 0:
+        raise ValueError("PE image base is not an integral address")
 
     sections: dict[str, SectionInfo] = {}
     text_va = image_base
@@ -232,10 +235,22 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
 
     for section in binary.sections:
         name = decode_binary_name(section.name).rstrip("\x00")
-        va = image_base + section.virtual_address
-        vsize = section.virtual_size
-        raw_offset = section.pointerto_raw_data
-        raw_size = section.sizeof_raw_data
+        rva = try_parse_int(getattr(section, "virtual_address", None))
+        vsize = try_parse_int(getattr(section, "virtual_size", None))
+        raw_offset = try_parse_int(getattr(section, "pointerto_raw_data", None))
+        raw_size = try_parse_int(getattr(section, "sizeof_raw_data", None))
+        if (
+            rva is None
+            or rva < 0
+            or vsize is None
+            or vsize < 0
+            or raw_offset is None
+            or raw_offset < 0
+            or raw_size is None
+            or raw_size < 0
+        ):
+            continue
+        va = image_base + rva
         is_code = section.has_characteristic(exec_flag)
 
         info = SectionInfo(
@@ -266,15 +281,23 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     # The certificate table's "RVA" is a file offset, so it names no address.
     # A slot past the documented ones reads back as a bare int.
     kinds = lief.PE.DataDirectory.TYPES
-    directories = tuple(
-        DataDirectory(
-            kind=kind.name if isinstance(kind, kinds) else str(kind),
-            va=image_base + directory.rva,
-            size=directory.size,
+    directories_list: list[DataDirectory] = []
+    for directory in binary.data_directories:
+        kind = directory.type
+        if kind == kinds.CERTIFICATE_TABLE:
+            continue
+        dir_rva = try_parse_int(getattr(directory, "rva", None))
+        dir_size = try_parse_int(getattr(directory, "size", None))
+        if dir_rva is None or dir_rva <= 0 or dir_size is None or dir_size <= 0:
+            continue
+        directories_list.append(
+            DataDirectory(
+                kind=kind.name if isinstance(kind, kinds) else str(kind),
+                va=image_base + dir_rva,
+                size=dir_size,
+            )
         )
-        for directory in binary.data_directories
-        if directory.rva and directory.size and (kind := directory.type) != kinds.CERTIFICATE_TABLE
-    )
+    directories = tuple(directories_list)
 
     return BinaryInfo(
         path=path,
@@ -313,17 +336,27 @@ def _sections_from_exec_segments(load_segments: Any) -> list[SectionInfo]:
     """
     found: list[SectionInfo] = []
     for index, segment in enumerate(load_segments):
-        if not int(getattr(segment, "flags", 0)) & _ELF_SEGMENT_FLAG_EXEC:
+        seg_flags = try_parse_int(getattr(segment, "flags", None))
+        if seg_flags is None or not (seg_flags & _ELF_SEGMENT_FLAG_EXEC):
             continue
-        size = getattr(segment, "physical_size", 0)
-        if not size:
+        size = try_parse_int(getattr(segment, "physical_size", None))
+        if size is None or size <= 0:
             continue
+        va = try_parse_int(getattr(segment, "virtual_address", None))
+        if va is None or va < 0:
+            continue
+        file_offset = try_parse_int(getattr(segment, "file_offset", None))
+        if file_offset is None or file_offset < 0:
+            continue
+        vsize = try_parse_int(getattr(segment, "virtual_size", None))
+        if vsize is None or vsize <= 0:
+            vsize = size
         found.append(
             SectionInfo(
                 name=f"SEG{index}",
-                va=segment.virtual_address,
-                size=getattr(segment, "virtual_size", size),
-                file_offset=segment.file_offset,
+                va=va,
+                size=vsize,
+                file_offset=file_offset,
                 raw_size=size,
                 is_code=True,
             )
@@ -348,27 +381,54 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
 
     # Image base: lowest PT_LOAD segment virtual address
     load_segments = [seg for seg in binary.segments if seg.type == lief.ELF.Segment.TYPE.LOAD]
-    image_base = min((seg.virtual_address for seg in load_segments), default=0)
+    load_vas = [
+        va
+        for seg in load_segments
+        if (va := try_parse_int(getattr(seg, "virtual_address", None))) is not None and va >= 0
+    ]
+    image_base = min(load_vas, default=0)
 
     sections: dict[str, SectionInfo] = {}
     text_va = image_base
     text_size = 0
     text_raw_offset = 0
 
+    exec_flag = try_parse_int(lief.ELF.Section.FLAGS.EXECINSTR)
+    if exec_flag is None:
+        exec_flag = 0
+    nobits_type = try_parse_int(lief.ELF.Section.TYPE.NOBITS)
+
     for section in binary.sections:
         raw_name: str | bytes = section.name
         if not raw_name:
             continue
         name: str = decode_binary_name(raw_name)
-        va = section.virtual_address
-        vsize = section.size
-        raw_offset = section.offset
-        raw_size = section.original_size if hasattr(section, "original_size") else vsize
-        sec_type = getattr(section, "type", None)
-        if sec_type is not None and int(sec_type) == int(lief.ELF.Section.TYPE.NOBITS):
+        va = try_parse_int(getattr(section, "virtual_address", None))
+        vsize = try_parse_int(getattr(section, "size", None))
+        raw_offset = try_parse_int(getattr(section, "offset", None))
+        if (
+            va is None
+            or va < 0
+            or vsize is None
+            or vsize < 0
+            or raw_offset is None
+            or raw_offset < 0
+        ):
+            continue
+        if hasattr(section, "original_size"):
+            raw_size = try_parse_int(getattr(section, "original_size", None))
+            if raw_size is None or raw_size < 0:
+                raw_size = vsize
+        else:
+            raw_size = vsize
+        sec_type = try_parse_int(getattr(section, "type", None))
+        if nobits_type is not None and sec_type == nobits_type:
             # SHT_NOBITS occupies no file space: LIEF reports the virtual size
             # as original_size, which would let a reader run past the segment.
             raw_size = 0
+
+        flags = try_parse_int(getattr(section, "flags", None))
+        is_code = bool(flags & exec_flag) if flags is not None else False
 
         sections[name] = SectionInfo(
             name=name,
@@ -376,7 +436,7 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
             size=vsize,
             file_offset=raw_offset,
             raw_size=raw_size,
-            is_code=bool(int(section.flags) & int(lief.ELF.Section.FLAGS.EXECINSTR)),
+            is_code=is_code,
         )
 
         if name == ".text":
@@ -389,11 +449,13 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
         # in `.main`, `.itcm`, `.crt0`, …) and .debug_* sections can be
         # larger, so section flags decide. Aliasing the largest executable
         # section as `.text` spares every consumer another section name.
-        code_sections = [
-            sec
-            for sec in binary.sections
-            if sec.name and int(sec.flags) & int(lief.ELF.Section.FLAGS.EXECINSTR)
-        ]
+        code_sections = []
+        for sec in binary.sections:
+            if not sec.name:
+                continue
+            flags = try_parse_int(getattr(sec, "flags", None))
+            if flags is not None and flags & exec_flag:
+                code_sections.append(sec)
         if code_sections:
             best_raw = max(code_sections, key=lambda sec: sec.size)
             alias = sections.get(decode_binary_name(best_raw.name))
@@ -454,7 +516,9 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
     image_base = 0
     for seg in binary.segments:
         if seg.name == "__TEXT":
-            image_base = seg.virtual_address
+            text_base = try_parse_int(getattr(seg, "virtual_address", None))
+            if text_base is not None and text_base >= 0:
+                image_base = text_base
             break
 
     _zerofill = frozenset(
@@ -466,15 +530,18 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         )
         if t is not None
     )
-    instruction_flags = int(
+    instruction_flags = try_parse_int(
         lief.MachO.Section.FLAGS.PURE_INSTRUCTIONS | lief.MachO.Section.FLAGS.SOME_INSTRUCTIONS
     )
+    if instruction_flags is None:
+        instruction_flags = 0
 
     sections: dict[str, SectionInfo] = {}
     text_va = image_base
     text_size = 0
     text_raw_offset = 0
 
+    fat_offset = try_parse_int(getattr(binary, "fat_offset", None)) or 0
     for section in binary.sections:
         raw_seg_name = section.segment_name if hasattr(section, "segment_name") else ""
         raw_sec_name = section.name
@@ -483,15 +550,23 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         sec_name = decode_binary_name(raw_sec_name)
 
         name = f"{seg_name}.{sec_name}" if seg_name else sec_name
-        va = section.virtual_address
-        vsize = section.size
+        va = try_parse_int(getattr(section, "virtual_address", None))
+        vsize = try_parse_int(getattr(section, "size", None))
+        sec_offset = try_parse_int(getattr(section, "offset", None))
+        if (
+            va is None
+            or va < 0
+            or vsize is None
+            or vsize < 0
+            or sec_offset is None
+            or sec_offset < 0
+        ):
+            continue
         # Mach-O section offsets are relative to the slice in a fat container.
-        raw_offset = binary.fat_offset + section.offset
+        raw_offset = fat_offset + sec_offset
         raw_size = 0 if getattr(section, "type", None) in _zerofill else vsize
-        section_flags = getattr(section, "flags", None)
-        is_code = (
-            bool(int(section_flags) & instruction_flags) if section_flags is not None else None
-        )
+        section_flags = try_parse_int(getattr(section, "flags", None))
+        is_code = bool(section_flags & instruction_flags) if section_flags is not None else None
 
         sections[name] = SectionInfo(
             name=name, va=va, size=vsize, file_offset=raw_offset, raw_size=raw_size, is_code=is_code
@@ -522,7 +597,6 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-
 
 _load_binary_cache: OrderedDict[tuple[str, str], BinaryInfo] = OrderedDict()
 _load_binary_cache_bytes = 0
@@ -1520,14 +1594,17 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
             )
             frozen = frozenset()
         else:
-            image_base = int(getattr(pe, "imagebase", 0) or 0)
+            image_base = try_parse_int(getattr(pe, "imagebase", None))
+            if image_base is None or image_base < 0:
+                image_base = 0
             out: set[int] = set()
             for entry in pe.imports:
                 for imp in entry.entries:
-                    va = int(getattr(imp, "iat_address", 0) or 0)
-                    if va:
-                        # LIEF reports the IAT slot as an RVA; canonicalize.
-                        out.add(va + image_base)
+                    va = try_parse_int(getattr(imp, "iat_address", None))
+                    if va is None or va <= 0:
+                        continue
+                    # LIEF reports the IAT slot as an RVA; canonicalize.
+                    out.add(va + image_base)
             frozen = frozenset(out)
         with _iat_slot_lock:
             _iat_slot_cache[cache_key] = frozen

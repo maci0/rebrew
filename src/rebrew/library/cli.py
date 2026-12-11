@@ -782,8 +782,6 @@ def adopt_cmd(
         error_exit(str(exc), json_mode=json_output)
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
     inventory_digest = input_digest(inventory) if inventory.is_file() else None
-    # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12),
-    # which then hid the stored-size conflict check below.
     size = native_sizes(cfg).get(address, 0) or try_parse_int(row.get("size") or 0) or 0
     if (input_digest(inventory) if inventory.is_file() else None) != inventory_digest:
         error_exit(

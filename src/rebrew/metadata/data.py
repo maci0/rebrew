@@ -202,7 +202,9 @@ def data_rows_for_path(
         return _data_index_rows(directory, rel)
     seen: set[tuple[str, int]] = set()
     rows: list[tuple[str, int, dict[str, Any]]] = []
-    candidate = unicodedata.normalize("NFC", rel)
+    # Same ASCII fast path as ``_data_index_rows``: whole-tree scans pass a
+    # shared index and hit this once per source; ASCII paths are already NFC.
+    candidate = rel if rel.isascii() else unicodedata.normalize("NFC", rel)
     for module, va, entry in index.get(candidate, ()):
         identity = (module, va)
         if identity in seen:
@@ -410,10 +412,17 @@ def validate_data_field(key: str, value: Any) -> Any:
 def iter_data_symbols(
     doc: dict[str, Any], section: str | None = ".data"
 ) -> Iterator[tuple[str, int, dict[str, Any]]]:
-    """Yield typed rows for *section* (``.data`` by default), or all rows for ``None``."""
+    """Yield typed rows for *section* (``.data`` by default), or all rows for ``None``.
+
+    Rows are borrowed from *doc* (``deepcopy=False``): callers that only read
+    fields avoid a second full-table clone after :func:`load_data_document`
+    already detached the store. Do not mutate yielded dicts.
+    """
     from rebrew.metadata.document import parse_metadata_doc
 
-    for (module, va), entry in parse_metadata_doc(doc, known_fields=DATA_METADATA_FIELDS).items():
+    for (module, va), entry in parse_metadata_doc(
+        doc, known_fields=DATA_METADATA_FIELDS, deepcopy=False
+    ).items():
         if section is None or entry.get("section") == section:
             yield module, va, entry
 

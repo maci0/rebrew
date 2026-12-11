@@ -63,7 +63,7 @@ def select_source_bindings(
         """Resolve source paths only when a duplicate needs disambiguation."""
         filepath = getattr(entry, "filepath", "")
         if entry.kind in DATA_KINDS or counts[entry.va] < 2:
-            return entry.va, False, False, False, Path(filepath).suffix.casefold() == ".h"
+            return entry.va, False, False, False, _is_header_path(filepath)
         row = managed.get((_mod_key(entry.module or default_module), entry.va), {})
         path = contained_path(roots, filepath)
         bound = bool(
@@ -76,7 +76,7 @@ def select_source_bindings(
             not bound,
             bound and entry.kind != row.get("kind", entry.kind),
             bound and bool(row.get("symbol")) and entry.symbol != row["symbol"],
-            Path(filepath).suffix.casefold() == ".h",
+            _is_header_path(filepath),
         )
 
     selected: list[SourceBinding] = []
@@ -109,7 +109,7 @@ def bind_compiled_source(
     store on every access.
     """
     stored = str(metadata.get("file", ""))
-    if not stored or Path(stored).suffix.casefold() not in {".c", ".cpp", ".cc", ".cxx"}:
+    if not stored or not compiled_suffix(stored):
         return entry
     validate_identity_file(stored)
     # cfg.metadata_dir walks the ancestors for a store: read it only when used.
@@ -137,6 +137,14 @@ def compiled_suffix(stored: str) -> bool:
     """True when *stored* is a compiled C/C++ identity path (``.c``/``.cpp``/…)."""
     dot = stored.rfind(".")
     return dot >= 0 and stored[dot:].lower() in _COMPILED_SUFFIXES
+
+
+def _is_header_path(filepath: str) -> bool:
+    """True when *filepath*'s final suffix is ``.h`` (``Path.suffix`` rules, no ``Path``)."""
+    name = filepath.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    dot = name.rfind(".")
+    # ``dot > 0`` matches ``Path("foo.h").suffix`` and rejects ``Path(".h").suffix == ""``.
+    return dot > 0 and name[dot:].casefold() == ".h"
 
 
 def _parent_is_real(parent: str, cache: dict[str, bool]) -> bool:
@@ -391,11 +399,16 @@ def resolve_library_providers(
                 symbols.setdefault(symbol.name, set()).add(
                     (symbol.library, symbol.member, symbol.object)
                 )
+    empty_matches: set[tuple[str, str, str]] = set()
     for va, row in rows.items():
         if row["provider"] == "compiled":
             continue
         name = headers[va].get("symbol", "")
-        matches = symbols.get(name, set()) | symbols.get("_" + name, set()) if name else set()
+        # Avoid ``get(..., set()) | get(..., set())``: that allocated two fresh
+        # empties on every unresolved library VA. Union only when both sides hit.
+        left = symbols.get(name) if name else None
+        right = symbols.get("_" + name) if name else None
+        matches = left | right if left and right else left or right or empty_matches
         if len(matches) == 1:
             library, member, _ = next(iter(matches))
             if fold_ident(PureWindowsPath(library).stem) in prebuilt_archives:

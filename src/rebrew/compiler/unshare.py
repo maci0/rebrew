@@ -617,13 +617,20 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
         )
         _require_success(created, "cannot create image-export container")
         archive = staging / "rootfs.tar"
-        exported = _command([runtime, "export", "--output", str(archive), name])
+        exported = _command([runtime, "export", "--output", str(archive), name], timeout=600)
         _require_success(exported, "cannot export admitted image")
         filesystem = staging / "rootfs"
         filesystem.mkdir()
         _unpack(archive, filesystem)
         archive.unlink()
-        _initialize_wineprefix(filesystem, info, _helper(root))
+        (filesystem / "opt/wineprefix").mkdir(parents=True, exist_ok=True)
+        (filesystem / "home/rebrew").mkdir(parents=True, exist_ok=True)
+        env_map = dict(item.split("=", 1) for item in info["Config"].get("Env", []) if "=" in item)
+        if (
+            env_map.get("WINEPREFIX") == "/opt/wineprefix"
+            and (filesystem / "usr/bin/wine").exists()
+        ):
+            _initialize_wineprefix(filesystem, info, _helper(root))
         (staging / "image.json").write_text(
             msgspec.json.encode(info).decode("utf-8") + "\n", encoding="utf-8", newline=""
         )
@@ -701,17 +708,34 @@ def prepare_backend() -> Path:
         return _helper(root)
 
 
-def _process_args(info: dict[str, Any], entrypoint: str | None, args: list[str]) -> list[str]:
+def _process_args(
+    info: dict[str, Any],
+    entrypoint: str | None,
+    args: list[str],
+    *,
+    rootfs: Path | None = None,
+) -> list[str]:
     """The argv one run executes: *entrypoint* (default: the image's) then *args*."""
     command = [entrypoint] if entrypoint else info["Config"].get("Entrypoint")
-    if (
-        not command
-        or len(command) != 1
-        or not isinstance(command[0], str)
-        or not command[0].startswith("/")
-    ):
+    if not command or len(command) != 1 or not isinstance(command[0], str) or not command[0]:
         raise UnshareError("experimental image requires one absolute entrypoint")
-    return [*command, *args]
+    exe = command[0]
+    if not exe.startswith("/"):
+        if "/" in exe or rootfs is None:
+            raise UnshareError("experimental image requires one absolute entrypoint")
+        env_map = dict(item.split("=", 1) for item in info["Config"].get("Env", []) if "=" in item)
+        resolved = None
+        for entry in env_map.get("PATH", "").split(":"):
+            if not entry.startswith("/"):
+                continue
+            candidate = rootfs / entry.lstrip("/") / exe
+            if candidate.is_file() or candidate.is_symlink():
+                resolved = str(PurePosixPath(entry) / exe)
+                break
+        if resolved is None:
+            raise UnshareError(f"experimental image entrypoint not found on PATH: {exe}")
+        exe = resolved
+    return [exe, *args]
 
 
 def _profile(
@@ -734,13 +758,13 @@ def _profile(
             raise UnshareError("CMake cwd must be inside the mounted project root")
         cwd = str(resolved_cwd)
     config = info["Config"]
-    process_args = _process_args(info, entrypoint, args)
+    process_args = _process_args(info, entrypoint, args, rootfs=rootfs)
     environment = dict(item.split("=", 1) for item in config.get("Env", []) if "=" in item)
     environment.update(env)
     environment.setdefault("XDG_CACHE_HOME", "/tmp")
-    if (
-        environment.get("HOME") != "/home/rebrew"
-        or environment.get("WINEPREFIX") != "/opt/wineprefix"
+    has_wineprefix = "WINEPREFIX" in environment
+    if environment.get("HOME") != "/home/rebrew" or (
+        has_wineprefix and environment.get("WINEPREFIX") != "/opt/wineprefix"
     ):
         raise UnshareError(
             "experimental image requires HOME=/home/rebrew and WINEPREFIX=/opt/wineprefix"
@@ -1011,7 +1035,7 @@ def _short_path(address: str) -> Generator[str]:
 
 
 @contextlib.contextmanager
-def _memfd_file(name: str) -> Generator[Any]:  # type: ignore[misc]
+def _memfd_file(name: str) -> Generator[Any]:
     """A writable memfd as a file object; a failed ``open`` still closes the fd."""
     fd = os.memfd_create(name, os.MFD_CLOEXEC)
     try:
@@ -1139,6 +1163,7 @@ class _SessionWorker:
         with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
             rootfs, self._info = _image(root, key.image_id)
             self._in_use.enter_context(_using_export(rootfs.parent))
+        self._rootfs = rootfs
         self.key = key
         self._stopped = False
         self._stop_lock = threading.Lock()
@@ -1212,7 +1237,9 @@ class _SessionWorker:
 
     def run(self, request: _SessionRequest, fds: list[int], deadline: float) -> int:
         """Run *request* with *fds* as its stdout and stderr; return its exit status."""
-        argv = _process_args(self._info, request.entrypoint, list(request.args))
+        argv = _process_args(
+            self._info, request.entrypoint, list(request.args), rootfs=self._rootfs
+        )
         message = msgspec.json.encode({"args": argv, "cwd": request.cwd})
         try:
             remaining = deadline - time.monotonic()

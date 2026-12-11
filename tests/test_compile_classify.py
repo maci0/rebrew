@@ -315,9 +315,7 @@ class TestClassifyCompareResult:
             for r in relocs:
                 if 0 <= r < cmp_len:
                     masked.update(range(r, min(r + 4, cmp_len)))
-            mismatches = sum(
-                1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked
-            )
+            mismatches = sum(1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked)
             return mismatches, cmp_len
 
         cases: list[tuple[bytes, bytes, list[int]]] = [
@@ -338,9 +336,7 @@ class TestClassifyCompareResult:
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
         monkeypatch.setattr(utils, "_NUMPY_MOD", None)
         for target, obj, relocs in cases:
-            assert _count_compare_mismatches(target, obj, relocs) == _scalar(
-                target, obj, relocs
-            )
+            assert _count_compare_mismatches(target, obj, relocs) == _scalar(target, obj, relocs)
 
         np = pytest.importorskip("numpy")
         monkeypatch.setattr(utils, "_NUMPY_MOD", np)

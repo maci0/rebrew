@@ -877,10 +877,17 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
 
 
 def _plain(text: str) -> str:
-    try:
-        plain = Text.from_markup(text).plain
-    except MarkupError:
+    # Most help strings carry no Rich markup; skip Text.from_markup then.
+    # Strings without "[" cannot carry Rich tags or escapes, so the
+    # characters after whitespace collapse match Text.from_markup(...).plain
+    # on the same input (one normalize path for both arms).
+    if "[" not in text:
         plain = text
+    else:
+        try:
+            plain = Text.from_markup(text).plain
+        except MarkupError:
+            plain = text
     return " ".join(plain.split())
 
 

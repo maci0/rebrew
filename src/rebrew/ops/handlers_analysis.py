@@ -541,13 +541,15 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
             mv = memoryview(code)
             valid: set[tuple[int, int]] = set()
             for addr, size, _mnem, _op_str in lite.disasm_lite(mv, function.va):
-                offset = int(addr) - function.va
+                # Capstone returns plain ints; bare int() would truncate a float
+                # mock (2.9 -> 2) or treat True as 1 and probe the wrong bytes.
+                if type(addr) is not int or type(size) is not int or size <= 0:
+                    continue
+                offset = addr - function.va
                 if offset > max_off:
                     break
                 if offset in wanted_offs:
-                    for instruction in detail.disasm(
-                        mv[offset : offset + int(size)], int(addr), count=1
-                    ):
+                    for instruction in detail.disasm(mv[offset : offset + size], addr, count=1):
                         valid.update(
                             (offset, index)
                             for index in range(len(instruction.operands))
@@ -921,7 +923,9 @@ def target_name(display_name: str) -> str:
     # mid-word, yielding two target names for one file (``Cafe\u0301``
     # -> ``Cafe`` vs ``Caf\u00e9`` -> ``Caf``).  ASCII-digit test: the stem
     # is ``[A-Za-z0-9_]`` only, so ``str.isdigit`` cannot see a non-ASCII digit.
-    stem = TARGET_UNSAFE.sub("_", Path(unicodedata.normalize("NFC", display_name)).stem)
+    # ASCII display names are already NFC; skip normalize on the common path.
+    name = display_name if display_name.isascii() else unicodedata.normalize("NFC", display_name)
+    stem = TARGET_UNSAFE.sub("_", Path(name).stem)
     stem = stem.strip("_") or "target"
     return f"t_{stem}" if "0" <= stem[0] <= "9" else stem
 
@@ -998,10 +1002,15 @@ def run_rebrew(
         if skipped_file.is_file():
             # A child killed while writing leaves an unreadable file: it skipped what it
             # logged, and the reply names none of it rather than failing the call.
+            # try_parse_int: bare int(va) truncates a corrupt float VA (12.9 -> 12)
+            # into the skipped set and treats True as VA 1.
+            from rebrew.utils import try_parse_int
+
             with contextlib.suppress(ValueError, TypeError):
                 note_skipped_records(
-                    (str(module), int(va))
+                    (str(module), parsed)
                     for module, va in json.loads(read_json_text(skipped_file))
+                    if (parsed := try_parse_int(va)) is not None
                 )
         remove_temp_dir(directory)
 

@@ -622,9 +622,18 @@ class SourceBinding:
 # Parsers
 # ---------------------------------------------------------------------------
 
-
+#: Stack bytes each of these types pushes under MSVC x86 stdcall/fastcall/
+#: vectorcall decoration (``_name@N`` / ``@name@N`` / ``name@@N``). Missing
+#: spellings fell through to :data:`_STDCALL_DEFAULT_SIZE` (4) and minted the
+#: wrong symbol: ``void __stdcall foo(long double x)`` became ``_foo@4``
+#: instead of ``_foo@8``, and the same for ``int64_t`` / ``DOUBLE`` /
+#: ``DWORD64``. Keep this set aligned with the 8-byte names in
+#: ``rebrew.data.layout._TYPE_SIZES`` plus ``long double`` (MSVC's 8-byte
+#: long double) and the Windows ``DOUBLE`` typedef.
 _STDCALL_TYPE_SIZES: dict[str, int] = {
     "double": 8,
+    "DOUBLE": 8,
+    "long double": 8,
     "__int64": 8,
     "unsigned __int64": 8,
     "signed __int64": 8,
@@ -636,6 +645,14 @@ _STDCALL_TYPE_SIZES: dict[str, int] = {
     "signed long long int": 8,
     "LONGLONG": 8,
     "ULONGLONG": 8,
+    "DWORDLONG": 8,
+    "DWORD64": 8,
+    "INT64": 8,
+    "UINT64": 8,
+    "LONG64": 8,
+    "ULONG64": 8,
+    "int64_t": 8,
+    "uint64_t": 8,
 }
 _STDCALL_DEFAULT_SIZE = 4  # int, char, short, pointers, etc. all push 4 bytes
 _INDIRECT_DECLARATOR_TYPES = frozenset(
@@ -862,8 +879,11 @@ def _metadata_module_index(
     key = id(entries)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            cached = _METADATA_MODULE_INDEX[key]
-            return _module_index_copy(cached) if copy else cached
+            # ``.get``: owner and index are updated as a pair under this lock,
+            # but a divergent miss must rebuild rather than KeyError.
+            cached = _METADATA_MODULE_INDEX.get(key)
+            if cached is not None:
+                return _module_index_copy(cached) if copy else cached
     index: dict[tuple[str, int], list[tuple[str, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
         index.setdefault((preset_module_key(module), va), []).append((module, entry))
@@ -873,8 +893,9 @@ def _metadata_module_index(
         # this one walked the table would overwrite a newer index.  Keep the
         # stored one, and evict the oldest entries past the cap.
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            cached = _METADATA_MODULE_INDEX[key]
-            return _module_index_copy(cached) if copy else cached
+            cached = _METADATA_MODULE_INDEX.get(key)
+            if cached is not None:
+                return _module_index_copy(cached) if copy else cached
         _METADATA_MODULE_INDEX[key] = index
         _METADATA_MODULE_INDEX_OWNER[key] = entries
         while len(_METADATA_MODULE_INDEX) > _METADATA_FILE_INDEX_MAX:
@@ -1081,7 +1102,9 @@ def file_backed_by_metadata(
     # target, as for function rows and iter_source_bindings.
     from rebrew.metadata.data import data_file_index
 
-    rel = unicodedata.normalize("NFC", os.path.relpath(filepath, metadata_dir).replace(os.sep, "/"))
+    # ``_relative_posix`` matches ``function_rows_for_file`` above: ASCII skip
+    # and the in-tree ``posix_child`` slice, not a fresh ``relpath``+NFC.
+    rel = _relative_posix(filepath, metadata_dir)
     return bool(data_file_index(metadata_dir, copy=False, data_entries=data_entries).get(rel))
 
 
@@ -1825,9 +1848,7 @@ def _binding_inputs(
     anchored: list[Any] = []
     for anchor in anchors:
         if anchor.kind == "DATA":
-            anchored.append(
-                data_entries.get((nfc_module(anchor.module), anchor.va))
-            )
+            anchored.append(data_entries.get((nfc_module(anchor.module), anchor.va)))
             continue
         stored = function_entries.get((anchor.module, anchor.va))
         if stored:
@@ -1892,9 +1913,9 @@ _BH_CACHE_OWNER_REF: Any = None
 _BH_CACHE_ROWS: dict[int, list[dict[str, Any]]] = {}
 _BH_ALL_VERIF_STATUSES: frozenset[str] | None = None
 #: Guards the lazy status set below: lint / match / verify workers call
-#: :func:`_bh_fast_valid` concurrently, and an unlocked check-then-store
-#: races under free-threaded builds (two frozensets published). Same
-#: discipline as :data:`rebrew.metadata.functions._ALL_VERIF_STATUSES_LOCK`.
+#: :func:`_bh_fast_valid` concurrently. Publish and warm-path load share this
+#: lock so free-threaded readers acquire the same barrier the publisher
+#: released (same discipline as :data:`rebrew.metadata.functions._ALL_VERIF_STATUSES_LOCK`).
 _BH_ALL_VERIF_STATUSES_LOCK = threading.Lock()
 
 
@@ -1911,15 +1932,16 @@ def _bh_fast_valid(raw_hist: Any) -> bool:
     global _BH_ALL_VERIF_STATUSES
     if type(raw_hist) is not list:
         return False
-    all_statuses = _BH_ALL_VERIF_STATUSES
-    if all_statuses is None:
-        with _BH_ALL_VERIF_STATUSES_LOCK:
-            if _BH_ALL_VERIF_STATUSES is None:
-                from rebrew.metadata.data import DATA_STATUSES
-                from rebrew.workspace.status import KNOWN_STATUSES
+    # Publish and load under the lock: an unlocked warm-path load can
+    # observe the frozenset reference before its body is visible under
+    # free-threading (same barrier rule as BinaryInfo.data).
+    with _BH_ALL_VERIF_STATUSES_LOCK:
+        if _BH_ALL_VERIF_STATUSES is None:
+            from rebrew.metadata.data import DATA_STATUSES
+            from rebrew.workspace.status import KNOWN_STATUSES
 
-                _BH_ALL_VERIF_STATUSES = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
-            all_statuses = _BH_ALL_VERIF_STATUSES
+            _BH_ALL_VERIF_STATUSES = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
+        all_statuses = _BH_ALL_VERIF_STATUSES
     utc_match = _BH_UTC_RE.match
     hex64_match = _BH_HEX64_RE.match
     for ev in raw_hist:
@@ -2365,7 +2387,6 @@ def grow_function_extent(
     module = module or module_for_va(filepath, target_va, directory)
     if not module:
         return False
-    # try_parse_int: bare int() truncates a hand-edited float size (12.9->12).
     old_size = try_parse_int(get_entry(directory, target_va, module=module).get("size", 0)) or 0
     if new_size <= old_size:
         return False

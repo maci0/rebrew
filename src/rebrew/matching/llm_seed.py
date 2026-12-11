@@ -122,6 +122,7 @@ lazy from rebrew.utils import (
     retry_backoff_delay,
     strip_bidi_format,
     truncate_text,
+    try_parse_int,
 )
 
 logger = logging.getLogger(__name__)
@@ -504,8 +505,15 @@ def _sanitize_source(source: str) -> str:
 
 
 def _clamp_count(count: int) -> int:
-    """Requested seed count, clamped to :data:`_MIN_COUNT`..:data:`_MAX_COUNT`."""
-    return max(_MIN_COUNT, min(int(count), _MAX_COUNT))
+    """Requested seed count, clamped to :data:`_MIN_COUNT`..:data:`_MAX_COUNT`.
+
+    ``int(True)`` is 1 and ``int(3.7)`` truncates: only an integral count is
+    admitted, else the default.
+    """
+    parsed = try_parse_int(count)
+    if parsed is None:
+        return _DEFAULT_COUNT
+    return max(_MIN_COUNT, min(parsed, _MAX_COUNT))
 
 
 def chat_messages(source: str, count: int = _DEFAULT_COUNT) -> list[dict[str, str]]:

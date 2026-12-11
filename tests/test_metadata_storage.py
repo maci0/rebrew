@@ -515,9 +515,7 @@ class TestBackendContract:
         assert same[0] == changed[0]
         assert same[1] == changed[2]
 
-    def test_v8_schema_upgrades_in_place_and_rejects_non_hex_digest(
-        self, tmp_path: Path
-    ) -> None:
+    def test_v8_schema_upgrades_in_place_and_rejects_non_hex_digest(self, tmp_path: Path) -> None:
         import hashlib
 
         from rebrew.metadata.sqlite import (
@@ -532,7 +530,12 @@ class TestBackendContract:
         good = hashlib.sha256(b"format = 3\n").hexdigest()
         rows = (
             ("rebrew-functions.toml", 3, good, "format = 3\n"),
-            ("src/rebrew-data.toml", 1, hashlib.sha256(b"format = 2\n").hexdigest(), "format = 2\n"),
+            (
+                "src/rebrew-data.toml",
+                1,
+                hashlib.sha256(b"format = 2\n").hexdigest(),
+                "format = 2\n",
+            ),
         )
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 8")
@@ -580,9 +583,9 @@ class TestBackendContract:
             bad_store.read("test")
         with sqlite3.connect(f"file:{bad}?mode=ro", uri=True) as connection:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
-            assert connection.execute(
-                "SELECT content_sha256 FROM metadata_documents"
-            ).fetchone()[0] == ("G" * 64)
+            assert connection.execute("SELECT content_sha256 FROM metadata_documents").fetchone()[
+                0
+            ] == ("G" * 64)
 
     @pytest.mark.parametrize(
         "row",

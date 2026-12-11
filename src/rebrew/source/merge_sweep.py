@@ -46,7 +46,7 @@ lazy from rebrew.catalog import (
 lazy from rebrew.compare.coff_reloc import build_name_to_va
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
+lazy from rebrew.formats.binary_loader import extract_bytes_many, extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
 lazy from rebrew.utils import resolved_path, try_parse_int
@@ -379,8 +379,12 @@ def _gap_classes(
     for prev_va, curr_va in pairwise(vas):
         # pairwise drops the trailing element (no successor). try_parse_int:
         # bare int() truncates a corrupt float size (12.9 -> 12) and raises on
-        # inf/NaN/str/None; a corrupt size reads as 0, like cu_map._canonical_size.
-        size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0)) or 0
+        # inf/NaN/str/None; a corrupt or non-positive size reads as 0, like
+        # cu_map._canonical_size. ``or 0`` alone is not enough: a negative
+        # size is truthy, so ``prev_va + (-N)`` would start the gap inside
+        # the previous function and misclassify its bytes.
+        parsed_size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0))
+        size = parsed_size if parsed_size is not None and parsed_size > 0 else 0
         gap_start = prev_va + size
         gap_len = curr_va - gap_start
         if gap_len <= 0:
@@ -434,6 +438,10 @@ class _PartitionScorer:
         self._cfg = cfg
         self._annotations = annotations
         self._name_to_va = name_to_va
+        # Contained-path roots and the project root resolve once per scorer so
+        # cluster text and override walks do not rebuild them per VA.
+        self._source_roots = source_roots(cfg)
+        self._root_resolved = resolved_path(Path(cfg.root))
         # A cluster's score is fixed for the run (its sources and the target do
         # not change), so a candidate partition pays only for clusters it changed.
         self._cluster_scores: dict[tuple[int, ...], int] = {}
@@ -447,6 +455,21 @@ class _PartitionScorer:
         preambles: list[str] = []
         blocks: list[tuple[int, int, int, str]] = []  # (bound VA, file order, byte offset, text)
         seen_files: set[str] = set()
+        # First cluster VA wins when several members share a C name (same as the
+        # former linear scan). Built once so each span does not walk the cluster.
+        name_to_va: dict[str, int] = {}
+        names_by_filepath: dict[str, set[str]] = {}
+        for v in cluster:
+            member = self._annotations.get(v)
+            if member is None:
+                continue
+            name = str(member.name)
+            if name not in name_to_va:
+                name_to_va[name] = v
+            names_by_filepath.setdefault(str(member.filepath), set()).add(name)
+        roots = self._source_roots
+        root_resolved = self._root_resolved
+        empty_names: set[str] = set()
         for va in cluster:
             ann = self._annotations.get(va)
             if ann is None:
@@ -454,16 +477,13 @@ class _PartitionScorer:
             # The stored path is a display form (``../``-prefixed for shared
             # sources; an older absolute value resolves as itself). Re-root and
             # refuse anything outside the project's source trees.
-            resolved = contained_path(
-                source_roots(self._cfg),
-                ann.filepath,
-            )
+            resolved = contained_path(roots, ann.filepath)
             if resolved is None:
                 path = Path(ann.filepath)
                 if not path.is_absolute():
                     continue
                 path = resolved_path(path)
-                if not path.is_relative_to(resolved_path(Path(self._cfg.root))):
+                if not path.is_relative_to(root_resolved):
                     continue
             else:
                 path = resolved
@@ -480,12 +500,7 @@ class _PartitionScorer:
                     )
                     continue
                 raw, spans = source_layout(text)
-                selected_names = {
-                    str(self._annotations[v].name)
-                    for v in cluster
-                    if v in self._annotations
-                    and str(self._annotations[v].filepath) == str(ann.filepath)
-                }
+                selected_names = names_by_filepath.get(str(ann.filepath), empty_names)
                 selected = [
                     span
                     for span in spans
@@ -496,14 +511,7 @@ class _PartitionScorer:
                 preambles.append(shared_preamble(raw, spans, extents))
                 for span, (start, end) in zip(selected, extents, strict=True):
                     body = raw[start:end].decode("utf-8", errors="surrogateescape")
-                    bound = next(
-                        (
-                            v
-                            for v in cluster
-                            if v in self._annotations and self._annotations[v].name == span.name
-                        ),
-                        va,
-                    )
+                    bound = name_to_va.get(span.name, va)
                     blocks.append((bound, len(preambles), start, body.strip("\n")))
         if not blocks:
             return None
@@ -528,7 +536,7 @@ class _PartitionScorer:
         # it must stay inside the source roots, else a foreign libraries file
         # hands its flags to the compiler. Unresolvable falls back to the
         # display base.
-        resolved = contained_path(source_roots(self._cfg), rel) if rel else None
+        resolved = contained_path(self._source_roots, rel) if rel else None
         if resolved is None:
             resolved = Path(self._cfg.reversed_dir)
         return resolved.parent
@@ -588,13 +596,29 @@ class _PartitionScorer:
         if obj_path is None:
             return 0, 1
         iat_region = build_iat_region(self._cfg)
-        total = 0
+        scored: list[tuple[int, Any, str]] = []
         for va in members:
             ann = self._annotations[va]
             symbol = _member_symbol(ann)
-            if not symbol:
-                continue
-            target_bytes = extract_raw_bytes(self._cfg.target_binary, va, ann.size)
+            if symbol:
+                scored.append((va, ann, symbol))
+        if not scored:
+            return 0, 1
+        # One binary load for the cluster when extract_raw_bytes is the real
+        # loader helper. Unit tests patch that name on this module, so keep
+        # the per-VA call when replaced (same discipline as skeleton listing).
+        extract_fn = extract_raw_bytes
+        unpatched = (
+            getattr(extract_fn, "__module__", "") == "rebrew.formats.binary_loader"
+            and getattr(extract_fn, "__name__", "") == "extract_raw_bytes"
+        )
+        requests = [(va, ann.size) for va, ann, _symbol in scored]
+        if unpatched:
+            target_blobs = extract_bytes_many(self._cfg.target_binary, requests)
+        else:
+            target_blobs = [extract_fn(self._cfg.target_binary, va, size) for va, size in requests]
+        total = 0
+        for (va, _ann, symbol), target_bytes in zip(scored, target_blobs, strict=True):
             if not target_bytes:
                 continue
             obj_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, symbol)

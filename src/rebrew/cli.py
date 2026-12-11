@@ -1449,7 +1449,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 _invocation_json_mode = bool(ctx.params["json_output"])
         return original_invoke(ctx)
 
-    cmd.invoke = invoke  # type: ignore[method-assign]
+    cmd.invoke = invoke
     original_parse_for_output = cmd.parse_args
 
     def parse_args_for_output(ctx: TyperContext, args: list[str]) -> list[str]:
@@ -1461,7 +1461,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             args = _help_args(cmd, args, ctx)
         return original_parse_for_output(ctx, args)
 
-    cmd.parse_args = parse_args_for_output  # type: ignore[method-assign]
+    cmd.parse_args = parse_args_for_output
     if not getattr(cmd.format_help, "_rebrew_rich_help_hook", False):
         original_format_help = cmd.format_help
 
@@ -1470,7 +1470,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             original_format_help(ctx, formatter)
 
         _format_help_with_rich.__dict__["_rebrew_rich_help_hook"] = True
-        cmd.format_help = _format_help_with_rich  # type: ignore[method-assign]
+        cmd.format_help = _format_help_with_rich
     cmd.context_settings.setdefault("help_option_names", ["--help", "-h"])
     target_option = next(
         (
@@ -1554,7 +1554,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                     raise
                 _list_targets(ctx, argv[:-1])
 
-        cmd.parse_args = parse_args  # type: ignore[method-assign]
+        cmd.parse_args = parse_args
         cmd.__dict__["_rebrew_target_listing"] = True
     for key, flags in (
         ("version", ("--version",)),
@@ -1577,7 +1577,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             option.metavar = ""
         return option
 
-    cmd.get_help_option = get_help_option  # type: ignore[method-assign]
+    cmd.get_help_option = get_help_option
     for param in cmd.params:
         if isinstance(param, TyperOption) and param.metavar is None:
             if param.is_flag and not param.count:
@@ -1634,7 +1634,7 @@ class VersionedGroup(TyperGroup):
     """
 
     @override
-    def get_command(self, ctx: TyperContext, name: str) -> TyperBaseCommand | None:  # ty: ignore[lost-keyword-for-regular-parameter]
+    def get_command(self, ctx: TyperContext, name: str) -> TyperBaseCommand | None:  # ty: ignore[lost-keyword-for-regular-parameter] -- click override; positional name matches BaseCommand
         """Resolve *name*, injecting shared global options into the command."""
         cmd = super().get_command(ctx, name)
         return None if cmd is None else add_global_options(cmd)
@@ -1728,7 +1728,7 @@ def exit_130_on_interrupt(cmd: TyperBaseCommand) -> TyperBaseCommand:
             _report_interrupt()
             raise SystemExit(EXIT_INTERRUPTED) from None
 
-    cmd.invoke = invoke  # type: ignore[method-assign]
+    cmd.invoke = invoke
     return cmd
 
 
@@ -2162,14 +2162,18 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     # ``_foo``).  The EXACT stem must win over an underscore variant: comparing
     # both sides stripped made `__foo.c`/`_foo.c` (path order 0x5F) beat
     # `foo.c`, so the wrong file was compiled and its VA got the STATUS write.
-    arg_norm = unicodedata.normalize("NFC", source_arg)
+    # ASCII paths are already NFC: skip normalize on the common per-source walk.
+    def _nfc(value: str) -> str:
+        return value if value.isascii() else unicodedata.normalize("NFC", value)
+
+    arg_norm = _nfc(source_arg)
     arg_p = Path(arg_norm)
     target_stem = arg_p.stem if arg_norm.casefold().endswith((".c", ".cpp", ".cxx")) else arg_norm
     arg_stem = target_stem.lstrip("_")
     # One pass, priority preserved: a full or source-root-relative path
     # beats a bare file name beats an exact stem beats an underscore stem.
     # First match per tier wins (sources is pre-sorted).
-    arg_name = unicodedata.normalize("NFC", arg_p.name)
+    arg_name = _nfc(arg_p.name)
     _path: Path | None = None
     _name: Path | None = None
     _stem: Path | None = None
@@ -2181,13 +2185,14 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
             with contextlib.suppress(ValueError, TypeError):
                 _rel = src.relative_to(src_dir)
                 spellings += [str(_rel), _rel.as_posix()]
-            if any(unicodedata.normalize("NFC", s) == arg_norm for s in spellings):
+            if any(_nfc(s) == arg_norm for s in spellings):
                 _path = src
-        if _name is None and unicodedata.normalize("NFC", src.name) in (arg_norm, arg_name):
+        if _name is None and _nfc(src.name) in (arg_norm, arg_name):
             _name = src
-        if _stem is None and unicodedata.normalize("NFC", src.stem) == target_stem:
+        src_stem_nfc = _nfc(src.stem)
+        if _stem is None and src_stem_nfc == target_stem:
             _stem = src
-        if _under is None and unicodedata.normalize("NFC", src.stem).lstrip("_") == arg_stem:
+        if _under is None and src_stem_nfc.lstrip("_") == arg_stem:
             _under = src
         if _path is not None:
             break

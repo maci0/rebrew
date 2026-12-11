@@ -43,6 +43,27 @@ sha256_of() {
   fi
 }
 
+# Preflight curl, tar, java, and flock like apt-get in tools/ci_apt_install.sh
+# and git in tools/ci_clone_resembl.sh. A missing tool would exhaust retries
+# and mimic a mirror failure; without flock, parallel installers sharing dest
+# race ``rm -rf dest`` against each other's publish.
+for tool in curl tar java flock; do
+  if ! command -v "${tool}" >/dev/null 2>&1; then
+    echo "ERROR: ${tool} not on PATH, so vnu cannot be installed" >&2
+    echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04); java comes from the JDK the test job installs." >&2
+    exit 1
+  fi
+done
+
+# Serialize concurrent installers sharing dest (make -j / parallel CI cache
+# restores): without this, one helper's ``rm -rf dest`` races another's
+# publish and leaves a missing or half-installed tree for a peer that already
+# returned the path. Re-check the warm pin under the lock so a peer that
+# finished while we waited is reused instead of wiped.
+mkdir -p -- "$(dirname -- "${dest}")"
+exec 9>"$(dirname -- "${dest}")/.vnu.install.lock"
+flock 9
+
 # Already installed and matching both pins: nothing to download. The
 # launcher is a generated script that only execs the jar beside it, so
 # its own digest proves nothing; verify the jar it runs. A cached tree
@@ -73,24 +94,20 @@ if [[ -x "${bin_dir}/vnu" ]]; then
   rm -rf -- "${dest}"
 fi
 
-# Preflight curl, tar or java like apt-get in tools/ci_apt_install.sh and git in
-# tools/ci_clone_resembl.sh. A missing tool would exhaust retries and mimic a mirror failure.
-for tool in curl tar java; do
-  if ! command -v "${tool}" >/dev/null 2>&1; then
-    echo "ERROR: ${tool} not on PATH, so vnu cannot be installed" >&2
-    echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04); java comes from the JDK the test job installs." >&2
-    exit 1
-  fi
-done
-
 # Extract into a sibling directory, move it into place, then check the version.
 # mktemp -d, not a predictable "<dest>.incoming.$$": the PID is guessable, so
 # another local user could pre-plant a symlink there and the tar extraction
 # below would write the jar outside dest (and cleanup would not undo it).
-mkdir -p -- "$(dirname -- "${dest}")"
 staging="$(mktemp -d -- "$(dirname -- "${dest}")/.vnu.incoming.XXXXXX")"
 archive="${staging}.download.tgz"
+# Set around the dest publish below: a kill between ``rm -rf dest`` and
+# ``mv staging dest`` must not also wipe staging, or neither the previous
+# install nor the verified tree survives.
+_publish_displaced=0
 cleanup() {
+  if [[ "${_publish_displaced}" -eq 1 && -e "${staging}" ]]; then
+    mv -- "${staging}" "${dest}" 2>/dev/null || true
+  fi
   rm -f -- "${archive}"
   rm -rf -- "${staging}"
 }
@@ -135,8 +152,10 @@ exec java -jar "$(dirname -- "${BASH_SOURCE[0]}")/../vnu.jar" "$@"
 LAUNCHER
     chmod +x "${staging}/vnu-runtime-image/bin/vnu"
     rm -f -- "${archive}"
+    _publish_displaced=1
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    _publish_displaced=0
     have="$("${bin_dir}/vnu" --version 2>/dev/null || true)"
     if [[ "${have}" != "${VNU_VERSION}"* ]]; then
       echo "vnu reports '${have:-unknown}', expected ${VNU_VERSION}" >&2

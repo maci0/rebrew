@@ -73,6 +73,37 @@ sha256_of() {
   fi
 }
 
+# Preflight curl, python3, and flock like apt-get in tools/ci_apt_install.sh
+# and git in tools/ci_clone_resembl.sh. A missing tool would exhaust retries
+# and mimic a mirror failure; without flock, parallel installers sharing dest
+# race ``rm -rf dest`` against each other's publish. python3 extracts the one
+# verified member without a zip CLI dependency (and without trusting member
+# paths).
+if ! command -v curl >/dev/null 2>&1; then
+  echo "ERROR: curl not on PATH, so bun cannot be installed" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "ERROR: python3 not on PATH, so the bun archive cannot be unpacked" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
+  exit 1
+fi
+if ! command -v flock >/dev/null 2>&1; then
+  echo "ERROR: flock not on PATH, so concurrent bun installs cannot be serialized" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04; util-linux)." >&2
+  exit 1
+fi
+
+# Serialize concurrent installers sharing dest (make -j / parallel CI cache
+# restores): without this, one helper's ``rm -rf dest`` races another's
+# publish and leaves a missing or half-installed tree for a peer that already
+# returned the path. Re-check the warm pin under the lock so a peer that
+# finished while we waited is reused instead of wiped.
+mkdir -p -- "$(dirname -- "${dest}")"
+exec 9>"$(dirname -- "${dest}")/.bun.install.lock"
+flock 9
+
 # Already installed and matching both pins: skip download. Version alone
 # is no pin: a restored cache, hand-placed or tampered binary can print
 # it with different bytes, and the tests would run unchecked code under the pinned name.
@@ -92,30 +123,21 @@ if [[ -x "${bin_dir}/bun" ]]; then
   rm -rf -- "${dest}"
 fi
 
-# Preflight curl and python3 like apt-get in tools/ci_apt_install.sh and git
-# in tools/ci_clone_resembl.sh. A missing tool would exhaust retries and
-# mimic a mirror failure. python3 extracts the one verified member without
-# a zip CLI dependency (and without trusting member paths).
-if ! command -v curl >/dev/null 2>&1; then
-  echo "ERROR: curl not on PATH, so bun cannot be installed" >&2
-  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
-  exit 1
-fi
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "ERROR: python3 not on PATH, so the bun archive cannot be unpacked" >&2
-  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
-  exit 1
-fi
-
 # A version- or digest-mismatched install was removed above. Stage its replacement
 # beside dest and move it into place only after both checks pass.
 # mktemp -d, not a predictable "<dest>.incoming.$$": the PID is guessable, so
 # another local user could pre-plant a symlink there and the mv below would
 # write the verified binary outside dest (and cleanup would not undo it).
-mkdir -p -- "$(dirname -- "${dest}")"
 staging="$(mktemp -d -- "$(dirname -- "${dest}")/.bun.incoming.XXXXXX")"
 archive="${staging}.download.zip"
+# Set around the dest publish below: a kill between ``rm -rf dest`` and
+# ``mv staging dest`` must not also wipe staging, or neither the previous
+# install nor the verified binary survives.
+_publish_displaced=0
 cleanup() {
+  if [[ "${_publish_displaced}" -eq 1 && -e "${staging}" ]]; then
+    mv -- "${staging}" "${dest}" 2>/dev/null || true
+  fi
   rm -f -- "${archive}"
   rm -rf -- "${staging}"
 }
@@ -182,8 +204,10 @@ PYEOF
       echo "re-check BUN_VERSION before trusting this gate." >&2
       exit 1
     fi
+    _publish_displaced=1
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    _publish_displaced=0
     # Name the cold install like REUSED-bun: CACHE-MISS alone left a fresh
     # download reading as an unnamed success in the step log.
     echo "INSTALLED-bun: ${BUN_VERSION} at ${dest} (version+sha256 verified)" >&2

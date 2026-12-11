@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 lazy import filecmp
 lazy import shutil
-lazy import unicodedata
 lazy from typing import Any
 
 import typer
@@ -60,7 +59,6 @@ lazy from rebrew.config import (
     target_module,
     validate_target_name,
 )
-lazy from rebrew.formats.binary_loader import is_mz, is_ne
 lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
@@ -531,6 +529,7 @@ def prune_stale_stubs(
     """
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.anchors import address_comment
+    from rebrew.metadata.document import nfc_module
     from rebrew.metadata.functions import delete_entries_batch, identity_file, load_metadata
 
     previous = (
@@ -562,7 +561,7 @@ def prune_stale_stubs(
     # One read of the function table. get_entry copies its row, so a stub
     # each paid for a copy of fields this loop only compares.
     metadata = load_metadata(meta_base, deepcopy=False)
-    module_key = unicodedata.normalize("NFC", target_module_name)
+    module_key = nfc_module(target_module_name)
     # Explicit module: comment format does not depend on the stub path, so
     # resolve once instead of re-walking the project config per candidate.
     syntax = address_comments_for_file(src_dir / "fcn.c", module=target_module_name)
@@ -679,17 +678,46 @@ def _read_prior_inventory(path: Path) -> list[Any] | _UnreadableInventory | None
     return data
 
 
+# One format probe per intake binary: warn, suggest, and arch recording
+# each used to call detect_format_and_arch (is_ne + is_mz + LIEF) separately.
+_FORMAT_PROBE: (
+    tuple[str, tuple[int, int, int, int] | None, tuple[str | None, str | None]] | None
+) = None
+
+
+def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
+    """``(format, arch)`` from the header, memoized for this process by path+stat."""
+    global _FORMAT_PROBE
+    from rebrew.formats.binary_loader import detect_format_and_arch
+
+    key = str(bin_path)
+    try:
+        st = bin_path.stat()
+        stamp: tuple[int, int, int, int] | None = (
+            st.st_mtime_ns,
+            st.st_size,
+            st.st_ino,
+            st.st_ctime_ns,
+        )
+    except OSError:
+        stamp = None
+    cached = _FORMAT_PROBE
+    if cached is not None and cached[0] == key and cached[1] == stamp:
+        return cached[2]
+    try:
+        result: tuple[str | None, str | None] = detect_format_and_arch(bin_path)
+    except OSError, ValueError, FileNotFoundError:
+        result = (None, None)
+    _FORMAT_PROBE = (key, stamp, result)
+    return result
+
+
 def _native_format_and_arch(bin_path: Path) -> tuple[str, str] | None:
     """``(format, arch)`` from the header when it is not the ``pe``/``x86_32``
     that ``rebrew init`` assumes, else None (also for an unknown format or
     machine, which keeps init's default)."""
-    from rebrew.formats.binary_loader import detect_format_and_arch
-
-    try:
-        fmt, arch = detect_format_and_arch(bin_path)
-    except OSError, ValueError:
-        return None
-    if arch is None or (fmt, arch) == ("pe", "x86_32"):
+    fmt, arch = _probe_format_and_arch(bin_path)
+    if fmt is None or arch is None or (fmt, arch) == ("pe", "x86_32"):
         return None
     return fmt, arch
 
@@ -764,12 +792,20 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
         return
     from rebrew.init import warn_profile_family_mismatch, warn_profile_mismatch
 
-    if is_ne(binary):
+    # Shared with arch recording below: one detect_format_and_arch per binary.
+    fmt, arch = _probe_format_and_arch(binary)
+    if fmt is None and arch is None:
+        arch = tc.arch
+    if fmt == "ne":
         warn_profile_mismatch(profile, "ne", "x86_16")
-    elif is_mz(binary):
+    elif fmt == "mz":
         warn_profile_mismatch(profile, "mz", "x86_16")
-    elif tc.arch:
-        warn_profile_mismatch(profile, "pe", tc.arch)
+    else:
+        # Keep the historical "pe" label for every non-NE/MZ format so
+        # warn_profile_mismatch messages stay byte-identical.
+        resolved_arch = arch or tc.arch
+        if resolved_arch:
+            warn_profile_mismatch(profile, "pe", resolved_arch)
     warn_profile_family_mismatch(profile, tc)
     notes.append(
         f"explicit --toolchain {profile} — alignment with the detected "
@@ -898,15 +934,15 @@ def main(
 
     project = Path(".")
     # Record the detected format and architecture before discovery.
-
-    if is_ne(bin_path):
+    # Hits the process memo when warn/suggest already probed this binary.
+    fmt, arch = _probe_format_and_arch(bin_path)
+    if fmt == "ne":
         _set_target_arch(project, target_name, "x86_16", fmt="ne")
         notes.append("16-bit NE target — target arch set to x86_16 (CS_MODE_16)")
-    elif is_mz(bin_path):
+    elif fmt == "mz":
         _set_target_arch(project, target_name, "x86_16", fmt="mz")
         notes.append("plain DOS MZ target — target arch set to x86_16 (CS_MODE_16)")
-    elif native := _native_format_and_arch(bin_path):
-        fmt, arch = native
+    elif fmt is not None and arch is not None and (fmt, arch) != ("pe", "x86_32"):
         _set_target_arch(project, target_name, arch, fmt=fmt)
         notes.append(f"{fmt} {arch} target — target format and arch set from the header")
 

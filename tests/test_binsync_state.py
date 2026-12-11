@@ -455,3 +455,44 @@ class TestPeerDir:
         for peer in ("..", "../evil", "/etc", "a/b", "", ".", "a\\b"):
             with pytest.raises(ValueError, match="invalid BinSync peer name"):
                 _peer_dir(cfg, state_dir, peer)  # ty: ignore[invalid-argument-type]
+
+
+class TestNormalizeSyncValueSizes:
+    """Negative and truncating sizes must not enter synced metadata."""
+
+    def test_negative_size_raises(self) -> None:
+        from rebrew.binsync import state
+
+        with pytest.raises(ValueError, match="non-negative size"):
+            state.normalize_sync_value("size", -3)
+
+    def test_truncating_float_size_raises(self) -> None:
+        from rebrew.binsync import state
+
+        with pytest.raises(ValueError, match="expected int size"):
+            state.normalize_sync_value("size", 12.9)
+
+    def test_negative_stack_var_size_becomes_zero(self) -> None:
+        from rebrew.binsync import state
+
+        out = state.normalize_sync_value(
+            "stack_vars",
+            {"-4": {"name": "ret", "type": "int", "size": -8}},
+        )
+        assert out["-4"]["size"] == 0
+
+
+class TestNormalizeStackVars:
+    def test_negative_and_truncating_sizes_become_zero(self) -> None:
+        from rebrew.binsync.importer import normalize_stack_vars
+
+        out = normalize_stack_vars(
+            {
+                "0": {"name": "a", "type": "int", "size": -3},
+                "4": {"name": "b", "type": "int", "size": 12.9},
+                "8": {"name": "c", "type": "int", "size": 4},
+            }
+        )
+        assert out["0"]["size"] == 0
+        assert out["4"]["size"] == 0
+        assert out["8"]["size"] == 4

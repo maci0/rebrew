@@ -47,7 +47,8 @@ def main(
         documents: dict[str, CoverageSnapshot] = {}
         unreadable: list[str] = []
         for path in sorted(snapshots.glob("coverage-*.toml")):
-            name = unicodedata.normalize("NFC", path.stem.removeprefix("coverage-"))
+            stem = path.stem.removeprefix("coverage-")
+            name = stem if stem.isascii() else unicodedata.normalize("NFC", stem)
             if target is not None and name != target:
                 continue
             try:

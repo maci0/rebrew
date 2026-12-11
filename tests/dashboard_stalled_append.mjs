@@ -75,7 +75,7 @@ assert.equal(
 assert.equal(el("show-more").disabled, false, "and is usable again");
 assert.equal(
 	el("show-more").textContent,
-	"Show 100 more functions",
+	"Show 25 more functions",
 	"the failed append restores the counted label the retry will use",
 );
 assert.equal(

@@ -273,9 +273,7 @@ def _detect_toolchain_core(
         if b"Borland Delphi" in raw:
             delphi_hits = ["Borland Delphi"]
         else:
-            delphi_hits = [
-                m.decode() for m in DELPHI_MARKERS_BYTES if m in raw
-            ][:3]
+            delphi_hits = [m.decode() for m in DELPHI_MARKERS_BYTES if m in raw][:3]
     # One joined haystack for every marker family: each marker was
     # any-marker-in-each-string, i.e. markers x strings substring scans.
     joined_strings = "\x00".join(strings)

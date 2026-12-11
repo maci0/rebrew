@@ -878,9 +878,7 @@ def test_equal_and_masked_count_forced_vector_and_fallback_match_scalar(
         right_b = bytes(right)
         take = rng.randint(0, min(len(left), len(right_b)))
         relocs = [rng.randint(-2, take + 2) for _ in range(rng.randint(0, 5))]
-        widths = {
-            r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5
-        }
+        widths = {r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5}
         cases.append((left, right_b, take, relocs, widths))
 
     monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
@@ -903,6 +901,117 @@ def test_equal_and_masked_count_forced_vector_and_fallback_match_scalar(
             assert _equal_byte_count(left, right, n) != want_eq - 1
         if want_masked:
             assert _masked_equal_count(left, right, n, relocs, widths) != want_masked - 1
+
+
+def test_reloc_lane_helpers_cap_short_views_on_forced_vector_and_scalar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Oversized ``n`` / ``min_len`` caps to both buffers on every forced lane.
+
+    ``_equal_byte_count``, ``_masked_equal_count`` and
+    ``_infer_aligned_zero_slots`` clamp the requested window to
+    ``min(request, len(left), len(right))`` so a short view never raises in
+    NumPy ``frombuffer`` while the scalar walk under-reads (or, for equal
+    count, ``zip(..., strict=True)`` rejects unequal slices). The ambient
+    forced-lane cases above keep ``n`` inside both lengths, so a missing
+    clamp stays silent. Force each form on unequal buffers, ``n`` past both
+    ends, empty-vs-nonzero requests, and a partial tail dword; dropping one
+    inferred slot or under-counting by one is a planted fault the compare
+    must reject.
+    """
+    import random
+    import struct
+
+    import rebrew.utils as utils
+    from rebrew.compare.coff_reloc import (
+        _equal_byte_count,
+        _infer_aligned_zero_slots,
+        _masked_equal_count,
+    )
+
+    rng = random.Random(59)
+
+    def _scalar_equal(left: bytes, right: bytes, n: int) -> int:
+        n = min(n, len(left), len(right))
+        if n <= 0:
+            return 0
+        return sum(a == b for a, b in zip(left[:n], right[:n], strict=True))
+
+    def _scalar_masked(
+        obj: bytes, tgt: bytes, n: int, relocs: list[int], widths: dict[int, int]
+    ) -> int:
+        n = min(n, len(obj), len(tgt))
+        if n <= 0:
+            return 0
+        masked: set[int] = set()
+        for r in relocs:
+            if 0 <= r < n:
+                masked.update(range(r, min(r + widths.get(r, 4), n)))
+        return sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
+
+    def _scalar_zeros(obj: bytes, tgt: bytes, min_len: int) -> list[int]:
+        min_len = min(min_len, len(obj), len(tgt))
+        if min_len < 4:
+            return []
+        zero = b"\x00" * 4
+        return [
+            i for i in range(0, min_len - 3, 4) if obj[i : i + 4] == zero and tgt[i : i + 4] != zero
+        ]
+
+    cases: list[tuple[bytes, bytes, int, list[int], dict[int, int]]] = [
+        (b"", b"", 8, [], {}),
+        (b"\x01\x02", b"\x01\x02\x03\x04", 16, [0, 1], {0: 4}),
+        (b"\xaa" * 5, b"\xaa" * 3, 99, [-1, 2, 4], {2: 8}),
+        (b"\x00" * 6, b"\x01\x00\x00\x00\x02\x00", 6, [], {}),
+        (b"\x00" * 4 + b"\xff", b"\x09\x00\x00\x00\xff", 100, [0], {}),
+    ]
+    for _ in range(30):
+        n_left = rng.randint(0, 48)
+        n_right = max(0, n_left + rng.choice([-7, -3, -1, 0, 0, 1, 5, 11]))
+        left = bytearray(rng.randbytes(n_left))
+        right = bytearray(rng.randbytes(n_right))
+        # Plant aligned zero dwords so inference has work on short views.
+        for at in (0, 4, 8):
+            if at + 4 <= n_left and at + 4 <= n_right:
+                left[at : at + 4] = b"\x00" * 4
+                right[at : at + 4] = struct.pack("<I", rng.randrange(1, 1 << 32))
+        take = rng.choice(
+            [
+                0,
+                min(n_left, n_right),
+                max(n_left, n_right) + rng.randint(1, 17),
+                max(n_left, n_right, 1) * 2,
+            ]
+        )
+        relocs = [rng.randint(-2, take + 2) for _ in range(rng.randint(0, 4))]
+        widths = {r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5}
+        cases.append((bytes(left), bytes(right), take, relocs, widths))
+
+    monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+    monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+    for left, right, n, relocs, widths in cases:
+        assert _equal_byte_count(left, right, n) == _scalar_equal(left, right, n)
+        assert _masked_equal_count(left, right, n, relocs, widths) == _scalar_masked(
+            left, right, n, relocs, widths
+        )
+        assert _infer_aligned_zero_slots(left, right, n) == _scalar_zeros(left, right, n)
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+    for left, right, n, relocs, widths in cases:
+        want_eq = _scalar_equal(left, right, n)
+        want_masked = _scalar_masked(left, right, n, relocs, widths)
+        want_zeros = _scalar_zeros(left, right, n)
+        assert _equal_byte_count(left, right, n) == want_eq
+        assert _masked_equal_count(left, right, n, relocs, widths) == want_masked
+        assert _infer_aligned_zero_slots(left, right, n) == want_zeros
+        if want_eq:
+            assert _equal_byte_count(left, right, n) != want_eq - 1
+        if want_masked:
+            assert _masked_equal_count(left, right, n, relocs, widths) != want_masked - 1
+        # Planted fault: dropping the first inferred slot must fail the exact compare.
+        if want_zeros:
+            assert _infer_aligned_zero_slots(left, right, n) != want_zeros[1:]
 
 
 @pytest.mark.parametrize("strict", [False, True])

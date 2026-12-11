@@ -255,7 +255,6 @@ def promote_linked_exact(
             if last_change_ns(source.stat()) > built_mtime:
                 _keep(row, "source newer than the built image")
                 continue
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(getattr(entry, "size", 0) or 0) or 0
             if size > 0:
                 if not infos_loaded:

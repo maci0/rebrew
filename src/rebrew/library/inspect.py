@@ -124,8 +124,6 @@ def inspect_import(member: str, body: bytes) -> dict[str, Any]:
 def _section_row(index: int, section: Any) -> dict[str, Any]:
     from rebrew.utils import try_parse_int
 
-    # try_parse_int: bare int() truncates a float characteristics/size and
-    # raises on None/NaN, aborting the archive listing mid-member.
     chars = try_parse_int(section.characteristics) or 0
     align_bits = (chars >> _SCN_ALIGN_SHIFT) & _SCN_ALIGN_MASK
     size = try_parse_int(section.sizeof_raw_data)
@@ -161,8 +159,6 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
     for sym, name in zip(symbols, names, strict=True):
         if sym.storage_class != external:
             continue
-        # try_parse_int: bare int() truncates a float section index/value
-        # and raises on None/NaN, aborting the archive listing.
         index = try_parse_int(sym.section_idx)
         if index is None:
             continue

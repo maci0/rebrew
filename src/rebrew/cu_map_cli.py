@@ -68,9 +68,8 @@ def report_cu_map(
     total_funcs = len(registry)
     clustered_count = len(clustered_vas)
     total_clusters = len(clusters)
-    paged = clusters[offset:]
-    if limit is not None:
-        paged = paged[:limit]
+    # One slice: avoid copying the whole tail when only a page is shown.
+    paged = clusters[offset : None if limit is None else offset + limit]
     truncated = page_truncated(total_clusters, offset, len(paged))
 
     if json_output:
@@ -127,7 +126,6 @@ def report_cu_map(
         va_start = cluster.functions[0]
         va_end_va = cluster.functions[-1]
         last_entry = registry.get(va_end_va, {})
-        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         last_size = try_parse_int(last_entry.get("canonical_size", 0)) or 0
         va_end = va_end_va + last_size
 

@@ -25,6 +25,9 @@ from rebrew.compiler.toolchain import (
 )
 from rebrew.toolchain_cli.smoke import DOCKER_BUILD_TIMEOUT_S
 
+#: Dockerfile ENTRYPOINT wrapper; image-entrypoint gate scans every toolchain.
+_DOCKERFILE_ENTRYPOINT_RE = re.compile(r'^ENTRYPOINT \["([^"]+)"\]', re.MULTILINE)
+
 
 class _FakeProc:
     def __init__(self, rc: int = 0, out: str = "", err: str = "") -> None:
@@ -571,6 +574,30 @@ class TestRunToolchain:
         calls = _monkey_docker(monkeypatch)
         run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path)
         assert "--user" not in calls[0]
+
+    @pytest.mark.parametrize("runtime", ["docker", "/usr/bin/docker"])
+    def test_docker_native_posix_compile_runs_as_host_user(
+        self, tmp_path: Path, monkeypatch, runtime: str
+    ) -> None:
+        # Native POSIX containers (e.g. xt-xcc) have no Wine prefix; running as
+        # the host uid:gid lets them read/write 0700 mkdtemp workdirs on hosts
+        # whose uid differs from the image's default user.
+        spec = ToolchainSpec(
+            name="xcc",
+            image="rebrew/xtensa-xcc:latest",
+            binary="xt-xcc",
+            runtime="native",
+            flags_style="posix",
+        )
+        import os
+
+        calls = _monkey_docker(monkeypatch)
+        monkeypatch.setattr("rebrew.compiler.toolchain.container_runtime", lambda: runtime)
+        run_toolchain(spec, ["-c", "f.c"], workdir=tmp_path)
+        if hasattr(os, "getuid") and hasattr(os, "getgid"):
+            expected = f"{os.getuid()}:{os.getgid()}"
+            idx = calls[0].index("--user")
+            assert calls[0][idx + 1] == expected
 
     def test_docker_backend_uses_image_and_mount(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
@@ -2096,8 +2123,6 @@ class TestDockerfileSanity:
     def test_image_entrypoint_matches_dockerfile(self) -> None:
         """ToolchainSpec.image_entrypoint equals its Dockerfile's ENTRYPOINT
         wrapper, so the two cannot drift."""
-        import re
-
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         repo = self._repo()
@@ -2108,11 +2133,7 @@ class TestDockerfileSanity:
             dockerfile = repo / spec.family / verarch / "Dockerfile"
             if not dockerfile.is_file():
                 continue
-            match = re.search(
-                r'^ENTRYPOINT \["([^"]+)"\]',
-                dockerfile.read_text(encoding="utf-8"),
-                re.MULTILINE,
-            )
+            match = _DOCKERFILE_ENTRYPOINT_RE.search(dockerfile.read_text(encoding="utf-8"))
             assert match is not None, f"{dockerfile.relative_to(repo)}: no ENTRYPOINT line"
             assert spec.image_entrypoint == match.group(1), name
 

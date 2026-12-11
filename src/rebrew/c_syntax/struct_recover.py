@@ -185,7 +185,6 @@ TYPE_WIDTHS: dict[str, int] = {
     "long int": 4,
 }
 
-
 #: Words that make a multi-word spelling a primitive (``long long``,
 #: ``unsigned int``) rather than a struct name.
 _PRIMITIVE_WORDS = frozenset(
@@ -744,16 +743,28 @@ def parse_decomp_for_structs(
 # Synthesis + merge
 # ---------------------------------------------------------------------------
 
-
 _FIELD_TYPE_FOR: dict[int, str] = {1: "char", 2: "short", 4: "int", 8: "double"}
 
 
 def majority_width(slots: dict[int, int]) -> int:
-    """The most-observed width at an offset (ties → largest)."""
-    if len(slots) == 1:
-        return int(next(iter(slots)))
-    best = max(slots, key=lambda w: (slots[w], int(w)))
-    return int(best)
+    """The most-observed width at an offset (ties → largest).
+
+    ``int(1.5)`` truncates a corrupt float width to 1 and would emit a
+    ``char`` field for evidence that never claimed one. Only integral
+    positive widths compete.
+    """
+    from rebrew.utils import try_parse_int
+
+    scored: list[tuple[int, int]] = []
+    for raw_width, count in slots.items():
+        width = try_parse_int(raw_width)
+        obs = try_parse_int(count)
+        if width is None or width <= 0 or obs is None or obs <= 0:
+            continue
+        scored.append((obs, width))
+    if not scored:
+        return 0
+    return max(scored)[1]
 
 
 def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
@@ -765,8 +776,19 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
     is materialized from offset 0 via a gap when no evidence anchors it —
     never an invented field, which could overlap real evidence.
     """
-    if not all(type(k) is int for k in offsets):
-        offsets = {int(k): v for k, v in offsets.items()}
+    from rebrew.utils import try_parse_int
+
+    coerced: dict[int, dict[int, int]] = {}
+    for raw_off, slots in offsets.items():
+        offset = try_parse_int(raw_off)
+        if offset is None:
+            raise ValueError(f"{name}: non-integral field offset {raw_off!r}")
+        if offset in coerced:
+            raise ValueError(
+                f"{name}: duplicate field offset 0x{offset:x} after normalizing {raw_off!r}"
+            )
+        coerced[offset] = slots
+    offsets = coerced
     fields: list[str] = []
     prev_end = 0
     for offset, slots in sorted(offsets.items()):

@@ -27,7 +27,7 @@ production cache hit rates are unknown.
 | Surface | Entry points and scale |
 | --- | --- |
 | CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
-| Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 100 rows and append 100 (25-row slices). |
+| Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 100 rows and append 25 (25-row slices; shrinks as the live table grows). |
 | Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. The Go jobs service moved out of this repo in 6.98.0. |
 | Compilation and integrations | CMake and objdiff drivers, local compiler profiles, Docker/Podman/unshare, remote compile, metadata TOML/SQLite and optional PostgreSQL, Ghidra/BinSync, and optional model seeding. The Linux C namespace helper was built with the host compiler. There is no native GUI. |
 | Developer and release | `make test-one`, `test`, `coverage`, `pr-check`, wheel, sdist, SBOM and provenance targets. Inspected lint, tests, platforms, pre-commit, packaging, CLI contract and toolchain sync in the two workflow files. |
@@ -2912,13 +2912,13 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 10013 bytes br-11 against 11539 gzip-9. HTML shell and `/app.js` are
+measures 10032 bytes br-11 against 11551 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3558 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2944).
+Shell HTML (zstd-19): 3561 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2948).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged; spaces after a closing quote and
@@ -2931,7 +2931,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11227 bytes zstd / 10013 br / 11539 gzip, excluding the lazy
+totaled 11241 bytes zstd / 10032 br / 11551 gzip, excluding the lazy
 `/views.js` chunk (4130 zstd / 3609 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
@@ -2950,18 +2950,18 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11539 of 13600 budgeted body bytes, leaving 2061 (zstd 2373, br
-3587). With measured response headers (641 shell, 673 `/app.js`, each
-including `Server-Timing`) the two entry responses total about 12765 bytes,
+Gzip uses 11551 of 13600 budgeted body bytes, leaving 2049 (zstd 2359, br
+3568). With measured response headers (641 shell, 673 `/app.js`, each
+including `Server-Timing`) the two entry responses total about 12777 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
 asset. `test_cold_flight_fits_the_window_against_measured_headers` counts
 the real header block; read it when the fixed-reserve proxy is at its edge.
 
-Show-more steps by 100 rows (matching the first page) and the results
-scrollport is capped at 60vh on every viewport so `content-visibility` can
-skip offscreen rows against a real scrollport; a 250-row step still left a
-long task on every narrow 4×-CPU sample.
+Show-more steps by 25 rows (the first filtered page stays at 100) and the
+results scrollport is capped at 60vh on every viewport so
+`content-visibility` can skip offscreen rows against a real scrollport; a
+50-row step still left a long task on every narrow 4×-CPU sample.
 
 Every 200 answers `Server-Timing: route;dur=<ms>`, so the Network panel
 separates query from transfer and a slow route shows before the access log
@@ -3020,7 +3020,7 @@ zstd / 12806 gzip against the 13600 B budget (gzip room 794 B). Negative
 result: deduplicating near-identical JavaScript *raised* compressed size by
 340 B while removing 262 raw, because gzip matched the copies.
 
-First page default is 100 rows (Show more steps by 100). On 2000 synthetic
+First page default is 100 rows (Show more steps by 25). On 2000 synthetic
 functions, `/api/functions` CPU / 100: 500 rows 0.059 s / 32 KB → 100 rows
 0.026 s / 6 KB. Bootstrap uses a smaller first page
 (`_BOOTSTRAP_FUNCTION_LIMIT`, 40) because it is preloaded on the same cold
@@ -3035,33 +3035,35 @@ to absorb a growing first page. Gates:
 `test_bootstrap_paginates_past_its_first_page`.
 
 The initial render uses Show more's 25-row slices (`appendRows`), so first
-paint lands after one slice instead of the whole 100-row join; each slice
-re-reads the caller's stale probe, so a superseded first load stops instead
-of landing rows beside its replacement. Table virtualization and
+paint lands after one slice instead of the whole first-page join; each
+slice re-reads the caller's stale probe, so a superseded first load stops
+instead of landing rows beside its replacement. Table virtualization and
 cross-request pooling were not measured.
 
 Show-more appends insert slices with `scheduler.yield` between them when
 present (`appendRows`, shared by Functions/Globals/History; otherwise
 `requestAnimationFrame`, else a microtask). The cold first-page slice stays
-25 rows; once the live table has 200 or 400 rows the slice shrinks to 15 or
-10 so layout work per turn stays short as the table grows. Growing a
-non-empty tbody also yields once before the first insert so the Show-more
-"Loading…" label and `aria-busy` paint instead of sharing the click task
-with the first slice. Each slice re-reads the caller's seq/abort probe, so
-a superseded append stops instead of landing rows in the reset table, and
-counts advance only for inserted slices. The classic `/app.js` publishes
-chunk-shared bindings on `globalThis` (`PAGE_*`, `$`, `lz`, counters) so
-the real `import('/views.js')` module sees the same state the concatenated
-bun harness already shared by scope. Chromium (390 px, 4x CPU throttle,
+25 rows and matches `PAGE_STEP`; once the live table has 100, 250 or 400
+rows the slice shrinks to 15, 10 or 5 so layout work per turn stays short
+as the table grows. Growing a non-empty tbody also yields once before the
+first insert so the Show-more "Loading…" label and `aria-busy` paint
+instead of sharing the click task with the first slice. Each slice
+re-reads the caller's seq/abort probe, so a superseded append stops
+instead of landing rows in the reset table, and counts advance only for
+inserted slices. The classic `/app.js` publishes chunk-shared bindings on
+`globalThis` (`PAGE_*`, `$`, `lz`, counters) so the real
+`import('/views.js')` module sees the same state the concatenated bun
+harness already shared by scope. Chromium (390 px, 4x CPU throttle,
 40-row first paint then one 500-row append, longtask observer): the
 single-task insert ran 148-155 ms; 50-row slices once ran no long task over
 50 ms in either run (one 50 ms task in the pair), painted first new rows at
 47-83 ms vs 42-92 ms, and finished at 393-415 ms vs 211-262 ms. Later
 throttled traces still recorded a long task on every 500-row append, so the
-step dropped to 250 rows and the slice to 25, then adaptive sizing above.
-Total time buys responsiveness: click feedback and scrolling stay live
-during the append. Gates: the dashboard JS harness scripts (bun/node stub
-DOM, microtask fallback without `requestAnimationFrame`), and
+step dropped to 250, then 100, then 50, then 25 rows and the slice to 25,
+then adaptive sizing above. Total time buys responsiveness: click feedback
+and scrolling stay live during the append. Gates: the dashboard JS harness
+scripts (bun/node stub DOM, microtask fallback without
+`requestAnimationFrame`), and
 `test_append_chunk_and_show_more_step_stay_bounded`. The initial-window
 budget excludes the preloaded bootstrap from entry assets; the
 measured-header replay left 1106 B, more than the bootstrap's 776 B body at
@@ -3080,7 +3082,7 @@ only iOS Safari 12 and older while the stylesheet already requires Safari
 `test_entry_assets_fit_initial_congestion_window` forces the trade.
 
 At this checkpoint shell gzip is 3605 bytes (inline guard included) and
-`/app.js` gzip 7934 (full-line comments stripped from the served copy; the
+`/app.js` gzip 7946 (full-line comments stripped from the served copy; the
 harness source keeps them). Fixed `mtime=0` makes the bytes a function of
 content, so a restart never serves a different body under the same ETag.
 Gate:

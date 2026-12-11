@@ -492,14 +492,15 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             raise ValueError("verification input_hash must be a SHA256 digest")
         if writer not in _VERIF_WRITERS:
             raise ValueError("verification evidence is produced only by test/verify")
-        all_statuses = _ALL_VERIF_STATUSES
-        if all_statuses is None:
-            with _ALL_VERIF_STATUSES_LOCK:
-                if _ALL_VERIF_STATUSES is None:
-                    from rebrew.metadata.data import DATA_STATUSES
+        # Publish and load under the lock: an unlocked warm-path load can
+        # observe the frozenset reference before its body is visible under
+        # free-threading (same barrier rule as BinaryInfo.data).
+        with _ALL_VERIF_STATUSES_LOCK:
+            if _ALL_VERIF_STATUSES is None:
+                from rebrew.metadata.data import DATA_STATUSES
 
-                    _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
-                all_statuses = _ALL_VERIF_STATUSES
+                _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
+            all_statuses = _ALL_VERIF_STATUSES
         if raw_status in all_statuses:
             evidence_status = raw_status
         else:
@@ -1028,9 +1029,11 @@ def load_status_history(directory: Path | str | Any, module: str) -> list[dict[s
         if owner != module:
             continue
         # Most rows have no history; skip the empty merge (validate+dedup+sort)
-        # that used to run once per function in the module.
+        # that used to run once per function in the module. Only None/[] are
+        # empty: other falsy non-lists must still reach _merge_status_history
+        # so corrupt stores raise instead of vanishing.
         history = entry.get("status_history")
-        if not history:
+        if history is None or history == []:
             continue
         for event in _merge_status_history(history, []):
             rows.append({"va": va, **event})
@@ -1211,9 +1214,14 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
 
 def stored_file_matches(stored: str, rel: str) -> bool:
     """True when two metadata-root-relative source identities are equal."""
-    return bool(stored) and unicodedata.normalize(
-        "NFC", stored.replace("\\", "/")
-    ) == unicodedata.normalize("NFC", rel.replace("\\", "/"))
+    if not stored:
+        return False
+    left = stored.replace("\\", "/") if "\\" in stored else stored
+    right = rel.replace("\\", "/") if "\\" in rel else rel
+    # ASCII paths are already NFC; skip normalize on the common identity probe.
+    if left.isascii() and right.isascii():
+        return left == right
+    return unicodedata.normalize("NFC", left) == unicodedata.normalize("NFC", right)
 
 
 def record_function_identity(

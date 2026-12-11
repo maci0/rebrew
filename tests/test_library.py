@@ -369,10 +369,16 @@ class TestLibraryCli:
                 blocked.set()
             real_flock(handle, operation)
 
-        writer = threading.Thread(
-            target=lambda: results.append(self._invoke("set", str(lib), "--cflags", "/O1")),
-            daemon=True,
-        )
+        from thread_util import join_all
+
+        results_lock = threading.Lock()
+
+        def _write() -> None:
+            result = self._invoke("set", str(lib), "--cflags", "/O1")
+            with results_lock:
+                results.append(result)
+
+        writer = threading.Thread(target=_write, daemon=True)
         try:
             with file_lock(lockfile):
                 monkeypatch.setattr(fcntl, "flock", observe_contention)
@@ -382,8 +388,7 @@ class TestLibraryCli:
                 meta.write_text('toolchain = "msvc-6.0-sp6"\n', encoding="utf-8")
         finally:
             if writer.ident is not None:
-                writer.join(10)
-        assert not writer.is_alive()
+                join_all([writer], timeout=10)
         (result,) = results
         assert result.exit_code == 0, result.output
         assert parse_library_metadata(meta) == {"toolchain": "msvc-6.0-sp6", "cflags": "/O1"}

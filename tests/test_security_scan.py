@@ -342,7 +342,14 @@ class TestSecurityScanCli:
         full = runner.invoke(rebrew.app.main.app, ["source", "security", str(tmp_path), "--json"])
         assert full.exit_code == 0, full.output
         all_findings = cli_payload(full)["findings"]
-        assert len(all_findings) >= 2
+        # strcpy/strcat/sprintf → three unbounded-copy + sprintf format-string.
+        # ``>= 2`` also passes after strcat or the format-string rule goes silent.
+        assert [f["rule"] for f in all_findings] == [
+            "unbounded-copy",
+            "unbounded-copy",
+            "format-string",
+            "unbounded-copy",
+        ]
         result = runner.invoke(
             rebrew.app.main.app,
             ["source", "security", str(tmp_path), "--json", "--offset", "0", "--limit", "1"],
@@ -458,11 +465,14 @@ class TestConcurrentQueryInit:
         try:
             security_scan._call_query = None
             queries: list[ts.Query] = []
+            queries_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                queries.append(security_scan._get_call_query(lang))
+                query = security_scan._get_call_query(lang)
+                with queries_lock:
+                    queries.append(query)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

@@ -598,7 +598,7 @@ class TestMutationRegistry:
             mutator._mutation_weight_list.cache_clear()
 
     def test_entry_point_mutation_added(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.matcher.mutator import _merge_entry_point_mutations
+        from rebrew.matcher.mutator import _BUILTIN_MUTATIONS, _merge_entry_point_mutations
 
         def _mut_plugin(s: str, rng: Any) -> str | None:
             return None
@@ -612,7 +612,9 @@ class TestMutationRegistry:
         )
         merged = _merge_entry_point_mutations()
         assert any(m is _mut_plugin for m in merged)
-        assert len(merged) > 100  # packaged operators still present
+        # ``> 100`` also passes a merge that dropped dozens of packaged
+        # operators while still looking "plural" beside the plugin.
+        assert len(merged) == len(_BUILTIN_MUTATIONS) + 1
 
     def test_refresh_mutations_resets_weight_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Weighted mutate_code after a refresh that adds a plugin must not
@@ -681,7 +683,7 @@ class TestMutationRegistry:
     def test_entry_point_conflict_skipped_with_warning(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from rebrew.matcher.mutator import _merge_entry_point_mutations
+        from rebrew.matcher.mutator import _BUILTIN_MUTATIONS, _merge_entry_point_mutations
 
         def _mut_plugin(s: str, rng: Any) -> str | None:
             return None
@@ -700,7 +702,9 @@ class TestMutationRegistry:
         with caplog.at_level("WARNING", logger="rebrew.matcher.mutator"):
             merged = _merge_entry_point_mutations()
         assert not any(m is _mut_plugin for m in merged)  # skipped
-        assert len(merged) > 100  # packaged operators intact
+        # ``> 100`` also passes a truncated packaged set that still looks
+        # "intact" after the duplicate plugin was refused.
+        assert len(merged) == len(_BUILTIN_MUTATIONS)
         assert any("duplicate" in r.message for r in caplog.records)
 
     def test_module_without_attr_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2247,6 +2251,8 @@ class TestRefreshAll:
         import threading
         import time
 
+        from thread_util import join_all
+
         from rebrew.compiler.toolchain import (
             TOOLCHAIN_ORIGINS,
             TOOLCHAINS,
@@ -2254,6 +2260,7 @@ class TestRefreshAll:
         )
 
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
         stop = threading.Event()
 
         def _reader() -> None:
@@ -2266,7 +2273,8 @@ class TestRefreshAll:
                     if "msvc-6.0" not in TOOLCHAIN_ORIGINS:
                         raise AssertionError("TOOLCHAIN_ORIGINS missing msvc-6.0 mid-refresh")
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
                 stop.set()
 
         readers = [threading.Thread(target=_reader, daemon=True) for _ in range(4)]
@@ -2280,9 +2288,7 @@ class TestRefreshAll:
                 time.sleep(0.01)
         finally:
             stop.set()
-            for t in readers:
-                t.join(timeout=10)
-        assert not any(t.is_alive() for t in readers), "reader thread wedged"
+            join_all(readers, timeout=10)
         assert errors == []
 
     def test_refresh_picks_up_installed_plugin(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2410,11 +2416,14 @@ class TestConcurrentEntryPoints:
         try:
             registry._entry_points_snapshot = None
             results: list[Any] = []
+            results_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                results.append(registry._installed_entry_points())
+                snapshot = registry._installed_entry_points()
+                with results_lock:
+                    results.append(snapshot)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

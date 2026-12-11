@@ -56,9 +56,16 @@ class TestListSkills:
     def test_returns_list(self) -> None:
         skills = _list_skills()
         assert isinstance(skills, list)
-        assert len(skills) >= 3
-        names = {s["name"] for s in skills}
-        assert {"rebrew-workflow", "rebrew-intake", "rebrew-matching"} <= names
+        # ``>= 3`` plus a 3-name subset also passes after a packaged skill
+        # (data-analysis / ghidra-sync / init) is dropped from the wheel.
+        assert {s["name"] for s in skills} == {
+            "rebrew-data-analysis",
+            "rebrew-ghidra-sync",
+            "rebrew-init",
+            "rebrew-intake",
+            "rebrew-matching",
+            "rebrew-workflow",
+        }
 
     def test_each_entry_has_name(self) -> None:
         for s in _list_skills():

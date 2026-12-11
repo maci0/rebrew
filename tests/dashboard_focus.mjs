@@ -72,8 +72,8 @@ const row = (i) => [`0x${i.toString(16)}`, `f${i}`, "", 1, "EXACT", "", ""];
 const page = (n) => Array.from({ length: n }, (_, i) => row(i));
 const summary = {
 	function_stats: {
-		total: 150,
-		by_status: { EXACT: 150 },
+		total: 125,
+		by_status: { EXACT: 125 },
 		by_module_counts: {},
 	},
 };
@@ -84,13 +84,14 @@ globalThis.fetch = async (path) => {
 		payload = {
 			targets: ["a"],
 			summary,
-			functions: { functions: page(100), count: 100, total: 150 },
+			functions: { functions: page(100), count: 100, total: 125 },
 		};
 	} else if (path.startsWith("/api/functions")) {
 		await new Promise((resolve) => {
 			releaseMore = resolve;
 		});
-		payload = { functions: page(50), count: 50, total: 150 };
+		// One PAGE_STEP (25) finishes the 125-row list from the first 100.
+		payload = { functions: page(25), count: 25, total: 125 };
 	}
 	return { ok: true, json: async () => payload };
 };
@@ -107,7 +108,7 @@ assert.equal(
 );
 assert.equal(
 	el("show-more").textContent,
-	"Show 50 more functions",
+	"Show 25 more functions",
 	"the label counts the rows the click adds, not the running total",
 );
 el("show-more").focus();

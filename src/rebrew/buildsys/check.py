@@ -222,6 +222,12 @@ def _copy_groups_model(
     }
 
 
+def _copy_source_key_index(index: _SourceKeyIndex) -> _SourceKeyIndex:
+    """Fresh dicts for one cached source-key index (same contract as groups/cc copies)."""
+    by_spelling, by_resolved, by_basename = index
+    return dict(by_spelling), dict(by_resolved), dict(by_basename)
+
+
 def _groups_exact_index(
     build_dir: Path,
     artifact: Path | None,
@@ -235,20 +241,22 @@ def _groups_exact_index(
     every source path on each call. *identity* must be the stamp that pairs
     with *groups* (from :func:`_cmake_source_groups`): re-statting the reply
     dir here would let a mid-flight reconfigure publish an index built from
-    older groups under the newer stamp.
+    older groups under the newer stamp. Each call returns a copy: handing out
+    the memoized dicts by identity let one caller mutate a key that every
+    later pin (and a concurrent ``check``) treated as recorded.
     """
     key = (str(build_dir), "" if artifact is None else str(artifact))
     if identity is not None:
         with _GROUPS_INDEX_CACHE_LOCK:
             hit = _GROUPS_INDEX_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            return hit[1]
+            return _copy_source_key_index(hit[1])
     index = _source_key_index(groups, root)
     if identity is not None:
         with _GROUPS_INDEX_CACHE_LOCK:
             if key not in _GROUPS_INDEX_CACHE and len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX:
                 _GROUPS_INDEX_CACHE.pop(next(iter(_GROUPS_INDEX_CACHE)))
-            _GROUPS_INDEX_CACHE[key] = (identity, index)
+            _GROUPS_INDEX_CACHE[key] = (identity, _copy_source_key_index(index))
     return index
 
 

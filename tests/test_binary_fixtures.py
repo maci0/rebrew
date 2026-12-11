@@ -240,6 +240,14 @@ class TestRelocSpanClamp:
         assert _reloc_span(2**40) == _MAX_RELOC_SPAN
         assert _reloc_span(-1) == 1
 
+    def test_truncating_float_bits_are_refused(self) -> None:
+        # int(32.9) // 8 used to invent a 4-byte mask for a non-integral
+        # LIEF size; try_parse_int refuses and the span falls back to 1.
+        assert _reloc_span(32.9) == 1  # ty: ignore[invalid-argument-type] -- non-integral float is the refusal under test
+        assert _reloc_span(12.9) == 1  # ty: ignore[invalid-argument-type] -- non-integral float is the refusal under test
+        assert _reloc_span(True) == 1
+        assert _reloc_span(float("nan")) == 1  # ty: ignore[invalid-argument-type] -- NaN is the refusal under test
+
 
 class TestThumbSymbolStart:
     """An ARM ELF marks a Thumb function by setting bit 0 of st_value.

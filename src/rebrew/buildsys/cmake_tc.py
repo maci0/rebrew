@@ -11,8 +11,9 @@ identity and reads ``[compiler].execution_backend`` from the top-level config.
   ``rebrew-project.toml``) is same-path mounted, so absolute paths in the
   arguments resolve identically inside the container;
 - Wine maps absolute POSIX paths through its ``Z:`` drive;
-- Docker/Podman use a shared per-toolchain wineprefix, flock-initialized and the runs are
-  serialized on it (concurrent wineservers on one prefix corrupt it —
+- Docker/Podman use a shared per-toolchain wineprefix, flock-initialized
+  (``.init.lock``) with runs holding that init lock plus ``.run.lock``
+  (concurrent wineservers or a wineboot against a live prefix corrupt it —
   MSVC6 dies with C1900/C1083 otherwise); unshare uses a private image overlay;
 - ``INCLUDE``/``LIB`` point at the image's own toolchain tree, so the image
   is self-contained.
@@ -84,8 +85,16 @@ _WINEPREFIX_THREAD_LOCKS_GUARD = threading.Lock()
 
 
 def _wineprefix_thread_lock(prefix: Path) -> threading.Lock:
-    """Return the in-process lock that pairs with *prefix*'s sidecar flocks."""
-    key = str(prefix)
+    """Return the in-process lock that pairs with *prefix*'s sidecar flocks.
+
+    Keyed by the resolved path so ``/cache/p`` and ``/cache/./p`` (or a
+    pre-create relative spelling) share one lock; distinct strings for the
+    same directory otherwise let two threads wineboot the same prefix.
+    """
+    try:
+        key = str(prefix.resolve())
+    except OSError:
+        key = str(prefix)
     with _WINEPREFIX_THREAD_LOCKS_GUARD:
         lock = _WINEPREFIX_THREAD_LOCKS.get(key)
         if lock is None:
@@ -362,7 +371,9 @@ def _wineprefix(spec: ToolchainSpec) -> Path:
     """``REBREW_WINEPREFIX`` (must be absolute), else the per-toolchain XDG cache dir.
 
     A relative prefix would resolve against CMake's per-target build dir and
-    reach ``docker -v`` as a named volume instead of a bind mount.
+    reach ``docker -v`` as a named volume instead of a bind mount. Always
+    returns a resolved path so the thread lock, sidecar flocks, and bind
+    mounts name one directory.
     """
     env = os.environ.get("REBREW_WINEPREFIX", "").strip()
     if env:
@@ -370,8 +381,13 @@ def _wineprefix(spec: ToolchainSpec) -> Path:
             check_env_wineprefix(env)
         except ConfigError as exc:
             error_exit(str(exc))
-        return Path(env).expanduser()
-    return xdg_cache_home() / f"rebrew-{spec.name}-wineprefix"
+        prefix = Path(env).expanduser()
+    else:
+        prefix = xdg_cache_home() / f"rebrew-{spec.name}-wineprefix"
+    try:
+        return prefix.resolve()
+    except OSError:
+        return prefix
 
 
 def _container_run_prefix(name: str, runtime: str | None) -> list[str]:
@@ -673,9 +689,13 @@ def _docker_run(
         cmd.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
         # Thread lock first: on Windows the sidecar flock alone raises when
         # another thread of this process already holds it (parallel driver
-        # threads / make -j through one long-lived process).
+        # threads / make -j through one long-lived process). Hold ``.init.lock``
+        # before ``.run.lock`` (same order as :func:`_ensure_wineprefix`) so a
+        # cross-process wineboot cannot start against a prefix this compile is
+        # already using — the two flocks alone did not exclude each other.
         with (
             _wineprefix_thread_lock(prefix) if prefix is not None else nullcontext(),
+            file_lock(prefix / ".init.lock") if prefix is not None else nullcontext(),
             file_lock(prefix / ".run.lock") if prefix is not None else nullcontext(),
         ):
             try:

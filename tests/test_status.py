@@ -2048,6 +2048,41 @@ class TestCollectStatusSizeFallback:
         report = collect_status(cfg)  # type: ignore[arg-type]
         assert report.matched_bytes == 0
 
+    def test_bool_inventory_size_does_not_count_as_one_matched_byte(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``True`` is an int subclass; inventory size True must not store 1 byte."""
+        import rebrew.naming
+        from rebrew.catalog.models import FunctionEntry
+
+        cfg = _make_cfg(tmp_path)
+        existing = {
+            0x1000: {"filename": "f.c", "size": "64", "kind": "FUNCTION", "status": "EXACT"}
+        }
+        monkeypatch.setattr(
+            rebrew.naming,
+            "load_data",
+            lambda cfg, **kw: (
+                [FunctionEntry(va=0x1000, size=True)],  # type: ignore[arg-type]
+                existing,
+                {},
+            ),
+        )
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        # Annotation size 64 still counts when inventory extent is refused.
+        assert report.matched_bytes == 64
+        # A bare bool inventory with no annotation size must not invent 1 byte.
+        monkeypatch.setattr(
+            rebrew.naming,
+            "load_data",
+            lambda cfg, **kw: (
+                [FunctionEntry(va=0x1000, size=True)],  # type: ignore[arg-type]
+                {0x1000: {"filename": "f.c", "kind": "FUNCTION", "status": "EXACT"}},
+                {},
+            ),
+        )
+        assert collect_status(cfg).matched_bytes == 0  # type: ignore[arg-type]
+
 
 class TestCopiedSpanIndex:
     def test_matches_linear_scan(self) -> None:
@@ -2130,6 +2165,24 @@ class TestDataByteCoverage:
         not_pe = BinaryInfo(path=tmp_path / "notes.bin", format="elf")
 
         assert pe_data_directory(not_pe, "IAT") == (0, 0)
+
+    def test_bool_iat_size_does_not_invent_a_one_byte_cut(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``True`` as an IAT size must not cut a 1-byte postlink range."""
+        from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+        from rebrew.status import collect as status_collect
+
+        info = BinaryInfo(path=tmp_path / "t.exe", format="pe")
+        info.sections[".rdata"] = SectionInfo(
+            name=".rdata", va=0x2000, size=0x100, file_offset=0x200, raw_size=0x100
+        )
+        monkeypatch.setattr(
+            status_collect,
+            "pe_data_directory",
+            lambda _info, name: (0x2000, True) if name == "IAT" else (0, 0),
+        )
+        assert status_collect.postlink_copied_ranges(_make_cfg(tmp_path), info=info) == []
 
 
 class TestDataVerdicts:
@@ -2777,6 +2830,61 @@ class TestFileSimilarity:
             want = short_len - sum(1 for i in flipped if i < short_len)
             assert compare_file_bytes(ref_b, short) == (want, size), size
 
+    def test_compare_file_bytes_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy walks equal the scalar match count exactly.
+
+        ``compare_file_bytes`` routes through ``numpy_module`` at/above 64 KiB
+        so tests can force each form; the ambient threshold and chunk-seam
+        cases above run whichever lane the process already selected, so a
+        ``count_nonzero`` / XOR-chunk drift in the unused lane stays silent.
+        Seeding the probe forces each form on equal, unequal and empty
+        buffers plus a short last batch; under-counting matches by one is a
+        planted fault the compare must reject.
+        """
+        import random
+
+        import rebrew.status.collect as collect
+        import rebrew.utils as utils
+
+        rng = random.Random(29)
+        threshold = collect._COMPARE_FILE_NP_THRESHOLD
+        cases: list[tuple[bytes, bytes]] = [
+            (b"", b""),
+            (b"abcdef", b"abXd"),
+            (b"\x00" * 8, b"\x00" * 8),
+            (b"\xff" * 16, b"\xff" * 15 + b"\x00"),
+        ]
+        for size in (threshold - 1, threshold, threshold + 7, threshold + 513):
+            reference = rng.randbytes(size)
+            built_mut = bytearray(reference)
+            for i in (0, size // 2, size - 1):
+                built_mut[i] ^= 0xFF
+            cases.append((reference, bytes(built_mut)))
+            cases.append((reference, bytes(built_mut)[: size - 5]))
+
+        def _want(reference: bytes, built: bytes) -> tuple[int, int]:
+            return (
+                sum(a == b for a, b in zip(reference, built, strict=False)),
+                max(len(reference), len(built)),
+            )
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for reference, built in cases:
+            assert compare_file_bytes(reference, built) == _want(reference, built)
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for reference, built in cases:
+            want = _want(reference, built)
+            got = compare_file_bytes(reference, built)
+            assert got == want
+            # Planted fault: under-counting matches by one must fail.
+            if want[0]:
+                assert got != (want[0] - 1, want[1])
+
     @given(st.binary(max_size=512), st.binary(max_size=512), st.integers(0, 512))
     def test_equal_byte_count_matches_the_byte_by_byte_count(
         self, reference: bytes, built: bytes, shared: int
@@ -3058,22 +3166,19 @@ class TestNativeTailAccounting:
             assert merge_claimed(claimed) == _scalar(claimed)
 
     def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The lane gate needs numpy imported; forcing it must keep the scalar merge.
+        """Forced NumPy and no-numpy merges equal the scalar merge exactly.
 
-        ``merge_claimed`` takes the NumPy lanes only when numpy is
-        already in ``sys.modules`` (or at 100k claims), so the threshold
-        test above runs the scalar merge against itself in a worker
-        where nothing imported numpy. Importing numpy first forces the
-        lanes; the scalar oracle must still agree exactly. The import
-        assert proves the lanes ran (a drift in the argsort /
-        prefix-max gap lanes would miscount claimed tail bytes).
+        ``merge_claimed`` routes through ``numpy_module`` at/above 4096 claims
+        so tests can force each form; the threshold cases above run whichever
+        lane the process already selected, so an argsort / prefix-max gap
+        drift in the unused lane stays silent. Seeding the probe forces each
+        form on overlapping, touching, inverted and duplicate claims;
+        dropping the first merged span is a planted fault the compare must
+        reject.
         """
         import random
-        import sys
 
-        np = pytest.importorskip("numpy")
-        monkeypatch.setitem(sys.modules, "numpy", np)
-
+        import rebrew.utils as utils
         from rebrew.status.collect import merge_claimed
 
         def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -3087,11 +3192,26 @@ class TestNativeTailAccounting:
             return out
 
         rng = random.Random(41)
+        batches: list[list[tuple[int, int]]] = []
         for n in (4096, 5000, 10000):
             claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
             claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
-            assert "numpy" in sys.modules
+            batches.append(claimed)
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for claimed in batches:
             assert merge_claimed(claimed) == _scalar(claimed)
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for claimed in batches:
+            want = _scalar(claimed)
+            got = merge_claimed(claimed)
+            assert got == want
+            # Planted fault: dropping the first merged span must fail.
+            if len(want) > 1:
+                assert got != want[1:]
 
     def test_claims_touching_the_span_are_not_inside_it(self) -> None:
         from rebrew.status.collect import merge_claimed, unclaimed

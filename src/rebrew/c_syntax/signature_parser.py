@@ -19,7 +19,12 @@ lazy from typing import Any
 
 lazy from tree_sitter import QueryCursor
 
-lazy from rebrew.c_syntax.parser import get_ts_parser, parse_c_source, walk_tree
+lazy from rebrew.c_syntax.parser import (
+    get_ts_parser,
+    parse_c_source,
+    top_level_body_ranges,
+    walk_tree,
+)
 lazy from rebrew.utils import detect_source_encoding
 
 log = logging.getLogger(__name__)
@@ -180,95 +185,28 @@ def _sig_queries() -> tuple[Any, Any]:
     return _sig_queries_for_lang(pair[1])
 
 
-_SIG_BODY_SCAN_RE = re.compile(
-    r'(?://[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-    r"|^[ \t]*#[ \t]*(?:(if|ifdef|ifndef|elif|else|endif)\b)?(?:\\\r?\n|[^\n])*"
-    r"|([{}])",
-    re.MULTILINE | re.DOTALL,
-)
-
-
 def _blank_bodies_for_signatures(source: str) -> str | None:
     """Blank top-level function bodies and large initializers while keeping headers/prototypes intact."""
-    if "{" not in source:
+    ranges = top_level_body_ranges(source)
+    if ranges is None:
+        return None
+    if not ranges:
         return source
-    depth = 0
-    body_start = -1
-    body_pp_depth = 0
-    body_pp_ok = True
-    is_init = False
     out: list[str] = []
     last = 0
-    pp_stack: list[tuple[int, list[int], bool]] = []
-    for match in _SIG_BODY_SCAN_RE.finditer(source):
-        li = match.lastindex
-        if li is None:
-            continue
-        if li == 1:
-            kw = match.group(1)
-            if kw in ("if", "ifdef", "ifndef"):
-                pp_stack.append((depth, [], False))
-            elif kw in ("elif", "else") and pp_stack:
-                entry_d, ends, _has_else = pp_stack[-1]
-                ends.append(depth)
-                if kw == "else":
-                    pp_stack[-1] = (entry_d, ends, True)
-                depth = entry_d
-                if len(pp_stack) <= body_pp_depth:
-                    body_pp_ok = False
-            elif kw == "endif" and pp_stack:
-                entry_d, ends, has_else = pp_stack.pop()
-                ends.append(depth)
-                if not has_else:
-                    ends.append(entry_d)
-                if len(set(ends)) != 1 or len(pp_stack) < body_pp_depth:
-                    body_pp_ok = False
-                depth = ends[0]
-            continue
-        if match.group(2) == "{":
-            if depth == 0:
-                idx = match.start() - 1
-                while idx >= 0 and source[idx] in " \t\r\n":
-                    idx -= 1
-                if idx >= 0 and source[idx] == ")":
-                    body_start = match.end()
-                    body_pp_depth = len(pp_stack)
-                    body_pp_ok = True
-                    is_init = False
-                elif idx >= 0 and source[idx] == "=":
-                    body_start = match.end()
-                    body_pp_depth = len(pp_stack)
-                    body_pp_ok = True
-                    is_init = True
-                else:
-                    body_start = -1
-            depth += 1
+    for body_start, end, is_init in ranges:
+        body = source[body_start:end]
+        if is_init:
+            if len(body) <= 32 or "," not in body:
+                continue
+            out.append(source[last:body_start])
+            out.append("1")
         else:
-            if depth <= 0:
-                return None
-            depth -= 1
-            if depth == 0 and body_start >= 0:
-                end = match.start()
-                if not body_pp_ok or len(pp_stack) != body_pp_depth:
-                    body_start = -1
-                    continue
-                body = source[body_start:end]
-                if is_init:
-                    if len(body) <= 32 or "," not in body:
-                        body_start = -1
-                        continue
-                    out.append(source[last:body_start])
-                    out.append("1")
-                else:
-                    if "#" in body or "extern" in body:
-                        body_start = -1
-                        continue
-                    out.append(source[last:body_start])
-                    out.append(" ")
-                last = end
-                body_start = -1
-    if depth != 0:
-        return None
+            if "#" in body or "extern" in body:
+                continue
+            out.append(source[last:body_start])
+            out.append(" ")
+        last = end
     if not out:
         return source
     out.append(source[last:])

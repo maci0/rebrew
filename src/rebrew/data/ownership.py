@@ -161,12 +161,17 @@ def parse_link_map(
         if image is None:
             raise ValueError("a TLINK32 map gives section offsets only; pass its linked image")
         return _parse_tlink_map(text, _pe_map_segments(image))
+    from bisect import bisect_right
+
     lines = text.splitlines()
     msvc_segments = _map_sections_lines(lines)
     symbols: list[LinkSymbol] = []
     symbols_append = symbols.append
     row_match = _MAP_ROW.match
-    seg_cache: dict[str, list[tuple[int, int, str]]] = {}
+    # Per segment number: sorted (start, end, name) rows and their start list for
+    # bisect. A linear scan per symbol was O(symbols × contributions); large
+    # ``.data$`` / ``.rdata$`` maps pay that on every public.
+    seg_cache: dict[str, tuple[list[int], list[tuple[int, int, str]]]] = {}
     seg_cache_get = seg_cache.get
     # Maps raw origin column -> (library, member, is_common, is_function, obj_name) or None (skip).
     origin_cache: dict[str, tuple[str, str, bool, bool, str] | None] = {}
@@ -221,17 +226,21 @@ def parse_link_map(
             origin_cache[raw_origin] = parsed_origin
         if parsed_origin is None:
             continue
-        seg_rows = seg_cache_get(segment)
-        if seg_rows is None:
-            seg_rows = msvc_segments.get(int(segment, 16), [])
-            seg_cache[segment] = seg_rows
+        indexed = seg_cache_get(segment)
+        if indexed is None:
+            raw_rows = msvc_segments.get(int(segment, 16), [])
+            seg_rows = sorted(raw_rows, key=lambda row: row[0])
+            indexed = ([row[0] for row in seg_rows], seg_rows)
+            seg_cache[segment] = indexed
         section = ""
+        starts, seg_rows = indexed
         if seg_rows:
             offset_value = int(offset, 16)
-            for start, end, section_name in seg_rows:
+            idx = bisect_right(starts, offset_value) - 1
+            if idx >= 0:
+                start, end, section_name = seg_rows[idx]
                 if start <= offset_value < end:
                     section = section_name
-                    break
         library, member, is_common, is_function, obj_name = parsed_origin
         symbols_append(
             link_symbol(

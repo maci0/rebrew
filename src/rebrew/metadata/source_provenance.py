@@ -224,9 +224,15 @@ def _source_cache_file(path: Path) -> Path:
 
 def _source_cache_payload_type() -> Any:
     global _SOURCE_CACHE_PAYLOAD_TYPE
-    cached = _SOURCE_CACHE_PAYLOAD_TYPE
-    if cached is not None:
-        return cached
+    # Warm and cold paths both take the lock: an unlocked warm-path load can
+    # observe the class reference before its body is visible under
+    # free-threading (same barrier rule as BinaryInfo.data). Build the class
+    # outside the lock so concurrent first callers do not hold the read-cache
+    # lock across msgspec.Struct construction; last coherent publish wins.
+    with _READ_CACHE_LOCK:
+        cached = _SOURCE_CACHE_PAYLOAD_TYPE
+        if cached is not None:
+            return cached
 
     class _SourceCachePayload(msgspec.Struct):
         version: int

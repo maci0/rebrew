@@ -394,9 +394,7 @@ class LinkConfig:
             # Bare int() also accepts underscores ("5_0" -> 50) and Unicode
             # digits ("٥" -> 5), so "5_0.1" would patch linker 50.1 instead of
             # warning. Only ASCII decimal digits count, matching env/int parsers.
-            if not (
-                major.isascii() and major.isdigit() and minor.isascii() and minor.isdigit()
-            ):
+            if not (major.isascii() and major.isdigit() and minor.isascii() and minor.isdigit()):
                 raise ValueError("not a decimal N.N version")
             maj, mn = int(major), int(minor)
             if not (0 <= maj <= maximum and 0 <= mn <= maximum):

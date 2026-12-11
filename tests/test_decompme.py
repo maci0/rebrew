@@ -1306,3 +1306,30 @@ class TestVerifyCompiler:
 
         assert decompme.verify_compiler("msvc6.0", client=FakeClient()) is None
         assert calls == ["https://decomp.me/api/compiler"]
+
+
+class TestResolveAnnotationSizes:
+    """In-process size overrides must not truncate or accept negatives."""
+
+    def test_negative_or_truncating_size_override_refuses(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _cfg(tmp_path)
+        monkeypatch.setattr(
+            "rebrew.metadata.bindings.read_source_bindings",
+            lambda *a, **k: [_ann(size=16)],
+        )
+        for bad in (-5, 12.9, True, 0):
+            with pytest.raises(ValueError, match="has no size"):
+                decompme._resolve_annotation(cfg, tmp_path / "f.c", None, size_override=bad)
+
+    def test_negative_annotation_va_refuses(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _cfg(tmp_path)
+        monkeypatch.setattr(
+            "rebrew.metadata.bindings.read_source_bindings",
+            lambda *a, **k: [_ann(va=-1, size=16)],
+        )
+        with pytest.raises(ValueError, match="negative VA"):
+            decompme._resolve_annotation(cfg, tmp_path / "f.c", None)

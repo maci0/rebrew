@@ -191,7 +191,8 @@ def test_shared_similarity_checker_is_thread_safe(tmp_path: Path) -> None:
                     with scores_lock:
                         scores.append(score)
             except BaseException as exc:
-                errors.append(exc)
+                with scores_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=shared_worker) for _ in range(8)]
         for thread in threads:
@@ -261,6 +262,27 @@ def test_status_similarity_mean_survives_float_max_entries() -> None:
     # it reads as unmeasured, the finite entries still mean normally.
     assert _similarity_mean([10**400, 1.0]) == 1.0
     assert _similarity_mean([10**400]) == 0.0
+    # bool is an int subclass: float(True) is 1.0 and would invent a 1% mean
+    # from ``similarity = true``; False would invent 0% beside a real score.
+    assert _similarity_mean([True]) == 0.0
+    assert _similarity_mean([False]) == 0.0
+    assert _similarity_mean([True, 50.0]) == 50.0
+    assert _similarity_mean([False, 50.0]) == 50.0
+
+
+def test_status_ignores_bool_similarity(tmp_path: Path) -> None:
+    """Hand-edited ``similarity = true`` must not invent a 1% mean."""
+    import json
+
+    cfg = _project(tmp_path)
+    path = tmp_path / "rebrew-functions.toml"
+    path.chmod(0o644)
+    text = path.read_text()
+    assert "similarity" in text
+    path.write_text(text.replace("similarity = 75", "similarity = true"))
+    report = collect_status(cfg)
+    assert report.to_dict()["similarity"] == {}
+    json.dumps(report.to_dict(), allow_nan=False)
 
 
 def test_lint_requires_a_verdict_for_similarity(tmp_path: Path) -> None:

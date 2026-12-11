@@ -633,6 +633,26 @@ class TestMatchBytesRelocGuard:
         # the old `len(data) - len(relocs)` guard computed 7 and skipped it.
         assert match_bytes(index, data) == [("sym", "obj")]
 
+    def test_fixed_fraction_uses_exact_decimal_cut_not_float_product(self) -> None:
+        """84996/100000 sits below the decimal 0.85 cut (same case as
+        ``library.presence.classify``). Cross-multiply must refuse it and
+        accept the exact 85000/100000 boundary; ``0.5`` stays exact too."""
+        from rebrew.library.match import _enough_fixed_bytes
+
+        assert _enough_fixed_bytes(84_996, 100_000, 0.85) is False
+        assert _enough_fixed_bytes(85_000, 100_000, 0.85) is True
+        assert _enough_fixed_bytes(8, 16, 0.5) is True
+        assert _enough_fixed_bytes(7, 16, 0.5) is False
+
+    @pytest.mark.parametrize(
+        "fraction",
+        [float("nan"), float("inf"), -0.1, True, "0.5", None],
+    )
+    def test_corrupt_fraction_never_matches(self, fraction: object) -> None:
+        from rebrew.library.match import _enough_fixed_bytes
+
+        assert _enough_fixed_bytes(8, 16, fraction) is False  # ty: ignore[invalid-argument-type] -- corrupt fraction values are the refusal under test
+
 
 class TestIndexObjects:
     """Loose .obj indexing for libraries vendored as source (no .LIB)."""

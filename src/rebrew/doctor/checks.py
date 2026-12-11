@@ -147,7 +147,6 @@ class LibIndexUnavailable(RebrewError, RuntimeError):
 # Individual checks
 # ---------------------------------------------------------------------------
 
-
 _DEFAULT_LOAD_CONFIG = load_config
 
 
@@ -935,9 +934,6 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
     try:
         funcs = cached_function_list(cfg)
         min_va = min_valid_va_for(cfg)
-        # try_parse_int: bare int() truncates 12.9 -> 12 (counting a corrupt
-        # VA as valid) and raises on inf/NaN/str, which the except below
-        # would misreport as an unreadable inventory.
         valid = sum(
             1 for f in funcs if (va := try_parse_int(f.get("va"))) is not None and va >= min_va
         )

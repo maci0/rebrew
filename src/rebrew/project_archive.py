@@ -292,6 +292,15 @@ def _members(
                         " which rebrew cannot read"
                     ) from None
                 with reader:
+                    # Zip headers store sizes as unsigned; a hostile ZipInfo
+                    # mutation or future parser quirk with a negative size
+                    # would skip the byte-budget pre-check (``n > bound`` is
+                    # false for negatives) and shrink nothing useful.
+                    if type(info.file_size) is not int or info.file_size < 0:
+                        raise ProjectArchiveError(
+                            f"archive member {info.filename[:200]!r} declares a"
+                            " negative or non-integer size"
+                        )
                     yield info.filename, False, info.file_size, _DecodedReader(reader), ""
         return
     with archive.open("rb") as raw, _decompressed(raw) as stream:
@@ -301,6 +310,14 @@ def _members(
                 if member.isdir():
                     yield member.name, True, 0, None, ""
                 elif member.isreg():
+                    # A negative size (pax override or mutated TarInfo) would
+                    # shrink the header bound and pass ``declared > remaining``
+                    # because negatives compare below every non-negative budget.
+                    if type(member.size) is not int or member.size < 0:
+                        raise ProjectArchiveError(
+                            f"archive member {member.name[:200]!r} declares a"
+                            " negative or non-integer size"
+                        )
                     bounded.limit += member.size
                     source = tarred.extractfile(member)
                     if source is None:
@@ -361,7 +378,8 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(f"the archive has more than {ARCHIVE_MAX_ENTRIES} entries")
         if refusal:
             raise ProjectArchiveError(f"archive member {shown!r} {refusal}")
-        parts = portable_path_parts(unicodedata.normalize("NFC", name))
+        # ASCII archive names are already NFC; skip normalize per member.
+        parts = portable_path_parts(name if name.isascii() else unicodedata.normalize("NFC", name))
         # portable_path_parts already refuses "", ".", ".." parts; the raw
         # leading-slash check covers "/abs", while a backslash drive or
         # UNC head ("C:\..", "\\srv\..") loses its separators to the split
@@ -370,19 +388,27 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(
                 f"archive member {shown!r} is not a relative path inside the project"
             )
+        joined = "/".join(parts)
         if (
             max(len(part.encode(errors="surrogateescape")) for part in parts)
             > ARCHIVE_MAX_NAME_PART_BYTES
-            or len("/".join(parts).encode(errors="surrogateescape")) > ARCHIVE_MAX_NAME_BYTES
+            or len(joined.encode(errors="surrogateescape")) > ARCHIVE_MAX_NAME_BYTES
         ):
             raise ProjectArchiveError(
                 f"archive member {shown!r} is longer than {ARCHIVE_MAX_NAME_BYTES} bytes"
                 f" or has a part longer than {ARCHIVE_MAX_NAME_PART_BYTES}"
             )
-        folded = "/".join(parts).casefold()
+        # Folded prefixes once: parent-is-file and dirs.update both walked the
+        # same join/casefold per depth (O(depth^2) string rebuilds).
+        folded_prefixes: list[str] = []
+        acc = ""
+        for part in parts:
+            acc = f"{acc}/{part}" if acc else part
+            folded_prefixes.append(acc.casefold())
+        folded = folded_prefixes[-1]
         if folded in seen:
             raise ProjectArchiveError(f"archive member {shown!r} repeats an earlier name")
-        if any("/".join(parts[:depth]).casefold() in files for depth in range(1, len(parts))):
+        if any(prefix in files for prefix in folded_prefixes[:-1]):
             raise ProjectArchiveError(f"archive member {shown!r} lies under a file")
         seen.add(folded)
         if ENGINE_STATE_DIRS.intersection(parts):
@@ -398,9 +424,11 @@ def _unpack(archive: Path, into: Path) -> int:
             continue
         if not is_dir and folded in dirs:
             raise ProjectArchiveError(f"archive member {shown!r} is also a directory")
-        dirs.update("/".join(parts[:depth]).casefold() for depth in range(1, len(parts) + is_dir))
+        dirs.update(folded_prefixes if is_dir else folded_prefixes[:-1])
         target = into.joinpath(*parts)
-        if declared > ARCHIVE_MAX_BYTES - total:
+        # Declared size is the member's uncompressed claim. Negatives must not
+        # skip this gate (``-1 > bound`` is false) and invent a free pass.
+        if type(declared) is not int or declared < 0 or declared > ARCHIVE_MAX_BYTES - total:
             raise ProjectArchiveError(f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes")
         # Member reads raise ProjectArchiveError (_DecodedReader), so an OSError
         # here is the worker's own write failing, not the archive's damage.

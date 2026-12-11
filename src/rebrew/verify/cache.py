@@ -597,8 +597,12 @@ def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
 
     with _ENTRY_FIELD_TYPES_LOCK:
         found = _ENTRY_FIELD_TYPES.get(cls)
-    if found is not None:
-        return found
+        if found is not None:
+            # Return under the lock: an unlocked warm-path load of the
+            # published dict can observe the reference before its body is
+            # visible under free-threading (same barrier rule as
+            # :func:`rebrew.formats.binary_loader._extractor_identity`).
+            return found
     allowed: dict[str, tuple[type, ...]] = {}
     for name, hint in typing.get_type_hints(cls).items():
         members = typing.get_args(hint) if isinstance(hint, types.UnionType) else (hint,)
@@ -751,8 +755,6 @@ class VerifyCache:
         raw_entries = d.get("entries", {})
         if not isinstance(raw_entries, dict):
             raw_entries = {}
-        # try_parse_int: bare int() turns True into 1 and truncates 2.9 to 2,
-        # so a corrupt cache header would look like a current schema version.
         version = try_parse_int(d.get("version", 0)) or 0
         return cls(
             version=version,
@@ -846,29 +848,63 @@ def catalog_hash(name_to_va: dict[str, int]) -> str:
     Names are NFC-normalized first: one catalog keyed from an NFD source
     tree and one from NFC metadata must hash alike, or every volume that
     decomposes file names invalidates the cache on spelling alone.
-    ``ensure_ascii`` (the default) also keeps a lone surrogate in a
-    PE-derived name encodable instead of raising in the hasher.
+    ASCII names are already NFC, so the normalize pass stays off the
+    common path. ``ensure_ascii`` (the default) also keeps a lone
+    surrogate in a PE-derived name encodable instead of raising in the
+    hasher.
     """
-    pairs = sorted((unicodedata.normalize("NFC", name), va) for name, va in name_to_va.items())
+    pairs = sorted(
+        ((name if name.isascii() else unicodedata.normalize("NFC", name)), va)
+        for name, va in name_to_va.items()
+    )
     return hashlib.sha256(json.dumps(pairs).encode("utf-8")).hexdigest()
 
 
-_VERIFY_CACHE_LOCK = threading.Lock()
+#: Per flock-path thread locks complement the file lock in
+#: :func:`_verify_cache_write_lock`. Refcounts discard entries when the final
+#: writer releases them. Keyed like coverage's write lock: a multi-root
+#: process (dashboard, batch, ``verify -j`` across targets) must not share one
+#: process-wide mutex, or a stuck flock / slow NFS read on one cache parks
+#: every other path's patch and save.
+@dataclass(slots=True)
+class _VerifyWriteLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_VERIFY_CACHE_WRITE_LOCKS: dict[str, _VerifyWriteLock] = {}
+_VERIFY_CACHE_WRITE_LOCKS_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
 def _verify_cache_write_lock(cache_path: Path) -> Generator[None]:
     """Thread + cross-process lock around a verify-cache read-modify-write.
 
-    Same discipline as ``rebrew.metadata.storage.metadata_write_lock``: the thread
-    lock serializes in-process writers; an advisory ``flock`` on a sidecar
-    ``.lock`` file serializes concurrent processes (e.g. ``rebrew verify
-    --watch`` saving while ``rebrew test`` patches a promotion — without
-    it, interleaved read-modify-writes silently drop one side's update and
-    status/todo serve a stale entry).
+    Same discipline as ``rebrew.metadata.storage.metadata_write_lock`` and
+    ``rebrew.coverage.toml._coverage_write_lock``: a per-path thread lock
+    serializes in-process writers for that file; an advisory ``flock`` on a
+    sidecar ``.lock`` file serializes concurrent processes (e.g. ``rebrew
+    verify --watch`` saving while ``rebrew test`` patches a promotion —
+    without it, interleaved read-modify-writes silently drop one side's
+    update and status/todo serve a stale entry).
     """
-    with _VERIFY_CACHE_LOCK, file_lock(Path(str(cache_path) + ".lock")):
-        yield
+    flock_path = Path(str(cache_path) + ".lock")
+    lock_key = str(flock_path)
+    with _VERIFY_CACHE_WRITE_LOCKS_LOCK:
+        entry = _VERIFY_CACHE_WRITE_LOCKS.get(lock_key)
+        if entry is None:
+            entry = _VerifyWriteLock(threading.Lock())
+            _VERIFY_CACHE_WRITE_LOCKS[lock_key] = entry
+        entry.count += 1
+        lock = entry.lock
+    try:
+        with lock, file_lock(flock_path):
+            yield
+    finally:
+        with _VERIFY_CACHE_WRITE_LOCKS_LOCK:
+            entry.count -= 1
+            if entry.count == 0:
+                del _VERIFY_CACHE_WRITE_LOCKS[lock_key]
 
 
 #: Config fields :func:`rebrew.verify.hash.compiler_config_hash` reads.  A
@@ -1341,9 +1377,9 @@ def save_verify_cache(
     #
     # Header-tree digest and entry-shape tables are computed before the write
     # lock: ``headers_hash`` walks every header under the source root, and
-    # holding ``_VERIFY_CACHE_LOCK`` across that I/O parked every concurrent
-    # patch/save (``verify -j`` workers finishing, ``test`` promotions) behind
-    # one process-wide mutex for the whole walk.
+    # holding the per-path write lock across that I/O parked every concurrent
+    # patch/save on the same cache (``verify -j`` workers finishing, ``test``
+    # promotions) behind one mutex for the whole walk.
     measured_headers_hash = headers_hash(cfg)
     entry_names = _entry_field_names()
     entry_kinds = _entry_field_types(VerifyCacheEntry)

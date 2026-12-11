@@ -92,14 +92,15 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
             refused.append({"function_va": va, "reason": "no bounded extent"})
             continue
         # Missing size may be bounded by the next VA; a present but unparseable
-        # size (12.9, True, "inf") must refuse — ``try_parse_int(...) or 0``
-        # collapsed those to 0 and then invented ``next_va - va``.
+        # or negative size (12.9, True, "inf", -1) must refuse — collapsing those
+        # to 0 (or leaving a negative) then took the ``else next_va - va`` branch
+        # and invented a scan window that claimed the next function's bytes.
         raw_size = function.get("size")
         if raw_size is None or raw_size == "":
             size = 0
         else:
             parsed_size = try_parse_int(raw_size)
-            if parsed_size is None:
+            if parsed_size is None or parsed_size < 0:
                 refused.append({"function_va": va, "reason": "no bounded extent"})
                 continue
             size = parsed_size

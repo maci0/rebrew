@@ -34,9 +34,10 @@ from rebrew.cli import (
     require_non_negative,
     truncated_notice,
 )
-lazy from rebrew.data.layout import obj_text_symbol_offsets
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.library.gen_flirt_pat import parse_coff_obj
+lazy from rebrew.source.rename_ops import c_name_from_symbol
 
 
 def _require_presence_ratio(min_ratio: float) -> Fraction:
@@ -210,6 +211,38 @@ def classify(
     return "unknown"
 
 
+def _text_symbol_offsets(
+    loaded: tuple[Any, list[Any], list[str]],
+) -> tuple[int, dict[str, int]]:
+    """``(.text size, {C-name: offset})`` from an already-loaded COFF object.
+
+    Same shape as :func:`rebrew.data.layout.obj_text_symbol_offsets`, derived
+    from the LIEF parse ``audit_object`` already paid for so the presence
+    path does not reopen and re-parse the same bytes.
+    """
+    coff, symbols, names = loaded
+    text_size = 0
+    text_indices: set[int] = set()
+    for idx, sec in enumerate(coff.sections):
+        name = str(sec.name).rstrip("\x00")
+        if name != ".text":
+            continue
+        text_size += max(int(sec.sizeof_raw_data), int(sec.virtual_size))
+        text_indices.add(idx)
+    offsets: dict[str, int] = {}
+    if not text_indices:
+        return 0, offsets
+    for sym, sym_name in zip(symbols, names, strict=True):
+        if sym.section_idx <= 0 or not sym_name:
+            continue
+        bare = sym_name.lstrip("_")
+        if not bare or bare.startswith((".", "@")):
+            continue
+        if sym.section_idx - 1 in text_indices:
+            offsets[c_name_from_symbol(sym_name)] = int(sym.value)
+    return text_size, offsets
+
+
 def audit_object(
     text: bytes,
     text_va: int,
@@ -223,9 +256,16 @@ def audit_object(
     min_fixed = _require_presence_fixed(min_fixed)
     rows: list[dict[str, Any]] = []
     try:
-        symbols = parse_coff_obj(object_path.read_bytes())
-        text_size, offsets = obj_text_symbol_offsets(object_path)
-    except (OSError, ValueError) as exc:
+        raw = object_path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot parse {object_path}: {exc}") from exc
+    loaded = load_coff(raw)
+    if loaded is None:
+        raise ValueError(f"cannot parse {object_path}: failed to parse COFF object")
+    try:
+        symbols = parse_coff_obj(raw, loaded=loaded)
+        text_size, offsets = _text_symbol_offsets(loaded)
+    except ValueError as exc:
         raise ValueError(f"cannot parse {object_path}: {exc}") from exc
     for function in symbols:
         symbol, body, relocs = function.name, function.code, function.relocations

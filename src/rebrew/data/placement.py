@@ -191,13 +191,18 @@ def span_data_placements(cfg: ProjectConfig, built: Path) -> dict[tuple[str, int
     """
     from rebrew.data.layout import data_symbol_size
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+    from rebrew.metadata.data import (
+        load_data_metadata,
+        module_visible_in_scope,
+        target_scope,
+    )
 
     reference, image = load_binary(cfg.target_binary), load_binary(built)
     aliases = {".bss": ".data", ".idata": ".rdata"}
     result = {}
+    scope = target_scope(cfg)
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        if fields.get("storage_kind") != "span" or not module_visible_to_target(module, cfg):
+        if fields.get("storage_kind") != "span" or not module_visible_in_scope(module, scope):
             continue
         name = str(fields.get("section") or "")
         if reference.format == image.format == "pe":

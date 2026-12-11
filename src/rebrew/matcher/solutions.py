@@ -188,9 +188,15 @@ def _ensure_runs_dir(project_root: Path) -> Path:
     return d / _GA_RUNS_FILE
 
 
-_SOLUTION_ENTRY_FIELDS: frozenset[str] | None = None
-#: Guards every read and the lazy frozenset publish in :func:`_entry_from_record`
-#: (free-threading acquire barrier; same shape as ``numpy_module``).
+#: Field names of :class:`SolutionEntry`, built once at import.  Loading a
+#: long ``ga_runs.jsonl`` filters every win record through this set.
+#: ``None`` is only restored by tests that force a rebuild.  Every read takes
+#: the lock (same shape as :func:`rebrew.utils.numpy_module`): an unlocked
+#: warm-path load after a test-cleared republish can observe the frozenset
+#: reference before its body is visible under free-threading.
+_SOLUTION_ENTRY_FIELDS: frozenset[str] | None = frozenset(
+    f.name for f in dataclasses.fields(SolutionEntry)
+)
 _SOLUTION_ENTRY_FIELDS_LOCK = threading.Lock()
 
 
@@ -201,9 +207,8 @@ def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
     types) — a malformed record must not break seeding for the whole batch.
     """
     global _SOLUTION_ENTRY_FIELDS
-    # No unlocked warm path (same shape as ``numpy_module``): the lock
-    # release that publishes the frozenset is the free-threading barrier
-    # every batch worker needs before filtering record keys through it.
+    # No unlocked warm path: the lock release that publishes is the barrier
+    # every reader needs after a test-forced rebuild (or first publish).
     with _SOLUTION_ENTRY_FIELDS_LOCK:
         known = _SOLUTION_ENTRY_FIELDS
         if known is None:
@@ -779,7 +784,6 @@ def record_ga_run(
         # Floor, not round: a persisted 0.0999999 rounded to 0.1 would
         # read back as not-exact in history/skip-recent consumers.
         record["score"] = floor_places(float(score), 2) if finite else None
-    # try_parse_int: bare int() truncates 12.9 to 12 and reads True as 1.
     parsed_generations = try_parse_int(generations)
     if parsed_generations is not None and parsed_generations > 0:
         record["generations"] = parsed_generations

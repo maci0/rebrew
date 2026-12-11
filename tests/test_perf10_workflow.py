@@ -66,6 +66,30 @@ def test_main_refuses_current_row_with_unrecomputable_median(
     assert "samples do not recompute its median" in capsys.readouterr().err
 
 
+def test_main_refuses_short_report_against_full_pins(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Measuring a subset while EXPECTED still names every case emits a
+    # short report a gate reading exit 0 would take as a pass. Keep the
+    # full pin map; only shrink WORKLOADS.
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 1.0,
+            "cpu_samples": [0.9, 1.0, 1.1],
+            "wall_median_seconds": 1.0,
+            "wall_samples": [0.9, 1.0, 1.1],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
+            "output_sha256": bench.EXPECTED["todo_rank"]["digest"],
+        }
+
+    assert len(bench.EXPECTED) > 1
+    monkeypatch.setattr(bench, "WORKLOADS", {"todo_rank": fake})
+    with pytest.raises(SystemExit) as exc:
+        bench.main(["--json"])
+    assert exc.value.code == 2
+    assert "fewer results than cases" in capsys.readouterr().err
+
+
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -21,6 +21,7 @@ import sys
 import textwrap
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -32,6 +33,7 @@ SYNC_YML = ROOT / ".github" / "workflows" / "toolchain-sync.yml"
 UV_ENV_ACTION = ROOT / ".github" / "actions" / "uv-env" / "action.yml"
 UV_ENV_USES = "./.github/actions/uv-env"
 DEPENDABOT_YML = ROOT / ".github" / "dependabot.yml"
+PRE_COMMIT_YML = ROOT / ".pre-commit-config.yaml"
 MAKEFILE = ROOT / "Makefile"
 UV_LOCK = ROOT / "uv.lock"
 
@@ -127,6 +129,57 @@ def _uv_env_action_text() -> str:
 
 
 @cache
+def _uv_env_action() -> Any:
+    """Parsed uv-env composite action; pin checks re-parse the same document."""
+    import yaml
+
+    return yaml.safe_load(_uv_env_action_text())
+
+
+@cache
+def _ci_yml() -> Any:
+    """Parsed ``ci.yml``; pin checks re-load the same workflow document."""
+    import yaml
+
+    return yaml.safe_load(_ci_yml_text())
+
+
+@cache
+def _sync_yml() -> Any:
+    """Parsed toolchain-sync workflow; shared with the ci.yml document cache."""
+    import yaml
+
+    return yaml.safe_load(_sync_yml_text())
+
+
+@cache
+def _pre_commit_config_text() -> str:
+    """``.pre-commit-config.yaml`` body; hook gates re-read the same file."""
+    return PRE_COMMIT_YML.read_text(encoding="utf-8")
+
+
+@cache
+def _pre_commit_config() -> Any:
+    """Parsed pre-commit config; hook-id gates re-parse the same document."""
+    import yaml
+
+    return yaml.safe_load(_pre_commit_config_text())
+
+
+def _workflow_yaml(path: Path) -> Any:
+    """Parsed workflow/action YAML; CI and sync reuse the module-level caches."""
+    if path == CI_YML:
+        return _ci_yml()
+    if path == SYNC_YML:
+        return _sync_yml()
+    if path == UV_ENV_ACTION:
+        return _uv_env_action()
+    import yaml
+
+    return yaml.safe_load(_repo_text(path))
+
+
+@cache
 def _uv_lock_text() -> str:
     """``uv.lock`` body; pin checks re-parse the same lock file."""
     return UV_LOCK.read_text(encoding="utf-8")
@@ -179,6 +232,8 @@ def _repo_text(path: Path) -> str:
         return _uv_env_action_text()
     if path == UV_LOCK:
         return _uv_lock_text()
+    if path == PRE_COMMIT_YML:
+        return _pre_commit_config_text()
     if path == ROOT / "pyproject.toml":
         return _pyproject_text()
     if path == ROOT / ".python-version":
@@ -325,6 +380,12 @@ def _cmake_define_values_re(name: str) -> re.Pattern[str]:
 
 
 @cache
+def _shell_assign_value_re(name: str) -> re.Pattern[str]:
+    """``NAME=digits`` finder; retry-policy gates re-scan the same two names."""
+    return re.compile(rf"(?m)^{re.escape(name)}=(\d+)$")
+
+
+@cache
 def _makefile_uv_targets() -> set[str]:
     """Targets whose recipe actually executes ``uv``, read from the Makefile.
 
@@ -365,9 +426,7 @@ def _workflow_env(path: Path) -> dict[str, str]:
 @cache
 def _uv_env_defaults() -> dict[str, str]:
     """Input-name -> default for the shared composite action (the pin site)."""
-    import yaml
-
-    action = yaml.safe_load(_uv_env_action_text())
+    action = _uv_env_action()
     return {name: spec["default"] for name, spec in action["inputs"].items()}
 
 
@@ -438,7 +497,7 @@ class TestCiPins:
         then rejects, so the documented bootstrap failed on first `make setup`.
         The README names the exact release the Makefile pin enforces.
         """
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme = _repo_text(ROOT / "README.md")
         assert "docs.astral.sh/uv/getting-started/installation" not in readme
         assert f"releases/tag/{_makefile_uv_version()}" in readme
 
@@ -526,9 +585,8 @@ class TestCiPins:
         pin files into ``cache-credential-key``; the suffix split between
         dependency sets must survive.
         """
-        import yaml
 
-        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
+        steps = _uv_env_action()["runs"]["steps"]
         step = next(s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
         with_ = step["with"]
         assert with_["cache-suffix"] == "${{ inputs.cache-suffix }}"
@@ -571,7 +629,7 @@ class TestCiPins:
         # gate tools outside the Makefile's PYTHON_PIN. Bumping only
         # .python-version left them on the old patch: the interpreter drift
         # the uv-env guard stops, unnoticed.
-        hooks = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hooks = _pre_commit_config_text()
         spelled = re.findall(r"--python (\S+)", hooks)
         assert spelled, "pre-commit hooks lost their --python pin"
         assert set(spelled) == {pin}, (
@@ -662,7 +720,6 @@ class TestCiPins:
         blocks every pull request. Neither drift is visible from the workflow
         alone, so compare both directions.
         """
-        import yaml
 
         section = (
             (ROOT / "docs" / "CI.md")
@@ -671,7 +728,7 @@ class TestCiPins:
             .split("\n## ", 1)[0]
         )
         documented = set(re.findall(r"(?m)^\| `([a-z0-9-]+)` \|", section))
-        jobs = set(yaml.safe_load(_ci_yml_text())["jobs"])
+        jobs = set(_ci_yml()["jobs"])
         assert documented == jobs, (
             f"docs/CI.md names {sorted(documented)}, ci.yml defines {sorted(jobs)}"
         )
@@ -702,11 +759,10 @@ class TestCiPins:
 
     def test_every_job_uses_the_shared_setup_action(self) -> None:
         """All Core CI jobs share uv setup."""
-        import yaml
 
         for path in (CI_YML, SYNC_YML):
-            assert "astral-sh/setup-uv@" not in path.read_text(encoding="utf-8"), path.name
-            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            assert "astral-sh/setup-uv@" not in _repo_text(path), path.name
+            jobs = _workflow_yaml(path)["jobs"]
             for name, spec in jobs.items():
                 uses = [step.get("uses") for step in spec["steps"]]
                 assert UV_ENV_USES in uses, f"{path.name}:{name} does not use {UV_ENV_USES}"
@@ -716,7 +772,7 @@ class TestCiPins:
         setup-uv SHA would never be refreshed."""
         import yaml
 
-        updates = yaml.safe_load(DEPENDABOT_YML.read_text(encoding="utf-8"))["updates"]
+        updates = yaml.safe_load(_repo_text(DEPENDABOT_YML))["updates"]
         actions = [u for u in updates if u["package-ecosystem"] == "github-actions"]
         assert actions, "no github-actions Dependabot entry"
         scanned = {d for u in actions for d in u.get("directories", [u.get("directory")])}
@@ -726,7 +782,7 @@ class TestCiPins:
     def test_third_party_actions_are_sha_pinned(self) -> None:
         unpinned: list[str] = []
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
-            for m in _USES_RE.finditer(path.read_text(encoding="utf-8")):
+            for m in _USES_RE.finditer(_repo_text(path)):
                 uses = m.group("uses")
                 if uses.startswith(("./", "docker://")):
                     continue
@@ -741,7 +797,7 @@ class TestCiPins:
     def test_runners_pin_ubuntu_lts(self) -> None:
         """Float on ubuntu-latest silently switches major images; pin the LTS."""
         for path in (CI_YML, SYNC_YML):
-            text = path.read_text(encoding="utf-8")
+            text = _repo_text(path)
             assert "runs-on: ubuntu-latest" not in text, path.name
             assert "runs-on: ubuntu-24.04" in text, path.name
 
@@ -802,10 +858,9 @@ class TestCiPins:
         floored: an unfloored job (test, platforms, pre-commit,
         check-updates) could shrink below its cold-cache work unnoticed.
         """
-        import yaml
 
         path = ROOT / ".github" / "workflows" / workflow
-        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        jobs = _workflow_yaml(path)["jobs"]
         minutes = jobs[job]["timeout-minutes"]
         assert minutes >= floor, f"{workflow}:{job} timeout-minutes={minutes} is below {floor}"
 
@@ -817,10 +872,9 @@ class TestCiPins:
         pipeline; re-running a failed job alone cannot pick up a fixed mirror or
         a new runner image.
         """
-        import yaml
 
         for path in (CI_YML, SYNC_YML):
-            triggers = yaml.safe_load(path.read_text(encoding="utf-8"))[True]
+            triggers = _workflow_yaml(path)[True]
             assert "workflow_dispatch" in triggers, path.name
 
     def test_managed_python_is_cached(self) -> None:
@@ -829,9 +883,8 @@ class TestCiPins:
         The interpreter is pinned to an exact patch, so caching the managed
         install costs one cache entry and saves a mirror download per job.
         """
-        import yaml
 
-        action = yaml.safe_load(_uv_env_action_text())
+        action = _uv_env_action()
         setup_uv = next(
             step
             for step in action["runs"]["steps"]
@@ -849,9 +902,8 @@ class TestCiPins:
         every lock or pyproject edit (a new cache key) failed it with "No
         interpreter found for Python 3.15.2" (run 47753778610).
         """
-        import yaml
 
-        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
+        steps = _uv_env_action()["runs"]["steps"]
         setup_uv = next(
             i
             for i, step in enumerate(steps)
@@ -898,9 +950,8 @@ class TestCiPins:
         and the next step names CACHE-HIT-/CACHE-MISS- for both caches
         from its ``cache-hit``/``python-cache-hit`` outputs.
         """
-        import yaml
 
-        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
+        steps = _uv_env_action()["runs"]["steps"]
         setup = next(
             step for step in steps if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
         )
@@ -924,7 +975,7 @@ class TestCiPins:
         write-free.
         """
         for path in (CI_YML, SYNC_YML):
-            text = path.read_text(encoding="utf-8")
+            text = _repo_text(path)
             head = text.split("\njobs:", 1)[0]
             assert "contents: read" in head, path.name
             assert ": write" not in head, path.name
@@ -942,7 +993,7 @@ class TestCiPins:
         The package job never needs it.
         """
         for path in (CI_YML, SYNC_YML):
-            head = path.read_text(encoding="utf-8").split("\njobs:", 1)[0]
+            head = _repo_text(path).split("\njobs:", 1)[0]
             assert "GH_TOKEN:" not in head, (
                 f"{path.name}: GH_TOKEN must not be workflow-wide "
                 "(scope it to clone / API steps only)"
@@ -964,11 +1015,10 @@ class TestCiPins:
 
     def test_all_extras_jobs_keep_their_own_uv_cache(self) -> None:
         """One shared key held the first job's packages only, never the extras' builds."""
-        import yaml
 
         assert "cache-suffix: ${{ inputs.cache-suffix }}" in _uv_env_action_text()
         suffixes, all_extras = {}, set()
-        for name, job in yaml.safe_load(_ci_yml_text())["jobs"].items():
+        for name, job in _ci_yml()["jobs"].items():
             for step in job["steps"]:
                 if step.get("uses") == UV_ENV_USES:
                     suffixes[name] = step.get("with", {}).get("cache-suffix", "")
@@ -984,7 +1034,6 @@ class TestCiPins:
 
     def test_package_job_uploads_dist_artifacts(self) -> None:
         """Verified wheel/sdist/SBOM/buildinfo must be retained after smoke."""
-        import yaml
 
         text = _ci_yml_text()
         package_job = text.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
@@ -995,7 +1044,7 @@ class TestCiPins:
         # Fixed name rebrew-dist-<sha>: re-running the failed package job
         # re-uploads in the same run, which upload-artifact rejects
         # without overwrite, stranding the attest steps after it.
-        package = yaml.safe_load(_ci_yml_text())["jobs"]["package"]
+        package = _ci_yml()["jobs"]["package"]
         upload = next(
             step
             for step in package["steps"]
@@ -1013,9 +1062,8 @@ class TestCiPins:
         subject glob matching the built artifacts, that record silently
         never exists.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         package = ci["jobs"]["package"]
         assert package["permissions"] == {
             "contents": "read",
@@ -1055,7 +1103,7 @@ class TestCiPins:
             if name == "package":
                 continue
             assert ": write" not in str(job.get("permissions", "")), name
-        sync = yaml.safe_load(_sync_yml_text())
+        sync = _sync_yml()
         for name, job in sync["jobs"].items():
             assert ": write" not in str(job.get("permissions", "")), name
 
@@ -1068,9 +1116,8 @@ class TestCiPins:
         wheel for that SHA and "attested" read as "passed". Gate it on
         every verification job in the workflow.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         needs = ci["jobs"]["package"].get("needs")
         assert needs == ["lint", "test", "platforms", "pre-commit", "cli-contract"], needs
         assert set(needs) == set(ci["jobs"]) - {"package"}
@@ -1083,9 +1130,8 @@ class TestCiPins:
         fetchable unsigned artifact. Attesting first keeps the uploaded
         artifact the attested one.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         steps = ci["jobs"]["package"]["steps"]
         attest = [
             i
@@ -1108,9 +1154,8 @@ class TestCiPins:
         build is clean. Both attest steps must carry the non-fork gate and
         the upload must stay ungated so forks still verify the build.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         steps = ci["jobs"]["package"]["steps"]
         gate = (
             "github.event_name != 'pull_request' || "
@@ -1153,9 +1198,8 @@ class TestCiPins:
         complement condition, names the skip and the wheel reason, and
         sits after the gated install step so its line follows the skip.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         steps = ci["jobs"]["platforms"]["steps"]
         notice = next(
             step for step in steps if step["name"] == "Report pinned Rust skipped on this leg"
@@ -1174,9 +1218,8 @@ class TestCiPins:
         fails on windows-2025 before pytest runs, while ubuntu/macos (bash
         default) pass — a platform failure that never executed the tests.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         job = ci["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
         assert step.get("shell") == "bash", step
@@ -1230,8 +1273,8 @@ class TestCiPins:
         assert "sleep $((attempt * RETRY_BASE_DELAY_SECONDS))" in text
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value_match = _shell_assign_value_re(name).search(text)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value_match is not None and apt_match is not None, name
             assert apt_match.group(1) == value_match.group(1), name
         assert "GIT_TERMINAL_PROMPT=0" in text
@@ -1267,6 +1310,12 @@ class TestCiPins:
         assert text.index('token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"') < text.index(
             "unset GH_TOKEN GITHUB_TOKEN"
         )
+        # Unset must precede every git child, including the local reuse /
+        # primary-sibling rev-parse probes: those never need auth but still
+        # inherit GH_TOKEN into /proc/<pid>/environ if scrubbed only later.
+        assert text.index("unset GH_TOKEN GITHUB_TOKEN") < text.index(
+            'git "${git_safe[@]}" -C "${dest}" rev-parse --is-inside-work-tree'
+        )
         assert text.index("unset GH_TOKEN GITHUB_TOKEN") < text.index("clone --depth 1 --branch")
         assert "core.hooksPath=/dev/null" in text
         assert "core.fsmonitor=" in text
@@ -1279,7 +1328,7 @@ class TestCiPins:
         ) < text.index('rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"')
         assert "bash tools/ci_clone_resembl.sh" in _uv_env_action_text()
         for path in (CI_YML, SYNC_YML):
-            wf = path.read_text(encoding="utf-8")
+            wf = _repo_text(path)
             assert "git clone --depth 1 --branch" not in wf, path.name
         # Makefile error/help text must not teach the bare tag clone either:
         # it skips the helper's SHA check (a moved tag would install) and
@@ -1347,7 +1396,6 @@ class TestCiPins:
         before any shard started has no timings, and ``warn`` would read
         as a full record uploaded.
         """
-        import yaml
 
         shards = _coverage_shards_text()
         assert "--junitxml=" in shards
@@ -1360,7 +1408,7 @@ class TestCiPins:
         # the coverage gate never measures it.
         assert "def discover_test_files" in shards
         assert "discover_test_files(root" in shards
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         steps = job["steps"]
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["if"] == "${{ always() && matrix.python-version == '3.15.2' }}"
@@ -1396,22 +1444,21 @@ class TestCiPins:
         build/coverage, whose shard-* clear would otherwise race the
         records being read.
         """
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         steps = job["steps"]
         restore = next(
             step for step in steps if step["name"] == "Restore previous per-test timings"
         )
         # First-party download (same publisher as the upload), no third-party
         # action. The previous run is resolved via the API (replacing
-        # dawidd6's cross-run search); an empty run-id (first run) downloads
-        # nothing, and the report step names it a skip.
+        # dawidd6's cross-run search); an empty run ID skips the download.
         assert restore["uses"].startswith("actions/download-artifact@")
         assert "dawidd6" not in _ci_yml_text()
         assert restore["with"]["name"] == "coverage-timings"
         assert restore["with"]["path"] == ".scratch/coverage-timings"
         assert "PREVIOUS_RUN_ID" in restore["with"]["run-id"]
+        assert "env.PREVIOUS_RUN_ID != ''" in restore["if"]
         resolve = next(
             step for step in steps if step["name"] == "Resolve previous coverage-timings run"
         )
@@ -1424,8 +1471,10 @@ class TestCiPins:
         assert "${{" not in resolve["run"], resolve["run"]
         assert resolve["env"]["HEAD_BRANCH"] == "${{ github.head_ref || github.ref_name }}"
         assert resolve["env"]["CURRENT_RUN_ID"] == "${{ github.run_id }}"
-        assert '-f "head_branch=${HEAD_BRANCH}"' in resolve["run"]
-        assert "--argjson current" in resolve["run"]
+        assert "actions/workflows/ci.yml/runs" in resolve["run"]
+        assert '-f "branch=${HEAD_BRANCH}"' in resolve["run"]
+        assert '.conclusion != "cancelled"' in resolve["run"]
+        assert re.search(r'\|\s+jq -r --argjson current "\$CURRENT_RUN_ID"', resolve["run"])
         # A missing gh/jq fails the step (jq is pinned above, gh ships with
         # the runner; absence means the image changed). A failed API lookup
         # degrades to size balancing but names the failure and error;
@@ -1523,9 +1572,8 @@ class TestCiPins:
             assert "--durations=20" in recipe, target
             assert "-rs" in recipe, target
             assert "mkdir -p build/coverage" in recipe, target
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
+        job = _ci_yml()["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
         assert "--junitxml=build/coverage/junit-platforms.xml" in step["run"]
         assert "--durations=20" in step["run"]
@@ -1555,21 +1603,63 @@ class TestCiPins:
         and the coverage-timings restore fails when the restored file
         holds no testcase instead of reading an unreadable record as
         balanced shards: a missing artifact still warns (first run).
+        Cli-contract keeps clispec and skills on separate uploads: a
+        multi-path list succeeds when any path matches, so a missing
+        skills record beside a present clispec one stayed green.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
-        for job_name, step_name, record in (
-            ("platforms", "Upload per-test timings (platforms)", "junit-platforms.xml"),
-            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-clispec.xml"),
-            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-skills.xml"),
+        ci = _ci_yml()
+        for job_name, step_name, record, upload_if in (
+            (
+                "platforms",
+                "Upload per-test timings (platforms)",
+                "junit-platforms.xml",
+                "${{ always() }}",
+            ),
+            (
+                "cli-contract",
+                "Upload per-test timings (cli-contract)",
+                "junit-clispec.xml",
+                "${{ always() }}",
+            ),
+            (
+                "cli-contract",
+                "Upload per-test timings (skills)",
+                "junit-skills.xml",
+                "${{ always() && steps.install.outcome == 'success' }}",
+            ),
         ):
             steps = ci["jobs"][job_name]["steps"]
             upload = next(step for step in steps if step["name"] == step_name)
-            assert upload["if"] == "${{ always() }}", step_name
+            assert upload["if"] == upload_if, step_name
             assert upload["uses"].startswith("actions/upload-artifact@"), step_name
-            assert record in upload["with"]["path"], step_name
+            path = upload["with"]["path"]
+            assert record in path, step_name
+            # One record per upload: a sibling path in the same step would
+            # let if-no-files-found pass when only the other file exists.
+            assert "junit-clispec.xml" not in path or "junit-skills.xml" not in path, step_name
             assert upload["with"]["if-no-files-found"] == "error", step_name
+        install_step = next(
+            step
+            for step in ci["jobs"]["cli-contract"]["steps"]
+            if step["name"] == "Install package"
+        )
+        assert install_step.get("id") == "install"
+        skills_step = next(
+            step
+            for step in ci["jobs"]["cli-contract"]["steps"]
+            if step["name"] == "Skills sync check"
+        )
+        # A failed CLI-contract step must not skip the skills gate (and
+        # its junit); a failed sync or cancelled run stays skipped.
+        assert skills_step["if"] == ("${{ !cancelled() && steps.install.outcome == 'success' }}")
+        skills_skip = next(
+            step
+            for step in ci["jobs"]["cli-contract"]["steps"]
+            if step["name"] == "Report skills sync skipped"
+        )
+        assert skills_skip["if"] == ("${{ !cancelled() && steps.install.outcome != 'success' }}")
+        assert "SKIPPED-skills-sync:" in skills_skip["run"]
         test_steps = ci["jobs"]["test"]["steps"]
         report = next(
             step for step in test_steps if step["name"] == "Report coverage timings restored"
@@ -1600,9 +1690,8 @@ class TestCiPins:
         cache-matched-key vs cache-primary-key and name the partial
         restore instead of reading it as a cold miss.
         """
-        import yaml
 
-        ci = yaml.safe_load(_ci_yml_text())
+        ci = _ci_yml()
         expectations = (
             (
                 "test",
@@ -1673,9 +1762,8 @@ class TestCiPins:
         never resolves. The complement step names the skip and its
         reason; the clone step keeps its ``== 'true'`` gate.
         """
-        import yaml
 
-        steps = yaml.safe_load(_uv_env_action_text())["runs"]["steps"]
+        steps = _uv_env_action()["runs"]["steps"]
         clone = next(step for step in steps if "ci_clone_resembl" in str(step.get("run", "")))
         assert clone["if"] == "inputs.clone-resembl == 'true'"
         notice = next(
@@ -1697,9 +1785,8 @@ class TestCiPins:
         the steps it covers, and sits before the first gated step so its
         line precedes every skip it reports.
         """
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         steps = job["steps"]
         notice = next(
             step for step in steps if step["name"].startswith("Report coverage steps skipped")
@@ -1778,8 +1865,8 @@ class TestCiPins:
         # state the same two values and their docstrings point at each other.
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value_match = _shell_assign_value_re(name).search(text)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value_match is not None and apt_match is not None, name
             assert apt_match.group(1) == value_match.group(1), name
         # A missing curl/tar/java fails every attempt identically, so the loop
@@ -1929,8 +2016,8 @@ class TestCiPins:
         # state the same two values and their docstrings point at each other.
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value_match = _shell_assign_value_re(name).search(text)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value_match is not None and apt_match is not None, name
             assert apt_match.group(1) == value_match.group(1), name
         # A missing curl fails every attempt identically, so the loop would
@@ -2469,7 +2556,11 @@ class TestCiPins:
         assert result.returncode == 1, result.stdout + result.stderr
         assert (dest / "kept.txt").read_text(encoding="utf-8") == "old"
         assert not (dest / "cloned.txt").exists()
-        assert {p.name for p in tmp_path.iterdir()} == {"bin", "resembl"}
+        # The flock inode must persist so waiters and future readers lock the same file.
+        assert {p.name for p in tmp_path.iterdir()} - {".resembl.install.lock"} == {
+            "bin",
+            "resembl",
+        }
 
     def test_test_job_fetches_tags(self) -> None:
         """Packaging CHANGELOG↔tag contract needs each tag commit on this branch.
@@ -2522,7 +2613,7 @@ class TestCiPins:
         one single-line exception outside this sweep).
         """
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = _repo_text(path).splitlines()
             for i, line in enumerate(lines):
                 if not _RUN_PIPE_RE.match(line):
                     continue
@@ -2662,13 +2753,20 @@ class TestCiPins:
         # panic spans. The wrappers stay pinned empty for the same
         # config-file reason.
         assert "export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=." in text
+        # C path remap matches the Rust one: a Makefile-wide export so a
+        # forgotten recipe cannot embed $(CURDIR) or inherit a caller map.
+        assert "export BUILD_PATH_PREFIX_MAP := $(CURDIR)=." in text
         assert "REBREW_ROOT=$(pwd)" in helper
         assert 'export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."' in helper
+        assert 'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."' in helper
         for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
             assert f"export {name} :=" in text, name
             assert f"export {name}=" in helper, name
         # The helper neutralizes before its sync loop, so no attempt inherits them.
         assert helper.index("export RUSTFLAGS=") < helper.index("uv sync --managed-python")
+        assert helper.index("export BUILD_PATH_PREFIX_MAP=") < helper.index(
+            "uv sync --managed-python"
+        )
 
     def test_every_sync_drops_the_full_ambient_env_list(self) -> None:
         """The sync helper drops every var the Makefile scrubs, no fewer.
@@ -2880,9 +2978,8 @@ class TestCiPins:
             assert name in head, name
         # The CI platforms step spells the scrub out (no `make` on
         # Windows): it must drop the same family.
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
+        job = _ci_yml()["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
         for name in (*flags, "CPATH"):
             assert f" {name} " in step["run"] or f" {name}\n" in step["run"], name
@@ -2898,11 +2995,9 @@ class TestCiPins:
         ``test_workflow_multiline_steps_fail_fast``) with ``shell: bash``
         pinned. This guard forbids reintroducing the single-line form.
         """
-        import yaml
-
         checked = 0
-        for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml", UV_ENV_ACTION):
-            parsed = yaml.safe_load(doc.read_text(encoding="utf-8"))
+        for doc in (CI_YML, SYNC_YML, UV_ENV_ACTION):
+            parsed = _workflow_yaml(doc)
             jobs = parsed.get("jobs") or {}
             steps: list[dict[str, str]] = []
             for job in jobs.values():
@@ -3041,9 +3136,10 @@ class TestCiPins:
         assert "export UV_NO_CONFIG=1" in _ci_uv_sync_text()
         for workflow in (CI_YML, SYNC_YML):
             assert "export UV_NO_CONFIG=1" in _repo_text(workflow)
+        # Fold shell continuations without dropping the single invocation contract.
         assert (
             'UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
-            in _uv_env_action_text()
+            in re.sub(r"[ \t]*\\\n[ \t]*", " ", _uv_env_action_text())
         )
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"
@@ -3064,9 +3160,8 @@ class TestCiPins:
         runner image whose default locale or timezone changed would
         stamp or compare differently from a contributor's build.
         """
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["package"]
+        job = _ci_yml()["jobs"]["package"]
         for name in (
             "Build sdist and wheel",
             "Verify wheel and sdist reproducibility (second build, other path)",
@@ -3132,9 +3227,8 @@ class TestCiPins:
         # alone would pass a helper that never prints usage.
         assert '"usage: rebrew-unshare"' in recipe
         assert "helper usage run did not print usage" in recipe
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["lint"]
+        job = _ci_yml()["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
         install = next(
@@ -3266,9 +3360,8 @@ class TestCiPins:
         # `env -u`); a `-u` token fails the gate on POSIX-sh hosts with
         # "bad variable name" before any check runs.
         assert " -u " not in recipe.split("unset ", 1)[1].split(";", 1)[0], "cli-contract:"
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
+        job = _ci_yml()["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
         for knob in (
             "TZ=UTC",
@@ -4278,6 +4371,8 @@ class TestCiPins:
         assert 'os.environ["NO_COLOR"]' in text
         assert 'os.environ["TERM"]' in text
         assert 'os.environ["_TYPER_FORCE_DISABLE_TERMINAL"]' in text
+        assert 'os.environ["COLUMNS"]' in text
+        assert '"200"' in text.split('os.environ["COLUMNS"]', 1)[1][:40]
         ini = tomllib.loads(_pyproject_text())
         pytest_ini = ini["tool"]["pytest"]["ini_options"]
         assert "tests" in pytest_ini["pythonpath"]
@@ -4379,7 +4474,7 @@ class TestCiPins:
 
     def test_readme_development_uv_runs_are_frozen(self) -> None:
         """README Development is the clean-clone path — bare ``uv run`` can rewrite the lock."""
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        text = _repo_text(ROOT / "README.md")
         section = text.split("## Development\n", 1)[1].split("\n## ", 1)[0]
         commands = [m.group(1) for m in re.finditer(r"(?m)(?<![\w-])uv run\s+(\S+)", section)]
         assert all(cmd in {"--frozen", "--locked", "--no-sync"} for cmd in commands), (
@@ -4388,7 +4483,7 @@ class TestCiPins:
 
     def test_github_release_attaches_verified_ci_artifacts(self) -> None:
         """Releases attach the exact CI distributions and provenance to GitHub."""
-        text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        text = _repo_text(ROOT / "CONTRIBUTING.md")
         release = text.split("### Cut a release\n", 1)[1].split("\n## ", 1)[0]
         assert "gh release create" in release
         for name in (
@@ -4617,9 +4712,8 @@ class TestCiPins:
         only naming). The plugin's ``SKIPPED-m2c`` line covers bare runs;
         this pins the CI half so dropping the flag fails here instead.
         """
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         sync = next(step for step in job["steps"] if "ci_uv_sync.sh" in step.get("run", ""))
         assert "--group m2c" in sync["run"], (
             "CI test job must sync --group m2c or test_m2c_end_to_end runs nowhere"
@@ -4790,12 +4884,7 @@ class TestCiPins:
             f"Makefile BIOME_VERSION={m.group(1)} != biome.json schema={schema_v.group(1)}"
         )
         assert "make biome" in text, "warn-biome must point at the helper target"
-        hook = (
-            (ROOT / ".pre-commit-config.yaml")
-            .read_text(encoding="utf-8")
-            .split("- id: biome-check\n", 1)[1]
-            .split("- id:", 1)[0]
-        )
+        hook = _pre_commit_config_text().split("- id: biome-check\n", 1)[1].split("- id:", 1)[0]
         assert "SKIPPED-biome: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
@@ -4924,9 +5013,8 @@ class TestCiPins:
         assert "$$tool --version" in recipe and "cc --version" in recipe
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         install = next(
             step
             for step in job["steps"]
@@ -4949,9 +5037,8 @@ class TestCiPins:
         without pinned installs and probes those skips hold in every gate
         while the job stays green, the same shape as the m2c gap above.
         """
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         install = next(
             step
             for step in job["steps"]
@@ -5050,7 +5137,7 @@ class TestCiPins:
         warn_recipe = text.split("\nwarn-unshare-build:\n", 1)[1].split("\n\n", 1)[0]
         assert "SKIPPED-unshare:" in warn_recipe
         assert "exit 1" not in warn_recipe
-        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        contributing = _repo_text(ROOT / "CONTRIBUTING.md")
         probe = contributing.split("`ensure-unshare-build` also probes", 1)[1].split("\n\n", 1)[0]
         assert "denied namespace fails `make test` / `make coverage`" in probe
         assert "warns" not in probe
@@ -5064,9 +5151,8 @@ class TestCiPins:
         self, key_exists: bool, set_exit: int, probe_exit: int, expected: int
     ) -> None:
         """The ephemeral runner must exercise namespaces, not hide denied tests."""
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["test"]
+        job = _ci_yml()["jobs"]["test"]
         steps = job["steps"]
         setup = next(step for step in steps if step["name"] == "Enable native namespace tests")
         assert "if" not in setup
@@ -5234,6 +5320,20 @@ unshare() {
         assert "SKIPPED-toolchains:" in ci_text
         assert "pak_extract" in warn_toolchains
         assert "pak_extract" in ci_text
+        # The sibling rebrew-test-projects notepad.exe gates the same way:
+        # the analysis-identity case skips without it
+        # (tests/test_analysis_capture_inventory.py). Full gates name that
+        # skip up front (CI names it too); the single-file loop stays soft.
+        assert "warn-test-projects" in _makefile_prereqs("test")
+        assert "warn-test-projects" in _makefile_prereqs("coverage")
+        assert "warn-test-projects" not in _makefile_prereqs("test-one")
+        warn_test_projects = text.split("\nwarn-test-projects:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_analysis_capture_inventory.py" in warn_test_projects
+        assert "tests/test_analysis_capture_inventory.py" in ci_text
+        assert "SKIPPED-test-projects:" in warn_test_projects
+        assert "SKIPPED-test-projects:" in ci_text
+        assert "notepad.exe" in warn_test_projects
+        assert "notepad.exe" in ci_text
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")
@@ -5501,6 +5601,10 @@ unshare() {
         for extra in ("ensure-test-extras", "warn-test-extras"):
             if "ensure-extras" in checked:
                 used.discard(extra)
+        # test-one argument guards (empty T=, FLAGS shape), not host tools:
+        # doctor has nothing to report about them before a caller picks a target.
+        used.discard("ensure-test-one-t")
+        used.discard("ensure-flags-value")
         assert used, "no preflight targets found; the regex may be stale"
         assert used <= checked, f"make doctor skips: {sorted(used - checked)}"
         # Read-only: the report runs the checks, it must not install anything.
@@ -5675,7 +5779,7 @@ unshare() {
             recipe = text.split("\n" + target, 1)[1].split("\n\n", 1)[0]
             assert "--no-default-groups --group dev" in recipe, target
             assert binary in recipe, target
-        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        contributing = _repo_text(ROOT / "CONTRIBUTING.md")
         assert (
             "uv run --frozen --managed-python --python 3.15.2 "
             "--no-default-groups --group dev python -m pytest "
@@ -5693,13 +5797,12 @@ unshare() {
         interpreter and dependency set after push than locally. All three
         spellings now carry the managed pin and the dev group.
         """
-        import yaml
 
         recipe = _makefile_text().split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
         assert "--managed-python --python $(PYTHON_PIN)" in recipe
         assert "--no-default-groups --group dev" in recipe
         pin = _python_version_text().strip()
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
+        job = _ci_yml()["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
         assert f"--managed-python --python {pin}" in step["run"], step["run"]
         assert "--no-default-groups --group dev" in step["run"], step["run"]
@@ -5719,9 +5822,8 @@ unshare() {
         skips the ruff hooks and always clones the sibling, so only
         local runs saw it. Pin every hook ``uv run`` to the dev group.
         """
-        import yaml
 
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         entries = [
             (hook["id"], hook["entry"])
             for repo in config["repos"]
@@ -5738,12 +5840,7 @@ unshare() {
     def test_types_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom ty errors, no cause."""
         assert "ensure-extras" in _makefile_prereqs("types")
-        hook = (
-            (ROOT / ".pre-commit-config.yaml")
-            .read_text(encoding="utf-8")
-            .split("- id: ty\n", 1)[1]
-            .split("- id:", 1)[0]
-        )
+        hook = _pre_commit_config_text().split("- id: ty\n", 1)[1].split("- id:", 1)[0]
         assert re.search(r"(?m)^\s*entry: make --no-print-directory types\s*$", hook)
 
     def test_types_fails_on_a_ty_warning(self) -> None:
@@ -5766,7 +5863,7 @@ unshare() {
 
     def test_pre_push_pytest_hook_runs_make_test(self) -> None:
         """Pre-push must hit ``ensure-nasm``; a bare pytest skips asm tests CI runs."""
-        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        text = _pre_commit_config_text()
         hook = text.split("- id: pytest\n", 1)[1].split("- id:", 1)[0]
         assert re.search(r"(?m)\bexec make --no-print-directory test'\s*$", hook)
         assert 'unset "$name"' in hook
@@ -5784,7 +5881,7 @@ unshare() {
         """
         import yaml
 
-        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        text = _pre_commit_config_text()
         hook = text.split("- id: validate-skill-commands\n", 1)[1]
         hook = hook.split("\n      - id:", 1)[0]
         assert "stages: [manual]" not in hook
@@ -5822,9 +5919,8 @@ unshare() {
         either tree's SKILL.md (never `references/*.md`, which the
         validator rejects as not-a-directory).
         """
-        import yaml
 
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         hook = next(h for repo in config["repos"] for h in repo["hooks"] if h["id"] == "skills-ref")
         pattern = hook["files"]
         assert re.search(pattern, "src/rebrew/agent-skills/rebrew-workflow/SKILL.md")
@@ -5849,7 +5945,7 @@ unshare() {
         ignore) parses clean yet flags untouched files, and judging
         only the config read green until CI's lint job.
         """
-        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        text = _pre_commit_config_text()
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
         assert r"files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$" in hook, (
             "ruff-config hook files must name every ruff config file"
@@ -5877,9 +5973,8 @@ unshare() {
         ``types_or`` is required: ``types: [python, pyi]`` would demand
         both tags on one file (no file qualifies) and skip everything.
         """
-        import yaml
 
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
         for hook_id in ("ruff-check", "ruff-format"):
             assert hooks[hook_id].get("types_or") == ["python", "pyi"], hook_id
@@ -5897,16 +5992,15 @@ unshare() {
         and dirty state between runs. The fix is ``make format``; the hook
         only reports, like the ``ruff-config`` hook's ``--check`` half.
         """
-        import yaml
 
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
         entry = " ".join(hooks["ruff-format"]["entry"].split())
         assert "ruff format --check" in entry, entry[-200:]
 
     def test_shellcheck_hook_is_installed_before_it_runs(self) -> None:
         """The hook exits 0 without shellcheck, so CI must install it or the gate is silent."""
-        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        text = _pre_commit_config_text()
         hook = text.split("- id: shellcheck\n", 1)[1].split("- id:", 1)[0]
         assert "command -v shellcheck" in hook
         assert "SKIPPED-shellcheck: not on PATH" in hook, (
@@ -5996,7 +6090,7 @@ unshare() {
         ``tools/check_shell_syntax.py``; pin the selector, the tool,
         and that the extracted bodies actually parse on a clean tree.
         """
-        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        text = _pre_commit_config_text()
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
             r"files: ^(Makefile|\.pre-commit-config\.yaml|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$"
@@ -6141,7 +6235,7 @@ unshare() {
         Same contract as shellcheck: the hook exits 0 when yamllint is absent,
         so a green local `make check` says nothing about a workflow's YAML.
         """
-        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        text = _pre_commit_config_text()
         hook = text.split("- id: yamllint\n", 1)[1].split("- id:", 1)[0]
         assert "command -v yamllint" in hook
         assert "SKIPPED-yaml: not on PATH" in hook, (
@@ -6163,7 +6257,7 @@ unshare() {
         assert "exclude: ^tests/fixtures/review_fixes/garbage\\.yaml$" in hook, (
             "yamllint hook must exclude the binary garbage.yaml seed"
         )
-        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        config = _pre_commit_config_text()
         check_yaml = config.split("- id: check-yaml\n", 1)[1].split("- id:", 1)[0]
         assert "exclude: ^tests/fixtures/review_fixes/garbage\\.yaml$" in check_yaml, (
             "check-yaml hook must exclude the binary garbage.yaml seed"
@@ -6348,9 +6442,7 @@ unshare() {
         # file made the documented no-argument refusal a silent run of a
         # file the caller never named (CONTRIBUTING.md promises it refuses).
         assert re.search(r"(?m)^T \?=\s*$", makefile), "T must have no default value"
-        assert "bare `make test-one` refuses" in (ROOT / "CONTRIBUTING.md").read_text(
-            encoding="utf-8"
-        )
+        assert "bare `make test-one` refuses" in _repo_text(ROOT / "CONTRIBUTING.md")
 
     def test_lint_covers_format_check(self) -> None:
         """``make lint`` must run the formatter check CI runs.
@@ -6635,7 +6727,6 @@ unshare() {
         a .clang-format/.clang-tidy-only edit re-judges the shipped C
         instead of triggering no gate at the commit stage.
         """
-        import yaml
 
         ci = _ci_yml_text()
         pre_commit_job = next(
@@ -6662,7 +6753,7 @@ unshare() {
         assert "does not install `clang-format`" in pre_commit_docs
         assert "clang-tidy" in pre_commit_docs  # named only in the "does not install" sentence
         assert "c-compile-cost" in docs
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
         hook = hooks["clang-config"]
         assert "make --no-print-directory clang-format-check" in hook["entry"]
@@ -6831,9 +6922,8 @@ unshare() {
         ran ``rebrew`` verdict code unscrubbed. Pin the scrub on each
         entry so a new Python hook cannot reintroduce the mix silently.
         """
-        import yaml
 
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         entries = [
             hook["entry"]
             for repo in config["repos"]
@@ -7004,7 +7094,7 @@ unshare() {
         # CONTRIBUTING's quick-commands edit loop must name c-fast beside
         # test-one/lint so a contributor who starts from that page (not
         # make help) still finds the shipped-C loop.
-        assert "make c-fast" in (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert "make c-fast" in _repo_text(ROOT / "CONTRIBUTING.md")
         preamble = text.split("\nc-fast:", 1)[0].rsplit("\n# Edit loop", 1)[-1]
         assert "empty output directory stays empty" in preamble
         recipe = text.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
@@ -7226,9 +7316,8 @@ unshare() {
         # helper that exits 125 without printing usage fails here.
         assert '"usage: rebrew-unshare"' in recipe
         assert "helper usage run did not print usage" in recipe
-        import yaml
 
-        job = yaml.safe_load(_ci_yml_text())["jobs"]["lint"]
+        job = _ci_yml()["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C optimized check")
         assert "make c-optimized-check" in step["run"]
         install = next(
@@ -7367,7 +7456,6 @@ unshare() {
         pinned here: every id must exist, and it must be exactly the set the
         lint job runs.
         """
-        import yaml
 
         skipped = {"ruff-check", "ruff-format", "ruff-config", "ty", "clang-config"}
         ci = _ci_yml_text()
@@ -7376,7 +7464,7 @@ unshare() {
         assert match is not None, "the pre-commit job no longer declares SKIP"
         assert {name.strip() for name in match.group("ids").split(",")} == skipped
 
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         ids = {hook["id"] for repo in config["repos"] for hook in repo["hooks"]}
         assert not skipped - ids, f"SKIP names hooks the config no longer defines: {skipped - ids}"
         # Every Ruff/ty target the lint job runs is one of the skipped hooks, so the
@@ -7409,7 +7497,6 @@ unshare() {
         failing the job, so the install step and the skipped-hook list are
         checked against each other.
         """
-        import yaml
 
         ci = _ci_yml_text()
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
@@ -7425,7 +7512,7 @@ unshare() {
         # skills-ref (a dev-group pin), and the AST tools import nothing from
         # rebrew, so a hook added to the skip list is the only way the install
         # shape has to change.
-        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        config = _pre_commit_config()
         skipped = {"ruff-check", "ruff-format", "ruff-config", "ty", "clang-config"}
         ran = [h for r in config["repos"] for h in r["hooks"] if h["id"] not in skipped]
         assert "angr" not in str(ran) and "claripy" not in str(ran)
@@ -7453,7 +7540,7 @@ unshare() {
     def test_uv_run_preserves_lockfile(self, path: Path) -> None:
         commands = [
             match.group(1)
-            for line in path.read_text(encoding="utf-8").splitlines()
+            for line in _repo_text(path).splitlines()
             if not line.lstrip().startswith("#")
             for match in re.finditer(r"\buv run\s+(\S+)", line)
         ]
@@ -7641,7 +7728,7 @@ class TestCiAptInstall:
         `jq` is as much a host dependency as nasm, shellcheck, and yamllint.
         """
         for path in (CI_YML, SYNC_YML):
-            text = path.read_text(encoding="utf-8")
+            text = _repo_text(path)
             assert "apt-get install" not in text, (
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
@@ -7683,7 +7770,7 @@ class TestCiAptInstall:
             for path in (CI_YML, SYNC_YML)
             for pkg in re.findall(
                 r"(?m)^ *bash tools/ci_apt_install\.sh (?P<pkgs>[^\n#]*)$",
-                re.sub(r"\\\n[ \t]*", " ", path.read_text(encoding="utf-8")),
+                re.sub(r"\\\n[ \t]*", " ", _repo_text(path)),
             )
             for pkg in pkg.split()
         }
@@ -8187,14 +8274,14 @@ class TestCiUvSync:
 
     def test_every_workflow_sync_goes_through_the_helper_with_the_apt_policy(self) -> None:
         for path in (CI_YML, SYNC_YML):
-            text = path.read_text(encoding="utf-8")
+            text = _repo_text(path)
             assert not re.search(r"(?m)^\s*(- )?run:.*\buv sync\b", text), path.name
             assert "bash tools/ci_uv_sync.sh --locked" in text, path.name
         helper = _repo_text(self.HELPER)
         apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value = re.search(rf"(?m)^{name}=(\d+)$", helper)
-            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            value = _shell_assign_value_re(name).search(helper)
+            apt_match = _shell_assign_value_re(name).search(apt)
             assert value is not None and apt_match is not None, name
             assert apt_match.group(1) == value.group(1), name
 

@@ -32,14 +32,19 @@ class _Collector:
 
     def __init__(self) -> None:
         self.spans: list[dict[str, Any]] = []
+        #: Handler threads (``ThreadingHTTPServer``) extend; tests clear and
+        #: scan. Without this lock a free-threaded or heavily loaded run can
+        #: tear the list between ``extend`` and ``named`` / ``clear``.
+        self._lock = threading.Lock()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                for resource in body["resourceSpans"]:
-                    for scope in resource["scopeSpans"]:
-                        outer.spans.extend(scope["spans"])
+                with outer._lock:
+                    for resource in body["resourceSpans"]:
+                        for scope in resource["scopeSpans"]:
+                            outer.spans.extend(scope["spans"])
                 assert self.path == "/v1/traces"
                 self.send_response(200)
                 self.send_header("Content-Length", "0")
@@ -51,30 +56,121 @@ class _Collector:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(
+        self._thread = threading.Thread(
             target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        ).start()
+        )
+        self._thread.start()
+
+    def clear_spans(self) -> None:
+        """Drop recorded spans under the same lock handlers use to extend."""
+        with self._lock:
+            self.spans.clear()
+
+    def span_names(self) -> list[str]:
+        """Snapshot of span names; safe against concurrent handler extends."""
+        with self._lock:
+            return [span["name"] for span in self.spans]
+
+    def close(self) -> None:
+        """Stop ``serve_forever`` and join before releasing the socket."""
+        self.server.shutdown()
+        self._thread.join(timeout=WAIT_SECONDS)
+        self.server.server_close()
 
     def named(self, name: str) -> dict[str, Any]:
         deadline = time.monotonic() + WAIT_SECONDS
+        names: list[str] = []
         while time.monotonic() < deadline:
-            for found in self.spans:
-                if found["name"] == name:
-                    return found
+            with self._lock:
+                for found in self.spans:
+                    if found["name"] == name:
+                        return found
+                names = [span["name"] for span in self.spans]
             time.sleep(0.005)
-        raise AssertionError(f"no span {name!r}; saw {[s['name'] for s in self.spans]}")
+        raise AssertionError(f"no span {name!r}; saw {names}")
 
 
 @pytest.fixture
 def collector() -> Iterator[_Collector]:
     sink = _Collector()
     yield sink
-    sink.server.shutdown()
-    sink.server.server_close()
+    sink.close()
 
 
 def _attributes(wire: dict[str, Any]) -> dict[str, Any]:
     return {a["key"]: next(iter(a["value"].values())) for a in wire["attributes"]}
+
+
+def test_collector_clear_and_scan_survive_concurrent_posts(collector: _Collector) -> None:
+    """Handler threads extend ``spans`` while tests clear and scan it.
+
+    Without the collector lock, free-threaded or heavily loaded runs can tear
+    the list between ``extend`` and ``clear_spans`` / ``span_names``.
+    """
+    from thread_util import join_all
+
+    payload = json.dumps(
+        {
+            "resourceSpans": [
+                {
+                    "scopeSpans": [
+                        {
+                            "spans": [
+                                {
+                                    "name": "race",
+                                    "traceId": TRACE_ID,
+                                    "spanId": "00f067aa0ba902b7",
+                                    "parentSpanId": "",
+                                    "kind": 1,
+                                    "attributes": [],
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ).encode()
+    errors: list[BaseException] = []
+    errors_lock = threading.Lock()
+    stop = threading.Event()
+
+    def _post() -> None:
+        try:
+            while not stop.is_set():
+                conn = http.client.HTTPConnection(
+                    "127.0.0.1", collector.server.server_port, timeout=2
+                )
+                try:
+                    conn.request(
+                        "POST", "/v1/traces", payload, {"Content-Type": "application/json"}
+                    )
+                    assert conn.getresponse().status == 200
+                finally:
+                    conn.close()
+        except BaseException as exc:
+            with errors_lock:
+                errors.append(exc)
+
+    def _clear_and_scan() -> None:
+        try:
+            for _ in range(200):
+                collector.clear_spans()
+                # Snapshot under the lock must not raise on a concurrent extend.
+                names = collector.span_names()
+                assert all(isinstance(name, str) for name in names)
+        except BaseException as exc:
+            with errors_lock:
+                errors.append(exc)
+
+    posters = [threading.Thread(target=_post) for _ in range(4)]
+    scanners = [threading.Thread(target=_clear_and_scan) for _ in range(2)]
+    for thread in (*posters, *scanners):
+        thread.start()
+    join_all(scanners, timeout=10)
+    stop.set()
+    join_all(posters, timeout=10)
+    assert errors == []
 
 
 def test_span_continues_the_inbound_traceparent(collector: _Collector) -> None:
@@ -389,15 +485,14 @@ def shared_ops_server(
         with _serving(root, sink.url) as port:
             yield port, sink
     finally:
-        sink.server.shutdown()
-        sink.server.server_close()
+        sink.close()
 
 
 def test_ops_request_is_a_span_in_the_callers_trace(
     shared_ops_server: tuple[int, _Collector],
 ) -> None:
     port, collector = shared_ops_server
-    collector.spans.clear()
+    collector.clear_spans()
     body = json.dumps({"code": "ww==", "va": 4096, "arch": "x86_64"})
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
     connection.request(
@@ -605,7 +700,7 @@ def test_a_command_without_a_traceparent_exports_nothing(
         capsys,
     )
     assert code == 0, err
-    assert collector.spans == []
+    assert collector.span_names() == []
 
 
 def test_run_rebrew_hands_its_open_span_to_the_child(
@@ -846,7 +941,7 @@ def test_ops_health_request_is_a_span_in_the_callers_trace(
     # GET /health took the spanless _not_post path: access line trace_id=-,
     # and a caller's traceparent link was lost, unlike POST.
     port, collector = shared_ops_server
-    collector.spans.clear()
+    collector.clear_spans()
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
     connection.request(
         "GET",
@@ -862,7 +957,7 @@ def test_ops_health_request_is_a_span_in_the_callers_trace(
 
     # _not_post_traced wrapped _not_post's own span: two KIND_SERVER spans
     # exported per probe, indistinguishable by name.
-    assert [s["name"] for s in collector.spans] == ["GET /health"]
+    assert collector.span_names() == ["GET /health"]
 
 
 def test_ops_draining_health_is_not_up() -> None:

@@ -38,6 +38,19 @@ log = logging.getLogger(__name__)
 #: RSS, 162 MiB for the whole op call.  Win16 NE executables are rarely over 1 MiB.
 NE_CONTENT_MAX_IMAGE_BYTES = 2 << 20
 
+
+def _nonneg_int(value: Any) -> int | None:
+    """``try_parse_int`` when the result is >= 0; else ``None``.
+
+    File offsets, VAs, and extents cannot be negative. ``try_parse_int(-5)
+    or 0`` keeps -5 (truthy), a negative ``file_offset`` used as a slice
+    index reads from the end of the image, and a negative IAT VA with a
+    large size carves legitimate ``.data`` out of postlink accounting.
+    """
+    parsed = try_parse_int(value)
+    return parsed if parsed is not None and parsed >= 0 else None
+
+
 __all__ = [
     "CODE_ACCOUNT_CAPTION",
     "DATA_SECTION_ORDER",
@@ -72,7 +85,6 @@ __all__ = [
     "target_binary",
     "unclaimed",
 ]
-
 
 #: What the code-account percentage counts. Status, todo, and catalog print this.
 CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
@@ -413,7 +425,6 @@ class StatusReport:
 # Data collection
 # ---------------------------------------------------------------------------
 
-
 #: Cap one ``frombuffer`` / XOR chunk so a multi-hundred-MiB image never
 #: materializes two full uint8 views or one giant int (same bound spirit as
 #: ``binary.ne_compare._MATCH_CHUNK``; status keeps 4 MiB for cache locality).
@@ -475,6 +486,9 @@ def linker_produced_match(
     ``splice`` is a half-open ``[start, end)`` in each buffer. Dropping it
     from the span means copied answer-key bytes cannot raise the score. A
     tail past the shorter file still counts as unmatched.
+
+    Compares head and tail windows via ``memoryview`` so a multi-MiB image
+    never allocates concatenated copies of the cut buffers.
     """
     if splice is None:
         return compare_file_bytes(reference, built)
@@ -482,12 +496,30 @@ def linker_produced_match(
     if start < 0 or end < start:
         return compare_file_bytes(reference, built)
 
-    def cut(buf: bytes) -> bytes:
-        if start >= len(buf):
-            return buf
-        return buf[:start] + buf[min(end, len(buf)) :]
+    n_ref, n_built = len(reference), len(built)
+    if start >= n_ref and start >= n_built:
+        return compare_file_bytes(reference, built)
 
-    return compare_file_bytes(cut(reference), cut(built))
+    def _cut_len(length: int) -> int:
+        if start >= length:
+            return length
+        return start + (length - min(end, length))
+
+    # start past only one buffer: that side is unspliced, so the first
+    # min(shorter, start) bytes of the cut longer side are a plain prefix.
+    if start >= n_ref:
+        matched, _ = compare_file_bytes(reference, memoryview(built)[:n_ref])
+        return matched, max(n_ref, _cut_len(n_built))
+    if start >= n_built:
+        matched, _ = compare_file_bytes(memoryview(reference)[:n_built], built)
+        return matched, max(_cut_len(n_ref), n_built)
+
+    head_matched, _ = compare_file_bytes(memoryview(reference)[:start], memoryview(built)[:start])
+    tail_matched, tail_span = compare_file_bytes(
+        memoryview(reference)[min(end, n_ref) :],
+        memoryview(built)[min(end, n_built) :],
+    )
+    return head_matched + tail_matched, start + tail_span
 
 
 def find_built_image(root: Path, target_name: str, raw_link: Path | None = None) -> Path | None:
@@ -574,17 +606,27 @@ def attach_file_similarity(
     if info is not None:
         # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
         # full copy of each raw section for the XOR/NumPy count.
+        # _nonneg_int: bare file_offset/raw_size can be a corrupt
+        # bool/float/negative on a hand-built BinaryInfo; True would invent a
+        # 1-byte window and shift every later section's cursor, and a
+        # negative offset clipped to 0 would score the image head as that
+        # section.
         ref_view, produced_view = memoryview(reference), memoryview(produced)
+        windows: list[tuple[int, int, str]] = []
+        for sec in info.sections.values():
+            off = _nonneg_int(sec.file_offset)
+            raw = _nonneg_int(sec.raw_size)
+            if off is None or raw is None or raw <= 0:
+                continue
+            windows.append((off, raw, sec.name))
+        windows.sort(key=lambda item: item[0])
         cursor = 0
-        for sec in sorted(info.sections.values(), key=lambda s: s.file_offset):
-            lo, hi = (
-                max(cursor, sec.file_offset),
-                min(len(reference), sec.file_offset + sec.raw_size),
-            )
+        for off, raw, name in windows:
+            lo, hi = max(cursor, off), min(len(reference), off + raw)
             if hi <= lo:
                 continue
             same, span = compare_file_bytes(ref_view[lo:hi], produced_view[lo:hi])
-            report.file_sections[sec.name] = {"matched_bytes": same, "total_bytes": span}
+            report.file_sections[name] = {"matched_bytes": same, "total_bytes": span}
             cursor = hi
         report.file_sections["headers / other"] = {
             "matched_bytes": matched
@@ -654,11 +696,6 @@ def load_verify_info(
         # counted as failed.
         if not entry_data.get("status"):
             continue
-        # try_parse_int: bare int(str(va), 16) re-reads a decimal int VA as
-        # hex digits (4198400 -> 0x4198400), and a missing ``va`` field left
-        # library rows uncounted even when the entry key is the hex VA.
-        # Key fallback uses canonical_va_key (same as load_verify_details) so
-        # a bare decimal key like "4097" is not invented as 0x4097.
         _va = try_parse_int(entry_data.get("va"), base=16)
         if _va is None:
             parsed_key = canonical_va_key(va_key)
@@ -822,15 +859,26 @@ def _similarity_mean(values: list[float]) -> float:
     """
     finite: list[float] = []
     for value in values:
+        # bool is an int subclass: float(True) is 1.0 and would invent a
+        # 1% mean from a hand-edited ``similarity = true``. Non-finite
+        # floats are skipped the same way.
+        if isinstance(value, bool):
+            continue
         # Check in the input type first: math.isfinite coerces to float and
         # raises OverflowError past float range; such an entry reads as
         # unmeasured instead of crashing the report.
         if isinstance(value, float) and not math.isfinite(value):
             continue
         try:
-            finite.append(float(value))
-        except OverflowError:
+            as_float = float(value)
+        except TypeError, ValueError, OverflowError:
             continue
+        # String forms (``"nan"``, ``"inf"``) survive float() as non-finite
+        # and would poison fsum / JSON (allow_nan=False) the same way a
+        # bare float nan would; re-check after conversion.
+        if not math.isfinite(as_float):
+            continue
+        finite.append(as_float)
     if not finite:
         return 0.0
     try:
@@ -948,12 +996,22 @@ def _text_gap_ranges(
     padding = 0
     ranges: list[tuple[int, int]] = []
     for sec in code:
-        sec_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
-        first = bisect.bisect_right(ends, sec.va)
-        stop = bisect.bisect_left(starts, sec.va + len(sec_bytes))
+        # _nonneg_int: a corrupt bool/float/negative offset or size must not
+        # invent a 1-byte code window (True), truncate a float (12.9 -> 12),
+        # or slice from the end of the image (file_offset=-5, large extent).
+        off = _nonneg_int(sec.file_offset)
+        size = _nonneg_int(sec.size) or 0
+        raw = _nonneg_int(sec.raw_size) or 0
+        va = _nonneg_int(sec.va) or 0
+        extent = min(size, raw)
+        if off is None or extent <= 0:
+            continue
+        sec_bytes = info.data[off : off + extent]
+        first = bisect.bisect_right(ends, va)
+        stop = bisect.bisect_left(starts, va + len(sec_bytes))
         overlapping = [(lo, hi - lo) for lo, hi in merged[first:stop]]
         sec_padding, sec_ranges = classify_unattributed_ranges(
-            sec_bytes, sec.va, overlapping, fill_bytes
+            sec_bytes, va, overlapping, fill_bytes
         )
         padding += sec_padding
         ranges += sec_ranges
@@ -991,7 +1049,12 @@ def _matching_embedded_bytes(
     section = built.sections.get(".text")
     if section is None:
         return 0
-    end = section.va + min(section.size, section.raw_size)
+    # _nonneg_int: a corrupt bool/float/negative .text bound must not invent a
+    # 1-byte window that credits embedded data outside the real section.
+    sec_va = _nonneg_int(section.va) or 0
+    sec_size = _nonneg_int(section.size) or 0
+    raw = _nonneg_int(section.raw_size) or 0
+    end = sec_va + min(sec_size, raw)
     # Invariants for the piece loop: the built .text bounds/offset and the
     # reference's .text offset are fixed. Slicing by offset is the verbatim
     # body of extract_bytes_at_va(trim_padding=False) for a piece inside
@@ -1001,11 +1064,14 @@ def _matching_embedded_bytes(
     ref_section = reference.sections.get(".text")
     if ref_section is None:
         return 0
-    built_off = section.file_offset - section.va
-    ref_off = ref_section.file_offset - ref_section.va
+    ref_va = _nonneg_int(ref_section.va) or 0
+    ref_size = _nonneg_int(ref_section.size) or 0
+    ref_raw = _nonneg_int(ref_section.raw_size) or 0
+    ref_end = ref_va + min(ref_size, ref_raw)
+    built_off = (_nonneg_int(section.file_offset) or 0) - sec_va
+    ref_off = (_nonneg_int(ref_section.file_offset) or 0) - ref_va
     built_data = built.data
     ref_data = reference.data
-    sec_va = section.va
     built_len = len(built_data)
     ref_len = len(ref_data)
 
@@ -1014,9 +1080,7 @@ def _matching_embedded_bytes(
             return False
         # Same extent check extract_bytes_at_va makes for the reference:
         # a piece past its .text raw extent reads short, hence no credit.
-        if not ref_section.va <= lo < hi <= ref_section.va + min(
-            ref_section.size, ref_section.raw_size
-        ):
+        if not ref_va <= lo < hi <= ref_end:
             return False
         size = hi - lo
         b_start = built_off + lo
@@ -1060,16 +1124,26 @@ def _split_tail_fill(
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for tail fill split: %s", cfg.target_binary, exc)
         return 0, list(ranges)
-    text_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
+    # _nonneg_int: a corrupt bool/float/negative .text window must not invent a
+    # 1-byte slice that reclassifies every native tail as non-fill, or read
+    # the image tail via a negative file_offset slice.
+    off = _nonneg_int(sec.file_offset)
+    size = _nonneg_int(sec.size) or 0
+    raw = _nonneg_int(sec.raw_size) or 0
+    va = _nonneg_int(sec.va) or 0
+    extent = min(size, raw)
+    if off is None or extent <= 0:
+        return 0, list(ranges)
+    text_bytes = info.data[off : off + extent]
     fill = 0
     kept: list[tuple[int, int]] = []
-    for lo, size in ranges:
-        start = lo - sec.va
-        chunk = text_bytes[start : start + size]
-        if len(chunk) == size and is_all_padding(chunk, PADDING_BYTES):
-            fill += size
+    for lo, span in ranges:
+        start = lo - va
+        chunk = text_bytes[start : start + span]
+        if len(chunk) == span and is_all_padding(chunk, PADDING_BYTES):
+            fill += span
         else:
-            kept.append((lo, size))
+            kept.append((lo, span))
     return fill, kept
 
 
@@ -1225,7 +1299,14 @@ def pe_data_directory(info: BinaryInfo, kind: str) -> tuple[int, int]:
     """
     for directory in info.data_directories:
         if directory.kind == kind:
-            return directory.va, directory.size
+            # _nonneg_int: a corrupt bool/float/negative directory entry must
+            # not invent a 1-byte cut (True) at VA 1, or a negative VA with a
+            # large size that carves .data out of postlink accounting.
+            va = _nonneg_int(directory.va)
+            size = _nonneg_int(directory.size)
+            if va is None or size is None:
+                return 0, 0
+            return va, size
     return 0, 0
 
 
@@ -1248,12 +1329,15 @@ def cut_range(ranges: list[tuple[int, int]], lo: int, hi: int) -> list[tuple[int
 def target_binary(cfg: ProjectConfig) -> tuple[Path, BinaryInfo] | None:
     """Path and parse of the configured target binary, or None if unusable."""
     path = getattr(cfg, "target_binary", None)
-    if path is None or not Path(path).is_file():
+    if path is None:
+        return None
+    binary = Path(path)
+    if not binary.is_file():
         return None
     try:
         from rebrew.formats.binary_loader import load_binary
 
-        return Path(path), load_binary(Path(path))
+        return binary, load_binary(binary)
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for target binary: %s", path, exc)
         return None
@@ -1284,14 +1368,13 @@ def initialized_data_ranges(
         sec = info.sections.get(name)
         if sec is None:
             continue
-        # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
-        # invents 1 from bool True; a corrupt section extent must not move
-        # initialized-data accounting.
-        size = try_parse_int(sec.size) or 0
-        raw_size = try_parse_int(sec.raw_size) or 0
+        # _nonneg_int: bare int() truncates a float size (12.9 -> 12) and
+        # invents 1 from bool True; a negative VA would cut the wrong window.
+        size = _nonneg_int(sec.size) or 0
+        raw_size = _nonneg_int(sec.raw_size) or 0
         extent = min(size, raw_size)
         if extent > 0:
-            start = try_parse_int(sec.va) or 0
+            start = _nonneg_int(sec.va) or 0
             ranges.append((start, start + extent))
     for cut_start, cut_end in postlink_copied_ranges(cfg, info=info):
         ranges = cut_range(ranges, cut_start, cut_end)
@@ -1315,15 +1398,21 @@ def postlink_copied_ranges(
     rdata = info.sections.get(".rdata")
     rdata_end = 0
     if rdata is not None:
-        size = try_parse_int(rdata.size) or 0
-        raw_size = try_parse_int(rdata.raw_size) or 0
+        size = _nonneg_int(rdata.size) or 0
+        raw_size = _nonneg_int(rdata.raw_size) or 0
         extent = min(size, raw_size)
         if extent > 0:
-            rdata_end = (try_parse_int(rdata.va) or 0) + extent
+            rdata_end = (_nonneg_int(rdata.va) or 0) + extent
     copied: list[tuple[int, int]] = []
     iat_va, iat_size = pe_data_directory(info, "IAT")
     imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")
-    if iat_size:
+    # _nonneg_int: a monkeypatched or corrupt bool/float/negative directory
+    # size must not invent a 1-byte cut (True), truncate a float (12.9 -> 12),
+    # or carve .data with a negative VA.
+    iat_va = _nonneg_int(iat_va) or 0
+    iat_size = _nonneg_int(iat_size) or 0
+    imp_va = _nonneg_int(imp_va) or 0
+    if iat_size > 0:
         copied.append((iat_va, iat_va + iat_size))
     if imp_va and rdata_end > imp_va:
         copied.append((imp_va, rdata_end))
@@ -1367,6 +1456,46 @@ def copied_span_index(copied: list[tuple[int, int]]) -> Callable[[int, int], boo
         return index >= 0 and end <= ordered[index][1]
 
     return contains
+
+
+def _trusted_status_map(
+    trusted: Any, root: Path, reversed_dir: Path, filenames_by_va: dict[int, str]
+) -> dict[int, str]:
+    """Trusted status per VA, resolving each unique binding path once.
+
+    :meth:`~rebrew.workspace.status.TrustedCoverage.verdict` resolves its
+    source on every call. A status report asks once per function, so many
+    VAs that share a file would repeat the same ``Path.resolve``. Match that
+    predicate with a filename-keyed relative-path cache instead.
+    """
+    resolved_root = root.resolve()
+    rel_by_name: dict[str, str | None] = {}
+
+    def rel_source(filename: str) -> str | None:
+        if filename in rel_by_name:
+            return rel_by_name[filename]
+        try:
+            source = (reversed_dir / filename).resolve()
+        except OSError:
+            rel_by_name[filename] = None
+            return None
+        if not source.is_relative_to(resolved_root):
+            rel_by_name[filename] = None
+            return None
+        name = source.relative_to(resolved_root).as_posix()
+        rel_by_name[filename] = name
+        return name
+
+    records = {record.va: record for record in trusted.records}
+    out: dict[int, str] = {}
+    for va, filename in filenames_by_va.items():
+        record = records.get(va)
+        if record is None:
+            out[va] = "UNKNOWN"
+            continue
+        rel = rel_source(filename)
+        out[va] = record.status if rel is not None and record.source == rel else "UNKNOWN"
+    return out
 
 
 def collect_status(
@@ -1443,19 +1572,19 @@ def collect_status(
                 for item in inventory
                 if type(item["va"]) is int and type(item["size"]) is int
             }
+            # Resolve each unique binding path once: verdict() re-resolves
+            # per call, and a trusted report asks once per function VA.
+            status_by_va = _trusted_status_map(
+                trusted,
+                Path(cfg.root),
+                Path(cfg.reversed_dir),
+                {va: info["filename"] for va, info in existing.items() if va in sizes},
+            )
             existing = {
                 va: {
                     **info,
                     "size": str(sizes[va]),
-                    "status": (
-                        record.status
-                        if (
-                            record := trusted.verdict(
-                                cfg.root, cfg.reversed_dir / info["filename"], va
-                            )
-                        )
-                        else "UNKNOWN"
-                    ),
+                    "status": status_by_va.get(va, "UNKNOWN"),
                     "kind": "FUNCTION",
                     "source": "",
                 }
@@ -1477,7 +1606,8 @@ def collect_status(
         attach_file_similarity(report, cfg)
         return report
 
-    ghidra_vas = {f.va for f in ghidra_funcs}
+    # type() rejects bool: isinstance(True, int) would count VA 1 as inventory.
+    ghidra_vas = {f.va for f in ghidra_funcs if type(f.va) is int}
 
     # Count FUNCTION rows and inventory entries, excluding recorded library
     # attributions. Vendored library code tracked as FUNCTION still counts;
@@ -1505,7 +1635,15 @@ def collect_status(
     similarity_values: dict[str, list[float]] = {}
     # Single pass: status breakdown + byte-level coverage.
     status_counts: dict[str, int] = {}
-    size_by_va: dict[int, int] = {f.va: f.size for f in ghidra_funcs}
+    # type() rejects bool: isinstance(True, int) would store size 1 and move
+    # matched_bytes; a float size would poison integer byte totals. Same rule
+    # as naming._clip_to_next_start for inventory extents. A bool VA would
+    # key the map at 1 and invent a span at the image base.
+    size_by_va: dict[int, int] = {
+        f.va: f.size if type(f.size) is int and f.size >= 0 else 0
+        for f in ghidra_funcs
+        if type(f.va) is int
+    }
     loaded = target_binary(cfg)
     text_section = loaded[1].sections.get(".text") if loaded is not None else None
     # Pseudo-functions (switch arms inside an annotated function) are not
@@ -1514,8 +1652,16 @@ def collect_status(
     next_start_map = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     inventory_starts = sorted(size_by_va) if text_section is not None else []
 
-    text_lo = text_section.va if text_section is not None else 0
-    text_hi = (text_section.va + text_section.size) if text_section is not None else 0
+    # _nonneg_int: bare section.size can be a corrupt float/bool/negative on a
+    # hand-built BinaryInfo; .data/.rdata already sanitize the same way.
+    if text_section is not None:
+        text_lo = _nonneg_int(text_section.va) or 0
+        _text_size = _nonneg_int(text_section.size) or 0
+        text_hi = text_lo + _text_size
+    else:
+        text_lo = 0
+        text_hi = 0
+        _text_size = 0
 
     def _span(va: int, info: dict[str, str]) -> tuple[int, int]:
         """Start and size of *va*, clipped to .text and the next function.
@@ -1527,17 +1673,16 @@ def collect_status(
         so retain the larger extent, bounded by the next function and .text.
         """
         # Bare int() truncates a hand-edited float size (12.9 -> 12) and
-        # invents 1 from a bool; try_parse_int rejects both and OverflowError
-        # on inf, so a corrupt size reads as unknown instead of moving bytes.
+        # invents 1 from a bool; _nonneg_int rejects those and negatives
+        # (``try_parse_int(-5) or 0`` keeps -5), so a corrupt size reads as
+        # unknown instead of moving matched_bytes the wrong way.
         raw_size = info.get("size")
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
             annotated = int(raw_size)
         else:
-            annotated = try_parse_int(raw_size or 0) or 0
+            annotated = _nonneg_int(raw_size) or 0
         inventory = size_by_va.get(va, 0)
         size = max(inventory, annotated) if va in library_vas else (annotated or inventory)
-        # A negative SIZE is truthy, so it would win the selection above and
-        # then move matched_bytes the wrong way.
         size = max(0, size)
         nxt = next_start_map.get(va)
         if nxt is not None and va + size > nxt:
@@ -1643,10 +1788,16 @@ def collect_status(
             # the mean and breaks JSON output (allow_nan=False). Out-of-range
             # values (metadata field is 0..100) would invent a mean no stored
             # verdict could produce — e.g. 500 beside 50 averages to 275.
-            try:
-                score_value = float(score)
-            except TypeError, ValueError, OverflowError:
+            # bool True is an int subclass: float(True) is 1.0 and would
+            # invent a 1% similarity from ``similarity = true``. Annotation
+            # rows still carry numeric strings (``"75.0"``); float() those.
+            if isinstance(score, bool):
                 score_value = math.nan
+            else:
+                try:
+                    score_value = float(score)
+                except TypeError, ValueError, OverflowError:
+                    score_value = math.nan
             if math.isfinite(score_value) and 0.0 <= score_value <= 100.0:
                 similarity_values.setdefault(effective, []).append(score_value)
 
@@ -1654,7 +1805,7 @@ def collect_status(
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
             annotated = int(raw_size)
         else:
-            annotated = try_parse_int(raw_size or 0) or 0
+            annotated = _nonneg_int(raw_size) or 0
         inventory_size = size_by_va_get(va, 0)
         size = annotated or inventory_size
         size = max(size, 0)
@@ -1703,9 +1854,7 @@ def collect_status(
     report.matched_bytes = matched_bytes
     report.naked_matched = naked_matched
     report.naked_bytes = naked_bytes
-    report.total_text_bytes = (
-        text_section.size if text_section is not None else compute_text_size(cfg)
-    )
+    report.total_text_bytes = _text_size if text_section is not None else compute_text_size(cfg)
     # Functions nobody has started (not pseudo-functions, not library code).
     for va in ghidra_vas - existing.keys() - library_vas - pseudo_vas:
         span_va, size = _span(va, {})
@@ -1737,8 +1886,8 @@ def collect_status(
     # the next known start: only bytes no other span claims (coarse inventory
     # functions and started rows win), never past .text.
     if derived_starts and text_section is not None:
-        text_lo = text_section.va
-        text_hi = text_section.va + text_section.size
+        # Reuse the sanitized .text bounds from above; do not re-read raw
+        # section fields that try_parse_int already refused.
         # Sort once: the same unique VAs feed known_starts and the unclaimed walk.
         derived_unique = sorted(derived_starts)
         known_starts = sorted(set(starts) | {min(va, text_hi) for va in derived_unique} | {text_hi})
@@ -1808,9 +1957,12 @@ def collect_status(
             and fields_get("storage_kind") in {"span", "object", "literal"}
         ):
             extent = fields_get("size")
-            end = text_section.va + min(text_section.size, text_section.raw_size)
+            # Prefer the sanitized .text bounds; raw_size still needs a
+            # _nonneg_int gate so a corrupt float/negative cannot widen the window.
+            raw_size = _nonneg_int(text_section.raw_size) or 0
+            end = text_lo + min(_text_size, raw_size)
             # type() rejects bool: isinstance(True, int) invents a 1-byte span.
-            if type(extent) is int and extent > 0 and text_section.va <= va < va + extent <= end:
+            if type(extent) is int and extent > 0 and text_lo <= va < va + extent <= end:
                 embedded.append((va, va + extent))
         if not fields_get("name"):
             continue
@@ -1919,8 +2071,6 @@ def collect_status(
     if trusted is None:
         sources_arg: Any = source_strs
         report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)
-        attach_file_similarity(
-            report, cfg, info=loaded[1] if loaded is not None else None
-        )
+        attach_file_similarity(report, cfg, info=loaded[1] if loaded is not None else None)
 
     return report

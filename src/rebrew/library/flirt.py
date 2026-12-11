@@ -8,6 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+lazy import bisect
 lazy import json
 lazy import logging
 lazy import os
@@ -1230,19 +1231,22 @@ def code_regions(info: Any) -> list[tuple[int, bytes, str]]:
     return sorted(regions, key=lambda region: region[0])
 
 
-def same_name_overlap(va: int, names: list[str], reported: list[tuple[int, list[str]]]) -> bool:
+def same_name_overlap(
+    va: int, names: list[str], reported: list[tuple[int, frozenset[str]]]
+) -> bool:
     """True when a match in *reported* (address order) starts within the 32-byte lead before *va*
     and carries one of *names*.
 
     That is the same function seen through a sibling pattern loaded beside it (another
     memory model's, D3-data8-059), not a second function.
     """
-    for earlier, earlier_names in reversed(reported):
-        if va - earlier >= _MIN_MATCH_WINDOW:
-            return False
-        if earlier < va and any(name in earlier_names for name in names):
-            return True
-    return False
+    if not reported:
+        return False
+    # Address-ordered: only the open window (va - W, va) can overlap. Bisect
+    # the bounds so a dense scan does not walk every earlier hit.
+    lo = bisect.bisect_right(reported, va - _MIN_MATCH_WINDOW, key=lambda row: row[0])
+    hi = bisect.bisect_left(reported, va, key=lambda row: row[0])
+    return any(not reported[i][1].isdisjoint(names) for i in range(lo, hi))
 
 
 def iter_match_offsets(code_size: int, *, stride: int = 16, min_window: int = 32) -> range:
@@ -1327,11 +1331,12 @@ def matches_at(
 ) -> list[dict[str, Any]]:
     """:func:`match_text`'s matches from the hits :func:`offset_hits` found."""
     matches: list[dict[str, Any]] = []
-    reported: list[tuple[int, list[str]]] = []
+    reported: list[tuple[int, frozenset[str]]] = []
     seen_vas: set[int] = set()
     for offset in sorted(found):
         va = base_va + offset
-        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
+        # startswith avoids a per-hit bytes slice on the match filter path.
+        if code_data.startswith(_ZERO_LEAD, offset):
             if zero_fill is not None:
                 zero_fill.append(va)
             continue
@@ -1345,7 +1350,7 @@ def matches_at(
             if same_name is not None:
                 same_name.append(va)
             continue
-        reported.append((va, names))
+        reported.append((va, frozenset(names)))
         matches.append(
             {
                 "va": va,
@@ -1476,7 +1481,7 @@ def main(
     skipped = 0
     skipped_zero_fill = 0
     skipped_same_name = 0
-    reported: list[tuple[int, list[str]]] = []
+    reported: list[tuple[int, frozenset[str]]] = []
     matches_list: list[dict[str, Any]] = []
     ambiguous_list: list[dict[str, Any]] = []
     stride = arch_stride(native_arch or arch)
@@ -1546,7 +1551,7 @@ def main(
         if same_name_overlap(va, names, reported):
             skipped_same_name += 1
             return
-        reported.append((va, names))
+        reported.append((va, frozenset(names)))
         if json_output:
             matches_list.append(
                 {"va": f"0x{va:08x}", "size": func_size, "names": names, **unstated_marks(source)}

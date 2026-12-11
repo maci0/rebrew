@@ -68,8 +68,6 @@ def _sweep_scoring_params(cfg: Any) -> tuple[int, int, int]:
     from rebrew.formats.binary_loader import capstone_target_config
 
     cs_arch, cs_mode = capstone_target_config(cfg)
-    # try_parse_int: bare int() truncates 8.5 to 8 and reads True as 1,
-    # which would mask the wrong reloc width while scoring the sweep.
     parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 4))
     pointer_size = parsed_ptr if parsed_ptr is not None and parsed_ptr > 0 else 4
     return cs_arch, cs_mode, pointer_size
@@ -535,11 +533,34 @@ def _run_compiler(
         return BuildResult(ok=False, error_msg=f"Failed to run compiler: {e}")
 
 
-def _obj_result(obj_path: Path | str, symbol: str) -> BuildResult:
+def _obj_result(
+    obj_path: Path | str,
+    symbol: str,
+    *,
+    cfg: Any = None,
+    section_va: int | None = None,
+    profile: str = "",
+) -> BuildResult:
     """BuildResult carrying *symbol*'s bytes from the .obj at *obj_path*."""
     code, relocs, typed = parse_obj_symbol_and_relocs(obj_path, symbol)
     if code is None:
         return BuildResult(ok=False, error_msg=f"Symbol {symbol} not found in .obj")
+    if (
+        section_va is not None
+        and getattr(cfg, "arch", "") == "xtensa"
+        and any(rec.format == "elf-xtensa" for rec in typed)
+    ):
+        from rebrew.compare.coff_reloc import build_name_to_va
+        from rebrew.compiler.toolchain import ToolchainError
+        from rebrew.compiler.xtensa import link_xtensa_function
+
+        try:
+            code = link_xtensa_function(
+                cfg, obj_path, symbol, section_va, build_name_to_va(cfg), profile
+            )
+        except (ToolchainError, ValueError, NotImplementedError) as exc:
+            return BuildResult(ok=False, error_msg=f"Xtensa relocation: {exc}")
+        relocs, typed = {}, []
     return BuildResult(ok=True, obj_bytes=code, reloc_offsets=relocs, typed_relocs=typed)
 
 
@@ -672,8 +693,13 @@ def build_candidate_obj_only(
     posix_style: bool = False,
     profile: str = "",
     cfg: Any = None,
+    *,
+    section_va: int | None = None,
 ) -> BuildResult:
-    """Compile source to .obj and extract symbol bytes (no linking).
+    """Compile source to .obj and extract symbol bytes.
+
+    A section VA enables native linking for Xtensa relocations before the
+    temporary object is discarded.
 
     On the raw subprocess path, *cache* stores the raw ``.obj`` bytes under
     :func:`rebrew.compiler.cache.compile_cache_key`'s inputs (source,
@@ -745,7 +771,7 @@ def build_candidate_obj_only(
             )
             if obj_file is None:
                 return BuildResult(ok=False, error_msg=f"Compile failed: {err}")
-            return _obj_result(obj_file, symbol)
+            return _obj_result(obj_file, symbol, cfg=cfg, section_va=section_va, profile=profile)
         finally:
             from rebrew.compiler.temp_dirs import remove_temp_dir
 
@@ -821,7 +847,9 @@ def build_candidate_obj_only(
                 with tempfile.TemporaryDirectory(prefix="matcher_hit_") as _td:
                     obj_path = Path(_td) / "cand.obj"
                     obj_path.write_bytes(cached_obj)
-                    return _obj_result(obj_path, symbol)
+                    return _obj_result(
+                        obj_path, symbol, cfg=cfg, section_va=section_va, profile=profile
+                    )
 
     with tempfile.TemporaryDirectory(prefix="matcher_") as _td:
         workdir = Path(_td)
@@ -882,7 +910,7 @@ def build_candidate_obj_only(
                         ),
                     )
 
-        return _obj_result(obj_path, symbol)
+        return _obj_result(obj_path, symbol, cfg=cfg, section_va=section_va, profile=profile)
 
 
 def build_candidate(

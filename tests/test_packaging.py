@@ -120,6 +120,10 @@ CHANGELOG_GROUPS = ("Breaking", "Added", "Changed", "Removed", "Fixed", "Perform
 _GLUED_HEADING = re.compile(r"^### (" + "|".join(CHANGELOG_GROUPS) + r")- (.*)$")
 #: Direct-dep floor lines in pyproject; compiled once for the lock sweep.
 _DEP_FLOOR_RE = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)\s*>=\s*(?P<floor>[0-9][0-9A-Za-z._+]*)")
+#: ``uv.lock`` ``[[package]]`` fields; the license-table gate walks every block.
+_LOCK_NAME_RE = re.compile(r'^name = "(.*)"', re.M)
+_LOCK_VERSION_RE = re.compile(r'^version = "(.*)"', re.M)
+_LOCK_SOURCE_RE = re.compile(r"^source = (.*)$", re.M)
 
 # Dev-only trees MANIFEST.in keeps out of the sdist: ``test_prunes_dev_trees``
 # checks the manifest text, ``test_built_sdist_omits_dev_trees_and_egg_info_residue``
@@ -1546,9 +1550,9 @@ class TestCycloneDxSbom:
         registry: set[str] = set()
         by_name: dict[str, str] = {}
         for block in lock_text.split("[[package]]")[1:]:
-            name = re.search(r'^name = "(.*)"', block, re.M)
-            version = re.search(r'^version = "(.*)"', block, re.M)
-            source = re.search(r"^source = (.*)$", block, re.M)
+            name = _LOCK_NAME_RE.search(block)
+            version = _LOCK_VERSION_RE.search(block)
+            source = _LOCK_SOURCE_RE.search(block)
             assert name, block
             if version is None:
                 # The editable self-package; its version lives in the wheel.
@@ -1988,7 +1992,16 @@ class TestPackagedDataFiles:
         skills = PKG / "agent-skills"
         assert skills.is_dir()
         skill_mds = list(skills.glob("*/SKILL.md"))
-        assert len(skill_mds) >= 6, skill_mds
+        # ``>= 6`` also passes after a packaged skill directory is dropped
+        # while six other SKILL.md files still exist under agent-skills/.
+        assert {path.parent.name for path in skill_mds} == {
+            "rebrew-data-analysis",
+            "rebrew-ghidra-sync",
+            "rebrew-init",
+            "rebrew-intake",
+            "rebrew-matching",
+            "rebrew-workflow",
+        }
 
     def test_vendored_toolchains_manifest_ships(self) -> None:
         """The toolchain source pins are read from this file at run time."""
@@ -2590,7 +2603,13 @@ class TestInstalledWheelAssetRuntime:
         )
         data = cli_payload(run_proc)
         skills = data.get("items", [])
-        assert len(skills) >= 6, f"Expected >= 6 packaged skills, got {len(skills)}"
-        names = {s["name"] for s in skills}
-        assert "rebrew-workflow" in names
-        assert "rebrew-matching" in names
+        # Presence of two names beside ``>= 6`` also passes after a third
+        # packaged skill is omitted from the wheel's agent-skills tree.
+        assert {s["name"] for s in skills} == {
+            "rebrew-data-analysis",
+            "rebrew-ghidra-sync",
+            "rebrew-init",
+            "rebrew-intake",
+            "rebrew-matching",
+            "rebrew-workflow",
+        }

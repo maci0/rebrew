@@ -643,6 +643,56 @@ class TestNumpyStringScanLanes:
         assert any(e.kind == "ascii" and e.text == "Hello World" for e in vector)
         assert any(e.kind == "utf16" and e.text == "Wide" for e in vector)
 
+    def test_string_scan_forced_vector_and_fallback_match_scalar(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy ``iter_strings`` equal the scalar entry list.
+
+        ``iter_strings`` routes through ``numpy_module`` at/above the scan
+        threshold so tests can force each form; the gate-toggle case above
+        runs whichever lane the process already selected when the gate is
+        open, so a run-boundary or UTF-16 parity drift in the unused lane
+        stays silent. Seeding the probe forces each form on mixed ASCII and
+        odd-aligned UTF-16LE section bytes; dropping the first entry is a
+        planted fault the compare must reject.
+        """
+        import rebrew.binary.analysis as analysis
+        import rebrew.utils as utils
+
+        code = (
+            b"\x00\x00Hello World\x00Game Boys\x00\x00"
+            b"W\x00i\x00d\x00e\x00\x00\x00"
+            b"A\x00B\x00C\x00D\x00E\x00\xc3"
+            + b"\xff" * 64
+            + b"PadString\x00"
+            + "MoreWide".encode("utf-16le")
+            + b"\x00\x00"
+        )
+        path = tmp_path / "forced-lanes.exe"
+        path.write_bytes(make_pe(code))
+        info = load_binary(path)
+        monkeypatch.setattr(analysis, "_NUMPY_STRING_SCAN_MIN_BYTES", 1)
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar = [
+            self._entry_key(e) for e in iter_strings(info, min_len=4, section_names=[".text"])
+        ]
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        vector = [
+            self._entry_key(e) for e in iter_strings(info, min_len=4, section_names=[".text"])
+        ]
+        assert vector == scalar
+        assert any(
+            kind == "ascii" and text == "Hello World" for _va, kind, _sz, text, _sec in vector
+        )
+        assert any(kind == "utf16" and text == "Wide" for _va, kind, _sz, text, _sec in vector)
+        # Planted fault: dropping the first entry must fail the compare.
+        if len(scalar) > 1:
+            assert vector != scalar[1:]
+
 
 class TestStringRefs:
     def test_maps_strings_to_refs(self, tmp_path: Path) -> None:
@@ -911,11 +961,14 @@ class TestConcurrentOpConstants:
         try:
             analysis._OP_CONSTANTS = None
             results: list[tuple[object, ...]] = []
+            results_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                results.append(analysis._op_constants())
+                constants = analysis._op_constants()
+                with results_lock:
+                    results.append(constants)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

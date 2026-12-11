@@ -453,7 +453,9 @@ def _opt_query(params: dict[str, list[str]], name: str) -> str | None:
         return None
     # NFC: a target name from a macOS volume (or a browser on one) arrives
     # NFD, and every stored key — config, file stem, snapshot — is NFC.
-    stripped = unicodedata.normalize("NFC", raw.strip())
+    # ASCII names are already NFC.
+    text = raw.strip()
+    stripped = text if text.isascii() else unicodedata.normalize("NFC", text)
     return stripped or None
 
 
@@ -722,8 +724,9 @@ def _coverage_etag(source: Path) -> str:
             f"{path.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
         )
     # surrogateescape: undecodable filename bytes must hash, not crash the
-    # ETag; NFC puts NFC/NFD spellings on one tag.
-    joined = unicodedata.normalize("NFC", "|".join(parts))
+    # ETag; NFC puts NFC/NFD spellings on one tag. ASCII joins are already NFC.
+    joined_raw = "|".join(parts)
+    joined = joined_raw if joined_raw.isascii() else unicodedata.normalize("NFC", joined_raw)
     return hashlib.sha256(joined.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
 
@@ -1745,6 +1748,17 @@ def _send_over_capacity(
         },
         separators=(",", ":"),
     ).encode()
+    # Count shed requests as 5xx and as requests, like ``log_request``
+    # does, so ``/api/health`` and shutdown totals show refusals — before
+    # the write path, so a non-socket get_request (no response to send)
+    # still accounts for the refusal the caller closes. No latency sample:
+    # leave buckets alone (so histogram_quantile stays on timed work) and
+    # bump ``_unmeasured_latency_count`` so avg/max/buckets are never read
+    # as a latency verdict while ``_requests`` outruns them.
+    with _Handler._stats_lock:
+        _Handler._requests += 1
+        _Handler._server_errors += 1
+        _Handler._unmeasured_latency_count += 1
     if not isinstance(request, socket.socket):
         # A non-socket get_request (a UNIX-family server sharing this code)
         # has no HTTP response to write; the caller still closes the request.
@@ -1755,11 +1769,6 @@ def _send_over_capacity(
             _trace_id(),
         )
         return
-    # Count shed requests as 5xx and as requests, like ``log_request``
-    # does, so ``/api/health`` and shutdown totals show refusals.
-    with _Handler._stats_lock:
-        _Handler._requests += 1
-        _Handler._server_errors += 1
     lines = [
         "HTTP/1.1 503 Service Unavailable",
         # IMF-fixdate (RFC 9110) needs English names: email.utils hardcodes
@@ -1907,19 +1916,28 @@ class _Handler(BaseHTTPRequestHandler):
     #: ``log_request``, so only this counts them in ``/api/health`` and shutdown.
     _timeouts: ClassVar[int] = 0
     #: Connections refused by the in-flight cap (503 ``server_busy``) before any
-    #: handler, so in no other count. Twin of the ops server's ``busy_refusals``:
-    #: the saturation signal probes alert on.
+    #: handler. Twin of the ops server's ``busy_refusals``: the saturation
+    #: signal probes alert on. ``_send_over_capacity`` also bumps ``_requests``,
+    #: ``_server_errors``, and ``_unmeasured_latency_count`` for the same refusal.
     _busy_refusals: ClassVar[int] = 0
     #: Requests past ``_SLOW_REQUEST_MS``; over ``requests``, the slow share,
     #: which one outlier in ``_slowest_ms`` cannot show.
     _slow_requests: ClassVar[int] = 0
     _slowest_ms: ClassVar[float] = 0.0
     #: Sum of handler latency in integer ns (float ms only at snapshot; a float
-    #: sum drifts). With ``_requests``, the mean ``/api/health`` reports beside
-    #: ``_slowest_ms``.
+    #: sum drifts). The mean ``/api/health`` reports divides by the measured
+    #: sample count (sum of ``_latency_ms_buckets``), not ``_requests``: busy
+    #: refusals bump ``_requests`` with no latency sample and must not dilute
+    #: the average into a false improvement.
     _latency_ns_total: ClassVar[int] = 0
     #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
     _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
+    #: Answered requests whose elapsed_ms was missing, non-finite, or negative
+    #: and therefore entered avg/max/buckets as a 0.0 stand-in. Twin of the ops
+    #: server's ``_unmeasured_latency_count``: when non-zero, or when
+    #: ``_requests`` exceeds the bucket sum (busy refusals with no sample),
+    #: latency figures decide nothing (``/api/metrics`` publishes the gauge).
+    _unmeasured_latency_count: ClassVar[int] = 0
     #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``, to
     #: show which route degraded.
     _per_route: ClassVar[dict[str, dict[str, Any]]] = {}
@@ -1938,6 +1956,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._slowest_ms = 0.0
             cls._latency_ns_total = 0
             cls._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
+            cls._unmeasured_latency_count = 0
             cls._per_route = {}
 
     def _respond(self, method: str) -> None:
@@ -2330,12 +2349,19 @@ class _Handler(BaseHTTPRequestHandler):
     ) -> None:  # (http.server API)
         """Request line, status, handler time, and the served-request totals."""
         started = getattr(self, "_request_started", None)
-        elapsed_ms = 0.0 if started is None else (time.perf_counter() - started) * 1000.0
-        # Backwards or non-finite clock steps would poison lifetime totals
-        # (negative mean, NaN/inf in JSON and Prometheus): count the request
-        # with latency unmeasured (0.0), as the ops server does.
-        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+        # A missing start, or a backwards/non-finite clock step, would poison
+        # lifetime totals (negative mean, NaN/inf in JSON and Prometheus):
+        # count the request with latency unmeasured (0.0), as the ops server
+        # does, and bump ``_unmeasured_latency_count`` so avg/max/buckets are
+        # never read as a latency verdict while stand-ins are mixed in.
+        if started is None:
+            unmeasured = True
             elapsed_ms = 0.0
+        else:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            unmeasured = not math.isfinite(elapsed_ms) or elapsed_ms < 0
+            if unmeasured:
+                elapsed_ms = 0.0
         # Saturate only the integer-ns contribution past float-max ns;
         # buckets/max keep the finite sample itself.
         elapsed_for_ns = min(elapsed_ms, _MAX_LATENCY_MS)
@@ -2350,6 +2376,8 @@ class _Handler(BaseHTTPRequestHandler):
         )
         with self._stats_lock:
             type(self)._requests += 1
+            if unmeasured:
+                type(self)._unmeasured_latency_count += 1
             if status >= 500:
                 type(self)._server_errors += 1
             elif status >= 400:
@@ -2479,6 +2507,10 @@ def served_totals() -> dict[str, Any]:
     """
     with _Handler._stats_lock:
         latency_ms_total = telemetry.latency_ms_from_ns(_Handler._latency_ns_total)
+        # Mean over timed samples only. Busy refusals inflate ``_requests``
+        # with no bucket entry; dividing by ``_requests`` would pull the
+        # average down and pass a latency regression as load rises.
+        measured_samples = sum(_Handler._latency_ms_buckets)
         per_route = {}
         for route, entry in sorted(_Handler._per_route.items()):
             latency_ms = telemetry.latency_ms_from_ns(entry["latency_ns_total"])
@@ -2504,7 +2536,7 @@ def served_totals() -> dict[str, Any]:
             "slowest_ms": round(_Handler._slowest_ms, 1),
             "latency_ms_total": round(latency_ms_total, 1),
             "latency_ms_avg": (
-                round(latency_ms_total / _Handler._requests, 1) if _Handler._requests else 0.0
+                round(latency_ms_total / measured_samples, 1) if measured_samples else 0.0
             ),
             "latency_buckets": list(_Handler._latency_ms_buckets),
             "per_route": per_route,
@@ -2624,6 +2656,26 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     # ``histogram_quantile`` read a count larger than every bucket (a p95
     # that never lands). ``requests_total`` still carries the full load.
     _latency_count = _cumulative[-1] if _cumulative else 0
+    # Stand-in 0.0 samples still enter avg/max/buckets (same as the ops
+    # server), and busy refusals bump ``requests`` with no bucket entry:
+    # publish the decide-nothing gauge so a scrape never treats those
+    # figures as a latency verdict. Read under the same lock as the totals
+    # snapshot; kept off the /api/health JSON so the OpenAPI Health schema
+    # stays the contract for that probe.
+    with _Handler._stats_lock:
+        _unmeasured = _Handler._unmeasured_latency_count
+    _incomplete = totals["requests"] != _latency_count
+    _decide_nothing = 1 if (_unmeasured or _incomplete) else 0
+    lines.extend(
+        (
+            "# HELP rebrew_dashboard_latency_figures_decide_nothing 1 when latency avg/max/buckets include unmeasured 0.0 stand-ins or omit requests that have no latency sample (busy refusals) and must not decide latency.",
+            "# TYPE rebrew_dashboard_latency_figures_decide_nothing gauge",
+            f"rebrew_dashboard_latency_figures_decide_nothing {_decide_nothing}",
+            "# HELP rebrew_dashboard_unmeasured_latency_count Answered requests whose elapsed_ms was missing, non-finite, or negative, or busy refusals counted in requests with no latency sample.",
+            "# TYPE rebrew_dashboard_unmeasured_latency_count counter",
+            f"rebrew_dashboard_unmeasured_latency_count {_unmeasured}",
+        )
+    )
     lines.extend(
         (
             "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
@@ -2951,6 +3003,21 @@ def main(
             f"{totals.get('trace_spans_dropped', 0)} trace spans dropped, "
             f"{totals.get('trace_spans_failed', 0)} trace spans failed[/dim]",
         )
+        with _Handler._stats_lock:
+            _unmeasured = _Handler._unmeasured_latency_count
+            _latency_samples = sum(_Handler._latency_ms_buckets)
+            _requests = _Handler._requests
+        if _unmeasured or _requests != _latency_samples:
+            # Avg/max/buckets mixed 0.0 stand-ins, or ``_requests`` outran
+            # the bucket sum (busy refusals): same decide-nothing signal
+            # ``/api/metrics`` publishes. Separate line so the served totals
+            # notice stays byte-stable when every sample was measured.
+            _server_notice(
+                "WARNING",
+                f"[dim]latency figures decide nothing "
+                f"({_unmeasured} unmeasured stand-ins; "
+                f"{_requests} requests / {_latency_samples} latency samples)[/dim]",
+            )
         # Last: the totals line is the run's own output, so the log stream it
         # shares is restored only once the run has said everything.
         if restore_log is not None:

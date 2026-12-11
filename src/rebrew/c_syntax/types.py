@@ -527,13 +527,29 @@ def _build_struct_from_fields(
             break
         align = min(_field_align(spelling, size, known, pointer_width=pointer_width), pack)
         offset = _align_up(offset, align)
+        # A field that starts or ends past the 32-bit object cap is not a
+        # layout: ``char a[0x7FFFFFFF]; char b[0x7FFFFFFF]; char c; char d;``
+        # used to stay complete at size 0x100000000, so nested sizing and
+        # name-decomp matching treated an impossible object as known.
+        if offset > _MAX_OBJECT_BYTES or size > _MAX_OBJECT_BYTES - offset:
+            complete = False
+            break
         max_align = max(max_align, align)
         fields.append((field_name, spelling, offset))
         offset += size
+    if fields:
+        size = _align_up(offset, max_align)
+        if size > _MAX_OBJECT_BYTES:
+            # Tail padding alone can cross the cap (e.g. double after a
+            # nearly full char run); keep the pre-pad extent, mark unknown.
+            complete = False
+            size = offset
+    else:
+        size = 0
     return StructDef(
         name=name,
         fields=fields,
-        size=_align_up(offset, max_align) if fields else 0,
+        size=size,
         complete=complete,
         alignment=max_align,
     )

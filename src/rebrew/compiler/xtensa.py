@@ -12,7 +12,12 @@ lazy import lief
 
 lazy from rebrew.compiler import toolchain as registry
 lazy from rebrew.compiler.temp_dirs import writable_temp_dir
-lazy from rebrew.compiler.toolchain import ToolchainError, cached_image_digest, run_toolchain
+lazy from rebrew.compiler.toolchain import (
+    ToolchainError,
+    cached_image_digest,
+    run_toolchain,
+    unshare_image_id,
+)
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary, sniff_image_endian
 lazy from rebrew.formats.xtensa import find_elf_symbol, xtensa_symbol_relocations
 
@@ -153,10 +158,14 @@ def link_xtensa_function(
             encoding="utf-8",
             newline="",
         )
-        image_id = cached_image_digest(
-            spec.image,
-            runtime=cfg.execution_backend if cfg.execution_backend not in ("", "unshare") else None,
-            refresh=True,
+        image_id = (
+            unshare_image_id(spec.image)
+            if cfg.execution_backend == "unshare"
+            else cached_image_digest(
+                spec.image,
+                runtime=cfg.execution_backend or None,
+                refresh=True,
+            )
         )
         if assembly:
             (directory / "anchors.S").write_text(
@@ -272,18 +281,21 @@ def disassemble_xtensa(
                 f"--stop-address={va + len(code)}",
                 "input.elf",
             ]
+        image_id = (
+            unshare_image_id(spec.image)
+            if cfg.execution_backend == "unshare"
+            else cached_image_digest(
+                spec.image,
+                runtime=cfg.execution_backend or None,
+                refresh=True,
+            )
+        )
         result = run_toolchain(
             replace(spec, binary="xt-objdump", image_entrypoint="xt-objdump"),
             arguments,
             workdir=directory,
             timeout=cfg.compile_timeout,
-            image_id=cached_image_digest(
-                spec.image,
-                runtime=cfg.execution_backend
-                if cfg.execution_backend not in ("", "unshare")
-                else None,
-                refresh=True,
-            ),
+            image_id=image_id,
             execution_backend=cfg.execution_backend,
         )
         if result.returncode:

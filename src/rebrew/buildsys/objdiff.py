@@ -51,7 +51,6 @@ _EPILOG = (
     "  rebrew export objdiff --output output/objdiff.json --json\n"
 )
 
-
 app = typer.Typer(
     help="Generate an objdiff project (target objects + objdiff.json) for GUI diffing.",
     rich_markup_mode="rich",
@@ -84,7 +83,6 @@ _IMAGE_SCN_MEM_EXECUTE = 0x20000000
 _IMAGE_SCN_MEM_READ = 0x40000000
 _IMAGE_SYM_CLASS_EXTERNAL = 2
 _SECTION_CHARS = _IMAGE_SCN_CNT_CODE | _IMAGE_SCN_MEM_EXECUTE | _IMAGE_SCN_MEM_READ
-
 
 #: Largest ``.text`` body either writer can name: COFF stores the section
 #: size in a u32, so a bigger placement would wrap/truncate there and, in the
@@ -352,7 +350,6 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
             if a.is_data:
                 continue
             va = int(a.va)
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(a.size or 0) or 0
             if size <= 0:
                 continue
@@ -391,8 +388,6 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
         target_fmt = (getattr(cfg, "format", "") or getattr(cfg, "binary_format", "") or "").lower()
         arch = str(getattr(cfg, "arch", "") or "x86_32")
         if target_fmt == "elf":
-            # try_parse_int: bare int() truncates 8.5 -> 8 and accepts True as 1,
-            # which would emit the wrong ELF class for a corrupt config value.
             parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 0) or 0)
             pointer_size = parsed_ptr if parsed_ptr in (4, 8) else (8 if arch.endswith("64") else 4)
             endian = str(getattr(cfg, "endian", "") or "")

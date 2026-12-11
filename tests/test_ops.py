@@ -1177,10 +1177,12 @@ class TestCallReferences:
         answer: dict[str, list[object]] = {"references": [], "import_slots": []}
         started, release = threading.Event(), threading.Event()
         scanned = 0
+        scanned_lock = threading.Lock()
 
         def scan() -> tuple[Mapping[str, Any], bool]:
             nonlocal scanned
-            scanned += 1
+            with scanned_lock:
+                scanned += 1
             started.set()
             assert release.wait(timeout=WAIT_SECONDS)
             return answer, True
@@ -2578,6 +2580,7 @@ def _https_origin_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[
         yield f"https://127.0.0.1:{server.server_port}", cert
     finally:
         server.shutdown()
+        thread.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -4302,6 +4305,7 @@ class TestReconstructionOps:
             )
         finally:
             server.shutdown()
+            thread.join(timeout=WAIT_SECONDS)
             server.server_close()
         assert status == 200, reply
         assert (counts["compiles"], counts["peak"]) == (2, 1)
@@ -4528,24 +4532,31 @@ class TestReconstructionOps:
         good = supervise.Supervision(preloaded=True)
         answers = [transient, good]
         calls = {"n": 0}
+        calls_lock = threading.Lock()
         entered = threading.Event()
 
         def _fake_probe() -> supervise.Supervision:
-            calls["n"] += 1
+            with calls_lock:
+                calls["n"] += 1
+                answer = answers.pop(0)
             entered.set()
-            return answers.pop(0)
+            return answer
 
         monkeypatch.setattr(
             supervise, "_probe_capabilities", functools.lru_cache(maxsize=1)(_fake_probe)
         )
         results: list[supervise.Supervision] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def _worker() -> None:
             try:
-                results.append(supervise.capabilities())
+                value = supervise.capabilities()
+                with observed_lock:
+                    results.append(value)
             except BaseException as exc:  # surfaced by the assertion below
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         from thread_util import join_all
 
@@ -5951,6 +5962,7 @@ class TestSupervisedCompiles:
             status, reply = dispatch(config, name, _VERIFY_BODY)
         finally:
             server.shutdown()
+            thread.join(timeout=WAIT_SECONDS)
             server.server_close()
         assert status == 200, reply
         # The compile got its verdict; nothing refused the key before the POST.
@@ -10504,6 +10516,7 @@ def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
         assert _post("token") == 429
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10556,6 +10569,7 @@ def test_ops_auth_success_does_not_reset_failure_budget(tmp_path: Path) -> None:
         assert _post("wrong") == 429
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10602,6 +10616,7 @@ def test_access_line_reports_response_size(tmp_path: Path, caplog: Any) -> None:
         ]
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10650,6 +10665,7 @@ def test_access_line_buckets_unknown_path(tmp_path: Path, caplog: Any) -> None:
         assert "secret123" not in blob
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10707,6 +10723,7 @@ def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
         }
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 

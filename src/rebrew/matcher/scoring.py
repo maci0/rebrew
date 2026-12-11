@@ -882,6 +882,83 @@ def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> 
     return bytes(buf)
 
 
+def _reloc_cover_spans(
+    reloc_offsets: dict[int, str] | list[int],
+    min_len: int,
+    pointer_size: int,
+    reloc_widths: dict[int, int] | None,
+) -> list[tuple[int, int]]:
+    """Half-open ``[start, end)`` byte spans a reloc covers inside ``[0, min_len)``.
+
+    Shared by the numpy bool-mask and scalar set lanes in :func:`score_candidate`
+    so a clip or width rule cannot diverge between them. Negative offsets are
+    dropped; with *reloc_widths*, an offset at or past *min_len* is dropped
+    before width lookup (same as the pre-span set path).
+    """
+    spans: list[tuple[int, int]] = []
+    if reloc_widths:
+        for ro in reloc_offsets:
+            if ro < 0 or ro >= min_len:
+                continue
+            width = reloc_widths.get(ro, pointer_size)
+            end = min(ro + width, min_len)
+            if end > ro:
+                spans.append((ro, end))
+    else:
+        for ro in reloc_offsets:
+            if ro < 0:
+                continue
+            end = min(ro + pointer_size, min_len)
+            if end > ro:
+                spans.append((ro, end))
+    return spans
+
+
+if __debug__:
+
+    def _check_reloc_cover_spans_match_set_reference() -> None:
+        # Spans must cover exactly the bytes the historical set update marked.
+        cases: tuple[
+            tuple[list[int] | dict[int, str], int, int, dict[int, int] | None],
+            ...,
+        ] = (
+            ([], 16, 4, None),
+            ([0, 4, 8], 16, 4, None),
+            ([-2, 0, 14], 16, 4, None),  # negative dropped; 14 clips to 16
+            ([20], 16, 4, None),  # past min_len → empty slice
+            ([0, 8], 16, 4, {0: 2, 8: 8}),
+            ([12], 16, 4, {12: 8}),  # width clips to min_len
+            ({0: "a", -1: "b", 4: "c"}, 8, 4, None),
+            ([4], 8, 4, {4: 2}),  # widths path drops ro >= min_len only
+        )
+        for offsets, min_len, pointer_size, widths in cases:
+            spans = _reloc_cover_spans(offsets, min_len, pointer_size, widths)
+            got = set()
+            for start, end in spans:
+                got.update(range(start, end))
+            want: set[int] = set()
+            if widths:
+                for ro in offsets:
+                    if ro < 0 or ro >= min_len:
+                        continue
+                    width = widths.get(ro, pointer_size)
+                    want.update(range(ro, min(ro + width, min_len)))
+            else:
+                for ro in offsets:
+                    if ro < 0:
+                        continue
+                    want.update(range(ro, min(ro + pointer_size, min_len)))
+            if got != want:
+                raise AssertionError(
+                    f"reloc cover spans diverged from set reference: "
+                    f"offsets={offsets!r} min_len={min_len} "
+                    f"pointer_size={pointer_size} widths={widths!r}: "
+                    f"spans={got!r} set={want!r}"
+                )
+
+    _check_reloc_cover_spans_match_set_reference()
+
+
 def score_candidate(
     target_bytes: bytes,
     candidate_bytes: bytes,
@@ -936,38 +1013,22 @@ def score_candidate(
     # keeping their in-range TAIL (ro=-2, pointer_size=4 → 0,1) would mask
     # bytes no reloc covers.
     # Numpy fills a bool mask in place; the scalar lane keeps a set for
-    # membership. Avoid set→list→fancy-index on every GA score call.
+    # membership. Both lanes share :func:`_reloc_cover_spans` so a width or
+    # clip rule cannot diverge between them.
     reloc_active = reloc_offsets is not None and min_len > 0
     reloc_masked: set[int] | None = None
     reloc_mask = None
     if reloc_active:
         assert reloc_offsets is not None  # for type checkers
+        spans = _reloc_cover_spans(reloc_offsets, min_len, pointer_size, reloc_widths)
         if np is not None:
             reloc_mask = np.zeros(min_len, dtype=bool)
-            if reloc_widths:
-                for ro in reloc_offsets:
-                    if ro < 0 or ro >= min_len:
-                        continue
-                    width = reloc_widths.get(ro, pointer_size)
-                    reloc_mask[ro : min(ro + width, min_len)] = True
-            else:
-                for ro in reloc_offsets:
-                    if ro < 0:
-                        continue
-                    reloc_mask[ro : min(ro + pointer_size, min_len)] = True
+            for start, end in spans:
+                reloc_mask[start:end] = True
         else:
             reloc_masked = set()
-            if reloc_widths:
-                for ro in reloc_offsets:
-                    if ro < 0 or ro >= min_len:
-                        continue
-                    width = reloc_widths.get(ro, pointer_size)
-                    reloc_masked.update(range(ro, min(ro + width, min_len)))
-            else:
-                for ro in reloc_offsets:
-                    if ro < 0:
-                        continue
-                    reloc_masked.update(range(ro, min(ro + pointer_size, min_len)))
+            for start, end in spans:
+                reloc_masked.update(range(start, end))
 
     if min_len > 0:
         prologue_len = min(_PROLOGUE_LEN, min_len)
@@ -975,10 +1036,7 @@ def score_candidate(
             t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
             c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
             diff_mask = t_arr != c_arr
-            if reloc_mask is not None:
-                byte_diff = diff_mask & ~reloc_mask
-            else:
-                byte_diff = diff_mask
+            byte_diff = diff_mask & ~reloc_mask if reloc_mask is not None else diff_mask
             prologue_diffs = int(np.count_nonzero(byte_diff[:prologue_len]))
             body_diffs = int(np.count_nonzero(byte_diff[prologue_len:]))
         else:
@@ -1104,6 +1162,91 @@ def _mnemonic_edits(target: list[str], candidate: list[str]) -> tuple[int, int]:
         longest_run = max(longest_run, size)
         end_a, end_b = a + size, b + size
     return total_diffed, longest_run
+
+
+if __debug__:
+
+    def _check_score_fast_paths_match_full() -> None:
+        # Identical-bytes and equal-mnemonic shortcuts claim exact Score
+        # equality with the full path; re-check on import so a flag or
+        # normalizer change cannot silently diverge.
+        identical = b"\x55\x8b\xec" + b"\x90" * 64
+        for relocs in (None, {}, {8: "x", 16: "y"}):
+            fast = score_candidate(identical, identical, relocs)
+            slow = score_candidate(identical, identical, relocs, _identical_fast_path=False)
+            if fast != slow:
+                raise AssertionError(
+                    f"identical-bytes fast path diverged from full score for "
+                    f"relocs={relocs!r}: fast={fast!r} full={slow!r}"
+                )
+        short = b"\x55\x8b\xec\xc3"
+        fast = score_candidate(short, short, {1: "x"})
+        slow = score_candidate(short, short, {1: "x"}, _identical_fast_path=False)
+        if fast != slow:
+            raise AssertionError(
+                f"identical-bytes short fast path diverged: fast={fast!r} full={slow!r}"
+            )
+        # Same mnemonics, different immediates: shortcut skips _mnemonic_edits.
+        a = bytes.fromhex("b801000000c3")  # mov eax, 1; ret
+        b = bytes.fromhex("b802000000c3")  # mov eax, 2; ret
+        fast = score_candidate(a, b, {})
+        slow = score_candidate(a, b, {}, _mnemonic_equal_fast_path=False)
+        if fast != slow:
+            raise AssertionError(
+                f"mnemonic-equal fast path diverged from full edits: fast={fast!r} full={slow!r}"
+            )
+
+        # Numpy bool-mask and scalar set lanes must agree on reloc-masked
+        # scores; a clip/width drift would pass GA RELOC gates on one lane only.
+        from rebrew import utils as utils_mod
+
+        np_mod = numpy_module()
+        if np_mod is not None:
+            target = bytes([i & 0xFF for i in range(32)])
+            cand = bytearray(target)
+            cand[0] = 0xFF
+            cand[6] = 0xEE
+            cand[20] = 0xDD
+            mask_cases: tuple[
+                tuple[list[int] | dict[int, str], dict[int, int] | None],
+                ...,
+            ] = (
+                ([0, 4], None),  # byte 0 masked; byte 6 stays a miss
+                ([0, 4, 20], None),
+                ({0: "a", 16: "b"}, {0: 2, 16: 8}),
+                ([-1, 28], None),  # negative dropped; 28 clips
+            )
+            # Pair writes go through ``_NUMPY_PROBE_LOCK`` so a concurrent
+            # ``numpy_module`` reader cannot observe CHECKED before MOD (or
+            # the reverse restore). Do not hold the lock across scoring: that
+            # path takes ``_register_mask_insns_lock`` first, and inverting
+            # the order deadlocks with the hot score path.
+            with utils_mod._NUMPY_PROBE_LOCK:
+                prev_checked = utils_mod._NUMPY_CHECKED
+                prev_mod = utils_mod._NUMPY_MOD
+            try:
+                for offsets, widths in mask_cases:
+                    with utils_mod._NUMPY_PROBE_LOCK:
+                        utils_mod._NUMPY_CHECKED = True
+                        utils_mod._NUMPY_MOD = np_mod
+                    numpy_score = score_candidate(target, bytes(cand), offsets, reloc_widths=widths)
+                    with utils_mod._NUMPY_PROBE_LOCK:
+                        utils_mod._NUMPY_MOD = None
+                    scalar_score = score_candidate(
+                        target, bytes(cand), offsets, reloc_widths=widths
+                    )
+                    if numpy_score != scalar_score:
+                        raise AssertionError(
+                            f"reloc-mask numpy lane diverged from scalar: "
+                            f"offsets={offsets!r} widths={widths!r}: "
+                            f"numpy={numpy_score!r} scalar={scalar_score!r}"
+                        )
+            finally:
+                with utils_mod._NUMPY_PROBE_LOCK:
+                    utils_mod._NUMPY_CHECKED = prev_checked
+                    utils_mod._NUMPY_MOD = prev_mod
+
+    _check_score_fast_paths_match_full()
 
 
 def precompute_target(
@@ -1332,6 +1475,62 @@ def _disasm_and_norm_summary_x86_32(
     return insns, bytes(out) if out is not None else code
 
 
+def _insn_addr_size_streams_differ(
+    target_insns: list[tuple[Any, ...]],
+    cand_insns: list[tuple[Any, ...]],
+    *,
+    _via_list_compare: bool = False,
+) -> bool:
+    """True when instruction ``(addr, size)`` streams disagree.
+
+    The hot path length-checks first then zips; ``_via_list_compare`` forces
+    the allocating ``[(a, s), …] != [(a, s), …]`` form so a caller can prove
+    the zip keeps the same rewrite trigger after a decoder change.
+    """
+    if _via_list_compare:
+        return [(a, s) for a, s, *_ in target_insns] != [(a, s) for a, s, *_ in cand_insns]
+    if len(target_insns) != len(cand_insns):
+        return True
+    return any(
+        (a, s) != (ca, cs)
+        for (a, s, *_), (ca, cs, *_) in zip(target_insns, cand_insns, strict=True)
+    )
+
+
+if __debug__:
+
+    def _check_insn_addr_size_streams_match_list_compare() -> None:
+        cases: tuple[
+            tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]],
+            ...,
+        ] = (
+            ([], []),
+            ([(0, 1, "nop", "", b"\x90")], [(0, 1, "nop", "", b"\x90")]),
+            (
+                [(0, 1, "nop", "", b"\x90"), (1, 1, "ret", "", b"\xc3")],
+                [(0, 1, "nop", "", b"\x90")],
+            ),
+            (
+                [(0, 2, "mov", "eax, eax", b"\x89\xc0")],
+                [(0, 1, "nop", "", b"\x90"), (1, 1, "ret", "", b"\xc3")],
+            ),
+            (
+                [(0, 1, "nop", "", b"\x90"), (1, 1, "inc", "eax", b"\x40")],
+                [(0, 1, "nop", "", b"\x90"), (1, 1, "dec", "eax", b"\x48")],
+            ),
+        )
+        for target, cand in cases:
+            fast = _insn_addr_size_streams_differ(target, cand)
+            slow = _insn_addr_size_streams_differ(target, cand, _via_list_compare=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"insn addr/size stream check diverged from list compare: "
+                    f"target={target!r} cand={cand!r}: fast={fast!r} list={slow!r}"
+                )
+
+    _check_insn_addr_size_streams_match_list_compare()
+
+
 def diff_functions(
     target_bytes: bytes,
     candidate_bytes: bytes,
@@ -1345,6 +1544,7 @@ def diff_functions(
     cs_mode: int = _DEFAULT_CS_MODE,
     pointer_size: int = 4,
     reloc_widths: dict[int, int] | None = None,
+    disassembler: Callable[[bytes], list[tuple[int, int, str, str, bytes]]] | None = None,
 ) -> dict[str, Any] | None:
     r"""Diff target and candidate disassembly side-by-side.
 
@@ -1370,13 +1570,15 @@ def diff_functions(
         cs_mode: Capstone mode (default 32-bit).
         pointer_size: Pointer size in bytes (default 4).
         reloc_widths: Optional per-offset slot widths overriding *pointer_size*.
+        disassembler: Optional callable ``(bytes) -> [(addr, size, mnemonic, op_str, raw_bytes)]``
+            used instead of Capstone (for architectures Capstone cannot decode, such as Xtensa).
 
     Returns:
         A dict with diff data when ``as_dict`` is True, otherwise None.
 
     """
     as_dict = as_dict or summary_only
-    x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
+    x86_32 = disassembler is None and cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
 
     if summary_only and x86_32:
         need_heur_norm = reloc_offsets is None
@@ -1459,19 +1661,24 @@ def diff_functions(
             "mnemonics": {"target": target_mnems, "candidate": cand_mnems},
         }
 
-    md = get_cs(cs_arch, cs_mode)
+    if disassembler is not None:
+        target_insns = disassembler(target_bytes)
+        cand_insns = disassembler(candidate_bytes)
+        md = None
+    else:
+        md = get_cs(cs_arch, cs_mode)
 
-    # Base 0 so addresses equal byte offsets in the diff output. The lists
-    # ALWAYS hold 5-tuples downstream. Lite tuples serve the rows (no detail
-    # attributes read), avoiding full CsInsn ctypes materialization.
-    target_insns = [
-        (addr, size, mnem, op, target_bytes[addr : addr + size])
-        for addr, size, mnem, op in md.disasm_lite(target_bytes, 0)
-    ]
-    cand_insns = [
-        (addr, size, mnem, op, candidate_bytes[addr : addr + size])
-        for addr, size, mnem, op in md.disasm_lite(candidate_bytes, 0)
-    ]
+        # Base 0 so addresses equal byte offsets in the diff output. The lists
+        # ALWAYS hold 5-tuples downstream. Lite tuples serve the rows (no detail
+        # attributes read), avoiding full CsInsn ctypes materialization.
+        target_insns = [
+            (addr, size, mnem, op, target_bytes[addr : addr + size])
+            for addr, size, mnem, op in md.disasm_lite(target_bytes, 0)
+        ]
+        cand_insns = [
+            (addr, size, mnem, op, candidate_bytes[addr : addr + size])
+            for addr, size, mnem, op in md.disasm_lite(candidate_bytes, 0)
+        ]
 
     if reloc_offsets is not None:
         norm_target = normalize_with_reloc_offsets(
@@ -1501,9 +1708,10 @@ def diff_functions(
     # the reference boundaries over the candidate's raw bytes; a range that
     # cannot decode at that width shows as data, never an invented tail.
     if (
-        reloc_offsets is not None
+        md is not None
+        and reloc_offsets is not None
         and norm_target == norm_cand
-        and [(a, s) for a, s, *_ in target_insns] != [(a, s) for a, s, *_ in cand_insns]
+        and _insn_addr_size_streams_differ(target_insns, cand_insns)
     ):
         cand_insns = []
         for addr, size, _mnem, _op, _raw in target_insns:
@@ -1515,7 +1723,7 @@ def diff_functions(
                 mnem, op = "db", raw.hex(" ")
             cand_insns.append((addr, size, mnem, op, raw))
 
-    use_reg_mask = register_aware and cs_arch == _DEFAULT_CS_ARCH
+    use_reg_mask = register_aware and md is not None and cs_arch == _DEFAULT_CS_ARCH
 
     # Precompute a boolean "invalid reloc" byte mask once instead of scanning
     # invalid_relocs per instruction (O(insns × invalid_relocs) → O(bytes)).
@@ -1742,7 +1950,7 @@ def structural_similarity(
     mnemonic_map = summary.get("mnemonics") or {}
     target_mnems = mnemonic_map.get("target")
     cand_mnems = mnemonic_map.get("candidate")
-    if not target_mnems or not cand_mnems:
+    if target_mnems is None or cand_mnems is None:
         md = get_cs(cs_arch, cs_mode)
         target_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(target_bytes, 0)]
         cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0)]

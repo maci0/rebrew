@@ -54,6 +54,7 @@ def _diagnose_one(
     *,
     iat_region: frozenset[int] | None = None,
     explain_defs: bool = False,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compile and classify ONE function; returns the analysis result.
 
@@ -63,6 +64,10 @@ def _diagnose_one(
     *iat_region* is the ``build_iat_region`` set; batch mode builds it once
     too. Each call otherwise re-stats the binary for the cache key even when
     the memo hits.
+
+    *function_entries* is the preloaded ``load_metadata`` table; batch mode
+    passes the same map it already used for bindings so a GA_CEILING check
+    does not call ``get_entry`` (and re-touch the store) per candidate.
 
     When *pending* is given, a BLOCKER verdict appends one STATUS update
     carrying the blocker field instead of writing the store; the caller
@@ -149,6 +154,7 @@ def _diagnose_one(
     )
     blocker_written = False
     if fix_blocker and not result["verdict"].startswith("MATCH"):
+        from rebrew.metadata.document import nfc_module
         from rebrew.metadata.functions import (
             GA_CEILING_PREFIX,
             get_entry,
@@ -156,9 +162,18 @@ def _diagnose_one(
             update_source_status,
         )
 
-        existing_blocker = (get_entry(cfg.metadata_dir, va_int, ann.module) or {}).get(
-            "blocker", ""
-        ) or ""
+        # Batch already holds the slim metadata table; look the blocker up
+        # there instead of get_entry (which re-enters load_metadata) once per
+        # candidate. Single-function mode still uses get_entry so tests that
+        # mock only that helper keep working.
+        if function_entries is not None:
+            existing_blocker = (function_entries.get((nfc_module(ann.module), va_int)) or {}).get(
+                "blocker", ""
+            ) or ""
+        else:
+            existing_blocker = (get_entry(cfg.metadata_dir, va_int, ann.module) or {}).get(
+                "blocker", ""
+            ) or ""
         if existing_blocker.startswith(GA_CEILING_PREFIX):
             # GA_CEILING is terminal (register- or encoding-only delta, not
             # reproducible from C, written when the GA exhausted). Replacing it
@@ -322,6 +337,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
                 name_to_va=name_to_va,
                 pending=pending,
                 iat_region=iat_region,
+                function_entries=function_entries,
             )
         except _DiagnoseError as e:
             failed += 1

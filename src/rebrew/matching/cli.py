@@ -63,7 +63,6 @@ lazy from rebrew.utils import interruptible_pool, preset_module_key, untrusted_i
 
 log = logging.getLogger(__name__)
 
-
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -230,7 +229,10 @@ def execute_search(
         return
 
     if jobs is None:
-        jobs = int(getattr(cfg, "default_jobs", 4))
+        from rebrew.utils import try_parse_int
+
+        parsed_jobs = try_parse_int(getattr(cfg, "default_jobs", 4))
+        jobs = parsed_jobs if parsed_jobs is not None and parsed_jobs > 0 else 4
     # CLI overrides bypass config validation. Keep every worker pool at one job or more.
     jobs = max(1, jobs)
 

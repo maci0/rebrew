@@ -196,13 +196,26 @@ def test_generate_flag_combinations_dedup() -> None:
 
 
 def test_generate_flag_combinations_max_limit() -> None:
-    """Test that the default (targeted) tier stays bounded.
+    """Full-tier sampling must stay inside the memory bound.
 
-    The 2000 upper bound prevents combinatorial explosion from silently
-    degrading GA sweep performance.
+    ``targeted < 2000`` also passes a ballooned targeted tier (1999) and
+    never exercises the sampler that enforces ``_MAX_SWEEP_COMBOS``. The
+    exact sampled count pins the step arithmetic; a regression that
+    skipped sampling or used the wrong step would still look "bounded".
     """
-    combos = generate_flag_combinations()  # defaults to "targeted"
-    assert len(combos) < 2000, f"Default tier produced {len(combos)} combos (limit: 2000)"
+    import warnings
+
+    from rebrew.matcher.compiler import _MAX_SWEEP_COMBOS
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        combos = generate_flag_combinations(tier="full")
+    # Missing this warning means sampling was skipped and the raw product leaked.
+    assert any("memory bound" in str(w.message) for w in caught)
+    assert len(combos) <= _MAX_SWEEP_COMBOS
+    # 6,193,152 raw pairs, step 65 → 95,280 kept (see compiler warning).
+    assert len(combos) == 95_280
+    assert len(set(combos)) == 95_280
 
 
 def test_generate_flag_combinations_full_axes() -> None:

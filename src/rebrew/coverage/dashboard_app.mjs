@@ -29,10 +29,13 @@ let pendingModuleBlank = false;
 let hashReady = false;
 let lastNav = "";
 const VIEWS = ["functions", "sections", "globals", "history"];
-// Show-more used to request 500, then 250 rows; at 390 px with 4× CPU
-// throttling both still recorded a long task on every sample
-// (docs/PERFORMANCE.md). 100 matches the first page and halves nodes
-// touched per click again while keeping every loaded row reachable.
+// Show-more used to request 500, then 250, then 100, then 50 rows; at 390 px
+// with 4× CPU throttling the larger steps still recorded a long task on every
+// sample (docs/PERFORMANCE.md). 25 matches one cold APPEND_CHUNK so each click
+// inserts a single slice while the table is still small, halves JSON and nodes
+// versus 50, and keeps every loaded row reachable; the first filtered page
+// stays at PAGE_LIMIT (100) so a status/module/search change still fills the
+// scrollport in one round trip.
 const loadErrors = { summary: "", functions: "", view: "" };
 const busyCounts = new Map();
 // Chunk-shared state: bare names in /views.js resolve on the global object.
@@ -41,7 +44,7 @@ const busyCounts = new Map();
 // PAGE_* keep their const names (shared with the chunk); object-literal keys
 // would trip useNamingConvention, so they are assigned as properties next.
 const PAGE_LIMIT = 100;
-const PAGE_STEP = 100;
+const PAGE_STEP = 25;
 const PAGE_MAX = 5000;
 Object.assign(globalThis, {
   $: (id) => document.getElementById(id),
@@ -397,19 +400,20 @@ const rowHtml = (r) => {
 // traces still recorded a long task on every large append; 25-row slices
 // leave more headroom for layout/paint per frame and paint the first new
 // rows sooner. Layout cost grows with live row count, so slices shrink past
-// a couple of pages (15 at 200+, 10 at 400+) while APPEND_CHUNK stays the
-// cold first-page size. When the tbody already has rows, yield once before
-// the first insert so the Show-more "Loading…" label and aria-busy paint
-// instead of sharing the click task with the first slice; an empty body is
-// the cold first page and keeps its first slice in this turn. The stale
-// probe is the caller's seq/abort check, re-read per slice: a target or
-// filter change mid-append supersedes this render, and its remaining
-// slices must not land in the reset table. Counts advance per slice
-// actually inserted, so an abandoned append never claims rows it did not
-// add. Prefer scheduler.yield when present so pending input runs before
-// the next slice; requestAnimationFrame is the paint-aligned fallback;
-// the bun/node test DOM has neither and keeps the same completion
-// semantics via a microtask.
+// the first page (15 at 100+, 10 at 250+, 5 at 400+) while APPEND_CHUNK stays
+// the cold first-page size, and PAGE_STEP itself is 25 so each click matches
+// one cold slice (and half the JSON of a 50-row step). When the tbody already
+// has rows, yield once before the first insert so the Show-more "Loading…"
+// label and aria-busy paint instead of sharing the click task with the first
+// slice; an empty body is the cold first page and keeps its first slice in
+// this turn. The stale probe is the caller's seq/abort check, re-read per
+// slice: a target or filter change mid-append supersedes this render, and
+// its remaining slices must not land in the reset table. Counts advance
+// per slice actually inserted, so an abandoned append never claims rows it
+// did not add. Prefer scheduler.yield when present so pending input runs
+// before the next slice; requestAnimationFrame is the paint-aligned
+// fallback; the bun/node test DOM has neither and keeps the same
+// completion semantics via a microtask.
 const APPEND_CHUNK = 25;
 async function yieldForPaint() {
   if (globalThis.scheduler && typeof globalThis.scheduler.yield === "function") {
@@ -423,8 +427,9 @@ async function yieldForPaint() {
   await Promise.resolve();
 }
 function appendChunkSize(existingCount) {
-  if (existingCount >= 400) return 10;
-  if (existingCount >= 200) return 15;
+  if (existingCount >= 400) return 5;
+  if (existingCount >= 250) return 10;
+  if (existingCount >= 100) return 15;
   return APPEND_CHUNK;
 }
 async function appendRows(body, rows, rowFn, stale, onSlice) {
@@ -1070,7 +1075,7 @@ async function init() {
   updateFilterActions();
   const moduleState = moduleFilterState();
   const unfiltered = !$("status").value && !moduleState.blank && !moduleState.value && !$("q").value.trim();
-  let functionsLoad = null;
+  let functionsLoad;
   if (boot.functions && bootFits && unfiltered) {
     setLoadError("functions", "");
     $("results").hidden = false;

@@ -43,7 +43,6 @@ app = typer.Typer(
     ),
 )
 
-
 #: LIEF's name of the i386 32-bit absolute relocation type.
 _I386_DIR32 = "I386_DIR32"
 
@@ -294,8 +293,6 @@ def parse_coff_obj(
                 else:
                     width = _COFF_FIXUP_WIDTHS.get(type_name)
                     if width is None:
-                        # try_parse_int: bare int() truncates 12.9 -> 1-byte
-                        # width, reads True as 1, and raises on None/NaN/inf.
                         bits = try_parse_int(getattr(reloc, "size", 0))
                         width = max(bits // 8, 1) if bits is not None and bits > 0 else 1
                 rows.append((reloc.address, width, type_name == _I386_DIR32, reloc.symbol))
@@ -485,8 +482,6 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
     def _sec_key(sec: Any) -> Any:
         name = getattr(sec, "name", None)
         if name is not None:
-            # try_parse_int: bare int() truncates a float offset/size and
-            # raises on None/NaN, collapsing distinct sections onto one key.
             offset = try_parse_int(getattr(sec, "offset", 0))
             size = try_parse_int(getattr(sec, "size", 0))
             if offset is not None and size is not None:
@@ -528,8 +523,6 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         if content is None:
             content = bytes(section.content)
             section_bytes[sec_key] = content
-        # try_parse_int: bare int() truncates a float st_value onto the
-        # wrong byte and raises on None/NaN, aborting the whole archive.
         func_start = try_parse_int(sym.value)
         if func_start is None:
             continue
@@ -602,7 +595,6 @@ _COFF_FIXUP_WIDTHS: dict[str, int] = {
     "AMD64_SECREL": 4,
     "AMD64_SECREL7": 1,
 }
-
 
 #: Use relocation types for RISC-V because LIEF reports no usable width.
 #: Standard instruction fields occupy four bytes. Compressed forms use two.

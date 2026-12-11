@@ -31,7 +31,6 @@ Typical flow::
 from __future__ import annotations
 
 import logging
-lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -90,7 +89,6 @@ lazy from rebrew.utils import (
 
 log = logging.getLogger(__name__)
 
-
 #: Overlayable fields, in report order. ``global`` is not in the default
 #: ``--fields`` set: it needs both binaries, not just function catalogs.
 _VALID_FIELDS: tuple[str, ...] = (
@@ -125,7 +123,6 @@ _JSON_KEYS: tuple[str, ...] = (
     "conflicts",
     "proposed",
 )
-
 
 # ---------------------------------------------------------------------------
 # Pure helpers
@@ -273,7 +270,6 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     sizes: dict[int, int] = {}
     for va in vas:
         entry = entries.get(va)
-        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         size = (try_parse_int(entry.get("canonical_size") or 0) or 0) if entry is not None else 0
         if size > 0:
             sizes[va] = size
@@ -281,10 +277,18 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     if sizeless:
         derived, _refused = disasm_sizes(cfg_src, sizeless)
         sizes.update(derived)
+    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+
     codes = target_bytes_by_va(cfg_src, sizes)
+    binary_info = None
+    if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
+        try:
+            binary_info = load_binary(cfg_src.target_binary)
+        except OSError, ValueError:
+            binary_info = None
     out: dict[int, dict[str, Any]] = {}
     for va, code in codes.items():
-        sig = signature_for(cfg_src, code, va)
+        sig = signature_for(cfg_src, code, va, binary_info=binary_info)
         if sig is not None:
             out[va] = sig
     return out
@@ -292,10 +296,18 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
 
 def _dest_signatures(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
     """Structural signatures for this target's not-yet-matched functions."""
+    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+
     codes = unmatched_dest_bytes(cfg)
+    binary_info = None
+    if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
+        try:
+            binary_info = load_binary(cfg.target_binary)
+        except OSError, ValueError:
+            binary_info = None
     out: dict[int, dict[str, Any]] = {}
     for va, code in codes.items():
-        sig = signature_for(cfg, code, va)
+        sig = signature_for(cfg, code, va, binary_info=binary_info)
         if sig is not None:
             out[va] = sig
     return out
@@ -380,8 +392,6 @@ def _apply_global_entry(
     fields: dict[str, Any] = {"name": bs_name, "section": section}
     if entry.get("type"):
         fields["type"] = str(entry["type"]).strip()
-    # try_parse_int: parse_int_literal(str(16.0)) rejects the integral float
-    # TOML/JSON sometimes carries ("16.0"), and bare int() truncates 12.9 -> 12.
     parsed_size = try_parse_int(entry.get("size") or 0) or 0
     if parsed_size:
         fields["size"] = parsed_size
@@ -434,6 +444,7 @@ def overlay_state(
     *comments_by_va* is an optional preloaded ``comments.toml`` map; when
     omitted and ``"comments"`` is in *fields*, the file is read once here.
     """
+    from rebrew.metadata.document import nfc_module
     from rebrew.metadata.functions import load_metadata, set_fields, set_fields_batch
 
     # One store snapshot for the loop (get_entry re-hashes the whole store per
@@ -491,7 +502,8 @@ def overlay_state(
         if text.startswith("[rebrew:"):
             continue
         owner = comment.get("func_addr")
-        if isinstance(owner, int):
+        # bool is an int subclass; True must not group comments under VA 1.
+        if isinstance(owner, int) and not isinstance(owner, bool):
             src_comments_by_func.setdefault(owner, {})[addr] = {"comment": text, "func_addr": owner}
 
     roots = source_roots(cfg)
@@ -629,10 +641,7 @@ def overlay_state(
             bs_note = (remote.get("note") or "").strip()
             if bs_note:
                 local_note = str(
-                    function_entries.get(
-                        (unicodedata.normalize("NFC", local_module), dst_va), {}
-                    ).get("note")
-                    or ""
+                    function_entries.get((nfc_module(local_module), dst_va), {}).get("note") or ""
                 )
                 if local_note.strip() != bs_note:
                     if dry_run:
@@ -676,7 +685,6 @@ def overlay_state(
         # addrs inside the source function's range.
         source_comments = src_comments_by_func.get(src_va)
         if source_comments:
-            # try_parse_int: int(str(12.9)) raised; bare int() truncated it.
             src_size = try_parse_int(remote.get("size") or 0) or 0
             shifted: dict[str, dict[str, Any]] = {}
             for addr, info in source_comments.items():
@@ -744,7 +752,6 @@ def overlay_state(
             # Search each source blob only in the same-named destination section.
             by_section: dict[str, dict[int, bytes]] = {}
             for src_va, entry in sorted(globals_by_va.items()):
-                # try_parse_int: bare int() truncates a remote float size (12.9 -> 12).
                 size = try_parse_int(entry.get("size") or 0) or 0
                 if size <= 0:
                     skipped += 1
@@ -771,6 +778,7 @@ def overlay_state(
             skipped += sum(len(group) for group in by_section.values()) - len(mapping)
 
             mod = wanted_module or target_module(cfg)
+            mod_key = nfc_module(mod) if mod else ""
             # One snapshot for the loop (get_data_entry re-hashes the whole store
             # per call). Matched VAs are unique (match_globals_by_content maps
             # only once-occurring blobs), so no read sees an earlier write.
@@ -781,10 +789,7 @@ def overlay_state(
                 if not bs_name or not is_meaningful(bs_name):
                     skipped += 1
                     continue
-                local_name = str(
-                    data_entries.get((unicodedata.normalize("NFC", mod), dst_va), {}).get("name")
-                    or ""
-                ).strip()
+                local_name = str(data_entries.get((mod_key, dst_va), {}).get("name") or "").strip()
                 if fold_ident(local_name) == fold_ident(bs_name):
                     continue
                 if is_meaningful(local_name):
@@ -895,7 +900,6 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-
 
 app = typer.Typer(
     help="Overlay a related target's BinSync names onto this target.",

@@ -3,22 +3,33 @@
 from __future__ import annotations
 
 import re
+import threading
 from difflib import Match, SequenceMatcher
-from typing import Any, override
+from typing import Any, Protocol, override
 lazy from collections.abc import Callable, Sequence
 
 lazy import capstone
 lazy from rapidfuzz.distance import LCSseq
 
-lazy from rebrew.binary.analysis import Insn
 lazy from rebrew.compiler.compile import CompareResult
 lazy from rebrew.config import ProjectConfig
 
 _ADDRESS_RE = re.compile(r"0x[0-9a-f]{6,}")
 _SHORT_ADDEND_RE = re.compile(r"\[0x[0-9a-f]{1,5}\]")
+#: Serializes the class-level ``AlignedMatcher.last_visits`` mirror so
+#: concurrent aligners (verify ``-j``, climb workers) do not tear the publish.
+_LAST_VISITS_LOCK = threading.Lock()
 
 
-def normalize_instruction(insn: Insn) -> str:
+class _DisasmInsn(Protocol):
+    @property
+    def mnemonic(self) -> str: ...
+
+    @property
+    def op_str(self) -> str: ...
+
+
+def normalize_instruction(insn: _DisasmInsn) -> str:
     """Instruction text as the alignment compares it.
 
     Address-sized immediates fold to ``g``, and the operands an object
@@ -49,6 +60,12 @@ def instruction_texts(cfg: ProjectConfig, target_bytes: bytes, section_va: int) 
     Climb caches the target side across candidate swaps. Architecture and
     mode come from the selected target for both sides of every comparison.
     """
+    if getattr(cfg, "arch", "") == "xtensa":
+        from rebrew.compiler.xtensa import disassemble_xtensa
+
+        insns = disassemble_xtensa(cfg, target_bytes, section_va)
+        return [normalize_instruction(i) for i in insns]
+
     # Imported here, not at module scope, so a test that swaps the disassembler
     # on rebrew.binary.analysis is seen by the call that follows.
     from rebrew.binary.analysis import disasm_insns
@@ -71,8 +88,10 @@ class AlignedMatcher(SequenceMatcher[str]):
     bit-parallel time, feeding its ``equal`` runs into ``SequenceMatcher`` so
     ``get_opcodes()`` / ``ratio()`` / ``quick_ratio()`` keep the standard
     interface.  ``last_visits`` records ``len(a) + len(b)`` as the
-    load-independent work count.  Junk and ``autojunk`` fall back to difflib;
-    the climb scorer uses neither.
+    load-independent work count on the instance (and mirrors it onto the
+    class under a lock so a single-threaded climb bench can still read
+    ``AlignedMatcher.last_visits`` without racing concurrent aligners).
+    Junk and ``autojunk`` fall back to difflib; the climb scorer uses neither.
 
     The stdlib stub omits the instance attributes ``__init__`` sets, so they are
     declared here and assigned again after ``super().__init__``.
@@ -104,6 +123,7 @@ class AlignedMatcher(SequenceMatcher[str]):
         self.isjunk = isjunk
         self.autojunk = autojunk
         self.matching_blocks = None
+        self.last_visits = 0
 
     @override
     def get_matching_blocks(self) -> list[Match]:
@@ -119,7 +139,13 @@ class AlignedMatcher(SequenceMatcher[str]):
         ]
         blocks.append(Match(len(self.a), len(self.b), 0))
         self.matching_blocks = blocks
-        type(self).last_visits = len(self.a) + len(self.b)
+        visits = len(self.a) + len(self.b)
+        self.last_visits = visits
+        # Class mirror is a process-wide "last aligner" counter for the climb
+        # bench; serialize so concurrent ``-j N`` workers do not tear the int
+        # publish under free-threading.
+        with _LAST_VISITS_LOCK:
+            type(self).last_visits = visits
         return blocks
 
 
@@ -175,7 +201,7 @@ def record_alignment(
     candidate = result.full_obj_bytes if result.full_obj_bytes is not None else result.obj_bytes
     try:
         result.alignment = measure_alignment(cfg, target, candidate, section_va)
-    except capstone.CsError, ValueError:
+    except capstone.CsError, ValueError, NotImplementedError:
         return
     # Floored to 6dp in integers, like every gated score: the raw float
     # product can round a just-below-100 share (19999/20000 pairs) up to
