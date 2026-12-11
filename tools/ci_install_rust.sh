@@ -55,6 +55,28 @@ if ! command -v rustup >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! command -v flock >/dev/null 2>&1; then
+  echo "ERROR: flock not on PATH, so concurrent rust installs cannot be serialized" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04; util-linux)." >&2
+  exit 1
+fi
+
+# Serialize concurrent installers sharing RUSTUP_HOME (make -j / parallel CI
+# cache restores): without this, two helpers race `rustup toolchain install`
+# into the same toolchain dir and `rustup default` writes the same
+# settings.toml, leaving a peer a half-installed toolchain. The fd lock
+# lives in RUSTUP_HOME and is held until this process exits, so the install
+# loop, the default write, and the pin verdict below are one critical
+# section; a peer that waited re-checks nothing it must redo (install of a
+# present pin is a no-op).
+rustup_home="${RUSTUP_HOME:-${HOME}/.rustup}"
+if ! mkdir -p -- "${rustup_home}" 2>/dev/null; then
+  echo "ERROR: RUSTUP_HOME ${rustup_home} is not writable, so rustup cannot install there" >&2
+  exit 1
+fi
+exec 9>"${rustup_home}/.install.lock"
+flock 9
+
 # rustup floats with the runner image, the last unpinned link: a bump can
 # resolve the pin differently. Record it like the buildinfo `rustup=` line
 # and warn (never refuse) when it differs from the Makefile's
