@@ -3987,10 +3987,14 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             def _snapshot(
                 db: Path, connection: sqlite3.Connection
             ) -> tuple[tuple[str, str], ...] | None:
-                # Compare ``(path, content_sha256)`` tuples in O(rows) without
-                # reading or re-hashing multi-megabyte document text.  Fall back
-                # to hashing ``content`` for legacy schemas or rows lacking a
-                # stored 64-hex digest so pre-v8 and v8 snapshots compare equal.
+                # Compare ``(path, content_sha256)`` tuples, keeping a stored
+                # 64-hex digest only when it equals the hash of ``content``
+                # (as ``_read_named_digests`` does): a hand-paired decoy digest
+                # would otherwise make a tampered live row snapshot-equal to
+                # the backup and skip preserving it before restore.  Restore
+                # is a rare operator action, so reading ``content`` here costs
+                # correctness nothing else pays.  Legacy schemas without the
+                # column fall back to hashing ``content`` directly.
                 try:
                     try:
                         rows = connection.execute(
@@ -4007,37 +4011,31 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                             )
                         )
                     result: list[tuple[str, str]] = []
-                    missing: list[str] = []
-                    missing_at: list[int] = []
+                    # Every row is verified against its content (see above);
+                    # ``stored`` keeps the placed digest for the compare.
+                    stored: list[tuple[str, str]] = []
                     for path, sha in rows:
                         path_str = str(path)
-                        if _is_stored_sha256(sha):
-                            result.append((path_str, str(sha)))
-                        else:
-                            missing_at.append(len(result))
-                            missing.append(path_str)
-                            result.append((path_str, ""))
-                    if missing:
-                        by_path: dict[str, object] = {}
-                        for start in range(0, len(missing), 900):
-                            chunk = missing[start : start + 900]
-                            placeholders = ",".join("?" for _ in chunk)
-                            by_path.update(
-                                {
-                                    str(p): c
-                                    for p, c in connection.execute(
-                                        "SELECT path, content FROM metadata_documents "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
-                                        f"WHERE path IN ({placeholders})",
-                                        chunk,
-                                    )
-                                }
-                            )
-                        for idx, path_str in zip(missing_at, missing, strict=True):
-                            content = by_path.get(path_str, "")
-                            result[idx] = (
-                                path_str,
-                                hashlib.sha256(str(content).encode("utf-8")).hexdigest(),
-                            )
+                        stored.append((path_str, str(sha) if _is_stored_sha256(sha) else ""))
+                    paths = [path_str for path_str, _sha in stored]
+                    by_path: dict[str, object] = {}
+                    for start in range(0, len(paths), 900):
+                        chunk = paths[start : start + 900]
+                        placeholders = ",".join("?" for _ in chunk)
+                        by_path.update(
+                            {
+                                str(p): c
+                                for p, c in connection.execute(
+                                    "SELECT path, content FROM metadata_documents "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+                                    f"WHERE path IN ({placeholders})",
+                                    chunk,
+                                )
+                            }
+                        )
+                    for path_str, sha in stored:
+                        content = by_path.get(path_str, "")
+                        computed = hashlib.sha256(str(content).encode("utf-8")).hexdigest()
+                        result.append((path_str, sha if sha == computed else computed))
                     return tuple(result)
                 except sqlite3.Error as exc:
                     logger.warning("cannot snapshot metadata database %s for restore: %s", db, exc)

@@ -666,6 +666,32 @@ class TestSqliteBackup:
 
         assert store.location.read_bytes() == b"not a database, but the only copy"
 
+    def test_restore_preserves_live_database_with_decoy_digest(self, tmp_path: Path) -> None:
+        # A hand-paired decoy ``content_sha256`` (the backup content's hash on
+        # tampered live content) must not snapshot-equal the backup: restore
+        # compares hashes of content, so the live database is preserved.
+        import hashlib
+
+        _project(tmp_path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        store.write_text("format = 4\n")
+        decoy = hashlib.sha256(b"format = 3\n").hexdigest()
+        store.location.chmod(0o644)
+        with sqlite3.connect(store.location) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content = ?, content_sha256 = ? "
+                "WHERE path = 'rebrew-functions.toml'",
+                ("format = 3\n# tampered\n", decoy),
+            )
+        restore_metadata_database(dest, tmp_path)
+        preserved = tmp_path / (DATABASE_FILENAME + ".before-restore")
+        with sqlite3.connect(f"file:{preserved}?mode=ro", uri=True) as connection:
+            kept = connection.execute("SELECT content FROM metadata_documents").fetchall()
+        assert kept == [("format = 3\n# tampered\n",)]
+        assert store.read("test") == {"format": 3}
+
     def test_read_after_a_killed_writer_rolls_the_journal_back(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
