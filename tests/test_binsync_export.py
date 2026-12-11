@@ -1041,8 +1041,22 @@ class TestManifest:
         manifest = outdir / "manifest.toml"
         assert manifest.exists()
         doc = tomlkit.parse(manifest.read_text(encoding="utf-8"))
-        assert doc["content_hash"]
-        assert doc["exported_at"]
+        # ``assert doc[...]`` alone would pass for ``content_hash = "x"`` or
+        # ``exported_at = "yesterday"``: pin the sha256 hex shape, the
+        # recorded schema version, and a parseable aware-UTC stamp.
+        from datetime import datetime
+
+        from rebrew.binsync.state import artifact_hash
+        from rebrew.metadata.document import FORMAT_VERSION
+
+        assert doc["content_hash"] == artifact_hash(outdir), doc["content_hash"]
+        assert len(doc["content_hash"]) == 64 and all(
+            c in "0123456789abcdef" for c in doc["content_hash"]
+        )
+        assert doc["metadata_schema"] == FORMAT_VERSION
+        assert doc["target"] == "server"
+        parsed_at = datetime.fromisoformat(doc["exported_at"])
+        assert parsed_at.tzinfo is not None and parsed_at.utcoffset() is not None
 
     def test_manifest_loads(self, tmp_path: Path) -> None:
         from rebrew.binsync.state import load_manifest
@@ -1115,15 +1129,17 @@ class TestManifest:
         manifest = outdir / "manifest.toml"
         before = manifest.read_bytes()
         (outdir / "functions" / "2000.toml").write_text('name = "bar"\n', encoding="utf-8")
-        real = Path.read_bytes
+        # artifact_hash streams via Path.open (not read_bytes); mocking
+        # read_bytes silently never fired and the test passed vacuously.
+        real = Path.open
 
-        def _boom(self: Path) -> bytes:
+        def _boom(self: Path, *args: Any, **kwargs: Any) -> Any:
             if self.name == "2000.toml":
                 raise OSError("permission denied")
-            return real(self)
+            return real(self, *args, **kwargs)
 
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(Path, "read_bytes", _boom)
+        monkeypatch.setattr(Path, "open", _boom)
         try:
             with pytest.raises(OSError, match="2000.toml"):
                 _write_manifest(outdir, target="server")

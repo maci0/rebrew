@@ -52,6 +52,10 @@ class TestLintFileEdgeCases:
         assert result.warnings == []
 
     def test_invalid_va(self, tmp_path: Path) -> None:
+        # Legacy //-style fields are rejected outright (E024 per field plus
+        # E001 for the missing ADDRESS binding); a malformed modern anchor
+        # is E001, not a crash. Pin both: ``not result.passed`` alone would
+        # pass if BADADDR were silently treated as a valid VA.
         f = _write(
             tmp_path,
             "bad_va.c",
@@ -59,6 +63,21 @@ class TestLintFileEdgeCases:
         )
         result = lint_file(f)
         assert not result.passed
+        codes = [code for _line, code, _msg in result.errors]
+        assert codes.count("E024") == 6, result.errors
+        assert codes.count("E001") == 1, result.errors
+        assert codes.count("E002") == 0, result.errors
+        assert "FUNCTION is not a source field" in result.errors[-1][2]
+
+        modern = _write(
+            tmp_path,
+            "bad_anchor.c",
+            "/* ADDRESS: SERVER NOTHEX */\nvoid _f() {}\n",
+        )
+        modern_result = lint_file(modern)
+        # Malformed anchor: lint reports E001 (not a crash) naming the line.
+        assert [code for _line, code, _msg in modern_result.errors] == ["E001"], modern_result.errors
+        assert "expected a full-line ADDRESS: MODULE 0xVA comment" in modern_result.errors[0][2]
 
     def test_suspicious_va(self, tmp_path: Path) -> None:
         f = _write(

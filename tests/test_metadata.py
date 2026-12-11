@@ -173,12 +173,29 @@ class TestLoadSaveMetadata:
         data = {
             ("SERVER", 0x02000000): {"size": 10, "status": "EXACT"},
             ("SERVER", 0x01000000): {"size": 20, "status": "NEAR_MATCHING"},
+            ("GOLD", 0x03000000): {"size": 30, "status": "STUB"},
         }
         save_metadata(tmp_path, data)
         text = (tmp_path / METADATA_FILENAME).read_text()
-        idx_low = text.index("0x01000000")
-        idx_high = text.index("0x02000000")
-        assert idx_low < idx_high
+        # Exact header order: GOLD before SERVER (module sort), then VA sort
+        # within SERVER. ``idx_low < idx_high`` alone would pass with GOLD
+        # interleaved or SERVER rows reversed across modules.
+        headers = [
+            line.strip().strip("[]").strip('"')
+            for line in text.splitlines()
+            if line.strip().startswith(("[", '["'))
+        ]
+        assert headers == [
+            "GOLD.0x03000000",
+            "SERVER.0x01000000",
+            "SERVER.0x02000000",
+        ], text
+        loaded = load_metadata(tmp_path)
+        assert sorted(loaded) == [
+            ("GOLD", 0x03000000),
+            ("SERVER", 0x01000000),
+            ("SERVER", 0x02000000),
+        ]
 
     def test_multi_target_no_collision(self, tmp_path: Path) -> None:
         """Two different modules at the same VA coexist in one metadata."""

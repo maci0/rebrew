@@ -936,7 +936,8 @@ class TestLintFile:
     def test_empty_file(self, tmp_path: Path) -> None:
         f = _make_c_file(tmp_path, content="")
         result = lint_file(f)
-        assert not result.passed
+        assert [code for _line, code, _msg in result.errors] == ["E001"], result.errors
+        assert result.errors[0][2] == "Missing function metadata binding"
 
     def test_bad_cflags(self, tmp_path: Path) -> None:
         f = _make_c_file(

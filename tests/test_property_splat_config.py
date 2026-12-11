@@ -371,8 +371,14 @@ def test_well_formed_config_reaches_the_model(work_dir: str, text: str) -> None:
     try:
         cfg = _parse(work_dir, text)
     except ValueError as exc:
-        # Every rejection must say what was wrong, not just fail.
-        assert str(exc)
+        # Every rejection must say what was wrong, not just fail. A bare
+        # ``ValueError()`` or a one-char message would pass ``assert str(exc)``
+        # while giving the importer nothing to act on; require the path or
+        # a field name in the message.
+        msg = str(exc)
+        assert len(msg) >= 8 and any(
+            token in msg for token in (work_dir, "options", "segments", "platform", "compiler", "start", "target_path", "line")
+        ), msg
         return
     _assert_model_invariants(cfg)
 

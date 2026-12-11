@@ -456,9 +456,14 @@ def retired_leftover(
     from rebrew.c_syntax.parser import find_c_function_definitions
     from rebrew.config import address_comments_for_file
 
-    anchors = parse_address_anchors(
-        source, syntax=address_comments_for_file(filepath, project_root=project_root)
-    )
+    try:
+        anchors = parse_address_anchors(
+            source, syntax=address_comments_for_file(filepath, project_root=project_root)
+        )
+    except ValueError:
+        # A malformed anchor is a lint error (the caller records E001), not a
+        # retired leftover; never let the history probe crash the lint.
+        return False
     if anchors:
         for anchor in anchors:
             entry = entries.get((preset_module_key(anchor.module), anchor.va))
