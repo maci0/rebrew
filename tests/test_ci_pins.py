@@ -9871,6 +9871,10 @@ class TestBenchBuildModeGate:
         r"|\bdotnet\b[^|;&]*?(?:-c\s+Debug\b|--configuration\s+Debug\b)"
         r"|\bzig\s+build\b[^|;&]*?-Doptimize\s*=\s*(?:Debug|ReleaseSafe)\b"
         r"|\bswift\s+build\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"']?release\b)"
+        # Same wrapper bridge for bare-default build/test drivers: a
+        # ``timeout``/``nice``/``taskset`` ahead of ``cargo build``
+        # prices that build the way ``time cargo build`` does.
+        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cargo|go|gradlew|gradle|mvn|zig|dotnet|xcodebuild|bazel|buck2?)\b"
     )
     _EXPORT_PYOPT = re.compile(
         r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
@@ -9915,12 +9919,37 @@ class TestBenchBuildModeGate:
     # zig ``-Doptimize=Debug``/``ReleaseSafe``, swift ``build -c debug``):
     # ``swift test`` already fails via ``_CARGO_FIGURE``; these timed
     # builds named no C/Python/cargo figure token and read clean.
+    # Bare-default forms join it: a timed ``cargo build`` builds the
+    # dev profile (``opt-level=0``, debug assertions on), a timed
+    # ``go test -race``/``go build -gcflags=-N`` builds the slowest
+    # instrumented form, a timed ``gradlew``/``gradle``/``mvn test``
+    # builds the debug configuration, and a bare timed ``zig build``
+    # / ``dotnet test|build`` / ``xcodebuild`` / ``bazel|buck2 build``
+    # all build their Debug/fastbuild defaults -- each priced shipped
+    # compile/test cost in the unoptimized mode while naming no
+    # figure token the gate classified (``cargo test``/``swift test``
+    # bare defaults already failed via ``_CARGO_FIGURE``; ``cargo
+    # build`` and the rest read clean). Shipped spellings
+    # (``--release``/``--profile release|bench|test``, ``-c opt``/
+    # ``Release``, ``-Doptimize=ReleaseFast``, ``--configuration
+    # release``, uninstrumented ``go test``/``go build``) stay clean.
+    # Generators inheriting a configure-time mode (``meson test``,
+    # ``ninja test``, ``ctest``, bare ``cmake --build``) stay
+    # unclassified here like the bare cmake form.
     _GENERIC_WRONG_MODE = re.compile(
         r"\b(?:bazel|buck2?)\b[^|;&]*?(?:-c\s+(?:dbg|fastbuild)\b|compilation_mode[= ]+(?:dbg|fastbuild)\b)"
         r"|\bxcodebuild\b[^|;&]*?(?:-configuration\s+[\"\']?Debug\b|CONFIGURATION\s*=\s*[\"\']?Debug\b)"
         r"|\bdotnet\b[^|;&]*?(?:-c\s+Debug\b|--configuration\s+Debug\b)"
         r"|\bzig\s+build\b[^|;&]*?-Doptimize\s*=\s*(?:Debug|ReleaseSafe)\b"
         r"|\bswift\s+build\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"\']?release\b)"
+        r"|\bcargo\s+build\b(?![^|;&]*(?:--release\b|--profile(?:=|\s+)[\"\']?(?:[Rr]elease|[Bb]ench|[Tt]est)\b))"
+        r"|\bgo\s+(?:test|build)\b[^|;&]*?(?:-race\b|-gcflags=(?:\"|'|`)?[^\s\"']*-N\b)"
+        r"|\b(?:gradle|mvn)(?:\.exe)?\b"
+        r"|\bgradlew\b"
+        r"|\bzig\s+build\b(?![^|;&]*?-Doptimize\s*=\s*(?:ReleaseFast|ReleaseSmall|ReleaseSafe)\b)"
+        r"|\bdotnet\s+(?:test|build)\b(?![^|;&]*(?:-c\s+(?:Release|opt)\b|--configuration\s+(?:Release|opt)\b))"
+        r"|\bxcodebuild\b(?![^|;&]*(?:-configuration\s+[\"\']?(?:Release|opt)\b|CONFIGURATION\s*=\s*[\"\']?(?:Release|opt)\b))"
+        r"|\b(?:bazel|buck2?)\s+build\b(?![^|;&]*?(?:-c\s+opt\b|compilation_mode[= ]+opt\b|--compilation_mode=opt\b))"
     )
     # ``--profile <name>`` selection on a cargo figure command, for
     # deciding which ``CARGO_PROFILE_<PROFILE>_*`` env pins reprice it:
@@ -12296,6 +12325,58 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 23, offenders
+
+    def test_offenders_catch_timed_bare_default_wrong_mode(self, tmp_path: Path) -> None:
+        # Bare-default timed builds named no figure token the gate
+        # classified, so each priced shipped cost in its unoptimized
+        # default while reading clean: ``cargo build`` (dev profile),
+        # ``go test -race``/``go build -gcflags=-N`` (slowest
+        # instrumented form), ``gradlew``/``gradle``/``mvn test``
+        # (debug configuration), bare ``zig build``/``dotnet
+        # test|build``/``xcodebuild``/``bazel|buck2 build``
+        # (Debug/fastbuild defaults). Shipped spellings and
+        # configure-time generators (``meson test``, ``ninja test``,
+        # ``ctest``) stay clean. Untimed bare builds are no figure.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cargo build\n"
+            "time cargo build --profile dev\n"
+            "hyperfine 'cargo build'\n"
+            "perf stat -- cargo build\n"
+            "timeout 60 cargo build\n"
+            "time go test -race ./...\n"
+            "time go build -gcflags=-N ./...\n"
+            "hyperfine 'go test -race ./...'\n"
+            "time ./gradlew test\n"
+            "time gradle test\n"
+            "time mvn test\n"
+            "time zig build\n"
+            "time zig build test\n"
+            "time dotnet test\n"
+            "time dotnet build\n"
+            "time xcodebuild build\n"
+            "time bazel build //...\n"
+            "time buck2 build //...\n"
+            "time cargo build --release\n"
+            "time cargo build --profile release\n"
+            "time cargo build --profile bench\n"
+            "time cargo build --profile test\n"
+            "time go test ./...\n"
+            "time go build ./...\n"
+            "time zig build -Doptimize=ReleaseFast\n"
+            "time dotnet test -c Release\n"
+            "time dotnet build -c Release\n"
+            "time xcodebuild -configuration Release\n"
+            "time bazel build -c opt //...\n"
+            "time bazel build --compilation_mode=opt //...\n"
+            "time meson test\n"
+            "time ninja test\n"
+            "time ctest\n"
+            "cargo build\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 18, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
