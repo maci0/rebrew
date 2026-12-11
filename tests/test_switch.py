@@ -156,6 +156,7 @@ class TestFindSwitches:
         monkeypatch.setattr(switch, "require_config", lambda **kwargs: _cfg(pe))
         result = CliRunner().invoke(switch.app, ["--window", window, "--json", hex(TEXT_VA)])
         assert result.exit_code == 2, result.output
+        assert "Invalid value for '--window'" in result.output, result.output
 
 
 class TestDispatchHeaderWidth:

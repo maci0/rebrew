@@ -520,8 +520,9 @@ class TestLibMatch:
 
         pe_path, _, _ = _write_project(tmp_path)
         _mock_cfg(tmp_path, pe_path, monkeypatch)
-        res = CliRunner().invoke(app, [])
+        res = CliRunner().invoke(app, ["--json"])
         assert res.exit_code == 2, res.output
+        assert cli_payload(res)["error"].startswith("nothing to check against: pass --lib")
 
     def test_bad_va_is_json_usage_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1071,6 +1072,7 @@ class TestStockLib:
         with pytest.raises(typer.Exit) as exc:
             lm.assert_library_is_stock(path, profile="msvc-6.0-sp6", name="LIBCMT.LIB")
         assert exc.value.exit_code == 2
+        assert "differs from the toolchain's stock LIBCMT.LIB" in exc.value.message  # ty: ignore[missing-attribute]
         assert len(runs) == 1
 
     def test_assert_library_is_stock_rejects_divergent_copy(
@@ -1093,6 +1095,7 @@ class TestStockLib:
         with pytest.raises(typer.Exit) as exc:
             lm.assert_library_is_stock(path, profile="msvc-6.0-sp6", name="LIBCMT.LIB")
         assert exc.value.exit_code == 2
+        assert "differs from the toolchain's stock LIBCMT.LIB" in exc.value.message  # ty: ignore[missing-attribute]
 
     def test_assert_library_is_stock_errors_on_one_digest(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1113,6 +1116,8 @@ class TestStockLib:
         with pytest.raises(typer.Exit) as exc:
             lm.assert_library_is_stock(path, profile="msvc-6.0-sp6", name="LIBCMT.LIB")
         assert exc.value.exit_code == 2
+        assert "cannot verify libcmt_stock.LIB against" in exc.value.message  # ty: ignore[missing-attribute]
+        assert "the image did not hash both files" in exc.value.message  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize("failure", ["missing_extent", "unreadable_bytes"])

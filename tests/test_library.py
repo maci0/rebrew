@@ -313,8 +313,9 @@ class TestLibraryCli:
     def test_unknown_preset_fails(self, tmp_path: Path) -> None:
         lib = tmp_path / "lib"
         lib.mkdir()
-        res = self._invoke("set", str(lib), "--preset", "nope")
-        assert res.exit_code == 2
+        res = self._invoke("set", str(lib), "--preset", "nope", "--json")
+        assert res.exit_code == 2, res.output
+        assert cli_payload(res)["error"].startswith("unknown preset 'nope'")
 
     def test_set_preserves_comments_and_key_order(self, tmp_path: Path) -> None:
         """An in-place edit keeps what a hand-written file carries."""

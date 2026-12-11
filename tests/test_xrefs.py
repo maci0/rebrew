@@ -31,6 +31,9 @@ class TestXrefsCli:
             app, ["--json", "--calls-from", "-1", hex(PROBE_TEXT_VA), str(path)]
         )
         assert result.exit_code == 2, result.output
+        assert cli_payload(result)["error"] == (
+            "Invalid value for '--calls-from': Input should be greater than or equal to 0"
+        )
 
     def test_indexed_table_base_is_separate_from_exact_access(self, tmp_path: Path) -> None:
         table = PROBE_TEXT_VA + 0x80

@@ -911,15 +911,23 @@ class TestCiPins:
         """
         import yaml
 
+        counts = {}
         for path in (CI_YML, SYNC_YML):
             doc = yaml.safe_load(_repo_text(path))
+            counts[path.name] = 0
             for job in doc["jobs"].values():
                 for step in job.get("steps") or []:
                     if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                        counts[path.name] += 1
                         assert step["with"]["compression-level"] == 0, (
                             path.name,
                             step.get("name"),
                         )
+        # Both files carry upload steps (ci.yml: 5, sync: 0 today); without a
+        # count, deleting every step (or renaming the uses: prefix) passes
+        # vacuously. Sync starts at 0, so pin only ci.yml > 0 / total == 5.
+        assert counts[CI_YML.name] == 5, counts
+        assert sum(counts.values()) == 5, counts
 
     def test_runners_pin_ubuntu_lts(self) -> None:
         """Float on ubuntu-latest silently switches major images; pin the LTS."""

@@ -3953,6 +3953,9 @@ class TestSameVaPreview:
             ["source", "import-related", "--from", "SRC", "--same-va-preview", "--json"],
         )
         assert result.exit_code == 2, result.output
+        assert cli_payload(result)["error"] == (
+            "--same-va-preview requires --va (repeatable; one or more hex VAs)"
+        )
 
     def test_exact_and_differ(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from typer.testing import CliRunner
@@ -4122,6 +4125,9 @@ class TestInteriorPreview:
             ["source", "import-related", "--from", "SRC", "--interior-preview", "--json"],
         )
         assert result.exit_code == 2, result.output
+        assert cli_payload(result)["error"] == (
+            "--interior-preview requires --va (repeatable; one or more hex VAs)"
+        )
 
     def test_external_caller(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import struct

@@ -275,6 +275,9 @@ class TestRunForEachTarget:
                 run_one=lambda n: None,
             )
         assert exc.value.exit_code == 2
+        assert exc.value.message == (  # ty: ignore[missing-attribute]
+            "--all-targets and --target are mutually exclusive — pick one target or sweep them all"
+        )
 
     def test_all_targets_run_defers_single_target(self) -> None:
         assert (

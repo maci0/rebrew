@@ -2578,6 +2578,9 @@ class TestSmokePrintGoldens:
         monkeypatch.setattr("rebrew.toolchain_cli.smoke.run_process_group", _fake_run)
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         assert result.exit_code == 2, result.output
+        payload = cli_payload(result)
+        assert payload["results"] == {"msvc-6.0": "FAIL (docker run timed out after 300s)"}
+        assert payload["passed"] is False
 
 
 class TestPullToolchainHint:
