@@ -1383,8 +1383,10 @@ def _masked_equal_count(
     if np is not None:
         reloc_mask = np.zeros(min_len, dtype=bool)
         if valid_relocs and not width_by_offset:
-            r_arr = np.asarray(valid_relocs, dtype=np.intp)
-            r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
+            # Filter in Python ints first: a huge offset overflows intp,
+            # while the scalar lane simply drops it as out of window.
+            in_window = [r for r in valid_relocs if 0 <= r < min_len]
+            r_arr = np.asarray(in_window, dtype=np.intp)
             if r_arr.size:
                 for delta in range(4):
                     pos = r_arr + delta
@@ -1392,7 +1394,12 @@ def _masked_equal_count(
         else:
             for r in valid_relocs:
                 if 0 <= r < min_len:
-                    reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
+                    end = min(r + width_by_offset.get(r, 4), min_len)
+                    # ``end <= r`` (zero/negative width) marks nothing, as
+                    # in the scalar ``range``; a NumPy slice ``r:end``
+                    # with ``end < r`` would wrap and mask the tail.
+                    if end > r:
+                        reloc_mask[r:end] = True
         obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
         target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
         return int(np.count_nonzero(reloc_mask | (obj_arr == target_arr)))
