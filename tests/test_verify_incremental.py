@@ -1748,6 +1748,87 @@ class TestIncrementalVerify:
         assert full_run.exit_code == 0, full_run.output
         assert sorted(calls) == [0x10001000, 0x10002000]
 
+    def test_banded_run_verifies_every_entry_once(self, tmp_path: Path, monkeypatch) -> None:
+        """Banded ``run_verification`` must verify each entry exactly once.
+
+        The drain loop seeds ``effective_jobs`` futures and refills one per
+        completion; a refill that skipped or repeated an entry would report
+        a plausible summary over entries never verified (or twice). Seven
+        entries at jobs=3 span two refills and a partial final wave; the
+        banded run must really use worker threads (else it compares the
+        serial path with itself), and its result rows must match the
+        jobs=1 run as a set.
+        """
+        import threading
+
+        from rebrew.verify.cli import run_verification
+
+        cfg = _make_cfg(tmp_path)
+        for i in range(7):
+            (cfg.reversed_dir / f"func_{i}.c").write_text(
+                f"int func_{i}(void) {{ return {i}; }}\n", encoding="utf-8"
+            )
+
+        def _entries() -> list[SourceBinding]:
+            return [
+                SourceBinding(
+                    va=0x10001000 + i * 0x10,
+                    name=f"func_{i}",
+                    filepath=f"func_{i}.c",
+                    size=16,
+                    cflags="",
+                    symbol="",
+                    kind="FUNCTION",
+                    status="EXACT",
+                )
+                for i in range(7)
+            ]
+
+        calls: list[int] = []
+        calls_lock = threading.Lock()
+        worker_threads: set[int] = set()
+        main_thread = threading.get_ident()
+
+        def fake_verify_entry(
+            entry: SourceBinding, _cfg: ProjectConfig, cache: object = None, **_kw: object
+        ) -> CompareResult:
+            with calls_lock:
+                calls.append(int(entry.va))
+                worker_threads.add(threading.get_ident())
+            return CompareResult(
+                matched=True,
+                status="EXACT",
+                match_percent=100.0,
+                delta=0,
+                obj_bytes=b"\x90",
+                reloc_offsets=[],
+                message="EXACT MATCH",
+            )
+
+        monkeypatch.setattr("rebrew.verify.cli.verify_entry", fake_verify_entry)
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {})
+        monkeypatch.setattr("rebrew.compiler.compile.precompile_batch", lambda *a, **kw: {})
+
+        outcomes: dict[int, tuple[list[int], list[dict[str, Any]]]] = {}
+        for jobs in (1, 3):
+            calls.clear()
+            worker_threads.clear()
+            passed, failed, fail_details, results, _fixes = run_verification(
+                _entries(), cfg, jobs, total=7, cached_count=0, json_output=True
+            )
+            assert (passed, failed, fail_details) == (7, 0, []), jobs
+            expected_vas = sorted(0x10001000 + i * 0x10 for i in range(7))
+            assert sorted(calls) == expected_vas, jobs
+            assert len(calls) == len(set(calls)) == 7, jobs
+            if jobs > 1:
+                assert worker_threads - {main_thread}, "banded run used no worker threads"
+            outcomes[jobs] = (list(calls), results)
+        # Planted fault: dropping the first serial call must fail the compare.
+        assert sorted(outcomes[3][0]) != sorted(outcomes[1][0][1:])
+        serial_rows = sorted((row["va"], row["name"], row["passed"]) for row in outcomes[1][1])
+        banded_rows = sorted((row["va"], row["name"], row["passed"]) for row in outcomes[3][1])
+        assert banded_rows == serial_rows
+
     def test_status_always_promoted_fresh_not_cached(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
