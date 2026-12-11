@@ -2168,8 +2168,13 @@ class TestTodoCli:
         data = cli_payload(result)
         assert data["coverage"]["ghidra_funcs"] == 1
         assert data["coverage"]["matching"] == 1
-        assert data["total_items"] >= 1
-        assert any(i["va"] == "0x00001000" for i in data["items"])
+        # Exact: one setup item (no exported inventory) plus the one
+        # improve-match item for my_func. ``>= 1`` also passed a collector
+        # that duplicated items or emitted a spurious lane.
+        assert data["total_items"] == 2
+        assert data["count"] == 2
+        assert [i["va"] for i in data["items"]] == ["0x00000000", "0x00001000"]
+        assert [i["category"] for i in data["items"]] == ["setup", "improve-match"]
         assert data["offset"] == 0
         assert data["truncated"] is False
 

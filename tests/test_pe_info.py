@@ -649,9 +649,10 @@ class TestPresence:
 
     def test_counts_on_mini_pe(self) -> None:
         counts = pe_info(MINI_PE)["counts"]
-        assert counts["exports"] == 0
-        assert counts["import_dlls"] == 1
-        assert counts["imports"] >= 1
+        # Exact: MINI_PE imports one function from one DLL. ``>= 1`` also
+        # passed a counter that inflated imports (or swapped in the DLL
+        # count), hiding a double-count in the payload.
+        assert counts == {"exports": 0, "imports": 1, "import_dlls": 1, "relocations": 0}
 
 
 class TestAuthenticode:

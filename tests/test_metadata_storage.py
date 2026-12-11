@@ -1727,6 +1727,10 @@ def test_metadata_store_selection_is_single_instance_under_concurrency(
             super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(storage, "RoutedStore", SlowRouted)
+    # ``_SELECTED_STORES`` is process-global: clearing it without restoring
+    # evicted other tests' cached stores and leaked this test's entry
+    # (rooted at a deleted tmp_path) into later tests.
+    saved_selected = list(storage._SELECTED_STORES.items())
     storage._SELECTED_STORES.clear()
     path = tmp_path / "rebrew-functions.toml"
     barrier = threading.Barrier(8, timeout=30)
@@ -1735,14 +1739,23 @@ def test_metadata_store_selection_is_single_instance_under_concurrency(
         barrier.wait()
         return storage.metadata_store(path)
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        stores = list(pool.map(resolve, range(32)))
-    assert len({id(store) for store in stores}) == 1
-    # The returned instance is the cached one: construction runs outside the
-    # selected-stores lock, so discarded duplicates may exist, but no thread
-    # gets its own. A fresh lookup returns it verbatim.
-    assert constructions >= 1
-    assert storage.metadata_store(path) is stores[0]
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            stores = list(pool.map(resolve, range(32)))
+        assert len({id(store) for store in stores}) == 1
+        assert isinstance(stores[0], original_routed)
+        # The returned instance is the cached one: construction runs outside the
+        # selected-stores lock, so discarded duplicates may exist, but no thread
+        # gets its own. Each of the 8 workers can miss at most once before the
+        # winner publishes, so constructions are bounded by the worker count;
+        # ``>= 1`` alone also passed a regression constructing per call (32).
+        # A fresh lookup returns the published store verbatim.
+        assert 1 <= constructions <= 8, constructions
+        assert storage.metadata_store(path) is stores[0]
+        assert constructions <= 8, constructions
+    finally:
+        storage._SELECTED_STORES.clear()
+        storage._SELECTED_STORES.update(saved_selected)
 
 
 def test_project_root_cache_evicts_only_least_recently_used(
