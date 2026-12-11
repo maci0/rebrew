@@ -1648,7 +1648,7 @@ def smart_reloc_compare(
                 if ppc and _ppc_no_patch(rec):
                     continue
                 ppc_field = _ppc_field(rec)
-                r = _record_slot(rec)
+                r = rec.offset if ppc_field is None else ppc_field[0]
                 if not _slot_in_prefix(r, min_len):
                     if strict:
                         invalid_relocs.append(r)
