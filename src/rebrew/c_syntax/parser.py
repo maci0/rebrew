@@ -2054,7 +2054,7 @@ _BODY_SCAN_RE = re.compile(
 )
 
 
-def _top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
+def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
     """Return ``(body_start, body_end, is_init)`` spans, or ``None`` if braces are unbalanced.
 
     Tracks balanced ``#if``/``#elif``/``#else``/``#endif`` brace depths so files
@@ -2140,7 +2140,7 @@ def blank_top_level_bodies(source: str) -> str | None:
     cached = recall_source_value("skeleton_memo", source)
     if cached is not None:
         return None if cached is False else cached
-    ranges = _top_level_body_ranges(source)
+    ranges = top_level_body_ranges(source)
     if ranges is None:
         store_source_value("skeleton_memo", source, False)
         return None
@@ -2216,7 +2216,7 @@ def _blank_top_level_bodies_inplace(source: str) -> str | None:
     Preserves exact UTF-8 byte offsets of every top-level declaration and
     function definition so ``(name, start_byte, end_byte)`` spans are unchanged.
     """
-    ranges = _top_level_body_ranges(source)
+    ranges = top_level_body_ranges(source)
     if ranges is None:
         return None
     if not ranges:

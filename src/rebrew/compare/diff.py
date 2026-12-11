@@ -70,7 +70,6 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
         t_asm = t.get("disasm", "")
         c_asm = c.get("disasm", "")
 
-        # Register allocation
         if match_char == "RR":
             blockers.add("register allocation")
             continue
@@ -364,7 +363,6 @@ def run_diff(
     csv_output: bool,
     fix_blocker: bool,
     json_output: bool,
-    # Build parameters from rebrew.matching.sweep.resolve_arg_params.
     p: Any,
     *,
     dry_run: bool = False,
@@ -384,7 +382,6 @@ def run_diff(
         timeout=p.cfg.compile_timeout,
         extra_include_dirs=[str(p.seed_c.parent.resolve())],
         posix_style=bool(getattr(p.cfg, "posix_style", False)),
-        # Use the shared runner to resolve and execute the configured toolchain.
         profile=getattr(p.cfg, "compiler_profile", ""),
         cfg=p.cfg,
     )
