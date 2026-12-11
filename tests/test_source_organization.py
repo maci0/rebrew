@@ -180,6 +180,55 @@ class TestRawOrganizationCheck:
         after.write_bytes(short_after)
         row = {r["section"]: r for r in check_reorganization(before, after)["regions"]}[".data"]
         assert row["same_bytes"] == _scalar_same(b"\x01" + bytes(511), b"\x02" + bytes(511))
+        # Planted fault: under-counting by one must fail the exact compare.
+        assert row["same_bytes"] != _scalar_same(b"\x01" + bytes(511), b"\x02" + bytes(511)) - 1
+
+    def test_region_same_bytes_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy XOR lanes equal the scalar count exactly.
+
+        ``_region_same_bytes`` mirrors ``ne_compare._count_matching_bytes``
+        through the shared probe; the end-to-end PE check above runs
+        whichever lane the process already selected, so a chunk-seam or
+        ``min``-tail drift in the other lane stays silent. Seeding the
+        probe forces each lane; a short chunk size pins the seam loop;
+        mismatched lengths exercise the truncated common prefix. Dropping
+        one matching byte is a planted fault the compare must reject.
+        """
+        import random
+
+        import rebrew.source.organization as org
+        import rebrew.utils as utils
+        from rebrew.source.organization import _region_same_bytes
+
+        rng = random.Random(29)
+        left = rng.randbytes(2000)
+        right = bytearray(left)
+        for i in (0, 511, 512, 1023, 1024, 1999):
+            right[i] ^= 0xFF
+        right = bytes(right)
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        longer = right + b"extra"
+        want_longer = sum(x == y for x, y in zip(left, longer, strict=False))
+
+        monkeypatch.setattr(org, "_REGION_MATCH_CHUNK", 1024)
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        assert _region_same_bytes(left, right) == want
+        assert _region_same_bytes(left, longer) == want_longer
+        assert _region_same_bytes(left, left) == len(left)
+        assert _region_same_bytes(b"", right) == 0
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        assert _region_same_bytes(left, right) == want
+        assert _region_same_bytes(left, longer) == want_longer
+        assert _region_same_bytes(left, left) == len(left)
+        # Planted fault: flipping one more matching byte must fail the compare.
+        planted = bytearray(right)
+        planted[1] ^= 0xFF
+        assert _region_same_bytes(left, bytes(planted)) != want
 
     def test_invalid_images_cannot_pass_by_matching_errors(self, tmp_path: Path) -> None:
         before, after = tmp_path / "before.exe", tmp_path / "after.exe"
