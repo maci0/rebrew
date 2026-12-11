@@ -2910,7 +2910,7 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9908 bytes br-11 against 11395 gzip-9. HTML shell and `/app.js` are
+measures 9910 bytes br-11 against 11398 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
@@ -2926,7 +2926,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). At this checkpoint both entry assets
-totaled 11090 bytes zstd / 9908 br / 11395 gzip, excluding the lazy
+totaled 11092 bytes zstd / 9910 br / 11398 gzip, excluding the lazy
 `/views.js` chunk (4135 zstd / 3625 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
@@ -3010,7 +3010,7 @@ zstd / 12806 gzip against the 13600 B budget (gzip room 794 B). Negative
 result: deduplicating near-identical JavaScript *raised* compressed size by
 340 B while removing 262 raw, because gzip matched the copies.
 
-First page default is 100 rows (Show more still 500). On 2000 synthetic
+First page default is 100 rows (Show more steps by 250). On 2000 synthetic
 functions, `/api/functions` CPU / 100: 500 rows 0.059 s / 32 KB → 100 rows
 0.026 s / 6 KB. Bootstrap uses a smaller first page
 (`_BOOTSTRAP_FUNCTION_LIMIT`, 40) because it is preloaded on the same cold
@@ -3024,26 +3024,29 @@ to absorb a growing first page. Gates:
 `test_bootstrap_stays_inside_its_wire_budget`,
 `test_bootstrap_paginates_past_its_first_page`.
 
-The initial render uses Show more's 50-row slices (`appendRows`), so first
+The initial render uses Show more's 25-row slices (`appendRows`), so first
 paint lands after one slice instead of the whole 100-row join; each slice
 re-reads the caller's stale probe, so a superseded first load stops instead
 of landing rows beside its replacement. Table virtualization and
 cross-request pooling were not measured.
 
-Show-more appends insert 50-row slices with a frame between them
+Show-more appends insert 25-row slices with a frame between them
 (`appendRows`, shared by Functions/Globals/History); each slice re-reads the
 caller's seq/abort probe, so a superseded append stops instead of landing
 rows in the reset table, and counts advance only for inserted slices.
 Chromium (390 px, 4x CPU throttle, 40-row first paint then one 500-row
-append, longtask observer): the single-task insert ran 148-155 ms; slices
-ran no long task over 50 ms in either run (one 50 ms task in the pair),
-painted first new rows at 47-83 ms vs 42-92 ms, and finished at 393-415 ms
-vs 211-262 ms. Total time buys responsiveness: click feedback and scrolling
-stay live during the append. Gates: the dashboard JS harness scripts
-(bun/node stub DOM, microtask fallback without `requestAnimationFrame`).
-The initial-window budget excludes the preloaded bootstrap from entry
-assets; the measured-header replay left 1106 B, more than the bootstrap's
-776 B body at that checkpoint.
+append, longtask observer): the single-task insert ran 148-155 ms; 50-row
+slices once ran no long task over 50 ms in either run (one 50 ms task in the
+pair), painted first new rows at 47-83 ms vs 42-92 ms, and finished at
+393-415 ms vs 211-262 ms. Later throttled traces still recorded a long task
+on every 500-row append, so the step dropped to 250 rows and the slice to 25.
+Total time buys responsiveness: click feedback and scrolling stay live during
+the append. Gates: the dashboard JS harness scripts (bun/node stub DOM,
+microtask fallback without `requestAnimationFrame`), and
+`test_append_chunk_and_show_more_step_stay_bounded`. The initial-window
+budget excludes the preloaded bootstrap from entry assets; the
+measured-header replay left 1106 B, more than the bootstrap's 776 B body at
+that checkpoint.
 
 `/app.js` also pays for row rendering. `esc()` built a fresh entity object
 literal per matched character, one allocation per escaped cell on a

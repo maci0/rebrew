@@ -204,7 +204,7 @@ async function renderSections(data, options) {
   const rows = data.sections || [];
   const body = $("sections-rows").querySelector("tbody");
   // Sections is unpaged, so a target with hundreds of sections would render
-  // in one synchronous join-and-layout task. Ride the same 50-row slices
+  // in one synchronous join-and-layout task. Ride the same APPEND_CHUNK slices
   // (with the caller's stale probe) as the paged views instead.
   body.innerHTML = "";
   const done = await appendRows(body, rows, sectionRowHtml,

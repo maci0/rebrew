@@ -219,7 +219,7 @@ assert.equal(element("q").value, "  win ");
 const rowsBeforeFailure = element("rows").innerHTML;
 element("show-more").onclick();
 const failedGrow = pending.shift();
-assert.match(failedGrow.path, /limit=500&offset=1/);
+assert.match(failedGrow.path, /limit=250&offset=1/);
 failedGrow.reject(new Error("Connection lost"));
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("rows").innerHTML, rowsBeforeFailure);
@@ -250,7 +250,7 @@ assert.match(grownRows, /lose/);
 
 element("show-more").onclick();
 const failedAppend = pending.shift();
-assert.match(failedAppend.path, /limit=500&offset=2/);
+assert.match(failedAppend.path, /limit=250&offset=2/);
 failedAppend.reject(new Error("Connection lost"));
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("results").hidden, false);
@@ -283,7 +283,7 @@ assert.match(grown, /draw/);
 
 element("show-more").onclick();
 const tail = pending.shift();
-assert.match(tail.path, /limit=500&offset=3/);
+assert.match(tail.path, /limit=250&offset=3/);
 tail.resolve({
 	ok: true,
 	json: async () => ({ count: 0, total: 3, functions: [] }),
@@ -339,7 +339,7 @@ await renderSections({ sections: [] });
 assert.equal(element("results-status").textContent, "No sections yet");
 assert.equal(element("sections-hint").hidden, true);
 assert.equal(element("empty-sections").hidden, false);
-// More than one 50-row slice lands every row (the chunked append path),
+// More than one APPEND_CHUNK slice lands every row (the chunked append path),
 // not just the first frame's worth.
 await renderSections({
 	sections: Array.from({ length: 120 }, (_, i) => [
@@ -391,7 +391,7 @@ const hintBefore = element("globals-hint").textContent;
 assert.match(hintBefore, /Showing 2 of 3 globals/);
 const growing = element("show-more-globals").onclick();
 const growResponse = pending.shift();
-assert.match(growResponse.path, /limit=500&offset=2/);
+assert.match(growResponse.path, /limit=250&offset=2/);
 assert.equal(
 	element("globals-hint").hidden,
 	false,

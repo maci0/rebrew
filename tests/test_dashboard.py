@@ -2983,7 +2983,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11090), ("br", 9908), ("gzip", None)],
+        [("zstd", 11092), ("br", 9910), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3025,6 +3025,18 @@ class TestEncodingNegotiation:
             f"slack against the {_ENTRY_WIRE_BUDGET_BYTES} B budget is "
             f"{_ENTRY_WIRE_BUDGET_BYTES - wire} B. Update docs/PERFORMANCE.md to match."
         )
+
+    def test_append_chunk_and_show_more_step_stay_bounded(self) -> None:
+        """Throttled Show-more must not re-grow into a single long layout task.
+
+        A 500-row step with 50-row slices still recorded a long task on every
+        narrow 4×-CPU sample (docs/PERFORMANCE.md). The wire copy keeps the
+        smaller step and slice so a later edit cannot silently undo that.
+        """
+        from rebrew.coverage.dashboard import APP_JS_WIRE
+
+        assert "const PAGE_STEP=250;" in APP_JS_WIRE
+        assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
 
     def test_entry_assets_carry_no_vendor_or_superseded_css(self) -> None:
         """The entry budget forbids decorative CSS and superseded prefixes.

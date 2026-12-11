@@ -38,7 +38,10 @@ let hashReady = false;
 let lastNav = "";
 const VIEWS = ["functions", "sections", "globals", "history"];
 const PAGE_LIMIT = 100;
-const PAGE_STEP = 500;
+// Show-more used to request 500 rows; at 390 px with 4× CPU throttling that
+// append recorded a long task in every sample (docs/PERFORMANCE.md). 250 keeps
+// every loaded row reachable while cutting nodes touched per click in half.
+const PAGE_STEP = 250;
 const PAGE_MAX = 5000;
 const loadErrors = { summary: "", functions: "", view: "" };
 const busyCounts = new Map();
@@ -377,21 +380,22 @@ const rowHtml = (r) => {
     + "</td>" + statusCell(r[4] || "") + "<td>" + esc(r[5] || "")
     + "</td><td>" + esc(r[6] || "") + "</td></tr>";
 };
-// One Show-more page is 500 rows: inserting and laying out all of them in a
-// single task measured 148-155 ms at 4x CPU / 390 px (Chromium longtask; see
-// the rebrew repo's docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50 rows
-// with a frame between them kept every task under the longtask threshold and
-// painted the first new rows sooner, at a modest total-time cost. The stale
+// One Show-more page is PAGE_STEP rows: inserting and laying out 500 of them
+// in a single task measured 148-155 ms at 4x CPU / 390 px (Chromium longtask;
+// see docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50
+// once kept every task under the threshold, but later throttled traces still
+// recorded a long task on every 500-row append; 25-row slices leave more headroom
+// for layout/paint per frame and paint the first new rows sooner. The stale
 // probe is the caller's seq/abort check, re-read per slice: a target or
 // filter change mid-append supersedes this render, and its remaining slices
 // must not land in the reset table. Counts advance per slice actually
 // inserted, so an abandoned append never claims rows it did not add. The
 // initial (non-append) render inserts through the same slices: its 100-row
-// page is the first paint, so the first slice lands after one 50-row insert
+// page is the first paint, so the first slice lands after one 25-row insert
 // instead of after the whole page's join and layout.
 // requestAnimationFrame is absent only in the bun/node test DOM, where the
 // microtask fallback keeps the same completion semantics.
-const APPEND_CHUNK = 50;
+const APPEND_CHUNK = 25;
 async function appendRows(body, rows, rowFn, stale, onSlice) {
   for (let i = 0; i < rows.length; i += APPEND_CHUNK) {
     if (stale && stale()) return false;
