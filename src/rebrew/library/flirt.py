@@ -598,8 +598,11 @@ def inflated_sig(content: bytes, name: str) -> bytes:
     return bytes(header) + body
 
 
-def parse_signature_file(path: Path) -> list[Any]:
+def parse_signature_file(path: Path, *, content: bytes | None = None) -> list[Any]:
     """The signatures of one ``.sig`` (binary) or ``.pat`` (text) file.
+
+    *content* is the file's bytes when the caller already read them (doctor's
+    strict UTF-8 probe); passing it avoids a second read of the same file.
 
     Raises :class:`SignatureFileError` for a file python-flirt cannot parse:
     its errors, and its panics, which pyo3 raises as a ``BaseException``
@@ -611,7 +614,8 @@ def parse_signature_file(path: Path) -> list[Any]:
     """
     if flirt is None:
         raise SignatureFileError(FLIRT_MISSING_MSG)
-    content = path.read_bytes()
+    if content is None:
+        content = path.read_bytes()
     is_sig = path.suffix.lower() == ".sig"
     if is_sig:
         content = inflated_sig(content, path.name)

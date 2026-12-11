@@ -19,6 +19,32 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _log = logging.getLogger(__name__)
 
+# One source walk per config identity per process: a cross-import command
+# asks for annotations/library VAs of both targets several times (dest
+# eligibility, donor selection, sizeless split, apply), and each ask re-walked
+# ``reversed_dir`` and re-parsed every source. Keyed by ``id(cfg)`` plus the
+# fields the walk reads, so a mutated or replaced config re-walks; bounded.
+_ANNOTATION_CACHE: dict[
+    tuple[int, str, str, str], tuple[ProjectConfig, dict[int, tuple[str, str]]]
+] = {}
+_LIBRARY_VA_CACHE: dict[tuple[int, str, str, str], tuple[ProjectConfig, set[int]]] = {}
+_ANNOTATION_CACHE_MAX = 8
+
+
+def _cfg_walk_key(cfg: ProjectConfig) -> tuple[int, str, str, str]:
+    return (
+        id(cfg),
+        str(getattr(cfg, "reversed_dir", "")),
+        str(getattr(cfg, "metadata_dir", "")),
+        str(target_module(cfg) or ""),
+    )
+
+
+def _cache_put(cache: dict, key: object, value: object) -> None:
+    if len(cache) >= _ANNOTATION_CACHE_MAX:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
 
 def _finite_number(value: object) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -229,6 +255,10 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
 
+    key = _cfg_walk_key(cfg)
+    cached_entry = _ANNOTATION_CACHE.get(key)
+    if cached_entry is not None and cached_entry[0] is cfg:
+        return dict(cached_entry[1])
     out: dict[int, tuple[str, str]] = {}
     metadata_dir = cfg.metadata_dir
     module_name = target_module(cfg)
@@ -245,6 +275,7 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     ):
         for ann in annos:
             out[ann.va] = (getattr(ann, "status", "") or "", getattr(ann, "filepath", "") or "")
+    _cache_put(_ANNOTATION_CACHE, key, (cfg, out))
     return out
 
 
@@ -468,6 +499,10 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     reversed_dir = getattr(cfg, "reversed_dir", None)
     if reversed_dir is None:
         return set()
+    key = _cfg_walk_key(cfg)
+    cached_lib_entry = _LIBRARY_VA_CACHE.get(key)
+    if cached_lib_entry is not None and cached_lib_entry[0] is cfg:
+        return set(cached_lib_entry[1])
     modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
     # Read the store once, not per header.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
@@ -495,6 +530,7 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     for (row_module, va), entry in function_entries.items():
         if row_module == module and str(entry.get("kind") or "").upper() == "LIBRARY":
             out.add(int(va))
+    _cache_put(_LIBRARY_VA_CACHE, key, (cfg, out))
     return out
 
 

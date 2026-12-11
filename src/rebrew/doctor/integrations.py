@@ -246,15 +246,30 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
             message="FLIRT signature parser not configured",
         )
 
+    # Resolve the content-aware call once: a parser predating the kwarg
+    # (tests' stand-ins) is called plainly, never per file.
+    try:
+        import inspect
+
+        accepts_content = "content" in inspect.signature(parse_signature_fn).parameters
+    except (TypeError, ValueError):
+        accepts_content = False
     total = 0
     problems: list[str] = []
     for filepath in sig_files:
         try:
+            raw: bytes | None = None
             if filepath.suffix.casefold() == ".pat":
                 # Strict: rebrew writes .pat as UTF-8, so an undecodable
                 # byte is corruption (the scan paths would show it as U+FFFD).
-                filepath.read_bytes().decode("utf-8")
-            parsed = parse_signature_fn(filepath)
+                # Reuse the bytes for the parse instead of re-reading the file.
+                raw = filepath.read_bytes()
+                raw.decode("utf-8")
+            parsed = (
+                parse_signature_fn(filepath, content=raw)
+                if accepts_content
+                else parse_signature_fn(filepath)
+            )
             total += len(parsed)
             if not parsed:
                 problems.append(f"{filepath.name} (0 signatures)")
