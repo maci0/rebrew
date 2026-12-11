@@ -921,6 +921,42 @@ class TestMeasurement:
             expected.update(fixture.read_bytes())
         assert bench._runner_fingerprint() == expected.hexdigest()
 
+    def test_fingerprint_guard_refuses_mid_run_drift(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A fingerprint stamped before timing names the old bytes over
+        # timings of new code when the runner/fixture is edited mid-run;
+        # the guard must refuse instead of printing a verdict.
+        import argparse
+
+        assert not bench.fingerprint_guard_drifted(
+            bench._runner_fingerprint(), Path(bench.__file__)
+        )
+        assert bench.fingerprint_guard_drifted("0" * 64, Path(bench.__file__))
+        parser = argparse.ArgumentParser()
+        bench.fingerprint_guard(
+            bench._runner_fingerprint(), Path(bench.__file__), took="timing", parser=parser
+        )
+        with pytest.raises(SystemExit):
+            bench.fingerprint_guard("0" * 64, Path(bench.__file__), took="timing", parser=parser)
+
+    def test_provenance_guard_refuses_mid_run_drift(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A diff stamped before timing cannot describe code edited
+        # while samples ran; the guard refuses the drifted stamp.
+        import argparse
+
+        monkeypatch.setattr(
+            bench,
+            "git_provenance",
+            lambda: {"revision": "a" * 40, "diff_sha256": "b" * 64},
+        )
+        parser = argparse.ArgumentParser()
+        bench.provenance_guard(
+            {"revision": "a" * 40, "diff_sha256": "b" * 64}, took="timing", parser=parser
+        )
+        with pytest.raises(SystemExit):
+            bench.provenance_guard(
+                {"revision": "a" * 40, "diff_sha256": "c" * 64}, took="timing", parser=parser
+            )
+
     def test_metadata_load_rejects_wrong_rows_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

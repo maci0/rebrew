@@ -30,8 +30,10 @@ lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 lazy from tools.bench_hotpaths import (
+    fingerprint_guard,
     git_provenance,
     measure,
+    provenance_guard,
     refuse_optimized_mode,
     refuse_random_hash_seed,
 )
@@ -382,6 +384,7 @@ def main() -> int:
             )
         except ValueError as exc:
             parser.error(str(exc))
+    provenance = git_provenance()
     compare_fields: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
@@ -501,6 +504,8 @@ def main() -> int:
         # Stamp the compare once: printing one verdict and exiting on a
         # second call could disagree if the helper ever grew state, and
         # forced every reader to trust the exit path over the report.
+        fingerprint_guard(fingerprint, Path(__file__), took="timing", parser=parser)
+        provenance_guard(provenance, took="timing", parser=parser)
         compare_fields = _compare_fields(saved[args.case], timing) if saved else {}
         print(
             json.dumps(
@@ -514,7 +519,7 @@ def main() -> int:
                     "hash_randomization": HASH_RANDOMIZATION,
                     "hash_seed": HASH_SEED,
                     "child_cpu_counted": _child_cpu_counted(),
-                    **git_provenance(),
+                    **provenance,
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,
                     **timing,

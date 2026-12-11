@@ -298,6 +298,35 @@ def git_provenance() -> dict[str, str]:
     return {"revision": revision, "diff_sha256": hashlib.sha256(diff).hexdigest()}
 
 
+def provenance_guard(
+    stamped: dict[str, str], *, took: str, parser: argparse.ArgumentParser
+) -> None:
+    """Refuse a run whose stamped git provenance drifted mid-run.
+
+    ``main`` stamps ``revision``/``diff_sha256`` once, before timing.
+    A ``src/`` edit, a new untracked module, or a ``HEAD`` move while
+    samples ran leaves the stamp naming the old work over timings of
+    the new, so the report reads as the baseline's code while timing
+    different bytes. Recomputing after timing and refusing on drift
+    keeps the stamp honest: edited-while-timing refuses whole rather
+    than verdicting under a provenance the run never had.
+    """
+    try:
+        now = git_provenance()
+    except Exception as exc:  # git unavailable mid-run: provenance unverifiable
+        parser.error(
+            f"cannot re-verify git provenance during {took} ({exc});"
+            " refusing a report whose provenance cannot be checked"
+        )
+    if now != stamped:
+        parser.error(
+            f"git provenance changed during {took}"
+            f" (stamped revision={stamped.get('revision')!r} diff_sha256={stamped.get('diff_sha256')!r}"
+            f" != now revision={now.get('revision')!r} diff_sha256={now.get('diff_sha256')!r});"
+            " refusing a report whose timings are not the work they claim"
+        )
+
+
 def compare_verdict(
     old_median: float,
     old_samples: list[float] | list[bool],
@@ -516,6 +545,39 @@ def runner_fingerprint(own: Path) -> str:
     fp.update(own.read_bytes())
     fp.update(Path(__file__).read_bytes())
     return fp.hexdigest()
+
+
+def fingerprint_guard_drifted(fingerprint: str, own: Path) -> bool:
+    """Whether *fingerprint* no longer matches the live runner bytes.
+
+    ``runner_fingerprint(own)`` hashes the calling runner plus this
+    module; ``_runner_fingerprint()`` (this module's own runner) binds
+    the same module bytes plus the fixture binaries it times. Drift is
+    tested against the candidate for the runner that stamped it:
+    ``own`` is that runner's file (``Path(__file__)`` for this module).
+    """
+    return fingerprint != runner_fingerprint(own) and fingerprint != _runner_fingerprint()
+
+
+def fingerprint_guard(
+    fingerprint: str, own: Path, *, took: str, parser: argparse.ArgumentParser
+) -> None:
+    """Refuse a run whose stamped runner fingerprint drifted mid-run.
+
+    ``main`` stamps ``benchmark_sha256`` once, before timing. A runner
+    file edited mid-run (or a fixture binary replaced while samples
+    ran) then leaves a report whose fingerprint names the old bytes
+    over timings of new code, and a later ``--compare`` verdicts it as
+    the pinned workload. Recomputing after timing and refusing on
+    drift closes that: the stamped hash decides the verdict, so it
+    must still describe the bytes that ran when the run ends.
+    """
+    if fingerprint_guard_drifted(fingerprint, own):
+        parser.error(
+            f"runner fingerprint changed during {took}"
+            " (benchmark_sha256 no longer matches the runner bytes);"
+            " refusing a report whose timings are not the work they claim"
+        )
 
 
 def load_compare_baseline(
@@ -2675,8 +2737,15 @@ def main() -> int:
     ).stdout.splitlines()
     for relpath in sorted(untracked):
         diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
+    provenance = {"revision": revision, "diff_sha256": hashlib.sha256(diff).hexdigest()}
     selected = args.bench or list(_BENCHES)
     results = {name: _BENCHES[name]() for name in selected}
+    # The stamped fingerprint/provenance above were read before timing;
+    # a runner, fixture or ``src/`` edit mid-run would verdict under
+    # bytes that did not run. Refuse the drift before any verdict or
+    # report write (see ``fingerprint_guard``/``provenance_guard``).
+    fingerprint_guard(fingerprint, Path(__file__), took="timing", parser=parser)
+    provenance_guard(provenance, took="timing", parser=parser)
     # Full-suite runs (no ``--bench``) must cover every registered case:
     # a short table from a mid-suite mutation of ``_BENCHES`` would
     # otherwise pass ``validate_current`` (no pinned case list) and, when
@@ -2730,8 +2799,8 @@ def main() -> int:
             "python": sys.version,
             "build_mode": BUILD_MODE,
             "platform": platform.platform(),
-            "revision": revision,
-            "diff_sha256": hashlib.sha256(diff).hexdigest(),
+            "revision": provenance["revision"],
+            "diff_sha256": provenance["diff_sha256"],
             "native_threads": 1,
             "hash_randomization": HASH_RANDOMIZATION,
             "hash_seed": HASH_SEED,

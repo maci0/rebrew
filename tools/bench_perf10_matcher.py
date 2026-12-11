@@ -433,7 +433,9 @@ def main(argv: list[str] | None = None) -> int:
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,
+        fingerprint_guard,
         load_compare_baseline,
+        provenance_guard,
         runner_fingerprint,
         validate_current,
     )
@@ -458,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
 
+    provenance = git_provenance()
     results: dict[str, Any] = {}
     for build in WORKLOADS:
         wl = build()
@@ -471,6 +474,8 @@ def main(argv: list[str] | None = None) -> int:
             f"measured {len(results)} of {len(WORKLOADS)} workloads;"
             " refusing a short report (fewer results than cases)"
         )
+    fingerprint_guard(fingerprint, Path(__file__), took="timing", parser=parser)
+    provenance_guard(provenance, took="timing", parser=parser)
     validate_current(parser, results, extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
 
@@ -510,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
         "hash_seed": HASH_SEED,
         "clock": CLOCK,
         "child_cpu_counted": _child_cpu_counted(),
-        **git_provenance(),
+        **provenance,
         "workloads": results,
     }
     if args.json:

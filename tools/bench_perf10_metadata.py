@@ -442,7 +442,9 @@ def main() -> int:
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,
+        fingerprint_guard,
         load_compare_baseline,
+        provenance_guard,
         runner_fingerprint,
         validate_current,
     )
@@ -466,6 +468,7 @@ def main() -> int:
         if args.compare
         else None
     )
+    provenance = git_provenance()
     report: dict[str, Any] = {
         "clock": CLOCK,
         "wall_clock": "perf_counter_ns (wall, regression veto)",
@@ -479,9 +482,11 @@ def main() -> int:
         "hash_randomization": HASH_RANDOMIZATION,
         "hash_seed": HASH_SEED,
         "child_cpu_counted": _child_cpu_counted(),
-        **git_provenance(),
+        **provenance,
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
+    fingerprint_guard(fingerprint, Path(__file__), took="timing", parser=parser)
+    provenance_guard(provenance, took="timing", parser=parser)
     validate_current(parser, report["workloads"], extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
         apply_compare_verdicts(

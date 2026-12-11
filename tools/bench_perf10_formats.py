@@ -406,7 +406,9 @@ def main() -> int:
     from tools.bench_hotpaths import (
         apply_compare_verdicts,
         compare_exit_code,
+        fingerprint_guard,
         load_compare_baseline,
+        provenance_guard,
         runner_fingerprint,
         validate_current,
     )
@@ -430,6 +432,7 @@ def main() -> int:
         if args.compare
         else None
     )
+    provenance = git_provenance()
     scratch = _REPO_ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:
@@ -448,6 +451,8 @@ def main() -> int:
                 " refusing a short or misnamed report"
             )
         results = {w["workload"]: w for w in _rows}
+    fingerprint_guard(fingerprint, Path(__file__), took="timing", parser=parser)
+    provenance_guard(provenance, took="timing", parser=parser)
     validate_current(parser, results, extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
         apply_compare_verdicts(
@@ -472,7 +477,7 @@ def main() -> int:
         "hash_seed": HASH_SEED,
         "child_cpu_counted": _child_cpu_counted(),
         "rebrew_source": str(Path(rebrew.__file__).parent),
-        **git_provenance(),
+        **provenance,
         "platform": platform.platform(),
         "clock": CLOCK,
         "workloads": results,
