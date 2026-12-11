@@ -46,6 +46,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: the C gates below stamp SOURCE_DATE_EPOCH from
+          # `git log -1 --pretty=%ct`; a depth-1 checkout stamps them with
+          # the grafted boundary time instead of HEAD's (same pin as the
+          # package/test jobs).
+          fetch-depth: 0
       - name: Set up uv and the sibling resembl checkout
         # Default python-version is the exact .python-version patch (hermetic
         # lint; do not float).
@@ -109,19 +114,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
+            || stat -c %Y pyproject.toml 2>/dev/null \
+            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-unoptimized-check
       - name: C optimized check
         shell: bash
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
+            || stat -c %Y pyproject.toml 2>/dev/null \
+            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-optimized-check
       - name: C sanitizer check
         shell: bash
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
+            || stat -c %Y pyproject.toml 2>/dev/null \
+            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
+          export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-sanitizer-check
       - name: C compile cost check
         # Blocks >25% CPU growth (MAX_GROWTH in tools/c_compile_cost.py)
@@ -734,7 +748,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/coverage
-          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null \
+            || stat -c %Y pyproject.toml 2>/dev/null \
+            || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
           export _TYPER_FORCE_DISABLE_TERMINAL=1

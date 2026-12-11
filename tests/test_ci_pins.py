@@ -8909,6 +8909,13 @@ class TestToolchainSync:
             if "uses" in step and "checkout" in str(step.get("uses", ""))
         )
         assert package["with"]["fetch-depth"] == 0, package
+        # Lint job: its three C gates stamp SOURCE_DATE_EPOCH the same way.
+        lint = next(
+            step
+            for step in _ci_yml()["jobs"]["lint"]["steps"]
+            if "uses" in step and "checkout" in str(step.get("uses", ""))
+        )
+        assert lint["with"]["fetch-depth"] == 0, lint
 
     def test_ci_uv_sync_epoch_falls_back_to_the_tree_stamp(self) -> None:
         """A .git-less tree stamps like `make build`, not epoch 0.
@@ -8922,6 +8929,13 @@ class TestToolchainSync:
         assert "stat -c %Y pyproject.toml" in text
         assert "stat -f %m pyproject.toml" in text
         assert "git log -1 --pretty=%ct 2>/dev/null || stat -c %Y pyproject.toml" in text
+        # ci.yml's C-gate and platforms epoch steps carried the same
+        # `|| echo 0` stop: a .git-less tree stamped 1980 there while
+        # `make build`/`ci_uv_sync.sh` stamp the tree time.
+        ci = _ci_yml_text()
+        assert ci.count("stat -c %Y pyproject.toml") == 4
+        assert "stat -f %m pyproject.toml" in ci
+        assert "git log -1 --pretty=%ct 2>/dev/null || echo 0" not in ci
 
 
 class TestContributorToolPins:
