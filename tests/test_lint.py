@@ -2975,8 +2975,7 @@ class TestMultiExtensionFileFilter:
         from rebrew.lint import app
 
         (tmp_path / "rebrew-project.toml").write_text(
-            '[project]\ndefault_target = "T"\n\n'
-            '[targets.T]\nbinary = "t.exe"\n',
+            '[project]\ndefault_target = "T"\n\n[targets.T]\nbinary = "t.exe"\n',
             encoding="utf-8",
         )
         f = tmp_path / "bad.txt"
@@ -2997,8 +2996,7 @@ class TestMultiExtensionFileFilter:
         from rebrew.lint import app
 
         (tmp_path / "rebrew-project.toml").write_text(
-            '[project]\ndefault_target = "T"\n\n'
-            '[targets.T]\nbinary = "t.exe"\n',
+            '[project]\ndefault_target = "T"\n\n[targets.T]\nbinary = "t.exe"\n',
             encoding="utf-8",
         )
         good = tmp_path / "good.c"

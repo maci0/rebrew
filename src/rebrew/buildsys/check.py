@@ -1151,7 +1151,9 @@ def check(
         if not all_lines:
             # No compile rule at all (empty or listing-only build.make):
             # nothing was compared, so "ok (0 checked)" is a silent pass.
-            where0 = target_dirs[0] / "build.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
+            where0 = (
+                target_dirs[0] / "build.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
+            )
             return _check_result(
                 "not-configured", 0, f"no compile lines in {where0} -- re-run the configure step"
             )

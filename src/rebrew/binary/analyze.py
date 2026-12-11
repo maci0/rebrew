@@ -904,6 +904,7 @@ def main(
             from rebrew.cli import parse_va
 
             va = parse_va(function_va, json_mode=json_output)
+            assert shared_info is not None
             fn_dossier = build_function_dossier(cfg, shared_info, va)
     except (OSError, KeyError, ValueError) as e:
         from rebrew.cli import error_exit

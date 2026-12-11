@@ -683,11 +683,7 @@ def _begin_json_cache(
             # roots), fall back to the oldest entry: the orphaned scan's flush
             # refuses to write once it is no longer the store entry.
             victim_key = next(
-                (
-                    k
-                    for k, v in cache_store.items()
-                    if (try_parse_int(v.get("refs", 0)) or 0) <= 0
-                ),
+                (k for k, v in cache_store.items() if (try_parse_int(v.get("refs", 0)) or 0) <= 0),
                 next(iter(cache_store)),
             )
             cache_store.pop(victim_key, None)
