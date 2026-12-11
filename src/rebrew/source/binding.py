@@ -43,6 +43,7 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
     file_bytes_equal,
+    numpy_module,
     preset_module_key,
     read_json_text,
     read_source_text,
@@ -146,7 +147,6 @@ def _is_call_target(binary: Path, va: int) -> bool:
     Non-x86 or unreadable images answer False.
     """
     import capstone
-    import numpy as np
 
     from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for, load_binary
@@ -164,6 +164,9 @@ def _is_call_target(binary: Path, va: int) -> bool:
     va_masked = va & addr_mask
     md = capstone_handle(cs_arch, cs_mode, detail=False)
     chunk_size = 65536
+    # Prefilter lanes are optional: without numpy the disasm scan alone is the
+    # scalar reference. Route through the shared probe so tests can force either.
+    np = None if is_16 else numpy_module()
 
     for section in info.sections.values():
         if not section.is_code_section:
@@ -172,7 +175,7 @@ def _is_call_target(binary: Path, va: int) -> bool:
         if sec_len < 3:
             continue
         data = info.data[section.file_offset : section.file_offset + sec_len]
-        if not is_16:
+        if np is not None:
             if sec_len < 5:
                 continue
             arr = np.frombuffer(data, dtype=np.uint8)
