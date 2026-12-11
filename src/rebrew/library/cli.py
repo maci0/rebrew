@@ -88,12 +88,18 @@ def headers_cmd(
     try:
         paths = sorted({file.absolute() for file in files})
         rows: dict[str, list[str]] = {}
-        for (module, va), row in sorted(load_metadata(cfg.metadata_dir, deepcopy=False).items()):
-            if row.get("kind") == "LIBRARY" and row.get("file"):
-                symbol = row.get("symbol") or row.get("name") or "n/a"
-                rows.setdefault(unicodedata.normalize("NFC", row["file"]), []).append(
-                    f"// {module} {va:#010x} {row.get('size') or 'n/a'} {symbol}"
-                )
+        # Filter before sorting: only LIBRARY rows render, and the full
+        # metadata mapping can dwarf that subset.
+        library_entries = [
+            ((module, va), row)
+            for (module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+            if row.get("kind") == "LIBRARY" and row.get("file")
+        ]
+        for (module, va), row in sorted(library_entries, key=lambda item: item[0]):
+            symbol = row.get("symbol") or row.get("name") or "n/a"
+            rows.setdefault(unicodedata.normalize("NFC", row["file"]), []).append(
+                f"// {module} {va:#010x} {row.get('size') or 'n/a'} {symbol}"
+            )
         outputs = {}
         for path in paths:
             if (
