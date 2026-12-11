@@ -2236,9 +2236,13 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
         return {}
     with _LIBRARY_CACHE_LOCK:
         cached = _LIBRARY_META_CACHE.get(key)
-        if cached is not None and cached[0] == fp:
-            isolated: dict[str, Any] = clone_plain(cached[1])
-            return isolated
+        hit = cached[1] if cached is not None and cached[0] == fp else None
+    if hit is not None:
+        # Clone outside the lock: ``clone_plain`` walks the whole document,
+        # and holding ``_LIBRARY_CACHE_LOCK`` across it starved fingerprint
+        # and override lookups that share the same lock under ``verify -j``.
+        isolated: dict[str, Any] = clone_plain(hit)
+        return isolated
     try:
         raw = store.read(
             "library override", validate=lambda doc: validate_library_document(path, doc)
@@ -2251,16 +2255,16 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
     with _LIBRARY_CACHE_LOCK:
         # Re-check: another worker may have filled it while we parsed.
         cached = _LIBRARY_META_CACHE.get(key)
-        if cached is not None and cached[0] == fp:
-            isolated = clone_plain(cached[1])
-            assert isinstance(isolated, dict)
-            return isolated
-        if key not in _LIBRARY_META_CACHE and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
-            _LIBRARY_META_CACHE.pop(next(iter(_LIBRARY_META_CACHE)))
-        _LIBRARY_META_CACHE[key] = (fp, raw)
+        raced = cached[1] if cached is not None and cached[0] == fp else None
+        if raced is None:
+            if key not in _LIBRARY_META_CACHE and len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
+                _LIBRARY_META_CACHE.pop(next(iter(_LIBRARY_META_CACHE)))
+            _LIBRARY_META_CACHE[key] = (fp, raw)
+            raced = raw
     # Deep copy: a shallow ``dict()`` shares nested values (including
     # unvalidated unknown keys) with the memo.
-    result: dict[str, Any] = clone_plain(raw)
+    result: dict[str, Any] = clone_plain(raced)
+    assert isinstance(result, dict)
     return result
 
 

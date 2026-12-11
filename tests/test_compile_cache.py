@@ -675,6 +675,33 @@ class TestIncludeFingerprint:
         assert digests
         assert all(digest == digests[0] for digest in digests)
 
+    def test_fingerprint_publish_validates_outside_lock(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """Directory-identity checks must not run under ``_INCLUDE_FP_LOCK``.
+
+        The publish path used to call ``_dir_mtimes_match`` while holding that
+        lock (a stat per walked directory). Workers sharing the path memo must
+        still converge with validation outside it.
+        """
+        import rebrew.compiler.cache as cc
+
+        inc = tmp_path / "inc"
+        inc.mkdir()
+        (inc / "a.h").write_text("x\n")
+        include_fingerprint.cache_clear()
+        held_during_match: list[bool] = []
+        real_match = cc._dir_mtimes_match
+
+        def _match(mtimes: object) -> bool:
+            held_during_match.append(cc._INCLUDE_FP_LOCK.locked())
+            return real_match(mtimes)
+
+        monkeypatch.setattr(cc, "_dir_mtimes_match", _match)
+        assert include_fingerprint(str(inc))
+        assert held_during_match
+        assert not any(held_during_match)
+
 
 class TestIncludePathResolution:
     def test_only_resolves_roots_needed_for_nested_searches(

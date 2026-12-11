@@ -623,28 +623,51 @@ def include_fingerprint(include_dir: str) -> str:
             ).hexdigest()
         paths = tuple(path_list)
         recorded = tuple(dir_ids)
+        # Snapshot under the lock; validate directory identities *outside*
+        # it. ``_dir_mtimes_match`` stats every walked directory, and holding
+        # ``_INCLUDE_FP_LOCK`` across that I/O starved every other
+        # ``verify -j`` / GA worker on the shared path memo (same shape as
+        # the include-closure publish path).
         with _INCLUDE_FP_LOCK:
             existing = _INCLUDE_FP_PATHS.get(include_dir)
+        if (
+            existing is not None
+            and _dir_mtimes_match(existing[0])
+            and len(existing[1]) >= len(paths)
+        ):
+            # A peer already published a snapshot that is still current
+            # and at least as complete.  Keep it: our walk may have
+            # started earlier and missed a header the peer saw.
+            paths = existing[1]
+        elif _dir_mtimes_match(recorded):
+            with _INCLUDE_FP_LOCK:
+                peer = _INCLUDE_FP_PATHS.get(include_dir)
             if (
-                existing is not None
-                and _dir_mtimes_match(existing[0])
-                and len(existing[1]) >= len(paths)
+                peer is not None
+                and peer is not existing
+                and _dir_mtimes_match(peer[0])
+                and len(peer[1]) >= len(paths)
             ):
-                # A peer already published a snapshot that is still current
-                # and at least as complete.  Keep it: our walk may have
-                # started earlier and missed a header the peer saw.
-                paths = existing[1]
-            elif _dir_mtimes_match(recorded):
-                if (
-                    len(_INCLUDE_FP_PATHS) >= _INCLUDE_FP_PATHS_MAX
-                    and include_dir not in _INCLUDE_FP_PATHS
-                ):
-                    oldest = next(iter(_INCLUDE_FP_PATHS))
-                    _INCLUDE_FP_PATHS.pop(oldest, None)
-                _INCLUDE_FP_PATHS[include_dir] = (recorded, paths)
-            # else: a create/delete landed during the walk.  Hash this
-            # snapshot for the caller, but do not pin it — the recorded
-            # identities would no longer describe the path list.
+                # A different peer published a still-valid, more complete
+                # snapshot while we walked; prefer it without clobbering.
+                paths = peer[1]
+            else:
+                with _INCLUDE_FP_LOCK:
+                    current = _INCLUDE_FP_PATHS.get(include_dir)
+                    # Store when empty, or when the memo still holds a
+                    # snapshot we already rejected (ours or the peer above).
+                    # Leave a third peer's entry alone for the next lookup.
+                    if current is None or current is existing or current is peer:
+                        if (
+                            len(_INCLUDE_FP_PATHS) >= _INCLUDE_FP_PATHS_MAX
+                            and include_dir not in _INCLUDE_FP_PATHS
+                        ):
+                            oldest = next(iter(_INCLUDE_FP_PATHS))
+                            _INCLUDE_FP_PATHS.pop(oldest, None)
+                        _INCLUDE_FP_PATHS[include_dir] = (recorded, paths)
+        # else: a create/delete landed during the walk.  Hash this
+        # snapshot for the caller, but do not pin it — the recorded
+        # identities would no longer describe the path list.
 
     h = hashlib.sha256()
     for p_str in paths:
@@ -1883,10 +1906,16 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             out.append((after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest))
             continue
         if not racy:
+            memo_key = (p, mtime_ns, size, ino, ctime_ns)
             with _HEADER_DIGEST_LOCK:
-                if len(_HEADER_DIGEST_MEMO) >= _HEADER_DIGEST_MEMO_MAX:
+                # Evict only when inserting a new key: overwriting an existing
+                # entry must not drop an unrelated peer under concurrent fills.
+                if (
+                    memo_key not in _HEADER_DIGEST_MEMO
+                    and len(_HEADER_DIGEST_MEMO) >= _HEADER_DIGEST_MEMO_MAX
+                ):
                     _HEADER_DIGEST_MEMO.pop(next(iter(_HEADER_DIGEST_MEMO)))
-                _HEADER_DIGEST_MEMO[(p, mtime_ns, size, ino, ctime_ns)] = digest
+                _HEADER_DIGEST_MEMO[memo_key] = digest
         entry = (mtime_ns, size, ino, ctime_ns, digest)
         seen[p] = entry
         out.append(entry)
