@@ -86,11 +86,11 @@ class TestNeComparison:
             WindowIndex(b"abc", 0)
 
     @pytest.mark.parametrize("length", [0, 1, 511, 512, 513, 1024])
-    def test_count_matching_bytes_vector_path_matches_scalar(self, length: int) -> None:
+    def test_same_byte_count_vector_path_matches_scalar(self, length: int) -> None:
         # NumPy/plain-loop counters agree lane for lane (switch at 512).
         import random
 
-        from rebrew.binary.ne_compare import _count_matching_bytes
+        from rebrew.utils import same_byte_count
 
         rng = random.Random(11)
         left = rng.randbytes(length)
@@ -98,25 +98,25 @@ class TestNeComparison:
         for i in range(0, length, 3):
             right[i] ^= 0xFF
         want = sum(x == y for x, y in zip(left, right, strict=False))
-        assert _count_matching_bytes(left, bytes(right)) == want
-        assert _count_matching_bytes(left, bytes(right) + b"extra") == want
+        assert same_byte_count(left, bytes(right)) == want
+        assert same_byte_count(left, bytes(right) + b"extra") == want
 
     @pytest.mark.parametrize(
         "length",
         [16 * 1024 * 1024 - 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1, 32 * 1024 * 1024 + 7],
     )
-    def test_count_matching_bytes_matches_scalar_across_chunk_seams(self, length: int) -> None:
+    def test_same_byte_count_matches_scalar_across_chunk_seams(self, length: int) -> None:
         """Chunked lanes agree with the scalar count at every seam.
 
-        ``_count_matching_bytes`` counts in 16 MiB chunks; a seam
-        off-by-one (``range(0, n, _MATCH_CHUNK)`` with a short final
+        ``same_byte_count`` counts in 16 MiB chunks; a seam
+        off-by-one (``range(0, n, _SAME_BYTE_CHUNK)`` with a short final
         chunk) would double-count or drop the boundary lane.  Flips
         sit on the seam lanes themselves so either drift changes
         the count.
         """
         import random
 
-        from rebrew.binary.ne_compare import _count_matching_bytes
+        from rebrew.utils import same_byte_count
 
         rng = random.Random(1)
         left = rng.randbytes(length)
@@ -127,9 +127,9 @@ class TestNeComparison:
         # ``right`` differs from ``left`` at exactly ``flipped`` (XOR 0xFF
         # always changes every byte), so the exact match count is analytic.
         want = length - len(flipped)
-        assert _count_matching_bytes(left, bytes(right)) == want
+        assert same_byte_count(left, bytes(right)) == want
 
-    def test_count_matching_bytes_forced_vector_and_fallback_match_scalar(
+    def test_same_byte_count_forced_vector_and_fallback_match_scalar(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Forced vector and no-numpy lanes equal the scalar count exactly.
@@ -144,7 +144,7 @@ class TestNeComparison:
         import random
 
         import rebrew.utils as utils
-        from rebrew.binary.ne_compare import _count_matching_bytes
+        from rebrew.utils import same_byte_count
 
         rng = random.Random(23)
         left = rng.randbytes(2000)
@@ -159,15 +159,15 @@ class TestNeComparison:
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
         monkeypatch.setattr(utils, "_NUMPY_MOD", None)
         assert utils._NUMPY_MOD is None
-        assert _count_matching_bytes(left, right) == want
-        assert _count_matching_bytes(left, longer) == want_longer
+        assert same_byte_count(left, right) == want
+        assert same_byte_count(left, longer) == want_longer
 
         import numpy as np
 
         monkeypatch.setattr(utils, "_NUMPY_MOD", np)
         assert utils._NUMPY_MOD is np
-        assert _count_matching_bytes(left, right) == want
-        assert _count_matching_bytes(left, longer) == want_longer
+        assert same_byte_count(left, right) == want
+        assert same_byte_count(left, longer) == want_longer
 
     def test_empty_image_and_short_batch_never_match(self) -> None:
         """An empty image indexes nothing; a data batch shorter than the

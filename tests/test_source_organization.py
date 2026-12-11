@@ -129,7 +129,7 @@ class TestRawOrganizationCheck:
         assert regions[".text"]["different_or_missing"] == 0
         assert regions[".data"]["different_or_missing"] == 1
 
-    def test_region_same_bytes_matches_scalar_count_at_large_and_short_sections(
+    def test_same_byte_count_matches_scalar_count_at_large_and_short_sections(
         self, tmp_path: Path
     ) -> None:
         """Region ``same_bytes`` equals the scalar per-byte count exactly.
@@ -183,13 +183,12 @@ class TestRawOrganizationCheck:
         # Planted fault: under-counting by one must fail the exact compare.
         assert row["same_bytes"] != _scalar_same(b"\x01" + bytes(511), b"\x02" + bytes(511)) - 1
 
-    def test_region_same_bytes_forced_vector_and_fallback_match_scalar(
+    def test_same_byte_count_forced_vector_and_fallback_match_scalar(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Forced NumPy and no-numpy XOR lanes equal the scalar count exactly.
 
-        ``_region_same_bytes`` mirrors ``ne_compare._count_matching_bytes``
-        through the shared probe; the end-to-end PE check above runs
+        ``same_byte_count`` runs through the shared probe; the end-to-end PE check above runs
         whichever lane the process already selected, so a chunk-seam or
         ``min``-tail drift in the other lane stays silent. Seeding the
         probe forces each lane; a short chunk size pins the seam loop;
@@ -198,9 +197,8 @@ class TestRawOrganizationCheck:
         """
         import random
 
-        import rebrew.source.organization as org
         import rebrew.utils as utils
-        from rebrew.source.organization import _region_same_bytes
+        from rebrew.utils import same_byte_count
 
         rng = random.Random(29)
         left = rng.randbytes(2000)
@@ -212,25 +210,25 @@ class TestRawOrganizationCheck:
         longer = right + b"extra"
         want_longer = sum(x == y for x, y in zip(left, longer, strict=False))
 
-        monkeypatch.setattr(org, "_REGION_MATCH_CHUNK", 1024)
+        monkeypatch.setattr(utils, "_SAME_BYTE_CHUNK", 1024)
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
         monkeypatch.setattr(utils, "_NUMPY_MOD", None)
-        assert _region_same_bytes(left, right) == want
-        assert _region_same_bytes(left, longer) == want_longer
-        assert _region_same_bytes(left, left) == len(left)
-        assert _region_same_bytes(b"", right) == 0
+        assert same_byte_count(left, right) == want
+        assert same_byte_count(left, longer) == want_longer
+        assert same_byte_count(left, left) == len(left)
+        assert same_byte_count(b"", right) == 0
 
         np = pytest.importorskip("numpy")
         monkeypatch.setattr(utils, "_NUMPY_MOD", np)
-        assert _region_same_bytes(left, right) == want
-        assert _region_same_bytes(left, longer) == want_longer
-        assert _region_same_bytes(left, left) == len(left)
+        assert same_byte_count(left, right) == want
+        assert same_byte_count(left, longer) == want_longer
+        assert same_byte_count(left, left) == len(left)
         # Planted fault: flipping one more matching byte must fail the compare.
         planted = bytearray(right)
         planted[1] ^= 0xFF
-        assert _region_same_bytes(left, bytes(planted)) != want
+        assert same_byte_count(left, bytes(planted)) != want
 
-    def test_region_same_bytes_scalar_lane_short_batches_match_exact_count(
+    def test_same_byte_count_scalar_lane_short_batches_match_exact_count(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Below the lane threshold the scalar zip walk counts the common prefix.
@@ -245,7 +243,7 @@ class TestRawOrganizationCheck:
         import random
 
         import rebrew.utils as utils
-        from rebrew.source.organization import _region_same_bytes
+        from rebrew.utils import same_byte_count
 
         rng = random.Random(7)
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
@@ -254,10 +252,10 @@ class TestRawOrganizationCheck:
             left = rng.randbytes(n)
             right = bytearray(left)
             right[-1] ^= 0xFF
-            assert _region_same_bytes(left, bytes(right)) == n - 1
+            assert same_byte_count(left, bytes(right)) == n - 1
             longer = bytes(right) + b"zz"
-            assert _region_same_bytes(left, longer) == n - 1
-            assert _region_same_bytes(b"", bytes(right)) == 0
+            assert same_byte_count(left, longer) == n - 1
+            assert same_byte_count(b"", bytes(right)) == 0
 
     def test_invalid_images_cannot_pass_by_matching_errors(self, tmp_path: Path) -> None:
         before, after = tmp_path / "before.exe", tmp_path / "after.exe"

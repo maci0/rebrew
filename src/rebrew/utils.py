@@ -37,7 +37,7 @@ groups its commonly used helpers by purpose.
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
   ``clip_span``,
-  ``merged_span_bytes``, ``numpy_module``, ``floor_pct``, ``close_response``, ``decode_http_body``,
+  ``merged_span_bytes``, ``same_byte_count``, ``numpy_module``, ``floor_pct``, ``close_response``, ``decode_http_body``,
   ``retry_backoff_delay``, ``retry_log_detail``
   (plus ``RETRYABLE_HTTP_STATUS``, ``RETRY_LOG_MESSAGE_CHARS``)
 
@@ -1060,6 +1060,46 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
         min(size, starts[i] - va) if (i := bisect_right(starts, va)) < n_starts else size
         for va, size in zip(vas, sizes, strict=True)
     ]
+
+
+_SAME_BYTE_SCALAR = 512
+_SAME_BYTE_CHUNK = 16 * 1024 * 1024
+
+
+def same_byte_count(left: bytes, right: bytes) -> int:
+    """Count positions where *left* and *right* hold the same byte.
+
+    Counts over the common prefix, bit for bit with a scalar zip walk:
+    below _SAME_BYTE_SCALAR a Python per-byte walk beats NumPy setup,
+    at and above it the shared probe NumPy lane runs, and without
+    NumPy the chunked big-int XOR fallback runs in C words. Chunking
+    caps one pass at _SAME_BYTE_CHUNK so a huge buffer never
+    materializes two full views or one giant int.
+    """
+    n = min(len(left), len(right))
+    if n == 0:
+        return 0
+    if left is right:
+        return n
+    if n < _SAME_BYTE_SCALAR:
+        return sum(x == y for x, y in zip(left, right, strict=False))
+    np = numpy_module()
+    if np is not None:
+        total = 0
+        for offset in range(0, n, _SAME_BYTE_CHUNK):
+            chunk = min(_SAME_BYTE_CHUNK, n - offset)
+            a_arr = np.frombuffer(left, dtype=np.uint8, count=chunk, offset=offset)
+            b_arr = np.frombuffer(right, dtype=np.uint8, count=chunk, offset=offset)
+            total += int(np.count_nonzero(a_arr == b_arr))
+        return total
+    total = 0
+    for offset in range(0, n, _SAME_BYTE_CHUNK):
+        chunk = min(_SAME_BYTE_CHUNK, n - offset)
+        xor = int.from_bytes(left[offset : offset + chunk], "little") ^ int.from_bytes(
+            right[offset : offset + chunk], "little"
+        )
+        total += xor.to_bytes(chunk, "little").count(0)
+    return total
 
 
 _MERGED_SPAN_NP_THRESHOLD = 4096

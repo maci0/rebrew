@@ -445,8 +445,8 @@ class StatusReport:
 # ---------------------------------------------------------------------------
 
 #: Cap one ``frombuffer`` / XOR chunk so a multi-hundred-MiB image never
-#: materializes two full uint8 views or one giant int (same bound spirit as
-#: ``binary.ne_compare._MATCH_CHUNK``; status keeps 4 MiB for cache locality).
+#: materializes two full uint8 views or one giant int (``same_byte_count``
+#: caps at 16 MiB; status keeps 4 MiB for cache locality).
 _COMPARE_FILE_CHUNK = 4 * 1024 * 1024
 #: Below this shared size a single big-int XOR beats NumPy import/setup; at
 #: and above it, prefer the shared probe with a chunked XOR fallback.
