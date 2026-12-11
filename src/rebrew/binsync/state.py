@@ -12,8 +12,10 @@ written by rebrew, BinSync, IDA, Ghidra, or Binary Ninja parses the same way.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import re
+from dataclasses import dataclass
 from functools import lru_cache
 lazy import hashlib
 lazy import json
@@ -29,11 +31,12 @@ lazy import msgspec
 lazy import rtoml
 lazy import tomlkit
 
-lazy from rebrew.c_syntax.parser import node_text, parse_c_source, prototype_name_span
+lazy from rebrew.c_syntax.parser import ExternVar, node_text, parse_c_source, prototype_name_span
 lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
 lazy from rebrew.c_syntax.types import StructDef, type_size
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
 lazy from rebrew.source.rename_ops import c_name_from_symbol
@@ -501,13 +504,27 @@ def _result_list(result: dict[str, object], key: str) -> list[Any]:
     return value
 
 
-#: Cache key for the discovered source list in ``global_name_and_type``'s
-#: batch cache (a ``dict[Path, Any]``); a tuple can never equal a ``Path``.
-_SOURCE_LIST_SENTINEL: tuple[str, ...] = ("__rebrew_source_list__",)
+#: One per-file entry in :class:`DeclCache`: the file's bindings plus its
+#: parsed externs (``None`` until a match needs them).
+type _DeclFileCacheEntry = tuple[list[SourceBinding], dict[str, ExternVar] | None]
+
+
+@dataclass
+class DeclCache:
+    """Batch cache shared by ``resolve_global_names``/``resolve_global_types``.
+
+    ``files`` memoizes per-file bindings/externs; ``source_paths`` memoizes
+    the discovered source list (``None`` until the first tree walk), so a
+    miss on a filepath that does not resolve costs one walk per batch, not
+    one per entry.
+    """
+
+    files: dict[Path, _DeclFileCacheEntry] = dataclasses.field(default_factory=dict)
+    source_paths: Sequence[Path] | None = None
 
 
 def global_name_and_type(
-    cfg: Any, va: int, filepath: str, *, cache: dict[Path, Any] | None = None
+    cfg: Any, va: int, filepath: str, *, cache: DeclCache | None = None
 ) -> tuple[str | None, str | None]:
     """Resolve a canonical data identity to its actual C declaration.
 
@@ -531,17 +548,15 @@ def global_name_and_type(
         # resolve, even though the per-file bindings were already cached —
         # O(entries x tree). Cache the discovered list itself under a
         # sentinel key no Path can equal, so repeat misses reuse one walk.
-        source_list_sentinel = _SOURCE_LIST_SENTINEL
-        cached_paths = cache.get(source_list_sentinel)  # type: ignore[arg-type]
-        if cached_paths is None:
-            cached_paths = iter_sources(Path(directory), cfg)
-            cache[source_list_sentinel] = cached_paths  # type: ignore[assignment]
-        paths = cached_paths
+        if cache.source_paths is None:
+            cache.source_paths = iter_sources(Path(directory), cfg)
+        paths = cache.source_paths
     else:
         paths = iter_sources(Path(directory), cfg)
     for path in paths:
-        if cache is not None and path in cache:
-            bindings, variables = cache[path]
+        cached_entry = cache.files.get(path) if cache is not None else None
+        if cached_entry is not None:
+            bindings, variables = cached_entry
         else:
             bindings = read_source_bindings(
                 path,
@@ -550,7 +565,7 @@ def global_name_and_type(
             )
             variables = None
             if cache is not None:
-                cache[path] = (bindings, None)
+                cache.files[path] = (bindings, None)
         matching = [
             b
             for b in bindings
@@ -564,7 +579,7 @@ def global_name_and_type(
             text, _ = read_source_text(path)
             variables = {v.name: v for v in find_extern_variables(text, include_definitions=True)}
             if cache is not None:
-                cache[path] = (bindings, variables)
+                cache.files[path] = (bindings, variables)
         for binding in matching:
             variable = variables.get(binding.name)
             if variable is not None:
@@ -573,7 +588,7 @@ def global_name_and_type(
 
 
 def resolve_global_types(
-    cfg: ProjectConfig, global_entries: Sequence[object], *, cache: dict[Path, Any] | None = None
+    cfg: ProjectConfig, global_entries: Sequence[object], *, cache: DeclCache | None = None
 ) -> dict[int, str]:
     """Map VA → C type string for each global entry.
 
@@ -588,7 +603,7 @@ def resolve_global_types(
         return va_to_type
 
     name_to_type: dict[str, str] | None = None
-    _cache: dict[Path, Any] = cache if cache is not None else {}
+    _cache: DeclCache = cache if cache is not None else DeclCache()
     for e in global_entries:
         va = getattr(e, "va", 0)
         if va in va_to_type:
@@ -623,7 +638,7 @@ def resolve_global_types(
 
 
 def resolve_global_names(
-    cfg: ProjectConfig, global_entries: Sequence[object], *, cache: dict[Path, Any] | None = None
+    cfg: ProjectConfig, global_entries: Sequence[object], *, cache: DeclCache | None = None
 ) -> dict[int, str]:
     """Map VA → variable name for each DATA/GLOBAL entry.
 
@@ -633,7 +648,7 @@ def resolve_global_names(
     Falls back to ``g_<hex>`` when the declaration cannot be resolved.
     """
     va_to_name: dict[int, str] = {}
-    _cache: dict[Path, Any] = cache if cache is not None else {}
+    _cache: DeclCache = cache if cache is not None else DeclCache()
     for e in global_entries:
         va = getattr(e, "va", 0)
         existing = getattr(e, "symbol", "") or getattr(e, "name", "")
@@ -804,7 +819,7 @@ def local_sync_records(
         indexed, _ = index_local_and_catalog(cfg)
         entries = list(indexed.values())
     globals_ = [e for e in entries if getattr(e, "is_data", False)]
-    decl_cache: dict[Path, Any] = {}
+    decl_cache = DeclCache()
     names = resolve_global_names(cfg, globals_, cache=decl_cache)
     types = resolve_global_types(cfg, globals_, cache=decl_cache)
     # One locked-table read each, not a per-entry get_entry/get_data_entry

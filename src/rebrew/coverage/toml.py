@@ -18,6 +18,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 lazy import json
+lazy import time
 lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Generator
@@ -1433,6 +1434,9 @@ _ALL_CACHE: LRUCache[_CoverageKey, Mapping[str, CoverageSnapshot]] = LRUCache(
 _ALL_INFLIGHT: dict[_CoverageKey, threading.Event] = {}
 #: Bound per wait before rechecking; a waiter re-waits while the claim stays registered.
 _ALL_WAIT_TIMEOUT_S = 30.0
+#: Overall bound on waiting for successive leaders in ``load_all_coverage_from``;
+#: past it the waiter fails closed (an empty mapping, like an absent directory).
+_ALL_WAIT_DEADLINE_S = 3 * _ALL_WAIT_TIMEOUT_S
 
 
 def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], ...]:
@@ -1506,6 +1510,7 @@ def load_all_coverage_from(db_directory: Path) -> Mapping[str, CoverageSnapshot]
     """
     db_directory = Path(db_directory)
     key = (db_directory, _stat_key(db_directory))
+    wait_deadline = time.monotonic() + _ALL_WAIT_DEADLINE_S
     while True:
         with _ALL_CACHE_LOCK:
             cached = _ALL_CACHE.get(key)
@@ -1519,7 +1524,10 @@ def load_all_coverage_from(db_directory: Path) -> Mapping[str, CoverageSnapshot]
         # Another caller owns this scan: wait, then re-check the cache. The
         # bounded wait keeps a dead leader from parking the thread; a timeout
         # re-waits on the same event rather than starting a duplicate parse.
-        event.wait(timeout=_ALL_WAIT_TIMEOUT_S)
+        remaining_wait_s = wait_deadline - time.monotonic()
+        if remaining_wait_s <= 0:
+            return {}
+        event.wait(timeout=min(_ALL_WAIT_TIMEOUT_S, remaining_wait_s))
 
     snapshots: dict[str, CoverageSnapshot] = {}
     try:

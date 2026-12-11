@@ -1468,6 +1468,10 @@ _states_lock = threading.Lock()
 _state_inflight: dict[tuple[str, str | None], threading.Event] = {}
 #: Bounds one wait, not the refresh: a slow leader keeps owning the probe.
 _STATE_WAIT_TIMEOUT_S = 2 * _PROBE_TIMEOUT_S
+#: Overall bound on waiting for successive leaders in ``backend_state``;
+#: past it the waiter fails closed as unreachable instead of parking
+#: behind a chain of probes that die before publishing.
+_STATE_WAIT_DEADLINE_S = 3 * _STATE_WAIT_TIMEOUT_S
 
 
 def cli_backend_state(name: str) -> BackendState:
@@ -1565,6 +1569,7 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
     import time
 
     key = (name, endpoint)
+    wait_deadline = time.monotonic() + _STATE_WAIT_DEADLINE_S
     while True:
         with _states_lock:
             cached = _states.get(key)
@@ -1577,7 +1582,10 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
                 break
         # Re-check after every bounded wait.  A timeout must not start a second
         # probe while the leader is still alive.
-        event.wait(timeout=_STATE_WAIT_TIMEOUT_S)
+        remaining_wait_s = wait_deadline - time.monotonic()
+        if remaining_wait_s <= 0:
+            return BackendState(name, "unreachable", "endpoint-unreachable")
+        event.wait(timeout=min(_STATE_WAIT_TIMEOUT_S, remaining_wait_s))
     try:
         state = _check(name, endpoint)
         now = time.monotonic()

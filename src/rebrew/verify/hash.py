@@ -122,6 +122,10 @@ _HEADERS_HASH_CACHE_LOCK = threading.Lock()
 _HEADERS_HASH_INFLIGHT: dict[tuple[tuple[str, int, int, int, int] | str, ...], threading.Event] = {}
 #: Bounds one wait before rechecking; a live leader keeps owning the hash.
 _HEADERS_HASH_WAIT_TIMEOUT_S = 30.0
+#: Overall bound on waiting for successive leaders in ``headers_hash``; past
+#: it the waiter fails closed (``""`` after hashing its own tree itself, like
+#: the racy path, rather than serving another tree's digest).
+_HEADERS_HASH_WAIT_DEADLINE_S = 3 * _HEADERS_HASH_WAIT_TIMEOUT_S
 
 
 @dataclass(slots=True)
@@ -737,6 +741,7 @@ def headers_hash(cfg: ProjectConfig) -> str:
     racy = any(_is_racy(stat[0]) for _p, _r, _f, stat in entries if stat[0] >= 0)
     if racy:
         return _headers_digest(entries, ext_digest)
+    wait_deadline = time.monotonic() + _HEADERS_HASH_WAIT_DEADLINE_S
     while True:
         with _HEADERS_HASH_CACHE_LOCK:
             cached = _HEADERS_HASH_CACHE.get(stat_fp)
@@ -749,7 +754,10 @@ def headers_hash(cfg: ProjectConfig) -> str:
                 break
         # A peer owns this tree's hash.  Recheck after every bounded wait
         # rather than hashing a second copy while the leader is merely slow.
-        event.wait(timeout=_HEADERS_HASH_WAIT_TIMEOUT_S)
+        remaining_wait_s = wait_deadline - time.monotonic()
+        if remaining_wait_s <= 0:
+            return _headers_digest(entries, ext_digest)
+        event.wait(timeout=min(_HEADERS_HASH_WAIT_TIMEOUT_S, remaining_wait_s))
     try:
         digest = _headers_digest(entries, ext_digest)
         with _HEADERS_HASH_CACHE_LOCK:

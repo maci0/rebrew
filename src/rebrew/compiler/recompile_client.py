@@ -138,6 +138,11 @@ _feature_services_lock = threading.Lock()
 _feature_inflight: dict[str, threading.Event] = {}
 #: Bounds one wait, not the whole refresh: a live leader keeps owning the read.
 _FEATURES_WAIT_TIMEOUT_S = 30.0
+#: Overall bound on waiting for successive leaders in ``_accepts_feature``:
+#: three waits cover a leader, its successor, and one retry claim; past
+#: that the waiter fails closed (``False``) instead of parking forever
+#: behind a chain of leaders that die before publishing.
+_FEATURES_WAIT_DEADLINE_S = 3 * _FEATURES_WAIT_TIMEOUT_S
 
 #: Where the service lists its compilers and whether this deployment can run
 #: each (recompile API doc in the sibling checkout, ``GET /api/v1/compilers``).
@@ -183,6 +188,9 @@ _compilers_cache_lock = threading.Lock()
 _compilers_inflight: dict[str, threading.Event] = {}
 #: Bounds one wait, not the whole refresh: a live leader keeps owning the read.
 _COMPILERS_WAIT_TIMEOUT_S = 30.0
+#: Overall bound on waiting for successive leaders in ``installed_compilers``;
+#: past it the waiter fails closed (``None``, like a failed listing).
+_COMPILERS_WAIT_DEADLINE_S = 3 * _COMPILERS_WAIT_TIMEOUT_S
 
 #: Timeout for discovery GETs (features/compiler listing) when the caller
 #: injected a client without one.  Production callers pass a client built
@@ -1186,6 +1194,7 @@ def accepts_include_bundles(base_url: str, *, client: HttpClient) -> bool:
 
 def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
     url = base_url.rstrip("/")
+    wait_deadline = time.monotonic() + _FEATURES_WAIT_DEADLINE_S
     while True:
         with _feature_services_lock:
             try:
@@ -1210,7 +1219,10 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
                 break
         # A peer owns this refresh.  Re-check after every bounded wait rather
         # than sending a duplicate probe when the leader is merely slow.
-        event.wait(timeout=_FEATURES_WAIT_TIMEOUT_S)
+        remaining_wait_s = wait_deadline - time.monotonic()
+        if remaining_wait_s <= 0:
+            return False
+        event.wait(timeout=min(_FEATURES_WAIT_TIMEOUT_S, remaining_wait_s))
     try:
         try:
             supported = _read_supported_features(url, client)
@@ -1333,6 +1345,7 @@ def installed_compilers(base_url: str, *, client: HttpClient) -> frozenset[str] 
     route costs one request per window, not one per compile.
     """
     url = base_url.rstrip("/")
+    wait_deadline = time.monotonic() + _COMPILERS_WAIT_DEADLINE_S
     while True:
         with _compilers_cache_lock:
             try:
@@ -1346,7 +1359,10 @@ def installed_compilers(base_url: str, *, client: HttpClient) -> frozenset[str] 
                 break
         # A peer owns this refresh.  Re-check after every bounded wait rather
         # than sending a duplicate when the leader is merely slow.
-        event.wait(timeout=_COMPILERS_WAIT_TIMEOUT_S)
+        remaining_wait_s = wait_deadline - time.monotonic()
+        if remaining_wait_s <= 0:
+            return None
+        event.wait(timeout=min(_COMPILERS_WAIT_TIMEOUT_S, remaining_wait_s))
     try:
         try:
             answer = _read_installed_compilers(url, client)

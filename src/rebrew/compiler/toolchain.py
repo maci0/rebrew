@@ -36,6 +36,7 @@ lazy import os
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
+lazy import time
 lazy import tomllib
 lazy import uuid
 lazy from collections.abc import Callable, Iterable, Mapping
@@ -915,6 +916,9 @@ _toolchain_digest_generation = 0
 #: that dies before ``event.set()`` must not park waiters forever.  Mirrors
 #: ``rebrew.coverage.toml._ALL_WAIT_TIMEOUT_S`` / recompile-client waits.
 _TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S = 30.0
+#: Overall bound on waiting for successive leaders in ``cached_image_digest``;
+#: past it the waiter fails closed (``""``, like a failed inspect).
+_TOOLCHAIN_DIGEST_WAIT_DEADLINE_S = 3 * _TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S
 _IMAGE_ID_HEX_LEN = 64
 _IMAGE_ID_RE = re.compile(rf"^sha256:[0-9a-f]{{{_IMAGE_ID_HEX_LEN}}}$")
 
@@ -1025,6 +1029,7 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
     inspect_format = "{{index .RepoDigests 0}}" if nerdctl else "{{.Id}}"
     key = (backend if backend in CONTAINERD_SHIMS else selected_runtime, image)
     generation = 0
+    wait_deadline = time.monotonic() + _TOOLCHAIN_DIGEST_WAIT_DEADLINE_S
     while True:
         with _DOCKER_MEMO_LOCK:
             if not refresh:
@@ -1040,7 +1045,10 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
                 _toolchain_digest_inflight[key] = event
                 generation = _toolchain_digest_generation
                 break
-        event.wait(timeout=_TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S)
+        remaining_wait_s = wait_deadline - time.monotonic()
+        if remaining_wait_s <= 0:
+            return ""
+        event.wait(timeout=min(_TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S, remaining_wait_s))
         with _DOCKER_MEMO_LOCK:
             cached = image_content_id(_toolchain_digest_cache.get(key, ""))
         if cached:
