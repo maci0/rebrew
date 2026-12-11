@@ -1975,9 +1975,7 @@ class TestProverCandidatesWithAngr:
         assert len(items) == 1
         assert items[0].va == 0x1000
         # One byte over the cap (15/24 = 62.5%, exact in binary) still skips.
-        verify_entries = {
-            "0x00001000": SN(status="NEAR_MATCHING", match_percent=62.5, delta=1)
-        }
+        verify_entries = {"0x00001000": SN(status="NEAR_MATCHING", match_percent=62.5, delta=1)}
         assert _collect_prover_candidates(existing, {0x1000: 24}, verify_entries) == []
 
     def test_prover_candidates_empty_or_invalid_size(self, monkeypatch: pytest.MonkeyPatch) -> None:
