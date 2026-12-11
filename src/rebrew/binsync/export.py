@@ -133,6 +133,21 @@ def _as_int(value: object, *, field: str = "") -> int:
         return 0
 
 
+def _as_nonneg_int(value: object, *, field: str = "") -> int:
+    """Non-negative size/extent from metadata; negative values fall back to 0.
+
+    Stack-frame offsets may be negative and use :func:`_as_int` directly.
+    Function, global, and member *sizes* cannot: a negative size exported
+    into BinSync TOML is read back as a real extent and shrinks or inverts
+    layout (``next_offset = offset + (-3)``).
+    """
+    parsed = _as_int(value, field=field)
+    if parsed < 0:
+        logger.warning("binsync export: %s=%r is negative; using default %d", field, value, 0)
+        return 0
+    return parsed
+
+
 def _write_function_toml(
     path: Path,
     *,
@@ -157,7 +172,7 @@ def _write_function_toml(
             offset=offset,
             name=str(variable.get("name") or ""),
             type_=str(variable.get("type") or "") or None,
-            size=_as_int(variable.get("size"), field=f"{va:#x} local size") or None,
+            size=_as_nonneg_int(variable.get("size"), field=f"{va:#x} local size") or None,
             addr=va,
         )
     serial.dump_artifact(path, func)
@@ -539,7 +554,7 @@ def export_state(
             (
                 int(key.rsplit(".", 1)[1], 16),
                 fields.get("name", ""),
-                _as_int(fields.get("size"), field=f"global {key} size"),
+                _as_nonneg_int(fields.get("size"), field=f"global {key} size"),
                 fields.get("type", "char"),
                 None,
             )
@@ -599,7 +614,7 @@ def export_state(
                     func_path,
                     name=name,
                     va=va,
-                    size=_as_int(fields.get("size"), field=f"function {key} size"),
+                    size=_as_nonneg_int(fields.get("size"), field=f"function {key} size"),
                     prototype=str(fields.get("prototype") or ""),
                     locals_map={
                         _as_int(k, field=f"function {key} stack_vars offset"): v

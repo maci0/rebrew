@@ -674,17 +674,32 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "prototype":
         return normalize_prototype(str(value or ""))
     if field == "size":
-        return as_metadata_int(value) if value not in (None, "") else 0
+        # as_metadata_int accepts floats past 2**53 (every such float is
+        # "integral" but may have already lost low bits) and negative sizes.
+        # A negative size synced into metadata shrinks layout; a float past
+        # the mantissa bound is not an exact byte count.
+        if value in (None, ""):
+            return 0
+        if isinstance(value, float) and (not value.is_integer() or abs(value) >= 1e15):
+            raise ValueError(f"expected int size, got {value!r}")
+        parsed = as_metadata_int(value)
+        if parsed < 0:
+            raise ValueError(f"expected non-negative size, got {parsed}")
+        return parsed
     if field == "stack_vars":
-        return {
-            str(parse_int_literal(str(k))): {
+        # ``try_parse_int(-3) or 0`` keeps -3; a negative stack-var size
+        # corrupts frame layout on import.
+        normalized: dict[str, dict[str, Any]] = {}
+        for k, v in (value or {}).items():
+            if not isinstance(v, dict):
+                continue
+            size = try_parse_int(v.get("size") or 0)
+            normalized[str(parse_int_literal(str(k)))] = {
                 "name": v.get("name") or "",
                 "type": v.get("type") or "",
-                "size": try_parse_int(v.get("size") or 0) or 0,
+                "size": size if size is not None and size >= 0 else 0,
             }
-            for k, v in (value or {}).items()
-            if isinstance(v, dict)
-        }
+        return normalized
     if field == "comments":
         return {
             f"0x{parse_int_literal(str(k)):08x}": (
@@ -2288,8 +2303,11 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
                 or try_parse_int(type_size(str(field["type"])) or 0)
                 or 0
             )
+            # ``try_parse_int(-3) or 0`` keeps -3; a negative size walks
+            # next_offset backwards and invents overlapping members.
+            size = max(size, 0)
             offset = try_parse_int(field.get("offset", next_offset))
-            if offset is None:
+            if offset is None or offset < 0:
                 offset = next_offset
             members[field["name"]] = {"type": field["type"], "offset": offset, "size": size}
             next_offset = offset + size

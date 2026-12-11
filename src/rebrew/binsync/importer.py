@@ -392,8 +392,11 @@ def normalize_stack_vars(stack_vars: Any) -> dict[str, dict[str, Any]]:
         str(offset): {
             "name": str(value.get("name") or ""),
             "type": str(value.get("type") or ""),
-            # Remote size: bare int() truncates 12.9->12 and raises on inf.
-            "size": try_parse_int(value.get("size") or 0) or 0,
+            # Remote size: bare int() truncates 12.9->12 and raises on inf;
+            # ``try_parse_int(-3) or 0`` keeps -3 and would shrink the frame.
+            "size": (
+                n if (n := try_parse_int(value.get("size") or 0)) is not None and n >= 0 else 0
+            ),
         }
         for offset, value in stack_vars.items()
         if isinstance(value, dict)

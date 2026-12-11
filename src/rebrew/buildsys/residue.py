@@ -171,7 +171,20 @@ def residue_report(
 
     # Extend each span to the next unmatched start so bytes after its body,
     # such as a trailing jump table, can contribute to the attribution.
-    ordered = sorted(bad, key=lambda row: row[0])
+    # Drop negative offsets/sizes: a hostile or corrupt cache row with
+    # lo=-1 sorts first and steals every diff below the first real start;
+    # lo+(-size) invents an inverted extent that attributes nothing and
+    # leaves those bytes "outside". Sort key is lo only (stable): a full
+    # tuple sort would reorder same-start duplicates by name and change
+    # which row owns the extent.
+    ordered = sorted(
+        (
+            (lo, size, name)
+            for lo, size, name in bad
+            if type(lo) is int and type(size) is int and lo >= 0 and size >= 0
+        ),
+        key=lambda row: row[0],
+    )
     starts = [lo for lo, _size, _name in ordered]
     extents: list[tuple[int, int, str]] = []
     for lo, size, name in ordered:
@@ -252,8 +265,16 @@ def _nonmatching_from_cache(cfg: Any, image_base: int, text_rva: int) -> list[tu
             va = try_parse_int(entry.get("va", "0"))
             if va is None:
                 continue
-            size = try_parse_int(entry.get("size") or 0) or 0
-            out.append((va - image_base - text_rva, size, entry.get("name", "?")))
+            # Size: ``try_parse_int(-8) or 0`` keeps -8, and a negative
+            # text-relative offset (VA below image_base+text_rva) sorts
+            # first in residue_report and steals .text attribution.
+            size = try_parse_int(entry.get("size") or 0)
+            if size is None or size < 0:
+                continue
+            offset = va - image_base - text_rva
+            if offset < 0:
+                continue
+            out.append((offset, size, entry.get("name", "?")))
     return out
 
 
