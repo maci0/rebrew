@@ -2291,29 +2291,36 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
     if fingerprint is not None:
         with _TOML_CACHE_LOCK:
             hit = _TOML_CACHE.get(path)
-            if hit is not None and hit[0] == fingerprint:
-                if not is_racy_stat(fingerprint[1]):
-                    isolated: dict[str, Any] = clone_plain(hit[2])
-                    return isolated
-                # Racily clean: the fingerprint cannot distinguish a
-                # same-size rewrite; only the bytes can.
-                if (
-                    hashlib.sha256(
-                        read_toml_text(path).encode("utf-8", errors="surrogateescape")
-                    ).hexdigest()
-                    == hit[1]
-                ):
-                    isolated = clone_plain(hit[2])
-                    assert isinstance(isolated, dict)
-                    return isolated
+            cached = hit if hit is not None and hit[0] == fingerprint else None
+        if cached is not None:
+            # Clone and (on a racy stamp) re-hash outside the lock:
+            # ``clone_plain`` walks the whole document and a content-hash
+            # re-read is I/O; holding ``_TOML_CACHE_LOCK`` across either
+            # starved ``verify -j`` / status workers that share this memo
+            # (same shape as the library-metadata cache).
+            if not is_racy_stat(fingerprint[1]):
+                isolated: dict[str, Any] = clone_plain(cached[2])
+                return isolated
+            # Racily clean: the fingerprint cannot distinguish a
+            # same-size rewrite; only the bytes can.
+            if (
+                hashlib.sha256(
+                    read_toml_text(path).encode("utf-8", errors="surrogateescape")
+                ).hexdigest()
+                == cached[1]
+            ):
+                isolated = clone_plain(cached[2])
+                assert isinstance(isolated, dict)
+                return isolated
     text = read_toml_text(path)
     result = tomllib.loads(text)
     if fingerprint is not None and _toml_fingerprint(path) == fingerprint:
         digest = hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
+        stored = clone_plain(result)
         with _TOML_CACHE_LOCK:
             if len(_TOML_CACHE) >= _TOML_CACHE_MAX and path not in _TOML_CACHE:
                 _TOML_CACHE.popitem(last=False)
-            _TOML_CACHE[path] = (fingerprint, digest, clone_plain(result))
+            _TOML_CACHE[path] = (fingerprint, digest, stored)
     return result
 
 

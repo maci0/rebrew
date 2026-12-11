@@ -124,6 +124,33 @@ def test_load_tomllib_caches_unchanged_and_isolates_mutation(tmp_path: Path) -> 
     assert load_tomllib(path) == {"name": "v2"}
 
 
+def test_load_tomllib_clones_outside_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hit-path clone must not run under ``_TOML_CACHE_LOCK``.
+
+    The cache used to call ``clone_plain`` (and a racy-window re-read) while
+    holding that lock. Workers sharing the memo must still isolate copies
+    with cloning outside it.
+    """
+    import rebrew.utils as utils
+
+    path = tmp_path / "x.toml"
+    path.write_text('name = "ok"\n')
+    assert load_tomllib(path) == {"name": "ok"}
+    held_during_clone: list[bool] = []
+    real_clone = utils.clone_plain
+
+    def _clone(value: object) -> object:
+        held_during_clone.append(utils._TOML_CACHE_LOCK.locked())
+        return real_clone(value)
+
+    monkeypatch.setattr(utils, "clone_plain", _clone)
+    assert load_tomllib(path) == {"name": "ok"}
+    assert held_during_clone
+    assert not any(held_during_clone)
+
+
 def test_load_tomllib_reparses_inside_racy_window(tmp_path: Path) -> None:
     """A same-size rewrite inside one timestamp tick shares the fingerprint
     and must not be served the stale parse (racily-clean rule)."""
