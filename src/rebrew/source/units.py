@@ -6,7 +6,17 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    option_default,
+    page_truncated,
+    require_config,
+    require_non_negative,
+    truncated_notice,
+)
 lazy from rebrew.binary.analysis import (
     data_references,
     instruction_text,
@@ -33,6 +43,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew source units --json\n\n"
         "  rebrew source units --target client.exe\n\n"
+        "  rebrew source units --offset 20 --limit 10 --json\n\n"
         "Direct references are evidence; conflicting paths do not establish a source owner."
     ),
 )
@@ -183,19 +194,54 @@ def collect_source_units(cfg: ProjectConfig) -> dict[str, Any]:
 
 @app.callback(invoke_without_command=True)
 def main(
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum paths to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many paths before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Report native source-unit evidence without moving or merging sources."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     try:
         result = collect_source_units(cfg)
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         error_exit(str(exc), json_mode=json_output)
+    paths = result["paths"]
+    total = len(paths)
+    paged = paths[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        json_print(result)
+        json_print(
+            {
+                **result,
+                "paths": paged,
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+            }
+        )
         return
-    for path in result["paths"]:
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    for path in paged:
         console.print(f"{path['path']}  string 0x{path['string_va']:x}", markup=False)
         for ref in path["references"]:
             console.print(

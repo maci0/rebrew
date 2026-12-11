@@ -34,7 +34,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
+    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.library.flirt import unstated_marks
@@ -55,9 +59,11 @@ app = typer.Typer(
         "  rebrew library identify  # Identify and write library entries\n\n"
         "  rebrew library identify --dry-run  # Preview without writing\n\n"
         "  rebrew library identify --json  # Machine-readable report\n\n"
+        "  rebrew library identify --offset 20 --limit 10 --json\n\n"
         "[dim]Records LIBRARY rows in rebrew-functions.toml and keeps a "
         "library_<module>.h so the scan can find them. Existing bindings are preserved. "
-        "With --build-sigs, a dry run still writes signature artifacts.[/dim]"
+        "With --build-sigs, a dry run still writes signature artifacts. "
+        "--offset/--limit page the candidate listing only; writes still cover every hit.[/dim]"
     ),
 )
 
@@ -1057,12 +1063,22 @@ def main(
         "--imports-only",
         help="Only identify PE import thunks (skip FLIRT and CRT heuristics)",
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum candidates to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many candidates before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Identify library functions and write library_*.h entries."""
 
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
 
     # Generate sigs once (even in dry-run: the .pat files are build artifacts
     # the identification needs; only the library_*.h writes are previewed).
@@ -1098,22 +1114,32 @@ def main(
     to_write = sum(c.writable for c in fresh)
 
     # `--json` changes only the output ENCODING: it must still write.
+    # --offset/--limit page the listed candidates only; writes still cover all.
     written = 0
     if not dry_run:
         written = write_candidates(cfg, candidates, existing)
+
+    total = len(candidates)
+    paged = candidates[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
 
     if json_output:
         json_print(
             {
                 "sigs_written": sigs_written,
-                "identified": len(candidates),
-                "already_annotated": len(candidates) - len(fresh),
+                "identified": total,
+                "already_annotated": total - len(fresh),
                 "to_write": to_write,
                 "written": written,
                 "skipped_zero_fill": skipped_zero_fill,
                 "skipped_same_name_overlap": skipped_same_name,
                 "skipped_unknown_architecture": len(unknown_architecture),
-                "candidates": [c.as_dict() for c in candidates],
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "candidates": [c.as_dict() for c in paged],
             }
         )
         return
@@ -1130,14 +1156,12 @@ def main(
             f"[dim]Skipped {skipped_same_name} FLIRT matches of a name matched just before[/dim]"
         )
     if dry_run:
-        console.print(f"[bold]Identified:[/bold] {len(candidates)} library functions")
-        console.print(
-            f"[dim]{len(candidates) - len(fresh)} already annotated, {to_write} to write[/dim]"
-        )
+        console.print(f"[bold]Identified:[/bold] {total} library functions")
+        console.print(f"[dim]{total - len(fresh)} already annotated, {to_write} to write[/dim]")
         if build_sigs:
             console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
-        for c in fresh:
-            if not c.writable:
+        for c in paged:
+            if c.va in existing or not c.writable:
                 continue
             console.print(
                 f"  [dim]0x{c.va:08x}[/dim] {c.name} ({c.module}, {c.kind}, "
@@ -1146,9 +1170,19 @@ def main(
     else:
         console.print(
             f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
-            f"({len(candidates)} identified, {len(candidates) - len(fresh)} already annotated)."
+            f"({total} identified, {total - len(fresh)} already annotated)."
         )
-    for c in candidates:
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    for c in paged:
         marked = (
             f" (architecture not stated: {untrusted_ident(c.signature_file)})"
             if c.signature_file

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 lazy import math
 lazy import time
 lazy from collections.abc import Callable
+lazy from fractions import Fraction
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
@@ -1025,7 +1026,11 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     total = 0
     matched = 0
     scored_count = 0
-    score_values: list[float] = []
+    # Exact running sum (not a retained score list): the log can grow past
+    # thousands of runs, and two finite 1e308 floats still overflow a float
+    # sum to inf (which breaks json_print allow_nan=False). Fraction keeps
+    # every partial exact without buffering the window.
+    score_total = Fraction(0)
     best_score: float | None = None
     try:
         for rec in iter_ga_runs(cfg.root, target=target):
@@ -1043,18 +1048,12 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
                 except OverflowError:
                     continue
                 scored_count += 1
-                score_values.append(score_value)
+                score_total += Fraction(score_value)
                 best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
     records = load_ga_runs(cfg.root, target=target, limit=10)
-    # Scaled fsum, not sum-then-divide or an incremental mean: two finite
-    # 1e308 scores overflow the sum to inf, and the incremental form
-    # overflows its (value - mean) delta for opposite-sign extremes
-    # (1e308 then -1e308 -> -inf); either breaks json_print
-    # (allow_nan=False) through round(..., 2). Dividing first keeps every
-    # partial sum within the largest |score|.
-    score_mean = math.fsum(v / scored_count for v in score_values) if scored_count else 0.0
+    score_mean = float(score_total / scored_count) if scored_count else 0.0
     summary: dict[str, Any] = {
         "total": total,
         "matched": matched,

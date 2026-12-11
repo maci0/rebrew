@@ -30,7 +30,18 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import (
+    EXIT_ERROR,
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    option_default,
+    page_truncated,
+    require_config,
+    require_non_negative,
+    truncated_notice,
+)
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
 lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import container_runtime, fold_ident
@@ -56,6 +67,7 @@ _EPILOG = (
     "  rebrew library inspect LIBCMT.LIB --refs __imp__GetCPInfo@8\n\n"
     "  # Configured archive by name\n"
     "  rebrew library inspect KERNEL32 --defines __imp__GetCPInfo@8 --json\n\n"
+    "  rebrew library inspect LIBCMT.LIB --offset 20 --limit 10 --json\n\n"
     "[dim]LIBRARY is a path, or a targets.<name>.external_libs key or spec from rebrew-project.toml; a bare spec resolves to the stock archive cached under .scratch/ (extracted from the toolchain image when missing or invalid).[/dim]"
 )
 
@@ -322,12 +334,22 @@ def main(
         "--defines",
         help="List the members that define SYMBOL (section, absolute, COMMON, alias, import); excludes --refs",
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum members to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many members before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List what each archive member defines, references, and allocates."""
     if refs is not None and defines is not None:
         error_exit("--refs and --defines are separate queries; pass one", json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     path = resolve_archive(library, target, json_mode=json_output)
     wanted = {fold_ident(m) for m in member or []}
     try:
@@ -337,34 +359,101 @@ def main(
     if wanted and not rows:
         error_exit(f"no member of {path} matches {sorted(wanted)}", json_mode=json_output)
 
+    def _page(items: list[Any]) -> tuple[list[Any], int, bool]:
+        total = len(items)
+        paged = items[offset_val:]
+        if limit_val is not None:
+            paged = paged[:limit_val]
+        return paged, total, page_truncated(total, offset_val, len(paged))
+
     if refs is not None:
         hits = [r["member"] for r in rows if r["kind"] == "coff" and refs in r["undefined"]]
+        paged, total, truncated = _page(hits)
         if json_output:
-            json_print({"archive": str(path), "refs": refs, "members": hits, "count": len(hits)})
+            json_print(
+                {
+                    "archive": str(path),
+                    "refs": refs,
+                    "members": paged,
+                    "count": total,
+                    "offset": offset_val,
+                    "limit": limit_val,
+                    "truncated": truncated,
+                }
+            )
             return
-        for name in hits:
+        if truncated:
+            console.print(
+                truncated_notice(
+                    len(paged),
+                    total,
+                    offset_val,
+                    limit_val,
+                    hint="increase --limit or omit it for all",
+                )
+            )
+        for name in paged:
             _say(name)
-        _say(f"{len(hits)} member(s) reference {refs}")
+        _say(f"{total} member(s) reference {refs}")
         return
 
     if defines is not None:
         found = [
             {"member": r["member"], "how": how} for r in rows for how in definitions_of(r, defines)
         ]
+        paged, total, truncated = _page(found)
         if json_output:
             json_print(
-                {"archive": str(path), "defines": defines, "members": found, "count": len(found)}
+                {
+                    "archive": str(path),
+                    "defines": defines,
+                    "members": paged,
+                    "count": total,
+                    "offset": offset_val,
+                    "limit": limit_val,
+                    "truncated": truncated,
+                }
             )
             return
-        for hit in found:
+        if truncated:
+            console.print(
+                truncated_notice(
+                    len(paged),
+                    total,
+                    offset_val,
+                    limit_val,
+                    hint="increase --limit or omit it for all",
+                )
+            )
+        for hit in paged:
             _say(f"{hit['member']}  {hit['how']}")
-        _say(f"{len(found)} definition(s) of {defines}")
+        _say(f"{total} definition(s) of {defines}")
         return
 
+    paged, total, truncated = _page(rows)
     if json_output:
-        json_print({"archive": str(path), "members": rows, "count": len(rows)})
+        json_print(
+            {
+                "archive": str(path),
+                "members": paged,
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+            }
+        )
         return
-    for row in rows:
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    for row in paged:
         _print_member(row)
 
 

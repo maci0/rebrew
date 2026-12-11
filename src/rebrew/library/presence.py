@@ -21,7 +21,17 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    option_default,
+    page_truncated,
+    require_config,
+    require_non_negative,
+    truncated_notice,
+)
 lazy from rebrew.data.layout import obj_text_symbol_offsets
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.library.gen_flirt_pat import parse_coff_obj
@@ -43,7 +53,8 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library presence --object member.obj\n\n"
-        "  rebrew library presence --object member.obj --json"
+        "  rebrew library presence --object member.obj --json\n\n"
+        "  rebrew library presence --object member.obj --offset 20 --limit 10 --json"
     ),
 )
 
@@ -199,11 +210,21 @@ def main(
     min_fixed: int = typer.Option(
         PRESENT_MIN_FIXED, "--min-fixed", help="Minimum fixed bytes a body must have to be tested"
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum symbols to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many symbols before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Report where each of *object_path*'s function bodies appear in the image."""
     cfg = require_config(target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     image_path = binary or Path(cfg.target_binary)
     if not image_path.is_absolute():
         image_path = Path(cfg.root) / image_path
@@ -226,14 +247,39 @@ def main(
         verdict = row["verdict"]
         if verdict in counts:
             counts[verdict] += 1
+    total = len(rows)
+    paged = rows[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        json_print({"object": str(object_path), "counts": counts, "symbols": rows})
+        json_print(
+            {
+                "object": str(object_path),
+                "counts": counts,
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "symbols": paged,
+            }
+        )
         return
     console.print(
         f"{object_path.name}: {counts['present']} present, {counts['absent']} absent, "
         f"{counts['unknown']} unknown"
     )
-    for row in rows:
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    for row in paged:
         detail = row["symbol"]
         if row["va"]:
             detail += f"  {row['va']}  {row['fixed_matched']}/{row['fixed_total']}"

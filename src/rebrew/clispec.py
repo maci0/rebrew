@@ -624,6 +624,41 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "presets", "type": "array", "items": {"type": "string"}},
             {"name": "toolchain", "type": "string"},
         ]
+    elif path == "library identify":
+        # Paginated candidate listing: identified / to_write / written stay the
+        # unpaged totals while candidates / offset / limit / truncated describe
+        # the page (writes still cover every hit).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "va", "type": "string"},
+            {"name": "name", "type": "string"},
+            {"name": "module", "type": "string"},
+            {"name": "kind", "type": "string"},
+            {"name": "confidence", "type": "number"},
+        ]
+    elif path == "library presence":
+        # Paginated symbol rows: counts stay the unpaged totals while symbols /
+        # offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "symbol", "type": "string"},
+            {"name": "verdict", "type": "string"},
+            {"name": "va", "type": ["string", "null"]},
+            {"name": "ratio", "type": ["number", "null"]},
+            {"name": "fixed_matched", "type": "integer"},
+            {"name": "fixed_total", "type": "integer"},
+        ]
+    elif path == "library inspect":
+        # Paginated archive members (or --refs/--defines hits): count stays the
+        # unpaged total while members / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "member", "type": "string"},
+            {"name": "kind", "type": "string"},
+        ]
     elif path == "match solutions":
         # Paginated GA solution / best-run rows: count stays the unpaged total
         # while rows / offset / limit / truncated describe the page.
@@ -652,6 +687,17 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "section", "type": "string"},
             {"name": "text", "type": "string"},
             {"name": "context", "type": "array", "items": {"type": "object"}},
+        ]
+    elif path == "source units":
+        # Paginated path inventory: conflicts / refused / unattributed stay
+        # full while paths / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "path", "type": "string"},
+            {"name": "string_va", "type": "integer"},
+            {"name": "section", "type": "string"},
+            {"name": "references", "type": "array", "items": {"type": "object"}},
         ]
     elif path == "recommend":
         # Paginated advice rows: count stays the unpaged total while
