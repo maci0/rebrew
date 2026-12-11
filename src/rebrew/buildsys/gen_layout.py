@@ -198,16 +198,45 @@ def _import_lib_symbols(lib_path: Path) -> set[str]:
 
 
 #: POSIX sh run in the toolchain image: grep the ``__imp_`` symbols out of
-#: the file in dir ``$1`` whose upper-cased name equals ``$2``.
-#: Same three spellings as ``_IMP_LIB_SYMBOL_RE``.
+#: every file in dir ``$1`` whose upper-cased name is among ``$2``..``$N``.
+#: Same three spellings as ``_IMP_LIB_SYMBOL_RE``. One container run serves
+#: every missing DLL (the previous per-DLL script paid one ``docker run``
+#: per import, plus a full ``$1/*`` scan per lookup); a missing lib just
+#: contributes no matches instead of failing the batch.
 _IMAGE_LIB_GREP_SCRIPT = (
-    'for f in "$1"/*; do '
-    'if [ "$(basename "$f" | tr \'[:lower:]\' \'[:upper:]\')" = "$2" ]; then '
-    "exec grep -aoE '__imp_(_[A-Za-z_][A-Za-z0-9_]*@[0-9]+"
+    'dir="$1"; shift; want="$1"; '
+    'case " $* " in *" $want "*) ;; *) exit 0 ;; esac; '
+    'for f in "$dir"/*; do '
+    "base=$(basename \"$f\" | tr '[:lower:]' '[:upper:]'); "
+    'case " $* " in *" $base "*) '
+    "grep -aoE '__imp_(_[A-Za-z_][A-Za-z0-9_]*@[0-9]+"
     "|[A-Za-z_][A-Za-z0-9_]*@@[0-9]+"
-    '|@[A-Za-z_][A-Za-z0-9_]*@[0-9]+)\' "$f"; fi; '
-    "done; exit 1"
+    '|@[A-Za-z_][A-Za-z0-9_]*@[0-9]+)\' "$f" || true;; esac; '
+    "done; exit 0"
 )
+
+
+def _image_lib_grep_args(lib_dir: str, spec: Any, stems: list[str]) -> list[str]:
+    """``docker run`` argv for one batched image-lib grep over *stems*."""
+    from rebrew.compiler.toolchain import docker_hardening_args
+
+    return [
+        container_runtime(),
+        "run",
+        "--rm",
+        *docker_hardening_args(),
+        "--name",
+        f"rebrew-libgrep-{uuid.uuid4().hex[:12]}",
+        "--entrypoint",
+        "sh",
+        "--",
+        spec.image,
+        "-c",
+        _IMAGE_LIB_GREP_SCRIPT,
+        "sh",
+        lib_dir,
+        *(f"{stem}.LIB".upper() for stem in stems),
+    ]
 
 
 def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
@@ -217,7 +246,7 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
     setups — the import libraries now live inside the toolchain image.  Grep
     the same ``__imp_`` thunk strings out of the image's ``Lib/<DLL>.LIB``.
     """
-    from rebrew.compiler.toolchain import TOOLCHAINS, docker_hardening_args
+    from rebrew.compiler.toolchain import TOOLCHAINS
 
     spec = TOOLCHAINS.get("msvc-6.0")
     if spec is None or spec.image is None or spec.tool_root is None:
@@ -229,26 +258,11 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
     # container name (docker rejects most punctuation) and out of the script
     # body: it travels as a positional arg, matched case-insensitively
     # because the image filesystem is case-sensitive.
-    name = f"rebrew-libgrep-{uuid.uuid4().hex[:12]}"
+    argv = _image_lib_grep_args(lib_dir, spec, [dll_stem])
+    name = argv[argv.index("--name") + 1]
     try:
         r = run_process_group(
-            [
-                container_runtime(),
-                "run",
-                "--rm",
-                *docker_hardening_args(),
-                "--name",
-                name,
-                "--entrypoint",
-                "sh",
-                "--",
-                spec.image,
-                "-c",
-                _IMAGE_LIB_GREP_SCRIPT,
-                "sh",
-                lib_dir,
-                f"{dll_stem}.LIB".upper(),
-            ],
+            argv,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -278,6 +292,61 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
             name,
             r.returncode,
             dll_stem,
+            truncate_text((r.stderr or "").strip(), 200),
+        )
+        return set()
+    return set(r.stdout.split())
+
+
+def _import_lib_symbols_from_image_batch(dll_stems: list[str]) -> set[str]:
+    """Symbols for every stem in *dll_stems*, in one container run.
+
+    ``build layout`` resolves symbols for each distinct imported DLL; the
+    per-stem helper paid one ``docker run`` (image pull check, container
+    create, ``Lib/*`` scan) per DLL. One batched grep over the wanted
+    ``<STEM>.LIB`` names collapses that to a single run; a stem whose lib
+    is absent simply contributes nothing, as the per-stem ``returncode``
+    path did. Empty input runs no container.
+    """
+    if not dll_stems:
+        return set()
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    spec = TOOLCHAINS.get("msvc-6.0")
+    if spec is None or spec.image is None or spec.tool_root is None:
+        return set()
+    lib_dir = (PurePosixPath(spec.tool_root).parent / "Lib").as_posix()
+    argv = _image_lib_grep_args(lib_dir, spec, dll_stems)
+    name = argv[argv.index("--name") + 1]
+    try:
+        r = run_process_group(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        from rebrew.compiler.toolchain import kill_container
+
+        kill_container(name)
+        log.warning("container %s timed out listing symbols; libraries assumed empty", name)
+        return set()
+    except OSError as exc:
+        log.warning("cannot run container %s to list symbols: %s", name, exc)
+        return set()
+    except BaseException:
+        from rebrew.compiler.toolchain import kill_container
+
+        kill_container(name)
+        raise
+    if r.returncode != 0:
+        log.warning(
+            "container %s exited %d listing symbols for %s: %s",
+            name,
+            r.returncode,
+            ", ".join(dll_stems),
             truncate_text((r.stderr or "").strip(), 200),
         )
         return set()
@@ -583,6 +652,7 @@ def main(
         if has_libs_dir
         else {}
     )
+    image_stems: list[str] = []
     for dll in {i.dll for i in imports_raw}:
         # binary names imports "KERNEL32.dll"; the import libs on disk are
         # "KERNEL32.LIB" (case and extension differ, and Linux is
@@ -598,7 +668,10 @@ def main(
         if lib is not None:
             lib_symbols |= _import_lib_symbols(lib)
         else:
-            lib_symbols |= _import_lib_symbols_from_image(stem)
+            image_stems.append(stem)
+    # One container run for every DLL missing a host lib, not one per DLL.
+    if image_stems:
+        lib_symbols |= _import_lib_symbols_from_image_batch(image_stems)
     imports = _resolve_imports(imports_raw, lib_symbols)
 
     if link_config:

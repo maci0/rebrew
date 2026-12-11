@@ -286,6 +286,17 @@ def _is_host_path(arg: str) -> bool:
 
 def _rewrite_args(mode: str, args: list[str]) -> list[str]:
     out: list[str] = []
+    # One cwd snapshot per rewrite: ``Path.cwd()`` (a getcwd syscall) is
+    # invariant across the arg list, but ``/Fo``/``/Fd`` relative outputs
+    # each paid one. The string form is built lazily on first use.
+    cwd_str: str | None = None
+
+    def _cwd() -> str:
+        nonlocal cwd_str
+        if cwd_str is None:
+            cwd_str = str(Path.cwd())
+        return cwd_str
+
     for arg in args:
         if mode == "cl":
             if arg.startswith("/I") and len(arg) > 2:
@@ -298,7 +309,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                     if p.startswith("/"):
                         p = _to_w(p)
                     elif p.endswith(".obj"):
-                        p = _to_w(str(Path.cwd() / p))
+                        p = _to_w(f"{_cwd()}/{p}")
                 out.append("/Fo" + p)
                 continue
             if arg.startswith("/Fd"):
@@ -306,7 +317,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                 if p.startswith("/"):
                     p = _to_w(p)
                 elif p and p != "-":
-                    p = _to_w(str(Path.cwd() / p))
+                    p = _to_w(f"{_cwd()}/{p}")
                 out.append("/Fd" + p)
                 continue
             if arg.startswith("/Fe"):
@@ -322,7 +333,10 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                 continue
             out.append(_to_w(arg) if _is_host_path(arg) else arg)
         elif mode == "link":
-            if arg.upper().startswith("/ORDER:@"):
+            # One upper() per arg: the flag ladder below re-uppercased the
+            # same string once per candidate (7 allocs + scans per arg).
+            upper = arg.upper()
+            if upper.startswith("/ORDER:@"):
                 out.append("/ORDER:@" + _to_w(arg[len("/ORDER:@") :]))
                 continue
             for flag, name in (
@@ -334,8 +348,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                 ("/PDB:", "PDB"),
                 ("/MAP:", "MAP"),
             ):
-                upper = arg.upper()
-                if upper.startswith(flag.upper()) and ":" in arg:
+                if upper.startswith(flag) and ":" in arg:
                     out.append(f"/{name}:" + _to_w(arg.split(":", 1)[1]))
                     break
             else:
@@ -347,13 +360,14 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
             # ``/EXTRACT:`` and ``/REMOVE:`` name an archive member
             # (``..\build\intel\mt_obj\strrchr.obj``), not a host path; a
             # member name reaches the container as a Z: path otherwise.
+            upper = arg.upper()
             for flag in ("/EXTRACT:", "/REMOVE:"):
-                if arg.upper().startswith(flag):
+                if upper.startswith(flag):
                     out.append(flag + arg[len(flag) :])
                     break
             else:
                 for flag in ("/OUT:", "/DEF:", "/LIST:", "/LIBPATH:"):
-                    if arg.upper().startswith(flag):
+                    if upper.startswith(flag):
                         out.append(flag + _to_w(arg[len(flag) :]))
                         break
                 else:
