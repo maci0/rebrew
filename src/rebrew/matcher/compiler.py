@@ -355,10 +355,13 @@ def _keyed_compile_env(env: dict[str, str] | None, workdir: Path | None = None) 
 #: :func:`docker_backed_profiles`.
 _DOCKER_BACKED_PROFILES: frozenset[str] | None = None
 
-#: Held across the resolve-and-publish of :data:`_DOCKER_BACKED_PROFILES`.  The
-#: GA pool calls :func:`docker_backed_profiles` per candidate compile, and
-#: :func:`refresh_docker_backed_profiles` can drop the memo while those workers
-#: run, so the read, the registry walk, and the store have to be one section.
+#: Held across every read and the resolve-and-publish of
+#: :data:`_DOCKER_BACKED_PROFILES`.  The GA pool calls
+#: :func:`docker_backed_profiles` per candidate compile, and
+#: :func:`refresh_docker_backed_profiles` rebinds the memo while those workers
+#: run, so the load, the registry walk, and the store have to be one section:
+#: an unlocked warm-path load has no acquire barrier after a refresh publish
+#: and can keep routing image-backed profiles through the host ``cl.exe`` path.
 _DOCKER_BACKED_PROFILES_LOCK = threading.Lock()
 
 
@@ -369,13 +372,16 @@ def docker_backed_profiles() -> frozenset[str]:
     ``rebrew.compiler.toolchain`` may still be initializing, and pinning the empty set
     from a transient failure would route every shipped ``msvc-*`` profile to a
     host ``cl.exe`` subprocess for the rest of the process.  Only a successful
-    resolution is memoized, and :func:`refresh_docker_backed_profiles` drops
+    resolution is memoized, and :func:`refresh_docker_backed_profiles` rebinds
     the memo when the toolchain registry is rebuilt.
+
+    Every load takes :data:`_DOCKER_BACKED_PROFILES_LOCK` (same shape as
+    :func:`numpy_module` / :func:`_flag_set_snapshot`): the unlocked
+    ``if cached is not None: return cached`` fast path is intentionally
+    absent so a post-refresh publish is visible to every worker, not only
+    to the thread that held the lock during the store.
     """
     global _DOCKER_BACKED_PROFILES
-    cached = _DOCKER_BACKED_PROFILES
-    if cached is not None:
-        return cached
     with _DOCKER_BACKED_PROFILES_LOCK:
         cached = _DOCKER_BACKED_PROFILES
         if cached is not None:
@@ -384,7 +390,7 @@ def docker_backed_profiles() -> frozenset[str]:
 
         cached = frozenset(n for n, s in TOOLCHAINS.items() if s.image is not None)
         _DOCKER_BACKED_PROFILES = cached
-    return cached
+        return cached
 
 
 def refresh_docker_backed_profiles() -> frozenset[str]:
@@ -400,8 +406,8 @@ def refresh_docker_backed_profiles() -> frozenset[str]:
     # Build then publish under the lock (same shape as ``refresh_flag_sets``):
     # clearing to ``None`` first opened a window where a concurrent
     # ``docker_backed_profiles`` reader rebuilt from a mid-refresh registry
-    # view, or the unlocked fast path kept serving the pre-refresh set after
-    # toolchains had already moved on.
+    # view.  Readers always acquire the lock, so this store is the barrier
+    # that makes the new set visible to every GA / sweep worker.
     cached = frozenset(n for n, s in TOOLCHAINS.items() if s.image is not None)
     with _DOCKER_BACKED_PROFILES_LOCK:
         _DOCKER_BACKED_PROFILES = cached

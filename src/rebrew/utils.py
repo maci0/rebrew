@@ -132,18 +132,19 @@ def numpy_module() -> Any:
 #: exception tuple at import dragged httpx (~70ms) into every ``rebrew``
 #: startup, including commands that never touch the network.
 _NEVER_SENT_HTTP_CACHE: tuple[type[BaseException], ...] | None = None
-#: Serializes the lazy build in :func:`_never_sent_http`: parallel workers
-#: (LLM seeding, decomp.me retries) all reach it before any of them caches,
-#: and an unlocked check-then-set publishes racing tuples. Harmless today
-#: (identical values); locked so the memo stays one object under free-threading.
+#: Guards every read and the lazy build in :func:`_never_sent_http`: parallel
+#: workers (LLM seeding, decomp.me retries) all reach it before any of them
+#: caches, and an unlocked check-then-set publishes racing tuples. The lock
+#: is also the free-threading acquire barrier after the first publish: an
+#: unlocked warm-path load can observe the reference before the tuple body
+#: is visible.
 _NEVER_SENT_HTTP_LOCK = threading.Lock()
 
 
 def _never_sent_http() -> tuple[type[BaseException], ...]:
     global _NEVER_SENT_HTTP_CACHE
-    cached = _NEVER_SENT_HTTP_CACHE
-    if cached is not None:
-        return cached
+    # No unlocked warm path (same shape as :func:`numpy_module`): the lock
+    # release that publishes the tuple is the barrier every reader needs.
     with _NEVER_SENT_HTTP_LOCK:
         if _NEVER_SENT_HTTP_CACHE is None:
             _NEVER_SENT_HTTP_CACHE = (
@@ -556,18 +557,20 @@ if TYPE_CHECKING:
 
 
 _TARGET_SAFE_CONSOLE_CLS: type[Any] | None = None
-#: Guards the lazy class publish: verify/GA/ops workers materialize the
-#: shared stderr console concurrently, and an unlocked check-then-store
-#: races under free-threaded builds (two class objects published).
+#: Guards every read and the lazy class publish: verify/GA/ops workers
+#: materialize the shared stderr console concurrently, and an unlocked
+#: check-then-store races under free-threaded builds (two class objects
+#: published). The lock is also the acquire barrier after the first
+#: publish: an unlocked warm-path load can observe the class reference
+#: before its body is visible.
 _TARGET_SAFE_CONSOLE_CLS_LOCK = threading.Lock()
 
 
 def _get_target_safe_console_cls() -> type[Any]:
     """Build ``_TargetSafeConsole`` on first use so importing ``utils`` avoids ``rich.console``."""
     global _TARGET_SAFE_CONSOLE_CLS
-    cached = _TARGET_SAFE_CONSOLE_CLS
-    if cached is not None:
-        return cached
+    # No unlocked warm path (same shape as :func:`numpy_module`): the lock
+    # release that publishes the class is the barrier every reader needs.
     with _TARGET_SAFE_CONSOLE_CLS_LOCK:
         if _TARGET_SAFE_CONSOLE_CLS is not None:
             return _TARGET_SAFE_CONSOLE_CLS
