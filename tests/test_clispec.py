@@ -924,3 +924,14 @@ def test_plugin_leaf_names_do_not_grant_read_only_effects() -> None:
         """Plugin-defined command."""
 
     assert _commands(build_schema(root))["plugin show"]["effects"] == "non_idempotent"
+
+
+def test_pure_reports_are_read_only_in_schema(schema_document: dict) -> None:
+    commands = _commands(schema_document)
+    assert commands["build compare-objects"]["effects"] == "read_only"
+    assert commands["build link-providers"]["effects"] == "read_only"
+    assert commands["source check-symbol-rewrites"]["effects"] == "read_only"
+    # cmake-sources writes the include by default; only --dry-run is read-only.
+    assert commands["build cmake-sources"]["effects"] == "non_idempotent"
+    # source graph writes with --output and has no output --fields selector.
+    assert commands["source graph"]["effects"] == "non_idempotent"
