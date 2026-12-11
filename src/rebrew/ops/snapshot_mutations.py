@@ -289,8 +289,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         if req.operation in {"variants", "decompme"}:
             if renamed is not None and checked_path(root, registry).read_bytes() != renamed:
                 raise invalid("retained source changed during execution")
+            _skip_paths = {req.source, registry}
             for entry in req.files:
-                if entry.path in {req.source, registry}:
+                if entry.path in _skip_paths:
                     continue
                 path = checked_path(root, entry.path)
                 if (

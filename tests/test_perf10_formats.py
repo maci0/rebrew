@@ -247,6 +247,78 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert bench.main() == 1
 
 
+def test_main_compare_exits_nonzero_on_wall_only_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted sleep/lock shape: CPU tight flat at 1s, wall tight doubled
+    # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
+    # wiring its wall verdict keys to the CPU values passes it while a
+    # wall-only regression reads inconclusive (exit 0). Pin the veto here.
+    import hashlib
+    import platform as _platform
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_wall = [1.9, 2.0, 2.1]
+
+    def fake(work: Path) -> dict[str, object]:
+        return {
+            "workload": "archive_members",
+            "cpu_median_seconds": 1.0,
+            "cpu_samples_seconds": tight_old,
+            "wall_median_seconds": 2.0,
+            "wall_samples_seconds": tight_wall,
+            "child_cpu_samples_seconds": [0.0] * len(tight_wall),
+            "output_sha256": bench.EXPECTED_DIGEST["archive_members"],
+            "cache_state": "cold: test stub",
+            "inputs": {"members": 1},
+        }
+
+    def fake_omf16(work: Path) -> dict[str, object]:
+        row = fake(work)
+        row["workload"] = "omf16_relocs"
+        row["output_sha256"] = bench.EXPECTED_DIGEST["omf16_relocs"]
+        return row
+
+    monkeypatch.setattr(bench, "_bench_archive", fake)
+    monkeypatch.setattr(bench, "_bench_omf16", fake_omf16)
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _row(name: str) -> dict[str, object]:
+        return {
+            "cpu_median_seconds": 1.0,
+            "cpu_samples_seconds": tight_old,
+            "wall_median_seconds": 1.0,
+            "wall_samples_seconds": tight_old,
+            "child_cpu_samples_seconds": [0.0] * len(tight_old),
+            "output_sha256": bench.EXPECTED_DIGEST[name],
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "archive_members": _row("archive_members"),
+            "omf16_relocs": _row("omf16_relocs"),
+        },
+    }
+    report = tmp_path / "baseline.json"
+    import json as _json
+
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(report)])
+    assert bench.main() == 1
+
+
 def _record(rtype: int, body: bytes) -> bytes:
     raw = bytes([rtype]) + struct.pack("<H", len(body) + 1) + body
     return raw + bytes([-sum(raw) & 0xFF])

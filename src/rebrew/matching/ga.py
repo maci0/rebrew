@@ -602,6 +602,9 @@ class BinaryMatchingGA:
         # Serializes the fitness publish + obj strip on a BuildResult shared
         # by duplicate sources in one generation (see _compute_fitness).
         self._result_lock = threading.Lock()
+        # Serializes the warn-once flag check-then-set in _save_checkpoint:
+        # a checkpoint failure racing a second save must not warn twice.
+        self._checkpoint_lock = threading.Lock()
         self._memo_max = max(_GA_MEMO_MAX_FLOOR, pop_size * _GA_MEMO_MAX_FACTOR)
         #: ``_cache_key`` memo, created here race-free (a lazy publish could
         #: orphan a dict and double-evict under free threading). Guarded by
@@ -1417,18 +1420,23 @@ class BinaryMatchingGA:
     def _save_checkpoint(self, next_generation: int) -> None:
         """Write the current GA state as a JSON checkpoint (best-effort)."""
         try:
-            checkpoint = GACheckpoint(
-                generation=next_generation,
-                best_score=self.best_score,
-                best_source=self.best_source,
-                population=list(self.population),
-                rng_state=self.rng.getstate(),
-                rng_seed=self.rng_seed,
-                args_hash=self.args_hash,
-                applied_mutations=set(self.applied_mutations),
-                restarts=self.restarts,
-                stagnant_gens=self.stagnant_gens,
-            )
+            # Snapshot under _memo_lock (the same lock guarding cache/memo):
+            # workers may concurrently extend `population` / mutate the rng
+            # via _mutate during a parallel generation, so an unlocked
+            # list()/set()/getstate() could tear mid-append under free threading.
+            with self._memo_lock:
+                checkpoint = GACheckpoint(
+                    generation=next_generation,
+                    best_score=self.best_score,
+                    best_source=self.best_source,
+                    population=list(self.population),
+                    rng_state=self.rng.getstate(),
+                    rng_seed=self.rng_seed,
+                    args_hash=self.args_hash,
+                    applied_mutations=set(self.applied_mutations),
+                    restarts=self.restarts,
+                    stagnant_gens=self.stagnant_gens,
+                )
             ckpt_dir = self.out_dir / "checkpoints"
             ckpt_dir.mkdir(parents=True, exist_ok=True)
             atomic_write_text(
@@ -1438,9 +1446,13 @@ class BinaryMatchingGA:
             )
         except OSError, TypeError, ValueError:
             # Best-effort, but persistent failure silently disables --resume
-            # (hours of GA lost on interruption): warn once.
-            if not self._checkpoint_warned:
-                self._checkpoint_warned = True
+            # (hours of GA lost on interruption): warn once. Check-then-set
+            # under _checkpoint_lock so concurrent saves never warn twice.
+            with self._checkpoint_lock:
+                first_failure = not self._checkpoint_warned
+                if first_failure:
+                    self._checkpoint_warned = True
+            if first_failure:
                 log.warning(
                     "Checkpoint save failed for %s — --resume unavailable",
                     self.symbol,

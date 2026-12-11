@@ -45,18 +45,29 @@ def _size_within_band(size: int, reference: int) -> bool:
     return 5 * size >= 4 * reference and 4 * size <= 5 * reference
 
 
-def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions | None:
-    from capstone.x86 import X86_OP_IMM, X86_OP_MEM
-
+def _image_probe(image: Any) -> tuple[int, int, int, int, Any]:
+    """(text_lo, text_hi, min_va, max_va, in_section) for one image, built once."""
     from rebrew.cross_import.matching import range_contains_factory
 
-    text_lo = image.text_va
-    text_hi = text_lo + image.text_size
     section_spans = [(s.va, s.va + s.size) for s in image.sections.values() if s.size > 0]
     min_va = min((lo for lo, _ in section_spans), default=0)
     max_va = max((hi for _, hi in section_spans), default=0)
     # Per-operand probes in the disasm loop: O(log n) after one sort, not O(sections).
     in_section = range_contains_factory(section_spans)
+    return image.text_va, image.text_va + image.text_size, min_va, max_va, in_section
+
+
+def _decode(
+    decoder: Any,
+    content: bytes,
+    va: int,
+    image: Any,
+    *,
+    probe: tuple[int, int, int, int, Any] | None = None,
+) -> Instructions | None:
+    from capstone.x86 import X86_OP_IMM, X86_OP_MEM
+
+    text_lo, text_hi, min_va, max_va, in_section = probe if probe is not None else _image_probe(image)
     mnemonics: list[str] = []
     masked: list[bytes] = []
     references: list[tuple[tuple[int, int], ...]] = []
@@ -352,11 +363,14 @@ def collect_pairing_evidence(
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     decoder.detail = True
 
-    def decode_rows(rows: dict[int, bytes], image: Any) -> dict[int, Instructions]:
+    source_probe = _image_probe(source_image)
+    destination_probe = _image_probe(destination_image)
+
+    def decode_rows(rows: dict[int, bytes], probe: tuple[int, int, int, int, Any]) -> dict[int, Instructions]:
         return {
             va: code
             for va, raw in rows.items()
-            if (code := _decode(decoder, raw, va, image)) is not None
+            if (code := _decode(decoder, raw, va, None, probe=probe)) is not None
         }
 
     def shared_rows(cfg: ProjectConfig) -> dict[tuple[str, str], tuple[int, int]]:
@@ -379,8 +393,8 @@ def collect_pairing_evidence(
                 candidates[file, name].append((va, size_i))
         return {key: rows[0] for key, rows in candidates.items() if len(rows) == 1}
 
-    donors = decode_rows(matched_source_bytes(source), source_image)
-    destinations = decode_rows(unmatched_dest_bytes(destination), destination_image)
+    donors = decode_rows(matched_source_bytes(source), source_probe)
+    destinations = decode_rows(unmatched_dest_bytes(destination), destination_probe)
     source_rows, dest_rows = shared_rows(source), shared_rows(destination)
     shared = sorted(source_rows.keys() & dest_rows.keys())
     anchors = set(_reviewed_anchors(anchors_path))
@@ -392,8 +406,8 @@ def collect_pairing_evidence(
         if left in source_raw and right in destination_raw:
             old = donors.get(left)
             if old is None or old.size != len(source_raw[left]):
-                old = _decode(decoder, source_raw[left], left, source_image)
-            new = _decode(decoder, destination_raw[right], right, destination_image)
+                old = _decode(decoder, source_raw[left], left, None, probe=source_probe)
+            new = _decode(decoder, destination_raw[right], right, None, probe=destination_probe)
             if old is not None and new is not None and old.mnemonics == new.mnemonics:
                 callers.append((old, new))
                 anchors.add((left, right))

@@ -108,19 +108,26 @@ def _refuse_foreign(root: Path, backend: str) -> None:
             raise MetadataSetError(f"{relative} is not read by this project's {backend} metadata")
 
 
+def _toml_document_stores(root: Path) -> list[tuple[str, MetadataStore]]:
+    """Discovered TOML logical documents as (relative path, store), STATE included."""
+    stores = project_metadata_stores(root, backend="toml", recursive=True)
+    documents: list[tuple[str, MetadataStore]] = [
+        (store.path.relative_to(root).as_posix(), store) for store in stores
+    ]
+    if (root / STATE_PATH).is_file():
+        documents.append((STATE_PATH, _store(root, "toml", STATE_PATH)))
+    return documents
+
+
 def _logical_digests(root: Path, backend: str) -> dict[str, str]:
     if backend == "sqlite":
         database = root / DATABASE_FILENAME
         if not database.is_file():
             raise MetadataSetError(f"sqlite metadata requires {DATABASE_FILENAME}")
         return metadata_database_documents(database)
-    stores = project_metadata_stores(root, backend="toml", recursive=True)
-    documents = [store.path.relative_to(root).as_posix() for store in stores]
-    if (root / STATE_PATH).is_file():
-        documents.append(STATE_PATH)
     digests = {}
-    for relative in documents:
-        digest = _store(root, backend, relative).digest()
+    for relative, store in _toml_document_stores(root):
+        digest = store.digest()
         if digest is not None:
             digests[relative] = digest
     return digests
@@ -163,13 +170,26 @@ def describe_metadata(
     backend = backend or metadata_backend(root)
     if exclusive:
         _refuse_foreign(root, backend)
+    # A single-physical-file TOML document's logical digest is the SHA-256 of
+    # its bytes (``_hash_collection`` streams the lone file), so its physical
+    # file reuses that digest instead of re-reading and re-hashing the bytes.
+    single_file_doc: dict[str, str] = {}
     try:
-        documents = _logical_digests(root, backend)
-        if backend != "sqlite":
+        if backend == "sqlite":
+            documents = _logical_digests(root, backend)
             # The SQLite bulk reader already parsed every document to validate
             # the isolated database.
-            for relative in documents:
-                _store(root, backend, relative).read(f"{relative} metadata")
+        else:
+            documents = {}
+            for relative, store in _toml_document_stores(root):
+                digest = store.digest()
+                if digest is None:
+                    continue
+                documents[relative] = digest
+                fragments = toml_fragment_paths(store)
+                if len(fragments) == 1:
+                    single_file_doc[fragments[0].relative_to(root).as_posix()] = digest
+                store.read(f"{relative} metadata")
         files = _physical_files(root, backend, documents)
     except (OSError, ValueError) as exc:
         raise MetadataSetError(str(exc)) from exc
@@ -178,7 +198,9 @@ def describe_metadata(
             (
                 {
                     "path": path.relative_to(root).as_posix(),
-                    "sha256": sha256_file(path),
+                    "sha256": single_file_doc.get(
+                        path.relative_to(root).as_posix(), sha256_file(path)
+                    ),
                 }
                 for path in files
             ),
@@ -198,10 +220,14 @@ def read_metadata_documents(root: Path) -> dict[str, dict[str, Any]]:
     try:
         if backend == "sqlite":
             return read_metadata_database_documents(root / DATABASE_FILENAME)
-        return {
-            relative: _store(root, backend, relative).read(f"{relative} metadata")
-            for relative in _logical_digests(root, backend)
-        }
+        # Existence comes from the store's own read (absent reads as {}),
+        # not from ``_logical_digests``: hashing every document only to
+        # discard the digests re-read each file before parsing it.
+        documents: dict[str, dict[str, Any]] = {}
+        for relative, store in _toml_document_stores(root):
+            if store.exists():
+                documents[relative] = store.read(f"{relative} metadata")
+        return documents
     except (OSError, ValueError) as exc:
         raise MetadataSetError(str(exc)) from exc
 

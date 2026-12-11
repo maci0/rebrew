@@ -82,16 +82,29 @@ def compare_name_sets(expected: list[str], actual: list[str]) -> dict[str, Any]:
     return {"match": not missing and not added, "missing": missing, "added": added}
 
 
+#: XOR window for :func:`compare_bytes`: bounds the big-int temporaries to one
+#: chunk instead of whole-image copies (an 8 MiB image pinned three copies).
+_COMPARE_CHUNK_BYTES = 1 << 20
+
+
 def compare_bytes(expected: bytes, actual: bytes) -> dict[str, Any]:
     """Compare raw bytes; report the first differing offset (or length drift)."""
     if expected == actual:
         return {"match": True, "first_diff": None}
     # The first difference is the first nonzero byte of the XOR, found in C rather than one Python
-    # comparison per byte; with none, the shorter length is where they drift.
+    # comparison per byte; with none, the shorter length is where they drift. Chunked so a
+    # multi-megabyte image pins one window of temporaries, not whole-image big-int copies.
     size = min(len(expected), len(actual))
-    xor = int.from_bytes(expected[:size], "little") ^ int.from_bytes(actual[:size], "little")
-    first_diff = size - len(xor.to_bytes(size, "little").lstrip(b"\0"))
-    return {"match": False, "first_diff": first_diff}
+    for base in range(0, size, _COMPARE_CHUNK_BYTES):
+        end = min(base + _COMPARE_CHUNK_BYTES, size)
+        exp, act = expected[base:end], actual[base:end]
+        if exp == act:
+            continue
+        width = end - base
+        xor = int.from_bytes(exp, "little") ^ int.from_bytes(act, "little")
+        first_diff = base + width - len(xor.to_bytes(width, "little").lstrip(b"\0"))
+        return {"match": False, "first_diff": first_diff}
+    return {"match": False, "first_diff": size}
 
 
 def snapshot_binary(binary_path: Path) -> dict[str, Any]:

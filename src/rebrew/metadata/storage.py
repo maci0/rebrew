@@ -554,3 +554,14 @@ def clear_store_digest_memo() -> None:
     module = sys.modules.get("rebrew.metadata.files")
     if module is not None:
         module.clear_digest_stat_memo()
+
+
+def clear_store_parsed_members() -> None:
+    """Drop TOML backend parsed-member memo if loaded (see digest memo)."""
+    import sys
+
+    m = sys.modules.get("rebrew.metadata.files")
+    if m is not None:
+        f = getattr(m, "clear_parsed_members", None)
+        if f is not None:
+            f()

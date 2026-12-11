@@ -310,22 +310,27 @@ def repair_inventory_extents(
             rows[va] = row
             row_vas.append(va)
         retired: list[dict[str, Any]] = []
+        # One index pass over every extent_history: the replayed-retirement
+        # probe below used to rescan all rows per missing VA (O(retire *
+        # rows * history)); membership in this set is the same test.
+        retired_vas: set[int] = set()
+        for retained in rows.values():
+            history = retained.get("extent_history")
+            if not isinstance(history, list):
+                continue
+            for item in history:
+                if not isinstance(item, dict):
+                    continue
+                retired_rec = item.get("retired")
+                if isinstance(retired_rec, dict) and type(retired_rec.get("va")) is int:
+                    retired_vas.add(retired_rec["va"])
         for va in sorted(retire_list):
             if va not in rows:
                 # Replayed retirement (retry after lost response, crash-
                 # restart): converge only when a retained row's
                 # extent_history records retiring this address; a mistyped
                 # address inside an extent is still refused.
-                if any(
-                    isinstance(history, list)
-                    and any(
-                        isinstance(item, dict)
-                        and isinstance(item.get("retired"), dict)
-                        and item["retired"].get("va") == va
-                        for item in history
-                    )
-                    for history in (r.get("extent_history") for r in rows.values())
-                ):
+                if va in retired_vas:
                     retired.append(
                         {
                             "va": f"0x{va:x}",

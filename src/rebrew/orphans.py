@@ -206,16 +206,21 @@ def find_orphans(
     # and ``orphans prune`` / ``verify --prune-orphans`` would delete earned STATUS.
     known_vas: set[int] = set()
     structure_path = inventory_path_for(cfg.reversed_dir, cfg)
-    if structure_path.is_file():
-        try:
+    # A missing inventory is not an empty one, but only prune is guarded
+    # by split_prunable; `list` may still show candidates. They are
+    # unmeasured: known_vas is empty, so a live-but-unbound function
+    # looks orphaned. The CLI names this on every list verdict (see
+    # manage_orphans) rather than letting the count read as measured.
+    try:
+        if structure_path.is_file():
             known_vas.update(func.va for func in load_function_structure(structure_path))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise OrphanInventoryError(
-                f"Cannot read function inventory {structure_path.name}: {exc}. "
-                "Refusing to classify orphans — a corrupt inventory would make "
-                "every unreversed function look like an orphan and pruning "
-                "would delete earned STATUS."
-            ) from exc
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise OrphanInventoryError(
+            f"Cannot read function inventory {structure_path.name}: {exc}. "
+            "Refusing to classify orphans — a corrupt inventory would make "
+            "every unreversed function look like an orphan and pruning "
+            "would delete earned STATUS."
+        ) from exc
     export_vas: set[int] = set()
     for va in getattr(cfg, "dll_exports", {}) or {}:
         parsed = try_parse_int(va)
@@ -517,6 +522,16 @@ def manage_orphans(
         error_exit(str(exc), json_mode=json_output)
     total = len(fn_orphans) + len(data_orphans)
     support = support_orphans(cfg)
+    # Without the inventory, known_vas is empty and every unbound real
+    # function reads as an orphan. Prune refuses via split_prunable, but
+    # the list verdict must say it decides nothing measured.
+    inventory_missing = not inventory_path_for(cfg.reversed_dir, cfg).is_file()
+    inventory_note = (
+        "function inventory missing; orphan classification is unmeasured "
+        "(prune refuses until it exists)"
+        if inventory_missing
+        else None
+    )
 
     orphans = orphan_dicts(cfg, fn_orphans, data_orphans)
     if not prune:
@@ -525,18 +540,22 @@ def manage_orphans(
             paged = paged[:limit]
         truncated = page_truncated(total, offset, len(paged))
         if json_output:
-            json_print(
-                {
-                    "count": total,
-                    "offset": offset,
-                    "limit": limit,
-                    "truncated": truncated,
-                    "orphans": paged,
-                    "support_files": support,
-                    "pruned": 0,
-                }
-            )
+            payload: dict[str, Any] = {
+                "count": total,
+                "offset": offset,
+                "limit": limit,
+                "truncated": truncated,
+                "orphans": paged,
+                "support_files": support,
+                "pruned": 0,
+            }
+            if inventory_note is not None:
+                payload["inventory_missing"] = True
+                payload["warning"] = inventory_note
+            json_print(payload)
             return
+        if inventory_note is not None:
+            console.print(f"[yellow]warning:[/yellow] {inventory_note}")
         if total == 0 and not support:
             console.print("[green]No orphaned metadata blocks.[/green]")
             return

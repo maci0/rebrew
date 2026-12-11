@@ -46,7 +46,6 @@ import dataclasses
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
-lazy import contextlib
 lazy import io
 lazy import struct
 lazy from itertools import pairwise
@@ -914,11 +913,21 @@ def run_fixers(
         # Earlier fixers rewrite the headers (section RVAs/sizes, e_lfanew),
         # so the geometry parsed up front is stale for later fixers.
         # Re-parse the patched bytes (LIEF parses buffers directly) so each
-        # fixer sees the current layout; fall back to the stale view only
-        # when the intermediate bytes are momentarily unparsable.
-        with contextlib.suppress(ValueError):
+        # fixer sees the current layout. A failed re-parse must not silently
+        # reuse the stale view: that patches at pre-rewrite offsets and the
+        # report reads as a measured pass. Name it in this fixer's report
+        # (mirrors the unmeasured-alignment note) so the verdict says so.
+        stale_geometry = False
+        try:
             info_b = binary_info_from_bytes(bytes(built), built_path)
+        except ValueError:
+            stale_geometry = True
         report = FIXERS[name](built, meta, info_b)
+        if stale_geometry:
+            report.messages.append(
+                "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
+                "geometry -- result decides nothing about the current layout"
+            )
         report.changed = before != bytes(built)  # byte-diff is authoritative
         if alignment_unmeasured and name in ("data", "pe-metadata"):
             report.messages.append(

@@ -474,6 +474,18 @@ def run_single_flag_sweep(
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
 
+    if not results:
+        # An empty sweep searched nothing (already-expired deadline, every
+        # compile failed): reporting best_score=null / EXIT_MISMATCH reads
+        # the never-searched tier as "no combination matched". Refuse it
+        # as an error, like the empty lint verdict — the caller cannot
+        # distinguish "searched, nothing matched" from "never ran".
+        error_exit(
+            f"flag sweep for {p.symbol} produced no results: refusing an empty sweep verdict "
+            "(no combination was scored)",
+            json_mode=json_output,
+        )
+
     sim_res = None
     res = _build_candidate(
         p,

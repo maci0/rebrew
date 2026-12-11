@@ -495,8 +495,9 @@ def _run_candidate(
             and project_file(root, registry, "function registry").read_bytes() != renamed
         ):
             raise invalid_request("snapshot source changed during verification")
+        _skip_paths = {req.source, registry}
         for entry in req.files:
-            if entry.path in {req.source, registry}:
+            if entry.path in _skip_paths:
                 continue
             path = project_file(root, entry.path, "source file")
             size, digest = (

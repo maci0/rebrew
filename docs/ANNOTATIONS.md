@@ -98,7 +98,7 @@ source comments or rewrites obsolete blocks.
 | W025 | Opening brace violates `[project.lint] brace_style`. |
 | W026 | Indentation violates `[project.lint] indent_style`. |
 | W027 | Line exceeds `[project.lint] max_line_length` characters. |
-| W028 | A FUNCTION or STUB binding is absent from the inventory or points inside another function's span. Review it or run `rebrew binary functions --output <inventory>`. Earned EXACT and RELOC bindings are exempt, as are interior starts at or after the known end of the binding at the inventory span’s start. |
+| W028 | A FUNCTION or STUB binding is absent from the inventory or points inside another function's span. Review it or run `rebrew binary functions --output <inventory>`. Earned EXACT and RELOC bindings are exempt, as are interior starts at or after the known end of the binding at the inventory span's start. |
 | W029 | Per-function `cflags` that match the module preset or project fallback, or module presets that match project `compiler.cflags`. The check skips per-library overrides. `rebrew lint --fix` removes flagged fields. |
 | W030 | Function addresses for one target do not follow C definition order. |
 | W031 | A metadata store contains an unsupported format or field, malformed provenance or evidence, or evidence bound to a changed, missing, or ambiguous definition. |

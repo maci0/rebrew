@@ -172,6 +172,10 @@ def _row_from_bare_csv(va: int, rest: str) -> SymbolRow | None:
     following column as the name.  The remainder has no VA field of its
     own, so it is parsed as one synthetic record after a dummy VA cell.
     """
+    # Fast path: an unquoted remainder with no comma is one field verbatim;
+    # only a comma/quote shape needs the csv reader (and StringIO wrap).
+    if "," not in rest and '"' not in rest:
+        return SymbolRow(va=va, name=rest.strip()) if rest.strip() else None
     fields = next(csv.reader(io.StringIO(f"0,{rest}")), [])
     name = fields[1] if len(fields) > 1 else ""
     if not name.strip():

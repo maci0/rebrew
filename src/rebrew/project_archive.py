@@ -214,7 +214,18 @@ def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
     return raw.read(directory_size)
 
 
-def _is_zip(archive: Path) -> bool:
+def _zip_central_directory_bytes(archive: Path) -> bytes | None:
+    """The archive's central directory bytes, read once; None when there is none.
+
+    One open and one directory read serve both the zip test and the entry
+    bound below: each used to seek and read the directory (and, for an
+    empty one, the tail) again on its own open.
+    """
+    with archive.open("rb") as raw:
+        return _zip_central_directory(raw)
+
+
+def _is_zip(archive: Path, central: bytes | None) -> bool:
     """Whether *archive* is a zip, by its central directory rather than a signature scan.
 
     ``zipfile.is_zipfile`` accepts any end-record signature in the last 64 KiB
@@ -225,35 +236,32 @@ def _is_zip(archive: Path) -> bool:
     end record (and comment, when it has one) ends exactly at end of file,
     where the lookalike inside a tar is followed by tar block padding.
     """
+    if central is None:
+        return False
+    if central.startswith(_CENTRAL_SIGNATURE):
+        return True
+    if central:
+        return False
+    # Empty directory: the end record that located it must end at EOF.
     with archive.open("rb") as raw:
-        central = _zip_central_directory(raw)
-        if central is None:
-            return False
-        if central.startswith(_CENTRAL_SIGNATURE):
-            return True
-        if central:
-            return False
-        # Empty directory: the end record that located it must end at EOF.
         file_size = raw.seek(0, io.SEEK_END)
         tail_start = max(0, file_size - _END_RECORD.size - _MAX_COMMENT_BYTES)
         raw.seek(tail_start)
         tail = raw.read()
-        found = tail.rfind(_END_SIGNATURE)
-        if found < 0 or found + _END_RECORD.size > len(tail):
-            return False
-        comment_size = _END_RECORD.unpack_from(tail, found)[-1]
-        return bool(tail_start + found + _END_RECORD.size + comment_size == file_size)
+    found = tail.rfind(_END_SIGNATURE)
+    if found < 0 or found + _END_RECORD.size > len(tail):
+        return False
+    comment_size = _END_RECORD.unpack_from(tail, found)[-1]
+    return bool(tail_start + found + _END_RECORD.size + comment_size == file_size)
 
 
-def _refuse_too_many_zip_records(archive: Path) -> None:
+def _refuse_too_many_zip_records(central: bytes | None) -> None:
     """Refuse a zip whose central directory holds more than ``ARCHIVE_MAX_ENTRIES`` records.
 
     ``zipfile.ZipFile`` builds a ``ZipInfo`` for every record before any member can be
     refused, so the per-member count bounds nothing there.  Each record is stepped over by
     its length fields only, whatever count the end record claims; the walk stops at the bound.
     """
-    with archive.open("rb") as raw:
-        central = _zip_central_directory(raw)
     if central is None:
         return  # ZipFile names the damage
     position = records = 0
@@ -269,8 +277,9 @@ def _members(
     archive: Path,
 ) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Yield ``(name, is_dir, declared size, reader, refusal)`` per member; refusal is "" for an allowed type."""
-    if _is_zip(archive):
-        _refuse_too_many_zip_records(archive)
+    central = _zip_central_directory_bytes(archive)
+    if _is_zip(archive, central):
+        _refuse_too_many_zip_records(central)
         with zipfile.ZipFile(archive) as zipped:
             for info in zipped.infolist():
                 mode = (info.external_attr >> 16) & 0o170000 if info.create_system == 3 else 0

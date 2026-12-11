@@ -1548,8 +1548,15 @@ def lint_file(
                     seen_fn_mods.add(a.module)
         if needs_def_lines:
             anchored_defs = _recall_source_value("anchored_definitions_memo", text)
+            # Occurrence counts once per distinct name: counting inside the
+            # ``all`` rescanned the whole file per binding (O(bindings x size)).
+            if_counts = (
+                {a.name: text.count(f"{a.name}(") for a in bindings if a.is_function}
+                if "#if" in text
+                else {}
+            )
             if isinstance(anchored_defs, dict) and all(
-                a.name in anchored_defs and ("#if" not in text or text.count(f"{a.name}(") <= 1)
+                a.name in anchored_defs and (not if_counts or if_counts[a.name] <= 1)
                 for a in bindings
                 if a.is_function
             ):
