@@ -28,6 +28,7 @@ def scan_request(sample: tuple[WorkerConfig, dict]) -> tuple[WorkerConfig, dict]
     req.pop("backend")
     req["min_severity"] = "low"
     source = b"void vulnerable(char *dst, const char *src) { strcpy(dst, src); }\n"
+    assert config.filestore is not None
     digest, key = _store(config.filestore, source)
     req["files"].append(
         {"path": "src/mini/vulnerable.c", "digest": digest, "size": len(source), "key": key}
@@ -245,6 +246,7 @@ def test_refuses_unscanned_retained_file(
 def test_refuses_analysis_only_source_in_scan_tree(scan_request: tuple[WorkerConfig, dict]) -> None:
     config, req = scan_request
     data = b"void internal(char *p) { gets(p); }\n"
+    assert config.filestore is not None
     digest, key = _store(config.filestore, data)
     path = "src/mini/internal-analysis.c"
     capture = json.loads(req["analysis_manifest"])
