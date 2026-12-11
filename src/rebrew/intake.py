@@ -685,8 +685,9 @@ _FORMAT_PROBE: (
     tuple[str, tuple[int, int, int, int] | None, tuple[str | None, str | None]] | None
 ) = None
 #: Guards :data:`_FORMAT_PROBE` check-then-store: ops request threads call
-#: intake concurrently, and an unsynchronized swap can publish one binary's
-#: stamp with another's result.
+#: intake concurrently (free-threaded builds), and an unsynchronized swap
+#: can publish one binary's stamp with another's result — the shape
+#: ``rebrew.ops.staging._ipv6_nets`` locks.
 _FORMAT_PROBE_LOCK = threading.Lock()
 
 
@@ -715,6 +716,11 @@ def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
     except OSError, ValueError, FileNotFoundError:
         result = (None, None)
     with _FORMAT_PROBE_LOCK:
+        # A peer probe may have filled the slot while this one ran: keep the
+        # first store for this key+stamp so concurrent probes share one answer.
+        cached = _FORMAT_PROBE
+        if cached is not None and cached[0] == key and cached[1] == stamp:
+            return cached[2]
         _FORMAT_PROBE = (key, stamp, result)
     return result
 
