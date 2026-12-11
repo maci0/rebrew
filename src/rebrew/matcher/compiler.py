@@ -391,9 +391,17 @@ def refresh_docker_backed_profiles() -> frozenset[str]:
     long-lived process routes through its image instead of the host path.
     """
     global _DOCKER_BACKED_PROFILES
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    # Build then publish under the lock (same shape as ``refresh_flag_sets``):
+    # clearing to ``None`` first opened a window where a concurrent
+    # ``docker_backed_profiles`` reader rebuilt from a mid-refresh registry
+    # view, or the unlocked fast path kept serving the pre-refresh set after
+    # toolchains had already moved on.
+    cached = frozenset(n for n, s in TOOLCHAINS.items() if s.image is not None)
     with _DOCKER_BACKED_PROFILES_LOCK:
-        _DOCKER_BACKED_PROFILES = None
-    return docker_backed_profiles()
+        _DOCKER_BACKED_PROFILES = cached
+    return cached
 
 
 try:

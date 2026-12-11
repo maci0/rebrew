@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import threading
 from functools import lru_cache
-from typing import Literal, overload
+from typing import Any, Literal, overload
 lazy import math
 lazy import random
 lazy from collections.abc import Callable
@@ -361,18 +361,39 @@ ALL_MUTATIONS = _merge_entry_point_mutations()
 _MUTATIONS_LOCK = threading.Lock()
 
 
+def export_bindings(names: list[str]) -> dict[str, Any]:
+    """Snapshot of the named bindings under the mutations lock.
+
+    Used by :mod:`rebrew.matcher`'s lazy export fill so a concurrent
+    :func:`refresh_mutations` cannot leave the package holding a population
+    list that no longer matches :func:`mutate_code`.  *names* is typically
+    this module's ``__all__``; missing names are skipped (partial import).
+    """
+    with _MUTATIONS_LOCK:
+        return {name: globals()[name] for name in names if name in globals()}
+
+
 def refresh_mutations() -> list[Callable[..., str | None]]:
     """Re-run discovery and refresh the :data:`ALL_MUTATIONS` snapshot.
 
     Long-lived GA runs can pick up mutation plugins installed after startup
     without a restart."""
     global ALL_MUTATIONS
+    import sys
 
     merged = _merge_entry_point_mutations()
     with _MUTATIONS_LOCK:
         ALL_MUTATIONS = merged
         # The weight memo is positional over ALL_MUTATIONS.
         _mutation_weight_list.cache_clear()
+        # ``rebrew.matcher.__getattr__`` / ``_load_mutator_exports`` cache this
+        # list on the package; leave it pointing at the new snapshot so a
+        # concurrent ``from rebrew.matcher import ALL_MUTATIONS`` cannot keep
+        # serving the pre-refresh population while ``mutate_code`` uses the new
+        # one (``rng.choices`` length mismatch, or silent wrong operators).
+        pkg = sys.modules.get("rebrew.matcher")
+        if pkg is not None and "ALL_MUTATIONS" in pkg.__dict__:
+            pkg.__dict__["ALL_MUTATIONS"] = merged
     return list(merged)
 
 

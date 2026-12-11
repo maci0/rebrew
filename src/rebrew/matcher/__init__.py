@@ -193,8 +193,11 @@ def _load_mutator_exports() -> None:
             return
         mutator = import_module(".mutator", __name__)
         mut_all: list[str] = list(mutator.__all__)
-        for name in mut_all:
-            globals()[name] = getattr(mutator, name)
+        # ``export_bindings`` takes the mutations lock so ``ALL_MUTATIONS``
+        # cannot be a list a concurrent ``refresh_mutations`` has already
+        # replaced (refresh takes only that lock; no deadlock with LAZY).
+        for name, value in mutator.export_bindings(mut_all).items():
+            globals()[name] = value
         __all__ = list(dict.fromkeys([*__all__, *mut_all]))
         _mutator_loaded = True
 
@@ -202,12 +205,18 @@ def _load_mutator_exports() -> None:
 def __getattr__(name: str) -> Any:
     if name in _LAZY_EXPORTS:
         mod_name, attr = _LAZY_EXPORTS[name]
+        # Mutator names: load the whole batch first and return the published
+        # binding.  A single getattr+store before ``_load_mutator_exports``
+        # can return a pre-refresh ``ALL_MUTATIONS`` list while the package
+        # dict already holds the post-refresh snapshot (or the reverse).
+        if mod_name == ".mutator":
+            _load_mutator_exports()
+            if name in globals():
+                return globals()[name]
         mod = import_module(mod_name, __name__)
         value = getattr(mod, attr)
         with _LAZY_EXPORT_LOCK:
             globals()[name] = value
-        if mod_name == ".mutator":
-            _load_mutator_exports()
         return value
     # Packaged mut_* ops: do not load mutator for submodule names
     # (``from rebrew.matcher import compiler`` must raise so importlib can

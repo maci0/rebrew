@@ -746,7 +746,7 @@ def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> 
         md = get_cs(cs_arch, cs_mode, detail=True)
         insn = next(md.disasm(raw, 0, count=1), None)
         if insn is None or insn.size != len(raw):
-            hit = (0, 0)
+            computed = (0, 0)
         else:
             op0 = insn.opcode[0] if insn.opcode else 0
             if not (
@@ -755,11 +755,19 @@ def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> 
                 or (0xB8 <= op0 <= 0xBF)  # mov reg, imm32
             ):
                 op0 = 0
-            hit = (insn.modrm_offset, op0)
+            computed = (insn.modrm_offset, op0)
+        # Re-check under the lock: a peer worker may have filled this key
+        # while we ran detail disasm; reuse that entry and promote it so a
+        # duplicate insert at capacity does not churn an unrelated LRU victim.
         with _register_mask_insns_lock:
-            _register_mask_insns[key] = hit
-            if len(_register_mask_insns) > _REG_MASK_INSN_MAX:
-                _register_mask_insns.popitem(last=False)
+            hit = _register_mask_insns.get(key)
+            if hit is not None:
+                _register_mask_insns.move_to_end(key)
+            else:
+                hit = computed
+                _register_mask_insns[key] = hit
+                if len(_register_mask_insns) > _REG_MASK_INSN_MAX:
+                    _register_mask_insns.popitem(last=False)
     modrm_offset, op0 = hit
     if not modrm_offset and not op0:
         return norm
