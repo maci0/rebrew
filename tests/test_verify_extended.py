@@ -2179,10 +2179,12 @@ class TestRemoteServiceFailureIsNoVerdict:
         assert row["error"] == error.to_dict()
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == stored
         cached = load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg)
-        # No verdict was measured, so no cache row may serve one later.
-        # ``None`` (no cache file) is the only other absence; a present
-        # cache carrying 0x1000 would resurrect a stale verdict.
-        assert cached is None or cached.entries == {}
+        # No verdict was measured, so no cache row for 0x1000 may serve one
+        # later. ``None`` (no usable cache file) also satisfies this, but a
+        # present cache must not carry a 0x1000 row (a stale verdict would
+        # resurrect); unrelated rows are not this test's concern.
+        if cached is not None:
+            assert "0x00001000" not in cached.entries, cached.entries.keys()
 
     def test_batch_cache_patch_skips_a_service_failure(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

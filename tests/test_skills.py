@@ -70,13 +70,17 @@ class TestListSkills:
     def test_each_entry_has_name(self) -> None:
         for s in _list_skills():
             assert "name" in s
-            assert s["name"]
+            # Truthiness alone passes a whitespace-only name, which no
+            # ``find_skill`` lookup (exact match) can ever resolve.
+            assert s["name"] and s["name"].strip() == s["name"]
 
     def test_each_entry_has_description(self) -> None:
         for s in _list_skills():
             # Key presence alone also passes an empty description that the
-            # JSON list path would still publish as a blank skill blurb.
-            assert s.get("description")
+            # JSON list path would still publish as a blank skill blurb;
+            # whitespace-only is truthy and publishes the same blank.
+            description = s.get("description")
+            assert description and description.strip()
 
 
 class TestFindSkill:

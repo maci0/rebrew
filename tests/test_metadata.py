@@ -1415,6 +1415,12 @@ class TestCrossProcessMetadataLock:
             p.start()
         for p in procs:
             p.join(timeout=90)
+            if p.is_alive():
+                # A wedged worker must not outlive the test writing to
+                # tmp_path (and hang interpreter exit); kill it, then fail.
+                p.terminate()
+                p.join(timeout=10)
+            assert not p.is_alive(), "worker did not finish within 90s"
             assert p.exitcode == 0, f"worker exited {p.exitcode}"
 
         md = load_metadata(tmp_path)

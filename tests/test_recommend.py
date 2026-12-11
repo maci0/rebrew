@@ -149,7 +149,9 @@ class TestFlagConflicts:
             {0x1000: "a.c", 0x1100: "a.c", 0x1200: "b.c", 0x1300: "b.c"},
         )
         flag_conflicts(recs, {})
-        assert recs[0].command.startswith("rebrew source merge")
+        # Exact: a prefix check also passes a truncated ``rebrew source
+        # merge`` with no files/output, which the user cannot run.
+        assert recs[0].command == "rebrew source merge a.c b.c --output merged_tu0.c --consolidate"
 
 
 class TestHygieneLanes:

@@ -155,6 +155,7 @@ class TestSandboxLifecycle:
         t = threading.Thread(target=_worker)
         t.start()
         t.join(timeout=30)
+        assert not t.is_alive(), "worker thread did not finish within 30s"
         assert orphan and orphan[0].is_dir()
         assert orphan == dosbox._SANDBOXES
         mine = make_sandbox_dir("rebrew-test-reap-")
@@ -192,6 +193,7 @@ class TestSandboxLifecycle:
         worker = threading.Thread(target=_mint_only)
         worker.start()
         worker.join(timeout=30)
+        assert not worker.is_alive(), "worker thread did not finish within 30s"
         assert tokens and tokens[0] in dosbox._SANDBOX_OWNER
 
         live = make_sandbox_dir("rebrew-test-token-sweep-")
@@ -225,6 +227,8 @@ class TestSandboxLifecycle:
             t = threading.Thread(target=_worker)
             t.start()
             t.join(timeout=30)
+            assert not t.is_alive(), "worker thread did not finish within 30s"
+        assert len(seen) == 2, seen
         assert seen[0][0] != seen[1][0], "a token was reused across threads"
         assert seen[0][1] != seen[1][1], "a new thread reused a dead thread's sandbox"
         from rebrew.compiler.dosbox import release_sandbox
