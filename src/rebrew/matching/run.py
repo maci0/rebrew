@@ -1099,9 +1099,13 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     if total:
         console.print(ratio_bar(matched, total))
     if scored_count:
+        avg_score = summary["avg_score"]
+        best = summary["best_score"]
+        assert isinstance(avg_score, float)
+        assert isinstance(best, float)
         console.print(
-            f"  Score (0 = exact): avg {floor_places(score_mean, 2):.2f}, "
-            f"best {floor_places(best_score if best_score is not None else 0.0, 2):.2f}"
+            f"  Score (0 = exact): avg {floor_places(avg_score, 2):.2f}, "
+            f"best {floor_places(best, 2):.2f}"
         )
     for rec in records:
         mark = "[green]MATCH[/green]" if rec.get("matched") else "[dim]no match[/dim]"
