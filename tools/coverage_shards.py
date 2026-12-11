@@ -364,6 +364,13 @@ def _timing_records(out_dir: Path) -> list[Path]:
     )
 
 
+#: One-shot :func:`_timing_records` result for the next :func:`recorded_weights`
+#: call. ``main`` sets this after the ``--timings-dir`` nonempty check so that
+#: call does not glob the same directory again; cleared on consume or in a
+#: ``finally`` so a patched ``recorded_weights`` cannot leave a stale list.
+_REUSE_TIMING_RECORDS: list[Path] | None = None
+
+
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
@@ -376,10 +383,13 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     so stale records cannot silently demote files to the median and no
     timeless case counts as a measured zero.
     """
+    global _REUSE_TIMING_RECORDS
+    records = _REUSE_TIMING_RECORDS
+    _REUSE_TIMING_RECORDS = None
     weights: dict[Path, float] = {}
     resolved_cache: dict[str, Path | None] = {}
     known_files = _known_test_files(root)
-    for record in _timing_records(out_dir):
+    for record in records if records is not None else _timing_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
@@ -556,6 +566,7 @@ def main() -> int:
         if args.timings_dir is not None
         else out_dir
     )
+    global _REUSE_TIMING_RECORDS
     if args.timings_dir is not None:
         # An explicit (CI-restored) dir that is missing, unreadable, or empty
         # means the restore/upload contract broke: refuse, never size-fallback.
@@ -567,12 +578,20 @@ def main() -> int:
                 f"--timings-dir {timings_dir} does not exist; refusing to balance "
                 "by byte size alone (omit the flag for a first/local run)"
             )
-        if not _timing_records(timings_dir):
+        timing_records = _timing_records(timings_dir)
+        if not timing_records:
             parser.error(
                 f"--timings-dir {timings_dir} holds no junit records; refusing to "
                 "balance by byte size alone (omit the flag for a first/local run)"
             )
-    weights = recorded_weights(root, timings_dir)
+        # Offer the already-listed records so recorded_weights does not glob
+        # timings_dir again. Cleared below even when a test replaces the
+        # function, so a later real call cannot consume a stale list.
+        _REUSE_TIMING_RECORDS = timing_records
+    try:
+        weights = recorded_weights(root, timings_dir)
+    finally:
+        _REUSE_TIMING_RECORDS = None
     if args.timings_dir is not None and not weights:
         # Records were present (checked above) but none usable: unreadable,
         # stale, or every case dropped. Treat like an empty restore — never

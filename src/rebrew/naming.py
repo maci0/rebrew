@@ -610,8 +610,14 @@ def load_data(
             custom_syntax = bool(getattr(cfg, "address_comments", None))
             from rebrew.config import address_comments_for_file
             from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE, parse_address_anchors
+            from rebrew.metadata.bindings import source_bindings as bind_source_text
 
-            anchored_unindexed: list[Path] = []
+            # bind_source_text: this function's ``source_bindings`` parameter
+            # would shadow the binder that joins pre-read text with the store.
+            # Keep pre-read text for files that already parsed: a second
+            # ``iter_source_bindings`` pass would re-read each file from disk.
+            pending: list[tuple[Path, str, Any]] = []
+            parse_failed: list[Path] = []
             for cfile_str in unindexed:
                 cfile = Path(cfile_str)
                 try:
@@ -627,15 +633,16 @@ def load_data(
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
+                text = raw.decode("utf-8", errors="replace")
+                syntax = address_comments_for_file(
+                    cfile, module=module_name, project_root=project_root
+                )
                 try:
-                    anchors = parse_address_anchors(
-                        raw.decode("utf-8", errors="replace"),
-                        syntax=address_comments_for_file(
-                            cfile, module=module_name, project_root=project_root
-                        ),
-                    )
+                    anchors = parse_address_anchors(text, syntax=syntax)
                 except ValueError:
-                    anchored_unindexed.append(cfile)
+                    # Same refusal path as a full re-read: keep raising via
+                    # ``iter_source_bindings`` so callers still see SourceRefusal.
+                    parse_failed.append(cfile)
                     continue
                 if any(
                     a.kind not in DATA_KINDS
@@ -646,10 +653,35 @@ def load_data(
                     )
                     for a in anchors
                 ):
-                    anchored_unindexed.append(cfile)
-            if anchored_unindexed:
+                    pending.append((cfile, text, syntax))
+            for cfile, text, syntax in pending:
+                entries = bind_source_text(
+                    text,
+                    cfile,
+                    module_name,
+                    src_dir,
+                    metadata_root,
+                    project_root=project_root,
+                    with_prototypes=False,
+                    function_entries=metadata,
+                    data_entries={},
+                    preloaded_data_rows=[],
+                    include_evidence=False,
+                    syntax=syntax,
+                )
+                if not entries:
+                    continue
+                rel_name = _rel_display(cfile, _os.fspath(cfile))
+                for entry in entries:
+                    if entry.is_data or entry.va < floor:
+                        continue
+                    existing[entry.va] = _existing_row(rel_name, entry)
+                    covered_vas[entry.va] = rel_name
+                    if not target_key or _mod_key(entry.module or "") == target_key:
+                        source_vas.add(entry.va)
+            if parse_failed:
                 for cfile, entries in iter_source_bindings(
-                    anchored_unindexed,
+                    parse_failed,
                     target=module_name,
                     metadata_dir=metadata_root,
                     project_root=project_root,
@@ -679,7 +711,7 @@ def load_data(
     if lib_headers:
         for hfile_str in lib_headers:
             res_parent_str, fname = _resolve_parent_str(hfile_str)
-            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             proj_rel = (
                 _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
             )
