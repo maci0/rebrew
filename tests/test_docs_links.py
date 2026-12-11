@@ -64,22 +64,39 @@ def _doc_text(path: Path) -> str:
 
 def _strip_code_spans(line: str) -> str:
     """Blank out inline code so a C array literal is not read as a link."""
-
+    if "`" not in line:
+        return line
     return _CODE_SPAN.sub(lambda m: " " * len(m.group(0)), line)
+
+
+@cache
+def _all_links(path: Path) -> tuple[tuple[int, str, str], ...]:
+    """``(lineno, label, target)`` for every markdown link in one document.
+
+    One scan serves both gates: 65k lines paid the link regex twice.
+    Lines without ``[`` cannot hold a link.
+    """
+    found: list[tuple[int, str, str]] = []
+    for lineno, line in enumerate(_doc_text(path).splitlines(), 1):
+        if "[" not in line:
+            continue
+        found.extend(
+            (lineno, label, target) for label, target in _LINK.findall(_strip_code_spans(line))
+        )
+    return tuple(found)
 
 
 def _repository_links(path: Path) -> list[tuple[int, str, Path]]:
     base = ROOT if path == PROJECT_TEMPLATE else path.parent
     found: list[tuple[int, str, Path]] = []
-    for lineno, line in enumerate(_doc_text(path).splitlines(), 1):
-        for label, target in _LINK.findall(_strip_code_spans(line)):
-            bare = target.split("#", 1)[0]
-            if not bare or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
-                continue
-            resolved = _resolved_link(base, bare)
-            if ROOT not in resolved.parents:
-                continue
-            found.append((lineno, label or bare, resolved))
+    for lineno, label, target in _all_links(path):
+        bare = target.split("#", 1)[0]
+        if not bare or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
+            continue
+        resolved = _resolved_link(base, bare)
+        if ROOT not in resolved.parents:
+            continue
+        found.append((lineno, label or bare, resolved))
     return found
 
 
@@ -117,23 +134,22 @@ def _anchors(path: Path) -> frozenset[str]:
 def _anchored_links(path: Path) -> list[tuple[int, str, Path, str]]:
     base = ROOT if path == PROJECT_TEMPLATE else path.parent
     found: list[tuple[int, str, Path, str]] = []
-    for lineno, line in enumerate(_doc_text(path).splitlines(), 1):
-        for label, target in _LINK.findall(_strip_code_spans(line)):
-            if "#" not in target:
-                continue
-            bare, fragment = target.split("#", 1)
-            if not fragment or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
-                continue
-            resolved = (
-                _resolved_link(base, bare) if bare else _resolved_link(path.parent, path.name)
-            )
-            if resolved.suffix != ".md" or resolved.name in _EXCLUDED:
-                continue
-            try:
-                resolved.relative_to(ROOT)
-            except ValueError:
-                continue
-            found.append((lineno, label or target, resolved, unquote(fragment).lower()))
+    for lineno, label, target in _all_links(path):
+        if "#" not in target:
+            continue
+        bare, fragment = target.split("#", 1)
+        if not fragment or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
+            continue
+        resolved = (
+            _resolved_link(base, bare) if bare else _resolved_link(path.parent, path.name)
+        )
+        if resolved.suffix != ".md" or resolved.name in _EXCLUDED:
+            continue
+        try:
+            resolved.relative_to(ROOT)
+        except ValueError:
+            continue
+        found.append((lineno, label or target, resolved, unquote(fragment).lower()))
     return found
 
 

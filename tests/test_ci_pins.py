@@ -301,6 +301,12 @@ def _github_action_files() -> tuple[Path, ...]:
 
 
 @cache
+def _shipped_c_names() -> frozenset[str]:
+    """Shipped ``*.c`` basenames; C gates re-walk the same one-file tree."""
+    return frozenset(p.name for p in (ROOT / "src").rglob("*.c"))
+
+
+@cache
 def _tools_sh_files() -> tuple[Path, ...]:
     return tuple(sorted((ROOT / "tools").glob("*.sh")))
 
@@ -7185,7 +7191,7 @@ unshare() {
         assert "-fno-ident" in recipe
         assert "-Wdate-time" in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
-        shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
+        shipped = _shipped_c_names()
         assert shipped, "no shipped C source under src/"
         # No file the wheel ships is named by hand: a second hard-coded
         # .c would be the hand-kept list this gate exists to replace.
@@ -7220,7 +7226,7 @@ unshare() {
         shipped file is hard-coded in either recipe.
         """
         text = _makefile_text()
-        shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
+        shipped = _shipped_c_names()
         assert shipped, "no shipped C source under src/"
         for target in ("clang-format-check", "clang-tidy-check"):
             assert target in _makefile_prereqs("all"), target

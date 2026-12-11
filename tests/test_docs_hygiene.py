@@ -349,13 +349,19 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
 _SKILL_OUT_OF_SCOPE = {"resource", "skills", "schema", "ops"}
 
 
+@cache
+def _agent_skills_text() -> str:
+    """All bundled skill markdown; reuses the one read for every name check."""
+    skills_dir = ROOT / "src" / "rebrew" / "agent-skills"
+    return "\n".join(
+        p.read_text(encoding="utf-8", errors="replace") for p in skills_dir.rglob("*.md")
+    )
+
+
 def test_every_cli_command_covered_by_agent_skills() -> None:
     """Every workflow command appears in at least one bundled agent skill."""
     names = {c.name for c in BUILTIN_COMPONENTS}
-    skills_dir = ROOT / "src" / "rebrew" / "agent-skills"
-    skills_text = "\n".join(
-        p.read_text(encoding="utf-8", errors="replace") for p in skills_dir.rglob("*.md")
-    )
+    skills_text = _agent_skills_text()
     missing = sorted(n for n in names if n not in skills_text and n not in _SKILL_OUT_OF_SCOPE)
     assert not missing, (
         f"commands {missing} are not mentioned in any agent-skills markdown — "
@@ -833,7 +839,10 @@ def _external_allowlist(pkg: Path) -> set[str] | None:
 @cache
 def _import_statements(path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
     """The import statements of one module, at any nesting depth, parsed once per process."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    if "import" not in text:
+        return ()
+    tree = ast.parse(text)
     return tuple(n for n in iter_statements(tree) if isinstance(n, ast.Import | ast.ImportFrom))
 
 
@@ -845,29 +854,45 @@ def _package_py_files() -> tuple[Path, ...]:
     )
 
 
-def _imported_modules(pkg: Path) -> set[str]:
-    """Every ``rebrew.*`` module imported under ``pkg``, at any call depth.
+@cache
+def _files_by_top_package() -> dict[str, tuple[Path, ...]]:
+    """Packaged ``*.py`` grouped by top package; grouping once beats rescans."""
+    grouped: dict[str, list[Path]] = {}
+    for path in _package_py_files():
+        grouped.setdefault(path.relative_to(PACKAGE_ROOT).parts[0], []).append(path)
+    return {name: tuple(paths) for name, paths in grouped.items()}
+
+
+@cache
+def _file_imported_modules(path: Path) -> frozenset[str]:
+    """``rebrew.*`` modules one file imports, at any call depth."""
+    found: set[str] = set()
+    for node in _import_statements(path):
+        if isinstance(node, ast.ImportFrom):
+            if node.module == "rebrew":
+                # `from rebrew import utils` names rebrew.utils; a dunder
+                # (`__version__`) is a root-package attribute, not a module.
+                found.update(
+                    f"rebrew.{a.name}" for a in node.names if not a.name.startswith("__")
+                )
+            elif node.module and node.module.startswith("rebrew."):
+                found.add(node.module)
+        elif isinstance(node, ast.Import):
+            found.update(a.name for a in node.names if a.name.startswith("rebrew."))
+    return frozenset(found)
+
+
+@cache
+def _imported_modules(pkg_name: str) -> frozenset[str]:
+    """Every ``rebrew.*`` module imported under the named top package.
 
     A deferred import is still a dependency: ``catalog`` may pull in
     ``binary_loader`` inside a function, and the allowlist says so.
     """
     found: set[str] = set()
-    for path in _package_py_files():
-        if not path.is_relative_to(pkg):
-            continue
-        for node in _import_statements(path):
-            if isinstance(node, ast.ImportFrom):
-                if node.module == "rebrew":
-                    # `from rebrew import utils` names rebrew.utils; a dunder
-                    # (`__version__`) is a root-package attribute, not a module.
-                    found.update(
-                        f"rebrew.{a.name}" for a in node.names if not a.name.startswith("__")
-                    )
-                elif node.module and node.module.startswith("rebrew."):
-                    found.add(node.module)
-            elif isinstance(node, ast.Import):
-                found.update(a.name for a in node.names if a.name.startswith("rebrew."))
-    return found
+    for path in _files_by_top_package().get(pkg_name, ()):
+        found.update(_file_imported_modules(path))
+    return frozenset(found)
 
 
 def test_package_imports_stay_inside_their_allowlist() -> None:
@@ -886,7 +911,7 @@ def test_package_imports_stay_inside_their_allowlist() -> None:
         if allowlist is None:
             continue
         gated.append(pkg.name)
-        for module in sorted(_imported_modules(pkg)):
+        for module in sorted(_imported_modules(pkg.name)):
             target = module.removeprefix("rebrew.")
             if target == pkg.name or target.startswith(f"{pkg.name}."):
                 continue
