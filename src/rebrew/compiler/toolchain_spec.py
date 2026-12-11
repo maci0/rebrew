@@ -116,7 +116,12 @@ class ToolchainSpec:
             object.__setattr__(self, "arg_style", arg_style_from_str(self.arg_style))
         # ``bits`` is exact-matched (== 16 for the NE loop, in (None, 32) for
         # unshare); a typo like 61 read as 32-bit in init's arch derivation.
-        if self.bits is not None and self.bits not in (8, 16, 32, 64):
+        # Type first: ``32.0 in (8, 16, 32, 64)`` is True, so a float bits
+        # from an entry-point provider passed as a code model and serialized
+        # as ``32.0``; bool is an int subclass and must not pass as 1.
+        if self.bits is not None and (
+            type(self.bits) is not int or self.bits not in (8, 16, 32, 64)
+        ):
             raise ValueError(f"bits must be 8, 16, 32, or 64, got {self.bits!r}")
         # A dash-leading image would parse as a ``docker run`` flag where placed
         # positionally (``--`` terminators there are defence in depth only).

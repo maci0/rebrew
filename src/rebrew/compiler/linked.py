@@ -15,6 +15,7 @@ lazy from rebrew.compiler.toolchain import (
     bind_mount,
     containerd_image_id,
     docker_hardening_args,
+    finite_compile_timeout,
     image_runner_override,
     run_compiler_container,
 )
@@ -187,7 +188,13 @@ def _link_obj_docker(
         workdir=workdir,
         execution_backend=backend or None,
     )
-    timeout = getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or DEFAULT_COMPILE_TIMEOUT
+    # ``or default`` keeps inf (never expires), NaN (raises mid-run) and
+    # negatives (immediate kill) from a hand-mutated/hand-built config;
+    # ``finite_compile_timeout`` floors non-integral floats and clamps.
+    timeout = finite_compile_timeout(
+        getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT),
+        default=DEFAULT_COMPILE_TIMEOUT,
+    )
     r = run_compiler_container(cmd, cmd[cmd.index("--name") + 1], timeout, spec)
     if r.returncode != 0 or not Path(dll_path).exists():
         err = (r.stdout + "\n" + r.stderr).strip()

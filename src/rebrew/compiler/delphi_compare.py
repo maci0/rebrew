@@ -97,6 +97,13 @@ class _Span:
 
 def _segment_span(image: bytes, va: int, size: int) -> _Span:
     """The function at flat *va*, stopping at the segment's end (a shorter build gives less)."""
+    # ``va >> 16`` on a negative wraps the segment to 0/negative and
+    # ``va & 0xFFFF`` yields a plausible offset; ``size`` as bool/float
+    # silently compared a 1- or 10.9-byte span (float raised TypeError
+    # outside the EXTRACT_ERROR lane). A byte address/extent is a plain
+    # non-negative int or it is not a span at all.
+    if type(va) is not int or type(size) is not int or va < 0 or size < 0:
+        raise NeParseError(f"bad function span va={va!r} size={size!r}")
     index, start = (va >> _SEGMENT_SHIFT) + 1, va & _OFFSET_MASK
     segment = load_ne_segment(image, index)
     end = min(start + size, len(segment.raw))
