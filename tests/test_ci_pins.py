@@ -9907,6 +9907,11 @@ class TestBenchBuildModeGate:
         # ``timeout``/``nice``/``taskset`` ahead of ``cargo build``
         # prices that build the way ``time cargo build`` does.
         r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cargo|go|gradlew|gradle|mvn|zig|dotnet|xcodebuild|bazel|buck2?)\b"
+        # Same wrapper bridge for the configure-time generators and
+        # test runners: ``timeout 60 ninja`` / ``nice ctest`` price
+        # the planted tree the way ``time ninja`` does, so the
+        # posture branches above must see them as timed too.
+        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:ninja|samu|nmake|jom|meson|ctest|make|msbuild|cmake)\b"
     )
     _EXPORT_PYOPT = re.compile(
         r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
@@ -10031,6 +10036,13 @@ class TestBenchBuildModeGate:
         re.IGNORECASE,
     )
     _MSBUILD = re.compile(r"\bmsbuild(?:\.exe)?\b", re.IGNORECASE)
+    # Configure-time test runners over the planted tree: timed
+    # ``ctest`` / ``meson test`` after a wrong-mode configure price
+    # that build the way a timed ``ninja``/``cmake --build`` does.
+    _GENERATOR_TEST = re.compile(
+        r"\bctest\b|\bmeson\s+test\b",
+        re.IGNORECASE,
+    )
     # MSBuild configuration switch (``/p:Configuration=Debug`` or
     # ``-p:Configuration=Release``); last assignment wins like cmake
     # ``--config``. Timed msbuild must name Release: VS defaults to
@@ -10527,31 +10539,71 @@ class TestBenchBuildModeGate:
                     if _bad_generator:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
-                elif (
-                    re.search(
-                        r"\b(?:make|env)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
-                        line,
+                elif self._GENERATOR_TEST.search(line) is not None:
+                    # Timed ``ctest`` / ``meson test`` run the tree the
+                    # earlier configure planted: a split cmake Debug /
+                    # REBREW_DEBUG_INFO=ON / wrong CMAKE flags, split
+                    # CFLAGS, or meson debug buildtype above them
+                    # prices that wrong-mode build as shipped. Inline
+                    # mode tokens on the test line itself (``ctest``
+                    # takes no ``-O``; ``meson test`` re-runs setup
+                    # only with ``--reconfigure``/``--setup``) do not
+                    # reprice it, so only the inherited posture
+                    # decides, mirroring the generator branch. A
+                    # timed test naming no prior posture stays clean:
+                    # the gate names no unoptimized default for a
+                    # configure-time generator (the bare-default
+                    # probe pins that).
+                    _bad_generator_test = (
+                        any(self._c_flag_value_bad(_fval) for _fval in cmake_flag_values.values())
+                        or any(
+                            self._c_flag_value_bad(_fval) for _fval in env_c_flag_values.values()
+                        )
+                        or (cmake_build_type is not None and cmake_build_type != "Release")
+                        or cmake_debug_info is True
+                        or (meson_buildtype not in (None, "release") and "meson" in line)
                     )
-                    or re.search(r"\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=[^|;&]*\bmake\b", line)
-                    or (
-                        re.search(r"\bmake\b", line)
-                        and re.search(r"\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=", line)
+                    if _bad_generator_test:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
+                elif re.search(r"\bmake\b", line) and (
+                    (
+                        re.search(
+                            r"\b(?:make|env)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
+                            line,
+                        )
+                        or re.search(r"\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=[^|;&]*\bmake\b", line)
+                        or (
+                            re.search(r"\bmake\b", line)
+                            and re.search(r"\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=", line)
+                        )
                     )
-                ) and re.search(r"\bmake\b", line):
+                    or env_c_flag_values
+                ):
                     # Plain (non -C) timed make prices its tree through
                     # the command line / environment flags alone:
                     # ``time make CFLAGS=-O0 all`` and
                     # ``time env CFLAGS=-O0 make all`` never named
                     # ``cmake``/``ninja``/``cc`` and read clean. A
                     # shipped -O2 value stays clean; ``make -C`` is
-                    # owned by the generator branch above.
+                    # owned by the generator branch above. Only the
+                    # CFLAGS-family posture reaches a plain make: a
+                    # cmake/meson configure posture is per-tree (its
+                    # own generator rebuilds it), so an inline
+                    # ``-O2`` override on this make line decides ---
+                    # the old probe's ``time make CFLAGS=-O2`` after
+                    # a meson debug configure stays clean.
                     _inline_last: dict[str, str] = dict(_C_FLAGS_ENV_RE.findall(line))
                     _vals = list(_inline_last.values())
                     if not _vals:
-                        # No assignment on this line: an earlier exported
-                        # value still reaches this make.
+                        # No assignment on this line: an earlier
+                        # exported value still reaches this make ---
+                        # the split ``CFLAGS=-O0`` / untimed
+                        # ``make CFLAGS=-O0`` line (both tracked
+                        # into env_c_flag_values).
                         _vals = list(env_c_flag_values.values())
-                    if any(self._c_flag_value_bad(_fval) for _fval in _vals):
+                    _bad_plain_make = any(self._c_flag_value_bad(_fval) for _fval in _vals)
+                    if _bad_plain_make:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
                 if _msvc_line:
@@ -12409,6 +12461,51 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 18, offenders
+
+    def test_offenders_catch_split_posture_plain_make_and_generator_tests(
+        self, tmp_path: Path
+    ) -> None:
+        # Split CFLAGS above a plain timed ``make`` priced its tree
+        # through the inherited environment alone: the plain-make
+        # branch only fired when CFLAGS stood on the timed line, so
+        # ``CFLAGS=-O0`` / an untimed ``make CFLAGS=-O0`` above
+        # ``time make all`` read clean while the same posture above
+        # ``time ninja`` failed. Timed ``ctest`` / ``meson test``
+        # run the configure-planted tree the same way, and a
+        # ``timeout``/``nice``/``taskset`` ahead of ninja/ctest/
+        # meson/make/cmake named no ``_TIMED`` bridge driver, so
+        # those timed figures never reached a posture branch at
+        # all. Shipped clears (-O2, Release, release buildtype) and
+        # untimed lines stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "CFLAGS=-O0\n"
+            "time make all\n"
+            "hyperfine 'make all'\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "time ctest\n"
+            "time meson test\n"
+            "timeout 60 ctest\n"
+            "meson setup build --buildtype=debug\n"
+            "time meson test\n"
+            "nice meson test\n"
+            "CFLAGS=-O0\n"
+            "timeout 60 make all\n"
+            "time ninja\n"
+            "CFLAGS=-O2\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Release\n"
+            "meson setup build --buildtype=release\n"
+            "time make all\n"
+            "time ctest\n"
+            "time meson test\n"
+            "time ninja\n"
+            "make -C build\n"
+            "ctest\n"
+            "meson test\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
