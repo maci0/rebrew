@@ -17,28 +17,20 @@ from rebrew.binary.sections import (
 
 
 class TestTrimTrailingPadding:
-    def test_strips_padding(self) -> None:
-        assert trim_trailing_padding(b"\x55\x89\xe5\xcc\xcc") == 3
-
-    def test_all_padding(self) -> None:
-        assert trim_trailing_padding(b"\xcc\xcc\xcc") == 0
-
-    def test_no_padding(self) -> None:
-        assert trim_trailing_padding(b"\x55") == 1
-
-    def test_empty(self) -> None:
-        assert trim_trailing_padding(b"") == 0
+    @pytest.mark.parametrize(
+        ("data", "expected"),
+        [(b"\x55\x89\xe5\xcc\xcc", 3), (b"\xcc\xcc\xcc", 0), (b"\x55", 1), (b"", 0)],
+    )
+    def test_trailing_padding_length(self, data: bytes, expected: int) -> None:
+        assert trim_trailing_padding(data) == expected
 
 
 class TestIsAllPadding:
-    def test_all_padding(self) -> None:
-        assert is_all_padding(b"\xcc\x90\xcc") is True
-
-    def test_mixed(self) -> None:
-        assert is_all_padding(b"\xcc\x00") is False
-
-    def test_empty(self) -> None:
-        assert is_all_padding(b"") is True
+    @pytest.mark.parametrize(
+        ("data", "expected"), [(b"\xcc\x90\xcc", True), (b"\xcc\x00", False), (b"", True)]
+    )
+    def test_all_padding(self, data: bytes, expected: bool) -> None:
+        assert is_all_padding(data) is expected
 
     def test_custom_padding(self) -> None:
         assert is_all_padding(b"\xcc\x00", (0xCC, 0x00)) is True

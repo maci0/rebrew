@@ -14,26 +14,17 @@ from rebrew.catalog.models import (
 
 
 class TestParseInt:
-    def test_int_passthrough(self) -> None:
-        assert _parse_int(0x1000) == 0x1000
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [(0x1000, 0x1000), ("0x1000", 0x1000), ("4096", 4096)],
+    )
+    def test_parses_int_and_decimal_and_hex(self, value: object, expected: int) -> None:
+        assert _parse_int(value) == expected
 
-    def test_hex_string(self) -> None:
-        assert _parse_int("0x1000") == 0x1000
-
-    def test_decimal_string(self) -> None:
-        assert _parse_int("4096") == 4096
-
-    def test_invalid_raises(self) -> None:
+    @pytest.mark.parametrize("value", ["not-a-number", "1_0", "١٢"])
+    def test_rejects_invalid(self, value: str) -> None:
         with pytest.raises(ValueError, match="Cannot parse integer"):
-            _parse_int("not-a-number")
-
-    def test_underscores_rejected(self) -> None:
-        with pytest.raises(ValueError, match="Cannot parse integer"):
-            _parse_int("1_0")
-
-    def test_non_ascii_digits_rejected(self) -> None:
-        with pytest.raises(ValueError, match="Cannot parse integer"):
-            _parse_int("١٢")
+            _parse_int(value)
 
 
 class TestFunctionEntryFromDict:

@@ -14,14 +14,16 @@ from rebrew.naming import (
 
 
 class TestNormalizeName:
-    def test_imp_prefix(self) -> None:
-        assert normalize_name("__imp__printf") == "printf"
-
-    def test_cdecl_leading_underscore(self) -> None:
-        assert normalize_name("_func_a") == "func_a"
-
-    def test_stdcall_suffix(self) -> None:
-        assert normalize_name("_func@8") == "func"
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param("__imp__printf", "printf", id="imp_prefix"),
+            pytest.param("_func_a", "func_a", id="cdecl_leading_underscore"),
+            pytest.param("_func@8", "func", id="stdcall_suffix"),
+        ],
+    )
+    def test_decoration_stripped(self, raw: str, expected: str) -> None:
+        assert normalize_name(raw) == expected
 
     def test_vectorcall_and_fastcall_decoration(self) -> None:
         """``name@@N`` and ``@name@N`` are the same C name.
@@ -39,11 +41,15 @@ class TestNormalizeName:
         assert normalize_name("__imp") == "__imp"
         assert normalize_name("__imp_foo") == "foo"
 
-    def test_already_normal(self) -> None:
-        assert normalize_name("func_b") == "func_b"
-
-    def test_case_insensitive(self) -> None:
-        assert normalize_name("FUNC_A") == "func_a"
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param("func_b", "func_b", id="already_normal"),
+            pytest.param("FUNC_A", "func_a", id="case_insensitive"),
+        ],
+    )
+    def test_plain_name(self, raw: str, expected: str) -> None:
+        assert normalize_name(raw) == expected
 
     def test_unicode_nfc_nfd(self) -> None:
         # NFD (e + combining acute) and NFC (precomposed é) normalize identically
@@ -57,20 +63,18 @@ class TestNormalizeName:
 
 
 class TestParseByteDelta:
-    def test_small_diff(self) -> None:
-        assert parse_byte_delta("(2B diff)") == 2
-
-    def test_diff_with_colon(self) -> None:
-        assert parse_byte_delta("24B diff:") == 24
-
-    def test_vs_pattern(self) -> None:
-        assert parse_byte_delta("229B vs 205B") == 24
-
-    def test_none_for_unparseable(self) -> None:
-        assert parse_byte_delta("no delta here") is None
-
-    def test_empty_string(self) -> None:
-        assert parse_byte_delta("") is None
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("(2B diff)", 2, id="small_diff"),
+            pytest.param("24B diff:", 24, id="diff_with_colon"),
+            pytest.param("229B vs 205B", 24, id="vs_pattern"),
+            pytest.param("no delta here", None, id="none_for_unparseable"),
+            pytest.param("", None, id="empty_string"),
+        ],
+    )
+    def test_byte_delta(self, text: str, expected: int | None) -> None:
+        assert parse_byte_delta(text) == expected
 
     def test_oversized_counts_read_as_none(self) -> None:
         # A hand-edited blocker with thousands of digits must not raise

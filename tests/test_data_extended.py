@@ -191,26 +191,31 @@ class TestEmitExternDecl:
         """No declared type, no declaration: a `char` guess would clash with the real one in its TU."""
         assert _emit_extern_decl({"name": "g_buf"}) is None
 
-    def test_scalar_type(self) -> None:
-        assert _emit_extern_decl({"name": "g_x", "type": "int"}) == "extern int g_x;"
-
-    def test_array_type(self) -> None:
-        assert (
-            _emit_extern_decl({"name": "g_arr", "type": "unsigned char[16]"})
-            == "extern unsigned char g_arr[16];"
-        )
-
-    def test_struct_array_type(self) -> None:
-        assert (
-            _emit_extern_decl({"name": "g_rterrlist", "type": "struct rterr_entry[18]"})
-            == "extern struct rterr_entry g_rterrlist[18];"
-        )
-
-    def test_function_pointer_type(self) -> None:
-        assert (
-            _emit_extern_decl({"name": "g_hook", "type": "void (__cdecl *)(int)"})
-            == "extern void (__cdecl *g_hook)(int);"
-        )
+    @pytest.mark.parametrize(
+        ("name", "declared", "expected"),
+        [
+            pytest.param("g_x", "int", "extern int g_x;", id="scalar_type"),
+            pytest.param(
+                "g_arr", "unsigned char[16]", "extern unsigned char g_arr[16];", id="array_type"
+            ),
+            pytest.param(
+                "g_rterrlist",
+                "struct rterr_entry[18]",
+                "extern struct rterr_entry g_rterrlist[18];",
+                id="struct_array_type",
+            ),
+            pytest.param(
+                "g_hook",
+                "void (__cdecl *)(int)",
+                "extern void (__cdecl *g_hook)(int);",
+                id="function_pointer_type",
+            ),
+        ],
+    )
+    def test_decl_attaches_name_to_declarator(
+        self, name: str, declared: str, expected: str
+    ) -> None:
+        assert _emit_extern_decl({"name": name, "type": declared}) == expected
 
     def test_function_pointer_with_pointer_arguments(self) -> None:
         """The first `(*` group is the declarator; a later `void *` is not."""

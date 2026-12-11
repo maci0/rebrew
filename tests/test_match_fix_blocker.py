@@ -2,6 +2,8 @@
 
 from typing import Any
 
+import pytest
+
 from rebrew.compare.diff import classify_blockers
 
 # ---------------------------------------------------------------------------
@@ -23,34 +25,24 @@ def _make_insn(match: str, target_asm: str, cand_asm: str) -> dict[str, Any]:
 
 
 class TestClassifyBlockers:
-    def test_register_allocation(self) -> None:
-        summary = {"instructions": [_make_insn("RR", "mov eax, ecx", "mov edx, ecx")]}
-        # Exact list: membership alone also passes an extra spurious category.
-        assert classify_blockers(summary) == ["register allocation"]
-
-    def test_jump_condition_swap(self) -> None:
-        summary = {"instructions": [_make_insn("**", "jne 0x1234", "je 0x1234")]}
-        assert classify_blockers(summary) == ["jump condition swap"]
-
-    def test_loop_rotation(self) -> None:
-        summary = {"instructions": [_make_insn("**", "jmp 0x1234", "je 0x1234")]}
-        assert classify_blockers(summary) == ["loop rotation / branch layout"]
-
-    def test_zero_extend_pattern(self) -> None:
-        summary = {"instructions": [_make_insn("**", "xor eax, eax", "mov eax, 0")]}
-        assert classify_blockers(summary) == ["zero-extend pattern (xor vs mov)"]
-
-    def test_comparison_direction_swap(self) -> None:
-        summary = {"instructions": [_make_insn("**", "cmp eax, ecx", "cmp ecx, eax")]}
-        assert classify_blockers(summary) == ["comparison direction swap"]
-
-    def test_stack_frame_choice(self) -> None:
-        summary = {"instructions": [_make_insn("**", "push ebp", "sub esp, 4")]}
-        assert classify_blockers(summary) == ["stack frame choice (push vs sub esp)"]
-
-    def test_instruction_folding(self) -> None:
-        summary = {"instructions": [_make_insn("**", "lea eax, [ecx+4]", "mov eax, ecx")]}
-        assert classify_blockers(summary) == ["instruction folding (lea vs mov)"]
+    # Exact list per case: membership alone also passes an extra spurious category.
+    @pytest.mark.parametrize(
+        ("match", "target_asm", "candidate_asm", "expected"),
+        [
+            ("RR", "mov eax, ecx", "mov edx, ecx", "register allocation"),
+            ("**", "jne 0x1234", "je 0x1234", "jump condition swap"),
+            ("**", "jmp 0x1234", "je 0x1234", "loop rotation / branch layout"),
+            ("**", "xor eax, eax", "mov eax, 0", "zero-extend pattern (xor vs mov)"),
+            ("**", "cmp eax, ecx", "cmp ecx, eax", "comparison direction swap"),
+            ("**", "push ebp", "sub esp, 4", "stack frame choice (push vs sub esp)"),
+            ("**", "lea eax, [ecx+4]", "mov eax, ecx", "instruction folding (lea vs mov)"),
+        ],
+    )
+    def test_pattern_detected(
+        self, match: str, target_asm: str, candidate_asm: str, expected: str
+    ) -> None:
+        summary = {"instructions": [_make_insn(match, target_asm, candidate_asm)]}
+        assert classify_blockers(summary) == [expected]
 
     def test_exact_match_no_blockers(self) -> None:
         summary = {"instructions": [_make_insn("==", "mov eax, 1", "mov eax, 1")]}
