@@ -133,7 +133,14 @@ _CONFIRMATION = {
     "cache clear": "--force",
     "cfg target remove": "--force",
     "cfg module remove": "--force",
-    "coverage catalog": "--force",
+}
+
+# ``coverage catalog`` prompts only for its opt-in ``--fix-sizes`` metadata
+# write; the plain catalog read proceeds unattended in every mode, so a
+# blanket ``confirmation_bypass_arg`` would promise a refusal that never
+# happens. The conditional split is declared instead.
+_CONDITIONAL_CONFIRMATION = {
+    "coverage catalog": {"arg": "--fix-sizes", "bypass_arg": "--force"},
 }
 
 _REQUIRES_TTY = frozenset({"sync watch"})
@@ -913,6 +920,11 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         bypass in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
     ):
         entry["confirmation_bypass_arg"] = bypass
+    conditional = _CONDITIONAL_CONFIRMATION.get(path)
+    if conditional is not None and any(
+        conditional["arg"] in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
+    ):
+        entry["x-rebrew-conditional-confirmation"] = dict(conditional)
     return entry
 
 

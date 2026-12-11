@@ -1459,7 +1459,15 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         capture_invocation_args(ctx, args)
         if not ctx.resilient_parsing:
             args = _help_args(cmd, args, ctx)
-        return original_parse_for_output(ctx, args)
+        try:
+            return original_parse_for_output(ctx, args)
+        except BadOptionUsage as exc:
+            # The vendored parser raises these without a context, so the
+            # rich error renderer prints no Usage/Try lines. Bind the
+            # parsing context so every usage error names its command.
+            if exc.ctx is None:
+                exc.ctx = ctx
+            raise
 
     cmd.parse_args = parse_args_for_output
     if not getattr(cmd.format_help, "_rebrew_rich_help_hook", False):

@@ -218,7 +218,8 @@ _ROOT_EPILOG = (
     "Use rebrew help <command> or rebrew <command> --help for inputs and examples. Commands with --target use the project default unless you select another target; a final --target lists configured targets.\n\n"
     "Documentation in the rebrew repo https://github.com/maci0/rebrew/blob/main/docs/CLI.md\n\n"
     "Issues https://github.com/maci0/rebrew/issues\n\n"
-    "The schema command prints the clispec 0.3 document and stays JSON under -o text. Before any other subcommand, -o or --output selects auto, text, or json; auto stays text. After a command that writes a file, -o remains the destination path.\n\n"
+    "The schema command prints the clispec 0.3 document and stays JSON under -o text. Before any other subcommand, -o or --output selects auto, text, or json; auto stays text. "
+    "--help always prints text help on stdout, in every format. After a command that writes a file, -o remains the destination path.\n\n"
     "Exit codes: 0 success; 1 mismatch or failed check; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
 )
 
