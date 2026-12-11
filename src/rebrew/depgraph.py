@@ -339,6 +339,7 @@ def build_graph(
     from rebrew.utils import (
         is_racy_stat,
         posix_child,
+        posix_dir_prefix,
         preset_module_key,
         rel_display_path,
         resolved_path,
@@ -444,24 +445,6 @@ def build_graph(
     metadata_root_str = ""
     project_root_str = ""
 
-    def _rel_nfc(path_str: str, base_str: str) -> str:
-        child = posix_child(path_str, base_str)
-        rel = (
-            (child or ".")
-            if child is not None
-            else os.path.relpath(path_str, base_str).replace(sep, "/")
-        )
-        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
-
-    def _dir_rel(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
-        cached = cache.get(res_parent)
-        if cached is not None:
-            return cached
-        rel = _rel_nfc(res_parent, root_str)
-        prefix = "" if rel == "." else f"{rel}/"
-        cache[res_parent] = prefix
-        return prefix
-
     def _resolve_parent_str(path_str: str) -> tuple[str, str]:
         parent_str, _, fname = path_str.rpartition(sep)
         res_parent = dir_cache.get(parent_str)
@@ -524,14 +507,14 @@ def build_graph(
             cfile_str = os.fspath(cfile)
             res_parent, fname = _resolve_parent_str(cfile_str)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append(cfile)
                     continue
                 rows = file_index.get(meta_rel)
             else:
-                proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+                proj_rel = posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
                     unindexed.append(cfile)
                     continue
@@ -715,10 +698,10 @@ def build_graph(
             existing_header_rels.add(header_rel)
             existing_header_names.add(fname)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
+            proj_rel = posix_dir_prefix(res_parent, project_root_str, proj_rel_dir_cache) + fname_nfc
             lib_rows = lib_file_index.get(proj_rel)
             if not same_roots:
-                meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_dir_cache) + fname_nfc
                 extra = lib_file_index.get(meta_rel)
                 if lib_rows and extra:
                     seen_keys = {(r[0], r[1]) for r in lib_rows}

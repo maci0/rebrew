@@ -1821,7 +1821,6 @@ def collect_status(
     verified = sum(end - start for start, end in clipped_buckets["verified"])
     report.data_conflicting_verified_bytes = verified - report.data_verified_bytes
 
-    # Verify info
     if trusted is None:
         sources_arg: Any = source_strs
         report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)

@@ -32,6 +32,7 @@ groups its commonly used helpers by purpose.
 - **Host environment**: ``available_cpus``, ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
   ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file`` / ``files_equal``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
+  ``posix_child`` / ``posix_rel_nfc`` / ``posix_dir_prefix``,
   ``rel_display_path``
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
@@ -1604,6 +1605,33 @@ def _is_absolute_runtime_path(runtime: str) -> bool:
     ):
         return True
     return Path(runtime).is_absolute()
+
+
+def posix_rel_nfc(path_str: str, base_str: str) -> str:
+    """POSIX-relative path of *path_str* under *base_str*, NFC-normalized.
+
+    Uses :func:`posix_child` when *path_str* is under *base_str*; otherwise
+    falls back to ``os.path.relpath``. Non-ASCII results are NFC-normalized so
+    metadata keys match across NFD/NFC volumes.
+    """
+    child = posix_child(path_str, base_str)
+    rel = (
+        (child or ".")
+        if child is not None
+        else os.path.relpath(path_str, base_str).replace(os.sep, "/")
+    )
+    return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+
+
+def posix_dir_prefix(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
+    """Cached ``rel/`` prefix for a resolved parent directory under *root_str*."""
+    cached = cache.get(res_parent)
+    if cached is not None:
+        return cached
+    rel = posix_rel_nfc(res_parent, root_str)
+    prefix = "" if rel == "." else f"{rel}/"
+    cache[res_parent] = prefix
+    return prefix
 
 
 def posix_child(text: str, root: str) -> str | None:

@@ -52,7 +52,7 @@ lazy from rebrew.utils import (
     clip_span as clip_span,
 )
 lazy from rebrew.utils import (
-    posix_child as _posix_child,
+    posix_dir_prefix as _posix_dir_prefix,
 )
 lazy from rebrew.utils import (
     resolved_path as _resolved_path,
@@ -436,28 +436,10 @@ def load_data(
     )
     same_roots = project_root_str == metadata_root_str
 
-    def _rel_nfc(path_str: str, base_str: str) -> str:
-        child = _posix_child(path_str, base_str)
-        rel = (
-            (child or ".")
-            if child is not None
-            else _os.path.relpath(path_str, base_str).replace(_os.sep, "/")
-        )
-        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
-
     sep = _os.sep
     dir_cache: dict[str, str] = {}
     meta_rel_dir_cache: dict[str, str] = {}
     proj_rel_dir_cache: dict[str, str] = {}
-
-    def _dir_rel(res_parent_str: str, root_str: str, cache: dict[str, str]) -> str:
-        cached = cache.get(res_parent_str)
-        if cached is not None:
-            return cached
-        rel = _rel_nfc(res_parent_str, root_str)
-        prefix = "" if rel == "." else f"{rel}/"
-        cache[res_parent_str] = prefix
-        return prefix
 
     def _resolve_parent_str(path_str: str) -> tuple[str, str]:
         parent_str, _, fname = path_str.rpartition(sep)
@@ -576,7 +558,9 @@ def load_data(
         for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree):
             res_parent_str, fname = _resolve_parent_str(cfile_str)
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
-            meta_rel = _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            meta_rel = (
+                _posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+            )
             if same_roots:
                 if meta_rel not in indexed_files:
                     unindexed.append(cfile_str)
@@ -584,7 +568,8 @@ def load_data(
                 rows = file_index_get(meta_rel)
             else:
                 proj_rel = (
-                    _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+                    _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache)
+                    + fname_nfc
                 )
                 if meta_rel not in indexed_files and proj_rel not in indexed_lib_files:
                     unindexed.append(cfile_str)
@@ -732,11 +717,14 @@ def load_data(
         for hfile_str in lib_headers:
             res_parent_str, fname = _resolve_parent_str(hfile_str)
             fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-            proj_rel = _dir_rel(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+            proj_rel = (
+                _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
+            )
             lib_rows = lib_file_index.get(proj_rel)
             if not same_roots:
                 meta_rel = (
-                    _dir_rel(res_parent_str, metadata_root_str, meta_rel_dir_cache) + fname_nfc
+                    _posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache)
+                    + fname_nfc
                 )
                 extra = lib_file_index.get(meta_rel)
                 if lib_rows and extra:

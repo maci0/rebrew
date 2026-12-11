@@ -283,7 +283,6 @@ def mut_swap_if_else(s: str, rng: random.Random) -> str | None:
         cons = b_source[cons_node.start_byte : cons_node.end_byte]
         alt = b_source[alt_node.start_byte : alt_node.end_byte]
 
-        # Strip outer parens from cond if present to negate safely
         cond_inner = cond[1:-1] if cond.startswith(b"(") and cond.endswith(b")") else cond
 
         negated_cond = b"!(" + cond_inner + b")"
@@ -1712,7 +1711,6 @@ def mut_sink_return(s: str, rng: random.Random) -> str | None:
     if b"goto end;" not in b_source:
         return None
 
-    # Use regex since this is a multi-statement pattern
     all_m = list(RE_SINK_RETURN.finditer(b_source))
     if not all_m:
         return None
@@ -1777,7 +1775,6 @@ def mut_guard_clause(s: str, rng: random.Random) -> str | None:
     Changes: if(c){body;return x;} return y -> if(!c) return y; body; return x;
     """
     b_source = encode_source(s)
-    # Use regex for this complex multi-statement pattern
     all_m = list(RE_GUARD_CLAUSE.finditer(b_source))
     if not all_m:
         return None

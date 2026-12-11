@@ -2800,7 +2800,6 @@ def prepare_entries(
     if not cfg.target_binary.exists():
         error_exit(f"{cfg.target_binary} not found", json_mode=json_output)
 
-    # Filter out non-compilable annotations and deduplicate by VA
     unique_entries: list[SourceBinding] = []
     data_count = 0
     library_header_count = 0

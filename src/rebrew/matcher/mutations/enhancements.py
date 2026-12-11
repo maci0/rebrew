@@ -529,7 +529,6 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
     if var_name in b_source:
         return None
 
-    # C89: hoist declaration to function body top
     hoisted_decl = b"\n    int " + var_name + b";"
     new_stmt = (
         b_source[stmt.start_byte : extract_node.start_byte]
@@ -573,7 +572,6 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
     occurrences = list(_DEREF_PTR_ADDR_RE.finditer(body_bytes))
     if len(occurrences) < 2:
         return None
-    # Group by the absolute address; the address with the most repeats wins.
     by_addr: dict[bytes, list[re.Match[bytes]]] = {}
     for m in occurrences:
         addr_m = _HEX_ADDR_TAIL_RE.search(m.group(0))

@@ -186,7 +186,7 @@ def find_orphans(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_library_headers, iter_sources
-    from rebrew.utils import posix_child, read_source_text, resolved_path
+    from rebrew.utils import posix_dir_prefix, read_source_text, resolved_path
 
     # known_vas is the safety net that keeps unreversed-but-real functions
     # from looking like orphans.  An unreadable inventory must fail closed:
@@ -259,24 +259,6 @@ def find_orphans(
     meta_rel_cache: dict[str, str] = {}
     proj_rel_cache: dict[str, str] = {}
 
-    def _rel_nfc(path_str: str, base_str: str) -> str:
-        child = posix_child(path_str, base_str)
-        rel = (
-            (child or ".")
-            if child is not None
-            else os.path.relpath(path_str, base_str).replace(sep, "/")
-        )
-        return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
-
-    def _dir_rel(res_parent: str, root_str: str, cache: dict[str, str]) -> str:
-        cached = cache.get(res_parent)
-        if cached is not None:
-            return cached
-        rel = _rel_nfc(res_parent, root_str)
-        prefix = "" if rel == "." else f"{rel}/"
-        cache[res_parent] = prefix
-        return prefix
-
     def _path_rels(path: Path) -> tuple[str, str]:
         p_str = os.fspath(path)
         parent_str, _, fname = p_str.rpartition(sep)
@@ -285,10 +267,10 @@ def find_orphans(
             res_parent = os.fspath(resolved_path(Path(parent_str))) if parent_str else ""
             dir_cache[parent_str] = res_parent
         fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
-        meta_rel = _dir_rel(res_parent, metadata_root_str, meta_rel_cache) + fname_nfc
+        meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_cache) + fname_nfc
         if same_roots:
             return meta_rel, meta_rel
-        proj_rel = _dir_rel(res_parent, project_root_str, proj_rel_cache) + fname_nfc
+        proj_rel = posix_dir_prefix(res_parent, project_root_str, proj_rel_cache) + fname_nfc
         return meta_rel, proj_rel
 
     def _norm_stored(raw: Any) -> str:

@@ -225,9 +225,6 @@ def resolve_build_params(
     meta = read_function_fields(seed_c, metadata_dir=cfg.metadata_dir)
     compile_cfg = cfg
 
-    # Use shared helper for compiler env resolution: the returned msvc_env
-    # IS msvc_env_from_config(cfg) (the old code computed it a second time
-    # and discarded the helper's copy).
     cl_resolved, inc_resolved, msvc_env, cc = resolve_compiler_env(cfg)
     # Per-library / per-function toolchain override: the nearest
     # rebrew-libraries.toml (walk-up from the source dir) or the function's
@@ -755,10 +752,8 @@ def run_single_toolchain_sweep(
     toolchains, not_installed = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
-    # Catalog + IAT region are constant across toolchains: computed once,
-    # not per iteration (the old code called build_iat_region inside the
-    # loop and passed name_to_va via a getattr that never existed, so reloc
-    # targets were never validated: a wrong-callee source could tag "EXACT").
+    # Catalog + IAT region are constant across toolchains: compute once so
+    # reloc targets are validated (a wrong-callee source must not tag EXACT).
     from rebrew.compare.coff_reloc import build_name_to_va
 
     name_to_va = build_name_to_va(p.cfg)

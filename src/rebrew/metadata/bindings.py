@@ -568,7 +568,6 @@ class SourceBinding:
         if not self.is_data and self.size <= 0:
             errors.append(f"Invalid SIZE: {self.size}")
 
-        # Validate CFLAGS if present (optional; falls back to the target default)
         if self.cflags.strip():
             flags = self.cflags.strip().split()
             warnings.extend(

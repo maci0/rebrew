@@ -674,7 +674,6 @@ def mut_split_switch(s: str, rng: random.Random) -> str | None:
     switch_head = b"switch " + b_source[cond_node.start_byte : cond_node.end_byte]
 
     case_nodes, default_node, before_default, _ = _partition_switch_cases(body_node)
-    # Need at least 3 cases to make splitting worthwhile
     if len(case_nodes) < 3:
         return None
 
