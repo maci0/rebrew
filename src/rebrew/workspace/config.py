@@ -127,10 +127,27 @@ def walk_up_to_root(start: Path | str) -> Path | None:
                 if _WALK_UP_CACHE.get(key) is hit:
                     del _WALK_UP_CACHE[key]
     found, stamps = _walk_up_uncached(candidate)
+    # Refuse to publish a walk whose stamps already disagree with disk
+    # (rewrite during the walk): otherwise a slow walk that started on an
+    # older tree can finish after a peer's fresher publish and clobber it
+    # with a stale ``(stamps, found)`` until the next hit-path revalidation
+    # (same live-stamp guard as the COFF / project-toml memos).
+    current = candidate
+    for stamp in stamps:
+        if _walk_up_stamp(current) != stamp:
+            return found
+        if stamp is not None:
+            break
+        current = current.parent
     with _WALK_UP_LOCK:
-        _WALK_UP_CACHE[key] = (stamps, found)
-        while len(_WALK_UP_CACHE) > _WALK_UP_MAX:
-            _WALK_UP_CACHE.popitem(last=False)
+        peer = _WALK_UP_CACHE.get(key)
+        # Do not clobber a peer with different stamps: that peer may be the
+        # fresher walk that saw a rewrite we raced. Identical stamps (or an
+        # empty slot) are safe to publish; the hit path still revalidates.
+        if peer is None or peer[0] == stamps:
+            _WALK_UP_CACHE[key] = (stamps, found)
+            while len(_WALK_UP_CACHE) > _WALK_UP_MAX:
+                _WALK_UP_CACHE.popitem(last=False)
     return found
 
 
