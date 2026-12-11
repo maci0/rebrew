@@ -1474,8 +1474,9 @@ def compile_source(
         )
     for index, flag in enumerate(flags_list):
         # Match the service's flag cap and fingerprint by measuring and
-        # sending each flag in NFC-normalized UTF-8 form.
-        flag = unicodedata.normalize("NFC", flag)
+        # sending each flag in NFC-normalized UTF-8 form. ASCII flags are
+        # already NFC; skip normalize on the common /O2-style path.
+        flag = flag if flag.isascii() else unicodedata.normalize("NFC", flag)
         flags_list[index] = flag
         _require_utf8(flag, "flag")
         flag_bytes = len(flag.encode("utf-8"))

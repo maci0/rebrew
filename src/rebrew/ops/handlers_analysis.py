@@ -925,7 +925,9 @@ def target_name(display_name: str) -> str:
     # mid-word, yielding two target names for one file (``Cafe\u0301``
     # -> ``Cafe`` vs ``Caf\u00e9`` -> ``Caf``).  ASCII-digit test: the stem
     # is ``[A-Za-z0-9_]`` only, so ``str.isdigit`` cannot see a non-ASCII digit.
-    stem = TARGET_UNSAFE.sub("_", Path(unicodedata.normalize("NFC", display_name)).stem)
+    # ASCII display names are already NFC; skip normalize on the common path.
+    name = display_name if display_name.isascii() else unicodedata.normalize("NFC", display_name)
+    stem = TARGET_UNSAFE.sub("_", Path(name).stem)
     stem = stem.strip("_") or "target"
     return f"t_{stem}" if "0" <= stem[0] <= "9" else stem
 

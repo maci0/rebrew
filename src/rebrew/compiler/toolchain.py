@@ -37,7 +37,6 @@ lazy import shutil
 lazy import subprocess
 lazy import tempfile
 lazy import tomllib
-lazy import unicodedata
 lazy import uuid
 lazy from collections.abc import Callable, Iterable, Mapping
 lazy from pathlib import Path, PurePosixPath
@@ -73,6 +72,7 @@ lazy from rebrew.utils import (
     container_oci_runtime,
     container_runtime,
     find_install_tool,
+    fold_ident,
     run_process_group,
 )
 
@@ -1368,13 +1368,14 @@ def _match_binary(directory: Path, binary: str) -> Path | None:
     """Case-insensitive match of *binary* in *directory*, tolerating a ``.exe``
     suffix (vendored Windows trees store ``CL.EXE`` / ``cl.exe`` while specs
     name the binary ``cl``)."""
-    norm_bin = unicodedata.normalize("NFC", binary).casefold()
+    # fold_ident skips NFC on ASCII names (the common ``cl`` / ``CL.EXE`` path).
+    norm_bin = fold_ident(binary)
     want = {norm_bin, norm_bin + ".exe"}
     try:
         # Sorted: two entries can fold to one name (cl.exe / CL.EXE) on a
         # case-sensitive tree; readdir order must not pick the compiler.
         for entry in sorted(directory.iterdir()):
-            if entry.is_file() and unicodedata.normalize("NFC", entry.name).casefold() in want:
+            if entry.is_file() and fold_ident(entry.name) in want:
                 return entry
     except OSError as exc:
         # An unreadable tree is not "no compiler here": the caller falls
@@ -1410,7 +1411,7 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
     # (MSVC 1.52's toolchain/msvc/1.52-win16/BIN/CL.EXE would otherwise never
     # resolve).
     if spec.host_bin:
-        norm_host_bin = unicodedata.normalize("NFC", spec.host_bin).casefold()
+        norm_host_bin = fold_ident(spec.host_bin)
         try:
             # Direct child first, then product trees nested one level
             # deeper (VC98/Bin for MSVC 6 master and SP5, Vc7/bin for 7.0/7.1,
@@ -1418,10 +1419,7 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
             parents = [host] + [w for w in sorted(host.iterdir()) if w.is_dir()]
             for parent in parents:
                 for entry in sorted(parent.iterdir()):
-                    if (
-                        entry.is_dir()
-                        and unicodedata.normalize("NFC", entry.name).casefold() == norm_host_bin
-                    ):
+                    if entry.is_dir() and fold_ident(entry.name) == norm_host_bin:
                         hit = _match_binary(entry, spec.binary)
                         if hit is not None:
                             return hit

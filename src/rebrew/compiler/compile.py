@@ -1853,8 +1853,10 @@ def _compile_via_recompile(
     # The service stores flags in NFC and caps that form's UTF-8 bytes, and
     # the job Intent below hashes the flag list.  Normalize once here so the
     # Intent names the compile the service fingerprints, instead of a
-    # decomposed spelling the service rewrites.
-    all_flags = [unicodedata.normalize("NFC", flag) for flag in all_flags]
+    # decomposed spelling the service rewrites. ASCII flags are already NFC.
+    all_flags = [
+        flag if flag.isascii() else unicodedata.normalize("NFC", flag) for flag in all_flags
+    ]
     # A misspelled socket must refuse here rather than route over TCP (the
     # key gate above only runs on some paths). Same parser ``cfg effective``
     # reports, so the two agree.

@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 lazy import filecmp
 lazy import shutil
-lazy import unicodedata
 lazy from typing import Any
 
 import typer
@@ -530,6 +529,7 @@ def prune_stale_stubs(
     """
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.anchors import address_comment
+    from rebrew.metadata.document import nfc_module
     from rebrew.metadata.functions import delete_entries_batch, identity_file, load_metadata
 
     previous = (
@@ -561,7 +561,7 @@ def prune_stale_stubs(
     # One read of the function table. get_entry copies its row, so a stub
     # each paid for a copy of fields this loop only compares.
     metadata = load_metadata(meta_base, deepcopy=False)
-    module_key = unicodedata.normalize("NFC", target_module_name)
+    module_key = nfc_module(target_module_name)
     # Explicit module: comment format does not depend on the stub path, so
     # resolve once instead of re-walking the project config per candidate.
     syntax = address_comments_for_file(src_dir / "fcn.c", module=target_module_name)
