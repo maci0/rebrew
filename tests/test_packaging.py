@@ -1645,6 +1645,23 @@ class TestCycloneDxSbom:
         assert "timestamp" not in unstamped["metadata"]
         validate_bom(unstamped)
 
+    def test_sbom_cli_writes_without_an_installed_project(self, tmp_path: Path) -> None:
+        import json
+        import subprocess
+        import sys
+
+        output = tmp_path / "sbom.json"
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "tools/generate_sbom.py", "-o", str(output)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads(output.read_text(encoding="utf-8"))["bomFormat"] == "CycloneDX"
+
     def test_epoch_past_9999_is_refused_before_build(self) -> None:
         """A 12-digit epoch fits the length check but not a timestamp.
 
