@@ -637,6 +637,16 @@ _HEX_LITERAL_RE = re.compile(r"0x([0-9a-f]+)")
 _FIRST_HEX_PRINTED = 10
 
 
+def _every_image_address_prints_hex(starts: list[int]) -> bool:
+    """Whether every image address in *starts* prints in hex.
+
+    *starts* comes from :func:`_merged_ranges`, sorted ascending, so the
+    smallest address decides; checking any later start alone would pass
+    an image that also holds a decimal-printed address below 10.
+    """
+    return bool(starts) and starts[0] >= _FIRST_HEX_PRINTED
+
+
 def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
     """Whether :func:`_prints_image_address` decides which instructions to decode.
 
@@ -646,9 +656,19 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
     return (
         info.arch in ("x86_32", "x86_64")
         and info.format != "ne"
-        and bool(starts)
-        and starts[0] >= _FIRST_HEX_PRINTED
+        and _every_image_address_prints_hex(starts)
     )
+
+
+def _screens_x86_64_operands(info: BinaryInfo, starts: list[int]) -> bool:
+    """Whether the operand screen decides x86-64 instructions to decode.
+
+    Same hex-printing condition as :func:`_screens_operands`; x86-64 also
+    passes RIP-relative operands through the screen (see
+    :func:`_prints_image_address`), whose displacement prints in decimal
+    below 10.
+    """
+    return info.arch == "x86_64" and info.format != "ne" and _every_image_address_prints_hex(starts)
 
 
 def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bool:

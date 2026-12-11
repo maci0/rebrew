@@ -772,7 +772,7 @@ def _profile(
             "experimental image requires HOME=/home/rebrew and WINEPREFIX=/opt/wineprefix"
         )
 
-    def _mount(dest: str, mtype: str, src: str, options: list[str] | None = None) -> dict[str, Any]:
+    def _mount(src: str, mtype: str, dest: str, options: list[str] | None = None) -> dict[str, Any]:
         entry: dict[str, Any] = {"destination": dest, "type": mtype, "source": src}
         if options is not None:
             entry["options"] = list(options)
@@ -781,28 +781,28 @@ def _profile(
     rw_bind = ["rbind", "rw", "nosuid", "nodev"]
     ro_bind = ["rbind", "ro", "nosuid", "nodev"]
     profile_mounts: list[dict[str, Any]] = [
-        _mount("/proc", "proc", "proc"),
-        _mount("/dev", "tmpfs", "tmpfs", ["nosuid", "strictatime", "mode=755", "size=65536k"]),
+        _mount("proc", "proc", "/proc"),
+        _mount("tmpfs", "tmpfs", "/dev", ["nosuid", "strictatime", "mode=755", "size=65536k"]),
         _mount(
+            "devpts",
+            "devpts",
             "/dev/pts",
-            "devpts",
-            "devpts",
             ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"],
         ),
         _mount(
-            "/dev/shm",
-            "tmpfs",
             "shm",
+            "tmpfs",
+            "/dev/shm",
             ["nosuid", "noexec", "nodev", "mode=1777", "size=65536k"],
         ),
         # A same-path project under /tmp must not be hidden by this mount.
-        _mount("/tmp", "tmpfs", "tmpfs", ["nosuid", "nodev", "mode=1777"]),
-        _mount(destination, "bind", str(resolved_workdir), rw_bind),
+        _mount("tmpfs", "tmpfs", "/tmp", ["nosuid", "nodev", "mode=1777"]),
+        _mount(str(resolved_workdir), "bind", destination, rw_bind),
         *(
-            _mount(d, "bind", str(bundle / "rootfs") + d, rw_bind)
+            _mount(str(bundle / "rootfs") + d, "bind", d, rw_bind)
             for d in ("/opt/wineprefix", "/home/rebrew")
         ),
-        *(_mount(d, "bind", str(Path(s).resolve()), ro_bind) for s, d in mounts),
+        *(_mount(str(Path(s).resolve()), "bind", d, ro_bind) for s, d in mounts),
     ]
     return {
         "ociVersion": "1.0.0",
