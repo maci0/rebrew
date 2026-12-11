@@ -212,7 +212,12 @@ class TestXrefsCli:
         full = CliRunner().invoke(app, ["--json", str(path), va])
         assert full.exit_code == 0, full.output
         all_refs = cli_payload(full)["refs"]
-        assert len(all_refs) >= 2
+        # Probe plants a push and an and_mem xref; ``>= 2`` also passes after
+        # one kind regresses out while pagination still has something to page.
+        assert [(r["kind"], r["from_va"]) for r in all_refs] == [
+            ("push", 4198405),
+            ("and_mem", 4198433),
+        ]
         result = CliRunner().invoke(app, ["--json", "--offset", "0", "--limit", "1", str(path), va])
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)

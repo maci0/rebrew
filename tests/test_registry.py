@@ -598,7 +598,7 @@ class TestMutationRegistry:
             mutator._mutation_weight_list.cache_clear()
 
     def test_entry_point_mutation_added(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.matcher.mutator import _merge_entry_point_mutations
+        from rebrew.matcher.mutator import _BUILTIN_MUTATIONS, _merge_entry_point_mutations
 
         def _mut_plugin(s: str, rng: Any) -> str | None:
             return None
@@ -612,7 +612,9 @@ class TestMutationRegistry:
         )
         merged = _merge_entry_point_mutations()
         assert any(m is _mut_plugin for m in merged)
-        assert len(merged) > 100  # packaged operators still present
+        # ``> 100`` also passes a merge that dropped dozens of packaged
+        # operators while still looking "plural" beside the plugin.
+        assert len(merged) == len(_BUILTIN_MUTATIONS) + 1
 
     def test_refresh_mutations_resets_weight_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Weighted mutate_code after a refresh that adds a plugin must not
@@ -681,7 +683,7 @@ class TestMutationRegistry:
     def test_entry_point_conflict_skipped_with_warning(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from rebrew.matcher.mutator import _merge_entry_point_mutations
+        from rebrew.matcher.mutator import _BUILTIN_MUTATIONS, _merge_entry_point_mutations
 
         def _mut_plugin(s: str, rng: Any) -> str | None:
             return None
@@ -700,7 +702,9 @@ class TestMutationRegistry:
         with caplog.at_level("WARNING", logger="rebrew.matcher.mutator"):
             merged = _merge_entry_point_mutations()
         assert not any(m is _mut_plugin for m in merged)  # skipped
-        assert len(merged) > 100  # packaged operators intact
+        # ``> 100`` also passes a truncated packaged set that still looks
+        # "intact" after the duplicate plugin was refused.
+        assert len(merged) == len(_BUILTIN_MUTATIONS)
         assert any("duplicate" in r.message for r in caplog.records)
 
     def test_module_without_attr_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1988,7 +1988,16 @@ class TestPackagedDataFiles:
         skills = PKG / "agent-skills"
         assert skills.is_dir()
         skill_mds = list(skills.glob("*/SKILL.md"))
-        assert len(skill_mds) >= 6, skill_mds
+        # ``>= 6`` also passes after a packaged skill directory is dropped
+        # while six other SKILL.md files still exist under agent-skills/.
+        assert {path.parent.name for path in skill_mds} == {
+            "rebrew-data-analysis",
+            "rebrew-ghidra-sync",
+            "rebrew-init",
+            "rebrew-intake",
+            "rebrew-matching",
+            "rebrew-workflow",
+        }
 
     def test_vendored_toolchains_manifest_ships(self) -> None:
         """The toolchain source pins are read from this file at run time."""
@@ -2590,7 +2599,13 @@ class TestInstalledWheelAssetRuntime:
         )
         data = cli_payload(run_proc)
         skills = data.get("items", [])
-        assert len(skills) >= 6, f"Expected >= 6 packaged skills, got {len(skills)}"
-        names = {s["name"] for s in skills}
-        assert "rebrew-workflow" in names
-        assert "rebrew-matching" in names
+        # Presence of two names beside ``>= 6`` also passes after a third
+        # packaged skill is omitted from the wheel's agent-skills tree.
+        assert {s["name"] for s in skills} == {
+            "rebrew-data-analysis",
+            "rebrew-ghidra-sync",
+            "rebrew-init",
+            "rebrew-intake",
+            "rebrew-matching",
+            "rebrew-workflow",
+        }
