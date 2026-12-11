@@ -359,6 +359,10 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_toolchain_roundtrip.py",
         "test_toolchain_withdrawn.py",
         "test_vendor.py",
+        "test_memory_cap.py",
+        "test_pak_extract.py",
+        "test_session_cache.py",
+        "test_thread_util.py",
     }
 )
 

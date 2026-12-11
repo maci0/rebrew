@@ -382,12 +382,12 @@ class CoeffectScope:
         """
         if self._closed:
             return
-        for field in ("needs", "provides"):
-            keys = getattr(component, field, None)
+        for attr in ("needs", "provides"):
+            keys = getattr(component, attr, None)
             if not isinstance(keys, tuple) or not all(isinstance(key, str) and key for key in keys):
-                raise ComponentError(f"component {field} must be a tuple of nonempty service keys")
+                raise ComponentError(f"component {attr} must be a tuple of nonempty service keys")
             if len(set(keys)) != len(keys):
-                raise ComponentError(f"component {field} contains duplicate service keys")
+                raise ComponentError(f"component {attr} contains duplicate service keys")
         apply_target = inspect.getattr_static(component, "apply", None)
         if _is_coroutine_callable(apply_target):
             name = _callable_name(component)

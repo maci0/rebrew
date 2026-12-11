@@ -1470,6 +1470,7 @@ def include_closure_cache(path: Path) -> Generator[None]:
             with contextlib.suppress(OSError):
                 atomic_write_bytes(path, raw, mode=0o600, durable=False)
 
+
 def _decode_include_closure(value: Any) -> _Closure | None:
     """Restore tuples from JSON, treating malformed proof rows as misses."""
     if not isinstance(value, list) or len(value) != 5:

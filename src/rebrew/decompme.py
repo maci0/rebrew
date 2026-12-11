@@ -1005,10 +1005,7 @@ def _resolve_annotation(
     # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
     # ``is not None``, not truthiness: ``--size 0`` must not fall through to the
     # annotation (``0 or ann_size`` would silently keep a positive SIZE).
-    if size_override is not None:
-        size = size_override
-    else:
-        size = try_parse_int(ann.size or 0) or 0
+    size = size_override if size_override is not None else try_parse_int(ann.size or 0) or 0
     if size <= 0:
         raise ValueError(
             f"function 0x{ann.va:08x} has no size — add a SIZE annotation or pass --size"
