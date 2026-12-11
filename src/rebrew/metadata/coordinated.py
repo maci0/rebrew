@@ -102,6 +102,9 @@ def coordinated_inputs(
             source_stats[path] = path.stat()
         except OSError:
             source_stats[path] = None
+    # Hoist the managed-name set out of the per-path loop: it is a constant
+    # frozenset, so re-fetching/re-testing it per source was pure overhead.
+    managed_names = managed_metadata_filenames()
     for path in sorted({*resolved_sources, *(resolved_path(p) for p in watched or [])}):
         stat = source_stats.get(path)
         if stat is None and path not in source_stats:
@@ -111,7 +114,7 @@ def coordinated_inputs(
                 stat = None
         result[str(path)] = (
             metadata_store(path).digest()
-            if path.name in managed_metadata_filenames()
+            if path.name in managed_names
             else sha256_file(path)
             if stat is not None and S_ISREG(stat.st_mode)
             else None
@@ -132,7 +135,7 @@ def coordinated_inputs(
         result["discovery:" + str(root)] = hashlib.sha256(
             json.dumps(names).encode("utf-8")
         ).hexdigest()
-    for name in sorted(managed_metadata_filenames()):
+    for name in sorted(managed_names):
         store = metadata_store(directory / name)
         result[str(directory / name)] = store.digest()
     config = metadata_store(directory / "rebrew-functions.toml").root / "rebrew-project.toml"

@@ -250,6 +250,7 @@ DATA_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "link_symbol": str,
 }
 DATA_METADATA_FIELDS = frozenset(key.upper() for key in DATA_METADATA_FIELD_TYPES)
+_SORTED_DATA_METADATA_FIELDS_LOWER: list[str] = sorted(k.lower() for k in DATA_METADATA_FIELDS)
 
 #: Data verification verdicts written by ``verify --data``, strongest first.
 #: EXACT: the link map puts the symbol at its reference VA and its bytes match.
@@ -272,6 +273,7 @@ DATA_STATUSES: frozenset[str] = frozenset(
         DATA_STATUS_UNCHECKED,
     }
 )
+_SORTED_DATA_STATUSES: list[str] = sorted(DATA_STATUSES)
 
 
 def data_status_bucket(status: object) -> str:
@@ -358,7 +360,7 @@ def validate_data_field(key: str, value: Any) -> Any:
     if not key or key.upper() not in DATA_METADATA_FIELDS or key != key.lower():
         raise ValueError(
             f"unknown data metadata field {key!r} "
-            f"(expected one of {sorted(k.lower() for k in DATA_METADATA_FIELDS)})"
+            f"(expected one of {_SORTED_DATA_METADATA_FIELDS_LOWER})"
         )
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
@@ -386,7 +388,7 @@ def validate_data_field(key: str, value: Any) -> Any:
         value = value.strip().upper()
         if value not in DATA_STATUSES:
             raise ValueError(
-                f"invalid data STATUS {value!r}: not one of {', '.join(sorted(DATA_STATUSES))}"
+                f"invalid data STATUS {value!r}: not one of {', '.join(_SORTED_DATA_STATUSES)}"
             )
         return value
     if key == "updated_at" and value.strip():

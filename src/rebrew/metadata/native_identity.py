@@ -86,12 +86,16 @@ def record_native_identity(
     directory = resolve_metadata_dir(directory)
     path = directory / METADATA_FILENAME
     with metadata_write_lock(directory, METADATA_FILENAME):
-        if metadata_store(path).digest() != expected_digest:
+        # One store/digest serves the gate and every echo of this path in
+        # expected_inputs: metadata_store() re-resolves the backend (project
+        # lookup) and digest() re-hashes/re-queries the whole document, so
+        # per-input calls were N+1 on the same store.
+        store = metadata_store(path)
+        store_digest = store.digest()
+        if store_digest != expected_digest:
             raise ValueError("native identity metadata changed since review")
         for input_path, digest in expected_inputs.items():
-            if (
-                metadata_store(path).digest() if input_path == path else input_digest(input_path)
-            ) != digest:
+            if (store_digest if input_path == path else input_digest(input_path)) != digest:
                 raise ValueError(f"native identity input changed: {input_path}")
         doc = load_metadata_for_write(
             path,

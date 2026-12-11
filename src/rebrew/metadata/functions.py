@@ -405,6 +405,11 @@ strings); ``skip`` accepts the truthy spellings the readers understand.
 
 METADATA_FIELDS = frozenset(key.upper() for key in METADATA_FIELD_TYPES)
 _LOWER_METADATA_FIELDS = frozenset(METADATA_FIELD_TYPES)
+#: Pre-sorted spellings for error messages: validate_*_field runs per field
+#: in batch writers, so re-sorting the constant on every rejection re-sorts
+#: O(F log F) to build one message. Derived once at import.
+_SORTED_METADATA_FIELDS: list[str] = sorted(METADATA_FIELDS)
+_SORTED_KNOWN_STATUSES: list[str] = sorted(KNOWN_STATUSES)
 
 #: Native integration fields: (local attribute, direction). STATUS is absent.
 SYNC_FIELD_RULES: dict[str, dict[str, tuple[str, str]]] = {
@@ -588,7 +593,7 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
         key = key.casefold()
         if key not in _METADATA_FIELDS_LOWER:
             raise ValueError(
-                f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
+                f"unknown metadata field {key!r} (expected one of {_SORTED_METADATA_FIELDS})"
             )
     if key == "similarity":
         # Finite gate on floats only: math.isfinite raises OverflowError on
@@ -642,7 +647,7 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
         canonical = workspace_canonical_status(value)
         if canonical and canonical not in KNOWN_STATUSES:
             raise ValueError(
-                f"unknown STATUS {canonical!r} (expected one of {sorted(KNOWN_STATUSES)})"
+                f"unknown STATUS {canonical!r} (expected one of {_SORTED_KNOWN_STATUSES})"
             )
         return canonical
     if key == "blocker_delta":
@@ -781,6 +786,7 @@ PROVENANCE_TAGS: frozenset[str] = frozenset(
         "verify",
     }
 )
+_SORTED_PROVENANCE_TAGS: list[str] = sorted(PROVENANCE_TAGS)
 
 
 def stamp_provenance(
@@ -895,7 +901,7 @@ def set_fields_batch(
             if tag and tag not in PROVENANCE_TAGS:
                 raise ValueError(
                     f"field update for {module!r} 0x{va_int:x} names unknown "
-                    f"provenance tag {tag!r}, not in {sorted(PROVENANCE_TAGS)}"
+                    f"provenance tag {tag!r}, not in {_SORTED_PROVENANCE_TAGS}"
                 )
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
             changed = False
@@ -1361,7 +1367,7 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
                 _reject_reserved_field(key, _DELETE_STATUS_ERROR)
                 if not isinstance(key, str) or key.upper() not in METADATA_FIELDS:
                     raise ValueError(
-                        f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
+                        f"unknown metadata field {key!r} (expected one of {_SORTED_METADATA_FIELDS})"
                     )
                 if key in entry:
                     del entry[key]
@@ -1539,7 +1545,7 @@ def remove_field(directory: Path | str | Any, va: int, key: str, module: str) ->
     _reject_reserved_field(key, _DELETE_STATUS_ERROR)
     if key not in _LOWER_METADATA_FIELDS:
         raise ValueError(
-            f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
+            f"unknown metadata field {key!r} (expected one of {_SORTED_METADATA_FIELDS})"
         )
     return _delete_field(directory, va, key, module=module)
 
@@ -1729,7 +1735,7 @@ def update_statuses_batch(
             # typo lint E004 rejects.
             if new_status not in KNOWN_STATUSES:
                 raise ValueError(
-                    f"unknown STATUS {new_status!r} (expected one of {sorted(KNOWN_STATUSES)})"
+                    f"unknown STATUS {new_status!r} (expected one of {_SORTED_KNOWN_STATUSES})"
                 )
             # as_metadata_int: bare int(True)->1 and int(12.9)->12 would earn a
             # STATUS under the wrong address.
