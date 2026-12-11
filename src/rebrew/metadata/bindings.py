@@ -622,8 +622,18 @@ class SourceBinding:
 # Parsers
 # ---------------------------------------------------------------------------
 
+#: Stack bytes each of these types pushes under MSVC x86 stdcall/fastcall/
+#: vectorcall decoration (``_name@N`` / ``@name@N`` / ``name@@N``). Missing
+#: spellings fell through to :data:`_STDCALL_DEFAULT_SIZE` (4) and minted the
+#: wrong symbol: ``void __stdcall foo(long double x)`` became ``_foo@4``
+#: instead of ``_foo@8``, and the same for ``int64_t`` / ``DOUBLE`` /
+#: ``DWORD64``. Keep this set aligned with the 8-byte names in
+#: ``rebrew.data.layout._TYPE_SIZES`` plus ``long double`` (MSVC's 8-byte
+#: long double) and the Windows ``DOUBLE`` typedef.
 _STDCALL_TYPE_SIZES: dict[str, int] = {
     "double": 8,
+    "DOUBLE": 8,
+    "long double": 8,
     "__int64": 8,
     "unsigned __int64": 8,
     "signed __int64": 8,
@@ -635,6 +645,14 @@ _STDCALL_TYPE_SIZES: dict[str, int] = {
     "signed long long int": 8,
     "LONGLONG": 8,
     "ULONGLONG": 8,
+    "DWORDLONG": 8,
+    "DWORD64": 8,
+    "INT64": 8,
+    "UINT64": 8,
+    "LONG64": 8,
+    "ULONG64": 8,
+    "int64_t": 8,
+    "uint64_t": 8,
 }
 _STDCALL_DEFAULT_SIZE = 4  # int, char, short, pointers, etc. all push 4 bytes
 _INDIRECT_DECLARATOR_TYPES = frozenset(

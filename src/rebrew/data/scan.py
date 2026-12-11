@@ -44,6 +44,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     replace_lone_surrogates,
+    try_parse_int,
 )
 lazy from rebrew.workspace.config import walk_up_to_root
 
@@ -67,7 +68,10 @@ def _target_pointer_size(info: Any) -> int:
         return _DEFAULT_PTR_SIZE
     if getattr(info, "format", "") == "ne":
         return 4
-    size = int(getattr(info, "pointer_size", 0) or 0)
+    # try_parse_int: bare int() truncates 8.9 to 8 and turns True into 1,
+    # inventing a 1-byte pointer width that is not in _PTR_FMT and then
+    # silently falling through to the arch preset.
+    size = try_parse_int(getattr(info, "pointer_size", 0)) or 0
     if size in _PTR_FMT:
         return size
     arch = str(getattr(info, "arch", "") or "")
@@ -214,8 +218,15 @@ class DispatchTable:
 
     @property
     def coverage(self) -> float:
-        """Fraction of entries that have been resolved (0.0–1.0)."""
-        return self.resolved / self.num_entries if self.num_entries else 0.0
+        """Fraction of entries that have been resolved (0.0–1.0).
+
+        Floored in integers like :meth:`to_dict` and verify coverage: a float
+        share of 199/200 can round up to 1.0 and claim a fully resolved table.
+        """
+        total = self.num_entries
+        if not total:
+            return 0.0
+        return (self.resolved * 1_000_000 // total) / 1_000_000
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of the table; ``coverage`` is floored, never rounded up."""
