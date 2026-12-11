@@ -28,7 +28,8 @@ lazy from rebrew.compiler.compile import effective_compile_flags
 lazy from rebrew.compiler.image_headers import ImageHeaders
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import ProjectConfig, load_config, target_module
-lazy from rebrew.metadata.functions import identity_file, load_metadata
+lazy from rebrew.metadata.bindings import function_rows_for_file
+lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.rewrite_gate import (
     apply_verified_rewrite,
     reviewed_link_check,
@@ -813,13 +814,18 @@ def _plan(
         # any() avoids resolving every file to build a set discarded at once.
         if not any(resolved_source == resolved_path(file) for file in files):
             continue
-        rel = identity_file(source, cfg.metadata_dir)
+        # File-indexed rows: scanning the whole store for one relative path
+        # paid O(functions) per configured target on every cast review.
+        metadata = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
         rows = [
             row
-            for (owner, _), row in load_metadata(
-                cfg.metadata_dir, deepcopy=False, slim=True
-            ).items()
-            if owner == module and row.get("file") == rel
+            for owner, _va, row in function_rows_for_file(
+                source,
+                cfg.metadata_dir,
+                metadata,
+                project_root=getattr(cfg, "root", None),
+            )
+            if owner == module
         ]
         overrides = {
             resolve_compile_overrides(

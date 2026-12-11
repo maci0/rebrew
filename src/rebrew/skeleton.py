@@ -1757,7 +1757,9 @@ def main(
 
     va_int = parse_va(va_str, json_mode=json_output)
 
-    ghidra_entry = next((func for func in ghidra_funcs if func.va == va_int), None)
+    # Index by VA: a linear scan over a large structure.json paid O(inventory)
+    # for one lookup on every skeleton invocation.
+    ghidra_entry = {func.va: func for func in ghidra_funcs}.get(va_int)
 
     size: int
     ghidra_name: str
@@ -1767,15 +1769,16 @@ def main(
     else:
         # Fall back to the discovery inventory: many real functions
         # (e.g. recently added CRT ones) exist only there, not in the Ghidra
-        # cache.  Use the registry's canonical size when available.
-        from rebrew.catalog import build_function_registry, cached_function_list
+        # cache.  Look up one VA with the same filters as the full registry
+        # instead of rebuilding it.
+        from rebrew.catalog import lookup_registry_entry
 
         try:
-            reg_entry = build_function_registry(
-                cached_function_list(cfg),
+            reg_entry = lookup_registry_entry(
                 cfg,
-                getattr(cfg, "target_binary", None),
-            ).get(va_int)
+                va_int,
+                bin_path=getattr(cfg, "target_binary", None),
+            )
         except OSError, ValueError, KeyError:
             reg_entry = None  # no usable inventory — fall through to not-found
         if reg_entry and reg_entry["canonical_size"] > 0:

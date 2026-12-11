@@ -28,11 +28,12 @@ def review_native_identity(
 ) -> dict[str, Any]:
     """Require full code, exact typed operands and complete literals before trust."""
     metadata_path = cfg.metadata_dir / METADATA_FILENAME
-    metadata_raw, binary_raw, object_raw = (
-        metadata_store(metadata_path).snapshot(),
-        cfg.target_binary.read_bytes(),
-        obj.read_bytes(),
-    )
+    # One binary load feeds both the content digest and the proof parse;
+    # a separate read_bytes() then load_binary() re-read the whole image.
+    metadata_raw = metadata_store(metadata_path).snapshot()
+    binary = load_binary(cfg.target_binary)
+    binary_raw = binary.data
+    object_raw = obj.read_bytes()
     if metadata_raw is None:
         raise ValueError("native identity requires function metadata")
     inputs = {
@@ -49,9 +50,6 @@ def review_native_identity(
     if entry.get("kind") != "LIBRARY" or type(entry.get("size")) is not int or entry["size"] <= 0:
         raise ValueError("select a library metadata row with a complete positive SIZE")
     function = object_function(object_raw, symbol, entry["size"])
-    binary = load_binary(cfg.target_binary)
-    if binary.data != binary_raw:
-        raise ValueError("binary changed during native identity review")
     if not any(
         s.is_code_section and s.va <= va and va + entry["size"] <= s.va + min(s.size, s.raw_size)
         for s in binary.sections.values()

@@ -25,7 +25,7 @@ lazy from rebrew.binary.analysis import (
     reachable_code,
     scan_references,
 )
-lazy from rebrew.catalog import cached_function_list
+lazy from rebrew.catalog import cached_function_by_va
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import (
     extract_bytes_at_va,
@@ -181,14 +181,11 @@ def collect_source_units(cfg: ProjectConfig) -> dict[str, Any]:
         if row.get("file") and row.get("name"):
             key = (str(row["file"]), str(row["name"]))
             bindings.setdefault(key, []).append({"module": target_module_name, "va": va})
-    # try_parse_int: bare int() truncates a float VA (12.9 -> 12) and
-    # invents VA 1 from a bool if a corrupt inventory ever reaches here.
-    functions: dict[int, dict[str, Any]] = {}
-    for f in cached_function_list(cfg):
-        parsed_va = try_parse_int(f.get("va"))
-        if parsed_va is None or parsed_va < 0:
-            continue
-        functions[parsed_va] = dict(f)
+    # cached_function_by_va already keeps typed integer VAs; copying from the
+    # indexed map avoids re-parsing every inventory row's VA on each report.
+    functions: dict[int, dict[str, Any]] = {
+        va: dict(f) for va, f in cached_function_by_va(cfg).items()
+    }
     for (target_module_name, va), row in rows.items():
         if target_module_name != module:
             continue
