@@ -207,7 +207,7 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh \
-            default-jdk build-essential nasm patch pkg-config libjson-c-dev clang cmake binutils openssl
+            default-jdk build-essential nasm patch pkg-config libjson-c-dev clang cmake ninja-build binutils openssl
           bash tools/ci_install_rust.sh
           openssl version
           nasm -v
@@ -216,6 +216,7 @@ jobs:
           pkg-config --modversion json-c
           clang --version
           cmake --version
+          ninja --version
           objdump --version
           nm --version
           strip --version

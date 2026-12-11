@@ -4826,7 +4826,7 @@ class TestCiPins:
         """
         text = _makefile_text()
         assert "python -c" not in text, "move the check into tools/ and call it"
-        for script in ("require_extras.py", "release_check.py"):
+        for script in ("require_extras.py", "release_check.py", "ruff_runnable.py"):
             assert (ROOT / "tools" / script).is_file(), f"{script} is missing"
 
     def test_readme_development_uv_runs_are_frozen(self) -> None:
@@ -5501,10 +5501,11 @@ class TestCiPins:
             assert "ensure-unshare-build" in _makefile_prereqs(target)
 
     def test_cmake_and_objdump_run_in_ci_test_job(self) -> None:
-        """``cmake``/``objdump``/``clang``-gated tests must not skip in every CI run.
+        """``cmake``/``ninja``/``objdump``/``clang``-gated tests must not skip in every CI run.
 
         The generated-toolchain tests skip on ``shutil.which("cmake")``,
-        the objdump COFF-parse test on ``which("objdump")``, the
+        the Ninja-generator cases additionally on ``which("ninja")``, the
+        objdump COFF-parse test on ``which("objdump")``, the
         stripped-ELF discovery test on ``which("nm")``/``which("strip")``
         and the multi-arch cross-compile tests on ``shutil.which("clang")``;
         without pinned installs and probes those skips hold in every gate
@@ -5517,9 +5518,10 @@ class TestCiPins:
             for step in job["steps"]
             if "ci_apt_install.sh" in step.get("run", "") and "nasm" in step.get("run", "")
         )
-        for package in ("cmake", "binutils", "clang"):
+        for package in ("cmake", "ninja-build", "binutils", "clang"):
             assert package in install["run"].split(), package
         assert "cmake --version" in install["run"]
+        assert "ninja --version" in install["run"]
         assert "objdump --version" in install["run"]
         assert "nm --version" in install["run"]
         assert "strip --version" in install["run"]
@@ -5529,16 +5531,19 @@ class TestCiPins:
         # preflights on the full-suite gates and in doctor.
         for target in ("test", "coverage"):
             assert "warn-cmake" in _makefile_prereqs(target), target
+            assert "warn-ninja" in _makefile_prereqs(target), target
             assert "warn-objdump" in _makefile_prereqs(target), target
         # The single-file loop names the same absences up front (like
-        # warn-clang/warn-objconv there): a cmake/objdump test run via
+        # warn-clang/warn-objconv there): a cmake/ninja/objdump test run via
         # test-one must not read green having skipped without the
         # SKIPPED- line the full gates print.
         for target in ("test-one", "test-failed"):
             assert "warn-cmake" in _makefile_prereqs(target), target
+            assert "warn-ninja" in _makefile_prereqs(target), target
             assert "warn-objdump" in _makefile_prereqs(target), target
         makefile = _makefile_text()
         assert "SKIPPED-cmake:" in makefile
+        assert "SKIPPED-ninja:" in makefile
         assert "SKIPPED-objdump:" in makefile
         assert "SKIPPED-strip:" in makefile
         # objconv has no apt package and tools/objconv/ is gitignored, so
@@ -5941,10 +5946,11 @@ unshare() {
         assert "launcher present but broken" in warn_java
         assert "align via 'make setup'" not in warn_java
         assert "make setup does not install" in warn_java
-        # warn-cmake/warn-objdump only checked ``command -v``; a broken
+        # warn-cmake/warn-ninja/warn-objdump only checked ``command -v``; a broken
         # stub passed that while the gated tests still skipped unnamed.
         for target, probe in (
             ("warn-cmake", "cmake --version"),
+            ("warn-ninja", "ninja --version"),
             ("warn-objdump", "objdump --version"),
         ):
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
@@ -7008,7 +7014,7 @@ unshare() {
         # ruff hooks to this run's SKIP instead of failing late.
         assert "SKIPPED-ruff-hooks:" in recipe
         assert "SKIPPED-check-hooks: $$ruff_missing" in recipe
-        assert "ruff --version" in recipe
+        assert "tools/ruff_runnable.py" in recipe
         assert "for hook in ruff-check ruff-format ruff-config" in recipe
         assert 'SKIP="$${SKIP:-}"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe

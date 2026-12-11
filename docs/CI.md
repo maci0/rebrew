@@ -34,7 +34,7 @@ retries apt failures. Lint and test install `build-essential` for the
 python-flirt sdist build; lint's single C-gate install adds `clang-format`,
 `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds
 `default-jdk` (vnu) and `nasm`, `patch`, `pkg-config`, `libjson-c-dev`,
-`clang`, `cmake`, `binutils`, and `openssl` (assembly, vendor, native runner,
+`clang`, `cmake`, `ninja-build`, `binutils`, and `openssl` (assembly, vendor, native runner,
 generated-toolchain, and objdump tests), plus `jq` and `gh` for the
 previous-run lookup that restores per-test timings. Its disposable runner
 enables and probes unprivileged user namespaces before testing; on local
