@@ -139,7 +139,11 @@ class TestConstraints:
         from rebrew.init_profiles import profile_defaults
 
         config = tmp_path / "rebrew-project.toml"
-        for profile in sorted(p for p in profile_defaults() if p.startswith("msvc")):
+        msvc_profiles = sorted(p for p in profile_defaults() if p.startswith("msvc"))
+        # Non-vacuity: with no msvc profile the loop never rendered an
+        # AGENTS.md and every assert below was skipped.
+        assert msvc_profiles, "no msvc profiles; AGENTS.md language check would be vacuous"
+        for profile in msvc_profiles:
             config.write_text(
                 f'[compiler]\nprofile = "{profile}"\n[targets."main"]\nbinary = "original/a.exe"\n'
             )
@@ -1015,10 +1019,15 @@ class TestInitAgentSkills:
         # >=5 passes if one skill stops copying but a stray dir appears;
         # the copy must mirror the source tree exactly.
         assert subdirs == expected
+        # Non-vacuity: the rglob below checks ``<target>`` substitution in
+        # every rendered file; with no files it passed checking nothing.
+        # (The subdir loop above is already pinned by ``subdirs == expected``.)
+        md_files = list(skills_dir.rglob("*.md"))
+        assert md_files, "no skill markdown files were rendered"
         for subdir in skills_dir.iterdir():
             if subdir.is_dir():
                 assert (subdir / "SKILL.md").exists(), subdir
-        for md_file in skills_dir.rglob("*.md"):
+        for md_file in md_files:
             content = md_file.read_text(encoding="utf-8")
             assert "<target>" not in content
 

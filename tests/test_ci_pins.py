@@ -3125,11 +3125,27 @@ class TestCiPins:
             "UV_VENV_RELOCATABLE",
         )
         text = _makefile_text()
-        for line in text.splitlines():
-            stripped = line.strip()
-            if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
+        # Non-vacuity: the scrub lines now spell the list as
+        # ``env -u CPATH ... -u PYTHONPATH ... -u UV_*`` (and one loop
+        # form), so a search for the literal ``env -u PYTHONPATH`` matched
+        # zero recipe lines and this loop checked nothing -- a recipe
+        # dropping the UV_* scrub passed silently. Fold continuations and
+        # require every scrub line to carry the full UV_* list.
+        folded = text.replace("\\\n", " ")
+        scrub_lines = [
+            line
+            for line in folded.splitlines()
+            if "-u PYTHONPATH" in line and not line.strip().startswith(("echo ", "#"))
+        ]
+        assert scrub_lines, "no '-u PYTHONPATH' scrub line; UV_* scrub check would be vacuous"
+        for line in scrub_lines:
+            if "for v in CPATH" in line:
+                # Loop form unsets by name list, not ``-u NAME`` spellings.
                 for name in scrubbed:
-                    assert f"-u {name}" in line, (name, line.strip())
+                    assert name in line, (name, line.strip()[:120])
+            else:
+                for name in scrubbed:
+                    assert f"-u {name}" in line, (name, line.strip()[:120])
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         head = build.split("git status --porcelain")[0]
         for name in scrubbed:
@@ -3162,11 +3178,16 @@ class TestCiPins:
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"
         ).read_text(encoding="utf-8")
-        for line in text.splitlines():
-            stripped = line.strip()
-            if "uv run --frozen" in stripped and not stripped.startswith("#"):
-                assert "--managed-python" in stripped, stripped
-                assert "--python $(PYTHON_PIN)" in stripped, stripped
+        uv_lines = [
+            line.strip()
+            for line in text.splitlines()
+            if "uv run --frozen" in line.strip() and not line.strip().startswith("#")
+        ]
+        # Non-vacuity: with no such line the loop below checked nothing.
+        assert uv_lines, "no 'uv run --frozen' line; managed-interpreter pin would be vacuous"
+        for stripped in uv_lines:
+            assert "--managed-python" in stripped, stripped
+            assert "--python $(PYTHON_PIN)" in stripped, stripped
 
     def test_package_job_exports_pinned_locale_timezone_and_hash_seed(self) -> None:
         """The package steps exported only SOURCE_DATE_EPOCH.
@@ -3976,10 +3997,13 @@ class TestCiPins:
             in build
         )
         block = build.split('echo "name=rebrew"', 1)[1]
-        for line in block.splitlines():
-            if line.lstrip().startswith("echo "):
-                assert "uv --version" not in line
-                assert "uv python find" not in line
+        echo_lines = [line for line in block.splitlines() if line.lstrip().startswith("echo ")]
+        # Non-vacuity: an emptied echo block passed the loop without
+        # checking a single line for a hidden command substitution.
+        assert echo_lines, "buildinfo echo block is empty; loop would check nothing"
+        for line in echo_lines:
+            assert "uv --version" not in line
+            assert "uv python find" not in line
 
     def test_buildinfo_records_no_host_path(self) -> None:
         """Every buildinfo line is host-independent; `build-repro` compares it byte-for-byte across paths.
@@ -5750,6 +5774,14 @@ unshare() {
             prereqs = _makefile_prereqs(target)
             assert "warn-resembl" in prereqs, f"make {target} runs project uv without warn-resembl"
             assert "ensure-resembl" not in prereqs, target
+        # Non-vacuity: the sibling-free assertions only run for names the
+        # Makefile actually runs under uv; require at least one such gate
+        # and that the soft-gated set is non-empty, or a Makefile change
+        # shrinking _makefile_uv_targets() empties both loops silently.
+        assert soft_gated, "no soft-gated uv targets; warn-resembl check would be vacuous"
+        assert sibling_free & _makefile_uv_targets(), (
+            "no sibling-free uv target; check would be vacuous"
+        )
         for target in sorted(sibling_free):
             if target in _makefile_uv_targets():
                 assert "ensure-resembl" not in _makefile_prereqs(target), target
