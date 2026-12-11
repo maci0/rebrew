@@ -820,11 +820,21 @@ def _field_line(offset: int, width: int) -> str:
 
 
 def existing_structs(sources: list[Path]) -> dict[str, str]:
-    """Map existing struct name → raw definition text across *sources*."""
+    """Map existing struct name → raw definition text across *sources*.
+
+    A repeated path (e.g. ``--output`` appended after the tree scan already
+    listed it) is parsed once: ``dict.update`` would make later duplicates
+    win, so first-seen wins here only for exact-path repeats whose parse is
+    deterministic — the result is identical.
+    """
     from rebrew.c_syntax.struct_parser import extract_named_structs_from_file
 
     out: dict[str, str] = {}
+    seen: set[Path] = set()
     for src in sources:
+        if src in seen:
+            continue
+        seen.add(src)
         try:
             out.update(extract_named_structs_from_file(src, strict=True))
         except OSError as exc:
@@ -1111,7 +1121,12 @@ def recover_project_structs(
     applied = str(output) if output and new_structs and not dry_run else None
     if output and new_structs and not dry_run:
         # Belt: skip names already present in the output target (partial writes).
-        already = existing_structs([output]) if output.exists() else {}
+        # ``existing`` already covers output when the scan above appended it
+        # (or listed it); only an unscanned output needs its own parse.
+        if output.exists() and output.resolve() in {p.resolve() for p in sources}:
+            already = existing
+        else:
+            already = existing_structs([output]) if output.exists() else {}
         to_write = [r for r in new_structs if r["name"] not in already]
         if to_write:
             block = "\n\n".join(r["definition"] for r in to_write)
