@@ -193,12 +193,15 @@ def _installed_entry_points() -> Any:
     metadata, and one CLI start queries about ten groups.  The key includes
     the discovery function itself, so a replaced ``entry_points`` takes
     effect on the next call.
+
+    The fingerprint is computed outside the lock (directory scans); the
+    snapshot check and publish stay under it. An unlocked warm-path load of
+    ``_entry_points_snapshot`` is intentionally absent: under free-threading
+    that check-then-read can observe the tuple reference before its body is
+    visible (same barrier rule as :func:`rebrew.utils.numpy_module`).
     """
     global _entry_points_snapshot
     key = (entry_points, _sys_path_fingerprint())
-    snapshot = _entry_points_snapshot
-    if snapshot is not None and snapshot[0] == key:
-        return snapshot[1]
     with _entry_points_lock:
         snapshot = _entry_points_snapshot
         if snapshot is not None and snapshot[0] == key:

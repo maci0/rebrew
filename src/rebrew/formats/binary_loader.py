@@ -885,19 +885,24 @@ _extractor_digest_lock = threading.Lock()
 
 def _extractor_identity() -> str:
     global _extractor_digest
-    if _extractor_digest is None:
-        with _extractor_digest_lock:
-            if _extractor_digest is None:
-                digest = hashlib.sha256()
-                from rebrew.formats import binary_model
+    # Every read takes the lock (numpy_module / _never_sent_http shape): an
+    # unlocked warm-path load can observe the reference before the digest
+    # string body is visible under free-threading. The fill runs once under
+    # the same lock so concurrent first callers share one hash of the two
+    # modules rather than racing duplicate reads.
+    with _extractor_digest_lock:
+        if _extractor_digest is not None:
+            return _extractor_digest
+        digest = hashlib.sha256()
+        from rebrew.formats import binary_model
 
-                for module_file in (__file__, binary_model.__file__):
-                    # Chunked read: read_bytes() pinned each module whole.
-                    with Path(module_file).open("rb") as stream:
-                        for chunk in iter(lambda: stream.read(1 << 20), b""):
-                            digest.update(chunk)
-                _extractor_digest = digest.hexdigest()
-    return _extractor_digest
+        for module_file in (__file__, binary_model.__file__):
+            # Chunked read: read_bytes() pinned each module whole.
+            with Path(module_file).open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    digest.update(chunk)
+        _extractor_digest = digest.hexdigest()
+        return _extractor_digest
 
 
 def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
