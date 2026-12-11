@@ -746,26 +746,32 @@ def load_data(
         except OSError, KeyError, ValueError:
             info = None
         if info is not None and info.arch.startswith("x86"):
-            starts = {f.va for f in ghidra_funcs} | existing.keys()
+            # type() rejects bool: isinstance(True, int) would put VA 1 in
+            # starts and treat a corrupt entry as a padding candidate there.
+            starts = {f.va for f in ghidra_funcs if type(f.va) is int} | existing.keys()
             protected = existing.keys() | set(getattr(cfg, "dll_exports", {}) or {})
+            # try_parse_int: bare text_va/text_size can be a corrupt
+            # bool/float; True would invent a 1-byte .text window.
+            text_va = try_parse_int(info.text_va) or 0
+            text_size = try_parse_int(info.text_size) or 0
+            text_hi = text_va + text_size
             filtered = []
             for func in ghidra_funcs:
                 raw = None
                 # type() rejects bool: ``0 < True < 16`` is true and would
                 # treat a corrupt size as a 1-byte padding candidate.
                 size = func.size if type(func.size) is int else 0
+                va = func.va if type(func.va) is int else None
                 if (
-                    func.va not in protected
-                    and func.name in ("", f"fcn.{func.va:08x}")
+                    va is not None
+                    and va not in protected
+                    and func.name in ("", f"fcn.{va:08x}")
                     and 0 < size < 16
-                    and info.text_va
-                    <= func.va
-                    < func.va + size
-                    <= info.text_va + info.text_size
-                    and (func.va + size) % 16 == 0
-                    and func.va + size in starts
+                    and text_va <= va < va + size <= text_hi
+                    and (va + size) % 16 == 0
+                    and va + size in starts
                 ):
-                    raw = extract_bytes_at_va(info, func.va, size, trim_padding=False)
+                    raw = extract_bytes_at_va(info, va, size, trim_padding=False)
                 if raw is None or len(raw) != size or not is_x86_padding_bytes(raw):
                     filtered.append(func)
             ghidra_funcs = filtered
@@ -780,13 +786,22 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     annotation.  Summing such sizes counted the neighbour's bytes twice, and
     an unmatched neighbour as matched.
     """
-    starts = sorted({f.va for f in funcs}.union(annotated))
+    # type() rejects bool: isinstance(True, int) would sort VA 1 into the
+    # start map and cut a neighbour at the image base.
+    starts = sorted(
+        {f.va for f in funcs if type(f.va) is int}.union(
+            va for va in annotated if type(va) is int
+        )
+    )
     next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     for f in funcs:
         # bool True is an int subclass: max(0, True) is True and would
         # write a 1-byte span (va+True) into the inventory. Non-int or
         # negative sizes are corrupt; treat as unknown extent (0).
         size = f.size if type(f.size) is int and f.size >= 0 else 0
+        if type(f.va) is not int:
+            f.size = 0
+            continue
         nxt = next_start.get(f.va)
         if nxt is not None and f.va + size > nxt:
             size = nxt - f.va
@@ -802,7 +817,8 @@ def inside_annotated_vas(
     pseudo-functions; they are not functions, so neither progress nor
     pending work.  `rebrew status` and `rebrew todo` share this rule.
     """
-    probes = [f.va for f in funcs if f.va not in existing]
+    # type() rejects bool: isinstance(True, int) would probe VA 1.
+    probes = [f.va for f in funcs if type(f.va) is int and f.va not in existing]
     if not probes or not existing:
         return set()
     if len(probes) <= 256:

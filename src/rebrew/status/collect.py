@@ -597,17 +597,25 @@ def attach_file_similarity(
     if info is not None:
         # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
         # full copy of each raw section for the XOR/NumPy count.
+        # try_parse_int: bare file_offset/raw_size can be a corrupt
+        # bool/float on a hand-built BinaryInfo; True would invent a
+        # 1-byte window and shift every later section's cursor.
         ref_view, produced_view = memoryview(reference), memoryview(produced)
+        windows: list[tuple[int, int, str]] = []
+        for sec in info.sections.values():
+            off = try_parse_int(sec.file_offset)
+            raw = try_parse_int(sec.raw_size)
+            if off is None or raw is None or raw <= 0:
+                continue
+            windows.append((off, raw, sec.name))
+        windows.sort(key=lambda item: item[0])
         cursor = 0
-        for sec in sorted(info.sections.values(), key=lambda s: s.file_offset):
-            lo, hi = (
-                max(cursor, sec.file_offset),
-                min(len(reference), sec.file_offset + sec.raw_size),
-            )
+        for off, raw, name in windows:
+            lo, hi = max(cursor, off), min(len(reference), off + raw)
             if hi <= lo:
                 continue
             same, span = compare_file_bytes(ref_view[lo:hi], produced_view[lo:hi])
-            report.file_sections[sec.name] = {"matched_bytes": same, "total_bytes": span}
+            report.file_sections[name] = {"matched_bytes": same, "total_bytes": span}
             cursor = hi
         report.file_sections["headers / other"] = {
             "matched_bytes": matched
@@ -972,12 +980,21 @@ def _text_gap_ranges(
     padding = 0
     ranges: list[tuple[int, int]] = []
     for sec in code:
-        sec_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
-        first = bisect.bisect_right(ends, sec.va)
-        stop = bisect.bisect_left(starts, sec.va + len(sec_bytes))
+        # try_parse_int: a corrupt bool/float offset or size must not invent
+        # a 1-byte code window (True) or a truncated slice (12.9 -> 12).
+        off = try_parse_int(sec.file_offset)
+        size = try_parse_int(sec.size) or 0
+        raw = try_parse_int(sec.raw_size) or 0
+        va = try_parse_int(sec.va) or 0
+        extent = min(size, raw)
+        if off is None or extent <= 0:
+            continue
+        sec_bytes = info.data[off : off + extent]
+        first = bisect.bisect_right(ends, va)
+        stop = bisect.bisect_left(starts, va + len(sec_bytes))
         overlapping = [(lo, hi - lo) for lo, hi in merged[first:stop]]
         sec_padding, sec_ranges = classify_unattributed_ranges(
-            sec_bytes, sec.va, overlapping, fill_bytes
+            sec_bytes, va, overlapping, fill_bytes
         )
         padding += sec_padding
         ranges += sec_ranges
@@ -1015,10 +1032,15 @@ def _matching_embedded_bytes(
     section = built.sections.get(".text")
     if section is None:
         return 0
-    end = section.va + min(section.size, section.raw_size)
+    # try_parse_int: a corrupt bool/float .text bound must not invent a
+    # 1-byte window that credits embedded data outside the real section.
+    sec_va = try_parse_int(section.va) or 0
+    size = try_parse_int(section.size) or 0
+    raw = try_parse_int(section.raw_size) or 0
+    end = sec_va + min(size, raw)
 
     def reproduced(lo: int, hi: int) -> bool:
-        if not section.va <= lo < hi <= end:
+        if not sec_va <= lo < hi <= end:
             return False
         expected = extract_bytes_at_va(reference, lo, hi - lo, trim_padding=False)
         actual = extract_bytes_at_va(built, lo, hi - lo, trim_padding=False)
@@ -1057,16 +1079,25 @@ def _split_tail_fill(
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for tail fill split: %s", cfg.target_binary, exc)
         return 0, list(ranges)
-    text_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
+    # try_parse_int: a corrupt bool/float .text window must not invent a
+    # 1-byte slice that reclassifies every native tail as non-fill.
+    off = try_parse_int(sec.file_offset)
+    size = try_parse_int(sec.size) or 0
+    raw = try_parse_int(sec.raw_size) or 0
+    va = try_parse_int(sec.va) or 0
+    extent = min(size, raw)
+    if off is None or extent <= 0:
+        return 0, list(ranges)
+    text_bytes = info.data[off : off + extent]
     fill = 0
     kept: list[tuple[int, int]] = []
-    for lo, size in ranges:
-        start = lo - sec.va
-        chunk = text_bytes[start : start + size]
-        if len(chunk) == size and is_all_padding(chunk, PADDING_BYTES):
-            fill += size
+    for lo, span in ranges:
+        start = lo - va
+        chunk = text_bytes[start : start + span]
+        if len(chunk) == span and is_all_padding(chunk, PADDING_BYTES):
+            fill += span
         else:
-            kept.append((lo, size))
+            kept.append((lo, span))
     return fill, kept
 
 
@@ -1222,7 +1253,11 @@ def pe_data_directory(info: BinaryInfo, kind: str) -> tuple[int, int]:
     """
     for directory in info.data_directories:
         if directory.kind == kind:
-            return directory.va, directory.size
+            # try_parse_int: a corrupt bool/float directory entry must not
+            # invent a 1-byte cut (True) at VA 1 for postlink accounting.
+            va = try_parse_int(directory.va) or 0
+            size = try_parse_int(directory.size) or 0
+            return va, size
     return 0, 0
 
 
@@ -1479,7 +1514,8 @@ def collect_status(
         attach_file_similarity(report, cfg)
         return report
 
-    ghidra_vas = {f.va for f in ghidra_funcs}
+    # type() rejects bool: isinstance(True, int) would count VA 1 as inventory.
+    ghidra_vas = {f.va for f in ghidra_funcs if type(f.va) is int}
 
     # Count FUNCTION rows and inventory entries, excluding recorded library
     # attributions. Vendored library code tracked as FUNCTION still counts;
@@ -1509,9 +1545,12 @@ def collect_status(
     status_counts: dict[str, int] = {}
     # type() rejects bool: isinstance(True, int) would store size 1 and move
     # matched_bytes; a float size would poison integer byte totals. Same rule
-    # as naming._clip_to_next_start for inventory extents.
+    # as naming._clip_to_next_start for inventory extents. A bool VA would
+    # key the map at 1 and invent a span at the image base.
     size_by_va: dict[int, int] = {
-        f.va: f.size if type(f.size) is int and f.size >= 0 else 0 for f in ghidra_funcs
+        f.va: f.size if type(f.size) is int and f.size >= 0 else 0
+        for f in ghidra_funcs
+        if type(f.va) is int
     }
     loaded = target_binary(cfg)
     text_section = loaded[1].sections.get(".text") if loaded is not None else None
