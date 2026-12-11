@@ -26,9 +26,8 @@ class TestSanitizeTokens:
 
     def test_qualified_symbols(self) -> None:
         out, changes = sanitize_tokens('printf("%s", GLIBC_2.2.5::stderr);')
-        assert "GLIBC_2.2.5::stderr" not in out
-        assert "stderr" in out
-        assert changes  # the qualification change was recorded
+        assert out == 'printf("%s", stderr);'
+        assert changes == ["qualified name 'GLIBC_2.2.5::stderr' -> 'stderr'"]
 
     @pytest.mark.parametrize(
         "src",
@@ -65,7 +64,22 @@ class TestSanitizeTokens:
         )
         once, changes1 = sanitize_tokens(src)
         twice, changes2 = sanitize_tokens(once)
-        assert changes1
+        # Idempotence alone also passes a no-op that left the pseudo-C intact
+        # while still recording a non-empty change list, or the reverse.
+        assert once == (
+            'const char *label = "std::chrono::steady_clock";\n'
+            "int r = (int)stderr;\n"
+            "int x = unsigned int y;\n"
+            " int *p;\n"
+            "     FUN_00401000(q);\n"
+        )
+        assert changes1 == [
+            "pseudo-type 'undefined4' -> 'int'",
+            "pseudo-type 'dword' -> 'unsigned int'",
+            "qualified name 'GLIBC_2.2.5::stderr' -> 'stderr'",
+            "removed specifier '__unaligned'",
+            "normalized leading '* cast",
+        ]
         assert twice == once
         assert changes2 == []
 

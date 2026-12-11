@@ -92,8 +92,18 @@ class TestDecoratedDiffName:
         _project(tmp_path, "void foo(void) {}")
         payload = _diff(tmp_path, monkeypatch, _state(tmp_path, "__foo"))
         names = _name_items(payload)
-        assert names
-        assert names[0]["binsync"] == "__foo"
+        # Bare ``assert names`` / binsync-only checks also pass a conflict that
+        # renamed the local side or reported the wrong kind.
+        assert names == [
+            {
+                "va": f"0x{_VA:08x}",
+                "field": "name",
+                "local": "_foo",
+                "binsync": "__foo",
+                "kind": "conflict",
+                "filepath": "fn.c",
+            }
+        ]
 
     def test_cdecl_prefix_still_matches(self, tmp_path: Path, monkeypatch) -> None:
         _project(tmp_path, "void bar(void) {}")

@@ -453,20 +453,23 @@ class TestGenerateDataJsonGrid:
         # Data gap (Ghidra label) classified with label.
         data_cells = by_state.get("data")
         assert data_cells and data_cells[0]["label"] == "jpt_1400"
-        # Padding gap classified.
-        assert by_state.get("padding")
-
-        # State counts: exact/reloc/stub/near_matching cells present.
-        assert any(c["state"] == "exact" for c in cells)
-        assert any(c["state"] == "reloc" for c in cells)
-        assert any(c["state"] == "stub" for c in cells)
-        assert any(c["state"] == "near_matching" for c in cells)
+        # Padding gap classified. Presence-only checks also pass a single
+        # mis-sized padding cell; pin the fixture's cell counts.
+        assert len(by_state.get("padding", [])) == 6
+        assert len(by_state.get("exact", [])) == 1
+        assert len(by_state.get("reloc", [])) == 1
+        assert len(by_state.get("stub", [])) == 3
+        assert len(by_state.get("near_matching", [])) == 1
+        assert len(by_state.get("thunk", [])) == 1
+        assert len(by_state.get("data", [])) == 1
 
         # Byte accounting in the summary.
         s = data["summary"]
         assert s["thunkBytes"] == 0x70
         assert s["dataBytes"] == 0x50  # only the surviving mid-gap label
-        assert s["paddingBytes"] > 0
+        # TEXT_SIZE (0x3000) minus function/data/thunk cells; ``> 0`` also
+        # passes a scorer that counted every gap as one padding byte.
+        assert s["paddingBytes"] == 11792
 
     def test_cells_column_wrap(self, monkeypatch, tmp_path: Path) -> None:
         """The long padding tail spans more than 64 columns → row wrap."""

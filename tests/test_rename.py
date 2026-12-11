@@ -1350,7 +1350,11 @@ class TestRenameCli:
         monkeypatch.setattr("rebrew.source.rename.require_config", lambda **kw: cfg)
         scan = Mock(return_value=[])
         monkeypatch.setattr("rebrew.source.rename.scan_reversed_dir", scan)
-        CliRunner().invoke(app, ["--json", *flags, "old_fn", "new_fn"])
+        result = CliRunner().invoke(app, ["--json", *flags, "old_fn", "new_fn"])
+        # Empty scan → usage error; without the exit check a crash after the
+        # call still looked green as long as the kwargs matched.
+        assert result.exit_code == 2, result.output
+        assert "Could not find" in result.output
         scan.assert_called_once_with(src, cfg=cfg, inventory_only=True, similarity=False)
 
     def test_rename_onto_existing_symbol_errors(self, tmp_path: Path, monkeypatch: Any) -> None:

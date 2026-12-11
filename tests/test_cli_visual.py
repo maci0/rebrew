@@ -221,7 +221,9 @@ def test_status_explains_unverified_data(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_partial_bar_is_mixed() -> None:
     bar = bar_plain(1, 2)
-    assert 0 < bar.count("█") < BAR_WIDTH
+    # Half fill is exact integer division: a floor/ceil drift or a
+    # always-mixed ``0 < n < width`` check would still pass 1 or 39 cells.
+    assert bar == "█" * (BAR_WIDTH // 2) + "░" * (BAR_WIDTH // 2)
     assert bar.count("█") + bar.count("░") == BAR_WIDTH
 
 

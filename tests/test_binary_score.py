@@ -32,11 +32,13 @@ def test_identical_images_score_every_compared_byte(
     result = CliRunner().invoke(app, ["--built", str(built), "--json"])
     assert result.exit_code == 0, result.output
     payload = cli_payload(result)
-    assert payload["same"] == payload["compared"] > 0
+    # make_pe(64 NOPs) maps 512 compared .text bytes and 1024 file bytes;
+    # ``same == compared > 0`` also passes a zeroed score that never ran.
+    assert payload["same"] == payload["compared"] == 512
     assert payload["ratio"] == 1.0
-    assert payload["file"]["same"] == payload["file"]["compared"] > payload["same"]
-    assert 0 < payload["informative"]["same"] <= payload["same"]
-    assert payload["informative"]["compared"] <= payload["compared"]
+    assert payload["file"]["same"] == payload["file"]["compared"] == 1024
+    assert payload["file"]["ratio"] == 1.0
+    assert payload["informative"] == {"same": 64, "compared": 64, "ratio": 1.0}
 
 
 def test_changed_byte_costs_one_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,7 +56,15 @@ def test_changed_byte_costs_one_match(tmp_path: Path, monkeypatch: pytest.Monkey
     payload = cli_payload(result)
     assert payload["compared"] - payload["same"] == 1
     assert payload["file"]["compared"] - payload["file"]["same"] == 1
-    assert 0 < payload["ratio"] < 1
+    # ``0 < ratio < 1`` also passes a half-broken scorer at 0.5; pin the
+    # floored 511/512 and 1023/1024 ratios the PE layout yields.
+    assert payload["same"] == 511
+    assert payload["compared"] == 512
+    assert payload["ratio"] == 0.998046
+    assert payload["file"]["same"] == 1023
+    assert payload["file"]["compared"] == 1024
+    assert payload["file"]["ratio"] == 0.999023
+    assert payload["informative"] == {"same": 63, "compared": 64, "ratio": 0.984375}
 
 
 def test_missing_built_image_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,7 +205,9 @@ def test_a_shorter_build_does_not_score_above_a_complete_one() -> None:
     assert (half["compared"], half["same"], half["ratio"]) == (8, 4, 0.5)
     assert half["informative"]["compared"] == 8
     assert half["file"]["compared"] == 8
-    assert one_off["ratio"] > half["ratio"]
+    # Seven matching bytes beat four; ``> half`` also passes 0.51 from a
+    # scorer that dropped the missing trailing byte from the denominator.
+    assert (one_off["compared"], one_off["same"], one_off["ratio"]) == (8, 7, 0.875)
 
 
 def test_ratio_does_not_round_up_to_perfect_on_one_byte() -> None:
