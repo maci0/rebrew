@@ -4978,10 +4978,12 @@ unshare() {
         # The sibling recompile-toolchains checkout gates the same way:
         # the catalog cases skip without it (tests/test_toolchain.py),
         # the vendored Turbo C++ 3.1 case skips without its media
-        # (tests/test_borland31_roundtrip.py) and the Delphi case without
-        # its image (tests/test_delphi16.py). Full gates name that skip up
-        # front (CI names it too; see the SKIPPED-toolchains pin below),
-        # and the single-file loop stays soft like diec.
+        # (tests/test_borland31_roundtrip.py), the Delphi case without
+        # its image (tests/test_delphi16.py) and the Quantum decoder
+        # cases without pak_extract.py (tests/test_pak_extract.py). Full
+        # gates name that skip up front (CI names it too; see the
+        # SKIPPED-toolchains pin below), and the single-file loop stays
+        # soft like diec.
         assert "warn-toolchains" in _makefile_prereqs("test")
         assert "warn-toolchains" in _makefile_prereqs("coverage")
         assert "warn-toolchains" not in _makefile_prereqs("test-one")
@@ -4990,11 +4992,14 @@ unshare() {
             "tests/test_toolchain.py",
             "tests/test_borland31_roundtrip.py",
             "tests/test_delphi16.py",
+            "tests/test_pak_extract.py",
         ):
             assert name in warn_toolchains
             assert name in ci_text
             assert (ROOT / name).is_file(), name
         assert "SKIPPED-toolchains:" in ci_text
+        assert "pak_extract" in warn_toolchains
+        assert "pak_extract" in ci_text
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")

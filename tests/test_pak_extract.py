@@ -11,11 +11,18 @@ Borland Delphi 1.0 installer archives. These tests pin two contracts:
 
 The fixtures are the MIT-licensed reference archives from the `unquantum`
 project (Quantum 0.97, 1 and 3 files).
+
+The decoder left ``tools/DELPHI10/`` when the media moved to the sibling
+recompile-toolchains checkout. Load it from that documented path (or a
+legacy in-tree copy) so a present checkout runs these tests instead of
+skipping every gate silently.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -23,20 +30,67 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-try:
-    from tools.DELPHI10.pak_extract import parse_archive, quantum_decompress
-except ModuleNotFoundError:  # pragma: no cover — environment-dependent
-    parse_archive = None
-    quantum_decompress = None
-
-pytestmark = pytest.mark.skipif(
-    parse_archive is None,
-    reason="requires the Delphi archive decoder import tools.DELPHI10.pak_extract",
+_PAK_EXTRACT_REL = Path("delphi") / "1.0-win16" / "source" / "pak_extract.py"
+_LEGACY_PAK_EXTRACT = Path("tools") / "DELPHI10" / "pak_extract.py"
+_SKIP_REASON = (
+    "requires recompile-toolchains/delphi/1.0-win16/source/pak_extract.py "
+    "(or legacy tools/DELPHI10/pak_extract.py)"
 )
+
+
+def _pak_extract_candidates() -> list[Path]:
+    """Paths that may hold the Quantum decoder, preferred order first."""
+    from rebrew.compiler.toolchain_paths import toolchains_repo
+
+    # Sibling of this repo (matches toolchains_repo() when env is unset)
+    # and the retired in-tree copy still accepted as a fallback.
+    repo_root = Path(__file__).resolve().parents[1]
+    roots = [toolchains_repo(), repo_root.parent / "recompile-toolchains"]
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        path = (root / _PAK_EXTRACT_REL).resolve()
+        if path not in seen:
+            seen.add(path)
+            candidates.append(path)
+    legacy = (repo_root / _LEGACY_PAK_EXTRACT).resolve()
+    if legacy not in seen:
+        candidates.append(legacy)
+    return candidates
+
+
+def _load_pak_extract() -> tuple[Any, Any]:
+    """Load ``parse_archive`` / ``quantum_decompress`` from the first present decoder."""
+    for path in _pak_extract_candidates():
+        if not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location("rebrew_pak_extract", path)
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        # Register before exec so relative imports inside the file resolve.
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:  # pragma: no cover — broken decoder is a skip, not a crash
+            sys.modules.pop(spec.name, None)
+            continue
+        parse = getattr(module, "parse_archive", None)
+        decompress = getattr(module, "quantum_decompress", None)
+        if callable(parse) and callable(decompress):
+            return parse, decompress
+        sys.modules.pop(spec.name, None)
+    return None, None
+
+
+parse_archive, quantum_decompress = _load_pak_extract()
+
+_needs_decoder = pytest.mark.skipif(parse_archive is None, reason=_SKIP_REASON)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@_needs_decoder
 class TestValidArchive:
     def test_multi_header_and_files(self) -> None:
         """test_multi.q: 3 files with known names/sizes, table size 10."""
@@ -69,6 +123,7 @@ class TestValidArchive:
         assert len(out) == 56
 
 
+@_needs_decoder
 class TestMalformedInputs:
     @pytest.mark.parametrize(
         "blob",
@@ -156,6 +211,7 @@ def quantum_archive(draw: Any) -> bytes:
     return bytes(body)
 
 
+@_needs_decoder
 class TestHypothesisPak:
     @settings(max_examples=200, deadline=None)
     @given(quantum_archive())
@@ -188,3 +244,40 @@ class TestHypothesisPak:
             return
         assert isinstance(out, bytes)
         assert len(out) == sum(file_sizes)
+
+
+class TestPakExtractLoader:
+    def test_candidates_prefer_toolchains_then_legacy(self) -> None:
+        """Loader looks at the documented checkout path before the retired in-tree copy."""
+        paths = _pak_extract_candidates()
+        assert paths, "loader must always list at least the legacy path"
+        assert any(p.name == "pak_extract.py" for p in paths)
+        legacy = [p for p in paths if "DELPHI10" in p.parts]
+        assert len(legacy) == 1
+        assert paths.index(legacy[0]) == len(paths) - 1
+
+    def test_loader_runs_planted_decoder(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A present toolchains decoder is loaded instead of skipping the suite."""
+        planted = (
+            tmp_path / "recompile-toolchains" / "delphi" / "1.0-win16" / "source" / "pak_extract.py"
+        )
+        planted.parent.mkdir(parents=True)
+        planted.write_text(
+            "def parse_archive(data):\n"
+            "    return (0, 0, 0, 10, 0), [{'name': 'X', 'size': 0}], 0\n"
+            "def quantum_decompress(stream, sizes, window_bits):\n"
+            "    return b''\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(tmp_path / "recompile-toolchains"))
+        # Clear the toolchains_repo cache so the env override is seen.
+        from rebrew.compiler import toolchain_paths
+
+        toolchain_paths._sibling_toolchains_repo.cache_clear()
+        parse, decompress = _load_pak_extract()
+        assert parse is not None and decompress is not None
+        header, files, _off = parse(b"")
+        assert files[0]["name"] == "X"
+        assert decompress(b"", [0], 10) == b""

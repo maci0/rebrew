@@ -941,16 +941,20 @@ warn-diec:
 	  echo "SKIPPED-diec: diec launcher present but broken (Detect It Easy tests skip; tests/test_toolchain_detect.py)"; \
 	fi
 
-# The toolchain catalog, vendored MSVC 1.52 and Delphi image cases skip
-# without the sibling recompile-toolchains checkout (or its images).
-# CI clones only resembl, so the CI test job names the same skip up front;
-# local full gates name it here instead of leaving only the -rs lines.
+# The toolchain catalog, vendored MSVC 1.52, Delphi image, and Quantum
+# pak_extract cases skip without the sibling recompile-toolchains
+# checkout (or its images / decoder). CI clones only resembl, so the CI
+# test job names the same skip up front; local full gates name it here
+# instead of leaving only the -rs lines. test_pak_extract.py loads the
+# decoder from delphi/1.0-win16/source/pak_extract.py there (legacy
+# tools/DELPHI10/ is a fallback), so an absent checkout skipped that
+# whole file with no gate-level name.
 warn-toolchains:
 	@set -eu; \
 	tc_dir="$${REBREW_TOOLCHAINS_DIR:-../recompile-toolchains}"; \
 	tc_dir=$$(eval echo "$$tc_dir"); \
 	if [ ! -f "$$tc_dir/sources.json" ]; then \
-	  echo "SKIPPED-toolchains: no recompile-toolchains checkout at $$tc_dir (toolchain catalog, vendored Turbo C++ 3.1 and Delphi image tests skip; tests/test_toolchain.py, tests/test_borland31_roundtrip.py, tests/test_delphi16.py)"; \
+	  echo "SKIPPED-toolchains: no recompile-toolchains checkout at $$tc_dir (toolchain catalog, vendored Turbo C++ 3.1, Delphi image and Quantum pak_extract tests skip; tests/test_toolchain.py, tests/test_borland31_roundtrip.py, tests/test_delphi16.py, tests/test_pak_extract.py)"; \
 	fi
 
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
@@ -1253,7 +1257,7 @@ doctor:
 	    warn-mingw) label='MinGW gcc on PATH (MinGW-dependent tests)' ;; \
 	    warn-openssl) label='openssl on PATH (tests/test_ops.py)' ;; \
 	    warn-diec) label='diec on PATH (Detect It Easy tests; tests/test_toolchain_detect.py)' ;; \
-	    warn-toolchains) label='recompile-toolchains checkout (toolchain catalog, MSVC 1.52, Delphi image tests)' ;; \
+	    warn-toolchains) label='recompile-toolchains checkout (toolchain catalog, MSVC 1.52, Delphi image, Quantum pak_extract tests)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
