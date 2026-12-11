@@ -23,11 +23,6 @@ from rebrew.utils import posix_dir_prefix, posix_rel_nfc, rel_display_path
 # Helpers
 # ---------------------------------------------------------------------------
 
-STUB_TEMPLATE = SourceFixture(
-    " /* ADDRESS: SERVER 0x{va:08X} */\n\n\nvoid __cdecl {symbol_bare}(void)\n{{\n    return;\n}}\n",
-    {"SERVER.0x{va:08X}": {"kind": "FUNCTION", "cflags": "/O2 /Gd"}},
-)
-
 DATA_TEMPLATE = SourceFixture(
     "/* ADDRESS: SERVER 0x{va:08X} */\n\n\n\nextern int {name};\n",
     {"SERVER.0x{va:08X}": {"kind": "DATA"}},

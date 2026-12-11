@@ -49,9 +49,6 @@ _ENV_CFLAGS_RE = re.compile(r"\benv\b[^|;&]*?\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*="
 _MAKE_NINJA_CFLAGS_RE = re.compile(
     r"\b(?:ninja|samu|nmake|jom)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*="
 )
-_CARGO_PROFILE_ASSIGN_RE = re.compile(
-    r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:CARGO_PROFILE_|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)"
-)
 #: Makefile target-line shapes; the deps map derives once for many checks.
 _MAKE_TARGET_LINE_RE = re.compile(r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)$")
 _TARGET_VAR_ASSIGN_RE = re.compile(r"\s*[A-Za-z_][A-Za-z0-9_]*\s*[:+]?=")
@@ -9909,7 +9906,6 @@ class TestBenchBuildModeGate:
         r"(?:(?:\S*/)?python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\b(?:\S*/)?python3?(?:\.\d+)*)\s+"
         r"(?:(?:-X\s+\S+|-W\s+\S+|-\S+|[\w.]+=)\s+)*?-\S*O\S*(?:\s|$)"
     )
-    _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
     # excuses an ambient assignment only when it comes after it on the
     # command (shell assignments apply left to right); it never excuses
