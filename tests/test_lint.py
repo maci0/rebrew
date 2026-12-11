@@ -3764,8 +3764,8 @@ class TestW031Cli:
 
                 return super().submit(_wrap, *args, **kwargs)
 
-        # lint imports ThreadPoolExecutor inside the overlap branch.
-        monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+        # lint opens the helper via context_thread_pool (a ThreadPoolExecutor).
+        monkeypatch.setattr("rebrew.lint.context_thread_pool", lambda n: _RecordingPool(max_workers=n))
         with patch("rebrew.lint.load_config", return_value=cfg):
             overlapped = CliRunner().invoke(app, ["--json", *map(str, sources)])
         assert overlapped.exit_code == 0, overlapped.output

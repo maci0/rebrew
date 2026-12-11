@@ -3056,6 +3056,46 @@ class TestInterruptiblePool:
                     assert len(worker_threads) >= 2, size
 
 
+class TestContextThreadPool:
+    """Pool workers must see the submitter's ContextVars, not defaults.
+
+    Plain ``ThreadPoolExecutor`` workers start from an empty context, so the
+    command-wide strict-bindings flag and conflict collectors in
+    ``metadata.bindings`` read as defaults there: a parallel ``verify -j``
+    worker's anchor conflict silently vanished instead of reaching the one
+    command report.
+    """
+
+    def test_interruptible_pool_propagates_context_to_submit_and_map(self) -> None:
+        import contextvars
+
+        from rebrew.utils import interruptible_pool
+
+        marker = contextvars.ContextVar("pool_marker_test", default="unset")
+        token = marker.set("set-by-submitter")
+        try:
+            with interruptible_pool(2) as ex:
+                assert ex.submit(marker.get).result(timeout=10) == "set-by-submitter"
+                assert list(ex.map(lambda _i: marker.get(), range(3))) == ["set-by-submitter"] * 3
+        finally:
+            marker.reset(token)
+
+    def test_context_thread_pool_shares_mutable_collector_with_submitter(self) -> None:
+        from rebrew.metadata.bindings import (
+            _record_conflict,
+            binding_conflicts,
+            strict_bindings,
+            strict_bindings_active,
+        )
+        from rebrew.utils import context_thread_pool
+
+        with strict_bindings(), context_thread_pool(2) as ex:
+            assert ex.submit(strict_bindings_active).result(timeout=10) is True
+            with binding_conflicts() as collected:
+                ex.submit(_record_conflict, "poolmod", 0x1234).result(timeout=10)
+                assert collected == {("poolmod", 0x1234)}
+
+
 class TestSweepStaleTempDirs:
     """A hard-killed run strands its sandbox; the next run must reclaim it."""
 

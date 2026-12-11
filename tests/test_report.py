@@ -1820,7 +1820,7 @@ def test_collect_bound_sources_banded_matches_one_thread(
 
             return super().submit(_wrap, *args, **kwargs)
 
-    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+    monkeypatch.setattr(report_mod, "context_thread_pool", lambda n: _RecordingPool(max_workers=n))
     monkeypatch.setattr(report_mod, "available_cpus", lambda: 4)
     banded = report_mod._collect_bound_sources(
         sources,
@@ -1856,9 +1856,9 @@ def test_report_write_pool_caps_workers_at_available_cpus(
             seen.append(max_workers)
             super().__init__(max_workers=max_workers, **kw)
 
-    # generate_report imports ThreadPoolExecutor from concurrent.futures
-    # locally; patch there so the recording pool observes the call.
-    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+    # generate_report opens its pool via rebrew.utils.context_thread_pool;
+    # patch the report module's binding so the recording pool observes the call.
+    monkeypatch.setattr(report_mod, "context_thread_pool", lambda n: _RecordingPool(max_workers=n))
     report_mod.generate_report(load_config(tmp_path), tmp_path / "site")
     assert seen == [1]
 

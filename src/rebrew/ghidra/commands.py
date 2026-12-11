@@ -33,6 +33,7 @@ lazy from rebrew.utils import (
     available_cpus,
     c_comment_safe,
     console,
+    context_thread_pool,
     strip_generated_timestamp,
     try_parse_int,
 )
@@ -519,13 +520,11 @@ def pull_data(
                 return sym, sym_addr, None, exc
             return sym, sym_addr, data_info, None
 
-        from concurrent.futures import ThreadPoolExecutor
-
         if pending:
             # Cap at the CPUs this process may run on (affinity-aware):
             # a pinned process must not spawn fetch threads past its cores.
             workers = min(_GET_DATA_WORKERS, len(pending), available_cpus())
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+            with context_thread_pool(workers) as pool:
                 fetched = list(pool.map(_fetch_data, enumerate(pending)))
             request_id += len(pending)
         else:

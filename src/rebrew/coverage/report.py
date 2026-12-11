@@ -96,6 +96,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
     available_cpus,
+    context_thread_pool,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -1851,7 +1852,6 @@ def _collect_bound_sources(
     speeds up anchor-contradiction checks on multi-thousand-file projects,
     preserving source order, ``strict_bindings()`` and ``binding_conflicts()``.
     """
-    from concurrent.futures import ThreadPoolExecutor
 
     def _bind(chunk: list[Path]) -> list[tuple[Path, list[Any]]]:
         return list(
@@ -1870,8 +1870,6 @@ def _collect_bound_sources(
     if len(sources) < 256 or workers <= 1:
         return _bind(sources)
 
-    import contextvars
-
     from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
 
     chunks = [sources[i::workers] for i in range(workers)]
@@ -1882,10 +1880,8 @@ def _collect_bound_sources(
 
     by_path: dict[str, list[Any]] = {}
     all_conflicts: set[tuple[str, int]] = set()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(contextvars.copy_context().run, _run_chunk, chunk) for chunk in chunks
-        ]
+    with context_thread_pool(workers) as pool:
+        futures = [pool.submit(_run_chunk, chunk) for chunk in chunks]
         for fut in futures:
             rows, chunk_conflicts = fut.result()
             by_path.update((str(src_path), annos) for src_path, annos in rows)
@@ -2001,7 +1997,6 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         written.append(("adjacency.txt", adjacency, ("call_graph",)))
     if spilled_mermaid is not None:
         written.append(("callgraph.mmd", spilled_mermaid, ("call_graph",)))
-    from concurrent.futures import ThreadPoolExecutor
 
     from rebrew.compression import WireEncoding
 
@@ -2033,7 +2028,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         _write_sidecar(Path(str(item_path) + suffix), blob)
         return (item_name + suffix, item_kinds) if blob is not None else None
 
-    with ThreadPoolExecutor(max_workers=min(len(jobs), _available_cpus(), 8)) as pool:
+    with context_thread_pool(min(len(jobs), _available_cpus(), 8)) as pool:
         for sidecar in pool.map(_compress_one, jobs):
             if sidecar is not None:
                 declared[sidecar[0]] = sidecar[1]

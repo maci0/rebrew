@@ -48,6 +48,7 @@ is shared here.
 """
 
 import contextlib
+import contextvars
 import datetime as dt
 import functools
 import logging
@@ -3913,6 +3914,34 @@ def run_process_group(
     return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 
+class ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
+    """A thread pool that runs each item in its submitter's context.
+
+    Plain ``ThreadPoolExecutor`` workers start from an empty context, so a
+    ``ContextVar`` set by the submitter -- the command-wide binding-conflict
+    collectors and strict-bindings flag in :mod:`rebrew.metadata.bindings`,
+    the pinned metadata stores, the batch fingerprints -- reads as its
+    default in a worker: conflicts a parallel ``verify``/``match`` worker
+    meets silently vanish instead of reaching the one command report, and
+    a strict-bindings command degrades to lenient in workers alone. Running
+    ``copy_context().run(fn, ...)`` per item (one copy per submission, so
+    items sharing a mutable collector still share it until they set their
+    own value) makes worker and submitter agree. ``map`` goes through
+    ``submit``, so only ``submit`` needs the wrap; a caller that already
+    submits ``ctx.run`` keeps working (the inner run nests harmlessly).
+    """
+
+    @override
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        """Submit *fn* to run in a copy of the caller's context."""
+        return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def context_thread_pool(max_workers: int) -> ContextThreadPoolExecutor:
+    """A :class:`ContextThreadPoolExecutor` with *max_workers* threads."""
+    return ContextThreadPoolExecutor(max_workers=max_workers)
+
+
 @contextlib.contextmanager
 def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadPoolExecutor]:
     """A worker pool whose exit does not block on a BaseException.
@@ -3937,7 +3966,7 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
     exceed the core count, so this pool does not second-guess it.
     """
     clamped = max(1, max_workers)
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=clamped)
+    executor = ContextThreadPoolExecutor(max_workers=clamped)
     try:
         yield executor
     except BaseException:

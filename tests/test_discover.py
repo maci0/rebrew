@@ -337,9 +337,9 @@ class TestDiscovererPlugins:
         import rebrew.binary.discover as disc
 
         max_workers_seen: list[int] = []
-        real_pool = disc.ThreadPoolExecutor
+        from rebrew.utils import ContextThreadPoolExecutor as _RealPool
 
-        class _RecordingPool(real_pool):  # type: ignore[misc, valid-type]
+        class _RecordingPool(_RealPool):  # type: ignore[misc, valid-type]
             def __init__(self, *args: object, **kwargs: object) -> None:
                 max_workers_seen.append(int(kwargs.get("max_workers", 0)))  # type: ignore[arg-type]
                 super().__init__(*args, **kwargs)
@@ -356,7 +356,7 @@ class TestDiscovererPlugins:
             return _run
 
         names = list(disc._CONCURRENT_PROVIDERS)
-        monkeypatch.setattr(disc, "ThreadPoolExecutor", _RecordingPool)
+        monkeypatch.setattr(disc, "context_thread_pool", lambda n: _RecordingPool(max_workers=n))
         monkeypatch.setattr(disc, "available_cpus", lambda: 1)
         monkeypatch.setattr(
             disc,

@@ -612,9 +612,8 @@ class TestAllTargetsParallel:
 
     def test_many_targets_capped_at_jobs(self, tmp_path: Path, monkeypatch) -> None:
         """More targets than --jobs must not run every target at once."""
-        from concurrent.futures import ThreadPoolExecutor as RealPool
-
         from rebrew.matching.cli import app
+        from rebrew.utils import ContextThreadPoolExecutor as RealPool
 
         cfg = self._cfg(tmp_path)
         cfg.all_targets = [f"t{i}" for i in range(8)]
@@ -647,10 +646,10 @@ class TestAllTargetsParallel:
                 super().__init__(*args, **kwargs)
 
         monkeypatch.setattr("rebrew.matching.cli.run_all", _fake_run_all)
-        # Patch where match imports it (inside the parallel branch).
-        import concurrent.futures as cf
+        # Patch where interruptible_pool builds its executor.
+        import rebrew.utils as _utils_mod
 
-        monkeypatch.setattr(cf, "ThreadPoolExecutor", _CapturingPool)
+        monkeypatch.setattr(_utils_mod, "ContextThreadPoolExecutor", _CapturingPool)
         result = CliRunner().invoke(app, ["batch", "--all-targets", "--json"])
         assert result.exit_code == 0
         # 4 jobs cap concurrent targets at 4; each gets jobs//4 = 1.

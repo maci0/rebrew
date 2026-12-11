@@ -3513,7 +3513,7 @@ class TestGABuildCacheKey:
 
         created: list[Any] = []
         submitted: list[Any] = []
-        _real_pool = _utils_mod.concurrent.futures.ThreadPoolExecutor
+        _real_pool = _utils_mod.ContextThreadPoolExecutor
 
         class _CountingPool(_real_pool):  # type: ignore[misc]
             def __init__(self, *a: Any, **k: Any) -> None:
@@ -3524,7 +3524,7 @@ class TestGABuildCacheKey:
                 submitted.append(fn)
                 return super().submit(fn, *a, **k)
 
-        monkeypatch.setattr(_utils_mod.concurrent.futures, "ThreadPoolExecutor", _CountingPool)
+        monkeypatch.setattr(_utils_mod, "ContextThreadPoolExecutor", _CountingPool)
 
         def _fake_build(src: str, *a: Any, **k: Any) -> Any:
             return _fail_result()

@@ -70,6 +70,7 @@ lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
+    context_thread_pool,
     resolved_path,
     try_parse_int,
     untrusted_ident,
@@ -732,11 +733,9 @@ def main(
     # ``None`` (cache path closed) and ``{}`` (cold miss still scanning every
     # source); warm hits leave a non-empty dict and keep the helper off.
     if cfg is not None and len(c_file_strs) >= _FILE_LINT_CACHE_MIN_FILES and not cached_files:
-        from concurrent.futures import ThreadPoolExecutor
-
         # Overlap Rust TOML deserialization (releases GIL) in W031 with the
         # sequential file loop without paying 8-thread Python GIL contention.
-        w031_pool = ThreadPoolExecutor(max_workers=1)
+        w031_pool = context_thread_pool(1)
         w031_raw_docs = dict(raw_docs)
         w031_store_lint_cache = dict(store_lint_cache)
         w031_future = w031_pool.submit(

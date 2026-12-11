@@ -704,7 +704,6 @@ class TestPullDataThreadedFetch:
         every symbol exactly once — dropping the cap would spawn eight
         threads on one core, and a dropped job would lose a global.
         """
-        import concurrent.futures
         import threading
 
         import rebrew.ghidra.commands as cmds
@@ -742,9 +741,9 @@ class TestPullDataThreadedFetch:
             raise AssertionError(f"unexpected tool call: {tool_name}")
 
         max_workers_seen: list[int] = []
-        real_pool = concurrent.futures.ThreadPoolExecutor
+        from rebrew.utils import ContextThreadPoolExecutor as _RealPool
 
-        class _RecordingPool(real_pool):  # type: ignore[misc, valid-type]
+        class _RecordingPool(_RealPool):  # type: ignore[misc, valid-type]
             def __init__(self, max_workers: int = 1, **kw: Any) -> None:
                 max_workers_seen.append(max_workers)
                 super().__init__(max_workers=max_workers, **kw)
@@ -755,7 +754,7 @@ class TestPullDataThreadedFetch:
         )
         monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", _fetch_raw)
         monkeypatch.setattr(cmds, "available_cpus", lambda: 1)
-        monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+        monkeypatch.setattr(cmds, "context_thread_pool", lambda n: _RecordingPool(max_workers=n))
         cfg = cast(
             "ProjectConfig",
             SimpleNamespace(

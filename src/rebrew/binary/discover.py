@@ -37,7 +37,7 @@ lazy import re
 lazy import struct
 lazy import subprocess
 lazy from collections import Counter
-lazy from concurrent.futures import Future, ThreadPoolExecutor
+lazy from concurrent.futures import Future
 lazy from typing import Any
 
 import typer
@@ -69,6 +69,7 @@ lazy from rebrew.utils import (
     argv_operand,
     atomic_write_text,
     available_cpus,
+    context_thread_pool,
     file_lock,
     read_json_text,
     run_process_group,
@@ -1166,7 +1167,7 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
     # Submit stays inside the shutdown finally: a raise while building
     # ``started`` (BrokenThreadPool, cancel during interpreter shutdown)
     # previously leaked the pool and its in-flight workers.
-    pool = ThreadPoolExecutor(max_workers=min(len(_CONCURRENT_PROVIDERS), available_cpus()))
+    pool = context_thread_pool(min(len(_CONCURRENT_PROVIDERS), available_cpus()))
     try:
         started = {
             name: pool.submit(providers[name], binary)
