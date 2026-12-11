@@ -92,18 +92,25 @@ flock 9
 
 # rustup floats with the runner image, the last unpinned link: a bump can
 # resolve the pin differently. Record it like the buildinfo `rustup=` line
-# and warn (never refuse) when it differs from the Makefile's
-# RUSTUP_VERSION, so a newer rustup that still installs the pin does not
-# block the build; the final verdict line names it beside the pin. The pin
-# lives in the Makefile beside RUST_VERSION; this helper only reads the
-# installed version.
+# and, when it differs from the Makefile's RUSTUP_VERSION, warn locally
+# but refuse in CI (GITHUB_ACTIONS=true), where the pin is the recorded
+# build environment: a drifted rustup must not silently label its install
+# with the pin. The final verdict line names it beside the pin either way.
+# The pin lives in the Makefile beside RUST_VERSION; this helper only
+# reads the installed version.
 rustup_out="$(rustup --version 2>/dev/null | head -n 1 || true)"
 rustup_ver="${rustup_out#rustup }"
 rustup_ver="${rustup_ver%% *}"
 case "${rustup_ver}" in
   "${RUSTUP_VERSION}") ;;
   "") ;;
-  *) echo "WARNING: rustup ${rustup_ver} differs from pin RUSTUP_VERSION=${RUSTUP_VERSION} (Makefile RUSTUP_VERSION); toolchain install usually still works; upgrade when you can." >&2 ;;
+  *)
+    if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+      echo "ERROR: rustup ${rustup_ver} differs from pin RUSTUP_VERSION=${RUSTUP_VERSION} (Makefile RUSTUP_VERSION); CI records the pin, so a drifted rustup must not read as the pinned install." >&2
+      exit 1
+    fi
+    echo "WARNING: rustup ${rustup_ver} differs from pin RUSTUP_VERSION=${RUSTUP_VERSION} (Makefile RUSTUP_VERSION); toolchain install usually still works; upgrade when you can." >&2
+    ;;
 esac
 
 attempt=0

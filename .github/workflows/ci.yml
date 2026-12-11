@@ -76,6 +76,7 @@ jobs:
           clang-format --version
           clang-tidy --version
           gcc --version
+          cc --version
           pkg-config --modversion json-c
       - name: Install dependencies
         # --all-extras matters for ty: prove.py's angr/SimProcedure stubs
@@ -118,7 +119,7 @@ jobs:
             || stat -c %Y pyproject.toml 2>/dev/null \
             || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make c-unoptimized-check
+          make c-unoptimized-check C_REQUIRE_VERDICT=1
       - name: C optimized check
         shell: bash
         run: |
@@ -127,7 +128,7 @@ jobs:
             || stat -c %Y pyproject.toml 2>/dev/null \
             || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make c-optimized-check
+          make c-optimized-check C_REQUIRE_VERDICT=1
       - name: C sanitizer check
         shell: bash
         run: |
@@ -136,7 +137,7 @@ jobs:
             || stat -c %Y pyproject.toml 2>/dev/null \
             || stat -f %m pyproject.toml 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make c-sanitizer-check
+          make c-sanitizer-check C_REQUIRE_VERDICT=1
       - name: C compile cost check
         # Blocks >25% CPU growth (MAX_GROWTH in tools/c_compile_cost.py)
         # of each shipped C source over its copy in

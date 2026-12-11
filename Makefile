@@ -1928,6 +1928,10 @@ c-fast:
 C_COMPILE_BASELINE ?= tools/c-compile-baseline
 C_COMPILE_REFRESH ?=
 C_COMPILE_REQUIRE_VERDICT ?=
+# Same fail-closed switch for the three shipped-C compile modes: CI's
+# lint job passes C_REQUIRE_VERDICT=1 (and `all` sets it), so a runner
+# missing cc/gcc/pkg-config/json-c fails instead of skipping green.
+C_REQUIRE_VERDICT ?=
 c-compile-cost: warn-resembl ensure-uv tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c
 	@set -eu; \
 	if { command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; } && command -v pkg-config >/dev/null 2>&1 \
@@ -1968,7 +1972,7 @@ c-unoptimized-check:
 	      "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \
-	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; \
+	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; [ -z "$(C_REQUIRE_VERDICT)" ] || exit 2; \
 	fi
 
 # Compile every shipped C source in its shipped mode (-O2 with fortify,
@@ -2033,7 +2037,7 @@ c-optimized-check:
 	    fi; \
 	  done; \
 	else \
-	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c not available; optimized C check skipped (see warn-unshare-build; CI installs them)"; \
+	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c not available; optimized C check skipped (see warn-unshare-build; CI installs them)"; [ -z "$(C_REQUIRE_VERDICT)" ] || exit 2; \
 	fi
 
 # Build every shipped C source with ASan/UBSan; link and smoke only the
@@ -2098,7 +2102,7 @@ c-sanitizer-check:
 	    fi; \
 	  done; \
 	else \
-	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c not available; sanitizer check skipped (see warn-unshare-build; CI installs them)"; \
+	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c not available; sanitizer check skipped (see warn-unshare-build; CI installs them)"; [ -z "$(C_REQUIRE_VERDICT)" ] || exit 2; \
 	fi
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
@@ -2742,6 +2746,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # (C_COMPILE_REQUIRE_VERDICT=1); `all` is the local parity gate, so it
 # requires one too instead of accepting the standalone target's skip.
 all: C_COMPILE_REQUIRE_VERDICT := 1
+all: C_REQUIRE_VERDICT := 1
 all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-compile-cost lint types audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # `all`/`pr-check` claim full local CI verification, but clang-format,

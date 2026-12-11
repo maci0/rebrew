@@ -5188,13 +5188,16 @@ class TestCiPins:
         assert "rustup --version" in helper
         assert "${rustup_out}" in helper
         # The rustup binary's pin is named (RUSTUP_VERSION, Makefile) so a
-        # drifted install warns beside the pin instead of reading as the
-        # same install; the helper hard-fails nothing on it (a newer
-        # rustup still installs the pinned channel).
+        # drifted install is visible beside the pin instead of reading as
+        # the same install. Locally it warns (a newer rustup still
+        # installs the pinned channel); in CI it refuses, since the pin
+        # is the recorded build environment there.
         m_up = re.search(r"(?m)^RUSTUP_VERSION\s*=\s*(\S+)\s*$", text)
         assert m_up is not None, "RUSTUP_VERSION missing from Makefile"
         assert f"RUSTUP_VERSION={m_up.group(1)}" in helper
         assert "WARNING: rustup" in helper
+        assert "ERROR: rustup" in helper
+        assert 'GITHUB_ACTIONS:-}' in helper and '"true"' in helper
 
     def test_generated_cmake_toolchain_refuses_an_unmanaged_rebrew(self) -> None:
         """The generated toolchain refuses a PATH `rebrew` that is not a file.
@@ -8056,6 +8059,35 @@ unshare() {
         assert lint_job.index(
             "bash tools/ci_apt_install.sh build-essential clang-format clang-tidy pkg-config libjson-c-dev"
         ) < lint_job.index("make c-unoptimized-check")
+
+    def test_c_compile_modes_fail_closed_in_ci_and_all(self) -> None:
+        """A C gate that skips green in CI never ran.
+
+        The three shipped-C modes warn-and-skip without cc/gcc/
+        pkg-config/json-c. CI probes the install, but a probe naming
+        gcc only left ``cc`` (the -O0/-O2 gates' compiler) unprobed,
+        and nothing turned a skip into a failure: an install that
+        left a mode's inputs missing read green. Pin the fail-closed
+        switch (``C_REQUIRE_VERDICT=1``) in the lint job and in
+        ``all`` (the local parity gate, like C_COMPILE_REQUIRE_VERDICT),
+        and the ``cc`` probe beside the ``gcc`` one.
+        """
+        text = _makefile_text()
+        assert "C_REQUIRE_VERDICT ?=" in text
+        for target in ("c-unoptimized-check", "c-optimized-check", "c-sanitizer-check"):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert '[ -z "$(C_REQUIRE_VERDICT)" ] || exit 2' in recipe, target
+            assert recipe.count("C_REQUIRE_VERDICT") >= 1, target
+        assert "all: C_REQUIRE_VERDICT := 1\n" in text
+        ci = _ci_yml_text()
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        for target in ("c-unoptimized-check", "c-optimized-check", "c-sanitizer-check"):
+            assert f"make {target} C_REQUIRE_VERDICT=1" in lint_job, target
+        install = lint_job.split("Install native build and C gate prerequisites", 1)[1].split(
+            "Install dependencies", 1
+        )[0]
+        assert "gcc --version" in install
+        assert "cc --version" in install
 
     def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
         """Every shipped C source must compile at -O2 in a gate, from the graph.

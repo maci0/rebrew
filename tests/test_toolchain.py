@@ -1969,6 +1969,45 @@ class TestToolchainSources:
         }
         assert len(downloads) == 1
 
+    def test_check_updates_rehashes_codeload_tag_pin(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A codeload ``refs/tags/`` pin (cc65-2.19-c64) names no commit, so
+        the live-head compare always read ``unpinned`` and failed the
+        nightly gate forever. It must re-hash like a moving release:
+        matching bytes read ``current``, not ``unpinned``."""
+        import hashlib
+
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.compiler import toolchain_data
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        payload = b"cc65 bytes"
+        pin = ToolchainSource(
+            url="https://codeload.github.com/cc65/cc65/tar.gz/refs/tags/V2.19",
+            sha256=hashlib.sha256(payload).hexdigest(),
+        )
+        monkeypatch.setattr(
+            toolchain_data, "manifest_sources", lambda: {"cc65-2.19-c64": pin}
+        )
+        monkeypatch.setattr(
+            "rebrew.toolchain_cli.vendor.download_pinned_url",
+            lambda _url, dest, **_k: Path(dest).write_bytes(payload),
+        )
+
+        def _no_live(*_args: object, **_kwargs: object) -> str:
+            raise AssertionError("tag pin must re-hash, not resolve a live head")
+
+        monkeypatch.setattr("rebrew.toolchain_cli.updates.live_commit_sha", _no_live)
+        result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result) == {
+            "toolchains": {"cc65-2.19-c64": "current"},
+            "drifted": [],
+        }
+
     def test_cli_reference_names_check_updates_exit_codes_and_fields(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

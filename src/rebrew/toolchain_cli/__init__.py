@@ -961,6 +961,12 @@ def check_updates_cmd(
         status = verdicts.get(key)
         if status is None:
             m = updates.codeload_pattern().match(url)
+            # A refs/tags/ codeload pin (cc65-2.19-c64) names no commit, so
+            # the live-head compare below can only ever read unpinned and
+            # fail the nightly gate. Re-hash its bytes like a moving
+            # release instead: current/drifted, never permanently unpinned.
+            if m and updates.is_moving_release_url(url) and not src.commit:
+                m = None
             if m:
                 owner, repo, branch = m.group(1), m.group(2), updates.codeload_ref(m)
                 try:
