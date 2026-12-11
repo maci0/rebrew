@@ -64,7 +64,7 @@ import tempfile
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, cast, override
+from typing import Any, cast
 lazy import time
 lazy from collections.abc import Callable, Iterator
 
@@ -323,43 +323,9 @@ def _refuse_lief_bytes() -> None:
     until a test actually imports it, saving ~635 ms on every non-LIEF pytest
     process while applying the identical guard before any call runs.
     """
-    import importlib.abc
-    import sys
+    from meta_path_hook import install_import_hook
 
-    loaded = sys.modules.get("lief")
-    if loaded is not None:
-        _wrap_lief_module(loaded)
-        return
-
-    class _LiefGuardFinder(importlib.abc.MetaPathFinder):
-        @override
-        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-            if fullname != "lief":
-                return None
-            sys.meta_path.remove(self)
-            spec = importlib.util.find_spec(fullname)
-            if spec is None or spec.loader is None:
-                return spec
-            orig_loader = spec.loader
-
-            class _WrappingLoader(importlib.abc.Loader):
-                @override
-                def create_module(self, spec: Any) -> Any:
-                    return orig_loader.create_module(spec)
-
-                @override
-                def exec_module(self, module: Any) -> None:
-                    orig_loader.exec_module(module)
-                    _wrap_lief_module(module)
-
-            spec.loader = _WrappingLoader()
-            return spec
-
-    with _LIEF_WRAP_LOCK:
-        if not any(type(f).__name__ == "_LiefGuardFinder" for f in sys.meta_path):
-            import importlib.util
-
-            sys.meta_path.insert(0, _LiefGuardFinder())
+    install_import_hook("lief", _wrap_lief_module, lock=_LIEF_WRAP_LOCK)
 
 
 #: Missing-extra groups by the module a gated test probes for.

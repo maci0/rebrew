@@ -8,12 +8,9 @@ Loaded via pytest ``addopts``.
 
 from __future__ import annotations
 
-import importlib.abc
-import importlib.util
-import sys
 import threading
 import weakref
-from typing import Any, override
+from typing import Any
 
 _BUILT: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], Any]] = weakref.WeakKeyDictionary()
 _INSTALLED = False
@@ -128,38 +125,9 @@ def _patch_typer_testing(testing_mod: Any) -> None:
 
 
 def _install_typer_hook() -> None:
-    loaded = sys.modules.get("typer.testing")
-    if loaded is not None:
-        _patch_typer_testing(loaded)
-        return
+    from meta_path_hook import install_import_hook
 
-    class _TyperCacheFinder(importlib.abc.MetaPathFinder):
-        @override
-        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-            if fullname != "typer.testing":
-                return None
-            sys.meta_path.remove(self)
-            spec = importlib.util.find_spec(fullname)
-            if spec is None or spec.loader is None:
-                return spec
-            orig_loader = spec.loader
-
-            class _WrappingLoader(importlib.abc.Loader):
-                @override
-                def create_module(self, spec: Any) -> Any:
-                    return orig_loader.create_module(spec)
-
-                @override
-                def exec_module(self, module: Any) -> None:
-                    orig_loader.exec_module(module)
-                    _patch_typer_testing(module)
-
-            spec.loader = _WrappingLoader()
-            return spec
-
-    with _CACHE_LOCK:
-        if not any(type(f).__name__ == "_TyperCacheFinder" for f in sys.meta_path):
-            sys.meta_path.insert(0, _TyperCacheFinder())
+    install_import_hook("typer.testing", _patch_typer_testing, lock=_CACHE_LOCK)
 
 
 _install_typer_hook()

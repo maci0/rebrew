@@ -4,6 +4,7 @@ from __future__ import annotations
 
 lazy from pathlib import Path
 
+import pytest
 from source_util import SourceFixture, write_source, write_store_fixture
 
 from rebrew.data.annotate import annotate_globals
@@ -16,121 +17,62 @@ def _mk(src: Path) -> None:
     )
 
 
-def test_annotate_binds_nondecimal_array(tmp_path: Path) -> None:
-    """``g[0x10]`` and ``g[2 + 2]`` are declarations of those names.
+def _store_rows(*rows: tuple[int, str]) -> str:
+    """Data-store TOML for ``(offset, name)`` rows at ``0x10027000 + offset``."""
+    body = "".join(
+        f'["SERVER.0x{0x10027000 + offset:X}"]\nname = "{name}"\nsection = ".data"\n'
+        for offset, name in rows
+    )
+    return f"format = 2\n{body}"
 
-    The bracket pattern was decimal digits only, so the row was never bound.
-    """
+
+@pytest.mark.parametrize(
+    ("declarations", "rows"),
+    [
+        # Nondecimal bounds: the bracket pattern was decimal digits only.
+        (
+            "extern unsigned char g_hex[0x10];\nextern int g_expr[2 + 2];\nextern int g_2d[2][4];\n",
+            ((0x00, "g_hex"), (0x10, "g_expr"), (0x20, "g_2d")),
+        ),
+        # Nested brackets: the pattern stopped at the inner ``]``.
+        (
+            "extern char g_wide[sizeof(wchar_t[3])];\nextern int g_ints[sizeof(int[2])];\n",
+            ((0x00, "g_wide"), (0x10, "g_ints")),
+        ),
+        # Pointer-to-array: the name sits inside parentheses.
+        (
+            "extern char (*g_row)[4];\nextern char (**g_ptrs)[4];\n",
+            ((0x00, "g_row"), (0x04, "g_ptrs")),
+        ),
+        # Pointer array: a star glued to the name, or brackets inside the
+        # parentheses; ``(counts[4])`` is the same array without a star.
+        (
+            "extern int *table[4];\nextern int (*rows[4]);\nextern int (counts[4]);\n",
+            ((0x00, "table"), (0x10, "rows"), (0x20, "counts")),
+        ),
+        # ``__cdecl`` before the star; ``const`` between star and name is
+        # the same declaration; ``void (*cbs[4])(int)`` declares ``cbs``.
+        (
+            "extern int (__cdecl *table[2])[3];\n"
+            "extern int (* const rows[2])[4];\n"
+            "extern char (__cdecl *g_row)[4];\n"
+            "extern void (*cbs[4])(int);\n"
+            "extern int * const plain[2];\n",
+            ((0x00, "table"), (0x10, "rows"), (0x14, "g_row"), (0x20, "cbs"), (0x30, "plain")),
+        ),
+    ],
+)
+def test_annotate_binds_declarator_shapes(
+    declarations: str, rows: tuple[tuple[int, str], ...], tmp_path: Path
+) -> None:
+    """Every declarator shape above declares its name, so each row binds."""
     src = tmp_path / "src"
     src.mkdir()
-    (src / "mod.c").write_text(
-        "extern unsigned char g_hex[0x10];\nextern int g_expr[2 + 2];\nextern int g_2d[2][4];\n",
-        encoding="utf-8",
-    )
+    (src / "mod.c").write_text(declarations, encoding="utf-8")
     meta = tmp_path / "rebrew-data.toml"
-    write_store_fixture(
-        meta,
-        'format = 2\n["SERVER.0x10027000"]\nname = "g_hex"\nsection = ".data"\n["SERVER.0x10027010"]\nname = "g_expr"\nsection = ".data"\n["SERVER.0x10027020"]\nname = "g_2d"\nsection = ".data"\n',
-        encoding="utf-8",
-    )
+    write_store_fixture(meta, _store_rows(*rows), encoding="utf-8")
     per_file, skipped = annotate_globals(src, meta, dry_run=True)
-    assert per_file == {"mod.c": 3}
-    assert skipped == 0
-
-
-def test_annotate_binds_nested_bracket_bound(tmp_path: Path) -> None:
-    """``g[sizeof(wchar_t[3])]`` is still a declaration of that name.
-
-    The bracket pattern stopped at the inner ``]``, so the row was never bound.
-    """
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "mod.c").write_text(
-        "extern char g_wide[sizeof(wchar_t[3])];\nextern int g_ints[sizeof(int[2])];\n",
-        encoding="utf-8",
-    )
-    meta = tmp_path / "rebrew-data.toml"
-    write_store_fixture(
-        meta,
-        'format = 2\n["SERVER.0x10027000"]\nname = "g_wide"\nsection = ".data"\n["SERVER.0x10027010"]\nname = "g_ints"\nsection = ".data"\n',
-        encoding="utf-8",
-    )
-    per_file, skipped = annotate_globals(src, meta, dry_run=True)
-    assert per_file == {"mod.c": 2}
-    assert skipped == 0
-
-
-def test_annotate_binds_pointer_to_array(tmp_path: Path) -> None:
-    """``extern char (*g_row)[4];`` declares ``g_row``.
-
-    The name sits inside parentheses, so the row was never bound.
-    ``(**g_ptrs)`` is the same kind of declarator.
-    """
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "mod.c").write_text(
-        "extern char (*g_row)[4];\nextern char (**g_ptrs)[4];\n",
-        encoding="utf-8",
-    )
-    meta = tmp_path / "rebrew-data.toml"
-    write_store_fixture(
-        meta,
-        'format = 2\n["SERVER.0x10027000"]\nname = "g_row"\nsection = ".data"\n["SERVER.0x10027004"]\nname = "g_ptrs"\nsection = ".data"\n',
-        encoding="utf-8",
-    )
-    per_file, skipped = annotate_globals(src, meta, dry_run=True)
-    assert per_file == {"mod.c": 2}
-    assert skipped == 0
-
-
-def test_annotate_binds_pointer_array(tmp_path: Path) -> None:
-    """``extern int *table[4]`` and ``extern int (*rows[4])`` declare those names.
-
-    A star glued to the name, or brackets inside the parentheses, left
-    both rows unbound. ``(counts[4])`` is the same array without a star.
-    """
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "mod.c").write_text(
-        "extern int *table[4];\nextern int (*rows[4]);\nextern int (counts[4]);\n",
-        encoding="utf-8",
-    )
-    meta = tmp_path / "rebrew-data.toml"
-    write_store_fixture(
-        meta,
-        'format = 2\n["SERVER.0x10027000"]\nname = "table"\nsection = ".data"\n["SERVER.0x10027010"]\nname = "rows"\nsection = ".data"\n["SERVER.0x10027020"]\nname = "counts"\nsection = ".data"\n',
-        encoding="utf-8",
-    )
-    per_file, skipped = annotate_globals(src, meta, dry_run=True)
-    assert per_file == {"mod.c": 3}
-    assert skipped == 0
-
-
-def test_annotate_binds_cdecl_pointer_array(tmp_path: Path) -> None:
-    """``extern int (__cdecl *table[2])[3]`` declares ``table``.
-
-    ``__cdecl`` before the star left the row unbound. ``const`` between
-    star and name is the same declaration; ``void (*cbs[4])(int)``
-    declares ``cbs``.
-    """
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "mod.c").write_text(
-        "extern int (__cdecl *table[2])[3];\n"
-        "extern int (* const rows[2])[4];\n"
-        "extern char (__cdecl *g_row)[4];\n"
-        "extern void (*cbs[4])(int);\n"
-        "extern int * const plain[2];\n",
-        encoding="utf-8",
-    )
-    meta = tmp_path / "rebrew-data.toml"
-    write_store_fixture(
-        meta,
-        'format = 2\n["SERVER.0x10027000"]\nname = "table"\nsection = ".data"\n["SERVER.0x10027010"]\nname = "rows"\nsection = ".data"\n["SERVER.0x10027014"]\nname = "g_row"\nsection = ".data"\n["SERVER.0x10027020"]\nname = "cbs"\nsection = ".data"\n["SERVER.0x10027030"]\nname = "plain"\nsection = ".data"\n',
-        encoding="utf-8",
-    )
-    per_file, skipped = annotate_globals(src, meta, dry_run=True)
-    assert per_file == {"mod.c": 5}
+    assert per_file == {"mod.c": len(rows)}
     assert skipped == 0
 
 

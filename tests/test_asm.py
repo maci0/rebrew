@@ -253,27 +253,21 @@ class TestFlagValidation:
     runs first.
     """
 
-    def test_bad_format_names_the_flag(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("flag", "value"),
+        [("--format", "bogus"), ("--size", "0")],
+    )
+    def test_bad_flag_value_names_the_flag(
+        self, flag: str, value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from typer.testing import CliRunner
 
         from rebrew.binary.asm import app
 
         monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(app, ["show", "--format", "bogus", "0x1000"])
+        result = CliRunner().invoke(app, ["show", flag, value, "0x1000"])
         assert result.exit_code == 2
-        assert "--format" in result.output
-
-    def test_bad_size_names_the_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from typer.testing import CliRunner
-
-        from rebrew.binary.asm import app
-
-        monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(app, ["show", "--size", "0", "0x1000"])
-        assert result.exit_code == 2
-        assert "--size" in result.output
+        assert flag in result.output
 
     def test_bad_format_is_a_parser_error_even_with_json(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

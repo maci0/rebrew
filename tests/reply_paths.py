@@ -11,13 +11,10 @@ not a reply and is not walked.  Loaded through ``addopts`` like ``pytest_ansi_en
 
 from __future__ import annotations
 
-import importlib.abc
-import importlib.util
 import json
-import sys
 import threading
 from pathlib import Path
-from typing import Any, override
+from typing import Any
 lazy from collections.abc import Iterator, Mapping
 
 import pytest
@@ -100,38 +97,9 @@ def _wrap_ops_module(ops: Any) -> None:
 
 
 def _install_ops_hook() -> None:
-    loaded = sys.modules.get("rebrew.ops")
-    if loaded is not None:
-        _wrap_ops_module(loaded)
-        return
+    from meta_path_hook import install_import_hook
 
-    class _OpsReplyGuardFinder(importlib.abc.MetaPathFinder):
-        @override
-        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-            if fullname != "rebrew.ops":
-                return None
-            sys.meta_path.remove(self)
-            spec = importlib.util.find_spec(fullname)
-            if spec is None or spec.loader is None:
-                return spec
-            orig_loader = spec.loader
-
-            class _WrappingLoader(importlib.abc.Loader):
-                @override
-                def create_module(self, spec: Any) -> Any:
-                    return orig_loader.create_module(spec)
-
-                @override
-                def exec_module(self, module: Any) -> None:
-                    orig_loader.exec_module(module)
-                    _wrap_ops_module(module)
-
-            spec.loader = _WrappingLoader()
-            return spec
-
-    with _STATE_LOCK:
-        if not any(type(f).__name__ == "_OpsReplyGuardFinder" for f in sys.meta_path):
-            sys.meta_path.insert(0, _OpsReplyGuardFinder())
+    install_import_hook("rebrew.ops", _wrap_ops_module, lock=_STATE_LOCK)
 
 
 _install_ops_hook()

@@ -1003,6 +1003,7 @@ def _has_upgradable_schema(
     *,
     allowed: set[tuple[str, str]] | None = None,
     with_root: bool | None = None,
+    expected_indexes: dict[str, str] | None = None,
 ) -> bool:
     try:
         with contextlib.closing(
@@ -1015,6 +1016,8 @@ def _has_upgradable_schema(
             allowed_objects = allowed if allowed is not None else _allowed_schema_objects()
             if [obj for obj in _schema_objects(connection) if obj not in allowed_objects]:
                 return False
+            if expected_indexes is not None:
+                return _indexes_match(connection, expected_indexes)
             return with_root is None or _indexes_match(
                 connection, _expected_indexes(with_root=with_root, with_covering=False)
             )
@@ -1072,87 +1075,50 @@ def _is_upgradable_v9(location: Path) -> bool:
 
 def _is_upgradable_v10(location: Path) -> bool:
     """Whether *location* is a schema-v10 database eligible for the v11 covering indexes."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 10:
-                return False
-            if not _table_ddl_matches(connection, _V12_DDL):
-                return False
-            if [obj for obj in _schema_objects(connection) if obj not in _allowed_v10_objects()]:
-                return False
-            return _indexes_match(connection, _expected_v10_indexes())
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v10): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        10,
+        _V12_DDL,
+        allowed=_allowed_v10_objects(),
+        expected_indexes=_expected_v10_indexes(),
+    )
 
 
 def _is_upgradable_v11(location: Path) -> bool:
     """Whether *location* is a schema-v11 database eligible for the v12 index."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 11:
-                return False
-            if not _table_ddl_matches(connection, _V12_DDL):
-                return False
-            if [obj for obj in _schema_objects(connection) if obj not in _allowed_v11_objects()]:
-                return False
-            return _indexes_match(
-                connection,
-                _expected_indexes(with_root=True, with_null_sha=True, with_covering=True),
-            )
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v11): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        11,
+        _V12_DDL,
+        allowed=_allowed_v11_objects(),
+        expected_indexes=_expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True
+        ),
+    )
 
 
 def _is_upgradable_v12(location: Path) -> bool:
     """Whether *location* is a schema-v12 database eligible for the v13 rebuild."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 12:
-                return False
-            if not _table_ddl_matches(connection, _V12_DDL):
-                return False
-            if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
-                return False
-            return _indexes_match(
-                connection,
-                _expected_indexes(
-                    with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
-                ),
-            )
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v12): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        12,
+        _V12_DDL,
+        expected_indexes=_expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+        ),
+    )
 
 
 def _is_upgradable_v13(location: Path) -> bool:
     """Whether *location* is a schema-v13 database eligible for the v14 rebuild."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        ) as connection:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 13:
-                return False
-            if not _table_ddl_matches(connection, _V13_DDL):
-                return False
-            if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
-                return False
-            return _indexes_match(
-                connection,
-                _expected_indexes(
-                    with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
-                ),
-            )
-    except sqlite3.Error as exc:
-        logger.warning("metadata schema probe failed for %s (v13): %s", location, exc)
-        return False
+    return _has_upgradable_schema(
+        location,
+        13,
+        _V13_DDL,
+        expected_indexes=_expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+        ),
+    )
 
 
 def _is_upgradable_v4(location: Path) -> bool:
