@@ -173,7 +173,7 @@ def _plain_relative(norm: str) -> bool:
     return "/./" not in norm and "//" not in norm and not norm.startswith("./")
 
 
-def _bind_compiled_row(
+def bind_compiled_row(
     cfg: ProjectConfig,
     entry: SourceBinding,
     metadata: dict[str, Any],
@@ -189,7 +189,7 @@ def _bind_compiled_row(
     A stored relative path under a real directory matches the resolved display
     path. A symlink, or a path that is not lexically inside the project, still
     goes through the resolving binder. Containment and the display prefix are
-    facts of the base, computed once per call instead of a path walk per row.
+    facts of the base, computed once per batch instead of a path walk per row.
     """
     stored = str(metadata.get("file", ""))
     if not stored or not _compiled_suffix(stored):
@@ -332,7 +332,7 @@ def compiled_source_annotations(
             annotation.status = str(entry.get("status") or "STUB")
             results.append(annotation)
             continue
-        bound = _bind_compiled_row(
+        bound = bind_compiled_row(
             cfg,
             annotation,
             entry,

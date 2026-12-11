@@ -92,6 +92,11 @@ _LINKER_OPTION_RE = re.compile(
 
 _DECORATED_SYMBOL_RE = re.compile(r"[$?A-Za-z_][$?A-Za-z0-9_@]*")
 
+#: Same word class as :func:`rebrew.source.c_rename.name_regex` (``$`` and
+#: non-ASCII bytes count as word bytes). Tokenizing every project source once
+#: answers :meth:`_Project.containing` without a full-file regex per name.
+_IDENT_TOKEN_RE = re.compile(rb"[A-Za-z_$\x80-\xff][A-Za-z0-9_$\x80-\xff]*")
+
 #: C89 keywords: valid identifier shapes that are not names.
 C_KEYWORDS = frozenset(
     {
@@ -451,14 +456,40 @@ class _Project:
         self._data_modules_by_file: dict[str, set[str]] | None = None
         self._modules: dict[Path, frozenset[str] | None] = {}
         self._paths_by_stored: dict[str, Path] | None = None
+        # Token → sources that mention it. Built once: containing() used to
+        # regex-scan every file for each name a rename plan asks about.
+        self._token_paths: dict[bytes, list[Path]] | None = None
+        self._containing_cache: dict[str, list[Path]] = {}
 
     @property
     def metadata_dir(self) -> Path:
         return self._metadata_dir
 
     def containing(self, name: str) -> list[Path]:
-        pattern = name_regex(name)
-        return [p for p in self.paths if pattern.search(self.texts[p][2])]
+        cached = self._containing_cache.get(name)
+        if cached is not None:
+            return cached
+        encoded = name.encode("utf-8", errors="surrogateescape")
+        # Ordinary C names match the token index; unusual spellings keep the
+        # whole-word regex over every file (same answer as before the index).
+        if _IDENT_TOKEN_RE.fullmatch(encoded):
+            if self._token_paths is None:
+                index: dict[bytes, list[Path]] = {}
+                for path in self.paths:
+                    seen: set[bytes] = set()
+                    for match in _IDENT_TOKEN_RE.finditer(self.texts[path][2]):
+                        token = match.group()
+                        if token in seen:
+                            continue
+                        seen.add(token)
+                        index.setdefault(token, []).append(path)
+                self._token_paths = index
+            result = list(self._token_paths.get(encoded, ()))
+        else:
+            pattern = name_regex(name)
+            result = [p for p in self.paths if pattern.search(self.texts[p][2])]
+        self._containing_cache[name] = result
+        return result
 
     def parsed(self, path: Path) -> ParsedSource:
         if path not in self._parsed:

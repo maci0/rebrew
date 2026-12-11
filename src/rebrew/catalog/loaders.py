@@ -742,7 +742,46 @@ def scan_reversed_dir(
     # Header paths carry no target, so keep only this target's module rows
     # (read_source_bindings above scopes sources).
     target_module_name = preset_module_key(target_module(cfg)) if cfg else ""
-    from rebrew.function_providers import bind_compiled_source, compiled_source_annotations
+    from rebrew.function_providers import (
+        bind_compiled_row,
+        compiled_source_annotations,
+        compiled_source_binder_context,
+    )
+
+    bind_row = None
+    if cfg is not None:
+        # Roots and display prefixes once for every library/compiled bind below:
+        # bind_compiled_source re-resolved them per row and dominated large scans.
+        binder_root, binder_meta, binder_rev, binder_parents, binder_facts = (
+            compiled_source_binder_context(cfg, metadata_dir=metadata_root)
+        )
+        filepath_cache: dict[tuple[bool, str], str] = {}
+
+        def bind_row(entry: SourceBinding) -> SourceBinding:
+            meta = metadata.get((entry.module, entry.va), {})
+            stored = str(meta.get("file", ""))
+            kind = meta.get("kind", entry.kind)
+            cache_key = (kind == "LIBRARY", stored) if stored else None
+            if cache_key is not None:
+                cached_rel = filepath_cache.get(cache_key)
+                if cached_rel is not None:
+                    entry.filepath = cached_rel
+                    entry.symbol = str(meta.get("symbol") or entry.symbol)
+                    entry.status = str(meta.get("status") or "STUB")
+                    return entry
+            bound = bind_compiled_row(
+                cfg,
+                entry,
+                meta,
+                root=binder_root,
+                metadata_base=binder_meta,
+                reversed_dir=binder_rev,
+                real_parents=binder_parents,
+                base_facts=binder_facts,
+            )
+            if cache_key is not None:
+                filepath_cache[cache_key] = bound.filepath
+            return bound
 
     for hfile in iter_library_headers(reversed_dir, cfg, scanned=tree, shared_scanned=shared_tree):
         parsed = library_bindings_for_file(
@@ -759,15 +798,12 @@ def scan_reversed_dir(
             if not target_module_name
             or preset_module_key(entry.module or "") in ("", target_module_name)
         ]
-        if cfg:
-            kept = [
-                bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
-                for entry in kept
-            ]
+        if bind_row is not None:
+            kept = [bind_row(entry) for entry in kept]
         entries.extend(kept)
 
     seen = {(entry.module, entry.va) for entry in entries}
-    if cfg and metadata_root is not None:
+    if cfg and metadata_root is not None and bind_row is not None:
         for entry in library_inventory_bindings(
             metadata_root, reversed_dir, function_entries=metadata
         ):
@@ -775,9 +811,7 @@ def scan_reversed_dir(
                 not target_module_name
                 or preset_module_key(entry.module or "") in ("", target_module_name)
             ) and (entry.module, entry.va) not in seen:
-                entries.append(
-                    bind_compiled_source(cfg, entry, metadata.get((entry.module, entry.va), {}))
-                )
+                entries.append(bind_row(entry))
                 seen.add((entry.module, entry.va))
         for entry in compiled_source_annotations(cfg, metadata=metadata):
             if (entry.module, entry.va) not in seen:
