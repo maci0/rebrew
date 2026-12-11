@@ -8245,7 +8245,7 @@ Use `rebrew similarity <operation> --help` for exact arguments and examples.
 `rebrew similarity function <VA> --submatch --other <VA2> [--min-run N] [--json]`
 `rebrew similarity function [<VA>] --cluster [--min-cluster-size N] [--json]`
 
-Find functions in the target binary that are structurally similar to the function at `<VA>`. The score (0–100) blends the mnemonic histogram cosine (50%) with size agreement (20%), call-count agreement (15%), and branch-count agreement (15%), so a 10-byte thunk cannot score near 100 against a 1000-byte function with the same opcode mix. When either size is missing or zero, the blend is 60% histogram, 20% call count, and 20% branch count. Useful for finding which STUBs likely share the same source and optimization approach as a solved function.
+Find functions in the target binary that are structurally similar to the function at `<VA>`. The score (0–100) blends the mnemonic histogram cosine (50%) with size agreement (20%), call-count agreement (15%), and branch-count agreement (15%), so a 10-byte thunk cannot score near 100 against a 1000-byte function with the same opcode mix. When either size is missing or zero, the blend is 60% histogram, 20% call count, and 20% branch count. Gated scores (`--min-score`) are floored to six decimals so a just-below cut never passes; display may round. Useful for finding which STUBs likely share the same source and optimization approach as a solved function.
 
 
 **Ranking similarity differs from reporting structure.** The default mode
@@ -8296,19 +8296,20 @@ required import would break them on a plain install.
 
 `rebrew similarity binary --other-target CLIENT [--json]`
 
-Aggregates the same per-function structural signatures as
-`rebrew similarity function` / `rebrew source import-related` across
-**every** target function against another binary, such as a different game
-version or a DLL+EXE pair sharing code. Best-match scores use the size-less
-blend (60% mnemonic-histogram cosine, 20% call-count agreement, 20%
-branch-count agreement); unlike `similarity function`, size is not a term.
-Each target function best-matches one function in the other binary
+Aggregates per-function structural signatures (mnemonic histogram, call
+count, branch count; the same fields `rebrew similarity function` and
+`rebrew source import-related` build) across **every** target function
+against another binary, such as a different game version or a DLL+EXE pair
+sharing code. Best-match scores use the size-less blend (60%
+mnemonic-histogram cosine, 20% call-count agreement, 20% branch-count
+agreement); unlike `similarity function` / `import-related`, size is not a
+term. Each target function best-matches one function in the other binary
 (one-to-many, vectorized numpy; two ~2000-function binaries compare in
 seconds). The report gives:
 
 - `overall`: byte-weighted mean similarity (fraction of target code
-  replicated in the other binary)
-- `mean` / `median`: unweighted per-function stats
+  replicated in the other binary), floored so a near miss never reads 100
+- `mean` / `median`: unweighted per-function stats (also floored)
 - threshold buckets (`>=95` near-identical, 85–95, 60–85, `<60`) with byte
   shares
 - the lowest-scoring functions: the *version deltas* to decompile first

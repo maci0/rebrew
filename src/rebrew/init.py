@@ -1469,13 +1469,13 @@ def main(
         if layout is not None:
             cmd, inc, lib = layout
             profile = {**profile, "command": cmd, "includes": inc, "libs": lib}
-    # Docker-only: host wine command/runner are inert, so write an empty
+    # Image-backed: host wine command/runner are inert, so write an empty
     # command (no stale "wine toolchain/..." for doctor/verify to misread).
     # A plugin toolchain without an image keeps its command.
     normalized = _docker_only(profile, compiler_profile)
     if normalized is not profile:
-        # wibo is a host-wine alternative, obsolete under docker-only
-        # execution; ignore --install-wibo for image-backed profiles.
+        # wibo is a host-wine alternative for native profiles only;
+        # ignore --install-wibo for image-backed profiles.
         install_wibo = False
     profile = normalized
     runner = "tools/wibo" if install_wibo else profile["runner"]

@@ -214,9 +214,10 @@ After compiling and extracting the candidate symbol, Rebrew compares it with
 the original function. An accepted match is `EXACT` without a relocation mask,
 `RELOC` with relocation bytes masked. Different lengths usually give
 `SIZE_MISMATCH`, except the stub case above. For remaining mismatches, matching
-positions (accepted relocation bytes count as matching) divided by the target
-byte count of at least 60% gives `NEAR_MATCHING`, lower gives `STUB`.
-Instruction similarity is a separate diagnostic score.
+positions (accepted relocation bytes count as matching) over the target length
+at least 3/5 (60%; integer cross-multiply, not a floating percent) gives
+`NEAR_MATCHING`, lower gives `STUB`. Instruction similarity is a separate
+diagnostic score.
 
 ## Relocation masking details
 
