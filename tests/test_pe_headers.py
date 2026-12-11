@@ -225,6 +225,64 @@ class TestPeChecksum:
         assert _pe_checksum(data) == scalar(data)
         assert _pe_checksum(data + b"\x5a") == scalar(data + b"\x5a")
 
+    def test_checksum_forced_lanes_match_scalar_on_random_and_edges(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy ``_pe_checksum`` lanes are bit-identical.
+
+        ``_pe_checksum`` sums ``<u2`` words through NumPy when the shared
+        probe finds it, else a scalar walk, and its docstring promises
+        tests can force the plain form on a machine that has the wide
+        one. The tests above pin each lane against an independent scalar
+        recomputation on whichever lane the process already selected, so
+        a drift in the unused lane (a pad, dtype, or checksum-field
+        subtraction error that only bites odd lengths or odd
+        ``e_lfanew``) stays silent. Seeding the probe forces each form
+        on the same random and edge inputs -- even/odd lengths, odd
+        ``e_lfanew`` with a nonzero checksum field, non-PE and truncated
+        buffers -- and the exact u32 checksum must agree lane for lane.
+        """
+        import rebrew.utils as utils
+        from rebrew.formats.pe_headers import _pe_checksum
+
+        base = bytearray(_fixture())
+        lfanew = int.from_bytes(base[0x3C:0x40], "little")
+        shifted = bytearray(base[:lfanew])
+        shifted.extend(b"\x00")
+        shifted.extend(base[lfanew:])
+        shifted[0x3C:0x40] = (lfanew + 1).to_bytes(4, "little")
+        field = lfanew + 1 + 0x58
+        shifted[field : field + 4] = b"\x01\x02\x03\x04"
+        rng = random.Random(42)
+        cases: list[bytes] = [
+            _fixture(),
+            _fixture() + b"\x5a",
+            _fixture() + rng.randbytes(7),
+            bytes(shifted),
+            bytes(shifted) + b"\xa5",
+            rng.randbytes(101),
+            rng.randbytes(100),
+            b"MZ" + bytes(64),
+            b"",
+            b"\xff",
+        ]
+        for _i in range(6):
+            cases.append(rng.randbytes(rng.randrange(0, 300)))
+
+        def _scan() -> list[int]:
+            return [_pe_checksum(data) for data in cases]
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        scalar = _scan()
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        vector = _scan()
+        assert vector == scalar
+        # Planted fault: one lane off by one must fail the lane compare.
+        assert [vector[0] + 1, *vector[1:]] != scalar
+
     def test_checksum_verifies_with_pefile(self) -> None:
         """pefile recomputes the checksum independently; its verifier must
         accept the value patch_pe_headers writes."""
