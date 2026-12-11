@@ -43,7 +43,7 @@ from rebrew.cli import (
     require_config,
     require_non_negative,
 )
-lazy from rebrew.data.scan import classify_section
+lazy from rebrew.data.scan import SectionClassifier
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_dict
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.utils import try_parse_int
@@ -148,7 +148,8 @@ def describe_sites(
     data_rows: NameIndex,
 ) -> list[dict[str, Any]]:
     """One row per selected site of *info*: where it is and what its operand targets."""
-    sections = section_dict(info)
+    # Built once: classify_section per probe rebuilt + re-sorted the ranges.
+    classify = SectionClassifier(section_dict(info))
     rows: list[dict[str, Any]] = []
     for site in selected:
         target = operand(info, site, sites[site])
@@ -156,12 +157,10 @@ def describe_sites(
             {
                 "site": _hex(site),
                 "type": sites[site],
-                "section": classify_section(site, sections) or None,
+                "section": classify(site) or None,
                 "symbol": symbols.nearest(site),
                 "target": _hex(target),
-                "target_section": (
-                    None if target is None else classify_section(target, sections) or None
-                ),
+                "target_section": (None if target is None else classify(target) or None),
                 "target_symbol": None if target is None else symbols.nearest(target),
                 "target_data": None if target is None else data_rows.covering(target),
             }

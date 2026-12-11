@@ -305,6 +305,25 @@ def classify_section(va: int, sections: dict[str, dict[str, Any]]) -> str:
     return _classify_in_ranges(va, ranges, starts=[start for start, _end, _name in ranges])
 
 
+class SectionClassifier:
+    """``classify_section`` with the section ranges built once for many probes.
+
+    A per-site :func:`classify_section` call rebuilt and re-sorted the
+    ranges on every probe; a caller classifying thousands of VAs builds
+    this once and reuses the bisect keys.
+    """
+
+    __slots__ = ("_ranges", "_starts")
+
+    def __init__(self, sections: dict[str, dict[str, Any]]) -> None:
+        self._ranges = _section_ranges(sections)
+        self._starts = [start for start, _end, _name in self._ranges]
+
+    def __call__(self, va: int) -> str:
+        """Section containing *va*, or ``""`` when no section covers it."""
+        return _classify_in_ranges(va, self._ranges, starts=self._starts)
+
+
 # ---------------------------------------------------------------------------
 # Scanning
 # ---------------------------------------------------------------------------
@@ -1640,11 +1659,10 @@ def scan_data_annotations(
 
 def enrich_with_sections(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> None:
     """Classify each annotated global into its binary section."""
-    ranges = _section_ranges(sections)
-    starts = [start for start, _end, _name in ranges]
+    classify = SectionClassifier(sections)
     for entry in scan.globals.values():
         if entry.has_address:
-            entry.section = _classify_in_ranges(entry.va, ranges, starts=starts)
+            entry.section = classify(entry.va)
 
 
 # ---------------------------------------------------------------------------
