@@ -490,11 +490,7 @@ def _before_command(args: list[str]) -> str | None:
     """
     tokens = iter(args)
     for token in tokens:
-        if (
-            token in _ROOT_VALUE_OPTIONS
-            or bundled_short(token)[2]
-            or _bundled_before_output(token)
-        ):
+        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
             next(tokens, None)
         elif _inline_root_option(token) or _output_inline_form(token):
             continue
@@ -567,11 +563,7 @@ def _only_root_options(argv: list[str]) -> bool:
     """
     tokens = iter(argv)
     for token in tokens:
-        if (
-            token in _ROOT_VALUE_OPTIONS
-            or bundled_short(token)[2]
-            or _bundled_before_output(token)
-        ):
+        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
             if next(tokens, None) not in _OUTPUT_FORMATS:
                 return False
         elif token.startswith("--output="):
@@ -590,11 +582,7 @@ def _only_root_options(argv: list[str]) -> bool:
 def _root_command_index(argv: list[str]) -> int | None:
     tokens = iter(enumerate(argv))
     for index, token in tokens:
-        if (
-            token in _ROOT_VALUE_OPTIONS
-            or bundled_short(token)[2]
-            or _bundled_before_output(token)
-        ):
+        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
             next(tokens, None)
         elif _inline_root_option(token) or _output_inline_form(token):
             continue
@@ -628,11 +616,7 @@ def _asks_only_version(argv: list[str]) -> bool:
     asked = False
     tokens = iter(argv)
     for token in tokens:
-        if (
-            token in _ROOT_VALUE_OPTIONS
-            or bundled_short(token)[2]
-            or _bundled_before_output(token)
-        ):
+        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
             next(tokens, None)
         elif token in ("--version", "-V") or (
             token.startswith("-")
@@ -666,9 +650,7 @@ def _asks_only_root_help(argv: list[str]) -> bool:
         elif token in ("--version", "-V"):
             return False
         elif (
-            token in _ROOT_VALUE_OPTIONS
-            or bundled_short(token)[2]
-            or _bundled_before_output(token)
+            token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token)
         ):
             if next(tokens, None) not in _OUTPUT_FORMATS:
                 return False

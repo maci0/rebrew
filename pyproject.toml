@@ -458,7 +458,6 @@ ignore = ["E501", "B008"]
 # every other test file is gated, so a new finding elsewhere fails lint
 # instead of hiding under the tests-wide waiver above.
 "tests/binsync_peer.py" = ["TC002"]
-"tests/test_asm.py" = ["TC002"]
 "tests/test_ast_engine.py" = ["TC002"]
 "tests/test_cache_cli.py" = ["TC002"]
 "tests/test_cache_cli_extended.py" = ["TC002"]

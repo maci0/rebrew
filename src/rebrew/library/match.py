@@ -591,7 +591,13 @@ def resolve_native_callees(
                         else:
                             outcomes.append(
                                 _matches_fixed(
-                                    code, masks, native, native[0], native[1], MIN_FIXED_FRACTION, cut
+                                    code,
+                                    masks,
+                                    native,
+                                    native[0],
+                                    native[1],
+                                    MIN_FIXED_FRACTION,
+                                    cut,
                                 )
                             )
                     if any(outcome is True for outcome in outcomes):
