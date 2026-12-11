@@ -7,22 +7,20 @@ and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 ## Bootstrap (clean clone)
 
 `make doctor` labels failed checks and warnings `CHECK`, details below. It
-exits nonzero on missing required host tools (uv, bash, git, and Rust where the
-python-flirt sdist builds). Suite-only gaps (nasm, bun, GNU patch, native
-runner / denied `unshare` userns) and CI-gate tools (`ensure-local-gates`) print
-`CHECK` but still exit zero so bootstrap can continue — `make setup` and
-`make test-one` only warn on those. With only the sibling checkout or venv
-extras missing it exits zero and suggests `make clone-resembl` and `make
-setup`. Rerun after setup. Make targets check their own prerequisites. uv
-selects Python from `.python-version`. The bootstrap assumes a Linux x86_64
-host (or WSL2 on Windows), as do the Makefile, bash helpers, and
-apt/pacman/dnf hints. Native Windows/macOS contributors run only
-the CI `platforms` probe: the `make platforms` invocation without make
-(`SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct 2>/dev/null || echo 0)` on
-POSIX, `$env:SOURCE_DATE_EPOCH = git log -1 --pretty=%ct` in PowerShell,
-then `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=<checkout>=.
-NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
+exits nonzero only on missing required host tools (uv, bash, git, and Rust
+where the python-flirt sdist builds); suite-only and CI-gate gaps, a missing
+sibling checkout, and missing venv extras exit zero so bootstrap can
+continue, and suggest `make clone-resembl` and `make setup`. Rerun after
+setup. Make targets check their own prerequisites. uv selects Python from
+`.python-version`. The bootstrap assumes a Linux x86_64 host (or WSL2 on
+Windows), as do the Makefile, bash helpers, and apt/pacman/dnf hints. Native
+Windows/macOS contributors run only the CI `platforms` probe: the
+`make platforms` invocation without make (`SOURCE_DATE_EPOCH=$(git log -1
+--pretty=%ct 2>/dev/null || echo 0)` on POSIX, `$env:SOURCE_DATE_EPOCH =
+git log -1 --pretty=%ct` in PowerShell, then `TZ=UTC LC_ALL=C
+PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+BUILD_PATH_PREFIX_MAP=<checkout>=. NO_COLOR=1 TERM=dumb
+_TYPER_FORCE_DISABLE_TERMINAL=1
 uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev python -m pytest tests/test_platforms.py -v -rP -rs
 --tb=short --durations=20
 --junitxml=build/coverage/junit-platforms.xml -p no:xdist`, after

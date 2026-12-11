@@ -1,7 +1,7 @@
 # Decompilation Workflow Guide
 
-Use after [setting up your first project](GETTING_STARTED.md). MSVC 6
-instruction patterns and SEH helpers:
+Use after [setting up your first project](GETTING_STARTED.md). For MSVC 6
+instruction patterns and SEH helpers, see
 [MSVC 6 matching patterns](CODEGEN_PATTERNS.md).
 
 ## Iteration Loop
@@ -32,9 +32,9 @@ rebrew todo --stats              # coverage summary
 ```
 
 `rebrew todo` ranks setup first, then unfinished work, then linked-match
-audits, then documented work; within a tier it ranks by affected bytes, then
-estimated effort. Each item includes a `command`. See
-[queue ordering](CLI.md#rebrew-todo).
+audits, then documented work. Within a tier it ranks by affected bytes, then
+`roi_score` (the estimated-effort tie-break). Each item includes a
+`command`. See [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 

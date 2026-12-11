@@ -1,7 +1,7 @@
 # Project setup and troubleshooting
 
-Setup paths and setup-error diagnosis. [Getting started](GETTING_STARTED.md)
-covers onboarding and a first match.
+Setup paths and setup-error diagnosis. For onboarding and a first match, see
+[Getting started](GETTING_STARTED.md).
 
 ## Choose a setup command
 
@@ -18,7 +18,7 @@ In existing projects the target must already be configured.
 
 ### Repeat discovery
 
-**Back up reviewed inventory first.** From the project root, rerun intake on
+Back up reviewed inventory first. From the project root, rerun intake on
 the copied binary, for example `rebrew intake original/demo.exe`.
 
 - With the same target name and filename suffix, intake copies a different
