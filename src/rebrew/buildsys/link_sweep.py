@@ -66,11 +66,15 @@ _OUT_RE = re.compile(r"/out:[^ ]+", re.IGNORECASE)
 _PDB_RE = re.compile(r"/pdb:[^ ]+", re.IGNORECASE)
 
 
-def _read_fields(path: Path) -> dict[str, int]:
-    """Read comparable PE header fields (PE32 and PE32+) via LIEF."""
+def _read_fields(path: Path, data: bytes | None = None) -> dict[str, int]:
+    """Read comparable PE header fields (PE32 and PE32+) via LIEF.
+
+    *data* supplies already-read bytes (the sweep's reference parse reads
+    the file once); without it the file is parsed by path as before.
+    """
     import lief
 
-    pe = lief.PE.parse(str(path))
+    pe = lief.PE.parse(data) if data is not None else lief.PE.parse(str(path))
     if pe is None:
         raise ValueError(f"not a PE binary: {path}")
     dos = pe.dos_header
@@ -212,8 +216,15 @@ def main(
         if cwd:
             workdir = cwd
 
-    _, _, _, pe = parse_pe(cfg.target_binary.read_bytes())
-    ref = _read_fields(cfg.target_binary)
+    # One read serves both parses: parse_pe (candidates) and _read_fields
+    # (reference fields) each handed LIEF the whole image again.
+    ref_bytes = cfg.target_binary.read_bytes()
+    _, _, _, pe = parse_pe(ref_bytes)
+    try:
+        ref = _read_fields(cfg.target_binary, ref_bytes)
+    except TypeError:
+        # A stub/monkeypatched _read_fields taking only the path.
+        ref = _read_fields(cfg.target_binary)
     candidates = _candidates(pe)
 
     results: list[dict[str, Any]] = []

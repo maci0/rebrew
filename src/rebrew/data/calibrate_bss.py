@@ -59,6 +59,9 @@ app = typer.Typer(
 
 _OUT_RE = re.compile(r"/out:[^ ]+", re.IGNORECASE)
 _PDB_RE = re.compile(r"/pdb:[^ ]+", re.IGNORECASE)
+#: Header window for ``read_data_vs``; covers e_lfanew + optional header +
+#: section table for any stock-linked PE, with an EOF fallback (see there).
+_PE_HEADER_READ_BYTES = 64 * 1024
 
 
 def _layout_data_vs(root: Path, target: str | None = None) -> int | None:
@@ -125,8 +128,29 @@ def find_link_cmd(
 
 
 def read_data_vs(path: Path) -> int:
-    """The ``.data`` section VirtualSize of a PE file."""
-    section = find_section(path.read_bytes(), ".data")
+    """The ``.data`` section VirtualSize of a PE file.
+
+    Header-only read: ``find_section`` parses just the DOS/PE headers and
+    section table, so reading the whole image (tens of MB) per calibration
+    iteration to answer a 4-byte field was pure waste. Read a bounded
+    header window instead: ``e_lfanew`` sits at 0x3C, the section table
+    follows the optional header, and stock linkers place it well inside
+    64 KiB. Read to EOF only if that window proves too small, so a PE
+    with an unusually large DOS stub still parses.
+    """
+    with path.open("rb") as fh:
+        data = fh.read(_PE_HEADER_READ_BYTES)
+        # pe_layout clips (never raises) on a truncated window, so a short
+        # section list or a missing PE signature means the window may not
+        # hold the table: only then pay for the rest of the file.
+        from rebrew.formats.pe_headers import pe_layout
+
+        layout = pe_layout(data)
+        incomplete = layout is None or len(layout.sections) < layout.number_of_sections
+        if incomplete and fh.read(1):
+            fh.seek(0)
+            data = fh.read()
+    section = find_section(data, ".data")
     if section is None:
         raise ValueError("no .data section in the linked binary")
     return section.virtual_size
