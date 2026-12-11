@@ -169,6 +169,29 @@ class TestMutateCode:
         assert quick_validate(result)
         assert result != FULL_SOURCE
 
+    def test_weight_memo_alternating_dicts_and_mutation(self) -> None:
+        """Two alternating weights dicts keep separate memo slots (no thrash),
+        and an in-place dict mutation recomputes instead of serving stale
+        cumulative weights."""
+        from rebrew.matcher import mutator
+
+        name0 = ALL_MUTATIONS[0].__name__
+        weights_a = {name0: 100.0}
+        weights_b = {name0: 1.0}
+        mutator._clear_weight_memo()
+        with mutator._MUTATIONS_LOCK:
+            cum_a = mutator._cum_weights_locked(weights_a, mutator.ALL_MUTATIONS)
+            cum_b = mutator._cum_weights_locked(weights_b, mutator.ALL_MUTATIONS)
+            assert cum_a[0] == 100.0
+            assert cum_b[0] == 1.0
+            assert mutator._cum_weights_locked(weights_a, mutator.ALL_MUTATIONS) == cum_a
+            assert mutator._cum_weights_locked(weights_b, mutator.ALL_MUTATIONS) == cum_b
+            weights_a[name0] = 3.0
+            mutated = mutator._cum_weights_locked(weights_a, mutator.ALL_MUTATIONS)
+            assert mutated[0] == 3.0
+            assert len(mutator._WEIGHT_MEMO) <= mutator._WEIGHT_MEMO_MAX
+        mutator._clear_weight_memo()
+
 
 # -------------------------------------------------------------------------
 # ALL_MUTATIONS list

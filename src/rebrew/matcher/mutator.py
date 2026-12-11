@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import OrderedDict
 from typing import Any, Literal, overload
 lazy import math
 lazy import random
@@ -359,19 +360,25 @@ ALL_MUTATIONS = _merge_entry_point_mutations()
 #: (``rng.choices`` raises on length mismatch).
 _MUTATIONS_LOCK = threading.Lock()
 
-#: Last ``(weights snapshot, cumulative weights)`` under ``_MUTATIONS_LOCK``.
-#: One slot suffices: the GA passes one weights dict for a whole run, and
-#: the snapshot is its items in dict order (rebuilds no sort per lookup).
-#: Cleared when :data:`ALL_MUTATIONS` is rebound.
-_WEIGHT_MEMO: tuple[tuple[Any, ...], tuple[float, ...] | None] | None = None
+#: Cumulative weights by ``(population identity, weights snapshot)`` under
+#: ``_MUTATIONS_LOCK``, LRU-ordered. A single slot thrashes when two GA runs
+#: with different weights share the process (batch workers): alternating
+#: dicts recomputed the O(M) weight list on every call. Bounded so a stream
+#: of one-off dicts cannot grow it without limit; overflow evicts the least
+#: recently used entry. Cleared when :data:`ALL_MUTATIONS` is rebound (the
+#: memo is positional over it).
+_WEIGHT_MEMO_MAX = 8
+_WEIGHT_MEMO: OrderedDict[tuple[int, tuple[tuple[Any, ...], ...]], tuple[float, ...] | None] = (
+    OrderedDict()
+)
 _WEIGHT_MEMO_POPULATION: list[Callable[..., str | None]] | None = None
 
 
 def _clear_weight_memo() -> None:
     """Drop the weight memo under :data:`_MUTATIONS_LOCK` (tests/refresh)."""
-    global _WEIGHT_MEMO, _WEIGHT_MEMO_POPULATION
+    global _WEIGHT_MEMO_POPULATION
     with _MUTATIONS_LOCK:
-        _WEIGHT_MEMO = None
+        _WEIGHT_MEMO.clear()
         _WEIGHT_MEMO_POPULATION = None
 
 
@@ -392,14 +399,14 @@ def refresh_mutations() -> list[Callable[..., str | None]]:
 
     Long-lived GA runs can pick up mutation plugins installed after startup
     without a restart."""
-    global ALL_MUTATIONS, _WEIGHT_MEMO, _WEIGHT_MEMO_POPULATION
+    global ALL_MUTATIONS, _WEIGHT_MEMO_POPULATION
     import sys
 
     merged = _merge_entry_point_mutations()
     with _MUTATIONS_LOCK:
         ALL_MUTATIONS = merged
         # The weight memo is positional over ALL_MUTATIONS.
-        _WEIGHT_MEMO = None
+        _WEIGHT_MEMO.clear()
         _WEIGHT_MEMO_POPULATION = None
         # ``rebrew.matcher.__getattr__`` / ``_load_mutator_exports`` cache this
         # list on the package; leave it pointing at the new snapshot so a
@@ -436,7 +443,7 @@ __all__ += [m.__name__ for m in _BUILTIN_MUTATIONS]
 
 
 def _weights_key(mutation_weights: dict[str, float]) -> tuple[tuple[Any, ...], ...]:
-    """Snapshot of *mutation_weights* for the one-slot memo, in dict order.
+    """Snapshot of *mutation_weights* for the weight memo, in dict order.
 
     Plain ``tuple(items)`` (no sort): the GA reuses one dict, so this is the
     looked-up key. NaN still hits when the same float object is reused
@@ -455,21 +462,20 @@ def _cum_weights_locked(
     :data:`ALL_MUTATIONS` snapshot it read under the same lock, so the
     positional result can never describe another population.
     """
-    global _WEIGHT_MEMO, _WEIGHT_MEMO_POPULATION
+    global _WEIGHT_MEMO_POPULATION
     key = _weights_key(mutation_weights)
-    memo = _WEIGHT_MEMO
-    # Identity (plus length) on the population list: refresh rebinds a fresh
-    # list, so a rebound population misses even for identical weights.
-    if (
-        memo is not None
-        and memo[0] == key
-        and population is _WEIGHT_MEMO_POPULATION
-        and len(population) == len(_WEIGHT_MEMO_POPULATION)
-    ):
-        return memo[1]
+    if population is not _WEIGHT_MEMO_POPULATION:
+        # A rebound population (refresh) invalidates every positional entry.
+        _WEIGHT_MEMO.clear()
+        _WEIGHT_MEMO_POPULATION = population
+    memo_key = (id(population), key)
+    if memo_key in _WEIGHT_MEMO:
+        _WEIGHT_MEMO.move_to_end(memo_key)
+        return _WEIGHT_MEMO[memo_key]
     result = _mutation_weight_list(key, population)
-    _WEIGHT_MEMO = (key, result)
-    _WEIGHT_MEMO_POPULATION = population
+    _WEIGHT_MEMO[memo_key] = result
+    while len(_WEIGHT_MEMO) > _WEIGHT_MEMO_MAX:
+        _WEIGHT_MEMO.popitem(last=False)
     return result
 
 
