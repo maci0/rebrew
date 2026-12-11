@@ -555,8 +555,8 @@ Only the process environment is read: rebrew never loads a `.env` file.
 valid values (generated CMake toolchains also read `REBREW_EXECUTABLE`; see
 [TOOLCHAIN.md](TOOLCHAIN.md#rebrew-executable-selection-in-generated-cmake-toolchains));
 export them from the shell (or let direnv load a private, gitignored
-`.env`). Variables rebrew sets itself for its own children — internal
-deadline, progress and worker hand-off knobs — are not listed there; they
+`.env`). Variables rebrew sets itself for its own children (internal
+deadline, progress and worker hand-off knobs) are not listed there; they
 are documented where they apply below and must not be set by hand.
 
 **Per-setting precedence (when both TOML and env apply):**
@@ -812,8 +812,8 @@ rebrew receives.
   use a fresh sandbox. Do not set it yourself.
 - `REBREW_COMPILER_RUNNER`: host PE runner path/name `msvc_env` writes into
   the compile subprocess env from `[compiler] runner`. The matcher ignores
-  this env copy entirely — the runner in the compile argv comes from
-  `[compiler] runner` via the compiler command — so an ambient value has no
+  this env copy entirely. The runner in the compile argv comes from
+  `[compiler] runner` via the compiler command, so an ambient value has no
   effect. Pin the runner in `rebrew-project.toml`
   (`[compiler] runner = "wibo"`), not in the environment.
 - `REBREW_RUNNER`: choose `wine`, `wibo`, or `zine` inside PE toolchain

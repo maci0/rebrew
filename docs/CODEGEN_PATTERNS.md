@@ -1,4 +1,4 @@
-# MSVC6 Codegen Patterns
+# MSVC6 codegen patterns
 
 MSVC6 codegen patterns that explain structural byte mismatches (`**` lines)
 in `rebrew diff`.
@@ -11,7 +11,7 @@ probes; non-MSVC toolchains included).
 
 ---
 
-## C89 Source Rules (MSVC6)
+## C89 source rules (MSVC6)
 
 MSVC6 implements C89 with Microsoft extensions on by default. Keep source
 within the selected language mode; these rules keep it C89-compatible.
@@ -66,7 +66,7 @@ int __cdecl my_func(int param_1, char *param_2)
 
 ---
 
-## Known MSVC6 Codegen Patterns
+## Known MSVC6 codegen patterns
 
 Check the target disassembly with `rebrew binary asm show` or `rebrew diff`
 to see which of these apply.
@@ -96,7 +96,7 @@ to see which of these apply.
 
 ---
 
-## Compiler Flag Knobs
+## Compiler flag knobs
 
 When the pattern table doesn't explain a mismatch, try these flags with
 `rebrew match run`:
@@ -165,7 +165,7 @@ and [parked functions](MATCH_TYPES.md#skip).
 
 ---
 
-## Non-Matchable Functions
+## Non-matchable functions
 
 > `rebrew todo --category start-function` lists new function candidates after
 > the collector's heuristics.
@@ -178,7 +178,7 @@ and [parked functions](MATCH_TYPES.md#skip).
 
 ---
 
-## Reference Sources for CRT / Library Functions
+## Reference sources for CRT / library functions
 
 | Source | Example location | Use for |
 |--------|----------|---------|

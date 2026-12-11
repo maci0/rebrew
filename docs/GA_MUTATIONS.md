@@ -1,4 +1,4 @@
-# GA Mutation Engine Reference
+# GA mutation engine reference
 
 The genetic algorithm (GA) explores MSVC6 code generation with **128 built-in C
 source mutation operators**. Each transforms syntactically valid C89 source into
@@ -15,7 +15,7 @@ multi-statement patterns predating the query migration.
 
 ---
 
-## How The GA Works
+## How the GA works
 
 ```
 Source (.c) ──→ mutate_code(source, rng, track_mutation=True)
@@ -60,14 +60,14 @@ Measured for the 2.7.0 scope, crossover, elite, and operator fixes (guild-rebrew
 
 ---
 
-## Mutation Categories
+## Mutation categories
 
 Tables group search operators by targeted code generation. A byte score
 measures agreement with the target; review candidate behavior before using a
 transform as a source refactor (for example replacing a conditional assignment with
 `&=` can change which bits survive).
 
-### 1. Commutative & Logic Rewriting
+### 1. Commutative & logic rewriting
 
 MSVC6 codegen is noncommutative: swapping operands changes register allocation
 and instruction selection.
@@ -100,7 +100,7 @@ Comparison idiom changes that yield different instruction sequences (for example
 | `mut_toggle_bool_not` | `!!x` → `x` | Double-negation removal: removes an unnecessary `test`/`setnz` sequence |
 | `mut_negate_condition` | `if (a > b)` → `if (!(a > b))` | Wrapping in negation swaps the if/else fall-through direction |
 
-### 3. Control Flow
+### 3. Control flow
 
 Branch and goto changes affecting MSVC6 basic block layout and jump threading.
 
@@ -116,7 +116,7 @@ Branch and goto changes affecting MSVC6 basic block layout and jump threading.
 | `mut_goto_to_return` | `goto ret_false;` → `return 0;` | Inverse: direct return instead of goto |
 | `mut_while_to_goto_loop` | `while (cond) { body }` → label + explicit `if/goto` | Explicit forward exit and backward jump to the loop label |
 
-### 4. Loop Transforms
+### 4. Loop transforms
 
 Loop forms produce different prolog/test/branch patterns; MSVC6 emits
 measurably different code for `while`, `do-while`, `for`, and loops with or
@@ -133,7 +133,7 @@ without `break`.
 | `mut_remove_loop_break` | Remove `break;` from loop body | Discovered via **HandleCommDlgError**: removing `break` matches MSVC6's fall-through branch layout |
 | `mut_add_loop_break` | Insert `break;` at end of loop body | Inverse: adding `break` creates an explicit loop exit branch |
 
-### 5. Ternary & Branch Folding
+### 5. Ternary & branch folding
 
 Switching between `? :` and `if/else` can change branch layout; MSVC6 can use
 branchless arithmetic such as `sbb` for some constant selections.
@@ -147,7 +147,7 @@ branchless arithmetic such as `sbb` for some constant selections.
 | `mut_if_else_call_to_ternary_arg` | `if (c) F(a, X); else F(a, Y);` → `F(a, c ? X : Y);` | Discovered via **NpPrintDlgProc**: collapsing into ternary arg reduces AST use-count, stopping MSVC6 from enregistering `hwnd` into ESI |
 | `mut_ternary_arg_to_if_else_call` | `F(a, c ? X : Y);` → `if (c) F(a, X); else F(a, Y);` | Inverse: split back out when ternary produces worse register allocation |
 
-### 6. Cast & Type Manipulation
+### 6. Cast & type manipulation
 
 Type changes affect register width, sign extension, and zero extension.
 
@@ -161,7 +161,7 @@ Type changes affect register width, sign extension, and zero extension.
 | `mut_widen_local_type` | `short` ↔ `int`, `BYTE` ↔ `DWORD` | Type width changes affect register sizing and memory access patterns |
 | `mut_retype_local_equiv` | `int` → `DWORD` → `long` → `char*` (cycle) | Same-size type cycling influences MSVC6's internal register weighting heuristics |
 
-### 7. Variable Layout & Declaration Order
+### 7. Variable layout & declaration order
 
 Swapping declarations can change which variable gets which `[ebp-N]` offset.
 
@@ -173,7 +173,7 @@ Swapping declarations can change which variable gets which `[ebp-N]` offset.
 | `mut_merge_declaration_init` | `int x; x = 5;` → `int x = 5;` | Inverse: merged init may allow immediate folding |
 | `mut_swap_adjacent_stmts` | Swap two adjacent assignment statements | Statement reordering changes register lifetimes and available registers |
 
-### 8. Expression Rewriting
+### 8. Expression rewriting
 
 Algebraically equivalent rewrites yielding different instruction sequences.
 
@@ -189,7 +189,7 @@ Algebraically equivalent rewrites yielding different instruction sequences.
 | `mut_combine_ptr_arith` | `p = p + 2; p = p + 3;` → `p = p + 5;` | Merging consecutive pointer additions drops an `add`/`lea` |
 | `mut_split_ptr_arith` | `p = p + 6;` → `p = p + 3; p = p + 3;` | Splitting a constant addition can change register choice and scheduling |
 
-### 9. Pointer & Array Access
+### 9. Pointer & array access
 
 Pointer/array idioms map to different x86 addressing modes
 (`[base + index*scale + disp]`).
@@ -202,7 +202,7 @@ Pointer/array idioms map to different x86 addressing modes
 | `mut_ptr_arith_to_array` | `*(p + i)` → `p[i]` | Inverse: array form uses built-in scaling |
 | `mut_decouple_index_math` | `a[i*4+j]` → `tmp = i*4+j; a[tmp]` | Breaking `lea` folding by computing the index in a separate register |
 
-### 10. Calling Convention & Parameters
+### 10. Calling convention & parameters
 
 Call mechanics directly affect prologue/epilogue code and parameter passing.
 
@@ -215,7 +215,7 @@ Call mechanics directly affect prologue/epilogue code and parameter passing.
 | `mut_register_param` | Add `register` to function parameter | Discovered via **HandleSetupFlag**: `register LPCWSTR lpCmdLine` forces param into ESI, suppressing `push ebp` frame entirely |
 | `mut_unregister_param` | Remove `register` from function parameter | Inverse: let the compiler decide register allocation for the parameter |
 
-### 11. Stack Frame Manipulation (MSVC6-specific)
+### 11. Stack frame manipulation (MSVC6-specific)
 
 MSVC6 has stack frame decision thresholds; adding or removing stack variables
 can cross them.
@@ -227,7 +227,7 @@ can cross them.
 | `mut_scope_variable` | Move declaration into `{ }` nested block | Variables in nested scopes may share stack slots (MSVC6 reuses space) |
 | `mut_inject_block_register` | Wrap loop/stmts in `{ register int _reg_N; ... }` | C89 block-scoped register delays allocation, rotating ESI/EDI/EBX assignment |
 
-### 12. Register Pressure (MSVC6-specific)
+### 12. Register pressure (MSVC6-specific)
 
 MSVC6's register allocator has exploitable `volatile` and `register` behaviors.
 
@@ -243,7 +243,7 @@ MSVC6's register allocator has exploitable `volatile` and `register` behaviors.
 | `mut_reorder_register_vars` | Reorder `register` variable declarations | Declaration order can change the assignment of ESI, EDI, and EBX |
 | `mut_inject_dummy_registers` | Inject 1–3 dummy `register int` locals | Consumes volatile registers (eax/ecx/edx) so real variables land in ESI/EDI/EBX, changing the prologue/epilogue push/pop sequence and code layout |
 
-### 13. Zero-Extension Patterns (MSVC6-specific)
+### 13. Zero-extension patterns (MSVC6-specific)
 
 Byte-width zero-extension tricks MSVC6 uses.
 
@@ -252,7 +252,7 @@ Byte-width zero-extension tricks MSVC6 uses.
 | `mut_preinit_byte_load` | `int val = 0; val = *p;` before byte loads | Triggers `xor reg, reg` before `mov al, [mem]`: pre-clearing the full register |
 | `mut_cast_to_bitmask` | `(BYTE)x` → `x & 0xFF` | Explicit bitmask vs cast: may produce `and eax, 0FFh` instead of `movzx` |
 
-### 14. Branch Merging (MSVC6-specific)
+### 14. Branch merging (MSVC6-specific)
 
 Moving code between if/else branches and surrounding context changes how MSVC6
 merges or splits return paths.
@@ -262,7 +262,7 @@ merges or splits return paths.
 | `mut_hoist_common_tail` | Move identical last statement out of both if/else branches | Discovered via **GetPrinterDC**: hoisting `MessageBoxW` let the compiler merge return paths into a single epilogue |
 | `mut_sink_common_tail` | Move post-if/else statement into both branches | Inverse: duplicating into branches may improve instruction cache locality |
 
-### 15. Temporary Variables & Aliasing
+### 15. Temporary variables & aliasing
 
 Adding or removing temporaries changes the allocator's view of value lifetimes.
 
@@ -273,7 +273,7 @@ Adding or removing temporaries changes the allocator's view of value lifetimes.
 | `mut_introduce_local_alias` | `var = id;` → `alias = id; var = alias;` | Extra alias adds a register copy that may spill to stack |
 | `mut_extract_condition_to_var` | `if (complex)` → `int cond = complex; if (cond)` | Forces the condition into a variable: may change branch vs `test` patterns |
 
-### 16. Accumulator & Return Patterns
+### 16. Accumulator & return patterns
 
 Ways to structure "check and return" patterns.
 
@@ -282,7 +282,7 @@ Ways to structure "check and return" patterns.
 | `mut_early_return_to_accum` | `if (!e) return 0;` → `ret &= e;` | Replaces branches with bitwise AND accumulation: branchless validation chains |
 | `mut_accum_to_early_return` | `ret &= e;` → `if (!e) return 0;` | Inverse: early return may be faster for common failure cases |
 
-### 17. Switch/Case Transforms
+### 17. Switch/case transforms
 
 MSVC6 `switch` codegen varies sharply with case density, ordering, and
 structure.
@@ -297,7 +297,7 @@ structure.
 | `mut_switch_add_explicit_default` | Add `default: break;` if missing | Explicit default may change jump table generation |
 | `mut_switch_break_to_return` | `case X: ...; break;` → `case X: ...; return;` | Direct return avoids the break-to-end jump |
 
-### 18. Condition Splitting & Merging
+### 18. Condition splitting & merging
 
 Transforms on compound boolean conditions.
 
@@ -318,7 +318,7 @@ Transforms on compound boolean conditions.
 | `mut_memcpy_to_loop` | `memcpy(d, s, N)` → explicit byte-copy loop | Inline loop vs library call: completely different codegen |
 | `mut_loop_to_memcpy` | Explicit byte-copy loop → `memcpy()` | Inverse: library call may be more compact |
 
-### 20. MSVC6 Codegen Quirks
+### 20. MSVC6 codegen quirks
 
 Targeted MSVC6 codegen behaviors: De Morgan branch inversion, stack frame
 padding, argument evaluation order.
@@ -335,7 +335,7 @@ padding, argument evaluation order.
 
 ---
 
-### 21. Constant Tuning
+### 21. Constant tuning
 
 Adjust numeric literals (field offsets, sizes, magic numbers) by small deltas.
 
@@ -421,7 +421,7 @@ only on a function already near a register or frame boundary.
 
 ---
 
-## Discovery Origins
+## Discovery origins
 
 Many mutations came from manual decompilation of real MSVC6 binaries; the
 table traces each to its inspiring function.
@@ -436,7 +436,7 @@ table traces each to its inspiring function.
 
 ---
 
-## Mutation Selection
+## Mutation selection
 
 `mutate_code()` picks uniformly from `ALL_MUTATIONS` by default; bias it with
 `mutation_weights`. `track_mutation=True` returns source and mutation name;
@@ -455,14 +455,14 @@ weights = {"mut_swap_if_else": 3.0, "mut_for_to_while": 2.0}
 mutated, name = mutate_code(source, rng, track_mutation=True, mutation_weights=weights)
 ```
 
-### Multi-Mutation
+### Multi-mutation
 
 A child selected for mutation has a 35% chance of two or three chained
 mutations; otherwise it gets one.
 
 ---
 
-## Adding A New Mutation
+## Adding a new mutation
 
 See the Mutations section of [`src/rebrew/matcher/AGENTS.md`](../src/rebrew/matcher/AGENTS.md#mutations).
 

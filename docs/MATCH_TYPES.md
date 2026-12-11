@@ -1,4 +1,4 @@
-# Function Status Reference
+# Function status reference
 
 Accepted function verdicts live under `MODULE.0xVA` keys in managed metadata.
 Identity and writers: [metadata formats](METADATA_FORMAT.md); byte and function

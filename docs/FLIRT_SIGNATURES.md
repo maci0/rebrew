@@ -1,4 +1,4 @@
-# FLIRT Signatures Guide
+# FLIRT signatures guide
 
 Obtain, create, and use [IDA FLIRT](https://hex-rays.com/products/ida/tech/flirt/)
 signatures with Rebrew.
@@ -14,7 +14,7 @@ Rebrew loads and matches `.sig` / `.pat` offline with the maintained
 pinned as a direct source dependency and imported as `flirt` (the PyPI
 namesake is a different package).
 
-## Supported Formats
+## Supported formats
 
 | Format | Extension | Origin | Notes |
 |--------|-----------|--------|-------|
@@ -26,7 +26,7 @@ to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`); larger is refused as a file
 python-flirt cannot read. The largest of 3,165 compressed files in the measured
 ReconDB collection inflated to about 41 MiB.
 
-## Obtaining Pre-made Signatures
+## Obtaining pre-made signatures
 
 ### Shared ReconDB signatures
 
@@ -43,7 +43,7 @@ the signatures for the detected CRT and WinAPI imports into the project.
 Without ReconDB, use project signatures, an explicit signature directory, or
 signatures generated from stock archives.
 
-### Community Repositories
+### Community repositories
 
 Open-source repos of pre-built FLIRT signatures:
 
@@ -85,17 +85,17 @@ An IDA Pro installation ships many pre-compiled `.sig` files:
 
 Copy the relevant `.sig` files into the project's `flirt_sigs/`.
 
-### From Library Vendors
+### From library vendors
 
 Some library authors distribute FLIRT signatures or convertible object
 archives; e.g. the Lua project's pre-built MSVC static libraries convert to
 `.pat` (see below).
 
-## Creating Your Own Signatures
+## Creating your own signatures
 
 <a id="method-1-from-a-coff-lib-archive-recommended"></a>
 
-### Method 1: From a Static Library Archive (recommended)
+### Method 1: From a static library archive (recommended)
 
 `rebrew library signatures` generates `.pat` files from COFF `.lib` and ELF
 `.a` archives. Examples use original MSVC libraries.
@@ -207,7 +207,7 @@ with IDA's official toolchain.
 > `.pat` files `python-flirt` loads directly. Use IDA's toolchain only when you
 > need `.sig` files or collision resolution for very large databases.
 
-### Method 3: Hand-crafted `.pat` Patterns
+### Method 3: Hand-crafted `.pat` patterns
 
 To tag individual functions (e.g., an identified custom allocator), write a
 `.pat` entry by hand:
@@ -260,9 +260,9 @@ The file must end with a line containing only `---`.
 > leading bytes are unique enough (≥16 non-wildcard bytes). Matching still
 > works, with slightly less precision for very short patterns.
 
-## Using Signatures with Rebrew
+## Using signatures with Rebrew
 
-### Scanning a Target Binary
+### Scanning a target binary
 
 ```bash
 # Scan project signatures and any configured ReconDB collection
@@ -278,7 +278,7 @@ rebrew library scan-signatures --binary original/MyGame/mygame.exe
 rebrew library scan-signatures --min-size 32
 ```
 
-### Interpreting Results
+### Interpreting results
 
 ```
 [+] 0x10001a20 (  64B): __sbh_heap_init
@@ -331,7 +331,7 @@ length, which python-flirt does not expose. Rebrew's decoded function size and
 the 32-byte lead can cover neighboring real functions: in two linked MSC 6.0
 programs, real library starts were 1 and 3 bytes apart.
 
-### Directory Layout
+### Directory layout
 
 Place all signatures in `flirt_sigs/` at the project root:
 

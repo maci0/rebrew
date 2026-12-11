@@ -1,4 +1,4 @@
-# Rebrew Coverage Views and Portable Snapshots
+# Rebrew coverage views and portable snapshots
 
 Both local dashboards use immutable project views from
 `rebrew.coverage.project.load_project_coverage`. It reads canonical
@@ -43,7 +43,7 @@ and canonical status history. It excludes nested origins/verification tables;
 those remain in the metadata stores. Exporting never changes the metadata.
 The explicit directory can be copied and served without a project checkout.
 
-### Document Shape
+### Document shape
 
 Change project inputs through their owning tools and export again.
 
@@ -94,7 +94,7 @@ Top-level keys:
 number the reader could compute stays out of it: a stored aggregate is a second
 place for two writers to disagree (see *Derived at Load*).
 
-### The Two Rules the Format Depends On
+### The two rules the format depends on
 
 **TOML has no null.**  A `None` is written as `""`, so a reader cannot tell an
 absent value from an empty one.  Every nullable column is an optional field: a
@@ -246,7 +246,7 @@ One `cells` row:
 The enclosing table determines the section. If several cells share a `start`,
 the reader keeps the last row and logs a warning.
 
-#### Cell States
+#### Cell states
 
 The storable vocabulary is derived, not hand-listed: `KNOWN_STATUSES` lowercased,
 unioned with the gap/label states and the data-metadata verdicts

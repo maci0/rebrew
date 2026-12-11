@@ -1,4 +1,4 @@
-# Cross-Tool Name Normalization
+# Cross-tool name normalization
 
 Each reverse engineering tool auto-names discovered functions. Rebrew joins
 discoveries by **virtual address (VA)** and keeps tool-specific names for
@@ -6,7 +6,7 @@ cross-referencing. Name conversion depends on the ingestion or source-generation
 
 ---
 
-## Tool Naming Conventions
+## Tool naming conventions
 
 | Tool | Auto-name prefix | Hex casing | Separator | Example |
 |------|-----------------|------------|-----------|---------|
@@ -47,7 +47,7 @@ Neither path normalizes every tool's auto-name to one shared string.
 
 ---
 
-## Cross-Reference Model
+## Cross-reference model
 
 Tool-specific names are **parallel metadata columns** keyed by VA:
 
@@ -69,7 +69,7 @@ VA keys support:
   portable coverage document stores the same byte count as `functions[].size`
   (not `canonical_size`); see [metadata ownership](METADATA.md#who-owns-which-fact).
 
-### Where This Lives
+### Where this lives
 
 | Layer | File | Key fields |
 |-------|------|------------|
@@ -79,7 +79,7 @@ VA keys support:
 
 ---
 
-## Detecting Auto-Generated vs User-Assigned Names
+## Detecting auto-generated vs user-assigned names
 
 A name is **not meaningful** (auto-generated / placeholder) when
 `rebrew.workspace.names.is_placeholder_name` accepts it. That one rule backs
@@ -124,7 +124,7 @@ provenance name for the new tool, carry it beside the existing record fields:
 {"va": int, "size": int, "name": str, "<tool>_name": str}
 ```
 
-### 2. Function Registry
+### 2. Function registry
 
 `build_function_registry()` in `catalog/registry.py` reads one inventory. A new
 tool is a second source only as a separate input (not the same
@@ -139,7 +139,7 @@ registry[va]["size_by_tool"]["<tool>"] = entry["size"]
 and decide in the same change how `canonical_size` and `size_reason` choose
 between the two sizes.
 
-### 3. Name Normalization
+### 3. Name normalization
 
 Extend `PLACEHOLDER_NAME_PATTERN` in `rebrew/workspace/names.py` for the new
 tool's auto-labels, in syntax Python `re` and RE2 read alike, with cases in

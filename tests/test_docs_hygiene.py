@@ -1233,7 +1233,7 @@ class TestCellStateMarks:
 
         doc = _coverage_doc()
         # The cell-state table only: the schema tables above it share its shape.
-        table = doc[doc.index("#### Cell States") : doc.index("`other_count` is a catch-all")]
+        table = doc[doc.index("#### Cell states") : doc.index("`other_count` is a catch-all")]
         rows = {m["state"]: m["mark"] for m in self._TABLE_RE.finditer(table)}
         assert "exact" in rows, "the cell-state table no longer parses"
         for state, status in (

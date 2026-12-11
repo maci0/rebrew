@@ -788,7 +788,7 @@ class TestJsonAndOptions:
 
 
 class TestCellStateVocabulary:
-    """``docs/COVERAGE_DOCUMENT.md``'s Cell States table is the storable vocabulary.
+    """``docs/COVERAGE_DOCUMENT.md``'s cell-state table is the storable vocabulary.
 
     The set is derived from ``KNOWN_STATUSES`` plus the gap/data states, so
     adding an annotation ``STATUS`` widens it silently.  The doc is the only
@@ -803,7 +803,7 @@ class TestCellStateVocabulary:
         doc = (Path(__file__).resolve().parents[1] / "docs" / "COVERAGE_DOCUMENT.md").read_text(
             encoding="utf-8"
         )
-        section = doc.split("#### Cell States", 1)[1].split("\n### ", 1)[0]
+        section = doc.split("#### Cell states", 1)[1].split("\n### ", 1)[0]
         documented = {
             state
             for line in section.splitlines()
