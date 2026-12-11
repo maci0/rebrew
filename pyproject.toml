@@ -411,7 +411,7 @@ ignore = ["E501", "B008"]
     "D102", "INP001",
 ]
 # Near-clean codes are waived only in the test files that still fire
-# (verified with `ruff check --isolated --preview --select <code> tests`):
+# (verified with `ruff check --preview --select <code> tests` under project config):
 # every other test file is gated, so a new finding elsewhere fails lint
 # instead of hiding under the tests-wide waiver above.
 "tests/binsync_peer.py" = ["TC002"]
