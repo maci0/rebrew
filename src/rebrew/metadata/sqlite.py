@@ -1200,10 +1200,8 @@ class SqliteStore:
             ).fetchall()
         result: list[tuple[str, str]] = []
         missing: list[str] = []
-        missing_at: list[int] = []
         for path, sha in rows:
             path_str = str(path)
-            missing_at.append(len(result))
             missing.append(path_str)
             result.append((path_str, str(sha) if _is_stored_sha256(sha) else ""))
         if missing:
