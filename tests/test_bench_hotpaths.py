@@ -466,7 +466,6 @@ class TestMeasurement:
         # validators refuse for a deciding figure.
         import subprocess
         import sys
-        import time
 
         spawned: list[subprocess.Popen[bytes]] = []
 

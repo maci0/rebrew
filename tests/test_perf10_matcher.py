@@ -553,7 +553,6 @@ class TestMatcherBenchmarkWindow:
         # bench_hotpaths.measure).
         import subprocess
         import sys
-        import time
 
         spawned: list[subprocess.Popen[bytes]] = []
 

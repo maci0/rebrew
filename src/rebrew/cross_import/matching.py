@@ -82,6 +82,7 @@ __all__ = [
     "score_gap_at_least",
     "score_gate_usable",
     "signature_for",
+    "signatures_for",
     "sizeless_dest_vas",
     "sizeless_warning",
     "target_bytes_by_va",
@@ -258,6 +259,37 @@ def signature_for(
         getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH),
         getattr(cfg, "capstone_mode", DEFAULT_CS_MODE),
     )
+
+
+def signatures_for(
+    cfg: ProjectConfig,
+    codes: dict[int, bytes],
+    *,
+    signature_fn: Callable[..., dict[str, Any] | None],
+) -> dict[int, dict[str, Any]]:
+    """Structural signatures for *codes*, loading the binary once when needed.
+
+    *signature_fn* is ``(cfg, code, va, binary_info) -> dict | None`` (see
+    :func:`signature_for`): callers pass it so this stays free of the
+    disassembler import. The binary loads only when some code ends on a
+    padding byte (the strip in :func:`signature_for` would otherwise
+    re-enter the loader per row); a load failure degrades to ``None``
+    exactly as the per-row path does.
+    """
+    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+
+    binary_info = None
+    if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
+        try:
+            binary_info = load_binary(cfg.target_binary)
+        except OSError, ValueError:
+            binary_info = None
+    out: dict[int, dict[str, Any]] = {}
+    for va, code in codes.items():
+        sig = signature_fn(cfg, code, va, binary_info)
+        if sig is not None:
+            out[va] = sig
+    return out
 
 
 # ---------------------------------------------------------------------------

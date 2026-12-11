@@ -98,6 +98,7 @@ __all__ = [
     "rewrite_address",
     "same_va_preview_rows",
     "signature_for",
+    "signatures_for",
     "sizeless_dest_vas",
     "sizeless_warning",
     "source_flags",
@@ -139,6 +140,15 @@ def signature_for(
     """Structural signature excluding proven x86 alignment padding."""
     return _matching.signature_for(
         cfg, code, va, disasm_signature_fn=disasm_signature, binary_info=binary_info
+    )
+
+
+def signatures_for(cfg: ProjectConfig, codes: dict[int, bytes]) -> dict[int, dict[str, Any]]:
+    """Structural signatures for *codes* (see :func:`signature_for`)."""
+    return _matching.signatures_for(
+        cfg,
+        codes,
+        signature_fn=lambda c, code, va, info: signature_for(c, code, va, binary_info=info),
     )
 
 
@@ -540,23 +550,10 @@ def main(
             json_mode=json_output,
         )
 
-    from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
+    from rebrew.formats.binary_loader import load_binary
 
-    def _sigs_for(cfg_for: ProjectConfig, codes: dict[int, bytes]) -> dict[int, dict[str, Any]]:
-        binary_info = None
-        if any(code and code[-1] in PADDING_BYTES for code in codes.values()):
-            try:
-                binary_info = load_binary(cfg_for.target_binary)
-            except OSError, ValueError:
-                binary_info = None
-        return {
-            va: sig
-            for va, code in codes.items()
-            if (sig := signature_for(cfg_for, code, va, binary_info=binary_info)) is not None
-        }
-
-    dest_sigs = _sigs_for(cfg, dest_bytes)
-    src_sigs = _sigs_for(cfg_src, src_bytes)
+    dest_sigs = signatures_for(cfg, dest_bytes)
+    src_sigs = signatures_for(cfg_src, src_bytes)
     if bindiff_review:
         from itertools import chain
 

@@ -72,7 +72,6 @@ def test_measure_refuses_unawaited_child_work() -> None:
     # read hands its work past every sample (see bench_hotpaths.measure).
     import subprocess
     import sys
-    import time
 
     spawned: list[subprocess.Popen[bytes]] = []
 

@@ -57,7 +57,9 @@ def link_xtensa_function(
         raise ValueError("Xtensa function binding contradicts its requested VA")
     addresses[root_section] = section_va - target.value
     reachable = {root_section}
-    while True:
+    # Reachable sections only gain names already in the ELF, so this
+    # fixpoint stops within ``len(elf.sections)`` expansions.
+    for _expansion in range(len(elf.sections) + 1):
         added = {
             decode_binary_name(r.symbol.section.name)
             for r in elf.relocations
@@ -70,6 +72,8 @@ def link_xtensa_function(
         if added <= reachable:
             break
         reachable |= added
+    else:
+        raise AssertionError("Xtensa section reachability did not reach a fixpoint")
     sections = {
         decode_binary_name(s.name): s
         for s in elf.sections

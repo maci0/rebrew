@@ -229,6 +229,8 @@ def _to_int(value: Any) -> int | None:
     wrote (same guard as ``utils.try_parse_int``).  ``bool`` follows
     the module's existing rule (read as 0/1).
     """
+    # Unwrap LIEF enum-like values (``.value``) iteratively; the identity
+    # set bounds a cyclic ``.value`` chain instead of looping forever.
     seen: set[int] = set()
     while True:
         if value is None:
@@ -247,6 +249,8 @@ def _to_int(value: Any) -> int | None:
             return int(value)
         except TypeError, ValueError, OverflowError:
             inner = getattr(value, "value", None)
+        # An inner of 0/False is a real value, not absence: only ``None``
+        # (or a cycle back to an id already unwrapped) stops the walk.
         if inner is None or id(value) in seen:
             return None
         seen.add(id(value))
