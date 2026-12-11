@@ -217,7 +217,7 @@ def targets_table(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
     if not isinstance(targets, dict):
         return {}
     return {
-        unicodedata.normalize("NFC", name): entry
+        (name if name.isascii() else unicodedata.normalize("NFC", name)): entry
         for name, entry in targets.items()
         if isinstance(name, str) and isinstance(entry, dict)
     }
@@ -228,7 +228,10 @@ def default_target(config: dict[str, Any]) -> str | None:
     targets = targets_table(config)
     configured = project_table(config).get("default_target")
     if isinstance(configured, str):
-        configured = unicodedata.normalize("NFC", configured)
+        # ASCII target names are already NFC (the common project-config path).
+        configured = (
+            configured if configured.isascii() else unicodedata.normalize("NFC", configured)
+        )
         if configured in targets:
             return configured
     return next(iter(targets), None)

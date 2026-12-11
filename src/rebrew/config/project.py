@@ -782,12 +782,20 @@ def detect_crt_sources(root: Path) -> dict[str, str]:
         for component in pattern.split("/"):
             matched_child = None
             if candidate.is_dir():
-                component_norm = unicodedata.normalize("NFC", component).casefold()
+                # CRT path components are ASCII; skip NFC on the common walk.
+                component_norm = (
+                    component.casefold()
+                    if component.isascii()
+                    else unicodedata.normalize("NFC", component).casefold()
+                )
                 for child in candidate.iterdir():
-                    if (
-                        child.is_dir()
-                        and unicodedata.normalize("NFC", child.name).casefold() == component_norm
-                    ):
+                    child_name = child.name
+                    child_norm = (
+                        child_name.casefold()
+                        if child_name.isascii()
+                        else unicodedata.normalize("NFC", child_name).casefold()
+                    )
+                    if child.is_dir() and child_norm == component_norm:
                         matched_child = child
                         break
             if matched_child is None:
@@ -1070,8 +1078,9 @@ def load_config(
                 f'Add: default_target = "{all_target_names[0]}"'
             )
     # NFC like the keys: a name copied off macOS arrives NFD and would
-    # compare as missing.
-    target = unicodedata.normalize("NFC", target)
+    # compare as missing. ASCII target names are already NFC.
+    if not target.isascii():
+        target = unicodedata.normalize("NFC", target)
     if target not in targets_dict:
         raise ConfigKeyError(
             f"Target '{target}' not found in rebrew-project.toml.  Available targets: {all_target_names}"

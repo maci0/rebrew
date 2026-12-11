@@ -1291,7 +1291,9 @@ def pe_name_token(name: str | None) -> str:
     # "cafe\u0301" (NFD) – the same DLL named from a PE import table and
     # from a .pat file on a decomposing volume – land as "caf_" and
     # "cafe_" in two different tokens. filename_component does the same.
-    name = unicodedata.normalize("NFC", name)
+    # ASCII is already NFC (PE import names are almost always ASCII).
+    if not name.isascii():
+        name = unicodedata.normalize("NFC", name)
     # No strip: a leading underscore is ordinary in MSVC import names, and
     # the substitution already guarantees a non-empty result.
     return _PE_NAME_RE.sub("_", name)[:_PE_NAME_MAX_CHARS]
@@ -2565,6 +2567,7 @@ def filename_component(name: str) -> str:
     deletes a *different* amount for each spelling of one name, so without it
     ``"CAFÉ"`` and ``"CAFE\\u0301"`` (the same DLL named from a PE import table
     and from a ``.pat`` file on a decomposing volume) land in two headers.
+    ASCII is already NFC, so skip the normalize on the common path.
 
     A stem that is a DOS device name gets an underscore: Win32 resolves
     ``CON``, ``con.json`` and ``nul.best.c`` to the device, not to a file, so
@@ -2572,7 +2575,8 @@ def filename_component(name: str) -> str:
     the bytes.  A caller appending its own suffix (``{symbol}.best.c``) does
     not clear the reservation, so the check belongs here, not at each writer.
     """
-    name = unicodedata.normalize("NFC", name)
+    if not name.isascii():
+        name = unicodedata.normalize("NFC", name)
     cleaned = _FILENAME_COMPONENT_RE.sub("_", name).lstrip(".-")
     cleaned = cleaned[:_FILENAME_COMPONENT_MAX_CHARS].rstrip("._-")
     if cleaned.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS:
@@ -2893,7 +2897,9 @@ def fold_host(value: str) -> str:
     not IDNA-encodable falls back to the casefolded NFC text so a bad value
     simply fails to match rather than raising.
     """
-    folded = strip_bidi_format(unicodedata.normalize("NFC", value)).casefold()
+    # ASCII hosts are already NFC; skip normalize on the common allow-list path.
+    host_raw = value if value.isascii() else unicodedata.normalize("NFC", value)
+    folded = strip_bidi_format(host_raw).casefold()
     # Trailing root dot: strip from the host part, not the whole
     # ``host:port`` value (``example.com.:8080`` vs ``example.com:8080``).
     # Bracketed IPv6 literals carry no trailing dot and no IDNA form.
@@ -2979,9 +2985,10 @@ def preset_module_key(name: str) -> str:
 
     NFC, then ``upper``, which is what ``rebrew cfg`` writes
     (``SERVER``, ``STRASSE``). Lookups must use this function:
-    :func:`fold_ident` would miss a stored ``SERVER`` key.
+    :func:`fold_ident` would miss a stored ``SERVER`` key. ASCII module
+    names are already NFC (the whole-tree pass hits this per row).
     """
-    return unicodedata.normalize("NFC", name).upper()
+    return (name if name.isascii() else unicodedata.normalize("NFC", name)).upper()
 
 
 def strip_body(prototype: str) -> str:
