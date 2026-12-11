@@ -302,6 +302,22 @@ class TestReferences:
         assert resolve(0x1110) == "inner"
         assert resolve(0x1000) == "outer"
 
+    def test_site_past_every_symbol_names_its_address(self) -> None:
+        """A site in a gap after many disjoint symbols resolves without a scan.
+
+        Pins the prefix-max early exit: every VA below the last symbol's
+        range (and a VA before the first) must still name ``fcn_<VA>``,
+        and a site inside the last symbol still finds it.
+        """
+        from rebrew.symbol_addrs import _site_resolver
+
+        rows = [SymbolRow(va=0x1000 + i * 0x100, name=f"f{i}", size=0x80) for i in range(64)]
+        resolve = _site_resolver(rows)
+        assert resolve(0x500) == "fcn_00000500"
+        assert resolve(0x1000 + 63 * 0x100 + 0x40) == "f63"
+        assert resolve(0x1000 + 30 * 0x100 + 0x90) == "fcn_00002e90"
+        assert resolve(0x1000 + 500 * 0x100) == f"fcn_{0x1000 + 500 * 0x100:08x}"
+
 
 class TestRichFormat:
     def test_format_and_parse_round_trip(self) -> None:

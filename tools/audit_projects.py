@@ -230,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         logger.removeHandler(handler)
     print(f"\nTotal issue lines: {total_issues['issues']}")
-    return 0 if not total_issues["issues"] else 1
+    return 0 if not total_issues["issues"] and not total_issues["toml_parse"] else 1
 
 
 if __name__ == "__main__":

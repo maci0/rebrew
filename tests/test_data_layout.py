@@ -1094,6 +1094,33 @@ def test_fix_ownership_sizes_an_unowned_char_array_by_its_recorded_size(tmp_path
     assert "\nchar g_name[16] = {" in b_text
 
 
+def test_fix_ownership_skips_recorded_extent_with_partial_element(tmp_path: Path) -> None:
+    """A 5-byte ``int`` row must not emit a 1-element definition.
+
+    ``typed_array_literal`` floors to whole elements, so without the guard
+    the fifth byte was dropped and every later global shifted.
+    """
+    from rebrew.data.layout import fix_ownership
+
+    meta, binp = _fix_ownership_two_tu(tmp_path, "int g_a = 1;\n")
+    data = bytearray(0x2000)
+    data[4112:4117] = bytes([1, 0, 0, 0, 255])
+    binp.write_bytes(_make_pe(bytes(data)))
+    write_store_fixture(
+        meta,
+        "format = 2\n"
+        '["SERVER.0x10027000"]\nname = "g_a"\nsection = ".data"\ntype = "int"\n'
+        '["SERVER.0x10028004"]\nname = "g_b"\nsection = ".data"\ntype = "int"\n'
+        '["SERVER.0x10028010"]\nname = "g_name"\nsection = ".data"\ntype = "int"\nsize = 5\n',
+        encoding="utf-8",
+    )
+
+    fix_ownership(tmp_path, meta, binp, tmp_path / "src")
+
+    for name in ("a.c", "b.c"):
+        assert "g_name" not in (tmp_path / "src" / name).read_text(encoding="utf-8")
+
+
 # ---------------------------------------------------------------------------
 # rebrew data layout converge and built_data_va
 # ---------------------------------------------------------------------------

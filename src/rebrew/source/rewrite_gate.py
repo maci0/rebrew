@@ -90,7 +90,12 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                     # for it. Refuse rather than let other targets' rows
                     # stand in for it (cf. saw_comparison below).
                     raise ValueError(f"target {target} skipped: {report['skipped']}")
-                for row in report.get("results", [report]):
+                rows = report.get("results", [report])
+                if not isinstance(rows, list) or not rows:
+                    # Fewer result lines than cases: this target measured
+                    # nothing. Other targets' rows must not stand in.
+                    raise ValueError(f"target {target} returned no comparison results")
+                for row in rows:
                     if row["status"] in {
                         "SKIPPED",
                         "NOT_RUN",

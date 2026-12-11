@@ -724,10 +724,16 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
                 f"'{cflags}' can only match one half; use per-function flag sweeps",
                 fix="rebrew match flags <file>",
             )
+        # No pinned project flag is not evidence of per-function flags: an
+        # unset ``cflags`` still compiles every function with resolve_cflags'
+        # implicit ``/O2 /Gd`` fallback, which cannot match both halves.
+        # Without per-function evidence this verdict is inconclusive, not a
+        # pass.
         return CheckResult(
             name="Optimization level",
-            status=OK,
-            message=f"{info.opt_level} detected — project uses per-function flags",
+            status=SKIP,
+            message=f"{info.opt_level} detected — no pinned project flag, "
+            "and no per-function flag evidence checked",
         )
 
     detected = info.opt_level  # "/O1" or "/O2"

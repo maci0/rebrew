@@ -91,6 +91,36 @@ def test_main_refuses_duplicate_workload_names(
     assert "duplicate workload name" in capsys.readouterr().err
 
 
+def test_main_refuses_short_report_against_full_pins(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Measuring a subset while EXPECTED_DIGEST still names every case
+    # emits a short report a gate reading exit 0 would take as a pass.
+    # Keep the full pin map; only shrink WORKLOADS. (Every sibling
+    # perf10 runner pins this refusal; matcher previously rested on
+    # the len(results) check alone, which a tuple+pin co-shrink
+    # defeats silently -- validate_current's pinned-case check is
+    # the guard.)
+    name = next(iter(matcher_bench.EXPECTED_DIGEST))
+    digest = matcher_bench.EXPECTED_DIGEST[name]
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": [0.9e9, 1e9, 1.1e9]},
+            "wall_ns": {"median": 1_000_000_000, "samples": [0.9e9, 1e9, 1.1e9]},
+            "child_cpu_ns": {"median": 0, "samples": [0, 0, 0]},
+            "output_sha256": digest,
+        }
+
+    assert len(matcher_bench.EXPECTED_DIGEST) > 1
+    monkeypatch.setattr(matcher_bench, "WORKLOADS", (lambda: {"name": name},))
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    with pytest.raises(SystemExit) as exc:
+        matcher_bench.main(["--json"])
+    assert exc.value.code == 2
+    assert "fewer results than cases" in capsys.readouterr().err
+
+
 def test_main_compare_exits_nonzero_on_planted_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

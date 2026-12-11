@@ -116,6 +116,15 @@ class TestWriteCoffObject:
             objdiff_project.write_coff_object(path, [("_f", offset, b"\x90")])  # type: ignore[arg-type]
         assert not path.exists()
 
+    def test_elf32_body_past_offset_limit_raises(self, tmp_path: Path) -> None:
+        """A body just under the u32 cap still pushes ELF32 symtab/shoff
+        fields past u32; refuse with ValueError, not a bare struct error."""
+        blob = b"\x90" * (0xFFFFFFFF - 8)
+        path = tmp_path / "big.o"
+        with pytest.raises(ValueError, match="ELF32 offset limit"):
+            objdiff_project.write_elf_object(path, [("_f", 0, blob)], pointer_size=4)
+        assert not path.exists()
+
     def test_overlapping_placements_raise(self, tmp_path: Path) -> None:
         """Overlapping placements must fail loud, never emit a corrupt
         object (the old code skipped `symbols.append`, desyncing the symbol

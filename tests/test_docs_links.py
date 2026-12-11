@@ -124,7 +124,9 @@ def _anchored_links(path: Path) -> list[tuple[int, str, Path, str]]:
             bare, fragment = target.split("#", 1)
             if not fragment or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
                 continue
-            resolved = _resolved_link(base, bare) if bare else _resolved_link(path.parent, path.name)
+            resolved = (
+                _resolved_link(base, bare) if bare else _resolved_link(path.parent, path.name)
+            )
             if resolved.suffix != ".md" or resolved.name in _EXCLUDED:
                 continue
             try:

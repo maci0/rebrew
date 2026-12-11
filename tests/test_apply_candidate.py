@@ -813,6 +813,10 @@ def _recompile(
     # The helper writes a long name only for an extra symbol; the registry symbol is one.
     obj = make_coff_obj(b"\xc3", func_symbol="_x", extra_funcs=[("_fcn_00401000", 0)])
     arrived = threading.Barrier(meet) if meet else None
+    # Handler threads append to ``seen`` and pop scripted ``answers`` concurrently
+    # (``meet=2`` holds two compiles in flight); the count check and the pop must
+    # be atomic or two handlers can both pass the ``meet`` gate / pop order drifts.
+    seen_lock = threading.Lock()
 
     class _Service(http.server.BaseHTTPRequestHandler):
         def _reply(self, status: int, body: bytes, content_type: str) -> None:
@@ -824,14 +828,19 @@ def _recompile(
 
         def do_POST(self) -> None:
             raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            seen.append({**dict(self.headers.items()), "body": raw.decode()})
-            if arrived is not None and len(seen) <= meet:
+            with seen_lock:
+                seen.append({**dict(self.headers.items()), "body": raw.decode()})
+                should_meet = arrived is not None and len(seen) <= meet
+                has_scripted = bool(answers)
+                scripted = answers.pop(0) if has_scripted else None
+            if should_meet:
+                assert arrived is not None
                 arrived.wait(_WAIT_SECONDS)
             if held is not None:
                 held[0].set()
                 held[1].wait(_WAIT_SECONDS)
-            if answers:
-                scripted = answers.pop(0)
+            if has_scripted:
+                assert scripted is not None
                 if isinstance(scripted, str):
                     self.close_connection = True
                     return

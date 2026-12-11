@@ -838,20 +838,20 @@ def write_coverage_toml(
             history = load_status_history(cfg, target_module(cfg))
         # Serialize read-and-replace per target so concurrent exports carry the latest snapshot.
         with _coverage_write_lock(root_dir, target_name):
-            if path.exists():
+            # One parse serves both the rebuild input and the history guard;
+            # a malformed prior still raises before anything is replaced.
+            previous, prior = _validated_previous(path, target_name)
+            if prior is not None and cfg is not None:
                 # Explicit export must not destroy retained evidence from an old view.
-                prior = load_coverage_from(db_directory, target_name)
-                if cfg is not None:
-                    from rebrew.metadata.functions import import_status_history
+                from rebrew.metadata.functions import import_status_history
 
-                    if import_status_history(
-                        cfg, target_module(cfg), [dict(row) for row in prior.history], dry_run=True
-                    ):
-                        raise CoverageTomlError(
-                            f"{path}: history has not been imported; run "
-                            f"rebrew coverage import-history --snapshots '{db_directory}' --target '{target_name}' first"
-                        )
-            previous = _read_previous(path)
+                if import_status_history(
+                    cfg, target_module(cfg), [dict(row) for row in prior.history], dry_run=True
+                ):
+                    raise CoverageTomlError(
+                        f"{path}: history has not been imported; run "
+                        f"rebrew coverage import-history --snapshots '{db_directory}' --target '{target_name}' first"
+                    )
             # Read the verify cache here so render stays a pure function.
             verify_rows = import_verify_rows(
                 root_dir,
@@ -944,9 +944,11 @@ class Section:
 
     def __post_init__(self) -> None:
         # Computed here, not in the loader, so every Section shares one formula.
+        # A reversed cell (end < start, hand-edited TOML) has negative size:
+        # it must not subtract covered bytes or inflate the uncovered share.
         buckets: dict[str, int] = {}
         for cell in self.cells:
-            buckets[cell.state] = buckets.get(cell.state, 0) + cell.size
+            buckets[cell.state] = buckets.get(cell.state, 0) + max(0, cell.size)
         total = sum(buckets.values())
         covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
         object.__setattr__(self, "buckets", MappingProxyType(buckets))
@@ -1166,13 +1168,24 @@ def _cell(row: dict[str, Any]) -> Cell:
 
 
 def _section(name: str, table: dict[str, Any], path: Path) -> Section:
+    # Non-negative byte/count fields: a hand-edited negative size must not
+    # flow into ``total_bytes`` denominators or served section JSON, and a
+    # negative va is a signed address. Writer emits size>=0, unitBytes in
+    # {16,64,4096}, columns=64 (catalog.grid guards unit<=0/columns<=0).
+    def _nonneg(value: Any) -> int:
+        return max(0, _int(value, 0))
+
+    def _opt_nonneg(value: Any) -> int | None:
+        raw = _opt_int(value)
+        return None if raw is None else max(0, raw)
+
     return Section(
         name=name,
-        va=_opt_int(table.get("va")),
-        size=_int(table.get("size"), 0),
-        file_offset=_opt_int(table.get("fileOffset")),
-        unit_bytes=_int(table.get("unitBytes"), 0),
-        columns=_int(table.get("columns"), 0),
+        va=_opt_nonneg(table.get("va")),
+        size=_nonneg(table.get("size")),
+        file_offset=_opt_nonneg(table.get("fileOffset")),
+        unit_bytes=_nonneg(table.get("unitBytes")),
+        columns=_nonneg(table.get("columns")),
         cells=tuple(
             _cell(row) for row in _table_rows(table.get("cells", []), f"cells of {name}", path)
         ),
@@ -1345,6 +1358,31 @@ def snapshot_from_document(path: Path, doc: dict[str, Any], target: str) -> Cove
         function_stats=_derive_function_stats(functions, sections.get(".text")),
         paths=paths,
     )
+
+
+def _validated_previous(
+    path: Path, target_name: str
+) -> tuple[dict[str, Any], CoverageSnapshot | None]:
+    """Parse *path* once for the writer: raw previous plus its validated snapshot.
+
+    The raw document drives the rebuild; the snapshot, when the file
+    validates, drives the unimported-history guard. Malformed or
+    schema-invalid files raise :class:`CoverageTomlError` exactly as
+    :func:`_read_document` did, so the writer needs no second parse.
+    A missing file yields ``({}, None)``.
+    """
+    if path.is_symlink():
+        raise CoverageTomlError(f"{path}: snapshot is a symlink")
+    try:
+        doc = _load_toml_file(path)
+    except FileNotFoundError:
+        return {}, None
+    except tomllib.TOMLDecodeError as exc:
+        # A file torn by anything other than atomic_write_text lands here too.
+        raise CoverageTomlError(f"{path}: malformed TOML ({exc})") from exc
+    except (OSError, UnicodeError) as exc:
+        raise CoverageTomlError(f"{path}: cannot read ({exc})") from exc
+    return doc, snapshot_from_document(path, doc, target_name)
 
 
 def _read_document(path: Path, target: str) -> CoverageSnapshot:

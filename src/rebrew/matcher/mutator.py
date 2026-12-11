@@ -556,15 +556,23 @@ class MutationLog:
 
     Undo consumes one saved source at a time, newest first. Undoing all
     mutations restores the original bytes.
+
+    One instance may be shared across threads (a GA pool handing one log
+    to its workers): every stack read-modify-write runs under the log's
+    lock, so a peer's ``undo`` cannot consume this thread's inverse between
+    its ``depth`` check and its ``pop``. The lock is per-instance and is
+    never held across :func:`mutate_code`, so no lock order forms.
     """
 
     def __init__(self) -> None:
         self._stack: list[tuple[str, Callable[[], str]]] = []
+        self._lock = threading.Lock()
 
     @property
     def depth(self) -> int:
         """Number of applied (not yet undone) mutations."""
-        return len(self._stack)
+        with self._lock:
+            return len(self._stack)
 
     def apply(
         self, source: str, rng: random.Random, mutation_weights: dict[str, float] | None = None
@@ -578,7 +586,8 @@ class MutationLog:
             source, rng, track_mutation=True, mutation_weights=mutation_weights
         )
         if mutated != source:
-            self._stack.append((source, lambda: source))
+            with self._lock:
+                self._stack.append((source, lambda: source))
         return mutated, name
 
     def undo(self) -> str | None:
@@ -587,9 +596,10 @@ class MutationLog:
         Returns ``None`` when the log is empty (nothing to revert — the
         inverse is never fired twice, it is consumed by this call).
         """
-        if not self._stack:
-            return None
-        _original, inverse = self._stack.pop()
+        with self._lock:
+            if not self._stack:
+                return None
+            _original, inverse = self._stack.pop()
         return inverse()
 
     def undo_all(self) -> str | None:
@@ -597,12 +607,12 @@ class MutationLog:
 
         Returns ``None`` when the log is empty.
         """
-        if not self._stack:
-            return None
         result: str | None = None
-        while self._stack:
-            result = self.undo()
-        return result
+        while True:
+            step = self.undo()
+            if step is None:
+                return result
+            result = step
 
 
 def mutate_chain(

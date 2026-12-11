@@ -899,15 +899,38 @@ def _record_write(state: Any) -> None:
         return
     length = event.mem_write_length
     if length is None:
-        length = len(event.mem_write_expr) // state.arch.byte_width
+        # byte_width 0 would ZeroDivisionError mid-simulation (the broad
+        # handler in _run_simulation's caller then discards the whole
+        # proof as a generic failure), and a bool/non-int width silently
+        # mis-scales the byte length; both leave the store unbounded,
+        # like prove_writes._observe. type() rejects bool.
+        byte_width = getattr(state.arch, "byte_width", 0)
+        if type(byte_width) is not int or byte_width <= 0:
+            state.globals[_WRITTEN_KEY] = None
+            return
+        length = len(event.mem_write_expr) // byte_width
     address = event.mem_write_address
-    widths = [length] if isinstance(length, int) else state.solver.eval_upto(length, 2)
+    # type() rejects bool: isinstance(True, int) is True and would record
+    # a 1-byte write; a float/negative width from a corrupt or fake
+    # solver must not reach range(width) in _fingerprint_memory, where
+    # range(-8) is empty and the store would vanish from the fingerprint.
+    widths = [length] if type(length) is int else state.solver.eval_upto(length, 2)
+    if len(widths) == 1 and (type(widths[0]) is not int or widths[0] <= 0):
+        state.globals[_WRITTEN_KEY] = None
+        return
+    if isinstance(address, bool):
+        state.globals[_WRITTEN_KEY] = None
+        return
     targets = (
         [address]
-        if isinstance(address, int)
+        if type(address) is int
         else state.solver.eval_upto(address, _MAX_WRITE_TARGETS + 1)
     )
-    if len(widths) != 1 or len(targets) > _MAX_WRITE_TARGETS:
+    if (
+        len(widths) != 1
+        or len(targets) > _MAX_WRITE_TARGETS
+        or any(type(t) is not int for t in targets)
+    ):
         state.globals[_WRITTEN_KEY] = None
         return
     state.globals[_WRITTEN_KEY] = written + tuple((t, widths[0]) for t in targets)

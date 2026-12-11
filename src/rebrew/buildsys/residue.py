@@ -415,7 +415,10 @@ def main(
         )
     info_b = load_binary(built_path)
     try:
-        cover = map_coverage(bytes(info_b.data), meta, info_b) if meta else (1, 1, 1, 1)
+        # No package: alignment was not measured. ``(0, 0, 0, 0)`` routes to
+        # the unmeasured note; a fabricated ``(1, 1, 1, 1)`` would pass the
+        # gate silently on zero evidence.
+        cover = map_coverage(bytes(info_b.data), meta, info_b) if meta else (0, 0, 0, 0)
     except ValueError as exc:
         console.print(f"WARNING: layout-map coverage unavailable: {untrusted_ident(exc)}")
     else:

@@ -380,12 +380,12 @@ class TestVersionFlag:
         assert not bad, f"command without --version: {bad}"
 
     def test_umbrella_subcommand_reports_version(self) -> None:
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew import __version__
         from rebrew.app.main import app as umbrella
 
-        result = CliRunner().invoke(umbrella, ["diff", "--version"])
+        result = fresh_runner().invoke(fresh_command(umbrella), ["diff", "--version"])
         assert result.exit_code == 0
         assert __version__ in result.stdout
 
@@ -398,12 +398,12 @@ class TestVersionFlag:
         ``-V``, so the one spelling a script learned from a subcommand
         exited 2 on the group.
         """
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew import __version__
         from rebrew.app.main import app as umbrella
 
-        result = CliRunner().invoke(umbrella, ["-V"])
+        result = fresh_runner().invoke(fresh_command(umbrella), ["-V"])
         assert result.exit_code == 0, result.output
         assert __version__ in result.stdout
 
@@ -414,12 +414,12 @@ class TestVersionFlag:
         reaches the missing argument, so a script probing the install never
         sees a spurious exit 2.
         """
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew import __version__
         from rebrew.app.main import app as umbrella
 
-        result = CliRunner().invoke(umbrella, ["diff", "--version"])
+        result = fresh_runner().invoke(fresh_command(umbrella), ["diff", "--version"])
         assert result.exit_code == 0, result.output
         assert "Missing argument" not in result.output
         assert __version__ in result.stdout
@@ -440,11 +440,11 @@ class TestVersionFlag:
         The eager version callback must not swallow a bad format value:
         ``-o bogus status`` already exits 2, so the version route must too.
         """
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
 
-        result = CliRunner().invoke(umbrella, argv)
+        result = fresh_runner().invoke(fresh_command(umbrella), argv)
         assert result.exit_code == 2, result.output
         assert "must be auto, text, or json" in result.output
 
@@ -488,13 +488,13 @@ class TestVerbosityFlags:
         """
         import logging
 
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew import cli
         from rebrew.app.main import app as umbrella
 
         cli.reset_verbosity()
-        result = CliRunner().invoke(umbrella, ["diff", "-q", "nosuch.c"])
+        result = fresh_runner().invoke(fresh_command(umbrella), ["diff", "-q", "nosuch.c"])
         assert "No such option" not in result.output
         assert cli.effective_log_level() == logging.WARNING
 
@@ -506,13 +506,13 @@ class TestVerbosityFlags:
         """
         import logging
 
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew import cli
         from rebrew.app.main import app as umbrella
 
         cli.reset_verbosity()
-        CliRunner().invoke(umbrella, ["-vv", "diff", "nosuch.c"])
+        fresh_runner().invoke(fresh_command(umbrella), ["-vv", "diff", "nosuch.c"])
         assert cli.effective_log_level() == logging.DEBUG, cli.effective_log_level()
 
 
@@ -638,7 +638,7 @@ class TestGroupHelpEpilog:
 class TestGroupWithoutSubcommand:
     def test_group_without_subcommand_is_usage_error_on_stderr(self) -> None:
         """A bare group invocation exits 2 with nothing on stdout, like any usage error."""
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew.app.main import app as umbrella
 
@@ -649,7 +649,7 @@ class TestGroupWithoutSubcommand:
             app = getattr(importlib.import_module(comp.module), comp.attr or "app", None)
             if app is None or app.registered_callback is not None:
                 continue  # a group callback may run a default action
-            result = CliRunner().invoke(umbrella, [comp.name])
+            result = fresh_runner().invoke(fresh_command(umbrella), [comp.name])
             if result.exit_code != 2 or result.stdout:
                 bad.append((comp.name, result.exit_code, result.stdout[:80]))
         assert not bad, f"bare group must exit 2 with empty stdout: {bad}"
@@ -696,13 +696,13 @@ class TestRowCountOptions:
     ) -> None:
         import json
 
-        from typer.testing import CliRunner
+        from typer_command_cache import fresh_command, fresh_runner
 
         from rebrew.app.main import app
 
         monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(
-            app, ["source", "import-related", "--from", "OTHER", "--limit", "-1", "--json"]
+        result = fresh_runner().invoke(
+            fresh_command(app), ["source", "import-related", "--from", "OTHER", "--limit", "-1", "--json"]
         )
         assert result.exit_code == 2
         error = json.loads(result.stderr.strip().splitlines()[-1])["error"]

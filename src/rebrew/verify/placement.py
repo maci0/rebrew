@@ -222,18 +222,22 @@ def main(
 
     # Only objects with at least one misplaced symbol, worst delta first.
     def _mean_delta(delta_sum: int, misplaced: int) -> float:
-        # Two decimals floored in exact integers (like ``floor_pct``): float
-        # quotients cross the hundredth (``round(599999 / 100000, 2)`` is 6.0,
+        # Two decimals truncated toward zero in exact integers (magnitude
+        # floor, like ``floor_pct`` on the non-negative lane): float quotients
+        # cross the hundredth (``round(599999 / 100000, 2)`` is 6.0,
         # ``round(-2675 / 1000, 2)`` is -2.67), drifting mean and sort key from
-        # the counts. Integer hundredths also keep a hand-edited VA past float
-        # range (0x + 400 hex digits) exact until the final conversion, which
+        # the counts. ``//`` floors signed values, so -5.99999 read -6.0 while
+        # +5.99999 read +5.99; truncating the magnitude keeps +/- symmetric.
+        # Integer hundredths also keep a hand-edited VA past float range
+        # (0x + 400 hex digits) exact until the final conversion, which
         # saturates at float max instead of aborting. A non-positive count
         # (corrupt per-object row) must not divide by zero or reverse the
         # mean's sign via a negative divisor.
         if type(misplaced) is not int or misplaced <= 0:
             return 0.0
         try:
-            return (100 * delta_sum) // misplaced / 100
+            hundredths = (100 * abs(delta_sum)) // misplaced
+            return (-hundredths if delta_sum < 0 else hundredths) / 100
         except OverflowError:
             return -_MEAN_DELTA_MAX if delta_sum < 0 else _MEAN_DELTA_MAX
 

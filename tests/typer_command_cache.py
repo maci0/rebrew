@@ -58,6 +58,55 @@ def _cached_command(app: Any) -> Any:
     return command
 
 
+def cached_command(app: Any) -> Any:
+    """A private copy of *app*'s cached Click tree, for read-only walks.
+
+    ``typer.main.get_command(app)`` rebuilds the composed umbrella (~90 ms)
+    on every call; the cache builds it once. ``add_global_options`` mutates
+    the tree it is given in place (params, epilog, wrapped ``invoke``), so a
+    shared tree would leak its injected flags into a test that expects the
+    raw tree. The copy clones each node shallowly (fresh ``params`` list,
+    fresh ``commands`` dict) — ~4 ms for 262 nodes — and never the params
+    themselves: ``add_global_options`` appends/copies params and retags
+    panels on shared objects only on its first pass over a node, which the
+    ``_rebrew_global_options`` flag on the copied node governs.
+    """
+    import copy
+
+    def _clone(command: Any) -> Any:
+        cloned = copy.copy(command)
+        cloned.__dict__ = dict(command.__dict__)
+        cloned.params = list(command.params)
+        children = getattr(command, "commands", None)
+        if children:
+            cloned.commands = {name: _clone(child) for name, child in children.items()}
+        return cloned
+
+    return _clone(_cached_command(app))
+
+
+def fresh_runner() -> Any:
+    """A ``click.testing.CliRunner`` that invokes a freshly built tree.
+
+    ``typer.testing.CliRunner.invoke`` rebuilds (and here, caches) the tree
+    for a Typer app; invoking the composed umbrella that way shares one
+    tree whose subcommands ``VersionedGroup.get_command`` mutates in place
+    with injected global options, leaking them into later read-only walks.
+    Click's runner on a ``fresh_command`` tree pays one build per invoke
+    and mutates only that private tree.
+    """
+    from click.testing import CliRunner
+
+    return CliRunner()
+
+
+def fresh_command(app: Any) -> Any:
+    """A freshly built Click tree for *app*, bypassing this module's cache."""
+    import typer.main
+
+    return typer.main.get_command(app)
+
+
 def _patch_typer_testing(testing_mod: Any) -> None:
     global _INSTALLED
     import typer.main

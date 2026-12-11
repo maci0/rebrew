@@ -49,6 +49,7 @@ lazy from rebrew.utils import (
     read_source_text,
     resolved_path,
     split_source_lines,
+    try_parse_int,
 )
 
 app = typer.Typer(
@@ -248,9 +249,9 @@ def _refuse_generated_name_of_another_function(cfg: ProjectConfig, va: int, name
     from rebrew.catalog.loaders import cached_function_vas
 
     match = _GENERATED_NAME.fullmatch(name)
-    if match is None or int(match.group(1), 16) == va:
+    named = try_parse_int(match.group(1), base=16) if match is not None else None
+    if named is None or named == va:
         return
-    named = int(match.group(1), 16)
     rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     # Membership only: the cached VA set avoids re-parsing the inventory and
     # an O(inventory) scan on every generated-name refusal check.

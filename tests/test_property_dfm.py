@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import struct
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.dfm import (
     Binary,
+    Component,
     DfmError,
     Identifier,
     Int8,
@@ -169,7 +170,11 @@ def test_known_form_roundtrips_exactly() -> None:
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=512))
+@example(data=b"TPF0" + encode(Component("TForm", "Main", props=[])) + b"junkjunk")
 def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignore[misc]
+    """Non-vacuity: random bytes yield no forms in ``scan_forms`` (0/200)
+    and only rarely an error entry, so the ``all(...)`` checks were vacuous;
+    the ``@example`` pins a found form at offset 0 with an exact re-encode."""
     try:
         forms, errors = scan_forms(data)
     except DfmError:
@@ -177,6 +182,14 @@ def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignor
     assert all(0 <= offset < len(data) for offset, _, _ in forms)
     assert all(offset + 4 <= end <= len(data) for offset, _, end in forms)
     assert all(set(error) == {"offset", "error"} for error in errors)
+    for offset, root, end in forms:
+        assert encode(root) == data[offset + 4 : end]
+    if data.startswith(b"TPF0"):
+        # A TPF0-headed scan reports the form at 0, or an error at 0 when
+        # the stream is truncated — never silently nothing.
+        assert (forms and forms[0][0] == 0) or (
+            any(error.get("offset") == 0 for error in errors)
+        ), (forms, errors)
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
@@ -194,13 +207,19 @@ def test_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ign
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(_form_stream())
+@example(data=b"TPF0" + encode(Component("TForm", "Main", props=[("Width", Int16(100))])))
 def test_roundtrip_never_crashes(data: bytes) -> None:  # type: ignore[misc]
+    """Non-vacuity: ``count >= 0`` passes for a roundtrip scanning nothing;
+    the ``@example`` valid form must roundtrip exactly one form."""
     try:
         count, failures = roundtrip(data)
     except DfmError:
         return
     assert count >= 0
     assert failures == []
+    if data.startswith(b"TPF0"):
+        # A stream roundtrip accepts must have found the form at offset 0.
+        assert count == 1 and failures == [], (count, failures)
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
@@ -215,10 +234,22 @@ def test_parse_form_at_arbitrary_offset(data: bytes, offset: int) -> None:  # ty
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
-@given(st.binary(max_size=256), st.binary(max_size=256))
+@given(_form_stream(), _form_stream())
+@example(
+    a=b"TPF0" + encode(Component("TForm", "Main", props=[])),
+    b=b"TPF0" + encode(Component("TForm", "Other", props=[])),
+)
 def test_scan_concat_never_crashes(a: bytes, b: bytes) -> None:  # type: ignore[misc]
+    """Non-vacuity: random concatenations yield no forms (0/300), so the
+    ``all(...)`` check passed over an empty list; structured streams plus
+    the two-form ``@example`` pin offsets, ends, and re-encoding."""
     try:
         forms = parse_forms(a + b)
     except DfmError:
         return
+    if (a + b).startswith(b"TPF0"):
+        assert forms, "a TPF0-headed accepted concatenation must contain a form"
     assert all(0 <= offset < len(a + b) for offset, _, _ in forms)
+    assert all(offset + 4 <= end <= len(a + b) for offset, _, end in forms)
+    for offset, root, end in forms:
+        assert encode(root) == (a + b)[offset + 4 : end]

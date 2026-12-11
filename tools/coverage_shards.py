@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fnmatch
+import heapq
 import math
 import os
 import statistics
@@ -236,11 +237,15 @@ def partition(
         for path in files:
             file_loads[path] = float(path.stat().st_size)
 
-    loads = [0.0] * len(shards)
+    # Min-heap of (load, shard index): the lowest index wins a tie, exactly
+    # as ``loads.index(min(loads))`` did, so the partition is unchanged;
+    # each pick is O(log shards) instead of an O(shards) min+index scan.
+    heap = [(0.0, index) for index in range(len(shards))]
+    heapq.heapify(heap)
     for path in sorted(files, key=lambda p: (-file_loads[p], p.name)):
-        lightest = loads.index(min(loads))
+        load, lightest = heapq.heappop(heap)
         shards[lightest].append(path)
-        loads[lightest] += file_loads[path]
+        heapq.heappush(heap, (load + file_loads[path], lightest))
     return [sorted(shard) for shard in shards]
 
 

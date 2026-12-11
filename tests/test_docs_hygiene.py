@@ -30,6 +30,7 @@ from pathlib import Path
 
 from cli_json import cli_reference_text
 from stmt_walk import iter_statements
+from typer_command_cache import cached_command
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS
 from rebrew.app.plugin import Panel
@@ -89,7 +90,14 @@ CONTRIBUTOR_DOCS = (
     ROOT / "docs" / "DEVELOPMENT.md",
 )
 
+
 #: Words that follow "make" in prose without naming a target.
+@cache
+def _repo_text(path: Path) -> str:
+    """A repo file body; rule-file gates re-read the same trees across tests."""
+    return path.read_text(encoding="utf-8")
+
+
 _PROSE_AFTER_MAKE = frozenset(
     {"a", "an", "each", "it", "sure", "target", "targets", "that", "the", "this"}
 )
@@ -193,13 +201,12 @@ def _cli_route_documented(reference: str, route: str) -> bool:
 
 def test_every_nested_cli_route_is_documented() -> None:
     """New domain operations cannot silently escape the reference's coverage."""
-    import typer
     from typer._click.core import Command
     from typer.core import TyperGroup
 
     from rebrew.app.main import app
 
-    root = typer.main.get_command(app)
+    root = cached_command(app)
     assert isinstance(root, TyperGroup)
     builtin_names = {component.name for component in BUILTIN_COMPONENTS}
     pending: list[tuple[tuple[str, ...], Command]] = [
@@ -220,13 +227,12 @@ def test_every_nested_cli_route_is_documented() -> None:
 
 def test_every_cli_option_documented() -> None:
     """Option tables name every argument and long option the command accepts."""
-    import typer
     from typer._click.core import Command
     from typer.core import TyperGroup
 
     from rebrew.app.main import app
 
-    root = typer.main.get_command(app)
+    root = cached_command(app)
     reference = _cli_md()
     headings = list(_CLI_HEADING_RE.finditer(reference))
     global_options = {"--help", "--version", "--verbose", "--quiet"}
@@ -286,13 +292,12 @@ def test_every_cli_option_documented() -> None:
 
 def test_cli_reference_counts_match_the_registered_tree() -> None:
     """The header counts are measured against the Typer tree, not remembered."""
-    import typer
     from typer._click.core import Command
     from typer.core import TyperGroup
 
     from rebrew.app.main import app
 
-    root = typer.main.get_command(app)
+    root = cached_command(app)
     groups = leaves = 0
 
     def walk(command: object) -> None:
@@ -380,13 +385,12 @@ def test_architecture_diagram_cli_routes_resolve() -> None:
     """Resolve diagram command paths before reading leaf arguments or prose."""
     import html
 
-    import typer
     from typer._click.core import Command
     from typer.core import TyperGroup
 
     from rebrew.app.main import app
 
-    root = typer.main.get_command(app)
+    root = cached_command(app)
     diagram = _architecture_drawio()
     labels = _MXCELL_VALUE_RE.findall(diagram)
     segments: list[str] = []
@@ -956,7 +960,7 @@ def _unknown_make_targets(docs: tuple[Path, ...]) -> tuple[list[str], int]:
     named = 0
     for doc in docs:
         where = doc.relative_to(ROOT)
-        for target in _MAKE_TARGET_REF_RE.findall(doc.read_text(encoding="utf-8")):
+        for target in _MAKE_TARGET_REF_RE.findall(_repo_text(doc)):
             if target in _PROSE_AFTER_MAKE:
                 continue
             named += 1
@@ -1062,7 +1066,7 @@ def test_rule_files_cite_real_repo_paths() -> None:
     cited = 0
     for doc in RULE_FILES:
         where = doc.relative_to(ROOT)
-        text = doc.read_text(encoding="utf-8")
+        text = _repo_text(doc)
         for ref in _REPO_PATH_REF_RE.findall(text):
             placeholder = any(c in ref for c in "*{}<>") or _PLACEHOLDER_CAPS_RE.search(ref)
             if not ref.startswith(_PATH_PREFIXES) or placeholder:
@@ -1116,7 +1120,7 @@ def test_rule_files_name_real_cli_commands() -> None:
     named = 0
     for doc in RULE_FILES:
         where = doc.relative_to(ROOT)
-        text = doc.read_text(encoding="utf-8")
+        text = _repo_text(doc)
         # Backticked and bare prose alike: ``rebrew`` + up to two words.
         for match in re.finditer(r"rebrew ([a-z][a-z0-9-]*)((?: [a-z][a-z0-9-]*){0,2})", text):
             cmd = match.group(1)

@@ -364,12 +364,25 @@ def _site_resolver(rows: list[SymbolRow]) -> Callable[[int], str]:
         (row.va, row.va + row.size, row.name) for row in rows if row.va is not None and row.size
     )
     starts = [lo for lo, _hi, _name in ranges]
+    # Prefix maximum of range ends: when *va* reaches past every end up to
+    # the bisect index, no candidate can contain it, so a scan back over
+    # thousands of disjoint symbols per unresolved xref is skipped in O(1).
+    # Semantic-identical: the walk below still picks the first containing
+    # range in reverse order (a shorter nested symbol cannot hide an outer
+    # tail), the prefix only guarantees an early empty answer.
+    prefix_max_hi: list[int] = []
+    highest = -1
+    for _lo, hi, _name in ranges:
+        highest = max(highest, hi)
+        prefix_max_hi.append(highest)
 
     def resolve(va: int) -> str:
         name = exact.get(va)
         if name:
             return name
         index = bisect.bisect_right(starts, va) - 1
+        if index < 0 or va >= prefix_max_hi[index]:
+            return f"fcn_{va:08x}"
         # A shorter symbol nested in a longer one must not hide the outer tail.
         while index >= 0:
             lo, hi, candidate = ranges[index]

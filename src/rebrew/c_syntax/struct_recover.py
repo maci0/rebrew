@@ -192,12 +192,14 @@ _PRIMITIVE_WORDS = frozenset(
 )
 
 
+@lru_cache(maxsize=512)
 def _is_primitive_type(type_name: str) -> bool:
     """True when *type_name* is a primitive, not a recoverable struct base.
 
     A single word uses :data:`PSEUDO_TYPES`.  ``long long`` and
     ``unsigned int`` are primitive too: the declaration parser keeps those
     words together, and they must not become a struct named ``long long``.
+    Memoized: type spellings repeat per variable/access across a file.
     """
     if type_name in PSEUDO_TYPES:
         return True

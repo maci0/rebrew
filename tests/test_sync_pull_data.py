@@ -6,6 +6,8 @@ import sys
 from types import SimpleNamespace, TracebackType
 from typing import Any, Self, cast
 
+import pytest
+
 from rebrew.ghidra.commands import pull_data
 lazy from rebrew.config import ProjectConfig
 
@@ -254,78 +256,41 @@ class TestPullDataGlobalsHeader:
         _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
         assert out.read_text(encoding="utf-8") == first
 
-    def test_type_mapping_int(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_value", "address": "0x00403010", "isFunction": False}]
+    @pytest.mark.parametrize(
+        ("name", "address", "data_type", "length", "expected"),
+        [
+            ("g_value", "0x00403010", "int", 4, "extern int g_value;"),
+            ("g_ptr", "0x00403010", "pointer32", 4, "extern void* g_ptr;"),
+            # Ghidra arrays of undefined bytes must map to unsigned char like the
+            # scalar case, not leak `extern undefined g_blob[16];`.
+            ("g_blob", "0x00403010", "undefined4", 4, "extern unsigned char g_blob[4];"),
+            ("g_blob", "0x00405000", "undefined[16]", 16, "extern unsigned char g_blob[16];"),
+            ("g_name", "0x00405000", "char[32]", 32, "extern char g_name[32];"),
+        ],
+    )
+    def test_type_mapping(
+        self,
+        tmp_path: Any,
+        monkeypatch: Any,
+        name: str,
+        address: str,
+        data_type: str,
+        length: int,
+        expected: str,
+    ) -> None:
+        symbols = [{"name": name, "address": address, "isFunction": False}]
         data_by_addr = {
-            "0x00403010": {
-                "address": "0x00403010",
-                "dataType": "int",
-                "length": 4,
-                "symbolName": "g_value",
+            address: {
+                "address": address,
+                "dataType": data_type,
+                "length": length,
+                "symbolName": name,
             }
         }
         _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
         header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern int g_value;" in header
-
-    def test_type_mapping_pointer(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_ptr", "address": "0x00403010", "isFunction": False}]
-        data_by_addr = {
-            "0x00403010": {
-                "address": "0x00403010",
-                "dataType": "pointer32",
-                "length": 4,
-                "symbolName": "g_ptr",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern void* g_ptr;" in header
-
-    def test_type_mapping_undefined(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_blob", "address": "0x00403010", "isFunction": False}]
-        data_by_addr = {
-            "0x00403010": {
-                "address": "0x00403010",
-                "dataType": "undefined4",
-                "length": 4,
-                "symbolName": "g_blob",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern unsigned char g_blob[4];" in header
-
-    def test_type_mapping_undefined_array(self, tmp_path: Any, monkeypatch: Any) -> None:
-        # Ghidra arrays of undefined bytes must map to unsigned char like the
-        # scalar case, not leak `extern undefined g_blob[16];`.
-        symbols = [{"name": "g_blob", "address": "0x00405000", "isFunction": False}]
-        data_by_addr = {
-            "0x00405000": {
-                "address": "0x00405000",
-                "dataType": "undefined[16]",
-                "length": 16,
-                "symbolName": "g_blob",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern unsigned char g_blob[16];" in header
+        assert expected in header
         assert "extern undefined" not in header
-
-    def test_type_mapping_array(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_name", "address": "0x00405000", "isFunction": False}]
-        data_by_addr = {
-            "0x00405000": {
-                "address": "0x00405000",
-                "dataType": "char[32]",
-                "length": 32,
-                "symbolName": "g_name",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern char g_name[32];" in header
 
     def test_type_mapping_float(self, tmp_path: Any, monkeypatch: Any) -> None:
         symbols = [
@@ -655,3 +620,70 @@ def test_a_run_of_stars_does_not_backtrack() -> None:
 
     code = "from rebrew.ghidra.commands import _C_TYPE_RE\nassert not _C_TYPE_RE.fullmatch('int ' + '*' * 40 + '!')\n"
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+class TestPullDataThreadedFetch:
+    def test_every_get_data_job_runs_once(self, tmp_path: Any, monkeypatch: Any) -> None:
+        """The threaded ``get-data`` pool runs each pending symbol exactly once.
+
+        ``pull_data`` fetches addressed symbols through a
+        ``ThreadPoolExecutor`` map, then folds names sequentially in the
+        mapped order so sanitised collisions keep the first winner. A job
+        dropped or duplicated by the pool would lose or repeat a global
+        in the header.
+        """
+        import threading
+
+        symbols = [
+            {"name": f"g_sym{i}", "address": f"0x004030{i:02x}", "isFunction": False}
+            for i in range(25)
+        ]
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+
+        def _fetch_raw(
+            client: Any,
+            endpoint: str,
+            tool_name: str,
+            arguments: dict[str, Any],
+            request_id: int,
+            session_id: str = "",
+        ) -> Any:
+            _ = client, endpoint, session_id
+            if tool_name == "get-symbols-count":
+                return {"count": len(symbols)}
+            if tool_name == "get-symbols":
+                return symbols
+            if tool_name == "get-data":
+                addr = str(arguments["addressOrSymbol"])
+                with seen_lock:
+                    seen.append(addr)
+                return {
+                    "address": addr,
+                    "dataType": "int",
+                    "length": 4,
+                    "symbolName": next(s["name"] for s in symbols if s["address"] == addr),
+                }
+            raise AssertionError(f"unexpected tool call: {tool_name}")
+
+        _mock_httpx(monkeypatch)
+        monkeypatch.setattr(
+            "rebrew.ghidra.commands.init_mcp_session", lambda client, endpoint: "session-1"
+        )
+        monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", _fetch_raw)
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                reversed_dir=tmp_path,
+                target_binary=tmp_path / "target.exe",
+                format="pe",
+            ),
+        )
+        pull_data(cfg, "http://localhost:8080/mcp/message", "/target.exe", False)
+
+        # Every job ran exactly once, whatever order the workers finished in.
+        assert sorted(seen) == sorted(s["address"] for s in symbols)
+        assert len(seen) == len(set(seen)) == len(symbols)
+        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
+        for sym in symbols:
+            assert f"extern int {sym['name']};" in header

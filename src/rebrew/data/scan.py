@@ -683,11 +683,7 @@ def _begin_json_cache(
             # roots), fall back to the oldest entry: the orphaned scan's flush
             # refuses to write once it is no longer the store entry.
             victim_key = next(
-                (
-                    k
-                    for k, v in cache_store.items()
-                    if (try_parse_int(v.get("refs", 0)) or 0) <= 0
-                ),
+                (k for k, v in cache_store.items() if (try_parse_int(v.get("refs", 0)) or 0) <= 0),
                 next(iter(cache_store)),
             )
             cache_store.pop(victim_key, None)
@@ -1229,11 +1225,13 @@ def _apply_scan_file_facts(
             bool(row.get("data")),
             str(row.get("name") or ""),
             str(row.get("module") or ""),
-            int(address),
-            int(row.get("line") or 0),
+            address,
+            line,
         )
         for row in raw_bindings
-        if type(row) is dict and (address := row.get("va")) is not None
+        if type(row) is dict
+        and (address := try_parse_int(row.get("va"))) is not None
+        and (line := try_parse_int(row.get("line") or 0)) is not None
     ]
     extern_vars = {
         (ev_name := str(row.get("name") or "")): _CachedExtern(

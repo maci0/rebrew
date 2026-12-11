@@ -24,7 +24,13 @@ lazy from rebrew.metadata.bindings import (
     read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import is_racy_stat, parse_int_literal, preset_module_key, sha256_file
+lazy from rebrew.utils import (
+    is_racy_stat,
+    parse_int_literal,
+    preset_module_key,
+    sha256_file,
+    try_parse_int,
+)
 
 # ---------------------------------------------------------------------------
 # Ghidra function loader
@@ -590,9 +596,10 @@ def parse_rizin_afl(text: str) -> list[tuple[int, int, str]]:
         p = line.split()
         if not p or not p[0].startswith("0x"):
             continue
-        try:
-            va = int(p[0], 16)
-        except ValueError:
+        # Bare int(..., 16) reads ``0x1_000``; strict parser refuses it and
+        # a negative VA (``0x-1``) is not an address.
+        va = try_parse_int(p[0], base=16)
+        if va is None or va < 0:
             continue
         # 4-column layout ``va offset size name``: p[2] size, p[3] name.  Test
         # for any parseable number so a 0x size still selects this branch;

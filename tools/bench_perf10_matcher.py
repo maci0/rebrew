@@ -192,9 +192,23 @@ def _canonical_digest(obj: Any) -> str:
 def _reference_score(sa: dict[str, Any], sb: dict[str, Any]) -> float:
     """Pure-python restatement of the size-less structural score (0-100)."""
     ha, hb = sa["histogram"], sb["histogram"]
-    na = math.sqrt(sum(c * c for c in ha.values()))
-    nb = math.sqrt(sum(c * c for c in hb.values()))
-    cos = sum(c * hb.get(m, 0) for m, c in ha.items()) / (na * nb) if na and nb else 0.0
+
+    # math.sqrt(int) coerces to float: counts past float range raise
+    # OverflowError instead of scoring. Scale by the max count first so
+    # identical huge histograms score 100.0 as the small ones do.
+    def _scaled_norms(hist: dict[str, Any]) -> tuple[float, int]:
+        peak = max((abs(c) for c in hist.values()), default=0)
+        if not peak:
+            return 0.0, peak
+        return math.sqrt(sum((c / peak) ** 2 for c in hist.values())), peak
+
+    na, pa = _scaled_norms(ha)
+    nb, pb = _scaled_norms(hb)
+    # Divide by each peak before multiplying: the peaks cancel, so no
+    # factor ever converts a past-float-range count to float.
+    cos = (
+        sum((c / pa) * (hb.get(m, 0) / pb) for m, c in ha.items()) / (na * nb) if na and nb else 0.0
+    )
 
     def ratio(x: int, y: int) -> float:
         if x == y:

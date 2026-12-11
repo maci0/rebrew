@@ -144,7 +144,7 @@ def _ratio(same: int, compared: int) -> float:
     differing byte read as a perfect score. Flooring the scaled value
     keeps 1.0 for an exact ``same == compared`` only.
     """
-    if not compared:
+    if compared <= 0:
         return 0.0
     if same >= compared:
         return 1.0
@@ -159,7 +159,7 @@ def _pct_text(same: int, compared: int) -> str:
     ``f"{ratio:.2%}"`` rounds 999999/1000000 to ``100.00%`` beside text
     naming the one differing byte; floor the hundredths instead.
     """
-    if not compared or same <= 0:
+    if compared <= 0 or same <= 0:
         return "0.00%"
     if same >= compared:
         return "100.00%"

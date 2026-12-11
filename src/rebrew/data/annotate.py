@@ -63,7 +63,7 @@ def annotate_globals(
     scope = target_scope(cfg)
     skipped_unnamed = 0
     candidates: dict[str, list[tuple[str, int, bool]]] = {}
-    for module, addr, val in iter_data_symbols(db, section=None):
+    for module, addr, val in iter_data_symbols(db, section=None, deepcopy=False):
         if not module_visible_in_scope(module, scope):
             continue
         if not val.get("name"):

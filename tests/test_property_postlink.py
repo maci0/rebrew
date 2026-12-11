@@ -485,9 +485,7 @@ def test_forged_package_exits_cleanly(  # type: ignore[misc]
     # exception is None or exactly that SystemExit, never another type.
     for result in (postlink, residue):
         exc = result.exception
-        assert exc is None or (
-            isinstance(exc, SystemExit) and exc.code == result.exit_code
-        ), exc
+        assert exc is None or (isinstance(exc, SystemExit) and exc.code == result.exit_code), exc
     assert postlink.exit_code in (0, EXIT_ERROR), postlink.output
     assert out.exists() == (postlink.exit_code == 0)
     assert residue.exit_code in (0, EXIT_ERROR), residue.output

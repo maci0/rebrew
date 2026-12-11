@@ -359,11 +359,10 @@ def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
     # (total == sum), and a mismatched total cannot read as constant data.
     valid: list[int] = []
     for count in counts:
-        try:
-            n = int(count)
-        except OverflowError, TypeError, ValueError:
-            continue
-        if n > 0:
+        # try_parse_int, not int(): int(1.9) truncates a fractional count
+        # to 1 and int(True) reads as one occurrence.
+        n = try_parse_int(count)
+        if n is not None and n > 0:
             valid.append(n)
     counted = sum(valid)
     if counted <= 0:
@@ -605,7 +604,7 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
                         raise ValueError("Rich-header entry is not integral")
                     rich_entries.append((((entry_id & 0xFFFF) << 16) | (build_id & 0xFFFF), count))
                 rich_hash = rich_header_hash_from_parts(rich_key, rich_entries)
-            except (TypeError, AttributeError, ValueError):
+            except TypeError, AttributeError, ValueError:
                 # LIEF exposed a Rich header it cannot spell as uint32
                 # fields: unhashable, like the absent-header case below.
                 rich_hash = None

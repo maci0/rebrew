@@ -855,7 +855,6 @@ class TestAggregateSimilarity:
         import numpy as np
 
         import rebrew.binary.similarity as sim
-        from rebrew.utils import floor_pct
 
         rng = random.Random(31)
         vocab = [f"op{i}" for i in range(16)]
@@ -881,15 +880,33 @@ class TestAggregateSimilarity:
         per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
         assert rows > per_block, "rows must span more than one block or the split is untested"
 
-        # Scalar oracle from the full matrix (same rounding floor_pct uses).
+        # Scalar oracle from the full matrix.
         full = score_matrix(sigs_a, sigs_b)
         want_idx = np.argmax(full, axis=1)
         want_scores = full[np.arange(rows), want_idx]
         got = aggregate_similarity(funcs_a, funcs_b)
         assert got["functions_a"] == rows and got["functions_b"] == cols
-        # mean/median/overall: oracle floors of the same scores.
-        assert got["mean"] == floor_pct(float(want_scores.mean()), 100.0, 1)
-        assert got["median"] == floor_pct(float(np.median(want_scores)), 100.0, 1)
+        # mean/median/overall: oracle floors of the same scores. Floor the
+        # exact Fraction mean/median, not float(mean): 700 scores of 94.9
+        # average to 94.89999999999998 in float64, and flooring that repr
+        # reads 94.8 while the exact mean floors to 94.9.
+        from fractions import Fraction
+
+        exact_scores = [Fraction(repr(float(score))) for score in want_scores]
+        ordered = sorted(exact_scores)
+        n = len(ordered)
+        exact_mean = sum(exact_scores, Fraction(0)) / n if n else Fraction(0)
+        exact_median = (
+            (ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2)
+            if n
+            else Fraction(0)
+        )
+
+        def _floored_tenth(value: Fraction) -> float:
+            return min(float((value * 10) // 1 / 10), 100.0) if value > 0 else 0.0
+
+        assert got["mean"] == _floored_tenth(exact_mean)
+        assert got["median"] == _floored_tenth(exact_median)
         import math
 
         for bucket in got["buckets"]:

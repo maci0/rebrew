@@ -7,8 +7,7 @@ AST parsing, and supplies each alternative so inventories retain source facts.
 import re
 import threading
 from dataclasses import dataclass, field
-lazy from collections.abc import Callable, Iterator
-lazy from typing import Any
+lazy from collections.abc import Iterator
 
 _DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.M)
 _COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.M)
@@ -42,11 +41,8 @@ class ConditionalFragment:
     directives: list[tuple[int, int]]
 
 
-def conditional_fragments(
-    raw: bytes, parse: Callable[[bytes], tuple[Any, bytes]]
-) -> tuple[list[ConditionalFragment], list[tuple[int, int]]]:
+def conditional_fragments(raw: bytes) -> tuple[list[ConditionalFragment], list[tuple[int, int]]]:
     """Find equal, nonzero brace effects using lexical exclusions."""
-    del parse
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return [], []
     lexical, directives = _lexical_view(raw, "conditional")
@@ -99,18 +95,17 @@ def _blank_match(match: re.Match[bytes]) -> bytes:
     return match.group(0).translate(_MASK)
 
 
-def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
+def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
     """Blank comments, literals and directive lines in *raw*.
 
     Returns the blanked copy and each directive's ``(start, end, keyword)``.
     Callers treat the result as read-only; a 1-slot-per-caller thread-local
     memo shares one sweep when ``conditional_fragments`` and
-    ``top_level_blocks`` both inspect the same source bytes (*tree* is the
-    caller tag; the tree itself is not read).
+    ``top_level_blocks`` both inspect the same source bytes.
     """
     # One slot per caller tag: a single shared slot thrashes when two
     # callers alternate between different sources, never hitting.
-    slot = f"entry_{tree}" if isinstance(tree, str) else "entry_fallback"
+    slot = f"entry_{caller}"
     cached = getattr(_LEXICAL_VIEW_LOCAL, slot, None)
     if cached is not None and cached[0] == raw:
         return cached[1], cached[2]
@@ -138,14 +133,13 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, b
     return result_lex, result_dirs
 
 
-def top_level_blocks(raw: bytes, tree: Any) -> list[tuple[int, int]]:
+def top_level_blocks(raw: bytes) -> list[tuple[int, int]]:
     """Half-open spans of *raw*, each ending after a brace that closes to depth zero.
 
-    Comments, literals and directive lines selected from *tree* do not count.
+    Comments, literals and directive lines do not count.
     The spans cover *raw* from the start; text after the last closing brace is
     not a block.
     """
-    del tree  # kept for the caller's signature; the lexical view tags by caller
     lexical, _directives = _lexical_view(raw, "top_level")
     blocks: list[tuple[int, int]] = []
     start = depth = 0

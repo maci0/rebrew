@@ -120,7 +120,14 @@ def score_gate_usable(min_score: float, min_gap: float) -> bool:
             return False
         return not isinstance(value, float) or math.isfinite(value)
 
-    return _finite_number(min_score) and _finite_number(min_gap)
+    if not (_finite_number(min_score) and _finite_number(min_gap)):
+        return False
+    # Scores live in [0, 100]: a negative bound admits scores/gaps the
+    # ranker cannot produce — a negative min_gap is met by every tied
+    # runner-up (80 >= 80 - -5) and matches the ambiguous pairs the gap
+    # exists to reject. A min_score above 100 is the documented
+    # match-nothing sentinel and stays usable.
+    return min_score >= 0.0 and min_gap >= 0.0
 
 
 def rank_source_candidates(

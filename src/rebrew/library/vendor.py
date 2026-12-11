@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 lazy import shutil
@@ -18,6 +19,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.utils import (
     argv_operand,
     atomic_write_bytes,
+    file_lock,
     files_equal,
     read_toml_text,
     run_process_group,
@@ -30,6 +32,12 @@ lazy from rebrew.utils import (
 #: use 30–60 s bounds (``rebrew.formats.pdb._run_pdbutil`` 30 s, ``matcher.parsers``
 #: objconv 60 s); a patch application is smaller work, so 60 s is generous.
 _PATCH_TIMEOUT_S = 60
+
+#: Serializes ``vendor_trees`` applies in-process; paired with the per-output
+#: ``file_lock`` in :func:`vendor_trees` for cross-process runs. Two concurrent
+#: applies otherwise snapshot the same extra files, double-unlink, and crash
+#: mid-sync (``FileNotFoundError``), or prune a directory a peer is writing.
+_VENDOR_SYNC_LOCK = threading.Lock()
 
 
 class VendorError(RebrewError, ValueError):
@@ -257,10 +265,17 @@ def sync(manifest: Manifest, staged: Path) -> None:
     expected file is written atomically from *staged*.
     """
     for name in sorted(output_files(manifest) - set(manifest.files)):
-        (manifest.output / name).unlink()
+        # missing_ok: a peer that synced first already removed it; the lock in
+        # ``vendor_trees`` serializes applies, this keeps a direct concurrent
+        # ``sync`` caller from crashing on the double-unlink.
+        (manifest.output / name).unlink(missing_ok=True)
     for directory in sorted(manifest.output.rglob("*"), reverse=True):
         if directory.is_dir() and not any(directory.iterdir()):
-            directory.rmdir()
+            try:
+                directory.rmdir()
+            except OSError:
+                # A peer recreated an entry (or the dir vanished) mid-prune.
+                continue
     for name in manifest.files:
         (manifest.output / name).parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(manifest.output / name, (staged / name).read_bytes())
@@ -289,7 +304,18 @@ def vendor_trees(root: Path, paths: list[Path], *, write: bool = False) -> list[
             output_files(manifest)
             staged.append(stage(manifest, Path(directory) / str(index)))
         for manifest, target in zip(manifests, staged, strict=True):
-            (sync if write else check)(manifest, target)
+            if write:
+                # One critical section per output tree across threads and
+                # processes: snapshot-unlink-prune-write must not interleave
+                # with a peer sync on the same output (same shape as the
+                # signature install and toolchain vendor locks).
+                with (
+                    _VENDOR_SYNC_LOCK,
+                    file_lock(manifest.output.parent / f".{manifest.output.name}.vendor-sync.lock"),
+                ):
+                    sync(manifest, target)
+            else:
+                check(manifest, target)
     return [
         {
             "name": m.name,

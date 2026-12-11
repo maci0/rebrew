@@ -459,9 +459,7 @@ class TestEmptyTextAuditRefused:
         _project(tmp_path, sources={"a.c": "int f(void) { return 0; }\n"})
         built = tmp_path / "game.dll"
         built.write_bytes(make_pe(b"\xc3" * 16))
-        monkeypatch.setattr(
-            "rebrew.text_audit.collect_actual_vas", lambda *_a: {}, raising=False
-        )
+        monkeypatch.setattr("rebrew.text_audit.collect_actual_vas", lambda *_a: {}, raising=False)
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(
             root_app, ["build", "check-text-placement", "--json", "--built", str(built)]

@@ -186,10 +186,26 @@ def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str,
     if run.returncode not in (0, 1):
         raise ValueError(f"native comparison exited {run.returncode}: {run.stderr.strip()[:300]}")
     payload = json.loads(run.stdout)
-    return {
-        _name(row.get("symbol") or ""): row.get("relocation_bindings") or []
-        for row in payload.get("results") or [payload]
-    }
+    if not isinstance(payload, dict):
+        raise ValueError("native comparison returned no result rows")
+    rows = payload.get("results")
+    if rows is None:
+        rows = [payload]
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("native comparison returned no result rows")
+    bindings: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("native comparison returned a malformed result row")
+        key = _name(row.get("symbol") or "")
+        if not key:
+            raise ValueError("native comparison result row has no symbol")
+        if key in bindings:
+            # Collapsing duplicates silently drops a case: fewer bindings
+            # than result lines must not read as complete evidence.
+            raise ValueError(f"native comparison returned duplicate rows for {key}")
+        bindings[key] = row.get("relocation_bindings") or []
+    return bindings
 
 
 def _rows(cfg: ProjectConfig) -> dict[str, dict[str, dict[str, Any]]]:

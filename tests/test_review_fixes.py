@@ -155,6 +155,40 @@ class TestReviewFixes:
         bodies, _outside, _data = _body_view(b"int f(void) { return 1; } // caf\xe9\n")
         assert bodies and b"return 1" in bodies[0][1]
 
+    def test_measure_refuses_a_target_with_no_result_rows(self, tmp_path: Path) -> None:
+        """results=[] for one target measured nothing; the other target's
+        row satisfied the per-source check and the empty target passed."""
+        import json as _json
+        import subprocess
+        from typing import Any
+
+        from rebrew.source import rewrite_gate
+
+        source = tmp_path / "unit.c"
+        source.write_text("int f(void) { return 0; }\n")
+        row = {
+            "symbol": "_f",
+            "status": "EXACT",
+            "va": "401000",
+            "size": 1,
+            "obj_size": 1,
+            "match_count": 1,
+            "total": 1,
+            "reloc_count": 0,
+            "mismatches": [],
+            "object_evidence": {"sha256": "x"},
+        }
+        payload = _json.dumps({"targets": {"good": {"results": [row]}, "empty": {"results": []}}})
+
+        def fake_run(*args: Any, **kwargs: Any) -> Any:
+            return subprocess.CompletedProcess([], 0, payload, "")
+
+        with (
+            patch.object(rewrite_gate, "run_process_group", fake_run),
+            pytest.raises(ValueError, match="invalid or incomplete"),
+        ):
+            rewrite_gate._measure(tmp_path, [source])
+
     def test_static_data_is_outside_the_import_scope(self, tmp_path: Path) -> None:
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, target_name="main", module="MAIN")
         (tmp_path / "rebrew-project.toml").write_text("[targets.main]\n")

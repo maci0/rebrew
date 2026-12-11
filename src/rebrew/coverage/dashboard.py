@@ -2135,15 +2135,15 @@ class _Handler(BaseHTTPRequestHandler):
             route_ms = (time.perf_counter() - route_started) * 1000.0
             # As in log_request: backwards or non-finite clock steps must not
             # emit ``dur=-1``/``nan``/``inf`` (the Server-Timing test rejects them).
-            # An unmeasured clock decides nothing: say so instead of letting
-            # the 0.0 stand-in pass a regression as instant.
+            # An unmeasured clock decides nothing: omit the header (and warn)
+            # instead of emitting a 0.0 stand-in a reader passes as instant.
             if not math.isfinite(route_ms) or route_ms < 0:
-                route_ms = 0.0
                 log.warning(
                     "%s Server-Timing route duration unmeasured; figure decides nothing",
                     self._request_id,
                 )
-            self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")
+            else:
+                self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")
         self._write_security_headers(
             cache_control=(
                 _success_cache_control(parsed.path, query) if status == 200 else "no-store"
@@ -2510,7 +2510,7 @@ def active_connections() -> int:
 
 
 def _finite_ms(value: Any) -> float:
-    """A latency reading as a finite float, ``0.0`` when unusable.
+    """A non-negative latency reading as a finite float, ``0.0`` when unusable.
 
     ``round()`` alone passes NaN/inf through (and raises on a huge int),
     which then reaches Prometheus as a bare ``nan``/``inf`` token and the
@@ -2519,17 +2519,21 @@ def _finite_ms(value: Any) -> float:
     (:func:`rebrew.telemetry.latency_ms_from_ns`); a max/slowest reading
     gets the same finite-or-zero read instead of leaking the corrupt value.
     Genuine readings are finite by construction (``log_request`` zeroes a
-    non-finite elapsed), so this only fires on a corrupt counter.
+    non-finite elapsed), so this only fires on a corrupt counter. A negative
+    reading is corrupt too: latency cannot be negative, and ``-25.0`` beside
+    a positive total would emit a negative Prometheus gauge.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0.0
     if isinstance(value, float) and not math.isfinite(value):
         return 0.0
     try:
+        if value < 0:
+            return 0.0
         rounded = round(float(value), 1)
     except OverflowError, ValueError, TypeError:
         return 0.0
-    return rounded if math.isfinite(rounded) else 0.0
+    return rounded if math.isfinite(rounded) and rounded >= 0 else 0.0
 
 
 def _latency_avg_ms(total_ms: float, requests: Any) -> float:

@@ -1081,6 +1081,13 @@ def llm_budget_value(llm_raw: dict[str, Any], key: str, env_name: str) -> str:
         raise ConfigError(f"[llm].{key} must be an integer, got {type(value).__name__}")
     if isinstance(value, float) and not value.is_integer():
         raise ConfigError(f"[llm].{key} must be an integer, got {value!r}")
+    if isinstance(value, float) and abs(value) > 2**53:
+        # Past 2**53 a float cannot name every integer: ``int(1e20)`` is
+        # exact only by luck, and ``12345678901234567890.0`` converts to
+        # ...567168, so the downstream clamp warning would name a budget
+        # nobody wrote. These knobs top out at 1e8, so a float that large
+        # is a magnitude typo (cents for units), not a ceiling to clamp.
+        raise ConfigError(f"[llm].{key} must be an integer, got {value!r}")
     return str(int(value)) if isinstance(value, float) else str(value)
 
 

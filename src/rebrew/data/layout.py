@@ -31,7 +31,7 @@ lazy import math
 lazy import struct
 lazy from collections.abc import Iterable, Iterator, Sequence
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, overload
 
 lazy from rebrew.c_syntax.parser import (
     FILE_SCOPE_CONTAINERS,
@@ -376,7 +376,7 @@ def data_symbols(
     module_key = preset_module_key(module) if module is not None else None
     return {
         str(val["name"]): va
-        for row_module, va, val in iter_data_symbols(db, None)
+        for row_module, va, val in iter_data_symbols(db, None, deepcopy=False)
         if val.get("name")
         and (wanted is None or val.get("section") in wanted)
         and (module_key is None or preset_module_key(row_module) == module_key)
@@ -899,65 +899,129 @@ def insert_definition(
     is_array: bool = True,
     *,
     array_suffix: str = "",
+    _text: tuple[str, str] | None = None,
 ) -> bool:
+    """Define ``ctype name = init;`` / ``ctype name[size] = init;`` in *f*."""
+    result = _insert_definition_text(
+        f,
+        name,
+        ctype,
+        size,
+        init_text,
+        dry_run,
+        is_array,
+        array_suffix=array_suffix,
+        _text=_text,
+    )
+    return result[0] if isinstance(result, tuple) else result
+
+
+@overload
+def _insert_definition_text(
+    f: Path,
+    name: str,
+    ctype: str,
+    size: int,
+    init_text: str | None,
+    dry_run: bool,
+    is_array: bool = True,
+    *,
+    array_suffix: str = "",
+    _text: tuple[str, str],
+) -> tuple[bool, str]: ...
+
+
+@overload
+def _insert_definition_text(
+    f: Path,
+    name: str,
+    ctype: str,
+    size: int,
+    init_text: str | None,
+    dry_run: bool,
+    is_array: bool = True,
+    *,
+    array_suffix: str = "",
+    _text: None = None,
+) -> bool: ...
+
+
+def _insert_definition_text(
+    f: Path,
+    name: str,
+    ctype: str,
+    size: int,
+    init_text: str | None,
+    dry_run: bool,
+    is_array: bool = True,
+    *,
+    array_suffix: str = "",
+    _text: tuple[str, str] | None = None,
+) -> bool | tuple[bool, str]:
     """Define ``ctype name = init;`` / ``ctype name[size] = init;`` in *f*.
 
     Replaces an existing matching ``extern`` declaration in place (keeping its
     indentation); replaces an existing definition of *name* in place so a
     re-run does not append a duplicate; appends only when the TU has neither.
     With ``is_array=False`` a scalar ``TYPE name = value;`` is emitted.
+
+    *_text* supplies an already-read ``(text, encoding)`` buffer for a
+    batch pass: the definition is inserted into the buffer and
+    ``(changed, new_text)`` is returned (not written) so the caller can
+    accumulate every change to one TU in memory instead of re-reading,
+    re-parsing, and re-writing the file per symbol. Without ``_text``
+    returns ``bool`` and the file is read and written as before.
     """
     # Preserve legacy source encodings (Shift-JIS / CP1252): reading as UTF-8
     # with errors="replace" and writing UTF-8 permanently corrupts non-ASCII
     # comments/strings (e.g. Japanese game TUs). Same convention as
     # annotation / climb / rename write-backs.
-    text, encoding = read_source_text(f)
-    if dry_run and name not in text:
-        return True
+    text, encoding = _text if _text is not None else read_source_text(f)
     suffix = (array_suffix or f"[{size}]") if is_array else ""
     def_line = f"{ctype} {name}{suffix}"
     if init_text:
         def_line += f" = {init_text}"
     def_line += ";"
 
-    def _replace_span(span: tuple[int, int]) -> bool:
+    def _replace_span(span: tuple[int, int]) -> str:
         start, end = span
         indent_m = _INDENT_RE.match(text[start:])
         indent = indent_m.group(0) if indent_m else ""
         replacement = indent + def_line
-        if text[start:end] != replacement and not dry_run:
-            atomic_write_text(f, text[:start] + replacement + text[end:], encoding=encoding)
+        return text if text[start:end] == replacement else text[:start] + replacement + text[end:]
+
+    def _with(new_text: str) -> bool | tuple[bool, str]:
+        if _text is not None:
+            return (new_text != text, new_text)
+        if not dry_run and new_text != text:
+            atomic_write_text(f, new_text, encoding=encoding)
         return True
 
     if name not in text:
         lines = split_source_lines(text)
         lines.append(def_line)
-        if not dry_run:
-            atomic_write_text(f, join_source_lines(text, lines), encoding=encoding)
-        return True
+        return _with(join_source_lines(text, lines))
     extern_spans, definitions, plain_spans = _insertion_spans(text)
     extern_span = extern_spans.get((name, is_array))
     if extern_span is not None:
-        return _replace_span(extern_span)
+        return _with(_replace_span(extern_span))
 
     # Idempotent re-run: an existing definition (with initializer) must be
     # replaced in place; appending would leave two definitions of *name*.
     found = definitions.get(name)
     if found is not None:
         start, end, _typ, _sz = found
-        return _replace_span((start, end))
+        return _with(_replace_span((start, end)))
 
     # No-init pads / tentative defs (``unsigned char _dpad_N[K];``) are not
     # matched by ``_find_definition`` (it requires ``=``); replace those too.
     existing_span = plain_spans.get((name, is_array))
     if existing_span is not None:
-        return _replace_span(existing_span)
+        return _with(_replace_span(existing_span))
 
     lines = split_source_lines(text)
     lines.append(def_line)
-    if not dry_run:
-        atomic_write_text(f, join_source_lines(text, lines), encoding=encoding)
-    return True
+    return _with(join_source_lines(text, lines))
 
 
 # ---------------------------------------------------------------------------
@@ -1121,7 +1185,9 @@ def fill_data(
     arch = _info.arch
     by_addr = sorted(
         (va, str(fields["name"]), data_symbol_size(fields, arch=arch))
-        for row_module, va, fields in iter_data_symbols(load_data_document(metadata), None)
+        for row_module, va, fields in iter_data_symbols(
+        load_data_document(metadata), None, deepcopy=False
+    )
         if fields.get("name")
         and fields.get("section") in (".data", ".bss")
         and (module_key is None or preset_module_key(row_module) == module_key)
@@ -1761,8 +1827,12 @@ def own_data_globals(
     skipped: list[str] = []
     # One parse per owner file instead of one per stub it holds. Inserting
     # one stub's definition cannot change another name's declared types, so
-    # the cached map stays valid for the rest of the loop.
+    # the cached map stays valid for the rest of the loop. Owner texts are
+    # likewise buffered: a TU holding many stubs is read/written once, not
+    # once per insert (each prior insert re-read and re-parsed it).
     declared_by_owner: dict[Path, dict[str, set[str]]] = {}
+    owner_buffer: dict[Path, tuple[str, str]] = {}
+    dirty_owners: set[Path] = set()
     for name, (ctype, decl_n, array_suffix) in sorted(stubs.items()):
         if name not in toml:
             skipped.append(name)
@@ -1826,9 +1896,11 @@ def own_data_globals(
             skipped.append(name)
             continue
         declared_map = declared_by_owner.get(owner)
+        buffered = owner_buffer.get(owner)
         if declared_map is None:
-            owner_text, _owner_encoding = read_source_text(owner)
-            declared_map = _declared_base_types_map(owner_text)
+            buffered = read_source_text(owner)
+            owner_buffer[owner] = buffered
+            declared_map = _declared_base_types_map(buffered[0])
             declared_by_owner[owner] = declared_map
         declared = declared_map.get(name, set())
         if any(_ARRAY_SUFFIX_RE.sub("", base).strip() != base_ctype for base in declared):
@@ -1836,10 +1908,27 @@ def own_data_globals(
             # in this TU would redeclare the symbol with conflicting types.
             skipped.append(name)
             continue
-        if insert_definition(
-            owner, name, ctype, dim, value, dry_run, is_array=is_array, array_suffix=array_suffix
-        ):
-            owned += 1
+        if buffered is None:  # pragma: no cover - set above with declared_map
+            buffered = read_source_text(owner)
+        changed, new_text = _insert_definition_text(
+            owner,
+            name,
+            ctype,
+            dim,
+            value,
+            dry_run,
+            is_array=is_array,
+            array_suffix=array_suffix,
+            _text=buffered,
+        )
+        owned += 1
+        if changed:
+            owner_buffer[owner] = (new_text, buffered[1])
+            dirty_owners.add(owner)
+    if not dry_run:
+        for path in dirty_owners:
+            text, encoding = owner_buffer[path]
+            atomic_write_text(path, text, encoding=encoding)
     return {"owned": owned, "skipped": skipped}
 
 
@@ -2044,7 +2133,7 @@ def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[in
             # type() rejects bool: isinstance(True, int) would treat size as 1.
             size if type(size := val.get("size")) is int and size > 0 else 0,
         )
-        for row_module, va, val in iter_data_symbols(db)
+        for row_module, va, val in iter_data_symbols(db, deepcopy=False)
         if val.get("name") and (module_key is None or preset_module_key(row_module) == module_key)
     }
 
@@ -2149,6 +2238,12 @@ def fix_ownership(
                 # global of the unit.
                 if recorded > cap:
                     continue  # it would overlap the next symbol
+                if recorded % elemsize:
+                    # typed_array_literal floors to whole elements: a
+                    # recorded extent that is not a whole number of
+                    # elements would emit a shorter definition and drop
+                    # the trailing bytes.
+                    continue
                 size = recorded
             else:
                 end = orig.find(b"\x00", off, off + cap)

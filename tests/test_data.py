@@ -87,6 +87,65 @@ class TestScanGlobals:
         result = scan_globals(tmp_path / "nope")
         assert len(result.globals) == 0
 
+    def test_cached_binding_rejects_non_integral_va_and_line(self) -> None:
+        """A corrupt fact cache truncating ``va=4096.9`` to 4096 is dropped.
+
+        Bare ``int()`` truncated fractional floats, mapped ``True`` to 1,
+        and raised ``OverflowError`` on ``inf``; integral floats still bind.
+        """
+        from collections import defaultdict
+
+        from rebrew.data.scan import GlobalEntry, _apply_scan_file_facts
+
+        by_key: dict[tuple[str, int | None], GlobalEntry] = {}
+        by_name: dict[str, GlobalEntry] = {}
+        entries_by_name: dict[str, list[GlobalEntry]] = defaultdict(list)
+
+        def remember(entry: GlobalEntry, key: tuple[str, int | None]) -> None:
+            by_key[key] = entry
+            by_name[entry.name] = entry
+            entries_by_name[entry.name].append(entry)
+
+        facts = {
+            "fname": "x.c",
+            "header": False,
+            "bindings": [
+                {"data": True, "name": "g_trunc", "module": "SERVER", "va": 4096.9, "line": 3},
+                {"data": True, "name": "g_good", "module": "SERVER", "va": 8192, "line": 4},
+                {"data": True, "name": "g_bool", "module": "SERVER", "va": True, "line": 5},
+                {
+                    "data": True,
+                    "name": "g_inf",
+                    "module": "SERVER",
+                    "va": float("inf"),
+                    "line": 6,
+                },
+                {"data": True, "name": "g_badline", "module": "SERVER", "va": 12288, "line": 7.9},
+                {
+                    "data": True,
+                    "name": "g_floatint",
+                    "module": "SERVER",
+                    "va": float(16384),
+                    "line": 8.0,
+                },
+            ],
+            "externs": [],
+        }
+        _apply_scan_file_facts(
+            facts,
+            cfg=None,
+            data_entries={},
+            by_key=by_key,
+            by_name=by_name,
+            entries_by_name=entries_by_name,
+            remember=remember,
+            type_by_name=defaultdict(lambda: defaultdict(list)),
+            mark=lambda name, type_str: None,
+            header_files=set(),
+        )
+        assert set(by_name) == {"g_good", "g_floatint"}
+        assert by_name["g_floatint"].va == 16384
+
     def test_annotated_globals(self, tmp_path: Path) -> None:
         _write_c(tmp_path, "func_10011790.c", ANNOTATED_GLOBAL)
         result = scan_globals(tmp_path)

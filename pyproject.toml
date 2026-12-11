@@ -378,6 +378,34 @@ select = [
     # None return are real-defect gates; S603/S607/S404 still fire on the
     # project's subprocess call sites and stay off. S310/S608/RET503 and
     # S307 were already selected above; the duplicate entries are gone.
+    # Tree-clean under the project config (verified with
+    # `ruff check --select <codes> .` per code, 2026-12): the bare
+    # E/F/W/B/DTZ/EXE/ICN/G/Q/YTT/FA/SLOT prefixes already enable these
+    # subcodes, so listing them is documentation; the non-family tails
+    # (B002-B039 minus selected, DTZ001-012 tails, E1/E7 preview tails,
+    # FA100/FA102, ICN001-003, G001-004/G201/G202, PGH003-005, Q000-004,
+    # SLOT000-002, SIM102-117/SIM201-223/SIM300/SIM401/SIM905/SIM910/SIM911)
+    # join explicitly so a future preview-only subcode in these
+    # families is gated instead of inert. TRY003/TRY004/TRY300/TRY301
+    # still fire on src/+tools/ (3133/59/26/213 findings) and stay off.
+    "B002", "B003", "B004", "B005", "B006", "B007", "B009", "B010", "B011",
+    "B012", "B013", "B014", "B015", "B016", "B019", "B020", "B021", "B022",
+    "B023", "B024", "B025", "B026", "B027", "B028", "B029", "B030", "B031",
+    "B032", "B034", "B039",
+    "DTZ001", "DTZ002", "DTZ003", "DTZ004", "DTZ006", "DTZ007", "DTZ012",
+    "E101", "E401", "E402", "E701", "E702", "E703", "E711", "E712", "E713",
+    "E714", "E721", "E722", "E731", "E741", "E742", "E743", "E902",
+    "EXE001", "EXE002", "EXE003", "EXE004", "EXE005",
+    "FA100", "FA102",
+    "G001", "G002", "G003", "G004", "G201", "G202",
+    "ICN001", "ICN002", "ICN003",
+    "PGH003", "PGH004", "PGH005",
+    "Q000", "Q001", "Q002", "Q003", "Q004",
+    "SIM102", "SIM103", "SIM105", "SIM107", "SIM109", "SIM112", "SIM114",
+    "SIM115", "SIM116", "SIM117", "SIM118", "SIM201", "SIM202", "SIM208",
+    "SIM210", "SIM211", "SIM212", "SIM220", "SIM221", "SIM222", "SIM223",
+    "SIM300", "SIM401", "SIM905", "SIM910", "SIM911",
+    "SLOT000", "SLOT001", "SLOT002",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
 # defaults are intentional function calls in signatures.

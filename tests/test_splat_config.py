@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from cli_json import cli_payload
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from source_util import write_source
 from typer.testing import CliRunner
@@ -451,10 +451,17 @@ class TestParseSplatText:
 
     @settings(max_examples=60, deadline=None)
     @given(st.text(max_size=400))
+    @example(text=FIXTURE_DIR.joinpath("win32_app.yaml").read_text(encoding="utf-8"))
     def test_arbitrary_text_is_a_model_or_a_value_error(self, text: str) -> None:  # type: ignore[misc]
+        """Non-vacuity: random text never satisfies the required-field gate
+        (0 accepted in 1000 draws), so without the fixture ``@example`` a
+        parser rejecting every text passed on the ``except`` path alone."""
+        message = ""
         try:
             cfg = parse_splat_text(text, Path("/virtual/splat.yaml"))
-        except ValueError:
+        except ValueError as exc:
+            message = str(exc)
+        if message:
             return
         assert isinstance(cfg, SplatConfig)
         # isinstance alone passes for a half-populated model: a successful

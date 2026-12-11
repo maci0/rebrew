@@ -9,6 +9,7 @@ fallback) for byte comparison.
 from __future__ import annotations
 
 import struct
+import sys
 import threading
 from collections import OrderedDict
 from fractions import Fraction
@@ -986,6 +987,22 @@ def score_candidate(
     """
     len_diff = abs(len(target_bytes) - len(candidate_bytes))
     min_len = min(len(target_bytes), len(candidate_bytes))
+
+    if max(len(target_bytes), len(candidate_bytes)) == 0:
+        # No work to score: total 0.0 would pass the exact-match gate
+        # (``score < EXACT_SCORE_THRESHOLD``) over bytes never compared,
+        # e.g. an empty candidate extraction, and the identical-bytes
+        # fast path below returns exactly that. Refuse with the same
+        # sys.float_info.max Score.total uses for corrupt totals, so no
+        # gate accepts it. Legitimately empty functions are gated on
+        # length by their callers, not by a perfect score here.
+        return Score(
+            length_diff=0,
+            byte_score=sys.float_info.max,
+            reloc_score=0.0,
+            mnemonic_score=0.0,
+            prologue_bonus=0.0,
+        )
 
     # Exact-match fast path: identical bytes zero every metric but the
     # prologue bonus. Skipping disassembly and numpy compares pays off in

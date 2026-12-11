@@ -2,7 +2,6 @@
 
 import contextlib
 import logging
-import threading
 lazy import hashlib
 lazy import json
 lazy import os
@@ -35,6 +34,20 @@ lazy from rebrew.utils import (
 lazy from rebrew.utils import load_toml_for_write_strict as load_toml_for_write_strict
 
 logger = logging.getLogger(__name__)
+
+#: Stat-keyed CRC digest memo for :func:`metadata_cache_digest`. Lives here,
+#: beside its only writer; :mod:`rebrew.metadata.document` clears it through
+#: :func:`clear_digest_stat_memo` instead of importing this backend module.
+#: ``BoundedLRU`` carries its own lock, so no separate lock guards it.
+DIGEST_STAT_MEMO: BoundedLRU[tuple[str, tuple[tuple[str, int, int, int, int], ...]], str] = (
+    BoundedLRU(64)
+)
+
+
+def clear_digest_stat_memo() -> None:
+    """Drop every memoized cache digest (see :data:`DIGEST_STAT_MEMO`)."""
+    DIGEST_STAT_MEMO.clear()
+
 
 #: The four managed metadata collections, one main TOML plus its ``.d`` drop-ins.
 METADATA_FILENAMES = frozenset(
@@ -171,10 +184,6 @@ def metadata_digest(path: Path) -> str | None:
 _DIGEST_SIDECAR_VERSION = 1
 _DIGEST_SIDECAR_MIN_BYTES = 64 * 1024
 _DIGEST_RACY_MARGIN_NS = 2_000_000_000
-_DIGEST_CACHE_LOCK = threading.Lock()
-_DIGEST_STAT_MEMO: BoundedLRU[tuple[str, tuple[tuple[str, int, int, int, int], ...]], str] = (
-    BoundedLRU(64)
-)
 
 
 def _crc64_collection_paths(path: Path, paths: tuple[Path, ...]) -> str:
@@ -245,8 +254,7 @@ def metadata_cache_digest(path: Path) -> str | None:
     racy_clean = max_ts < time.time_ns() - _DIGEST_RACY_MARGIN_NS
     memo_key = (os.fspath(path), tuple(stat_rows))
     if racy_clean:
-        with _DIGEST_CACHE_LOCK:
-            cached = _DIGEST_STAT_MEMO.get(memo_key)
+        cached = DIGEST_STAT_MEMO.get(memo_key)
         if cached is not None:
             return cached
         if total_size >= _DIGEST_SIDECAR_MIN_BYTES:
@@ -262,15 +270,13 @@ def metadata_cache_digest(path: Path) -> str | None:
                         and isinstance(payload.get("digest"), str)
                     ):
                         digest = payload["digest"]
-                        with _DIGEST_CACHE_LOCK:
-                            _DIGEST_STAT_MEMO.put(memo_key, digest)
+                        DIGEST_STAT_MEMO.put(memo_key, digest)
                         return digest
             except OSError, ValueError:
                 pass
     digest = _crc64_collection_paths(path, paths)
     if racy_clean:
-        with _DIGEST_CACHE_LOCK:
-            _DIGEST_STAT_MEMO.put(memo_key, digest)
+        DIGEST_STAT_MEMO.put(memo_key, digest)
         if total_size >= _DIGEST_SIDECAR_MIN_BYTES:
             sidecar = _digest_sidecar_file(path)
             try:

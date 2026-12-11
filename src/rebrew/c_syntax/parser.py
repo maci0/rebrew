@@ -306,7 +306,7 @@ def recovered_trees(tree: Any, parser_bytes: bytes) -> Iterator[tuple[Any, int, 
     broken = [(node.start_byte, node.end_byte) for node in root.named_children if node.has_error]
     if not broken:
         return
-    blocks = top_level_blocks(parser_bytes, tree)
+    blocks = top_level_blocks(parser_bytes)
     if len(blocks) < 2:
         return
     b_idx = 0
@@ -334,7 +334,7 @@ def _conditional_trees(tree: Any, raw: bytes) -> Iterator[tuple[Any, bytes, list
     if not parser_bytes or b"#" not in parser_bytes:
         yield tree, raw, []
         return
-    fragments, regions = conditional_fragments(parser_bytes, parse_c_source)
+    fragments, regions = conditional_fragments(parser_bytes)
     if not fragments:
         yield tree, raw, regions
         return

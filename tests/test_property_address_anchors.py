@@ -1,6 +1,6 @@
 """Property checks for address-only source binding and explicit parse failures."""
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.metadata.anchors import add_address_anchor, parse_address_anchors
@@ -19,6 +19,8 @@ class TestAddressProperties:
 
     @settings(max_examples=150)
     @given(st.text(max_size=500))
+    @example(source="/* ADDRESS: GAME 0x401000 */\nint f(void){return 1;}\n")
+    @example(source="/* ADDRESS: GAME 0x401000 */\n")
     def test_arbitrary_source_returns_bindings_or_explicit_error(  # type: ignore[misc]
         self, source: str
     ) -> None:
@@ -30,13 +32,20 @@ class TestAddressProperties:
         pinned here: a source with no ``ADDRESS:`` substring returns
         ``[]``, and any returned anchor names a declaration strictly
         after its comment line.
+
+        Non-vacuity: random text essentially never contains ``ADDRESS:``
+        (0/500 draws), so the ``@example`` draws pin both arms — accepted
+        with a definition after the comment, and refused when it is missing.
         """
         try:
             anchors = parse_address_anchors(source)
         except ValueError:
+            assert "ADDRESS:" in source, "only an anchored source may be refused"
             return
         if "ADDRESS:" not in source:
             assert anchors == []
+        else:
+            assert anchors, f"anchored source silently dropped its binding: {source!r}"
         assert all(a.kind in {"FUNCTION", "DATA"} and a.definition_line > a.line for a in anchors)
 
     def test_arbitrary_source_anchors_are_decidable(self) -> None:

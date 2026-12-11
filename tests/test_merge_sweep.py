@@ -672,3 +672,45 @@ class TestPartitionScorer:
         assert matched == 10
         assert calls[0]["toolchain"] == "msvc-6.0"
         assert calls[0]["cflags"] == ["/O2", "/Gd", "/MT"]
+
+    def test_unreadable_member_refuses_rather_than_scoring_a_partial_tu(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A dropped member scored the TU without it as a complete cluster,
+        so a merge hiding the broken file read as converged."""
+        import rebrew.source.merge_sweep as ms
+        import rebrew.utils
+
+        cfg = _scorer_cfg(tmp_path)
+        _write_source(cfg.reversed_dir / "a.c", A, "_func_a")
+        _write_source(cfg.reversed_dir / "b.c", B, "_func_b")
+        annotations = {A: _make_ann(A, "a.c", "_func_a"), B: _make_ann(B, "b.c", "_func_b")}
+        original = rebrew.utils.read_compile_source
+
+        def flaky(path: Any) -> Any:
+            if Path(path).name == "b.c":
+                raise OSError("permission denied (simulated)")
+            return original(path)
+
+        monkeypatch.setattr(rebrew.utils, "read_compile_source", flaky)
+        scorer = ms._PartitionScorer(cfg, annotations, {})
+        with pytest.raises(ValueError, match="unreadable source"):
+            scorer([[A, B]])
+
+    def test_unparseable_fallback_source_refuses_rather_than_dropping_its_vas(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """Skipping a file dropped its VAs from every partition while the
+        payload still read as a complete sweep."""
+        import rebrew.source.merge_sweep as ms
+
+        cfg = _scorer_cfg(tmp_path)
+        (cfg.reversed_dir / "a.c").write_text("int func_a(void) { return 0; }\n")
+
+        def broken(*args: Any, **kwargs: Any) -> Any:
+            raise ValueError("unparseable (simulated)")
+
+        monkeypatch.setattr(ms, "read_source_bindings", broken)
+        monkeypatch.setattr(ms, "iter_sources", lambda *args: [cfg.reversed_dir / "a.c"])
+        with pytest.raises(ValueError, match="unparseable source"):
+            ms._parse_annotations_fallback(cfg)

@@ -207,10 +207,9 @@ def collect_active_functions(
             and info.get("source") != "naked"
         ):
             raw_size = info.get("size")
-            if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-                size = int(raw_size) or size_by_va_get(va) or 0
-            else:
-                size = try_parse_int(raw_size) or size_by_va_get(va) or 0
+            # ``try_parse_int`` only: a >4300-digit string ``int()`` raises
+            # ``ValueError`` out of the collector; it returns ``None`` there.
+            size = try_parse_int(raw_size) or size_by_va_get(va) or 0
             # Negative SIZE is truthy through the ``or`` chain; clamp to
             # unknown (0) like the prove lane and status/coverage collectors.
             size = max(size, 0)
@@ -253,10 +252,9 @@ def collect_active_functions(
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
         raw_size = info.get("size") if info is not None else None
-        if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            size = int(raw_size) or size_by_va_get(va) or 0
-        else:
-            size = try_parse_int(raw_size) or size_by_va_get(va) or 0
+        # ``try_parse_int`` only: a >4300-digit string ``int()`` raises
+        # ``ValueError`` out of the collector; it returns ``None`` there.
+        size = try_parse_int(raw_size) or size_by_va_get(va) or 0
         # Negative SIZE is truthy through the ``or`` chain; clamp to
         # unknown (0) like the prove lane and status/coverage collectors.
         size = max(size, 0)
