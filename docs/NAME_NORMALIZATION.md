@@ -111,7 +111,7 @@ case for cross-source symbol matching (see `library/crt_match.py`).
 
 ## Adding a New Tool
 
-To support a new RE tool (e.g. IDA, Binary Ninja, angr):
+To support a new RE tool (for example IDA, Binary Ninja, angr):
 
 ### 1. Ingestion
 

@@ -19,7 +19,7 @@ In existing projects the target must already be configured.
 ### Repeat discovery
 
 **Back up reviewed inventory first.** From the project root, rerun intake on
-the copied binary, e.g. `rebrew intake original/demo.exe`.
+the copied binary, for example `rebrew intake original/demo.exe`.
 
 - With the same target name and filename suffix, intake copies a different
   binary over the reference before discovery; the copy stays if discovery fails.

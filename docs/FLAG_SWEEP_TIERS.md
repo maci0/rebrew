@@ -133,7 +133,7 @@ Single-profile sweeps select axes and tiers for the configured profile.
 where `normal` and `thorough` also resolve `msvc_fp` (`/fp:*`), an id absent
 from `MSVC6_FLAGS`. The toolchain sweep (`rebrew match toolchains --flags`)
 enumerates image-backed **MSVC** toolchains (`--toolchains` /
-`--exclude-toolchains` filter by profile name or version prefix, e.g.
+`--exclude-toolchains` filter by profile name or version prefix, for example
 `msvc-6.0,6.0,win16`).
 
 ### MSVC 1.52 (16-bit)

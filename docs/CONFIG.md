@@ -795,8 +795,8 @@ rebrew receives.
   `/proc/<pid>/environ` to find the same file for an orphaned server instead
   of trusting any Xvfb it finds on that display.  An unreadable or missing
   value is ignored (the server is not reused); do not set it yourself.
-  `rebrew cfg effective` additionally reports a relative value, which can
-  never name that file.
+  `rebrew cfg effective` reports a relative value as an error: it can never
+  name that file.
 - `REBREW_WINEPREFIX`: Wine prefix for cmake toolchain bridge scripts.
   Must be an absolute path (`~` expands); a relative value is an error.
   Default: `rebrew-<toolchain>-wineprefix` under the user cache directory

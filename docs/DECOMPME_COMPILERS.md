@@ -30,7 +30,7 @@ contents differently.
 `values.yaml` and the per-platform templates (`templates/win32/msvc.j2`,
 `templates/common/default.j2`, `templates/ps1/psyq.j2`); generated files say
 "Do not edit manually". Multi-stage build: an `alpine` stage downloads the
-compiler tarball (e.g. `msvc6.0.tar.gz` from the OmniBlade/decomp.me releases)
+compiler tarball (for example `msvc6.0.tar.gz` from the OmniBlade/decomp.me releases)
 and extracts it to `/compilers/<platform>/<id>`; a `scratch` `release` stage
 copies only `/compilers`. The published image is a bare compiler tree with no
 runtime; a GitHub Action pushes each to ghcr.io.
@@ -159,8 +159,8 @@ A scratch holds a user's `source_code`, `compiler` id, `compiler_flags`,
 | `/api/scratch` | POST | create a scratch |
 | `/api/scratch-count` | GET | total count |
 
-Filters (`filters/scratch.py`): `platform` (e.g. `win32`), `compiler`
-(e.g. `msvc6.0`), `preset`, `has_owner`. Pagination (`pagination.py`) is
+Filters (`filters/scratch.py`): `platform` (for example `win32`), `compiler`
+(for example `msvc6.0`), `preset`, `has_owner`. Pagination (`pagination.py`) is
 cursor-based: `page_size`, then the envelope's `next` field. Fields
 (`models/scratch.py`): `slug`, `name`, `description`, `creation_time`,
 `last_updated`, `compiler`, `platform`, `compiler_flags`, `diff_flags`,
