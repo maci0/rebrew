@@ -187,12 +187,43 @@ class TestXrefsCli:
         result = CliRunner().invoke(app, ["--json", str(path), f"0x{call_dst:X}"])
         assert result.exit_code == 0
         payload = cli_payload(result)
-        assert set(payload) == {"target", "import_name", "count", "refs"}
+        assert set(payload) == {
+            "target",
+            "import_name",
+            "count",
+            "refs",
+            "offset",
+            "limit",
+            "truncated",
+        }
         assert isinstance(payload["target"], int)
         assert isinstance(payload["count"], int)
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
         assert set(payload["refs"][0]) == {"kind", "from_va", "instruction"}
         assert isinstance(payload["refs"][0]["from_va"], int)
         assert isinstance(payload["refs"][0]["instruction"], str)
+
+    def test_json_paginates_refs(self, tmp_path: Path) -> None:
+        """Offset/limit page refs; count stays total; insn text only for the page."""
+        path, syms = make_xref_probe(tmp_path)
+        va = f"0x{syms['hello']:X}"
+        full = CliRunner().invoke(app, ["--json", str(path), va])
+        assert full.exit_code == 0, full.output
+        all_refs = cli_payload(full)["refs"]
+        assert len(all_refs) >= 2
+        result = CliRunner().invoke(app, ["--json", "--offset", "0", "--limit", "1", str(path), va])
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["count"] == len(all_refs)
+        assert payload["offset"] == 0
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
+        assert payload["refs"] == all_refs[:1]
+        paged = build_xrefs_payload(path, syms["hello"], offset=0, limit=1)
+        assert paged["count"] == len(all_refs)
+        assert paged["refs"] == all_refs[:1]
 
     def test_cli_invocation(self, tmp_path: Path) -> None:
         path, _ = make_xref_probe(tmp_path)
@@ -259,7 +290,7 @@ class TestVaFirstPositional:
 
 
 class TestBuildXrefsPayload:
-    """``build_xrefs_payload()`` is the importable form of ``rebrew binary xrefs --json``."""
+    """``build_xrefs_payload()`` is the unpaged payload; the CLI adds pagination fields."""
 
     def test_matches_cli_json(self, tmp_path: Path) -> None:
         path, syms = make_xref_probe(tmp_path)
@@ -267,7 +298,11 @@ class TestBuildXrefsPayload:
         payload = build_xrefs_payload(path, call_dst)
         result = CliRunner().invoke(app, ["--json", str(path), f"0x{call_dst:X}"])
         assert result.exit_code == 0
-        assert payload == cli_payload(result)
+        cli = cli_payload(result)
+        assert {key: cli[key] for key in payload} == payload
+        assert cli["offset"] == 0
+        assert cli["limit"] is None
+        assert cli["truncated"] is False
         assert payload["count"] == 1
         assert payload["refs"][0]["kind"] == "call"
 

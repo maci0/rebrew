@@ -14,6 +14,7 @@ in context.
 
 Usage:
     rebrew source security [DIR] [--min-severity high|medium|low]
+    rebrew source security --offset 20 --limit 10 --json
 """
 
 from __future__ import annotations
@@ -34,7 +35,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
+    truncated_notice,
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import (
@@ -555,6 +560,7 @@ app = typer.Typer(
         "  rebrew source security  # Scan the project's reversed sources\n\n"
         "  rebrew source security src/other  # Scan an arbitrary C source tree\n\n"
         "  rebrew source security --min-severity high  # Only high-severity findings\n\n"
+        "  rebrew source security --offset 20 --limit 10 --json\n\n"
         "  rebrew source security --json  # Machine-readable findings\n\n"
         "[bold]Rules (id, CWE, severity):[/bold]\n\n"
         "  unbounded-copy · · ·  strcpy/strcat/sprintf/gets/... (CWE-120, high)\n\n"
@@ -576,6 +582,10 @@ def main(
     min_severity: str = typer.Option(
         "low", "--min-severity", help="Minimum severity to report (high, medium, or low)"
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum findings to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many findings before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -592,23 +602,52 @@ def main(
         error_exit(
             f"source directory not found: {directory}", json_mode=json_output, code=EXIT_ERROR
         )
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
 
     try:
         result = filter_by_severity(security_scan(directory), min_severity)
     except SecurityScanUnavailable as exc:
         error_exit(f"security scan did not run: {exc}", json_mode=json_output, code=EXIT_ERROR)
 
+    findings = result["findings"]
+    total = result["count"]
+    paged = findings[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        json_print(result)
+        json_print(
+            {
+                **result,
+                "findings": paged,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+            }
+        )
         return
 
-    findings = result["findings"]
-    if not findings:
+    if total == 0:
         console.print(f"[yellow]No security findings in {untrusted_text(directory)}.[/]")
         return
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
     by_severity = result["by_severity"]
     console.print(
-        f"[bold]{result['count']}[/] finding(s) across "
+        f"[bold]{total}[/] finding(s) across "
         f"[bold]{result['files_scanned']}[/] file(s) "
         f"(high: {by_severity['high']}, medium: {by_severity['medium']}, "
         f"low: {by_severity['low']}):"
@@ -621,7 +660,7 @@ def main(
     table.add_column("File:Line", no_wrap=True)
     table.add_column("Function", no_wrap=True)
     table.add_column("Snippet", overflow="fold")
-    for finding in findings:
+    for finding in paged:
         severity = str(finding["severity"])
         file_display = rel_display_path(Path(str(finding["file"])), root)
         table.add_row(

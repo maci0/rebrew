@@ -28,8 +28,12 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     parse_va,
+    require_non_negative,
     resolve_binary_arg,
+    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.binary.analysis import (
@@ -130,12 +134,17 @@ def _payload(
     import_name: str | None,
     refs: list[Xref],
     insns: dict[int, str],
+    *,
+    count: int | None = None,
 ) -> dict[str, Any]:
-    """Build the machine-readable result dict for ``--json`` output."""
+    """Build the machine-readable result dict for ``--json`` output.
+
+    *count* is the unpaged reference total; when omitted it is ``len(refs)``.
+    """
     return {
         "target": target_va,
         "import_name": import_name,
-        "count": len(refs),
+        "count": len(refs) if count is None else count,
         "refs": [
             {"kind": xref.kind, "from_va": xref.from_va, "instruction": insns.get(xref.from_va)}
             for xref in refs
@@ -223,24 +232,36 @@ def build_xrefs_payload(
     binary: Path,
     target_va: int,
     kinds: Sequence[str] | None = None,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Build the cross-reference payload for *target_va* in *binary*.
 
-    The same object the ``rebrew binary xrefs`` callback prints under ``--json``:
-    the target VA, the import-table name when the target is an IAT slot, and
-    one ``{kind, from_va, instruction}`` record per reference, optionally
-    narrowed to *kinds*.  An empty reference list is a valid result.  An
-    unreadable or unparsable binary propagates the underlying error.
+    The same object the ``rebrew binary xrefs`` callback prints under ``--json``
+    before the CLI adds ``offset`` / ``limit`` / ``truncated``: the target VA,
+    the import-table name when the target is an IAT slot, and one
+    ``{kind, from_va, instruction}`` record per reference, optionally narrowed
+    to *kinds*.  *offset* / *limit* page the reference rows (scan order);
+    ``count`` stays the unpaged total, and instruction text is resolved only
+    for the page.  An empty reference list is a valid result.  An unreadable
+    or unparsable binary propagates the underlying error.
     """
     info = load_binary(binary)
     refs = scan_references(info, target_va=target_va, include_indexed=True)
     if kinds:
-        refs = [ref for ref in refs if ref.kind in kinds]
+        kinds_set = frozenset(kinds)
+        refs = [ref for ref in refs if ref.kind in kinds_set]
+    total = len(refs)
+    paged = refs[offset:]
+    if limit is not None:
+        paged = paged[:limit]
     return _payload(
         target_va,
         parse_import_table(binary).get(target_va),
-        refs,
-        _insn_text_by_va(info, {ref.from_va for ref in refs}),
+        paged,
+        _insn_text_by_va(info, {ref.from_va for ref in paged}),
+        count=total,
     )
 
 
@@ -256,6 +277,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary xrefs 0x401000  # Who references 0x00401000\n\n"
         "  rebrew binary xrefs 0x401000 --kind call  # Only direct calls\n\n"
+        "  rebrew binary xrefs 0x401000 --offset 20 --limit 10 --json\n\n"
         "  rebrew binary xrefs 0x401000 --json  # Machine-readable output\n"
     ),
 )
@@ -272,6 +294,10 @@ def main(
         min=0,
         help="List decoded calls in this many bytes starting at VA, including resolved register-cached imports",
     ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum references to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many references before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -285,6 +311,12 @@ def main(
     target_va = parse_va(va, json_mode=json_output)
 
     binary = resolve_binary_arg(binary, target=target, json_mode=json_output)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
 
     if calls_from:
         payload = build_calls_from_payload(binary, target_va, calls_from)
@@ -301,23 +333,44 @@ def main(
         return
 
     try:
-        payload = build_xrefs_payload(binary, target_va, kind)
+        payload = build_xrefs_payload(binary, target_va, kind, offset=offset_val, limit=limit_val)
     except (OSError, ValueError) as exc:
         error_exit(f"failed to load binary {binary}: {exc}", json_mode=json_output, code=EXIT_ERROR)
 
+    refs = payload["refs"]
+    total = payload["count"]
+    truncated = page_truncated(total, offset_val, len(refs))
     if json_output:
-        json_print(payload)
+        json_print(
+            {
+                **payload,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+            }
+        )
         return
 
-    refs = payload["refs"]
-    if not refs:
+    if total == 0:
         console.print(f"no references to 0x{target_va:08X}")
         return
 
-    console.print(f"[bold]{len(refs)}[/] references to [bold]0x{target_va:08X}[/]:")
+    if truncated:
+        console.print(
+            truncated_notice(
+                len(refs),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    console.print(f"[bold]{total}[/] references to [bold]0x{target_va:08X}[/]:")
     import_name = payload["import_name"]
     if import_name is not None:
         console.print(f"[bold]target is import:[/bold] {untrusted_ident(import_name)}")
+    # Kind counts cover the page (the rows below), matching the unpaged listing
+    # when --limit is omitted.
     counts = Counter(ref["kind"] for ref in refs)
     if counts["indexed_mem"]:
         console.print(

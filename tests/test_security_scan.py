@@ -313,9 +313,48 @@ class TestSecurityScanCli:
         result = runner.invoke(rebrew.app.main.app, ["source", "security", str(tmp_path), "--json"])
         assert result.exit_code == 0
         payload = cli_payload(result)
-        assert set(payload) == {"root", "files_scanned", "findings", "count", "by_severity"}
+        assert set(payload) == {
+            "root",
+            "files_scanned",
+            "findings",
+            "count",
+            "by_severity",
+            "offset",
+            "limit",
+            "truncated",
+        }
         assert payload["count"] == 1
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
         assert payload["findings"][0]["rule"] == "unbounded-copy"
+
+    def test_json_paginates_findings(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            "many.c",
+            "void f(char *d, char *s) {\n"
+            "    strcpy(d, s);\n"
+            "    strcat(d, s);\n"
+            "    sprintf(d, s);\n"
+            "}\n",
+        )
+        full = runner.invoke(rebrew.app.main.app, ["source", "security", str(tmp_path), "--json"])
+        assert full.exit_code == 0, full.output
+        all_findings = cli_payload(full)["findings"]
+        assert len(all_findings) >= 2
+        result = runner.invoke(
+            rebrew.app.main.app,
+            ["source", "security", str(tmp_path), "--json", "--offset", "0", "--limit", "1"],
+        )
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["count"] == len(all_findings)
+        assert payload["offset"] == 0
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
+        assert payload["findings"] == all_findings[:1]
+        assert payload["by_severity"] == cli_payload(full)["by_severity"]
 
     def test_every_exec_and_spawn_form_is_flagged_once(self, tmp_path: Path) -> None:
         """The ``vpe``/``lpe`` environment forms and ``_wpopen`` are command execution too."""

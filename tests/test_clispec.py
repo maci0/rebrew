@@ -214,6 +214,28 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
         "ordinal",
         "hint_name_rva",
     }
+    xrefs = _commands(schema_document)["binary xrefs"]
+    assert xrefs["cardinality"] == "unbounded"
+    assert xrefs["pagination"] == command["pagination"]
+    assert {field["name"] for field in xrefs["output_fields"]} == {
+        "kind",
+        "from_va",
+        "instruction",
+    }
+    security = _commands(schema_document)["source security"]
+    assert security["cardinality"] == "unbounded"
+    assert security["pagination"] == command["pagination"]
+    assert {field["name"] for field in security["output_fields"]} == {
+        "rule",
+        "cwe",
+        "severity",
+        "confidence",
+        "file",
+        "line",
+        "function",
+        "snippet",
+        "message",
+    }
     data_list = _commands(schema_document)["data list"]
     assert data_list["cardinality"] == "unbounded"
     assert data_list["pagination"] == command["pagination"]

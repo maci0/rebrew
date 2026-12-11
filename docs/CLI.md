@@ -1905,17 +1905,26 @@ Each finding carries `rule`, `cwe`, `severity`, `confidence`, `file`, `line`
 (trimmed source line), and `message`, sorted by file, line, rule.
 
 `--min-severity` drops findings below the level (default `low` reports
-everything). `--json` prints
-`{"root", "files_scanned", "findings", "count", "by_severity"}`;
-`by_severity` always has `high`, `medium` and `low` keys. No findings
-exits 0.
+everything). `--offset` and `--limit` page the finding rows (file, line,
+rule order); JSON keeps `count` / `by_severity` as the unpaged filtered
+totals and adds `offset`, `limit`, and `truncated`. `--json` prints
+`{"root", "files_scanned", "findings", "count", "by_severity", "offset",
+"limit", "truncated"}`; `by_severity` always has `high`, `medium` and
+`low` keys. No findings exits 0.
 
 A finding is a review indicator, not proof of an exploitable bug.
+
+```bash
+rebrew source security --json
+rebrew source security --offset 20 --limit 10 --json
+```
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `DIRECTORY` | path | none | C source tree (default: the project's reversed sources) |
 | `--min-severity` | str | `low` | Minimum severity to report (high, medium, or low) |
+| `--limit` | int | unlimited | Maximum findings to list (`0` = none) |
+| `--offset` | int | `0` | Skip this many findings before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source split`
@@ -3280,12 +3289,23 @@ taken as absent: an indirect jump through a table whose address is not a
 displacement, an exception continuation, a branch into a decoded instruction's
 middle. Register calls in x86-64 images are not resolved.
 
+`--offset` and `--limit` page the reference rows (scan order); JSON keeps
+`count` as the unpaged total and adds `offset`, `limit`, and `truncated`.
+Instruction text is resolved only for the page.
+
+```bash
+rebrew binary xrefs 0x401000 --json
+rebrew binary xrefs 0x401000 --offset 20 --limit 10 --json
+```
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | required | Target address in hex (0x prefix optional) |
 | `BINARY` | path | none | Binary path (default: project target) |
 | `--kind` | str (repeatable) | none | Only show this ref kind (repeatable) |
 | `--calls-from` | int | `0` | Instead of refs TO va, inventory calls FROM the function at va, for this many bytes (resolves register-cached imports) |
+| `--limit` | int | unlimited | Maximum references to list (`0` = none) |
+| `--offset` | int | `0` | Skip this many references before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary function`

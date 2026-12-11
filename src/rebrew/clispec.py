@@ -540,6 +540,32 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "ordinal", "type": ["integer", "null"]},
             {"name": "hint_name_rva", "type": ["string", "null"]},
         ]
+    elif path == "binary xrefs":
+        # Paginated reference rows: count stays the unpaged total while refs /
+        # offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "kind", "type": "string"},
+            {"name": "from_va", "type": "integer"},
+            {"name": "instruction", "type": ["string", "null"]},
+        ]
+    elif path == "source security":
+        # Paginated findings: count / by_severity stay the unpaged filtered
+        # totals while findings / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "rule", "type": "string"},
+            {"name": "cwe", "type": "string"},
+            {"name": "severity", "type": "string"},
+            {"name": "confidence", "type": "string"},
+            {"name": "file", "type": "string"},
+            {"name": "line", "type": "integer"},
+            {"name": "function", "type": "string"},
+            {"name": "snippet", "type": "string"},
+            {"name": "message", "type": "string"},
+        ]
     elif path == "data list":
         # Paginated globals inventory: summary.total / count stay the unpaged
         # size while globals / offset / limit / truncated describe the page.
