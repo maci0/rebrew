@@ -104,6 +104,25 @@ def score_gap_at_least(top: float, other: float, gap: float) -> bool:
         return False
 
 
+def score_gate_usable(min_score: float, min_gap: float) -> bool:
+    """True when both thresholds are finite numbers; else no pair may match.
+
+    ``--min-score nan`` / ``--min-gap inf`` are parseable floats, but every
+    ``>=`` against NaN is false while ``< min_score`` is also false, so raw
+    comparisons silently split: NaN score admits nothing in one lane and
+    everything in another, and a sole candidate bypasses a nan/inf gap.
+    Fail closed at every gate.
+    """
+    import math
+
+    def _finite_number(value: object) -> bool:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        return not isinstance(value, float) or math.isfinite(value)
+
+    return _finite_number(min_score) and _finite_number(min_gap)
+
+
 def rank_source_candidates(
     dest_sigs: dict[int, dict[str, Any]],
     src_sigs: dict[int, dict[str, Any]],
@@ -126,7 +145,7 @@ def rank_source_candidates(
             scores = (similarity_score_fn(d_sig, sig) for sig in candidates)
         ranked = heapq.nlargest(2, zip(scores, src_sigs, strict=True))
         verdict = "no-match"
-        if ranked and ranked[0][0] >= min_score:
+        if ranked and score_gate_usable(min_score, min_gap) and ranked[0][0] >= min_score:
             second = ranked[1][0] if len(ranked) > 1 else -1.0
             verdict = (
                 "matched" if score_gap_at_least(ranked[0][0], second, min_gap) else "ambiguous"

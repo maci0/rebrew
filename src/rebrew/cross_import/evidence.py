@@ -14,6 +14,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.cross_import.matching import (
     matched_source_bytes,
     score_gap_at_least,
+    score_gate_usable,
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
@@ -124,6 +125,8 @@ def pairing_candidates(
     global_search: bool = False,
 ) -> list[dict[str, Any]]:
     """Report conflicting votes and possible gap matches without choosing an identity."""
+    if not score_gate_usable(min_score, min_gap):
+        return []
     items: list[dict[str, Any]] = []
     votes: Counter[tuple[int, int]] = Counter()
     by_source: dict[int, set[int]] = defaultdict(set)
@@ -276,6 +279,8 @@ def global_pair_candidates(
     A pair scores ``100 * SequenceMatcher(None, destination, donor, autojunk=False).ratio()``
     over the mnemonic sequences.
     """
+    if not score_gate_usable(min_score, min_gap):
+        return []
     by_source: dict[int, list[tuple[float, int]]] = defaultdict(list)
     by_destination: dict[int, list[tuple[float, int]]] = defaultdict(list)
     # Index destinations by size so each donor only scores the 4/5..5/4 band.

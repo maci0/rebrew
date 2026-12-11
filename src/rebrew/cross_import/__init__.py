@@ -351,6 +351,8 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Cross-target function import."""
+    if not _matching.score_gate_usable(min_score, min_gap):
+        error_exit("--min-score and --min-gap must be finite numbers", json_mode=json_output)
     if limit is not None:
         require_non_negative(limit, "--limit", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)

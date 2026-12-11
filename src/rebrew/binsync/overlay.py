@@ -960,6 +960,10 @@ def main(
         )
 
     state_dir = resolve_state_dir(state_dir, json_mode=json_output)
+    from rebrew.cross_import.matching import score_gate_usable
+
+    if not score_gate_usable(min_score, min_gap):
+        error_exit("--min-score and --min-gap must be finite numbers", json_mode=json_output)
 
     cfg = require_config(target=target, json_mode=json_output)
 
