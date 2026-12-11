@@ -2150,6 +2150,70 @@ def test_fill_data_emits_bss_pads(tmp_path: Path) -> None:
     assert "_dpad_" in (src / "a.c").read_text(encoding="utf-8")
 
 
+def test_fill_data_buffers_owner_across_pads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two pads into one owner TU parse it once per pad at most, write it once.
+
+    ``fill_data`` buffers each owner (like ``own_data_globals``): each pad
+    splices into the buffered text and the file is written once at the end.
+    A per-pad ``insert_definition`` would re-read, re-parse, and rewrite
+    the file per pad; the counters pin one write and at most one parse per
+    pad (appends invalidate spans, so a second parse is the ceiling, not
+    the floor). BSS gaps after the first symbol are the multi-pad shape.
+    """
+    from rebrew.data import layout as data_layout
+    from rebrew.data.layout import fill_data
+
+    data_base = 0x10027000
+    raw = b"\x01\x00\x00\x00"  # 4 raw bytes; the rest of the section is BSS
+    _write_layout(tmp_path, data_base, 0x1000, 0x2000)
+    (tmp_path / "original").mkdir(exist_ok=True)
+    (tmp_path / "original" / "x.dll").write_bytes(
+        _make_pe(raw, image_base=0x10000000, data_va=0x18000)
+    )
+    src = tmp_path / "src"
+    src.mkdir()
+    owner = src / "a.c"
+    owner.write_text("int g_a;\nint g_b;\nint g_c;\n", encoding="utf-8")
+    meta = tmp_path / "rebrew-data.toml"
+    body = "format = 2\n"
+    # g_a/g_b sit in the BSS tail with gaps after each: gap-to-g_b and
+    # gap-to-g_c each emit a pad into the same owner TU.
+    for off, name in ((0x1400, "g_a"), (0x1800, "g_b"), (0x1C00, "g_c")):
+        body += (
+            f'["SERVER.0x{data_base + off:x}"]\nname = "{name}"\nsection = ".bss"\n'
+            'type = "int"\nsize = 4\n'
+        )
+    write_store_fixture(meta, body, encoding="utf-8")
+
+    parses = 0
+    real_spans = data_layout._insertion_spans
+
+    def counting_spans(text: str) -> Any:
+        nonlocal parses
+        parses += 1
+        return real_spans(text)
+
+    writes = 0
+    real_write = data_layout.atomic_write_text
+
+    def counting_write(path: Path, text: str, **kwargs: Any) -> None:
+        nonlocal writes
+        if path == owner:
+            writes += 1
+        real_write(path, text, **kwargs)
+
+    monkeypatch.setattr(data_layout, "_insertion_spans", counting_spans)
+    monkeypatch.setattr(data_layout, "atomic_write_text", counting_write)
+    result = fill_data(tmp_path, meta, tmp_path / "original" / "x.dll", src)
+    assert result["bss_pads"] >= 2, result
+    assert writes == 1, (result, writes)
+    assert parses <= result["bss_pads"] + result["init_pads"], (result, parses)
+    text = owner.read_text(encoding="utf-8")
+    assert text.count("_dpad_") >= 2, text
+
+
 class TestMergedDefinitionLine:
     def test_unsized_extern_array_takes_the_array_form(self) -> None:
         """An unsized `extern char g[];` with a brace initializer no longer emits uncompilable `extern char g = { … };`."""

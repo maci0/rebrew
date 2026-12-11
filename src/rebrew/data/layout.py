@@ -1154,13 +1154,38 @@ def fill_data(
     references = reference_counts(files)
     known_pads = _existing_pad_names(files)
 
+    # Buffer each owner TU once, as in own_data_globals: insert_definition
+    # re-parses the whole TU per pad, so a TU absorbing many pads paid one
+    # full parse (plus, when live, one atomic write) per pad. Accumulating
+    # in memory keeps one parse and one write per owner, and a failed flush
+    # after earlier owners landed leaves the same partial state the
+    # per-pad writes left; no span survives across pads (each pad re-derives
+    # spans from the buffered text).
+    owner_buffer: dict[Path, tuple[str, str]] = {}
+    dirty_owners: set[Path] = set()
+
     def emit_pad(owner: Path, name: str, size: int, init: str | None) -> bool:
         if name in known_pads:
             return False
-        if insert_definition(owner, name, "unsigned char", size, init, dry_run):
-            known_pads.add(name)
-            return True
-        return False
+        buffered = owner_buffer.get(owner)
+        if buffered is None:
+            buffered = read_source_text(owner)
+            owner_buffer[owner] = buffered
+        changed, new_text = _insert_definition_text(
+            owner,
+            name,
+            "unsigned char",
+            size,
+            init,
+            dry_run,
+            is_array=True,
+            _text=buffered,
+        )
+        if changed:
+            owner_buffer[owner] = (new_text, buffered[1])
+            dirty_owners.add(owner)
+        known_pads.add(name)
+        return True
 
     n_bss = n_pad = 0
 
@@ -1189,6 +1214,10 @@ def fill_data(
         if stop > start:
             start = stop
             previous = name
+    if not dry_run:
+        for path in dirty_owners:
+            text, encoding = owner_buffer[path]
+            atomic_write_text(path, text, encoding=encoding)
     return {"init_pads": n_pad, "bss_pads": n_bss}
 
 
