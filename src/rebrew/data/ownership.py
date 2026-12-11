@@ -19,7 +19,7 @@ lazy import lief
 lazy import msgspec
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
-lazy from rebrew.utils import detect_source_encoding, fold_ident, read_json_text
+lazy from rebrew.utils import detect_source_encoding, fold_ident, read_json_text, sha256_file
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -331,14 +331,30 @@ def cached_data_archives(cfg: ProjectConfig) -> dict[str, Path]:
 
 
 def _common_definitions(
-    archive: Path, selected: set[str], names: set[str], static_names: set[str], data: bytes
+    archive: Path,
+    selected: set[str],
+    names: set[str],
+    static_names: set[str],
+    data: bytes | None = None,
 ) -> dict[str, list[str]]:
-    """Data definitions in the archive members this map demonstrably selected."""
+    """Data definitions in the archive members this map demonstrably selected.
 
-    from rebrew.formats.archives import parse_archive_bytes
+    Without *data*, members are memory-mapped via ``parse_archive`` (the
+    formats layer's streaming reader) instead of pinning the whole archive
+    as ``bytes`` only to slice members back out of it. An explicit *data*
+    keeps the in-memory walk for callers that already hold the bytes.
+    """
+    if data is not None:
+        from rebrew.formats.archives import parse_archive_bytes
+
+        members_iter = parse_archive_bytes(data, str(archive))
+    else:
+        from rebrew.formats.archives import parse_archive
+
+        members_iter = parse_archive(str(archive))
 
     found: dict[str, list[str]] = {}
-    for member, body in parse_archive_bytes(data, str(archive)):
+    for member, body in members_iter:
         basename = PureWindowsPath(member).name
         if fold_ident(basename) not in selected:
             continue
@@ -460,14 +476,15 @@ def enrich_library_owners(
         if not members or not wanted_names:
             continue
         try:
-            archive_bytes = archive.read_bytes()
+            # Streamed digest + mmap member walk: read_bytes() pinned the
+            # whole archive only to hash it and slice members back out.
+            archive_hash = sha256_file(archive)
             definitions = _common_definitions(
-                archive, members, wanted_names, explicit_names, archive_bytes
+                archive, members, wanted_names, explicit_names, None
             )
         except (OSError, ValueError, RuntimeError) as exc:
             log.warning("cannot read data ownership from %s: %s", archive, exc)
             continue
-        archive_hash = hashlib.sha256(archive_bytes).hexdigest()
         for name, defining_members in definitions.items():
             common.setdefault(name, []).extend(
                 (library_names[library], member, archive_hash) for member in defining_members

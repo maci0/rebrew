@@ -2080,6 +2080,11 @@ def detect_source_encoding(data: bytes) -> str:
     strictly under it; a corrupt payload falls through like the UTF-8
     case, so no later strict decode can crash on the returned name.
     """
+    # ASCII is valid UTF-8 and carries no BOM: skip the full decode the
+    # loop below would spend only to return "utf-8" (the same fast path
+    # signature/struct parsers take before calling here).
+    if data.isascii():
+        return "utf-8"
     for bom, enc in _UTF_BOMS:
         if data.startswith(bom):
             try:
@@ -2142,16 +2147,18 @@ def split_source_lines(text: str, *, keepends: bool = False) -> list[str]:
     ``"".join``, where the terminator has to survive the round trip.
     """
     if keepends:
-        lines: list[str] = []
-        start = 0
-        while True:
-            idx = text.find("\n", start)
-            if idx == -1:
-                if start < len(text):
-                    lines.append(text[start:])
-                return lines
-            lines.append(text[start : idx + 1])
-            start = idx + 1
+        # C-speed split on "\n" only (splitlines would also break on
+        # VT/FF/NEL/LS/PS); re-attach the terminator each piece lost.
+        parts = text.split("\n")
+        trailing_newline = bool(parts) and not parts[-1]
+        if trailing_newline:
+            parts.pop()
+        if not parts:
+            return []
+        lines = [part + "\n" for part in parts]
+        if not trailing_newline:
+            lines[-1] = parts[-1]
+        return lines
     lines = text.split("\n")
     if lines and not lines[-1]:
         lines.pop()
@@ -2349,8 +2356,13 @@ def read_source_bytes_text(path: Path) -> tuple[bytes, str, str]:
     re-decode of the same file would otherwise be needed.
     """
     raw = path.read_bytes()
-    encoding = detect_source_encoding(raw)
-    text = raw.decode(encoding, errors="replace") if encoding != "utf-8" else raw.decode(encoding)
+    if raw.isascii():
+        # ASCII decodes identically under UTF-8: one decode serves both
+        # the detection pass and the text (see detect_source_encoding).
+        encoding, text = "utf-8", raw.decode("utf-8")
+    else:
+        encoding = detect_source_encoding(raw)
+        text = raw.decode(encoding, errors="replace") if encoding != "utf-8" else raw.decode(encoding)
     resolved = resolved_path(path)
     try:
         st = resolved.stat()
