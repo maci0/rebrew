@@ -310,7 +310,7 @@ help:
 		'  make release-check      # version/changelog/tag preflight before tagging' \
 		'' \
 		'Bootstrap (clean clone):' \
-		'  0. make doctor          # read-only: reports this host vs the steps below; exits zero when only step 2/3 outputs are missing' \
+		'  0. make doctor          # read-only: reports this host vs the steps below; exits zero for setup/suite/gate gaps (sibling/venv, nasm/bun/patch/userns, CI-gate tools)' \
 		'  1. Linux x86_64 host (or WSL2 on Windows); native Windows/macOS use the CI platforms pytest only (no make).' \
 		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version ($(PYTHON_PIN)), nasm + bun on PATH,' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
@@ -473,6 +473,10 @@ warn-unshare-build:
 	elif ! cc --version >/dev/null 2>&1 || ! pkg-config --version >/dev/null 2>&1; then \
 	  echo "SKIPPED-native-runner: cc/pkg-config launcher present but broken (native runner tests need them, same as CI; they skip in make test-one)."; \
 	  echo "Install working build-essential/pkg-config before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
+	elif ! command -v unshare >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare not on PATH (native namespace tests will skip in make test; CI probes it)."; \
+	elif ! unshare --user --map-root-user true >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip in make test; on Ubuntu 24.04+ see kernel.apparmor_restrict_unprivileged_userns / docs/TOOLCHAIN.md)."; \
 	fi
 
 # Runner tests require cc, pkg-config and json-c. Probe
@@ -1118,11 +1122,15 @@ warn-test-extras: ensure-uv
 	fi
 
 # Whole-environment preflight. Installs nothing and leaves .venv intact.
-# Each failed check prints its fix. Required host-tool failures exit 1.
-# Missing ../resembl or venv extras alone exit 0 and name the setup targets.
+# Each failed check prints its fix. Required host-tool failures (uv, bash,
+# git, Rust where the sdist builds) exit 1 and block setup. Suite-only
+# gaps (nasm/bun/patch/native-runner+userns) and CI-gate tools
+# (ensure-local-gates) print CHECK but exit 0 so bootstrap continues —
+# setup and test-one only warn on those. Missing ../resembl or venv
+# extras alone also exit 0 and name the setup targets.
 doctor:
 	@set -u; \
-	rc=0; setup_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
+	rc=0; setup_rc=0; suite_rc=0; gates_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
 	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
@@ -1133,7 +1141,7 @@ doctor:
 	    warn-git) label='git on PATH (BinSync tests)' ;; \
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) or node on PATH (CI pin / fallback; dashboard interaction tests; optional for test-one)" ;; \
-	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
+	    ensure-unshare-build) label='cc, pkg-config, json-c, and unshare userns (native runner / make test)' ;; \
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup; skipped on wheel-qualified hosts)' ;; \
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
@@ -1162,6 +1170,8 @@ doctor:
 	  esac; \
 	  case $$check in \
 	    ensure-resembl|ensure-extras) bucket=setup ;; \
+	    ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite ;; \
+	    ensure-local-gates) bucket=gates ;; \
 	    *) bucket=host ;; \
 	  esac; \
 	  # Without uv, the uv-dependent checks would each repeat the uv error \
@@ -1189,14 +1199,19 @@ doctor:
 	    printf '%s\n' "$$out" | grep -v '^make\[[0-9]*\]: \*\*\*' | sed 's/^/      /'; \
 	  fi; \
 	  if [ $$st -ne 0 ]; then \
-	    if [ "$$bucket" = host ]; then rc=1; else setup_rc=1; fi; \
+	    case $$bucket in \
+	      host) rc=1 ;; \
+	      setup) setup_rc=1 ;; \
+	      suite) suite_rc=1 ;; \
+	      gates) gates_rc=1 ;; \
+	    esac; \
 	    if [ $$check = ensure-resembl ]; then resembl_rc=1; fi; \
 	    if [ $$check = ensure-extras ]; then extras_rc=1; fi; \
 	  fi; \
 	done; \
 	if [ $$rc -ne 0 ]; then \
 	  echo 'environment incomplete: fix the failing host-tool CHECK lines above before make setup' >&2; \
-	  echo '(CHECK lines that only warn do not block setup; see make doctor output above.)' >&2; \
+	  echo '(CHECK lines that only warn, or suite/gate gaps, do not block setup; see make doctor output above.)' >&2; \
 	  exit 1; \
 	fi; \
 	if [ $$setup_rc -ne 0 ]; then \
@@ -1208,7 +1223,13 @@ doctor:
 	  if [ "$$extras_rc" -ne 0 ]; then \
 	    echo '  make setup            # locked sync (extras + similarity + m2c) + pre-commit hooks'; \
 	  fi; \
+	  if [ $$suite_rc -ne 0 ] || [ $$gates_rc -ne 0 ]; then \
+	    echo 'Note: make test / make coverage / make all still need the suite/gate CHECK lines above.'; \
+	  fi; \
 	  echo 'Then re-run make doctor, which then reports the host tools alone.'; \
+	elif [ $$suite_rc -ne 0 ] || [ $$gates_rc -ne 0 ]; then \
+	  echo 'host tools for setup ok; continue with make clone-resembl / make setup, then make test-one.'; \
+	  echo 'make test / make coverage / make all still need the suite/gate CHECK lines above.'; \
 	else \
 	  echo 'environment ready: run make test-one T=<file-or-node-id> (e.g. tests/test_annotation_roundtrip.py); make setup is unnecessary until extras are missing'; \
 	fi

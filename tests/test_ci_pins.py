@@ -4508,10 +4508,15 @@ class TestCiPins:
         assert "SKIPPED-unshare:" in recipe
         denied = recipe.split("SKIPPED-unshare:", 1)[1]
         assert "exit 1" in denied.split("fi;")[0], "denied probe must fail, not warn green"
+        # Day-to-day soft path must name the same denial without failing the loop.
+        warn_recipe = text.split("\nwarn-unshare-build:\n", 1)[1].split("\n\n", 1)[0]
+        assert "SKIPPED-unshare:" in warn_recipe
+        assert "exit 1" not in warn_recipe
         contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         probe = contributing.split("`ensure-unshare-build` also probes", 1)[1].split("\n\n", 1)[0]
         assert "denied namespace fails `make test` / `make coverage`" in probe
         assert "warns" not in probe
+        assert "suite" in probe and "CHECK" in probe
 
     @pytest.mark.parametrize(
         ("key_exists", "set_exit", "probe_exit", "expected"),
@@ -4950,12 +4955,22 @@ unshare() {
         on step 0 those two are the things the next two steps install. Counting
         them as environment failures made `make doctor` exit non-zero on every
         clean clone and print "fix the CHECK lines above before make setup"
-        about the lines `make setup` was about to create.
+        about the lines `make setup` was about to create. Suite-only gaps
+        (nasm/bun/patch/userns) and CI-gate tools are the same shape: setup
+        and test-one only warn, so doctor must not treat them as host blockers
+        that tell contributors to fix AppArmor before `make setup`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("\ndoctor:\n", 1)[1].split("\n# ", 1)[0]
         assert "ensure-resembl|ensure-extras) bucket=setup" in recipe, (
             "doctor must bucket the two checks the bootstrap steps install"
+        )
+        assert (
+            "ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite"
+            in recipe
+        ), "suite-only gaps must not block the setup path"
+        assert "ensure-local-gates) bucket=gates" in recipe, (
+            "CI-gate tools must not block the setup path"
         )
         assert "if [ $$st -ne 0 ]; then" in recipe, "doctor must read each check's own exit status"
         assert "if [ $$rc -ne 0 ]; then" in recipe, (
@@ -4964,7 +4979,10 @@ unshare() {
         assert "if [ $$setup_rc -ne 0 ]; then" in recipe, (
             "a clean clone reports the bootstrap steps instead of failing"
         )
-        # A host-tool gap still fails: only the setup bucket is allowed to pass.
+        assert "elif [ $$suite_rc -ne 0 ] || [ $$gates_rc -ne 0 ]; then" in recipe, (
+            "suite/gate gaps alone must still exit zero with a named note"
+        )
+        # A host-tool gap still fails: only setup/suite/gates may pass.
         assert "exit 1" in recipe and "environment incomplete" in recipe
 
     @pytest.mark.parametrize("target", sorted(_makefile_uv_targets()))

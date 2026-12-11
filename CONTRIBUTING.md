@@ -7,8 +7,12 @@ and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 ## Bootstrap (clean clone)
 
 `make doctor` labels failed checks and warnings `CHECK`, details below. It
-exits nonzero on missing required host tools; with only the sibling checkout or
-venv extras missing it exits zero and suggests `make clone-resembl` and `make
+exits nonzero on missing required host tools (uv, bash, git, and Rust where the
+python-flirt sdist builds). Suite-only gaps (nasm, bun, GNU patch, native
+runner / denied `unshare` userns) and CI-gate tools (`ensure-local-gates`) print
+`CHECK` but still exit zero so bootstrap can continue — `make setup` and
+`make test-one` only warn on those. With only the sibling checkout or venv
+extras missing it exits zero and suggests `make clone-resembl` and `make
 setup`. Rerun after setup. Make targets check their own prerequisites. uv
 selects Python from `.python-version`. The bootstrap assumes a Linux x86_64
 host (or WSL2 on Windows), as do the Makefile, bash helpers, and
@@ -53,8 +57,10 @@ build/coverage`); the full gates run in CI.
 `ensure-unshare-build` also probes `unshare --user --map-root-user true` (as CI
 does after relaxing AppArmor's `kernel.apparmor_restrict_unprivileged_userns`).
 A missing `unshare` or a denied namespace fails `make test` / `make coverage`
-(and `make all` through `coverage`) instead of letting native tests skip silently;
-`make test-one` does not probe namespaces, and those tests skip there.
+(and `make all` through `coverage`) instead of letting native tests skip silently.
+`make doctor` reports that gap as a suite `CHECK` and still exits zero so
+bootstrap can continue; `make test-one` / `warn-unshare-build` soft-warn on a
+denied namespace (exit 0) and those tests skip there.
 
 ```bash
 # from the directory that will hold both checkouts:
