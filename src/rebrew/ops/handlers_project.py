@@ -86,7 +86,7 @@ lazy from rebrew.ops.staging import (
     target_config,
     target_options,
 )
-lazy from rebrew.utils import atomic_write_text, sha256_file, split_source_lines
+lazy from rebrew.utils import atomic_write_text, resolved_path, sha256_file, split_source_lines
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 
@@ -204,7 +204,7 @@ def retained_compile_refusal(cfg: Any, sources: Iterable[Path]) -> None:
                 )
                 dirs_by_parent_flags[key] = items
             for item in items:
-                if "\\" in item or not Path(item).resolve().is_relative_to(root):
+                if "\\" in item or not resolved_path(Path(item)).is_relative_to(root):
                     raise invalid_request(
                         "compiler include directory escapes the retained snapshot"
                     )
@@ -1033,7 +1033,7 @@ def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> d
             *iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
             *iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned),
         ]
-        if any(path.is_symlink() or path.resolve() not in retained for path in sources):
+        if any(path.is_symlink() or resolved_path(path) not in retained for path in sources):
             raise invalid_request("source is not in the retained snapshot")
         definitions = existing_structs(sources)
         verify_files()
@@ -1083,7 +1083,7 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
             raise invalid_request("security source is not in the published snapshot")
         paths = iter_sources(directory) if directory.is_dir() else []
         if (
-            any(path.is_symlink() or path.resolve() not in retained for path in paths)
+            any(path.is_symlink() or resolved_path(path) not in retained for path in paths)
             or set(paths) != expected
         ):
             raise invalid_request("security sources differ from the retained snapshot")

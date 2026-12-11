@@ -45,7 +45,12 @@ lazy from rebrew.ops.core import (
 lazy from rebrew.ops.requests import (
     RetainedFile,
 )
-lazy from rebrew.utils import declared_length_over_limit, path_is_relative_to, sha256_file
+lazy from rebrew.utils import (
+    declared_length_over_limit,
+    path_is_relative_to,
+    resolved_path,
+    sha256_file,
+)
 
 # ---------------------------------------------------------------------------
 # Binary and project references
@@ -428,7 +433,7 @@ def target_config(root: Path, sha256: str, *, rebrew_target: str = "") -> Any:
         if rebrew_target and name != rebrew_target:
             continue
         binary = target_binary(root, entry)
-        if binary is not None and not binary.resolve().is_relative_to(root):
+        if binary is not None and not resolved_path(binary).is_relative_to(root):
             if rebrew_target:
                 break
             continue  # a binary outside the project is never the hash-selected one
@@ -445,7 +450,7 @@ def inside_dir(base: Path, relative: str, what: str, scope: str = "the worker wo
     """*relative* resolved under *base*; an absolute path or an escape is refused."""
     if not relative or Path(relative).is_absolute():
         raise invalid_request(f"{what} must be a relative path")
-    path = (base / relative).resolve()
+    path = resolved_path(base / relative)
     if path == base or not path_is_relative_to(path, base):
         raise invalid_request(f"{what} must stay inside {scope}")
     return path
@@ -578,7 +583,7 @@ def stage_retained_binary(
         resolved = target_binary(root, target)
         if (
             resolved is None
-            or resolved.resolve() != destination
+            or resolved_path(resolved) != destination
             or (destination_sha256 if destination_sha256 is not None else sha256_file(destination))
             != sha256
         ):

@@ -317,10 +317,13 @@ def coordinated_transaction(
     admitted = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"} | {
         fold_suffix(suffix) for suffix in extra_suffixes
     }
+    # One memoized resolve per path: the containment check here and the
+    # staged-key lookups below share the same resolved spelling.
+    resolved_paths: dict[Path, Path] = {path: resolved_path(path) for path in paths}
     for path in paths:
         if fold_suffix(path.suffix) not in admitted:
             raise ValueError(f"only C/C++ source files can be staged: {path}")
-        if path.is_symlink() or not path.resolve().is_relative_to(project_root):
+        if path.is_symlink() or not resolved_paths[path].is_relative_to(project_root):
             raise ValueError(f"source must be a non-symlink inside the project: {path}")
         if path.exists() and not path.is_file():
             raise ValueError(f"source is not a regular file: {path}")
@@ -365,8 +368,11 @@ def coordinated_transaction(
                                 raise ValueError(f"metadata fragment is a symlink: {path}")
                             original[path] = (path.read_bytes(), path.stat().st_mode & 0o777)
                 snapshotted = True
+                # Resolved spellings key expected_inputs; reuse the resolves
+                # above and the same key after the yield.
+                resolved_keys = {path: str(resolved_paths[path]) for path in stage_paths}
                 for path in stage_paths:
-                    key = str(path.resolve())
+                    key = resolved_keys[path]
                     expected = expected_inputs.get(key)
                     expected_mode = expected_inputs.get("source-mode:" + key)
                     if expected is None:
@@ -416,7 +422,7 @@ def coordinated_transaction(
                 if validate_after is not None:
                     validate_after()
                 for path, backup in staged.items():
-                    key = str(path.resolve())
+                    key = resolved_keys[path]
                     if (
                         backup.is_symlink()
                         or not backup.is_file()
@@ -436,7 +442,7 @@ def coordinated_transaction(
                             f"source reappeared during edit; edit preserved: {path}"
                         )
                 for path in set(paths) - set(stage_paths):
-                    key = str(path.resolve())
+                    key = str(resolved_paths[path])
                     digest = sha256_file(path) if path.is_file() else None
                     source_mode = oct(path.stat().st_mode & 0o777) if path.is_file() else None
                     if digest != expected_inputs.get(key) or source_mode != expected_inputs.get(

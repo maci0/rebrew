@@ -1726,7 +1726,8 @@ def _import_target(root: Path, raw: dict[str, Any], sha256: str) -> str:
     matches = []
     for name, entry in sorted(targets_table(raw).items()):
         binary = target_binary(root, entry)
-        if binary is None or not binary.resolve().is_relative_to(root) or not binary.is_file():
+        # Memoized resolve: several targets share one tree walk per entry.
+        if binary is None or not resolved_path(binary).is_relative_to(root) or not binary.is_file():
             continue
         if sha256_file(binary) == sha256:
             matches.append(name)

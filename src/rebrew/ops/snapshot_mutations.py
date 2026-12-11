@@ -26,9 +26,11 @@ def _declared_result(req: Any, root: Path, result: dict[str, Any], invalid: Any)
         path = Path(value)
         if not path.is_absolute():
             return value
-        if not path.resolve().is_relative_to(root):
+        # One resolve: the containment check and the relative spelling share it.
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
             raise invalid("an operation result names a path outside the snapshot")
-        return path.resolve().relative_to(root).as_posix()
+        return resolved.relative_to(root).as_posix()
 
     result = dict(result)
     if req.operation == "split":
@@ -103,9 +105,11 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         if not isinstance(selected, dict):
             raise invalid("selected target is missing")
         binary = target_binary(root, selected)
-        if binary is None or not binary.resolve().is_relative_to(root):
+        # One resolve: containment and the digest read share it.
+        resolved_binary = binary.resolve() if binary is not None else None
+        if resolved_binary is None or not resolved_binary.is_relative_to(root):
             raise invalid("target binary escapes the snapshot")
-        binary = binary.resolve()
+        binary = resolved_binary
         if digest_file(binary) != req.sha256:
             raise invalid("target binary changed")
         project = (root / "rebrew-project.toml").read_bytes()
