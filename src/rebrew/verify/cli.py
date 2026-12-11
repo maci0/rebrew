@@ -3638,8 +3638,13 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
     lo, hi = start_off + max(0, ann_size - 16), start_off + span
 
     def opens_at(j: int) -> bool:
-        """Whether *j* opens a function (shared opener shapes, raw window)."""
-        return is_function_opener(binary[j:])
+        """Whether *j* opens a function (shared opener shapes, raw window).
+
+        ``is_function_opener`` reads at most six bytes (``FUNCTION_OPENERS`` /
+        ``mov eax, imm32; ret``), so pass a bounded window rather than
+        ``binary[j:]`` — a full remaining-image copy per probe.
+        """
+        return is_function_opener(binary[j : j + 6])
 
     for i in range(lo, min(hi, len(binary)) - 8):
         if binary[i] != 0xC3:  # ret
