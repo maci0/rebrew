@@ -55,6 +55,7 @@ lazy from rebrew.toolchain_cli.updates import (
 )
 lazy from rebrew.utils import (
     TerminalTable,
+    atomic_write_bytes,
     container_runtime,
     file_lock,
     remove_tree,
@@ -586,7 +587,11 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
         ide_dll = extract_dir / "Common" / "MSDev98" / "Bin" / "MSPDB60.DLL"
         bin_dll = extract_dir / "VC98" / "Bin" / "MSPDB60.DLL"
         if ide_dll.exists() and not bin_dll.exists():
-            bin_dll.write_bytes(ide_dll.read_bytes())
+            # Atomic publish: an in-place write that dies mid-copy leaves a
+            # short DLL under VC98/Bin while the tree still probes complete,
+            # so the next vendor run reports already_present over a host
+            # that cannot link.
+            atomic_write_bytes(bin_dll, ide_dll.read_bytes())
             console.print("[dim]relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
     except OSError as exc:
         vendor.abort_incomplete_vendor(

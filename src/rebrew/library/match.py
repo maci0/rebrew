@@ -736,6 +736,12 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     A fresh extraction is staged beside *dest* and renamed over it, so a
     killed copy never becomes the cached archive in the first place.
 
+    Concurrent misses serialize on a thread lock plus a per-destination
+    ``file_lock``: without that, every waiter runs its own container extract
+    into the same cache dir and the digest sidecar RMW races the peer publish.
+    The fast path (already current) stays unlocked; the lock section rechecks
+    so a waiter that lost the race reuses the peer's archive.
+
     Returns False when the container runtime is unavailable, which is how a
     machine without it skips the check instead of failing the gate.  A copy
     that fails with the runtime present is an error rather than a skip: it
@@ -751,54 +757,61 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     image, lib_dir = stock_lib_dir(profile, name)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    staging = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.part"
-    try:
-        result = _run_stock_lib_container(
-            runtime,
-            prefix="rebrew-libext",
-            mount_dir=dest.parent,
-            readonly=False,
-            image=image,
-            shell_tail='cp "$found" "/out/$3"',
-            lib_dir=lib_dir,
-            name=name,
-            out_name=staging.name,
-        )
-    except subprocess.TimeoutExpired as exc:
-        staging.unlink(missing_ok=True)
-        raise ToolchainError(
-            f"extracting {name} from {image} timed out", kind="invocation", retryable=True
-        ) from exc
-    except BaseException:
-        staging.unlink(missing_ok=True)
-        raise
-    if result.returncode != 0 or not stock_lib_valid(staging):
-        staging.unlink(missing_ok=True)
-        raise ToolchainError(
-            f"cannot extract {name} from {image}: "
-            f"{result.stderr.strip() or 'no complete archive was written'}",
-            kind="invocation",
-        )
-    try:
-        staging.replace(dest)
-    except OSError as exc:
-        staging.unlink(missing_ok=True)
-        raise ToolchainError(f"cannot publish {name} to {dest}: {exc}", kind="invocation") from exc
-    # Record the extracted bytes under the current image id, so the next run
-    # can prove this copy is the current image's stock (and a retag, which
-    # changes the id, reads as a sidecar miss and re-extracts).  Unreadable
-    # identity simply leaves the structural-only path in place.
-    image_id = _stock_image_id(runtime, image)
-    if image_id:
+    with _STOCK_EXTRACT_LOCK, file_lock(Path(str(dest) + ".lock")):
+        if stock_lib_current(dest, profile=profile, name=name):
+            return True
+        staging = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.part"
         try:
-            digest = sha256_file(dest)
-        except OSError:
-            digest = ""
-        if digest:
-            _store_stock_digest(
-                dest.parent / STOCK_DIGEST_CACHE, f"{image_id}|{lib_dir}|{name}", digest
+            result = _run_stock_lib_container(
+                runtime,
+                prefix="rebrew-libext",
+                mount_dir=dest.parent,
+                readonly=False,
+                image=image,
+                shell_tail='cp "$found" "/out/$3"',
+                lib_dir=lib_dir,
+                name=name,
+                out_name=staging.name,
             )
-    return True
+        except subprocess.TimeoutExpired as exc:
+            staging.unlink(missing_ok=True)
+            raise ToolchainError(
+                f"extracting {name} from {image} timed out", kind="invocation", retryable=True
+            ) from exc
+        except BaseException:
+            staging.unlink(missing_ok=True)
+            raise
+        if result.returncode != 0 or not stock_lib_valid(staging):
+            staging.unlink(missing_ok=True)
+            raise ToolchainError(
+                f"cannot extract {name} from {image}: "
+                f"{result.stderr.strip() or 'no complete archive was written'}",
+                kind="invocation",
+            )
+        try:
+            staging.replace(dest)
+        except OSError as exc:
+            staging.unlink(missing_ok=True)
+            raise ToolchainError(
+                f"cannot publish {name} to {dest}: {exc}", kind="invocation"
+            ) from exc
+        # Record the extracted bytes under the current image id, so the next run
+        # can prove this copy is the current image's stock (and a retag, which
+        # changes the id, reads as a sidecar miss and re-extracts).  Unreadable
+        # identity simply leaves the structural-only path in place.
+        # Digest store takes ``_STOCK_DIGEST_LOCK`` (never held here), so the
+        # acquisition order stays extract-then-digest with no inversion.
+        image_id = _stock_image_id(runtime, image)
+        if image_id:
+            try:
+                digest = sha256_file(dest)
+            except OSError:
+                digest = ""
+            if digest:
+                _store_stock_digest(
+                    dest.parent / STOCK_DIGEST_CACHE, f"{image_id}|{lib_dir}|{name}", digest
+                )
+        return True
 
 
 def _run_stock_lib_container(
@@ -917,6 +930,11 @@ STOCK_DIGEST_CACHE = ".stock-digests.json"
 #: Thread lock for :func:`_store_stock_digest` (Windows ``msvcrt.locking``
 #: fails after a short retry window; the process lock waits instead).
 _STOCK_DIGEST_LOCK = Lock()
+#: Serializes :func:`ensure_stock_lib` extract-and-publish for one process;
+#: paired with a per-destination ``file_lock`` so concurrent misses (ops
+#: workers, parallel match) wait on one container extract instead of
+#: stampeding the same archive and racing the digest sidecar write.
+_STOCK_EXTRACT_LOCK = Lock()
 
 
 def _stock_image_id(runtime: str, image: str) -> str | None:

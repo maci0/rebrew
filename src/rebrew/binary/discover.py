@@ -505,6 +505,11 @@ def discoverer_map() -> dict[str, Discoverer]:
 
 
 _DISCOVERERS_LOCK = threading.Lock()
+#: Serializes inventory publishes in-process; paired with the per-destination
+#: ``file_lock`` in the CLI writer so Windows threads wait instead of raising
+#: after ``msvcrt.locking``'s retry window (same shape as stock digests /
+#: signature install / vendor).
+_DISCOVER_OUTPUT_LOCK = threading.Lock()
 
 
 def refresh_discoverers() -> dict[str, Discoverer]:
@@ -1254,7 +1259,13 @@ def main(
         destination = Path(output)
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with file_lock(destination.with_suffix(destination.suffix + ".lock")):
+            # Thread lock pairs with the sidecar ``file_lock``: on Windows
+            # ``msvcrt.locking`` raises after its retry window, so concurrent
+            # in-process writers (ops workers, parallel discover) must wait
+            # on a process lock instead of failing the inventory publish.
+            with _DISCOVER_OUTPUT_LOCK, file_lock(
+                destination.with_suffix(destination.suffix + ".lock")
+            ):
                 if destination.exists():
                     import msgspec
 
