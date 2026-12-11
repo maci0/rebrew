@@ -1168,6 +1168,14 @@ class TestMeasurement:
             bench.main()
         assert exc.value.code == 2
         assert "carry reaped-child CPU" in capsys.readouterr().err
+        # A huge int coerces past float range in ``isfinite``: the baseline
+        # validator must refuse it, not crash with ``OverflowError``.
+        labelled["benchmarks"]["unit"]["child_cpu_samples"] = [10**400, 0.0, 0.0]
+        report.write_text(json.dumps(labelled))
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "no usable child_cpu_samples" in capsys.readouterr().err
 
     def test_compare_applies_the_shared_baseline_refusals(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1556,7 +1564,9 @@ class TestValidateCurrentRows:
         # a row carrying off-process work as NaN child samples read
         # clean on both validators (reproduced: ``[nan]*5`` accepted).
         rows = {"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
-        for bad_child in ([float("nan")] * 3, [float("inf")] * 3):
+        # ``10**400`` coerces past float range in ``isfinite`` and raised
+        # ``OverflowError`` out of the validator instead of refusing.
+        for bad_child in ([float("nan")] * 3, [float("inf")] * 3, [10**400, 0, 0]):
             with pytest.raises(ValueError, match="no usable child_cpu_samples"):
                 bench.validate_current_rows(
                     {"w": {"output_sha256": "x", "child_cpu_samples": bad_child}}, rows=rows

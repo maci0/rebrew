@@ -140,10 +140,10 @@ def parse_archive_bytes(data: bytes | mmap.mmap, lib_path: str) -> Iterator[tupl
 
         if data[pos + 58] != 96 or data[pos + 59] != 10:  # b"`\n"
             raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
-        size_digits = data[pos + 48 : pos + 58].strip()
-        if not size_digits.isdigit():
-            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
-        size = int(size_digits)
+        try:
+            size = _ar_member_size(data[pos + 48 : pos + 58])
+        except ValueError as exc:
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from exc
 
         member_start = pos + 60
         member_end = member_start + size

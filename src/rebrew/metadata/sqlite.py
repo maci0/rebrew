@@ -3235,7 +3235,8 @@ class _StagedBackup:
             if exc_type is None:
                 stage = self._stage
                 published = self.published
-                assert stage is not None and published is not None
+                assert stage is not None
+                assert published is not None
                 verify_backup_manifest(stage)
 
                 # Fsync bundle directories before publishing, else a crash

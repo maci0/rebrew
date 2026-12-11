@@ -211,6 +211,22 @@ def _samples_recompute_median(median: Any, samples: Any) -> bool:
         return False
 
 
+def _child_sample_usable(sample: Any) -> bool:
+    """True when *sample* is a finite, non-negative, non-bool number.
+
+    One predicate for both child-CPU validators: ``math.isfinite``
+    coerces a huge hand-edited int past float range and raises
+    ``OverflowError`` instead of reading False, so a copied inline
+    check crashes the validator it meant to refuse the row in.
+    """
+    if not isinstance(sample, int | float) or isinstance(sample, bool) or sample < 0:
+        return False
+    try:
+        return math.isfinite(sample)
+    except OverflowError:
+        return False
+
+
 def _output_sha256(value: Any) -> str:
     """Hash one workload's pinned output, beside its timing row.
 
@@ -2268,11 +2284,7 @@ def validate_current_rows(
         if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
             _child_samples = row["child_cpu_ns"].get("samples")
         if not isinstance(_child_samples, list) or any(
-            not isinstance(s, int | float)
-            or isinstance(s, bool)
-            or not math.isfinite(s)
-            or s < 0
-            for s in _child_samples
+            not _child_sample_usable(s) for s in _child_samples
         ):
             raise ValueError(
                 f"{name}: current row carries no usable child_cpu_samples;"
@@ -2488,11 +2500,7 @@ def validate_compare_baseline(
             if _child_samples is None and isinstance(saved_row.get("child_cpu_ns"), dict):
                 _child_samples = saved_row["child_cpu_ns"].get("samples")
             if not isinstance(_child_samples, list) or any(
-                not isinstance(s, int | float)
-                or isinstance(s, bool)
-                or not math.isfinite(s)
-                or s < 0
-                for s in _child_samples
+                not _child_sample_usable(s) for s in _child_samples
             ):
                 raise ValueError(
                     f"{name}: baseline carries no usable child_cpu_samples;"

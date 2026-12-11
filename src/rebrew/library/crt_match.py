@@ -210,7 +210,8 @@ class CrtIndex(list[CrtSourceEntry]):
                 self._raw = {key: tuple(items) for key, items in raw.items()}
                 self._norm = {key: tuple(items) for key, items in norm.items()}
                 self._built_for = len(self)
-            assert self._norm is not None and self._raw is not None
+            assert self._norm is not None
+            assert self._raw is not None
             return (
                 self._raw.get((module_upper, binary_raw), ()),
                 self._norm.get((module_upper, binary_norm), ()),

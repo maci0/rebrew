@@ -1276,10 +1276,18 @@ if __debug__:
 
     _w031_inline_sig = _w031_warn_sig(_w031_inline)
     _w031_helper_sig = _w031_warn_sig(_w031_helper)
-    assert _w031_inline_sig and _w031_helper_sig == _w031_inline_sig, (
+    assert _w031_inline_sig, (
         f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
     )
-    assert _w031_helper_raw == _w031_inline_raw and _w031_helper_cache == _w031_inline_cache, (
+    assert _w031_helper_sig == _w031_inline_sig, (
+        f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
+    )
+    assert _w031_helper_raw == _w031_inline_raw, (
+        "W031 memo fold-back diverged: "
+        f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
+        f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
+    )
+    assert _w031_helper_cache == _w031_inline_cache, (
         "W031 memo fold-back diverged: "
         f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
         f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
@@ -1294,7 +1302,10 @@ if __debug__:
             _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
         )
     )
-    assert _w034_inline_sig and _w034_helper_sig == _w034_inline_sig, (
+    assert _w034_inline_sig, (
+        f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
+    )
+    assert _w034_helper_sig == _w034_inline_sig, (
         f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
     )
     _shutil.rmtree(_w031_selfcheck_dir, ignore_errors=True)
