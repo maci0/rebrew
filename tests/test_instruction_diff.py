@@ -12,7 +12,12 @@ from typing import Any
 
 from cli_json import cli_payload
 
-from rebrew.compare.instruction_diff import MAX_BYTES, _register_names, instruction_diff
+from rebrew.compare.instruction_diff import (
+    MAX_BYTES,
+    _register_names,
+    _tokenize_op_str,
+    instruction_diff,
+)
 
 # fcn_00401420 (129 bytes, RELOC): the rebuilt `call` carries a relocation at 6.
 MEMOPS_VA = 0x401420
@@ -53,6 +58,14 @@ def _rows(diff: dict[str, Any]) -> list[tuple[Any, ...]]:
         (r["op"], r["left"], r["right"], *(("reloc",) if r.get("reloc") else ()))
         for r in diff["rows"]
     ]
+
+
+class TestTokenizeOpStr:
+    def test_leading_zero_decimal_is_decimal_not_octal_reject(self) -> None:
+        # Capstone may print a leading-zero decimal; bare int(text, 0) raises
+        # on "08", dropping the immediate from the span list entirely.
+        tokens = _tokenize_op_str("eax, 08", frozenset({"eax"}))
+        assert ("immediate", 8) in {(kind, value) for _, _, kind, value in tokens}
 
 
 class TestInstructionDiff:

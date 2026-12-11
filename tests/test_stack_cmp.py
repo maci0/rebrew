@@ -9,7 +9,7 @@ from source_util import write_source
 from typer.testing import CliRunner
 
 from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH
-from rebrew.compare.stack_analysis import analyze_frame, compare_frames
+from rebrew.compare.stack_analysis import _parse_bp_slot_fast, analyze_frame, compare_frames
 from rebrew.compare.stack_cmp import app
 
 # Hand-crafted 32-bit x86 encodings.
@@ -21,6 +21,17 @@ ESP_FRAME_0X20 = bytes.fromhex("56 83 ec 20 89 04 24 58 83 c4 20 5e c3")
 EBP_STDCALL_RET4 = bytes.fromhex("55 8b ec 83 ec 28 89 45 f8 c9 c2 04 00")
 RET = b"\xc3"
 NOFRAME = b"\x90\x90\xc3"  # nop; nop; ret — no stack activity
+
+
+class TestParseBpSlotFast:
+    def test_leading_zero_decimal_displacement_parses(self) -> None:
+        # Bare int(tail, 0) raised on "08"; Capstone-style decimal must keep
+        # the slot instead of forcing a detail-path fallback that can miss it.
+        assert _parse_bp_slot_fast("dword ptr [ebp - 08]") == (True, -8)
+
+    def test_underscore_displacement_is_refused(self) -> None:
+        # int("1_0", 0) invented slot -10; underscores are not Capstone output.
+        assert _parse_bp_slot_fast("dword ptr [ebp - 1_0]") == (False, None)
 
 
 class TestAnalyzeFrame:

@@ -219,6 +219,42 @@ class TestGapTraceHelpers:
         assert fault["reference"]["mnemonic"] == "inc"
         assert fault["object"]["mnemonic"] == "dec"
 
+    @pytest.mark.parametrize(
+        "imm_offset",
+        [1.9, True, float("nan")],
+    )
+    def test_masked_key_rejects_truncating_imm_geometry(self, imm_offset: object) -> None:
+        """Float/bool imm_offset must not truncate into a partial blank.
+
+        ``int(1.9)`` blanked bytes 1..4 of a 6-byte ``je``, leaving the last
+        displacement byte visible; ``True`` blanked from offset 1. Non-int
+        geometry falls back to whole-insn blanking (first byte kept).
+        """
+        from types import SimpleNamespace
+
+        from capstone import CS_GRP_CALL, CS_GRP_JUMP
+
+        from rebrew.compare.gap_trace import _masked_key
+
+        raw = b"\x0f\x84\x01\x02\x03\x04"
+        insn = SimpleNamespace(
+            bytes=raw,
+            mnemonic="je",
+            imm_offset=imm_offset,
+            imm_size=4,
+            group=lambda g: g in (CS_GRP_JUMP, CS_GRP_CALL),
+        )
+        assert _masked_key(insn, ()) == b"\x0f" + b"\x00" * 5
+        # Sanity: real Capstone ints still blank only the immediate.
+        good = SimpleNamespace(
+            bytes=raw,
+            mnemonic="je",
+            imm_offset=2,
+            imm_size=4,
+            group=lambda g: g in (CS_GRP_JUMP, CS_GRP_CALL),
+        )
+        assert _masked_key(good, ()) == b"\x0f\x84\x00\x00\x00\x00"
+
     def test_first_fault_none_when_streams_agree(self) -> None:
         from rebrew.compare.gap_trace import first_fault
 

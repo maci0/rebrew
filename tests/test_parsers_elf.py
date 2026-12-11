@@ -49,6 +49,50 @@ class TestElfObjParsing:
         monkeypatch.setattr(lief.ELF, "parse", lambda _: elf)
         assert _parse_elf_symbol_bytes("unused.o", "helper") == (None, None)
 
+    @pytest.mark.parametrize("bad_size", [0, 12.9, True, float("nan")])
+    def test_zero_or_corrupt_reloc_size_keeps_consumer_default_width(
+        self, monkeypatch, bad_size: object
+    ) -> None:
+        """size 0 / non-int bits must not invent a 1-byte mask.
+
+        Bare ``int(size)//8`` then ``max(..., 1)`` turned size 0 (unknown/NONE)
+        and truncating floats (12.9 → 12 → 1 byte) into a one-byte slot, so
+        scoring masked one byte of a 4-byte abs32 fixup. Typed records keep
+        width 0 (consumer default) instead.
+        """
+        import types
+
+        import lief
+
+        from rebrew.compare.coff_reloc import CoffRelocRecord
+        from rebrew.matcher.parsers import _parse_elf_symbol_bytes
+
+        section = types.SimpleNamespace(name=".text", content=b"12345678")
+        symbol = types.SimpleNamespace(name="helper", section=section, value=0, size=8)
+        reloc = types.SimpleNamespace(
+            address=2,
+            size=bad_size,
+            section=section,
+            symbol=types.SimpleNamespace(name="ext"),
+            r_info=lambda _cls: 6,
+        )
+        elf = types.SimpleNamespace(
+            header=types.SimpleNamespace(
+                machine_type=lief.ELF.ARCH.I386,
+                identity_data=lief.ELF.Header.ELF_DATA.LSB,
+            ),
+            symbols=[symbol],
+            relocations=[reloc],
+        )
+        monkeypatch.setattr(lief.ELF, "parse", lambda _: elf)
+        records: list[CoffRelocRecord] = []
+        code, offsets = _parse_elf_symbol_bytes("unused.o", "helper", records=records)
+        assert code == b"12345678"
+        assert offsets == {2: "ext"}
+        assert records == [
+            CoffRelocRecord(offset=2, type=6, symbol="ext", format="elf-i386", width=0)
+        ]
+
     def test_untyped_assembly_function_ignores_local_labels(self, monkeypatch) -> None:
         import types
 
