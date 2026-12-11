@@ -85,7 +85,11 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                 if not isinstance(report, dict):
                     raise ValueError("target receipt is not an object")
                 if "skipped" in report:
-                    continue
+                    # A skipped target measured nothing: baseline==candidate
+                    # there would pass vacuously, so the run decides nothing
+                    # for it. Refuse rather than let other targets' rows
+                    # stand in for it (cf. saw_comparison below).
+                    raise ValueError(f"target {target} skipped: {report['skipped']}")
                 for row in report.get("results", [report]):
                     if row["status"] in {
                         "SKIPPED",
