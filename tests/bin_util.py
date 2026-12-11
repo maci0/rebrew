@@ -422,16 +422,20 @@ def make_macho_ppc_obj(
     symbol_index = {name: i + 1 for i, name in enumerate(names)}
     symtab = struct.pack(">IBBhI", 1, 0x0F, 1, 0, 0)  # _f: N_SECT | N_EXT in section 1
     symtab += b"".join(struct.pack(">IBBhI", name_at[name], 0x01, 0, 0, 0) for name in names)
-    entries = b""
+    # Join once: bytes ``+=`` per relocation copied the whole prefix each time.
+    entry_parts: list[bytes] = []
     for address, rtype, target, length in relocs:
         if isinstance(target, int):
             first = 0x80000000 | length << 28 | rtype << 24 | address
-            entries += struct.pack(">II", first, target)
+            entry_parts.append(struct.pack(">II", first, target))
         else:
             symbolnum, extern = (symbol_index[target], 1) if target is not None else (0, 0)
-            entries += struct.pack(
-                ">iI", address, symbolnum << 8 | length << 5 | extern << 4 | rtype
+            entry_parts.append(
+                struct.pack(
+                    ">iI", address, symbolnum << 8 | length << 5 | extern << 4 | rtype
+                )
             )
+    entries = b"".join(entry_parts)
     commands_size = 56 + 68 + 24
     text_off = 28 + commands_size
     reloc_off = text_off + len(text)
