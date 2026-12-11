@@ -1290,6 +1290,13 @@ _INCLUDE_CLOSURE_DISK: ContextVar[tuple[dict[str, Any], dict[str, _Closure]] | N
 #: (threads or processes) each snapshot the sidecar at entry, so an
 #: unlocked whole-file rewrite keeps only the last finisher's keys.
 _INCLUDE_CLOSURE_PERSIST_LOCK = threading.Lock()
+#: Guards the in-scope ``(entries, used)`` maps :data:`_INCLUDE_CLOSURE_DISK`
+#: publishes. ``ThreadPoolExecutor`` copies the ContextVar as the same dict
+#: objects, and concurrent ``_resolve_include_paths_with_stats`` hits
+#: (``header_dependency_hash`` under :func:`include_closure_cache`) check-
+#: then-store into them; without this lock free-threaded builds race those
+#: dicts the same way the memo above needed :data:`_INCLUDE_CLOSURE_LOCK`.
+_INCLUDE_CLOSURE_DISK_LOCK = threading.Lock()
 
 
 def clear_include_closure_memo() -> None:
@@ -1650,11 +1657,16 @@ def _resolve_include_paths_with_stats(
         entries, used = disk
         source_hash = hashlib.sha256(source_content.encode("utf-8", "surrogatepass")).hexdigest()
         disk_key = hashlib.sha256(json.dumps((source_hash, *key[1:])).encode()).hexdigest()
-        entry = _decode_include_closure(entries.get(disk_key))
+        with _INCLUDE_CLOSURE_DISK_LOCK:
+            raw_entry = entries.get(disk_key)
+        entry = _decode_include_closure(raw_entry)
         # A stale proof can visit a path the fresh search no longer reaches.
         with contextlib.suppress(OSError, ValueError):
             if entry is not None and _include_closure_valid(entry):
-                used[disk_key] = entries[disk_key] = entry
+                # Disk maps first (outer), then the process memo: never take
+                # ``_INCLUDE_CLOSURE_LOCK`` while holding the disk lock.
+                with _INCLUDE_CLOSURE_DISK_LOCK:
+                    used[disk_key] = entries[disk_key] = entry
                 with _INCLUDE_CLOSURE_LOCK:
                     if key not in _INCLUDE_CLOSURE_MEMO:
                         _store_include_closure_locked(key, *entry)
@@ -1726,7 +1738,8 @@ def _resolve_include_paths_with_stats(
             return paths, True, None
         _store_include_closure_locked(key, *closure)
     if disk is not None and disk_key:
-        disk[1][disk_key] = closure
+        with _INCLUDE_CLOSURE_DISK_LOCK:
+            disk[1][disk_key] = closure
     return paths, fallback, observed
 
 

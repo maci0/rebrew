@@ -311,3 +311,49 @@ with patch.object(
         import msgspec
 
         assert sorted(msgspec.json.decode(body)) == ["key0", "key1", "key2", "key3"]
+
+    def test_shared_disk_scope_survives_concurrent_scans(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One ``include_closure_cache`` shared by worker threads must not race.
+
+        ``ThreadPoolExecutor`` copies the ContextVar as the same ``(entries,
+        used)`` dicts; concurrent ``header_dependency_hash`` check-then-stores
+        into them. Without the disk lock, free-threaded builds can lose keys
+        or raise on resize.
+        """
+        import threading
+
+        from thread_util import join_all
+
+        monkeypatch.setattr(cache, "_include_closure_disk_version", lambda: b"test-version")
+        early = tmp_path / "early"
+        late = tmp_path / "late"
+        early.mkdir()
+        late.mkdir()
+        for i in range(8):
+            (early / f"h{i}.h").write_text(f"int v{i};\n", encoding="utf-8")
+        path = tmp_path / "closures.json"
+        dirs = [str(early), str(late)]
+        errors: list[BaseException] = []
+        digests: dict[int, set[str]] = {i: set() for i in range(8)}
+        digests_lock = threading.Lock()
+
+        def worker(index: int) -> None:
+            try:
+                source = f"#include <h{index}.h>\n"
+                for _ in range(16):
+                    digest = cache.header_dependency_hash(source, None, dirs)
+                    with digests_lock:
+                        digests[index].add(digest)
+            except BaseException as exc:
+                errors.append(exc)
+
+        with cache.include_closure_cache(path):
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+        assert errors == []
+        # Each worker's source must hash stably across concurrent fills.
+        assert all(len(seen) == 1 for seen in digests.values())

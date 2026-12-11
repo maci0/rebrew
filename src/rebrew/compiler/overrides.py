@@ -10,6 +10,7 @@ layer for a pure config decision.
 from __future__ import annotations
 
 import contextlib
+import threading
 from contextvars import ContextVar
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -22,6 +23,11 @@ lazy from rebrew.utils import preset_module_key
 _BATCH_LIB_FP: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar(
     "_BATCH_LIB_FP", default=None
 )
+#: Guards the per-batch fingerprint map :data:`_BATCH_LIB_FP` holds. The
+#: ContextVar copies into ``ThreadPoolExecutor`` workers as the same dict
+#: object (``verify -j N`` / a shared :class:`~rebrew.verify.hash._SimilarityChecker`),
+#: so check-then-store without this lock races under free-threaded builds.
+_BATCH_LIB_FP_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
@@ -204,11 +210,19 @@ def _override_memo_key(
         batch = _BATCH_LIB_FP.get()
         if batch is not None:
             bkey = (str(source_dir), "" if root is None else str(root))
-            if bkey in batch:
-                lib_fp = batch[bkey]
-            else:
+            with _BATCH_LIB_FP_LOCK:
+                hit = bkey in batch
+                lib_fp = batch[bkey] if hit else None
+            if not hit:
+                # Fingerprint walk (stats / store queries) stays outside the
+                # lock; a peer may publish the same key first, so re-check
+                # before storing (same singleflight shape as headers_hash).
                 lib_fp = library_override_fingerprint(source_dir, root)
-                batch[bkey] = lib_fp
+                with _BATCH_LIB_FP_LOCK:
+                    if bkey in batch:
+                        lib_fp = batch[bkey]
+                    else:
+                        batch[bkey] = lib_fp
         else:
             lib_fp = library_override_fingerprint(source_dir, root)
     return (

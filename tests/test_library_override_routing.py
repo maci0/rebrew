@@ -173,3 +173,50 @@ class TestLibraryOverrideRouting:
             (project / "rebrew-project.toml").write_text(config_text)
             _write_sqlite_flags(project / LIBRARY_METADATA_FILE, "/O2")
             assert resolve_compile_overrides_cached(cfg, source_dir, None, None)[1] == "/O2"
+
+    def test_batch_override_scope_is_thread_safe(self, tmp_path: Path) -> None:
+        """Workers inheriting one ``batch_override_scope`` must not race its map.
+
+        The ContextVar holds one dict; ``ThreadPoolExecutor`` copies the
+        binding as the same object. Concurrent fingerprint fills were an
+        unlocked check-then-store under free-threaded builds.
+        """
+        import threading
+
+        from thread_util import join_all
+
+        from rebrew.compiler.overrides import batch_override_scope, resolve_compile_overrides_cached
+
+        config = tmp_path / "rebrew-project.toml"
+        config.write_text(
+            '[project]\ndefault_target = "game"\nshared_dir = ""\n'
+            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\nmodule = "GAME"\n'
+        )
+        cfg = load_config(tmp_path)
+        source_dir = tmp_path / "src"
+        source_dir.mkdir()
+        library = tmp_path / LIBRARY_METADATA_FILE
+        library.write_text('cflags = "/O2"\n', encoding="utf-8")
+        errors: list[BaseException] = []
+        results: list[str] = []
+        results_lock = threading.Lock()
+
+        def worker() -> None:
+            try:
+                for _ in range(32):
+                    _tc, flags = resolve_compile_overrides_cached(
+                        cfg, source_dir, None, None, "GAME"
+                    )
+                    with results_lock:
+                        results.append(flags)
+            except BaseException as exc:
+                errors.append(exc)
+
+        with batch_override_scope():
+            threads = [threading.Thread(target=worker) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+        assert errors == []
+        assert results
+        assert all(flags == "/O2" for flags in results)
