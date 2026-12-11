@@ -986,9 +986,7 @@ def _check_file_api(
     # exist but name none of the File API sources (stale or foreign tree).
     if checked == 0:
         against = (
-            str(build_ninja)
-            if build_ninja.is_file()
-            else str(build_dir / "compile_commands.json")
+            str(build_ninja) if build_ninja.is_file() else str(build_dir / "compile_commands.json")
         )
         return _check_result(
             "not-configured",
@@ -1179,8 +1177,7 @@ def check(
         # compile_commands.json. Route it there rather than refusing: the
         # File API path can only cross-check records this tree does not have.
         has_flags_make = any(
-            (d / "flags.make").is_file()
-            for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
+            (d / "flags.make").is_file() for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
         )
         if has_flags_make and not (build_dir / "build.ninja").is_file():
             pass
