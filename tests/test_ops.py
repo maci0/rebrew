@@ -249,9 +249,14 @@ _POSITIONAL_REFUSALS = ("_refuse", "error_body", "cancel")
 _REFUSAL_CALLS = ("OpsError", *_POSITIONAL_REFUSALS)
 
 
+@cache
 def _refusal_sites(*modules: str) -> dict[str, _Definition]:
     """Each top-level definition of rebrew's *modules* (every module when none is named), by
-    name: its ``OpsError``, ``_refuse``, ``error_body`` and ``cancel`` calls, and what it calls."""
+    name: its ``OpsError``, ``_refuse``, ``error_body`` and ``cancel`` calls, and what it calls.
+
+    Cached: the whole-tree scan re-reads and re-parses ``src/`` per call, and
+    the refusal gates ask for the same module sets in separate tests.
+    """
     import ast
 
     from rebrew import ops

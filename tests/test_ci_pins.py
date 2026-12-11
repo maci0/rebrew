@@ -4757,14 +4757,15 @@ class TestCiPins:
         # A script named in _run_script calls is driven by the suite; the rest
         # of the dashboard_*.mjs set are shared helper modules it imports.
         called = set(re.findall(r'_run_script\(\s*"([^"]+)"', wrapper))
-        scripts = {p.name for p in (ROOT / "tests").glob("dashboard_*.mjs")}
+        dashboard_scripts = tuple((ROOT / "tests").glob("dashboard_*.mjs"))
+        scripts = {p.name for p in dashboard_scripts}
         assert called, "no _run_script callers found; the wrapper was restructured"
         assert called <= scripts, f"called but absent: {sorted(called - scripts)}"
         # Every script that is not a helper module must have a caller, or the
         # bun it needs runs nowhere and a skip here hides that.
         imported = {
             m.group(1)
-            for p in (ROOT / "tests").glob("dashboard_*.mjs")
+            for p in dashboard_scripts
             for m in re.finditer(r'from "\./([^"]+)"', p.read_text(encoding="utf-8"))
         }
         orphans = scripts - called - imported
