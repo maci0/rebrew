@@ -246,6 +246,10 @@ class CompileCache:
         # limit for a disabled store (that reads as "no budget" rather than
         # "store dead"; entries/volume/session still decide nothing then).
         self._size_limit = size_limit
+        # Sticky: a refused volume/count read (or a store that never opened)
+        # must not leave zeros looking like an empty healthy cache. Set under
+        # ``_store_lock``; readers treat it as "figures decide nothing".
+        self._figures_unreliable: bool = False
         # ``flag_sweep`` and ``BinaryMatchingGA`` share instances across
         # threads; diskcache is thread-safe but ``hits``/``misses`` ``+= 1``
         # is not atomic, so lock the increments to avoid undercounting.
@@ -272,6 +276,7 @@ class CompileCache:
                 Path(cache_dir).chmod(0o700)
         except Exception as exc:  # any store failure must degrade, not raise
             self._cache = None
+            self._figures_unreliable = True
             _warn_cache_failure(f"open ({cache_dir})", exc)
 
     def get(self, key: str) -> bytes | None:
@@ -320,7 +325,11 @@ class CompileCache:
             # Same once-per-process WARNING as lookup/store/clear/close: a
             # DEBUG log here left ``rebrew cache stats`` reporting an empty
             # cache for a full one, with nothing telling the operator the
-            # read failed rather than the store being empty.
+            # read failed rather than the store being empty. Stick the
+            # unreliable bit so ``stats()`` / ``cache stats`` refuse that
+            # empty-and-healthy reading even after the warn-once latch.
+            with self._store_lock:
+                self._figures_unreliable = True
             _warn_cache_failure("volume", exc)
             return 0
 
@@ -332,6 +341,8 @@ class CompileCache:
                 store = self._cache
                 return len(store) if store is not None else 0
         except Exception as exc:
+            with self._store_lock:
+                self._figures_unreliable = True
             _warn_cache_failure("count", exc)
             return 0
 
@@ -385,8 +396,12 @@ class CompileCache:
         When the store failed to open (``is_open()`` is false), ``entries``
         and ``volume_*`` are zero and every ``get`` counted as a miss: the
         session rate then measures lookup attempts against a dead store,
-        not disk-cache work. Callers that surface these figures
-        (``rebrew cache stats``) must say they decide nothing in that case.
+        not disk-cache work. The same applies after a refused volume or
+        count read on an otherwise open store (zeros that would read as
+        empty-and-healthy). Callers that surface these figures
+        (``rebrew cache stats``) must say they decide nothing in that case;
+        ``figures_decide_nothing`` is ``1`` then so machine readers need
+        not infer it from the zeros alone.
         """
         with self._counter_lock:
             hits = self.hits
@@ -404,9 +419,15 @@ class CompileCache:
                 size_limit = getattr(store, "size_limit", self._size_limit)
             else:
                 size_limit = self._size_limit
+            figures_unreliable = store is None or self._figures_unreliable
         volume = self.volume
-        return {
-            "entries": self.count,
+        entries = self.count
+        # ``volume`` / ``count`` may stick ``_figures_unreliable`` on a
+        # refused read; re-check after both properties run.
+        with self._store_lock:
+            figures_unreliable = figures_unreliable or self._figures_unreliable
+        report: dict[str, int | float] = {
+            "entries": entries,
             "volume_bytes": volume,
             "volume_mib": mib_or_zero(volume),
             "size_limit_mib": mib_or_zero(size_limit),
@@ -414,6 +435,10 @@ class CompileCache:
             "session_misses": misses,
             "session_hit_rate_pct": hit_rate,
         }
+        if figures_unreliable:
+            # Machine-readable: zeros alone still look like an empty cache.
+            report["figures_decide_nothing"] = 1
+        return report
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +457,9 @@ class CompileCache:
 #: privately and publish them here. Rendering requires ``entries``, ``volume_mib``, and
 #: ``size_limit_mib``. Backends unable to attribute per-process lookups (e.g. remote/shared
 #: stores) omit all three ``session_*`` keys. The command then reports no lookups.
+#: When entries/volume/session cannot be attributed (store never opened, closed, or a
+#: volume/count read refused), publish ``figures_decide_nothing`` as ``1`` so zeros are
+#: not read as an empty healthy cache.
 class CacheBackend(Protocol):
     """Store interface for compile-cache backends."""
 
