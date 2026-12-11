@@ -2154,9 +2154,19 @@ class TestCiPins:
         artifact recipe applies.
         """
         text = _repo_text(ROOT / "tools/ci_install_bun.sh")
-        scrub = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1"
+        scrub = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP"
         assert scrub in text
         assert text.index(scrub) < text.index('python3 - "${archive}"')
+        # The bare host interpreter must also run with asserts enabled and
+        # a pinned hash seed: an ambient PYTHONOPTIMIZE=1 (or a random
+        # PYTHONHASHSEED) would let the extractor's verdict bytes depend
+        # on the caller shell instead of the verified archive.
+        extractor_env = text[
+            text.index('python3 - "${archive}"') - 400 : text.index('python3 - "${archive}"')
+        ]
+        assert "PYTHONHASHSEED=0" in extractor_env, extractor_env
+        assert "PYTHONDONTWRITEBYTECODE=1" in extractor_env, extractor_env
+        assert "PYTHONOPTIMIZE=" in extractor_env, extractor_env
 
     def test_download_helpers_ignore_ambient_curl_config(self) -> None:
         """Verified downloads must not inherit a local curlrc.
@@ -8554,6 +8564,38 @@ class TestToolchainSync:
             assert f"  compiler: {status}" in result.stderr, result.stderr
         else:
             assert "neither current nor static" not in result.stderr, result.stderr
+
+    def test_checkout_fetches_full_history_for_the_epoch(self) -> None:
+        """The drift step stamps SOURCE_DATE_EPOCH from `git log -1`.
+
+        actions/checkout defaults to fetch-depth 1, so HEAD's committer
+        timestamp would read as the grafted shallow boundary's instead;
+        the reproducible-verdict epoch then depends on checkout depth,
+        not the tree. ci.yml's bump job already pins fetch-depth: 0 for
+        the same reason; the nightly must carry it too.
+        """
+        sync = _sync_yml()
+        checkout = next(
+            step for step in sync["jobs"]["check-updates"]["steps"] if "uses" in step
+        )
+        assert checkout["with"]["fetch-depth"] == 0, checkout
+
+
+class TestContributorToolPins:
+    """Contributor-facing tool instructions must use the locked toolchain."""
+
+    def test_agents_ty_invocation_uses_the_lock(self) -> None:
+        """`uvx ty` floats to the latest release; the lock is the pin.
+
+        AGENTS.md told contributors to run a bare `uvx ty check`, which
+        resolves whatever ty upstream currently publishes and bypasses
+        uv.lock entirely (the Makefile/CI gates all run the dev-group
+        ty). The documented invocation must go through the frozen
+        locked environment instead.
+        """
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        assert "uvx ty" not in agents
+        assert "uv run --frozen --no-sync ty check" in agents
 
 
 class TestRequireExtras:

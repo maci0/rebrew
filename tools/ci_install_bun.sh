@@ -178,7 +178,8 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
     # module under some other name only by accident, but a planted one
     # needs no accident) would shadow stdlib zipfile and run attacker code
     # with the installer's privileges before any digest is re-checked.
-    if ! env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1 \
+    if ! env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP \
+      PYTHONNOUSERSITE=1 PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONOPTIMIZE= \
       python3 - "${archive}" "${staging}/bun" <<'PYEOF'
 import sys
 import zipfile
