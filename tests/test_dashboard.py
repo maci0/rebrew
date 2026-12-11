@@ -62,6 +62,9 @@ from rebrew.coverage.toml import (
 )
 from rebrew.status_style import STATUS_HEX
 
+#: Access/error log stamp shape; compile once for the UTC-stamp contract test.
+_UTC_LOG_STAMP = re.compile(r"(\d{2}):(\d{2}):(\d{2}) UTC")
+
 
 @pytest.fixture(autouse=True)
 def _request_context_per_test(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4144,7 +4147,6 @@ class TestHostValidation:
         A summer Europe/Warsaw host is +02:00; localtime stamps would put the
         streams an hour apart and repeat one on a fall-back night.
         """
-        import re
         from datetime import UTC, datetime, timedelta
         from io import StringIO
 
@@ -4184,11 +4186,10 @@ class TestHostValidation:
                 os.environ["TZ"] = previous_tz
             time.tzset()
 
-        stamp = re.compile(r"(\d{2}):(\d{2}):(\d{2}) UTC")
         now = datetime.now(UTC)
         instants = []
         for rendered, level in ((access_out.getvalue(), "INFO"), (error_out.getvalue(), "ERROR")):
-            match = stamp.search(rendered)
+            match = _UTC_LOG_STAMP.search(rendered)
             assert match is not None, rendered
             assert f" {level}" in rendered
             hh, mm, ss = (int(part) for part in match.groups())

@@ -37,6 +37,54 @@ def _pkg_py_files() -> tuple[Path, ...]:
     """Packaged ``*.py`` paths; several packaging scans re-walk the same tree."""
     return tuple(sorted(PKG.rglob("*.py")))
 
+
+@cache
+def _changelog_text() -> str:
+    """CHANGELOG.md body; packaging gates re-read the same multi-megabyte file."""
+    return (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+@cache
+def _uv_lock_text() -> str:
+    """``uv.lock`` body; floor, NOTICE, and SBOM checks re-parse the same lock."""
+    return (ROOT / "uv.lock").read_text(encoding="utf-8")
+
+
+@cache
+def _pyproject_text() -> str:
+    return PYPROJECT.read_text(encoding="utf-8")
+
+
+@cache
+def _pyproject_data() -> dict[str, Any]:
+    return tomllib.loads(_pyproject_text())
+
+
+@cache
+def _makefile_text() -> str:
+    return (ROOT / "Makefile").read_text(encoding="utf-8")
+
+
+@cache
+def _readme_text() -> str:
+    return (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+@cache
+def _notice_text() -> str:
+    return (ROOT / "NOTICE").read_text(encoding="utf-8")
+
+
+@cache
+def _contributing_text() -> str:
+    return (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+
+@cache
+def _manifest_text() -> str:
+    return MANIFEST.read_text(encoding="utf-8")
+
+
 _BREAKING_PREFIX = "- **Breaking:** "
 
 CHANGELOG_GROUPS = ("Breaking", "Added", "Changed", "Removed", "Fixed", "Performance")
@@ -110,11 +158,13 @@ def _expand_glued_heading(line: str) -> list[str]:
 
 
 _RELEASE_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\](?: - |\s*$)", re.M)
+_SECTION_START = re.compile(r"^## \[", re.M)
+_GROUP_HEADING = re.compile(r"^### (.*)$", re.M)
 
 
 def _changelog_sections(body: str) -> dict[str, str]:
     """Body of each ``## [x.y.z]`` up to the next ``## [`` heading, first heading wins."""
-    starts = [m.start() for m in re.finditer(r"^## \[", body, re.M)]
+    starts = [m.start() for m in _SECTION_START.finditer(body)]
     sections: dict[str, str] = {}
     for start, end in zip(starts, [*starts[1:], len(body)], strict=True):
         match = _RELEASE_HEADING.match(body, start)
@@ -124,7 +174,7 @@ def _changelog_sections(body: str) -> dict[str, str]:
 
 
 def _project() -> dict:
-    return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+    return _pyproject_data()["project"]
 
 
 def _last_tag() -> str:
@@ -176,7 +226,7 @@ def _notes_block(last_tag: str, subject: str) -> str:
     """
     from rebrew import __version__
 
-    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    text = _changelog_text()
     if __version__ != last_tag.lstrip("v"):
         header = f"## [{__version__}]"
         assert header in text, f"CHANGELOG.md has no {header} section for {subject}"
@@ -256,7 +306,7 @@ def wheel(tmp_path_factory: pytest.TempPathFactory, uv_cache_dir: str) -> Path:
 
 def _extras() -> dict[str, list[str]]:
     """The declared install extras, keyed by extra name."""
-    data: dict[str, Any] = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    data: dict[str, Any] = _pyproject_data()
     extras: dict[str, list[str]] = data["project"].get("optional-dependencies", {})
     return extras
 
@@ -277,7 +327,7 @@ class TestPackagingMetadata:
         """
         from rebrew import __version__
 
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         assert f"## [{__version__}]" in text
         first = next(line for line in text.splitlines() if line.startswith("## "))
         assert first == "## [Unreleased]" or first.startswith(f"## [{__version__}]")
@@ -313,7 +363,7 @@ class TestPackagingMetadata:
             if os.environ.get("GITHUB_ACTIONS"):
                 pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
             pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         missing = [t for t in tags if f"## [{t.lstrip('v')}]" not in text]
         assert missing == [], f"CHANGELOG.md missing sections for tags: {missing}"
 
@@ -348,7 +398,7 @@ class TestPackagingMetadata:
             if os.environ.get("GITHUB_ACTIONS"):
                 pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
             pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         sections = set(re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.M))
         # Historical cuts whose tags were never pushed stay readable (and
         # honest) only while their section says so up front; a bare dated
@@ -371,7 +421,7 @@ class TestPackagingMetadata:
         heading stayed below the older releases) makes the rest of the notes
         unreachable and lets the release ship with a partial section.
         """
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         counts: dict[str, int] = {}
         for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.M):
             counts[match.group(1)] = counts.get(match.group(1), 0) + 1
@@ -388,7 +438,7 @@ class TestPackagingMetadata:
         rather than a new rule: it fails when a patch release edits behavior
         its ``x.y.z`` patch number promises it did not.
         """
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         offenders = [
             m.group(1)
             for m in re.finditer(
@@ -405,7 +455,7 @@ class TestPackagingMetadata:
         and a heading glued to its first bullet (``### Added- ...``) renders
         the entry as a heading.
         """
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         unreleased = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         heads = re.findall(r"^### (.*)$", unreleased, flags=re.M)
         bad = [h for h in heads if h not in CHANGELOG_GROUPS]
@@ -424,8 +474,8 @@ class TestPackagingMetadata:
         the staged block, and a section only grows wrong at the release cut,
         where that block has just been emptied.
         """
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        bad = [h for h in re.findall(r"^### (.*)$", text, flags=re.M) if h not in CHANGELOG_GROUPS]
+        text = _changelog_text()
+        bad = [h for h in _GROUP_HEADING.findall(text) if h not in CHANGELOG_GROUPS]
         assert bad == [], f"changelog heading glued to its bullet: {bad}"
 
     def test_unreleased_repeats_no_entry(self) -> None:
@@ -437,7 +487,7 @@ class TestPackagingMetadata:
         The first line of an entry is its identity: two entries that open the
         same way describe the same change.
         """
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         unreleased = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         opens = re.findall(r"^- (.*)$", unreleased, flags=re.M)
         assert len(opens) == len(set(opens)), sorted({o for o in opens if opens.count(o) > 1})
@@ -480,7 +530,7 @@ class TestPackagingMetadata:
         if show.returncode != 0:
             pytest.skip(f"cannot read CHANGELOG.md at {last_tag}")
 
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         unreleased = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         unreleased_lines = {
             _norm_changelog_line(line) for line in unreleased.splitlines() if line.strip()
@@ -543,7 +593,7 @@ class TestPackagingMetadata:
         from rebrew import __version__
 
         major = __version__.split(".", 1)[0]
-        text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        text = _contributing_text()
         assert f"Rebrew is {major}.x." in text
 
     def test_console_script_dropped_since_last_tag_is_breaking(self) -> None:
@@ -589,7 +639,7 @@ class TestPackagingMetadata:
         if not dropped:
             pytest.skip(f"no console script removed since {last_tag}")
 
-        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        text = _changelog_text()
         if __version__ != last_tag.lstrip("v"):
             section_hdr = f"## [{__version__}]"
             assert section_hdr in text, f"CHANGELOG.md has no {section_hdr} section"
@@ -802,7 +852,7 @@ class TestPackagingMetadata:
         A range would let a new setuptools patch change wheel layout without
         a lockfile bump; keep the verified build backend pin exact.
         """
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        data = _pyproject_data()
         requires = data["build-system"]["requires"]
         assert requires == ["setuptools==84.2.1"], requires
         assert data["build-system"]["build-backend"] == "setuptools.build_meta"
@@ -823,7 +873,7 @@ class TestPackagingMetadata:
         pin constrained the build backend range it never reaches, and a
         flirt bump moving the sdist pin would leave the advice stale.
         """
-        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        makefile = _makefile_text()
         m = re.search(r"(?m)^MATURIN_VERSION\s*=\s*(\S+)\s*$", makefile)
         assert m is not None, "MATURIN_VERSION missing from Makefile"
         assert m.group(1) == "1.15.0", m.group(1)
@@ -834,7 +884,7 @@ class TestPackagingMetadata:
         assert (ROOT / "LICENSE").is_file()
         assert "LICENSE" in proj.get("license-files", ["LICENSE"])
         assert "NOTICE" in proj["license-files"]
-        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        notice = _notice_text()
         # Wheel consumers need the non-permissive and attribution-bearing
         # grants traced to upstream.
         for needle in (
@@ -931,7 +981,7 @@ class TestPackagingMetadata:
             assert fragment and len(fragment) == 64, dep
             int(fragment, 16)
             assert "python_flirt-" in url, dep
-        lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        lock = _uv_lock_text()
         # uv forks one lock entry per direct URL, so the hashes span every block.
         block = "".join(
             entry for entry in lock.split("[[package]]") if 'name = "python-flirt"\n' in entry
@@ -1032,7 +1082,7 @@ class TestPackagingMetadata:
         assert len(linux_wheels) == 2, linux_wheels
         for dep in linux_wheels:
             assert "manylinux_2_28" in dep, dep
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme = _readme_text()
         assert "glibc 2.28+" in readme
         assert "musl" in readme
         assert "override" in readme
@@ -1052,12 +1102,12 @@ class TestPackagingMetadata:
         """
         import rebrew.decompiler
 
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        data = _pyproject_data()
         (grouped,) = data["dependency-groups"]["m2c"]
         rev = grouped.rsplit("@", 1)[1]
         assert re.fullmatch(r"[0-9a-f]{40}", rev), rev
-        assert f"m2c.git@{rev}" in (ROOT / "NOTICE").read_text(encoding="utf-8")
-        assert f"m2c.git?rev={rev}" in (ROOT / "uv.lock").read_text(encoding="utf-8")
+        assert f"m2c.git@{rev}" in _notice_text()
+        assert f"m2c.git?rev={rev}" in _uv_lock_text()
         # Every install command in the shipped source carries the rev; a bare
         # `m2c.git"` is the unpinned form this test exists to stop.
         doc = inspect.getdoc(rebrew.decompiler.fetch_m2c) or ""
@@ -1084,12 +1134,12 @@ class TestPackagingMetadata:
         """
         locked: dict[str, str] = {}
         current: str | None = None
-        for line in (ROOT / "uv.lock").read_text(encoding="utf-8").splitlines():
+        for line in _uv_lock_text().splitlines():
             if line.startswith("name = "):
                 current = line.split("=", 1)[1].strip().strip('"')
             elif line.startswith("version = ") and current and current not in locked:
                 locked[current] = line.split("=", 1)[1].strip().strip('"')
-        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        notice = _notice_text()
         stale = [
             f"{name} {version} (lock pins {locked[name]})"
             for name, version in re.findall(
@@ -1114,7 +1164,7 @@ class TestPackagingMetadata:
 
         version = __import__("rebrew").__version__
         pinned = f"@ git+https://github.com/maci0/rebrew.git@v{version}"
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme = _readme_text()
         # Every git install carries this release's tag: an unpinned
         # ``git+`` URL resolves the moving default branch, so a user
         # following a hint from an older release could pull newer,
@@ -1239,7 +1289,7 @@ class TestPackagingMetadata:
             assert "rebrew.git`" not in body.replace("rebrew.git@v", "")
 
     def test_non_pypi_deps_live_in_dependency_groups(self) -> None:
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        data = _pyproject_data()
         groups = data.get("dependency-groups", {})
         assert "similarity" in groups
         assert "m2c" in groups
@@ -1254,8 +1304,8 @@ class TestPackagingMetadata:
         already left behind.  When bumping the lock, bump the floor in the
         same change.
         """
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-        lock_text = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        data = _pyproject_data()
+        lock_text = _uv_lock_text()
         locked: dict[str, str] = {}
         cur: str | None = None
         for line in lock_text.splitlines():
@@ -1291,7 +1341,7 @@ class TestCycloneDxSbom:
     def test_generate_sbom_from_lock(self) -> None:
         from tools.generate_sbom import _project_version, build_bom
 
-        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        bom = build_bom(_uv_lock_text(), _project_version())
         assert bom["bomFormat"] == "CycloneDX"
         assert bom["specVersion"] == "1.5"
         component = bom["metadata"]["component"]
@@ -1394,7 +1444,7 @@ class TestCycloneDxSbom:
         """
         from tools.generate_sbom import _project_version, build_bom
 
-        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        bom = build_bom(_uv_lock_text(), _project_version())
         for component in bom["components"]:
             (entry,) = component["licenses"]
             assert entry.keys() & {"expression", "license"}, component["name"]
@@ -1407,7 +1457,7 @@ class TestCycloneDxSbom:
         """
         from tools.generate_sbom import _project_version, build_bom
 
-        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        bom = build_bom(_uv_lock_text(), _project_version())
         by_scope: dict[str, set[str]] = {"required": set(), "optional": set()}
         for component in bom["components"]:
             scope = component["scope"]
@@ -1508,7 +1558,7 @@ class TestCycloneDxSbom:
         released SBOM and NOTICE both describe a tree nobody reviewed."""
         from tools.licenses import PATH_OR_GIT_LICENSES, REGISTRY_LICENSES
 
-        lock_text = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        lock_text = _uv_lock_text()
         registry: set[str] = set()
         by_name: dict[str, str] = {}
         for block in lock_text.split("[[package]]")[1:]:
@@ -1558,7 +1608,7 @@ class TestCycloneDxSbom:
         """`make sbom` gates on this, so the real lock must clear it."""
         from tools.generate_sbom import MIN_COMPONENTS, _project_version, build_bom, validate_bom
 
-        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        bom = build_bom(_uv_lock_text(), _project_version())
         validate_bom(bom)
         # Pin the inventory the validator only shapes: a lock parsed short
         # must not pass as complete, and every component needs a license,
@@ -1583,7 +1633,7 @@ class TestCycloneDxSbom:
         """
         from tools.generate_sbom import _project_version, build_bom, canonicalize
 
-        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        bom = build_bom(_uv_lock_text(), _project_version())
         components = bom["components"]
         keys = [(canonicalize(c["name"]), c["version"], c.get("bom-ref", "")) for c in components]
         assert keys == sorted(keys), [c["name"] for c in components[:5]]
@@ -1599,7 +1649,7 @@ class TestCycloneDxSbom:
         """
         from tools.generate_sbom import _project_version, build_bom, validate_bom
 
-        lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        lock = _uv_lock_text()
         stamped = build_bom(lock, _project_version(), 0)
         assert stamped["metadata"]["timestamp"] == "1970-01-01T00:00:00Z"
         validate_bom(stamped)
@@ -1640,7 +1690,7 @@ class TestCycloneDxSbom:
             assert "not scannable" not in result.stderr, (raw, result.stderr)
         from tools.generate_sbom import _project_version, build_bom
 
-        lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        lock = _uv_lock_text()
         with pytest.raises(ValueError, match="outside the 1970..9999 range"):
             build_bom(lock, _project_version(), 253402300800)
 
@@ -1745,7 +1795,7 @@ class TestCycloneDxSbom:
         """
         locked: dict[str, set[str]] = {}
         current_name: str | None = None
-        for line in (ROOT / "uv.lock").read_text(encoding="utf-8").splitlines():
+        for line in _uv_lock_text().splitlines():
             if line.startswith("name = "):
                 current_name = line.split("=", 1)[1].strip().strip('"')
             elif line.startswith("version = ") and current_name is not None:
@@ -1958,12 +2008,12 @@ class TestPackagedDataFiles:
 
     def test_vendored_toolchains_manifest_ships(self) -> None:
         """The toolchain source pins are read from this file at run time."""
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        data = _pyproject_data()
         assert "compiler/toolchains.json" in data["tool"]["setuptools"]["package-data"]["rebrew"]
         assert (PKG / "compiler" / "toolchains.json").is_file()
 
     def test_package_data_globs_cover_skills(self) -> None:
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        data = _pyproject_data()
         pkg_data = data["tool"]["setuptools"]["package-data"]["rebrew"]
         assert any(g.startswith("agent-skills/") for g in pkg_data)
         assert "PRINCIPLES.md" in pkg_data
@@ -1981,13 +2031,13 @@ class TestPackagedDataFiles:
 
     def test_readme_long_description_links_are_absolute(self) -> None:
         """The README used for the wheel description contains no relative file links."""
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        text = _readme_text()
         relative = re.findall(r"\[[^\]]*\]\((?!https?://|mailto:|#)([^)]+)\)", text)
         assert relative == [], f"README has relative markdown links: {relative}"
 
     def test_exclude_package_data_drops_subpackage_agents(self) -> None:
         """Subpackage AGENTS.md files guide contributors."""
-        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        data = _pyproject_data()
         excluded = data["tool"]["setuptools"]["exclude-package-data"]["rebrew"]
         assert "**/AGENTS.md" in excluded
         assert (PKG / "matcher" / "AGENTS.md").is_file()
@@ -2099,7 +2149,7 @@ class TestUserFacingDocPointers:
 
 class TestSdistManifest:
     def test_prunes_dev_trees(self) -> None:
-        text = MANIFEST.read_text(encoding="utf-8")
+        text = _manifest_text()
         for tree in _PRUNED_DEV_TREES:
             assert f"prune {tree}" in text, tree
         assert "recursive-exclude src/rebrew AGENTS.md" in text
@@ -2380,7 +2430,7 @@ class TestReleaseCheck:
         listed: list[str] = []
         monkeypatch.setattr(release_check, "_ls_remote_tag", lambda ref: listed.append(ref))
         problems = release_check._resembl_problems()
-        pinned = re.search(r"(?m)^RESEMBL_REF = (v\S+)$", (ROOT / "Makefile").read_text())
+        pinned = re.search(r"(?m)^RESEMBL_REF = (v\S+)$", _makefile_text())
         assert pinned is not None and listed == [pinned.group(1)]
         assert len(problems) == 1 and "ls-remote failed" in problems[0]
 

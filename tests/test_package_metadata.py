@@ -91,12 +91,17 @@ _PIN_ONLY_REQUIREMENTS = {
 # ``rebrew`` is the package under test, not its own dependency.
 _LOCAL_IMPORTS = {"rebrew"}
 
+_DEV_TREES = ("tests", "tools")
 
+
+@cache
 def _pyproject() -> dict[str, object]:
+    """Parsed ``pyproject.toml``; declaration gates re-read the same manifest."""
     with (ROOT / "pyproject.toml").open("rb") as fh:
         return tomllib.load(fh)
 
 
+@cache
 def _declared_distributions() -> set[str]:
     """Every distribution name the wheel METADATA can pull, across all extras."""
     project = _pyproject()["project"]
@@ -115,6 +120,33 @@ def _declared_distributions() -> set[str]:
             name = name.split("@", 1)[0]
         names.add(name.strip().lower())
     return names
+
+
+@cache
+def _local_module_names() -> set[str]:
+    """Top-level modules this repo ships, so a sibling import is not third-party.
+
+    Read off the filesystem rather than kept by hand: a test module that
+    imports another test module is the common case, and a list of those
+    names would need editing on every new helper. Cached: several
+    declaration gates walk the same trees for stems only.
+    """
+    names = set(_LOCAL_IMPORTS)
+    for tree in (SRC, *(ROOT / name for name in _DEV_TREES)):
+        for path in tree.rglob("*.py"):
+            names.add(path.stem)
+    names.add("tools")
+    return names
+
+
+@cache
+def _tests_py_files() -> tuple[Path, ...]:
+    """``tests/**/*.py`` paths; collection audits re-walk the same tree."""
+    return tuple(
+        path
+        for path in sorted((ROOT / "tests").rglob("*.py"))
+        if "__pycache__" not in path.parts
+    )
 
 
 def _imported_modules(
@@ -408,8 +440,6 @@ _GROUP_TOOL_ONLY = {
     "tests/pytest_ansi_env.py only injects -n",
 }
 
-_DEV_TREES = ("tests", "tools")
-
 #: Dev-tree imports that never run in rebrew's environment, with the reason.
 #: Each is imported only by a script a test runs under another interpreter,
 #: or probed by name for an optional user-installed backend no gate ships.
@@ -441,21 +471,6 @@ class TestDevTreeDependencies:
     @staticmethod
     def _dev_trees() -> list[Path]:
         return [ROOT / name for name in _DEV_TREES]
-
-    @staticmethod
-    def _local_module_names() -> set[str]:
-        """Top-level modules this repo ships, so a sibling import is not third-party.
-
-        Read off the filesystem rather than kept by hand: a test module that
-        imports another test module is the common case, and a list of those
-        names would need editing on every new helper.
-        """
-        names = set(_LOCAL_IMPORTS)
-        for tree in (SRC, *(ROOT / name for name in _DEV_TREES)):
-            for path in tree.rglob("*.py"):
-                names.add(path.stem)
-        names.add("tools")
-        return names
 
     @staticmethod
     def _declared_everywhere() -> set[str]:
@@ -494,17 +509,18 @@ class TestDevTreeDependencies:
     ) -> None:
         stdlib = set(sys.stdlib_module_names)
         declared = self._declared_everywhere()
-        local = self._local_module_names()
+        local = _local_module_names()
         undeclared: set[str] = set()
-        for tree in self._dev_trees():
-            for path in tree.rglob("*.py"):
-                external = _EXTERNAL_INTERPRETER_IMPORTS.get(path.relative_to(ROOT).as_posix(), {})
-                for name in _imported_modules(path, dev_imports):
-                    if name in stdlib or name in local or name in external:
-                        continue
-                    if name in declared or _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in declared:
-                        continue
-                    undeclared.add(name)
+        # ``dev_imports`` already scanned every file under the dev trees;
+        # walk that map instead of a second rglob + per-file re-lookup.
+        for path, imported in dev_imports.items():
+            external = _EXTERNAL_INTERPRETER_IMPORTS.get(path.relative_to(ROOT).as_posix(), {})
+            for name in imported:
+                if name in stdlib or name in local or name in external:
+                    continue
+                if name in declared or _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in declared:
+                    continue
+                undeclared.add(name)
         assert not undeclared, (
             "imported by a test or tool with no requirement line (add it to the "
             "matching [dependency-groups] entry): "
@@ -518,11 +534,17 @@ class TestDevTreeDependencies:
         monkeypatch.setattr(self, "_declared_everywhere", lambda: set())
         tests = tmp_path / "tests"
         tests.mkdir()
-        (tests / "binsync_peer.py").write_text("import binsync\n", encoding="utf-8")
-        self.test_every_dev_tree_import_is_declared({})
-        (tests / "ordinary_test.py").write_text("import binsync\n", encoding="utf-8")
+        peer = tests / "binsync_peer.py"
+        peer.write_text("import binsync\n", encoding="utf-8")
+        # The allowlist covers binsync_peer only; feed the same per-file
+        # import map the session scan would have built for these paths.
+        self.test_every_dev_tree_import_is_declared({peer: frozenset({"binsync"})})
+        ordinary = tests / "ordinary_test.py"
+        ordinary.write_text("import binsync\n", encoding="utf-8")
         with pytest.raises(AssertionError, match="binsync"):
-            self.test_every_dev_tree_import_is_declared({})
+            self.test_every_dev_tree_import_is_declared(
+                {peer: frozenset({"binsync"}), ordinary: frozenset({"binsync"})}
+            )
 
     def test_every_group_requirement_is_reachable(
         self,
@@ -849,9 +871,8 @@ class TestCollectedTestFiles:
         accounted = collected | skipped
         files = {
             path.relative_to(ROOT).as_posix()
-            for path in (ROOT / "tests").rglob("*.py")
-            if "__pycache__" not in path.parts
-            and (path.name.startswith("test_") or path.name.endswith("_test.py"))
+            for path in _tests_py_files()
+            if path.name.startswith("test_") or path.name.endswith("_test.py")
         }
         assert files, "no test files found"
         assert accounted == files, (
@@ -871,12 +892,8 @@ class TestCollectedTestFiles:
         pytest: a stray in a subdirectory runs nowhere too.
         """
         stray: list[str] = []
-        for path in sorted((ROOT / "tests").rglob("*.py")):
-            if (
-                "__pycache__" in path.parts
-                or path.name.startswith("test_")
-                or path.name.endswith("_test.py")
-            ):
+        for path in _tests_py_files():
+            if path.name.startswith("test_") or path.name.endswith("_test.py"):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in tree.body:
@@ -915,7 +932,7 @@ class TestCollectedTestFiles:
         this_file = Path(__file__).name
         drivers = {
             p: p.read_text(encoding="utf-8")
-            for p in tests_dir.rglob("*.py")
+            for p in _tests_py_files()
             if (p.name.startswith("test_") or p.name.endswith("_test.py"))
             and p.name not in {this_file, "test_typecheck_coverage.py"}
         }

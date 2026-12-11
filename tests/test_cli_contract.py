@@ -51,6 +51,15 @@ from rebrew.cli import (
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_ROOT = ROOT / "src" / "rebrew"
 
+
+@functools.cache
+def _package_py_files() -> tuple[Path, ...]:
+    """Packaged ``*.py`` paths; import-contract scans re-walk the same tree."""
+    return tuple(
+        path for path in sorted(PACKAGE_ROOT.rglob("*.py")) if "__pycache__" not in path.parts
+    )
+
+
 CANONICAL_MAIN_ENTRY_DOC = "Run the Typer CLI application."
 JSON_HELP = "Output results as JSON"
 DRY_RUN_HELP = "Preview changes without writing"
@@ -757,9 +766,7 @@ class TestScriptDispatch:
 
         offenders = []
         scanned = 0
-        for path in sorted(PACKAGE_ROOT.rglob("*.py")):
-            if "__pycache__" in path.parts:
-                continue
+        for path in _package_py_files():
             scanned += 1
             text = path.read_text(encoding="utf-8")
             if "load_config" not in text:
