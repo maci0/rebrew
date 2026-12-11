@@ -1687,7 +1687,7 @@ def test_report_write_pool_matches_one_worker_bytes(
     """Banded report writes must equal the one-worker bytes, job for job.
 
     ``generate_report`` fans (page, codec) sidecar jobs over a pool sized by
-    ``_available_cpus`` (capped at 8) and records each sidecar's kinds on the
+    ``available_cpus`` (capped at 8) and records each sidecar's kinds on the
     main thread.  A dropped, duplicated or misrouted job leaves a stale or
     missing sidecar behind a plausible summary.  Both runs target pre-filled
     sites (noise in every owned page and sidecar, so an unwritten one shows),
@@ -1722,7 +1722,7 @@ def test_report_write_pool_matches_one_worker_bytes(
         for page in ("index.html", "strings.html", "imports.html", "graph.html"):
             for name in (page, *(page + suffix for suffix in (".gz", ".br", ".zst"))):
                 (site / name).write_bytes(b"STALE-NOISE-" + name.encode())
-        monkeypatch.setattr(report_mod, "_available_cpus", lambda _w=workers: _w)
+        monkeypatch.setattr(report_mod, "available_cpus", lambda _w=workers: _w)
         worker_threads.clear()
         report_mod.generate_report(cfg, site)
         if label == "banded":
@@ -1766,7 +1766,7 @@ def test_collect_bound_sources_banded_matches_one_thread(
         )
         sources.append(path)
 
-    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 1)
+    monkeypatch.setattr(report_mod, "available_cpus", lambda: 1)
     serial = report_mod._collect_bound_sources(
         sources,
         target=None,
@@ -1793,7 +1793,7 @@ def test_collect_bound_sources_banded_matches_one_thread(
             return super().submit(_wrap, *args, **kwargs)
 
     monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
-    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 4)
+    monkeypatch.setattr(report_mod, "available_cpus", lambda: 4)
     banded = report_mod._collect_bound_sources(
         sources,
         target=None,
@@ -1819,7 +1819,7 @@ def test_report_write_pool_caps_workers_at_available_cpus(
 
     _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 1)
+    monkeypatch.setattr(report_mod, "available_cpus", lambda: 1)
 
     seen: list[int] = []
 

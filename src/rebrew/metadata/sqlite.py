@@ -170,8 +170,8 @@ _SHA256_TYPE_CHECK = (
 _V8_SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v13). ``content_sha256`` precedes
-#: ``content`` so the 64-byte hash sits in the B-tree leaf page and
+#: The one DDL this store creates (schema v13, current table DDL).
+#: ``content_sha256`` precedes ``content`` so the 64-byte hash sits in the B-tree leaf page and
 #: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
 #: skip overflow pages of multi-megabyte TOML.
 _EXPECTED_DDL = (

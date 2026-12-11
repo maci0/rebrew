@@ -688,7 +688,8 @@ dispatches to the real compiler (`rebrew_run` for wine images, DOSBox for
 Notes:
 
 - **Watcom** (`wcc386`) emits **OMF**, converted to COFF via an **objconv** you
-  supply under `tools/objconv` (gitignored, not shipped) and parsed by LIEF
+  supply under `tools/objconv` (gitignored, not shipped; build it with
+  `make build-objconv OBJCONV_DIR=<checkout>` at the Makefile pin) and parsed by LIEF
   transparently; 32-bit OMF byte-matching is enabled. `profile =
   "watcom-2.0-win32"` compiles through the toolchain runner in
   `rebrew.compiler.compile` (`-fo=`/`-I` flags, docker image), so `rebrew
@@ -1292,8 +1293,10 @@ with `0x96`/`0xCA` name lists. `parse_obj_symbol_and_relocs` extracts
 rel16 (`e8`/`e9`), absolute disp16, and far16 (`9a`/`ea`) slots, falling back
 to objconv-to-COFF conversion when native extraction fails. Stock objconv can
 crash on these objects; the fixed `tools/objconv/objconv` build adds 16-bit
-relocation methods and COMDAT-to-COFF section support (see its
-`PR-16BIT-OMF.md`). Format details: [OMF notes](OMF_NOTES.md).
+relocation methods and COMDAT-to-COFF section support. Build it with
+`make build-objconv OBJCONV_DIR=<checkout>` at the pin in the Makefile
+(`OBJCONV_SHA`); see the objconv row in [CONTRIBUTING](../CONTRIBUTING.md).
+Format details: [OMF notes](OMF_NOTES.md).
 
 16-bit workflow: `rebrew intake <ne.exe>` (enumerates and documents every
 function as a STUB blocker; Delphi functions are audit-only in

@@ -10,7 +10,10 @@ parser cannot extract the requested symbol, objconv converts the object for the
 COFF path.
 
 Rebrew prefers `tools/objconv/objconv` when present; that fixed build handles
-16-bit relocation methods and COMDAT-to-COFF sections. The gitignored directory
+16-bit relocation methods and COMDAT-to-COFF sections. Build it with
+`make build-objconv OBJCONV_DIR=<checkout>` at the pin in the Makefile
+(`OBJCONV_SHA`); see the objconv row in [CONTRIBUTING](../CONTRIBUTING.md).
+The gitignored directory
 is absent from the wheel, which falls back to PATH. Stock objconv 2.52 crashes
 with "buffer overflow detected: terminated" on MSVC 1.52 objects and on the `/O`
 dialect below.

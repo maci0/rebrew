@@ -15,7 +15,7 @@
 	build-repro \
 	verify-dist \
 	clone-resembl warn-uv-version \
-	add-dep layering-check
+	add-dep layering-check build-objconv
 
 # Force POSIX sh for recipes (ignore a caller-exported SHELL=bash).  Recipes
 # below use only POSIX constructs so Alpine/busybox ash and Debian dash work.
@@ -308,6 +308,7 @@ help:
 		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync; reuses a matching dest or links a matching primary-checkout sibling on linked worktrees)' \
+		'  make build-objconv      # build vendored objconv from an existing checkout at OBJCONV_SHA (OBJCONV_DIR=<checkout>)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
