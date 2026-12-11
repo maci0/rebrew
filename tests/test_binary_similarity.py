@@ -229,6 +229,47 @@ class TestScoreMatrix:
                     continue
                 assert abs(got - want) <= 3e-6, (query, want, got)
 
+    def test_similarity_scores_gate_agreement_at_cut(self) -> None:
+        """Batch lanes must not cross the ``>= 95`` gate the scalar sets.
+
+        ``similarity_scores`` reassociates the cosine in BLAS lanes, so its
+        floored score can sit 1e-6..2e-6 from ``similarity_score`` (the
+        documented 3e-6 quantum).  Callers gate on the floored score itself
+        (``--min-score``, import-related's 95.0 default), so a lane drift
+        that only shows as a quantum must still never flip the gate
+        decision for the same pair: every candidate at and around the cut,
+        in a >256 batch (the blocked-matmul seam), over edge counts.
+        Dropping the first candidate must fail the compare.
+        """
+        import random
+
+        from rebrew.compare.similar import similarity_score, similarity_scores
+
+        rng = random.Random(2026)
+
+        def _sig() -> dict:
+            return {
+                "histogram": {
+                    m: rng.choice([0, 1, 2, 5, 20])
+                    for m in rng.sample(["mov", "ret", "add", "xor", "push"], rng.randint(1, 5))
+                },
+                "calls": rng.choice([0, 1, 4, 10]),
+                "branches": rng.choice([0, 1, 3, 9]),
+                "size": rng.choice([10, 100, 1000, 9999]),
+            }
+
+        query = _sig()
+        # Near-identical twins cluster scores at the 95 cut; randoms span it.
+        candidates = [{**_sig(), "histogram": dict(query["histogram"])} for _ in range(600)]
+        expected = [similarity_score(query, sig) for sig in candidates]
+        actual = list(similarity_scores(query, candidates))
+        assert len(actual) == len(expected) == 600
+        for want, got in zip(expected, actual, strict=True):
+            assert abs(got - want) <= 3e-6, (want, got)
+            assert (got >= 95.0) == (want >= 95.0), (want, got)
+        # Planted fault: dropping the first candidate must fail the compare.
+        assert actual != expected[1:]
+
 
 class TestAggregateSimilarity:
     def test_identical_binaries_near_100(self) -> None:

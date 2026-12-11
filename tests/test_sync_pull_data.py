@@ -771,3 +771,89 @@ class TestPullDataThreadedFetch:
         assert len(seen) == len(set(seen)) == len(symbols)
         # Planted fault: dropping the first job must fail the every-job compare.
         assert sorted(seen) != sorted(s["address"] for s in symbols[1:])
+
+    def test_reversed_completion_keeps_first_name_winner(
+        self, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        """Reverse-order fetch completion must not flip a sanitised winner.
+
+        ``pull_data`` fetches ``get-data`` concurrently, then folds names
+        sequentially in the mapped (pending) order so the first symbol
+        that sanitises to a name keeps it.  Gate the fetches to finish in
+        exact reverse pending order on worker threads; the header must
+        still name the first pending symbol plain and fold the second.
+        A completion-order fold would swap the plain name to the second
+        symbol -- the one-thread order is the contract.
+        """
+        import threading
+        import time
+
+        symbols = [
+            {"name": "α_table", "address": "0x00403010", "isFunction": False},
+            {"name": "β_table", "address": "0x00403014", "isFunction": False},
+            {"name": "g_plain", "address": "0x00403018", "isFunction": False},
+        ]
+        index_of = {s["address"]: i for i, s in enumerate(symbols)}
+        fetch_threads: set[int] = set()
+        lock = threading.Lock()
+        last_done = threading.Event()
+
+        def _fetch_raw(
+            client: Any,
+            endpoint: str,
+            tool_name: str,
+            arguments: dict[str, Any],
+            request_id: int,
+            session_id: str = "",
+        ) -> Any:
+            _ = client, endpoint, session_id
+            if tool_name == "get-symbols-count":
+                return {"count": len(symbols)}
+            if tool_name == "get-symbols":
+                return symbols
+            if tool_name == "get-data":
+                addr = str(arguments["addressOrSymbol"])
+                with lock:
+                    fetch_threads.add(threading.get_ident())
+                # Later pending jobs finish first: reverse completion.
+                # The first pending job waits for the last to finish, so
+                # completion order is reverse regardless of scheduling.
+                if index_of[addr] == 0:
+                    assert last_done.wait(timeout=5)
+                elif index_of[addr] == len(symbols) - 1:
+                    last_done.set()
+                time.sleep(0.01 * (len(symbols) - index_of[addr]))
+                return {
+                    "address": addr,
+                    "dataType": "int",
+                    "length": 4,
+                    "symbolName": next(s["name"] for s in symbols if s["address"] == addr),
+                }
+            raise AssertionError(f"unexpected tool call: {tool_name}")
+
+        _mock_httpx(monkeypatch)
+        monkeypatch.setattr(
+            "rebrew.ghidra.commands.init_mcp_session", lambda client, endpoint: "session-1"
+        )
+        monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", _fetch_raw)
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                reversed_dir=tmp_path,
+                target_binary=tmp_path / "target.exe",
+                format="pe",
+            ),
+        )
+        pull_data(cfg, "http://localhost:8080/mcp/message", "/target.exe", False)
+
+        assert fetch_threads - {threading.get_ident()}, "fetches used no worker threads"
+        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
+        declared = re.findall(r"^extern \w+ \*?(\w+);", header, re.MULTILINE)
+        assert len(declared) == len(set(declared)) == 3
+        # First pending symbol (α_table) keeps the plain folded name.
+        assert "extern int __table;" in header
+        assert "extern int __table_403014;" in header
+        assert "extern int g_plain;" in header
+        # Planted fault: a completion-order fold swaps the plain name to the
+        # second symbol; that header must not carry it.
+        assert "extern int __table_403010;" not in header
