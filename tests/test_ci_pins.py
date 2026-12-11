@@ -6334,6 +6334,11 @@ unshare() {
         """A ty warning is a finding: ``make types`` (CI's type gate) exits non-zero on one."""
         recipe = _makefile_text().split("\ntypes:", 1)[1].split("\n\n", 1)[0]
         assert re.search(r"\bty check --error-on-warning\s*$", recipe), recipe[-200:]
+        # `ty` lives in the dev group: spell it like every other dev-binary
+        # gate (ruff/pytest above) so a fresh venv without `make setup`
+        # spawns it from the lock instead of failing `Failed to spawn: ty`
+        # (the AGENTS.md canonical form in TestContributorToolPins).
+        assert "--no-default-groups --group dev ty check" in recipe, recipe[-300:]
 
     def test_ty_defect_rules_are_errors(self) -> None:
         """division-by-zero/disjoint-cast are errors in config, not warnings nobody reads."""
