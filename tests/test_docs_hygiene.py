@@ -924,16 +924,19 @@ def test_package_imports_stay_inside_their_allowlist() -> None:
     """
     violations: list[str] = []
     gated: list[str] = []
-    for pkg in sorted(p for p in PACKAGE_ROOT.iterdir() if (p / "__init__.py").is_file()):
+    packages = sorted(p for p in PACKAGE_ROOT.iterdir() if (p / "__init__.py").is_file())
+    for pkg in packages:
         allowlist = _external_allowlist(pkg)
         if allowlist is None:
             continue
         gated.append(pkg.name)
-        for module in sorted(_imported_modules(pkg.name)):
+        modules = sorted(_imported_modules(pkg.name))
+        prefix = pkg.name + "."
+        for module in modules:
             target = module.removeprefix("rebrew.")
-            if target == pkg.name or target.startswith(f"{pkg.name}."):
+            if target == pkg.name or target.startswith(prefix):
                 continue
-            if not any(target == a or target.startswith(f"{a}.") for a in allowlist):
+            if not any(target == a or target.startswith(a + ".") for a in allowlist):
                 violations.append(f"{pkg.name}: {target}")
 
     assert gated, "no package declares an Externals allowlist — the regex may be stale"

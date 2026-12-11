@@ -117,7 +117,8 @@ class TestSkillsSync:
     def test_contents_match_after_substitution(self) -> None:
         stale = []
         rendered = _texts(_RENDERED)
-        for rel, want_src in sorted(_texts(_SRC).items()):
+        source_texts = _texts(_SRC)
+        for rel, want_src in sorted(source_texts.items()):
             want = _render(want_src)
             got = rendered[rel]
             if want != got:
@@ -129,7 +130,8 @@ class TestSkillsSync:
     def test_skill_files_stay_under_the_fetch_budget(self) -> None:
         """PRD 08: SKILL.md stays under 250 lines so an agent loads it whole."""
         oversized: dict[str, int] = {}
-        for rel, text in sorted(_texts(_SRC).items()):
+        source_texts = _texts(_SRC)
+        for rel, text in sorted(source_texts.items()):
             if not rel.endswith(".md"):
                 continue
             lines = len(text.splitlines())

@@ -125,6 +125,7 @@ def _assert_text_fits(root: ET.Element) -> list[str]:
     assert root.attrib["width"] == "715"
     height = float(root.attrib["height"])
     placed: list[tuple[float, float, float, str]] = []
+    by_baseline: dict[float, list[tuple[float, float, str]]] = {}
     for text in root.iter(f"{_SVG}text"):
         line = "".join(text.itertext())
         # float, not int(): a fractional font-size (e.g. 12.5) truncated to
@@ -135,9 +136,9 @@ def _assert_text_fits(root: ET.Element) -> list[str]:
         left = x - width if anchor == "end" else x - width / 2 if anchor == "middle" else x
         assert left >= _LEFT and left + width <= _RIGHT, (line, left, left + width)
         assert y < height, (line, y, height)
-        for other_y, other_left, other_right, other in placed:
-            if other_y == y:
-                assert left >= other_right or left + width <= other_left, (line, other)
+        for other_left, other_right, other in by_baseline.get(y, ()):
+            assert left >= other_right or left + width <= other_left, (line, other)
+        by_baseline.setdefault(y, []).append((left, left + width, line))
         placed.append((y, left, left + width, line))
     return [line for *_, line in placed]
 

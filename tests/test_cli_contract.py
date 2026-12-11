@@ -815,7 +815,8 @@ class TestScriptDispatch:
 
         offenders = []
         scanned = 0
-        for path in _package_py_files():
+        package_files = _package_py_files()
+        for path in package_files:
             scanned += 1
             text = package_py_text(path)
             if "load_config" not in text:

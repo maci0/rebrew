@@ -92,12 +92,17 @@ def _all_links(path: Path) -> tuple[tuple[int, str, str], ...]:
 def _repository_links(path: Path) -> list[tuple[int, str, Path]]:
     base = ROOT if path == PROJECT_TEMPLATE else path.parent
     found: list[tuple[int, str, Path]] = []
+    in_root_cache: dict[Path, bool] = {}
     for lineno, label, target in _all_links(path):
         bare = target.split("#", 1)[0]
         if not bare or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
             continue
         resolved = _resolved_link(base, bare)
-        if ROOT not in resolved.parents:
+        in_root = in_root_cache.get(resolved)
+        if in_root is None:
+            in_root = ROOT in resolved.parents
+            in_root_cache[resolved] = in_root
+        if not in_root:
             continue
         found.append((lineno, label or bare, resolved))
     return found
