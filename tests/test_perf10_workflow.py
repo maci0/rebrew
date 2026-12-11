@@ -35,6 +35,14 @@ def test_expected_keys_match_workloads() -> None:
     assert set(bench.EXPECTED) == set(bench.WORKLOADS)
 
 
+def test_measure_refuses_too_few_samples() -> None:
+    # A sub-floor sample count timed runs no verdict can read: it read
+    # inconclusive (exit 0) over a doubled median. Refuse before timing
+    # (delegated to ``bench_hotpaths.measure``).
+    with pytest.raises(RuntimeError, match="too few timed samples"):
+        bench.measure(lambda: None, cache_state="x", repeat=2)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

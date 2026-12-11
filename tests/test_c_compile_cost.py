@@ -127,6 +127,30 @@ def test_measure_refuses_exit_zero_without_object(
         c_compile_cost.measure(source, "-O0", tmp_path)
 
 
+def test_missing_child_cpu_counter_refuses_before_timing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # This gate's deciding figure is child CPU; there is no wall-time
+    # fallback. An unreadable ``RUSAGE_CHILDREN`` must refuse at the door
+    # (and say the timings decide nothing), never reach ``compare`` and
+    # invent rates or crash mid-row as a within-budget pass.
+    def _boom(*_a: object, **_k: object) -> object:
+        raise OSError("RUSAGE_CHILDREN unavailable")
+
+    monkeypatch.setattr(c_compile_cost.resource, "getrusage", _boom)
+    with pytest.raises(SystemExit, match="decide nothing") as probe:
+        c_compile_cost.require_child_cpu_counter()
+    assert "child CPU not counted" in str(probe.value)
+    baseline = tmp_path / "baseline"
+    baseline.mkdir()
+    monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+    # Door probe raises ``SystemExit`` (no wall-time fallback path that
+    # could return 0/1/2 over invented rates).
+    with pytest.raises(SystemExit, match="decide nothing") as through_main:
+        c_compile_cost.main()
+    assert "child CPU not counted" in str(through_main.value)
+
+
 def test_measured_flags_match_shipped_warning_set() -> None:
     # Measure what the gates and shipped helper pay: every -W flag in
     # compiler/unshare.py (except linker -Wl, spellings; this tool compiles -c)
