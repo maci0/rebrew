@@ -280,12 +280,12 @@ repos:
         # Makefile-only edit to them must re-run this re-judgement
         # locally, not only in CI (entry reads the tracked shell set from
         # the tree, never "$@").
-        # Every tracked tools/*.sh too: the rc is auto-read on each
-        # shellcheck run over them, so an edit to one such script consumed
-        # under the rc must re-judge the set here even when no hook file
-        # pattern would otherwise select it (the type-tagged shellcheck
-        # hook judges only the staged file, never the set under new rules).
-        files: ^(\.shellcheckrc|Makefile|tools/[^/]+\.(sh|bash))$
+        # Every tracked shell file too, in any directory: the entry
+        # re-judges `git ls-files | grep -E '\.(sh|bash)$'` (the whole
+        # tracked set), so the selector must cover that set, not only
+        # tools/*.sh -- a new shell script outside tools/ edited alone
+        # would otherwise never re-run this re-judgement locally.
+        files: ^(\.shellcheckrc|Makefile|.*\.(sh|bash))$
 
       # .shellcheckrc carries enable=all, the strictness the shell files
       # above are judged by, but it is not a shell file (no pre-commit
@@ -310,10 +310,11 @@ repos:
         # Makefile too: warn-shellcheck's SKIPPED lines live there, so a
         # Makefile-only edit to them must re-run this pin locally, not
         # only in CI (entry reads the fixed .shellcheckrc, never "$@").
-        # Every tracked tools/*.sh too, for the same reason as the
+        # Every tracked shell file too, for the same reason as the
         # shellcheck-rules hook above: those scripts are consumed under
-        # the rc, so the pin must re-run on their edits.
-        files: ^(\.shellcheckrc|Makefile|tools/[^/]+\.(sh|bash))$
+        # the rc, so the pin must re-run on their edits (any directory,
+        # matching the entry's tracked-shell set).
+        files: ^(\.shellcheckrc|Makefile|.*\.(sh|bash))$
 
       # Makefile recipes and the workflows'/uv-env action's run: blocks
       # are shell no hook parses: types:[shell] never selects the
@@ -400,11 +401,13 @@ repos:
           xargs -r yamllint --strict -c .yamllint.yml' --
         language: system
         pass_filenames: false
-        # Workflow/action YAML too: this hook lints the whole tracked
-        # tree with -c .yamllint.yml, so an edit to a workflow file is
-        # judged as data by the yamllint hook but would never re-run
-        # the config-as-config pass that catches a rule edit flagging it.
-        files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml|\.github/(workflows/[^/]+\.y(a)?ml|actions/[^/]+/action\.y(a)?ml))$
+        # Every tracked YAML file too: this hook lints the whole tracked
+        # tree (`git ls-files "*.yml" "*.yaml"`) with -c .yamllint.yml,
+        # so the selector must cover that set, not only CI YAML -- an
+        # edit to .github/dependabot.yml or docs/dashboard-api.yaml
+        # judged as data by the yamllint hook would never re-run the
+        # config-as-config pass that catches a rule edit flagging it.
+        files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml|.*\.y(a)?ml)$
 
       # Dashboard interaction tests' .mjs files are the only JS biome
       # lints; biome is the de-facto linter/formatter for that tree.

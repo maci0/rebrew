@@ -6547,15 +6547,16 @@ unshare() {
         # shell file under the edited rules in the same commit, so a
         # tightening that flags a tools/*.sh fails here, not only in CI.
         rules_hook = text.split("- id: shellcheck-rules\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(\.shellcheckrc|Makefile|tools/[^/]+\.(sh|bash))$" in rules_hook, (
+        assert r"files: ^(\.shellcheckrc|Makefile|.*\.(sh|bash))$" in rules_hook, (
             "shellcheck-rules hook files must name .shellcheckrc (enable=all lives there),"
             " Makefile (warn-shellcheck's SKIPPED lines live there, so a"
             " Makefile-only edit to them must re-run this re-judgement locally), and"
-            " every tracked tools/*.sh (consumed under the rc, so their edits must"
-            " re-judge the set, not only the staged file)"
+            " every tracked shell file in any directory (the entry re-judges"
+            r" `git ls-files | grep -E '\.(sh|bash)$'`, so a tools/-only selector"
+            " would miss a shell file outside tools/)"
         )
         rules_files = re.search(r"(?m)^\s+files: (.+)$", rules_hook).group(1)  # type: ignore[union-attr]
-        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh"):
+        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
             assert re.match(rules_files, consumer), consumer
         assert "pass_filenames: false" in rules_hook, (
             "shellcheck-rules hook must ignore staged filenames and re-judge the tracked shell set"
@@ -6571,14 +6572,14 @@ unshare() {
         # vanish) or a dropped enable reaches the tree: the gate must
         # say it weakened, not pass quietly.
         rc_hook = text.split("- id: shellcheckrc\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(\.shellcheckrc|Makefile|tools/[^/]+\.(sh|bash))$" in rc_hook, (
+        assert r"files: ^(\.shellcheckrc|Makefile|.*\.(sh|bash))$" in rc_hook, (
             "shellcheckrc hook files must name .shellcheckrc (enable=all lives there),"
             " Makefile (warn-shellcheck's SKIPPED lines live there, so a"
             " Makefile-only edit to them must re-run this pin locally), and"
-            " every tracked tools/*.sh (consumed under the rc)"
+            " every tracked shell file in any directory (consumed under the rc)"
         )
         rc_files = re.search(r"(?m)^\s+files: (.+)$", rc_hook).group(1)  # type: ignore[union-attr]
-        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh"):
+        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
             assert re.match(rc_files, consumer), consumer
         assert "pass_filenames: false" in rc_hook and ".shellcheckrc || true" in rc_hook, (
             "shellcheckrc hook must read the fixed .shellcheckrc, not $@,"
@@ -6844,16 +6845,22 @@ unshare() {
         yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
         yml_files_pat = (
             r"files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml"
-            r"|\.github/(workflows/[^/]+\.y(a)?ml|actions/[^/]+/action\.y(a)?ml))$"
+            r"|.*\.y(a)?ml)$"
         )
         assert yml_files_pat in yml_hook, (
             "yamllint-config hook files must name .yamllint.yml (the rule set lives there),"
             " Makefile (make check's SKIPPED-yaml scanners read the recipes there),"
             " .pre-commit-config.yaml (this hook lints it plus the whole tree), and"
-            " workflow/action YAML (this hook tree-lints them with -c .yamllint.yml)"
+            " every tracked YAML file (the entry tree-lints `git ls-files"
+            ' "*.yml" "*.yaml"`; a CI-only selector missed dependabot/docs YAML)'
         )
         yml_files = re.search(r"(?m)^\s+files: (.+)$", yml_hook).group(1)  # type: ignore[union-attr]
-        for wf in (".github/workflows/ci.yml", ".github/actions/uv-env/action.yml"):
+        for wf in (
+            ".github/workflows/ci.yml",
+            ".github/actions/uv-env/action.yml",
+            ".github/dependabot.yml",
+            "docs/dashboard-api.yaml",
+        ):
             assert re.match(yml_files, wf), wf
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
