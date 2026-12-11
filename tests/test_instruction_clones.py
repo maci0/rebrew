@@ -203,6 +203,32 @@ class TestLoadFunctionUnitsBatch:
         assert skipped == 0
         assert loads == 1
 
+    def test_unreadable_bytes_counted_as_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A function whose batch-read bytes come back empty is reported.
+
+        Silently dropping it understates the inventory: ``total_functions``
+        is ``len(units)`` while ``skipped`` named only the limit cut, so a
+        reader could not tell a complete inventory from a partial one.
+        """
+        from rebrew.compare import instruction_clones as clones
+        from rebrew.formats import binary_loader
+
+        code = PROLOGUE + EPILOGUE
+        info = _pe_batch_info(code)
+        monkeypatch.setattr(binary_loader, "load_binary", lambda path: info)
+        registry = {
+            0x1000: {"canonical_size": len(code), "list_name": "a"},
+            0x1100: {"canonical_size": len(code), "list_name": "b"},
+        }
+        monkeypatch.setattr(clones, "_registry", lambda cfg: registry)
+        monkeypatch.setattr(
+            binary_loader, "extract_bytes_many", lambda path, ranges: [code, b""]
+        )
+        cfg = SimpleNamespace(target_binary=None)
+        units, skipped = clones.load_function_units(cfg)
+        assert [u.name for u in units] == ["a"]
+        assert skipped == 1
+
 
 def _pe_batch_info(code: bytes) -> object:
     from rebrew.formats.binary_model import BinaryInfo, SectionInfo

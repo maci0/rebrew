@@ -36,9 +36,12 @@ class SequenceMatcherWithPins:
     """difflib-compatible matcher seeded with known (a_index, b_index) pins.
 
     Pins must be monotonically non-decreasing on both sides and index into
-    ``a`` and ``b``.  Invalid pins (out of range) are silently dropped, as
-    in reccmp.  Each consecutive pin pair bounds an island diffed with
-    rapidfuzz ``LCSseq`` opcodes, in difflib shape.
+    ``a`` and ``b``.  An out-of-range pin raises :class:`ValueError` instead
+    of being silently dropped: a dropped pin widens an island and can
+    misalign later blocks, so the caller hears about it rather than reading
+    a verdict built on a pin it never kept.  Each consecutive pin pair
+    bounds an island diffed with rapidfuzz ``LCSseq`` opcodes, in difflib
+    shape.
     """
 
     def __init__(
@@ -46,11 +49,14 @@ class SequenceMatcherWithPins:
     ) -> None:
         self.a = list(a)
         self.b = list(b)
-        valid_pins = (
-            (ai, bi)
-            for ai, bi in pinned_lines
-            if ai in range(len(self.a)) and bi in range(len(self.b))
-        )
+        pinned_list = list(pinned_lines)
+        for ai, bi in pinned_list:
+            if ai not in range(len(self.a)) or bi not in range(len(self.b)):
+                raise ValueError(
+                    f"Pin ({ai}, {bi}) is out of range for "
+                    f"a={len(self.a)} b={len(self.b)} lines"
+                )
+        valid_pins = iter(pinned_list)
         # Anchor the stream ends so pairwise() covers every island.
         pins = list(itertools.chain([(0, 0)], valid_pins, [(len(self.a), len(self.b))]))
 

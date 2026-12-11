@@ -646,9 +646,12 @@ def load_function_units(
 ) -> tuple[list[FunctionUnit], int]:
     """Normalized units for the target binary's functions.
 
-    Returns ``(units, skipped)`` where *skipped* is the number of eligible
-    functions left out because *limit* was reached: an honest count, not a
-    silent truncation.
+    Returns ``(units, skipped)`` where *skipped* counts every eligible
+    function left out of *units*: those cut by *limit* plus those whose
+    bytes came back empty from the batch read (truncated file, wrong size).
+    Both are reported rather than silently dropped, so a reader of
+    ``total_functions``/``duplicate_functions`` can tell a complete
+    inventory from one built over fewer cases than it claims.
     """
     registry = _registry(cfg)
     cs_arch, cs_mode = _cs_pair(cfg)
@@ -672,8 +675,10 @@ def load_function_units(
 
     codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])
     units: list[FunctionUnit] = []
+    unreadable = 0
     for (va, size, name), code in zip(eligible, codes, strict=True):
         if not code:
+            unreadable += 1
             continue
         units.append(
             FunctionUnit(
@@ -683,4 +688,4 @@ def load_function_units(
                 instructions=normalized_instructions(code, va, cs_arch, cs_mode),
             )
         )
-    return units, skipped
+    return units, skipped + unreadable
