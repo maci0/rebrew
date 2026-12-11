@@ -100,7 +100,14 @@ fi
 mkdir -p -- "$(dirname -- "${dest}")"
 staging="$(mktemp -d -- "$(dirname -- "${dest}")/.biome.incoming.XXXXXX")"
 archive="${staging}.download.bin"
+# Set around the dest publish below: a kill between ``rm -rf dest`` and
+# ``mv staging dest`` must not also wipe staging, or neither the previous
+# install nor the verified binary survives.
+_publish_displaced=0
 cleanup() {
+  if [[ "${_publish_displaced}" -eq 1 && -e "${staging}" ]]; then
+    mv -- "${staging}" "${dest}" 2>/dev/null || true
+  fi
   rm -f -- "${archive}"
   rm -rf -- "${staging}"
 }
@@ -140,8 +147,10 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
       echo "re-check BIOME_VERSION before trusting this gate." >&2
       exit 1
     fi
+    _publish_displaced=1
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    _publish_displaced=0
     # Name the cold install like REUSED-biome: CACHE-MISS alone left a fresh
     # download reading as an unnamed success in the step log.
     echo "INSTALLED-biome: ${BIOME_VERSION} at ${dest} (version+sha256 verified)" >&2

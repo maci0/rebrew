@@ -147,9 +147,16 @@ fi
 staging="${staging_root}/checkout"
 
 git_config_tmp=""
+# Set around the dest publish below: a kill between ``rm -rf dest`` and
+# ``mv staging dest`` must not also wipe staging_root, or neither the
+# previous checkout nor the new clone survives.
+_publish_displaced=0
 cleanup() {
   if [[ -n "${git_config_tmp}" && -f "${git_config_tmp}" ]]; then
     rm -f -- "${git_config_tmp}"
+  fi
+  if [[ "${_publish_displaced}" -eq 1 && -n "${staging:-}" && -e "${staging}" ]]; then
+    mv -- "${staging}" "${dest}" 2>/dev/null || true
   fi
   rm -rf -- "${staging_root}"
 }
@@ -189,8 +196,10 @@ for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
       echo "resembl ${ref} resolves to ${got_sha}, expected ${want_sha}" >&2
       exit 1
     fi
+    _publish_displaced=1
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    _publish_displaced=0
     # Name the cold install like REUSED-resembl above: a silent success
     # reads as a warm no-op while every job re-clones.
     echo "CLONED-resembl: ${ref} at ${got_sha} installed at ${dest}"

@@ -89,12 +89,18 @@ def _replace_atomically(path: Path, write: Callable[[Path], None]) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".norm")
     os.close(fd)
     tmp = Path(tmp_name)
+    # Unlink only on failure: after a successful replace the temp name is
+    # gone, and unlinking it could remove a peer's newly created file that
+    # reused the same path.
+    published = False
     try:
         write(tmp)
         os.chmod(tmp, _FILE_MODE)
         tmp.replace(path)
+        published = True
     finally:
-        tmp.unlink(missing_ok=True)
+        if not published:
+            tmp.unlink(missing_ok=True)
 
 
 def normalize(path: Path, epoch: int) -> None:

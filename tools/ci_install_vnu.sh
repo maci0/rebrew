@@ -90,7 +90,14 @@ done
 mkdir -p -- "$(dirname -- "${dest}")"
 staging="$(mktemp -d -- "$(dirname -- "${dest}")/.vnu.incoming.XXXXXX")"
 archive="${staging}.download.tgz"
+# Set around the dest publish below: a kill between ``rm -rf dest`` and
+# ``mv staging dest`` must not also wipe staging, or neither the previous
+# install nor the verified tree survives.
+_publish_displaced=0
 cleanup() {
+  if [[ "${_publish_displaced}" -eq 1 && -e "${staging}" ]]; then
+    mv -- "${staging}" "${dest}" 2>/dev/null || true
+  fi
   rm -f -- "${archive}"
   rm -rf -- "${staging}"
 }
@@ -135,8 +142,10 @@ exec java -jar "$(dirname -- "${BASH_SOURCE[0]}")/../vnu.jar" "$@"
 LAUNCHER
     chmod +x "${staging}/vnu-runtime-image/bin/vnu"
     rm -f -- "${archive}"
+    _publish_displaced=1
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    _publish_displaced=0
     have="$("${bin_dir}/vnu" --version 2>/dev/null || true)"
     if [[ "${have}" != "${VNU_VERSION}"* ]]; then
       echo "vnu reports '${have:-unknown}', expected ${VNU_VERSION}" >&2
