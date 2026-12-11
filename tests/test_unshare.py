@@ -24,6 +24,7 @@ from rebrew.compiler.toolchain import (
     ToolchainError,
     run_toolchain,
 )
+from rebrew.compiler.toolchain_spec import ToolchainSpec
 from rebrew.config import ProjectConfig
 
 _IMAGE_ID = "sha256:" + "a" * 64
@@ -154,15 +155,96 @@ class TestUnshareRouting:
         )
         assert (result.returncode, result.backend, images) == (0, "unshare", [_IMAGE_ID])
 
+    def test_native_posix_profile_runs_in_the_namespace(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        images = []
+
+        def direct(image: str, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            images.append((image, kwargs.get("entrypoint")))
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        monkeypatch.setattr(unshare, "run_unshare", direct)
+        spec = ToolchainSpec(
+            name="xtensa-xcc",
+            image="reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0",
+            binary="xt-xcc",
+            image_entrypoint="xt-xcc",
+            runtime="native",
+            flags_style="posix",
+            bits=32,
+        )
+        result = run_toolchain(
+            spec,
+            ["-c", "f.c"],
+            workdir=tmp_path,
+            image_id=_IMAGE_ID,
+            execution_backend="unshare",
+        )
+        assert (result.returncode, result.backend, images) == (
+            0,
+            "unshare",
+            [(_IMAGE_ID, "xt-xcc")],
+        )
+
     def test_unsupported_profile_rejected(self, tmp_path: Path) -> None:
+        unsupported = ToolchainSpec(
+            name="msvc-x64",
+            image="rebrew/msvc:14.0-win64",
+            binary="cl",
+            runtime="wine",
+            bits=64,
+        )
         with pytest.raises(ToolchainError, match="32-bit MSVC"):
             run_toolchain(
-                TOOLCHAINS["gcc-14.2.0"],
+                unsupported,
                 [],
                 workdir=tmp_path,
                 image_id=_IMAGE_ID,
                 execution_backend="unshare",
             )
+
+    def test_bare_entrypoint_resolved_on_path(self, tmp_path: Path) -> None:
+        rootfs = tmp_path / "rootfs"
+        bin_dir = rootfs / "opt/RI-2020.4-linux/XtensaTools/bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "xt-ld").write_text("#!/bin/sh\n")
+        info = {
+            "Config": {
+                "Env": [
+                    "HOME=/home/rebrew",
+                    "PATH=/opt/RI-2020.4-linux/XtensaTools/bin:/usr/bin",
+                ],
+                "Entrypoint": ["/usr/local/bin/xt-xcc"],
+            }
+        }
+        assert unshare._process_args(info, "xt-ld", ["-v"], rootfs=rootfs) == [
+            "/opt/RI-2020.4-linux/XtensaTools/bin/xt-ld",
+            "-v",
+        ]
+        with pytest.raises(unshare.UnshareError, match="absolute entrypoint"):
+            unshare._process_args(info, "../bin/xt-ld", [], rootfs=rootfs)
+        with pytest.raises(unshare.UnshareError, match="not found on PATH"):
+            unshare._process_args(info, "nonexistent-tool", [], rootfs=rootfs)
+
+    def test_native_posix_profile_without_wineprefix(self, tmp_path: Path) -> None:
+        rootfs = tmp_path / "rootfs"
+        (rootfs / "usr/local/bin").mkdir(parents=True)
+        (rootfs / "usr/local/bin/gcc").write_text("#!/bin/sh\n")
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+        info = {
+            "Config": {
+                "Env": ["HOME=/home/rebrew", "PATH=/usr/local/bin:/usr/bin"],
+                "Entrypoint": ["/usr/local/bin/gcc"],
+            }
+        }
+        profile = unshare._profile(rootfs, info, bundle, ["-c", "f.c"], None, workdir, [], {})
+        assert profile["process"]["args"] == ["/usr/local/bin/gcc", "-c", "f.c"]
+        mount_dests = {m["destination"] for m in profile["mounts"]}
+        assert {"/home/rebrew", "/opt/wineprefix"} <= mount_dests
 
     def test_namespace_error_is_not_a_docker_fallback(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
