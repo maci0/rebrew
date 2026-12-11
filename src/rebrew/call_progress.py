@@ -75,13 +75,10 @@ class ProgressReporter:
         # Mirror :func:`_count`: bool is not a count, and a done outside
         # ``[0, total]`` is dropped by the parent — including a final
         # ``done == total + 1`` overshoot that would otherwise never land.
-        if (
-            self.fd is None
-            or type(total) is not int
-            or type(done) is not int
-            or total < 1
-            or not 0 <= done <= total
-        ):
+        # Hold the lock for the ``fd`` read too: a peer report clears it on
+        # OSError, and an unlocked outer ``None`` check is a data race under
+        # free threading (same discipline as lint's ``_LazyPathSet``).
+        if type(total) is not int or type(done) is not int or total < 1 or not 0 <= done <= total:
             return
         with self._lock:
             if self.fd is None:

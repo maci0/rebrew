@@ -1464,10 +1464,12 @@ def run_all(
         # The reloc-validation catalog is the same for every stub, and building
         # it re-walks and re-parses the whole reversed tree (tree-sitter per
         # source).  Build it once per batch, on the first stub that reaches the
-        # GA, instead of once per stub.  The lock spans the emptiness test and
-        # the append: under ``-j N`` every worker reaches this before the first
-        # one finishes its tree walk, so an unguarded test would let all of
-        # them build the catalog.
+        # GA, instead of once per stub.  The lock spans the emptiness test, the
+        # append, and the snapshot for this stub: under ``-j N`` every worker
+        # reaches this before the first one finishes its tree walk, so an
+        # unguarded test would let all of them build the catalog, and an
+        # unlocked read after a failed build races a peer's append under free
+        # threading.
         with _BATCH_CATALOG_LOCK:
             if not batch_catalog:
                 try:
@@ -1476,6 +1478,7 @@ def run_all(
                     batch_catalog.append(build_name_to_va(cfg))
                 except Exception as exc:
                     log.warning("reloc-validation catalog unavailable: %s", exc)
+            name_to_va = batch_catalog[0] if batch_catalog else None
         try:
             matched, output_summary, best_score, generations_run, used_seed = _run_one_stub_ga(
                 stub,
@@ -1491,7 +1494,7 @@ def run_all(
                 mutation_weights=stub_weights,
                 solutions_out=stub_solutions,
                 collect_pairs_path=Path(collect_pairs) if collect_pairs else None,
-                name_to_va=batch_catalog[0] if batch_catalog else None,
+                name_to_va=name_to_va,
                 clock=clock,
                 now=now,
             )

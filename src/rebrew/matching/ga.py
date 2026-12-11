@@ -1178,12 +1178,14 @@ class BinaryMatchingGA:
         so one refresh per run carries the same information.
 
         The stat, the re-scan and the publish sit inside
-        ``_COLLECT_PAIRS_LOCK``, the same section that appends, so the
-        fingerprint and the key set describe one generation of the file.
-        The set is also unioned with what is on disk: a sibling stub's
-        append never reaches this run's ``_pair_keys``, and publishing this
-        run's set alone would claim the corpus is missing those keys, so the
-        next stub would re-append them as duplicates.
+        ``_COLLECT_PAIRS_LOCK`` and the corpus ``.lock`` flock — the same
+        pair ``_write_pair_locked`` takes (process lock outermost) — so a
+        sibling process cannot append mid-scan and the fingerprint and key
+        set describe one generation of the file.  The set is also unioned
+        with what is on disk: a sibling stub's append never reaches this
+        run's ``_pair_keys``, and publishing this run's set alone would
+        claim the corpus is missing those keys, so the next stub would
+        re-append them as duplicates.
         """
         path = self.collect_pairs_path
         with _COLLECT_PAIRS_LOCK:
@@ -1191,20 +1193,26 @@ class BinaryMatchingGA:
             self._pair_keys_dirty = False
             if path is None or keys is None:
                 return
-            try:
-                st = path.stat()
-            except OSError:
-                return
-            _memo_pair_keys(
-                str(path),
-                (
-                    st.st_mtime_ns,
-                    st.st_size,
-                    st.st_ino,
-                    st.st_ctime_ns,
-                    frozenset(keys | _scan_pair_keys(path)),
-                ),
-            )
+            # Same lock order as ``_write_pair_locked``: process lock, then
+            # flock. Without the flock a peer process can append while this
+            # scan runs, so the published fingerprint can describe a file
+            # generation whose keys this scan never saw (duplicate appends).
+            with file_lock(Path(str(path) + ".lock")):
+                try:
+                    st = path.stat()
+                except OSError:
+                    return
+                scanned = _scan_pair_keys(path)
+                _memo_pair_keys(
+                    str(path),
+                    (
+                        st.st_mtime_ns,
+                        st.st_size,
+                        st.st_ino,
+                        st.st_ctime_ns,
+                        frozenset(keys | scanned),
+                    ),
+                )
 
     def run(
         self, deadline: float | None = None, *, clock: Callable[[], float] | None = None
