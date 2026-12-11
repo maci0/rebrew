@@ -899,14 +899,24 @@ class ServiceGate:
                 self._slots.acquire()
             elif not self._slots.acquire(timeout=max(0.0, deadline - now)):
                 raise _deadline_refusal("no compile slot came free before the call's deadline")
-            now = max(slept_until, time.monotonic())
-            if deadline is not None and now >= deadline:
-                self._slots.release()
-                raise _deadline_refusal("no compile slot came free before the call's deadline")
-            with self._lock:
-                if self._not_before <= now:
-                    break
-            self._slots.release()
+            # Any BaseException after acquire (KeyboardInterrupt between the
+            # deadline check and break, a sleep-free hold-off flip) must give
+            # the permit back: the yield's finally below only runs once this
+            # loop exits holding the slot.
+            hold = True
+            try:
+                now = max(slept_until, time.monotonic())
+                if deadline is not None and now >= deadline:
+                    raise _deadline_refusal(
+                        "no compile slot came free before the call's deadline"
+                    )
+                with self._lock:
+                    if self._not_before <= now:
+                        hold = False
+                        break
+            finally:
+                if hold:
+                    self._slots.release()
         try:
             yield
         except RecompileError as exc:

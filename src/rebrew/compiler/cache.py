@@ -277,26 +277,26 @@ class CompileCache:
         A failing store (corruption, lock contention timeout) degrades to a
         miss so compilation proceeds via the compiler subprocess.
         """
-        if self._cache is not None:
-            try:
-                with self._store_lock:
-                    store = self._cache
-                    result = store.get(key, default=None) if store is not None else None
-            except Exception as exc:  # degrade to miss, never break compiles
-                _warn_cache_failure("lookup", exc)
-                result = None
-            if isinstance(result, bytes):
-                with self._counter_lock:
-                    self.hits += 1
-                return result
+        # Read ``_cache`` only under ``_store_lock`` (same rule as
+        # :meth:`is_open`): ``close`` nulls it from another thread, and an
+        # unlocked check-then-lock is a free-threaded data race on the field.
+        try:
+            with self._store_lock:
+                store = self._cache
+                result = store.get(key, default=None) if store is not None else None
+        except Exception as exc:  # degrade to miss, never break compiles
+            _warn_cache_failure("lookup", exc)
+            result = None
+        if isinstance(result, bytes):
+            with self._counter_lock:
+                self.hits += 1
+            return result
         with self._counter_lock:
             self.misses += 1
         return None
 
     def put(self, key: str, obj_bytes: bytes) -> None:
         """Store .obj bytes under *key* (skipped when the store is unusable)."""
-        if self._cache is None:
-            return
         try:
             with self._store_lock:
                 store = self._cache
@@ -1435,11 +1435,19 @@ def include_closure_cache(path: Path) -> Generator[None]:
         yield
     finally:
         _INCLUDE_CLOSURE_DISK.reset(token)
-    if not any(
-        # A disk hit records the very same tuple it decoded.
-        entries.get(key) is not entry
-        for key, entry in used.items()
-    ):
+    # Snapshot under the disk lock: ``ThreadPoolExecutor`` workers inherit the
+    # same ``(entries, used)`` dicts and may still check-then-store after this
+    # scope resets the ContextVar (a caller that did not join). Iterating or
+    # encoding ``used`` unlocked races those stores (lost keys / ``dictionary
+    # changed size during iteration``). Persist the snapshot only.
+    with _INCLUDE_CLOSURE_DISK_LOCK:
+        used_snapshot = dict(used)
+        dirty = any(
+            # A disk hit records the very same tuple it decoded.
+            entries.get(key) is not entry
+            for key, entry in used_snapshot.items()
+        )
+    if not dirty:
         return
     # Re-read and merge under lock: a peer that persisted since our entry
     # snapshot holds keys we never saw, and a whole-file rewrite from our
@@ -1447,11 +1455,11 @@ def include_closure_cache(path: Path) -> Generator[None]:
     # conflict; disjoint peer keys survive.
     with _INCLUDE_CLOSURE_PERSIST_LOCK, file_lock(Path(str(path) + ".lock")):
         merged = _read_entries()
-        merged.update(used)
+        merged.update(used_snapshot)
         try:
             body = msgspec.json.encode(merged)
             if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-                body = msgspec.json.encode(used)
+                body = msgspec.json.encode(used_snapshot)
         except UnicodeEncodeError:
             # A non-UTF-8 disk path (surrogateescape) in a closure cannot
             # round-trip through JSON; skip the memo instead of failing the
@@ -1461,7 +1469,6 @@ def include_closure_cache(path: Path) -> Generator[None]:
         if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
             with contextlib.suppress(OSError):
                 atomic_write_bytes(path, raw, mode=0o600, durable=False)
-
 
 def _decode_include_closure(value: Any) -> _Closure | None:
     """Restore tuples from JSON, treating malformed proof rows as misses."""
