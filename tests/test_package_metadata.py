@@ -588,18 +588,20 @@ class TestPackagedDataFiles:
     """
 
     @staticmethod
-    def _data_files() -> list[PurePosixPath]:
+    @cache
+    def _data_files() -> tuple[PurePosixPath, ...]:
         """Every non-``.py`` file under ``src/rebrew``, relative to the
         package directory: setuptools matches ``package-data`` globs there,
-        not from the distribution root."""
-        return [
+        not from the distribution root. Cached: three tests re-walked the
+        same tree (five ``rglob``s) for one list."""
+        return tuple(
             PurePosixPath(path.relative_to(SRC).as_posix())
             for path in sorted(SRC.rglob("*"))
             if path.is_file() and path.suffix != ".py" and "__pycache__" not in path.parts
-        ]
+        )
 
     @staticmethod
-    def _excluded(files: list[PurePosixPath]) -> list[PurePosixPath]:
+    def _excluded(files: tuple[PurePosixPath, ...]) -> list[PurePosixPath]:
         patterns = _pyproject()["tool"]["setuptools"]["exclude-package-data"]["rebrew"]
         return [f for f in files if any(f.full_match(p) for p in patterns)]
 

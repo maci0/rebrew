@@ -11,10 +11,10 @@ lazy from rebrew.c_syntax.parser import find_c_function_definitions, find_extern
 lazy from rebrew.metadata.anchors import parse_address_anchors
 lazy from rebrew.metadata.bindings import derive_c_symbol
 lazy from rebrew.metadata.data import record_data_rows, set_data_fields_batch
-lazy from rebrew.metadata.document import parse_metadata_key, qualified_key
+lazy from rebrew.metadata.document import nfc_module, parse_metadata_key, qualified_key
 lazy from rebrew.metadata.functions import (
-    get_entry,
     identity_file,
+    load_metadata,
     record_function_rows,
     update_statuses_batch,
 )
@@ -100,6 +100,22 @@ def write_source(
     data_field_updates: list[dict[str, Any]] = []
     status_updates: list[dict[str, Any]] = []
     function_rows: list[dict[str, Any]] = []
+    # One bulk load for every non-data row's prior-status check below:
+    # get_entry() per row re-resolved/re-stat'd the store N times per write.
+    _data_kinds = {"DATA", "GLOBAL", "STRING", "VTABLE"}
+
+    def _row_kind(qualified: str, raw: dict[str, Any]) -> str:
+        if "kind" in raw:
+            return str(raw["kind"])
+        parsed_row = parse_metadata_key(qualified)
+        anchor = identities.get(parsed_row) if parsed_row is not None else None
+        return anchor.kind if anchor is not None else "FUNCTION"
+
+    prior_entries: dict[tuple[str, int], dict[str, Any]] = (
+        load_metadata(metadata_dir, deepcopy=False)
+        if any(_row_kind(q, raw) not in _data_kinds for q, raw in rows.items())
+        else {}
+    )
     for qualified, raw in rows.items():
         parsed = parse_metadata_key(qualified)
         if parsed is None:
@@ -140,7 +156,7 @@ def write_source(
             if merged_fields:
                 data_field_updates.append({"module": module, "va": va, "fields": merged_fields})
         else:
-            prior = get_entry(metadata_dir, va, module=module)
+            prior = prior_entries.get((nfc_module(module), va), {})
             identity = {"file": relative, "symbol": symbol, "name": name, "kind": kind}
             # STATUS still goes through the batch so a caller that omitted it
             # cannot clobber an earned verdict.
