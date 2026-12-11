@@ -415,17 +415,19 @@ def build_symbol_resolver_with_extras(
 # binary off stale entries; ``lru_cache`` is thread-safe and holds 16 entries.
 _IAT_REGION_CACHE_MAX = 16
 
-# One-slot memo for the fingerprint itself: a fresh binary's fingerprint
+# Memo for the fingerprint itself: a fresh binary's fingerprint
 # embeds a whole-file SHA-256 (``binary_fingerprint``'s racy-stat lane), and
 # batch paths call ``build_iat_region`` per candidate only for the cache key.
-# The slot is keyed by the cheap stat identity (mtime, size, inode, ctime),
+# Entries are keyed by the cheap stat identity (mtime, size, inode, ctime),
 # so a rewrite that changes any of them misses and re-fingerprints; only an
 # equal-stat rewrite could serve a stale hash, which is exactly the racy
 # case the embedded hash guards.  That residual is bounded by re-checking
-# the cheap identity on every call (no stale hit across a detected change)
-# and by the one-slot size: one binary per run in practice, so no thrash.
+# the cheap identity on every call (no stale hit across a detected change).
+# Bounded LRU (not one slot): alternating targets in one batch must not
+# evict each other's fingerprint and re-hash a whole binary per candidate.
 _IAT_FINGERPRINT_LOCK = threading.Lock()
-_iat_fingerprint_slot: tuple[tuple[int, int, int, int], str, str] | None = None
+_IAT_FINGERPRINT_CACHE_MAX = 16
+_iat_fingerprint_cache: dict[tuple[tuple[int, int, int, int], str], str] = {}
 
 
 def _binary_fingerprint_cached(binary: str) -> str:
@@ -436,19 +438,22 @@ def _binary_fingerprint_cached(binary: str) -> str:
     result is byte-identical to the unmemoized call whenever the stat
     identity is unchanged between the two calls.
     """
-    global _iat_fingerprint_slot
     try:
         st = Path(binary).stat()
     except OSError:
         return binary_fingerprint(binary)
     identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    key = (identity, binary)
     with _IAT_FINGERPRINT_LOCK:
-        slot = _iat_fingerprint_slot
-        if slot is not None and slot[0] == identity and slot[1] == binary:
-            return slot[2]
+        hit = _iat_fingerprint_cache.pop(key, None)
+        if hit is not None:
+            _iat_fingerprint_cache[key] = hit
+            return hit
     fingerprint = binary_fingerprint(binary)
     with _IAT_FINGERPRINT_LOCK:
-        _iat_fingerprint_slot = (identity, binary, fingerprint)
+        _iat_fingerprint_cache[key] = fingerprint
+        while len(_iat_fingerprint_cache) > _IAT_FINGERPRINT_CACHE_MAX:
+            _iat_fingerprint_cache.pop(next(iter(_iat_fingerprint_cache)))
     return fingerprint
 
 
@@ -776,7 +781,8 @@ def apply_coff_relocations(
     buf = bytearray(text)
     # One HI16→LO16 index for the whole apply: each HI16 otherwise rescans the
     # tail of *relocs* (O(n²) on MIPS objects with many paired halfwords).
-    mips_lo16_after = _mips_lo16_after(relocs, len(buf))
+    buf_len = len(buf)
+    mips_lo16_after = _mips_lo16_after(relocs, buf_len)
     for idx, r in enumerate(relocs):
         # A record of another format decodes by its own table, if it has one.
         coff_i386 = r.format == "coff-i386"
@@ -811,7 +817,7 @@ def apply_coff_relocations(
                 target_va = resolve_va(c_name_from_symbol(r.symbol))
         if target_va is None:
             raise UnresolvedSymbolError(r.symbol)
-        if r.offset < 0 or r.offset + 4 > len(buf):
+        if r.offset < 0 or r.offset + 4 > buf_len:
             # The record offset is bounded by the compiled bytes, not by the
             # function body handed in (which may be rstrip()ed shorter).
             continue
@@ -1198,6 +1204,8 @@ def relocation_binding_evidence(
             for rec in coff_relocs or []
         ]
     evidence: list[dict[str, Any]] = []
+    obj_len = len(obj_bytes)
+    target_len = len(target_bytes)
     mips_lo16_after: list[int | None] | None = None
     if (
         coff_relocs is not None
@@ -1205,9 +1213,7 @@ def relocation_binding_evidence(
         and bool(coff_relocs)
         and isinstance(coff_relocs[0], CoffRelocRecord)
     ):
-        mips_lo16_after = _mips_lo16_after(
-            cast("Sequence[CoffRelocRecord]", coff_relocs), len(obj_bytes)
-        )
+        mips_lo16_after = _mips_lo16_after(cast("Sequence[CoffRelocRecord]", coff_relocs), obj_len)
     for idx, (offset, kind, symbol, record) in enumerate(records):
         row: dict[str, Any] = {
             "offset": offset,
@@ -1217,7 +1223,7 @@ def relocation_binding_evidence(
         }
         if kind == "none":
             row["status"] = "IGNORED"
-        elif not _slot_in_prefix(offset, len(obj_bytes)):
+        elif not _slot_in_prefix(offset, obj_len):
             row["status"] = "OUT_OF_EXTENT"
         elif kind not in _SUPPORTED_LINK_KINDS:
             row["status"] = "UNSUPPORTED"
@@ -1250,7 +1256,7 @@ def relocation_binding_evidence(
                         lo16_after=mips_lo16_after,
                     )
                 row["expected_value"] = expected
-            if not _slot_in_prefix(offset, len(target_bytes)):
+            if not _slot_in_prefix(offset, target_len):
                 row["status"] = "OUT_OF_EXTENT"
                 evidence.append(row)
                 continue
@@ -1311,13 +1317,14 @@ def refresh_binding_evidence(
     evidence: list[dict[str, Any]], target_bytes: bytes, *, iat_region: frozenset[int] | None = None
 ) -> list[dict[str, Any]]:
     """Re-evaluate recorded operand expectations against a complete native window."""
+    target_len = len(target_bytes)
     refreshed = []
     for original in evidence:
         row = dict(original)
         if "byte_order" in row:
             offset = row["offset"]
             row.pop("native_value", None)
-            if not _slot_in_prefix(offset, len(target_bytes)):
+            if not _slot_in_prefix(offset, target_len):
                 row["status"] = "OUT_OF_EXTENT"
             else:
                 order = row["byte_order"]
@@ -1561,16 +1568,16 @@ def smart_reloc_compare(
             )
         except UnresolvedSymbolError, ValueError, NotImplementedError:
             return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
-        # Equal-byte count (same probe as the main path below): the Python
-        # generator re-walked every resolved byte of large xtensa objects.
-        _common = min(len(resolved), len(target_bytes))
+        resolved_len = len(resolved)
+        target_len = len(target_bytes)
+        _common = min(resolved_len, target_len)
         count = _equal_byte_count(resolved, target_bytes, _common)
         # Empty buffers compare equal vacuously; refuse like the main path.
-        nonempty = max(len(resolved), len(target_bytes)) > 0
+        max_len = max(resolved_len, target_len)
         return (
-            resolved == target_bytes and nonempty,
+            resolved == target_bytes and max_len > 0,
             count,
-            max(len(resolved), len(target_bytes)),
+            max_len,
             [],
             [],
         )
@@ -1799,8 +1806,10 @@ def smart_reloc_compare(
 
     # Fast zero-NumPy paths for exact matches and masked-equal functions (the
     # overwhelming majority of verify/test comparisons).
-    obj_prefix = obj_bytes if len(obj_bytes) == min_len else obj_bytes[:min_len]
-    target_prefix = target_bytes if len(target_bytes) == min_len else target_bytes[:min_len]
+    obj_len = len(obj_bytes)
+    target_len = len(target_bytes)
+    obj_prefix = obj_bytes if obj_len == min_len else obj_bytes[:min_len]
+    target_prefix = target_bytes if target_len == min_len else target_bytes[:min_len]
     if obj_prefix == target_prefix:
         match_count = min_len
     elif valid_relocs and min_len <= 4096:
@@ -1837,7 +1846,7 @@ def smart_reloc_compare(
     has_mismatch = match_count < min_len
     masked_match = (
         not has_mismatch
-        and len(obj_bytes) == len(target_bytes)
+        and obj_len == target_len
         and not ((strict or ambiguous_offsets) and invalid_relocs)
         and not mips_jump_conflict
     )

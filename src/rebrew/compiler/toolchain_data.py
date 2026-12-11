@@ -119,6 +119,22 @@ def _shared_toolchains_manifest() -> dict[str, Any]:
     return _toolchains_manifest(TOOLCHAINS_MANIFEST)
 
 
+@lru_cache(maxsize=8)
+def _manifest_by_id(path: Path) -> dict[str, Any]:
+    """Index of manifest rows by ``id`` for read-only per-profile lookups."""
+    return {entry["id"]: entry for entry in _toolchains_manifest(path)["toolchains"]}
+
+
+def manifest_entry(profile_id: str) -> dict[str, Any] | None:
+    """The vendored manifest row for *profile_id*, or ``None``.
+
+    Read-only internal projection: the row is the shared cached dict's
+    entry, never a copy, for callers that only read fields. Keyed by the
+    current :data:`TOOLCHAINS_MANIFEST` path so a swapped file re-reads.
+    """
+    return _manifest_by_id(TOOLCHAINS_MANIFEST).get(profile_id)
+
+
 def toolchains_manifest() -> dict[str, Any]:
     """The vendored recompile-toolchains manifest, checked against its pinned sha256.
 
@@ -131,7 +147,6 @@ def toolchains_manifest() -> dict[str, Any]:
     return deepcopy(_shared_toolchains_manifest())
 
 
-@lru_cache(maxsize=1)
 def manifest_sources() -> Mapping[str, ToolchainSource]:
     """The pinned source of every profile in the vendored manifest.
 
@@ -140,8 +155,13 @@ def manifest_sources() -> Mapping[str, ToolchainSource]:
     ``update``) verify built images' pins. ``layout`` and ``host_dir`` stay
     empty: images unpack in the recompile-toolchains Dockerfile.
     """
+    return _manifest_sources(TOOLCHAINS_MANIFEST)
+
+
+@lru_cache(maxsize=8)
+def _manifest_sources(path: Path) -> Mapping[str, ToolchainSource]:
     sources: dict[str, ToolchainSource] = {}
-    for entry in _shared_toolchains_manifest()["toolchains"]:
+    for entry in _toolchains_manifest(path)["toolchains"]:
         pin = entry["source"]
         sources[entry["id"]] = ToolchainSource(
             url=pin["url"],
@@ -151,7 +171,6 @@ def manifest_sources() -> Mapping[str, ToolchainSource]:
     return MappingProxyType(sources)
 
 
-@lru_cache(maxsize=1)
 def pinned_sources() -> Mapping[str, ToolchainSource]:
     """The pinned source of every profile in :data:`SOURCE_LAYOUTS`.
 
@@ -160,9 +179,14 @@ def pinned_sources() -> Mapping[str, ToolchainSource]:
     directory: ``rebrew/<family>:<dir>`` builds from ``<family>/<dir>``
     (``build.sh`` tag rule).
     """
+    return _pinned_sources(TOOLCHAINS_MANIFEST)
+
+
+@lru_cache(maxsize=8)
+def _pinned_sources(path: Path) -> Mapping[str, ToolchainSource]:
     from rebrew.compiler.toolchain import ToolchainError
 
-    published = {entry["id"]: entry for entry in _shared_toolchains_manifest()["toolchains"]}
+    published = _manifest_by_id(path)
     sources: dict[str, ToolchainSource] = {}
     for name, layout in SOURCE_LAYOUTS.items():
         entry = published.get(name)

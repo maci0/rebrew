@@ -2661,9 +2661,9 @@ def declared_target(spec: Any) -> tuple[str, int] | None:
     when either is unknown, or for a 16-bit x86 target (its OMF and MZ objects
     carry no machine field).
     """
-    from rebrew.compiler.toolchain_data import toolchains_manifest
+    from rebrew.compiler.toolchain_data import manifest_entry
 
-    row = next((r for r in toolchains_manifest()["toolchains"] if r["id"] == spec.name), None)
+    row = manifest_entry(spec.name)
     arch = row.get("arch") if row is not None else None
     bits = spec.bits if spec.bits is not None else (row.get("bits") if row is not None else None)
     if not isinstance(arch, str) or not isinstance(bits, int) or arch == "x86_16":
