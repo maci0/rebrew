@@ -670,8 +670,25 @@ let lazyViewsPromise = null;
 function viewsChunkReady() {
   return typeof loadSections === "function";
 }
+// A dynamic import() has no priority knob, so the chunk (3789 B br) fetched
+// on first intent rode at default priority behind whatever else the browser
+// was doing. A modulepreload link inserted at that same intent fetches it
+// at high priority and the import reuses that fetch; inserting it here (not
+// in the shell) keeps a Functions-only visit free of the chunk entirely.
+// Guarded for the stub DOM, which has neither createElement nor a head.
+function preloadLazyViews() {
+  if (!document.createElement || !document.head || !document.head.appendChild) return;
+  if (document.getElementById("views-preload")) return;
+  const link = document.createElement("link");
+  link.id = "views-preload";
+  link.rel = "modulepreload";
+  link.href = "__VIEWS_JS_URL__";
+  link.setAttribute("fetchpriority", "high");
+  document.head.appendChild(link);
+}
 async function ensureLazyViews() {
   if (viewsChunkReady()) return true;
+  preloadLazyViews();
   lazyViewsPromise ??= import("__VIEWS_JS_URL__").then(() => viewsChunkReady());
   try {
     return await lazyViewsPromise;

@@ -3092,7 +3092,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11203), ("br", 9980), ("gzip", None)],
+        [("zstd", 11312), ("br", 10062), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -4123,6 +4123,15 @@ class TestHostValidation:
         assert "renderHistory" in views_js
         assert "renderSections" not in js
         assert f'import("{VIEWS_JS_URL}")' in js
+        # First intent raises the chunk fetch to high priority: ensureLazyViews
+        # inserts a modulepreload link (fetchpriority=high) for the hashed URL
+        # before importing, since import() itself takes no priority. The shell
+        # carries no modulepreload (asserted above), so a Functions-only visit
+        # still downloads none of the chunk.
+        assert 'link.rel="modulepreload"' in js
+        assert f'link.href="{VIEWS_JS_URL}"' in js
+        assert 'link.setAttribute("fetchpriority","high")' in js
+        assert "preloadLazyViews()" in js
 
     @pytest.mark.parametrize(
         ("path", "accept", "encoding", "prefix", "raw_attr"),
