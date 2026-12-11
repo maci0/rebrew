@@ -320,12 +320,17 @@ def make_coff_obj(
     assert len(sec_hdr) == 40
 
     # --- Relocation records ---
-    reloc_bytes_out = b""
-    for i, (offset, rtype, _name) in enumerate(relocs):
+    # Join once: bytes ``+=`` per record copied the whole prefix each time.
+    reloc_parts = [
         # Symbol index: 0 is the function; reloc i targets symbol i + 1.
-        reloc_bytes_out += struct.pack("<IIH", offset, i + 1, rtype)
-    for i, (offset, rtype, _value) in enumerate(label_relocs):
-        reloc_bytes_out += struct.pack("<IIH", offset, first_label + i, rtype)
+        struct.pack("<IIH", offset, i + 1, rtype)
+        for i, (offset, rtype, _name) in enumerate(relocs)
+    ]
+    reloc_parts += [
+        struct.pack("<IIH", offset, first_label + i, rtype)
+        for i, (offset, rtype, _value) in enumerate(label_relocs)
+    ]
+    reloc_bytes_out = b"".join(reloc_parts)
     assert len(reloc_bytes_out) == reloc_bytes
 
     # --- Symbol table ---
@@ -336,15 +341,18 @@ def make_coff_obj(
             return struct.pack("<8sIhHBB", name_field, value, section, symtype, storage, 0)
         return struct.pack("<IIIhHBB", 0, strtab_offsets[name], value, section, symtype, storage, 0)
 
-    symtab = _symbol(func_symbol, func_value, 1, 0x20, _EXTERNAL)
-    for _, _, name in relocs:
-        symtab += _symbol(name, 0, 0, 0, _EXTERNAL)
-    for name, value in extra_funcs:
-        symtab += _symbol(name, value, 1, 0x20, _EXTERNAL)
-    for name, value in section_symbols:
-        symtab += _symbol(name, value, 1, 0x20, _STATIC)
-    for i, (_offset, _rtype, value) in enumerate(label_relocs):
-        symtab += _symbol(f"$L{i}", value, 1, 0, _STATIC)
+    symtab = b"".join(
+        [
+            _symbol(func_symbol, func_value, 1, 0x20, _EXTERNAL),
+            *(_symbol(name, 0, 0, 0, _EXTERNAL) for _, _, name in relocs),
+            *(_symbol(name, value, 1, 0x20, _EXTERNAL) for name, value in extra_funcs),
+            *(_symbol(name, value, 1, 0x20, _STATIC) for name, value in section_symbols),
+            *(
+                _symbol(f"$L{i}", value, 1, 0, _STATIC)
+                for i, (_offset, _rtype, value) in enumerate(label_relocs)
+            ),
+        ]
+    )
 
     return file_hdr + sec_hdr + padded_code + reloc_bytes_out + symtab + strtab
 
@@ -454,20 +462,22 @@ def make_macho_ppc_obj(
 
 def make_lib_archive(members: list[tuple[str, bytes]]) -> bytes:
     """Build a minimal COFF ``.lib`` archive from member name/bytes pairs."""
-    out = b"!<arch>\n"
+    # Collect parts and join once: bytes ``+=`` in the loop copied the whole
+    # archive per member (quadratic in member count/size).
+    parts: list[bytes] = [b"!<arch>\n"]
     for name, data in members:
         name_field = (name + "/").encode("ascii")[:15].ljust(16, b" ")
-        out += name_field
-        out += b"0".ljust(12, b" ")  # timestamp
-        out += b"0".ljust(6, b" ")  # owner
-        out += b"0".ljust(6, b" ")  # group
-        out += b"100644".ljust(8, b" ")  # mode
-        out += f"{len(data):<10}".encode("ascii")  # size
-        out += b"`\n"
-        out += data
+        parts.append(name_field)
+        parts.append(b"0".ljust(12, b" "))  # timestamp
+        parts.append(b"0".ljust(6, b" "))  # owner
+        parts.append(b"0".ljust(6, b" "))  # group
+        parts.append(b"100644".ljust(8, b" "))  # mode
+        parts.append(f"{len(data):<10}".encode("ascii"))  # size
+        parts.append(b"`\n")
+        parts.append(data)
         if len(data) % 2:
-            out += b"\n"
-    return out
+            parts.append(b"\n")
+    return b"".join(parts)
 
 
 def _elf_hash(name: str) -> int:
