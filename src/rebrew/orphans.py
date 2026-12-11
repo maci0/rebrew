@@ -154,7 +154,11 @@ def _support_was_stored(cfg: Any, stored: str, module: str) -> bool:
 
 
 def find_orphans(
-    cfg: Any, *, scanned: Sequence[Path] | None = None
+    cfg: Any,
+    *,
+    scanned: Sequence[Path] | None = None,
+    fn_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> tuple[list[tuple[str, int, str]], list[tuple[str, int, str]]]:
     """Return ``(function_orphans, data_orphans)`` as ``(module, va, store)`` triples.
 
@@ -177,6 +181,10 @@ def find_orphans(
 
     *scanned* is a :func:`rebrew.source.discovery.scan_files` result for
     ``cfg.reversed_dir``; the walk runs only when a caller has none.
+
+    Pass *fn_entries* / *data_entries* when the caller already loaded the
+    stores (for example :func:`manage_orphans` before :func:`orphan_dicts`)
+    so the classification does not re-read them.
     """
     import os
     import unicodedata
@@ -186,7 +194,12 @@ def find_orphans(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_library_headers, iter_sources
-    from rebrew.utils import posix_dir_prefix, read_source_text, resolved_path
+    from rebrew.utils import (
+        detect_source_encoding,
+        posix_dir_prefix,
+        read_source_text,
+        resolved_path,
+    )
 
     # known_vas is the safety net that keeps unreversed-but-real functions
     # from looking like orphans.  An unreadable inventory must fail closed:
@@ -227,8 +240,10 @@ def find_orphans(
             mod_keys[module] = mkey
         return mkey == target_key
 
-    fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    if fn_entries is None:
+        fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    if data_entries is None:
+        data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
 
     fn_candidates = {
         (module, va)
@@ -361,7 +376,15 @@ def find_orphans(
                             break
                 if not hit:
                     continue
-            text, _encoding = read_source_text(path)
+                # Decode the bytes already in hand; read_source_text would
+                # re-open the file (its memo is cold for this path).
+                encoding = detect_source_encoding(raw)
+                text = raw.decode(encoding, errors="replace")
+            else:
+                try:
+                    text, _encoding = read_source_text(path)
+                except OSError:
+                    continue
             syntax = address_comments_for_file(path, project_root=cfg.root)
             for anchor in parse_address_anchors(text, syntax=syntax):
                 key = (anchor.module, anchor.va)
@@ -400,12 +423,17 @@ def split_prunable(
     data_orphans: list[tuple[str, int, str]],
     *,
     include_matched: bool = False,
+    orphan_rows: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Split orphans into the prunable subset (held-back matched excluded).
 
     Shared by the ``orphans prune`` path and ``verify --prune-orphans`` so
     both hold back earned function results and byte-verified data unless
     *include_matched*.
+
+    Pass *orphan_rows* when the caller already built :func:`orphan_dicts`
+    output for the same triples, so prune does not reload metadata and
+    rebuild the rows a second time.
 
     Raises :class:`OrphanInventoryError` when the target has no function
     inventory: :func:`find_orphans` reads a missing one as empty, which
@@ -420,9 +448,8 @@ def split_prunable(
         )
     # Historical transitions survive source retirement; explicit drop is the
     # operation for intentionally discarding that evidence.
-    orphans = [
-        row for row in orphan_dicts(cfg, fn_orphans, data_orphans) if not row.get("history_count")
-    ]
+    rows = orphan_rows if orphan_rows is not None else orphan_dicts(cfg, fn_orphans, data_orphans)
+    orphans = [row for row in rows if not row.get("history_count")]
     if include_matched:
         return orphans
     return [
@@ -437,6 +464,9 @@ def orphan_dicts(
     cfg: Any,
     fn_orphans: list[tuple[str, int, str]],
     data_orphans: list[tuple[str, int, str]],
+    *,
+    fn_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Render orphan tuples as ``{module, va, store, status}`` dicts.
 
@@ -444,12 +474,19 @@ def orphan_dicts(
     *status* is looked up in that store (empty string when the block carries
     none), so a caller can hold back earned statuses without re-reading the
     metadata itself.
+
+    Pass *fn_entries* / *data_entries* when already loaded for the same
+    call path so status and history are not fetched a second time.
     """
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False) if fn_orphans else {}
-    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
+    if fn_entries is None:
+        fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False) if fn_orphans else {}
+    if data_entries is None:
+        data_entries = (
+            load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
+        )
     dicts = []
     for module, va, store in fn_orphans + data_orphans:
         entry = (data_entries if store == "rebrew-data.toml" else fn_entries).get((module, va), {})
@@ -531,7 +568,13 @@ def manage_orphans(
     # Earned orphans (EXACT/RELOC/PROVEN with no source binding) are held back:
     # split_prunable is the shared gate with verify --prune-orphans.
     try:
-        doomed = split_prunable(cfg, fn_orphans, data_orphans, include_matched=include_matched)
+        doomed = split_prunable(
+            cfg,
+            fn_orphans,
+            data_orphans,
+            include_matched=include_matched,
+            orphan_rows=orphans,
+        )
     except OrphanInventoryError as exc:
         error_exit(str(exc), json_mode=json_output)
     held_count = total - len(doomed)
