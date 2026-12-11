@@ -1558,6 +1558,20 @@ def lint_file(
                 fn_names = {a.name for a in bindings if a.is_function and a.name}
                 fast_defs: dict[str, int] | None = None
                 if fn_names and "#if" not in text:
+                    # Prefix counts per line start, built once: per-function
+                    # text.count("{", 0, ls) rescanned the whole prefix for
+                    # every function (O(functions x file size)).
+                    line_starts = [0]
+                    line_starts.extend(m.end() for m in re.finditer(r"\n", text))
+                    brace_prefix: list[tuple[int, int]] = []
+                    opens = closes = 0
+                    cursor = 0
+                    for ls in line_starts:
+                        opens += text.count("{", cursor, ls)
+                        closes += text.count("}", cursor, ls)
+                        cursor = ls
+                        brace_prefix.append((opens, closes))
+                    line_of_start = {ls: i + 1 for i, ls in enumerate(line_starts)}
                     resolved_defs: dict[str, int] = {}
                     for fname in fn_names:
                         needle = f"{fname}("
@@ -1585,10 +1599,12 @@ def lint_file(
                         if text[rp + 1 : brace].strip():
                             resolved_defs = {}
                             break
-                        if text.count("{", 0, ls) != text.count("}", 0, ls):
+                        line_no = line_of_start[ls]
+                        prefix_opens, prefix_closes = brace_prefix[line_no - 1]
+                        if prefix_opens != prefix_closes:
                             resolved_defs = {}
                             break
-                        resolved_defs[fname] = text.count("\n", 0, ls) + 1
+                        resolved_defs[fname] = line_no
                     if len(resolved_defs) == len(fn_names):
                         fast_defs = resolved_defs
                 definition_lines = (
