@@ -254,8 +254,12 @@ _LIEF_WRAP_LOCK = threading.Lock()
 
 def _wrap_lief_module(lief: Any) -> None:
     global _LIEF_WRAPPED
-    if _LIEF_WRAPPED:
-        return
+    # Fast path under the lock: an unlocked read of ``_LIEF_WRAPPED`` races the
+    # publish write under free-threading (and is the classic double-checked
+    # locking bug without a barrier).
+    with _LIEF_WRAP_LOCK:
+        if _LIEF_WRAPPED:
+            return
     import sys
     from pathlib import Path
 

@@ -109,9 +109,10 @@ class _Collector:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(
+        self._thread = threading.Thread(
             target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        ).start()
+        )
+        self._thread.start()
 
     def named(self, name: str) -> dict[str, Any]:
         with self.received:
@@ -120,13 +121,18 @@ class _Collector:
             )
             return self.spans[name]
 
+    def close(self) -> None:
+        """Stop ``serve_forever`` and join before releasing the socket."""
+        self.server.shutdown()
+        self._thread.join(timeout=5)
+        self.server.server_close()
+
 
 @pytest.fixture
 def collector() -> Any:
     sink = _Collector()
     yield sink
-    sink.server.shutdown()
-    sink.server.server_close()
+    sink.close()
 
 
 def _run_script(
@@ -5834,8 +5840,8 @@ class TestKeepAliveTimeout:
                 assert client.recv(1) == b""
         finally:
             server.shutdown()
-            server.server_close()
             serve.join(timeout=5)
+            server.server_close()
 
 
 class TestConnectionCap:
@@ -5865,8 +5871,8 @@ class TestConnectionCap:
             yield server
         finally:
             server.shutdown()
-            server.server_close()
             serve.join(timeout=5)
+            server.server_close()
             assert not serve.is_alive()
 
     def test_connection_past_the_cap_is_refused_with_the_error_envelope(
@@ -6093,8 +6099,8 @@ class TestResponseFraming:
                     chunks.append(chunk)
         finally:
             server.shutdown()
-            server.server_close()
             serve.join(timeout=5)
+            server.server_close()
         head = b"".join(chunks).partition(b"\r\n\r\n")[0].decode()
         assert "Server:" not in head
         assert head.startswith("HTTP/1.1 200 OK")
