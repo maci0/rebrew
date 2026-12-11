@@ -253,6 +253,12 @@ export RUSTC_WORKSPACE_WRAPPER :=
 # cargo ignoring both variables is unaffected.
 export RUSTUP_TOOLCHAIN := $(RUST_VERSION)
 export RUSTUP_AUTO_INSTALL := 0
+# Darwin ar stamps member mtimes from the clock unless ZERO_AR_DATE=1;
+# GNU ar already honors SOURCE_DATE_EPOCH, and the pin is a no-op there.
+# tools/ci_uv_sync.sh already exports it for direct CI syncs; export it
+# here so every recipe shell (make build / sdist-check / C gates) pins
+# the same clock posture, and dist/rebrew.buildinfo can record it.
+export ZERO_AR_DATE := 1
 
 help:
 	@printf '%s\n' \
@@ -2016,6 +2022,7 @@ build: warn-uv-version
 	  echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."; \
 	  echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."; \
 	  echo "UV_NO_CONFIG=1"; \
+	  echo "ZERO_AR_DATE=1"; \
 	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_*)"; \
 	  echo "uv=$$uv_ver"; \
 	  echo "uv-version=$(UV_VERSION)"; \

@@ -238,6 +238,24 @@ class TestCiPins:
         assert "export RUSTUP_TOOLCHAIN := $(RUST_VERSION)" in text
         assert "export RUSTUP_AUTO_INSTALL := 0" in text
 
+    def test_makefile_pins_zero_ar_date_for_every_recipe(self) -> None:
+        """``make build`` / ``sdist-check`` must pin Darwin ``ar`` dates too.
+
+        ``tools/ci_uv_sync.sh`` and the C gates already set ``ZERO_AR_DATE=1``,
+        but ``uv build`` under ``make build`` / ``sdist-check`` inherited the
+        caller's value (or none): on Darwin, ``ar`` then stamped member mtimes
+        from the wall clock under one uv cache key while buildinfo recorded
+        only the sync helper's pin. Export it beside ``UV_NO_CONFIG`` /
+        ``RUSTFLAGS`` so every recipe shell carries the same clock posture,
+        and record it in ``dist/rebrew.buildinfo``.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "export ZERO_AR_DATE := 1" in text
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert 'echo "ZERO_AR_DATE=1"' in build
+        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        assert "export ZERO_AR_DATE=1" in helper
+
     def test_uv_cache_key_covers_the_rust_pin(self) -> None:
         """``python-flirt`` compiles from its sdist with cargo during sync.
 
@@ -3355,6 +3373,7 @@ class TestCiPins:
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."' in build
         assert 'echo "RUSTFLAGS=--remap-path-prefix=<build-dir>=."' in build
+        assert 'echo "ZERO_AR_DATE=1"' in build
         assert "$(CURDIR)=." not in build.split('echo "name=rebrew"', 1)[1]
 
     def test_tools_helpers_run_on_the_pinned_interpreter(self) -> None:
