@@ -979,6 +979,10 @@ set(CMAKE_C_FLAGS_INIT "")
 foreach(config DEBUG RELEASE MINSIZEREL RELWITHDEBINFO)
   set(CMAKE_C_FLAGS_${config}_INIT "")
 endforeach()
+# Reproducibility: CMake MSVC Debug defaults inject /Zi (PDB path in
+# every object); pin embedded debug info to /Z7 so objects stay
+# path-free and byte-comparable across checkouts.
+set(CMAKE_C_FLAGS_DEBUG_INIT "/Z7")
 set(CMAKE_INCLUDE_FLAG_C "-I")
 set(CMAKE_LINK_LIBRARY_FLAG "")
 set(CMAKE_C_COMPILE_OBJECT "<CMAKE_C_COMPILER> <DEFINES> <INCLUDES> <FLAGS> -c -o<OBJECT> <SOURCE>")

@@ -109,16 +109,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-unoptimized-check
       - name: C optimized check
         shell: bash
         run: |
           set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-optimized-check
       - name: C sanitizer check
         shell: bash
         run: |
           set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make c-sanitizer-check
       - name: C compile cost check
         # Blocks >25% CPU growth (MAX_GROWTH in tools/c_compile_cost.py)
