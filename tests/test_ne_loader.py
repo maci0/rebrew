@@ -288,6 +288,16 @@ class TestProbeIsCode:
         entry = bytes.fromhex("1e 58 90 45 55 8b ec") + _CODE
         assert probe_is_code(entry, 0, len(entry)) is True
 
+    def test_truncated_name_string_is_not_a_name_string(self) -> None:
+        """A length byte promising bytes past EOF is no Borland name string."""
+        from rebrew.formats.ne_loader import _looks_like_name_string, _segment_content_start
+
+        assert _looks_like_name_string(b"", 0) is False
+        assert _looks_like_name_string(b"\x05ab", 0) is False
+        assert _looks_like_name_string(b"\x03abc", 0) is True
+        assert _segment_content_start(b"\x01\x00", 1) == 2
+        assert _segment_content_start(b"\x01\x00\x01A", 1) == 4
+
     def test_marker_only_skipped_with_index(self) -> None:
         # With the segment index supplied, the [index\x00] marker is skipped,
         # so a data segment resembling it is not code.

@@ -315,12 +315,16 @@ def _css_selectors(css: str) -> set[str]:
         header = css[pos:open_at].strip()
         depth = 1
         close_at = open_at + 1
-        while depth:
+        while close_at < len(css) and depth:
             if css[close_at] == "{":
                 depth += 1
             elif css[close_at] == "}":
                 depth -= 1
             close_at += 1
+        if depth:
+            # Unbalanced tail (like _reduce_rules' truncated rule): stop
+            # rather than index past the end looking for a close brace.
+            return selectors
         if header.startswith("@media"):
             selectors |= _css_selectors(css[open_at + 1 : close_at - 1])
         elif header:
@@ -449,6 +453,10 @@ def _reduce_rules(css: str, keep: Callable[[str], str | None]) -> str:
                 elif css[j] == "}":
                     depth -= 1
                 j += 1
+            if depth:
+                # Unbalanced tail: drop the truncated media block rather
+                # than slice off its last byte and invent a close brace.
+                break
             inner = css[brace + 1 : j - 1]
             kept_inner = _reduce_rules(inner, keep)
             if kept_inner:

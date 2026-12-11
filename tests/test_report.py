@@ -1404,6 +1404,18 @@ class TestChromeTokens:
             precompress(plain_table.encode(), "gzip") or b""
         )
 
+    def test_css_selectors_tolerates_unbalanced_tail(self) -> None:
+        """An unbalanced brace stops collection instead of indexing past EOF."""
+        from rebrew.coverage.report import _css_selectors, _reduce_rules
+
+        assert _css_selectors("a{b:c}") == {"a"}
+        assert _css_selectors("a{b:c") == set()
+        assert _css_selectors("a{}b{") == {"a"}
+        assert _css_selectors("@media x{a{b:c}") == set()
+        assert _css_selectors("@media x{a{b:c}}") == {"a"}
+        assert _reduce_rules("@media x{a{b:c}b{d:e}", lambda s: s) == ""
+        assert _reduce_rules("@media x{a{b:c}}", lambda s: s) == "@media x{a{b:c}}"
+
     def test_every_stylesheet_variant_keeps_focus_and_target_rules(self) -> None:
         """No variant silently drops the rules keyboard and pointer users need.
 

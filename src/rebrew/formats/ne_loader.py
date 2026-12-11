@@ -142,8 +142,10 @@ SWEEP_DECODE_PER_BYTE = 16
 def _looks_like_name_string(data: bytes, off: int) -> bool:
     """True when *off* starts a length-prefixed printable string (Borland
     segment-name convention: ``\\xNN`` followed by *NN* ASCII chars)."""
+    if not 0 <= off < len(data):
+        return False
     ln = data[off]
-    if not (1 <= ln <= 40):
+    if not (1 <= ln <= 40) or off + 1 + ln > len(data):
         return False
     return all(0x20 <= c < 0x7F for c in data[off + 1 : off + 1 + ln])
 
