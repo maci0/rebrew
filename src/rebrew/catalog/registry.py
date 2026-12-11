@@ -231,7 +231,7 @@ def build_function_registry(
     iat_vas = iat_slot_vas(bin_path) if bin_path and Path(bin_path).is_file() else set()
 
     # --- Discovery inventory ---
-    r2_bogus = set(getattr(cfg, "r2_bogus_vas", [])) if cfg else set()
+    r2_bogus = set(getattr(cfg, "r2_bogus_vas", []) or ()) if cfg else set()
     iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ()) if cfg else frozenset()
     exports: dict[int, str] = cfg.dll_exports if cfg else {}
 

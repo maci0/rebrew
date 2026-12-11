@@ -50,6 +50,15 @@ class TestBuildFunctionRegistry:
         assert registry[0x2000]["detected_by"] == ["exports"]
         assert (registry[0x2000]["canonical_size"], registry[0x2000]["size_reason"]) == (0, "none")
 
+    def test_none_r2_bogus_vas_reads_as_empty(self) -> None:
+        # A mock cfg may carry None for the list fields; the single-VA
+        # lookup already reads None as empty, so the full walk must too.
+        registry = build_function_registry(
+            [{"va": 0x1000, "size": 100, "name": "fn_a"}],
+            _cfg(r2_bogus_vas=None),
+        )
+        assert registry[0x1000]["canonical_size"] == 100
+
     def test_r2_bogus_vas_skipped(self) -> None:
         funcs = [
             {"va": 0x1000, "size": 100, "name": "fn_a"},

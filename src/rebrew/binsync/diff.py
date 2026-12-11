@@ -34,6 +34,7 @@ lazy from rebrew.binsync.state import (
     remote_sync_records,
     sync_health,
     sync_health_messages,
+    sync_record_in_module,
 )
 lazy from rebrew.utils import TerminalTable, fold_ident, preset_module_key, strip_body
 
@@ -88,10 +89,7 @@ def main(
     local_records = local_sync_records(cfg, list(local_by_va.values()))
     if wanted_module is not None:
         local_records = {
-            k: v
-            for k, v in local_records.items()
-            if k.split(".", 1)[0] not in {"function", "global"}
-            or k.split(".", 1)[1].rsplit(".", 1)[0] == wanted_module
+            k: v for k, v in local_records.items() if sync_record_in_module(k, wanted_module)
         }
     # comments={} : diff does not compare instruction comments, and note/ghidra
     # already sit on funcs_by_va from load_binsync_state — skip a second read.

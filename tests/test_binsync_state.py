@@ -561,6 +561,25 @@ class TestNegativeSizesReadAsSizeless:
         assert fields["a"]["size"] == 0
 
 
+class TestSyncRecordInModule:
+    def test_malformed_keys_do_not_raise(self) -> None:
+        from rebrew.binsync.state import _sync_identity, sync_record_in_module
+
+        assert _sync_identity("nodot") is None
+        assert _sync_identity("function.0x1") is None
+        assert _sync_identity("function.SERVER.nothex") is None
+        assert sync_record_in_module("function.0x1", "SERVER")
+        assert sync_record_in_module("nodot", "SERVER")
+
+    def test_module_matches_canonically(self) -> None:
+        from rebrew.binsync.state import sync_record_in_module
+
+        assert sync_record_in_module("function.server.0x1", "SERVER")
+        assert sync_record_in_module("global.SERVER.0x2", "SERVER")
+        assert sync_record_in_module("struct.Foo", "SERVER")
+        assert not sync_record_in_module("function.OTHER.0x1", "SERVER")
+
+
 class TestNormalizeStackVars:
     # Negative/truncating stack-var sizes read as zero (see class above).
     def test_negative_and_truncating_sizes_become_zero(self) -> None:

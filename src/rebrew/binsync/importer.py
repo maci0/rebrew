@@ -68,6 +68,7 @@ lazy from rebrew.binsync.state import (
     sync_health,
     sync_health_messages,
     sync_origin,
+    sync_record_in_module,
     sync_value_hash,
     type_aliases,
 )
@@ -1315,10 +1316,7 @@ def import_state(
         after_sync = local_sync_records(cfg, type_records=type_records)
         if wanted_module is not None:
             after_sync = {
-                k: v
-                for k, v in after_sync.items()
-                if k.split(".", 1)[0] not in {"function", "global"}
-                or k.split(".", 1)[1].rsplit(".", 1)[0] == wanted_module
+                k: v for k, v in after_sync.items() if sync_record_in_module(k, wanted_module)
             }
         record_sync_origins(cfg, state_dir, before_sync, after_sync, incoming_sync)
         for key, fields in after_sync.items():

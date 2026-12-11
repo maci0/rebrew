@@ -59,11 +59,32 @@ _GHIDRA_PREFIX = "[rebrew:ghidra]"
 
 def _sync_identity(key: str) -> tuple[str, str, int] | None:
     """Parse ``<kind>.<module>.<hex-va>``; ``None`` for non-function/global keys."""
-    kind, identity = key.split(".", 1)
-    if kind not in {"function", "global"}:
+    kind, dot, identity = key.partition(".")
+    if not dot or kind not in {"function", "global"}:
         return None
-    module, address = identity.rsplit(".", 1)
-    return kind, nfc_module(module), int(address, 16)
+    module, dot, address = identity.rpartition(".")
+    if not dot:
+        return None
+    try:
+        return kind, nfc_module(module), int(address, 16)
+    except ValueError:
+        return None
+
+
+def sync_record_in_module(key: str, wanted_module: str) -> bool:
+    """Whether sync *key* passes a ``--module`` filter for *wanted_module*.
+
+    Non-function/global records (types) always pass. A malformed
+    function/global key (no ``.<module>.<va>`` tail) cannot prove it belongs
+    to another module, so it passes too — the same fail-open shape the
+    inline ``split`` filters had, without their ``IndexError`` on dotless
+    tails. *wanted_module* is already canonical (:func:`preset_module_key`);
+    the parsed module is canonicalized the same way, so a key stored as
+    ``function.server.0x1`` still matches ``SERVER``."""
+    parsed = _sync_identity(key)
+    if parsed is None:
+        return True
+    return preset_module_key(parsed[1]) == wanted_module
 
 
 def _sync_metadata_entry(
