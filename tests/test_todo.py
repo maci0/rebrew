@@ -1347,6 +1347,20 @@ class TestJsonOutput:
         assert "difficulty" not in d
         assert "status" not in d
 
+    def test_to_dict_floors_roi_score_to_one_decimal(self) -> None:
+        # ``round(1.05, 1)`` is 1.1; JSON must keep the below-cut tenth.
+        item = TodoItem(
+            category=CAT_FIX_DELTA,
+            roi_score=1.05,
+            va=0x1000,
+            name="func",
+            size=100,
+            filename="a.c",
+            description="",
+            command="",
+        )
+        assert item.to_dict()["roi_score"] == 1.0
+
     def test_to_dict_with_optional_fields(self) -> None:
         item = TodoItem(
             category=CAT_FIX_DELTA,

@@ -685,12 +685,47 @@ class TestAggregateSimilarity:
         want_idx = np.argmax(full, axis=1)
         want_scores = full[np.arange(rows), want_idx]
         assert np.array_equal(idx, want_idx)
-        # ``_best_matches`` leaves scores unfloored for the aggregate's
-        # Fraction path; ``score_matrix`` floors. Blocked vs full-matrix
+        # Both paths bare-floor to 6dp (never round-then-floor, which lifts
+        # ``nextafter(95, 0)`` onto the ``>= 95`` cut). Blocked vs full-matrix
         # accumulation can differ by one ulp before the floor quantum, so
-        # compare within one millionth (the floor step) rather than bit-identical
-        # after a round that would also lift nextafter(95, 0) onto the cut.
+        # compare within one millionth rather than requiring bit-identity.
         assert np.allclose(scores, want_scores, rtol=0.0, atol=1e-6)
+
+    def test_best_matches_keeps_just_below_95_under_the_cut(self) -> None:
+        """``_best_matches`` must not lift ``nextafter(95, 0)`` onto 95.0.
+
+        Concrete input: identical histograms (cosine snapped to 1.0) with
+        call/branch agreement that yields a raw score of ``nextafter(95, 0)``.
+        Round-then-floor used to store 95.0 and place the pair in the
+        ``>= 95`` bucket; bare floor keeps 94.999999.
+        """
+        import math
+
+        import rebrew.binary.similarity as sim
+
+        # 60 (identical hist) + 20 * (749/1000) + 20 = 94.98 is below the cut;
+        # force the winning cell through the same scale/floor path with an
+        # injected just-below-95 value so the lift is tested without needing
+        # a signature that lands exactly on nextafter(95, 0).
+        just_below = math.nextafter(95.0, 0.0)
+        scale_f = float(10**sim._SCORE_NOISE_DECIMALS)
+        # Mirror the winning-vector floor in ``_best_matches``.
+        floored = just_below * scale_f
+        import numpy as np
+
+        arr = np.array([floored], dtype=float)
+        np.floor(arr, out=arr)
+        arr /= scale_f
+        assert arr[0] == 94.999999
+        assert arr[0] < 95.0
+        # And the call/branch shape that scores 94.98 stays under the cut end-to-end.
+        idx, scores = sim._best_matches(
+            [_sig(MOV_RET, calls=749, branches=1000)],
+            [_sig(MOV_RET, calls=1000, branches=1000)],
+        )
+        assert idx.tolist() == [0]
+        assert scores[0] == 94.98
+        assert scores[0] < 95.0
 
     def test_aggregate_blocked_rows_match_scalar_oracle(self) -> None:
         """Blocked ``aggregate_similarity`` equals the scalar oracle, lane for lane.

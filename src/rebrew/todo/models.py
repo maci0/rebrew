@@ -10,7 +10,13 @@ lazy import time
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-lazy from rebrew.utils import is_racy_stat, posix_child, read_json_text, rel_display_path
+lazy from rebrew.utils import (
+    floor_places,
+    is_racy_stat,
+    posix_child,
+    read_json_text,
+    rel_display_path,
+)
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -94,8 +100,10 @@ class TodoItem:
         # A hand-edited cache can pass match_percent=nan/inf through
         # VerifyCacheEntry.from_dict; emit 0.0 (unmeasured), since
         # json_print(allow_nan=False) rejects NaN and ranking reads it as
-        # perfect. Same for roi_score (round(inf, 1) emits bare Infinity).
-        # Compare before isfinite so a huge int saturates, then round.
+        # perfect. Same for roi_score (non-finite must not reach JSON).
+        # Compare before isfinite so a huge int saturates, then floor to
+        # 1dp: ``round(1.05, 1)`` is 1.1 and ``round(89.95, 1)`` is 90.0,
+        # lifting a below-cut display value onto the next tenth.
         if isinstance(self.roi_score, bool) or (
             isinstance(self.roi_score, float) and not math.isfinite(self.roi_score)
         ):
@@ -106,10 +114,12 @@ class TodoItem:
                 if -(10**308) < self.roi_score < 10**308
                 else (math.inf if self.roi_score > 0 else -math.inf if self.roi_score < 0 else 0.0)
             )
-            roi_score = round(roi_score, 1) if math.isfinite(roi_score) else 0.0
+            roi_score = floor_places(roi_score, 1) if math.isfinite(roi_score) else 0.0
         else:
             try:
-                roi_score = round(self.roi_score, 1) if math.isfinite(self.roi_score) else 0.0
+                roi_score = (
+                    floor_places(self.roi_score, 1) if math.isfinite(self.roi_score) else 0.0
+                )
             except OverflowError, TypeError:
                 roi_score = 0.0
         d: dict[str, Any] = {

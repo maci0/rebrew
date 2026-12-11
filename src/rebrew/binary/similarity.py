@@ -219,7 +219,7 @@ def _score_block(
     *,
     round_floor: bool = True,
 ) -> None:
-    """Finish one row-block of raw dot products into rounded 0-100 scores in place."""
+    """Finish one row-block of raw dot products into floored 0-100 scores in place."""
 
     norms = np.multiply.outer(na_rows, nb)
     np.divide(block, norms, out=block, where=norms > 0)
@@ -311,17 +311,17 @@ def _best_matches(
         # Floor is monotone, so an earlier column can only tie the raw argmax
         # after 6-decimal flooring if it lies within 2e-6 of raw_max. Floor
         # only those rare near-tie rows in full; floor the winning vector once.
+        # Bare floor (like ``_score_block``): round-then-floor lifts
+        # ``nextafter(95, 0)`` onto the ``>= 95`` bucket / ``--min-score`` cut.
         tie_rows = np.flatnonzero(np.count_nonzero(block >= (raw_max[:, None] - 2e-6), axis=1) > 1)
         if tie_rows.size:
             sub = block[tie_rows]
             sub *= scale_f
-            np.round(sub, 6, out=sub)
             np.floor(sub, out=sub)
             sub /= scale_f
             idx[tie_rows] = np.argmax(sub, axis=1)
             raw_max = block[row_ar, idx]
         raw_max *= scale_f
-        np.round(raw_max, 6, out=raw_max)
         np.floor(raw_max, out=raw_max)
         raw_max /= scale_f
         best_idx[rows] = idx
