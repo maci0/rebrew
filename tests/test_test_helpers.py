@@ -2024,10 +2024,12 @@ class TestSizeMismatchMatchPercentNone:
     ) -> None:
         # A percent within float tolerance of 100.0 (99.99999% of a 10M-byte
         # prefix) must not claim all common bytes matched when one differs.
+        # The gate reads match_count, not the size, so a small prefix with the
+        # same near-100 percent exercises it without wrapping megabytes of hex.
         from rebrew.compiler.compile import CompareResult
         from rebrew.verify.test import _print_compare_result
 
-        n = 2_000_000
+        n = 10_000
         obj = bytearray(b"\x90" * (n - 1))
         obj[5000] = 0
         cmp = CompareResult(

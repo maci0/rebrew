@@ -31,6 +31,7 @@ from typing import Any
 lazy from collections.abc import Mapping
 
 import pytest
+from collect_inventory import collect_only
 from session_cache import build_once
 from stmt_walk import iter_statements
 
@@ -834,45 +835,18 @@ class TestCollectedTestFiles:
     def test_every_test_file_is_collected_or_named_skipped(
         self, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
-        import subprocess
-
-        def _collect(_directory: Path) -> dict[str, list[str]]:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    "tests",
-                    "--collect-only",
-                    "-q",
-                    "-rs",
-                    "-p",
-                    "no:cacheprovider",
-                    "-p",
-                    "no:xdist",
-                    "-p",
-                    "no:slipcover",
-                ],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=600,
-                check=False,
-            )
-            assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-            out = result.stdout + result.stderr
-            collected = sorted(
-                {
-                    line.split("::", 1)[0]
-                    for line in out.splitlines()
-                    if line.startswith("tests/") and "::" in line
-                }
-            )
-            skipped = sorted(set(re.findall(r"SKIPPED \[\d+\] (tests/\S+?):\d+:", out)))
-            return {"collected": collected, "skipped": skipped}
-
-        _, inventory = build_once(tmp_path_factory, "test-collection-inventory", _collect)
-        accounted = set(inventory["collected"]) | set(inventory["skipped"])
+        output = collect_only(tmp_path_factory)
+        out = str(output["stdout"]) + str(output["stderr"])
+        assert output["returncode"] == 0, (
+            str(output["stdout"])[-2000:] + str(output["stderr"])[-2000:]
+        )
+        collected = {
+            line.split("::", 1)[0]
+            for line in out.splitlines()
+            if line.startswith("tests/") and "::" in line
+        }
+        skipped = set(re.findall(r"SKIPPED \[\d+\] (tests/\S+?):\d+:", out))
+        accounted = collected | skipped
         files = {
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "tests").rglob("*.py")

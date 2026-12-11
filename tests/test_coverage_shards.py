@@ -9,6 +9,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from collect_inventory import collect_only
 
 import tools.coverage_shards as shards
 from tools.coverage_shards import (
@@ -869,7 +870,9 @@ def _whole_module_importorskip_modules(path: Path) -> set[str]:
     return found
 
 
-def test_pytest_collection_contains_every_declared_test() -> None:
+def test_pytest_collection_contains_every_declared_test(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     # AST proves a def could be collected; --collect-only proves this pytest
     # + config lists it (a renamed collection rule would pass the AST check).
     # Whole-module importorskip files with an absent extra collect zero and
@@ -878,40 +881,13 @@ def test_pytest_collection_contains_every_declared_test() -> None:
     # by name rather than exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
     files = discover_test_files(root / "tests")
-    # Overlap pytest --collect-only subprocess with the AST scan on another core.
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "tests/",
-            "--collect-only",
-            "-q",
-            "-p",
-            "no:xdist",
-            "-p",
-            "no:slipcover",
-            "-p",
-            "no:cacheprovider",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=root,
-    )
     declared: set[str] = set()
-    try:
-        for path in files:
-            declared |= _collectable_declared_tests(path)
-        stdout, stderr = proc.communicate(timeout=300)
-    except BaseException:
-        proc.kill()
-        proc.wait()
-        raise
+    for path in files:
+        declared |= _collectable_declared_tests(path)
+    output = collect_only(tmp_path_factory)
+    stdout, stderr = str(output["stdout"]), str(output["stderr"])
     assert declared, "no collectable declared tests found"
-    assert proc.returncode == 0, stdout[-2000:] + stderr[-2000:]
+    assert output["returncode"] == 0, stdout[-2000:] + stderr[-2000:]
     collected: set[str] = set()
     for line in stdout.splitlines():
         line = line.strip()
