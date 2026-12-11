@@ -592,22 +592,29 @@ def load_verify_info(
     if not isinstance(entries, dict) or not entries:
         return None
 
+    from rebrew.metadata.document import canonical_va_key
+
     passed = 0
     failed = 0
     library_passed = 0
     library_total = 0
-    for entry_data in entries.values():
+    for va_key, entry_data in entries.items():
         if not isinstance(entry_data, dict):
             continue
         # A row without a verdict status is malformed — skipped, never
         # counted as failed.
         if not entry_data.get("status"):
             continue
-        try:
-            _va = int(str(entry_data.get("va")), 16)
-        except ValueError:
-            _va = None
-        on_library = _va in library_vas
+        # try_parse_int: bare int(str(va), 16) re-reads a decimal int VA as
+        # hex digits (4198400 -> 0x4198400), and a missing ``va`` field left
+        # library rows uncounted even when the entry key is the hex VA.
+        # Key fallback uses canonical_va_key (same as load_verify_details) so
+        # a bare decimal key like "4097" is not invented as 0x4097.
+        _va = try_parse_int(entry_data.get("va"), base=16)
+        if _va is None:
+            parsed_key = canonical_va_key(va_key)
+            _va = parsed_key if type(parsed_key) is int else None
+        on_library = _va is not None and _va in library_vas
         library_total += on_library
         if entry_data.get("passed", False):
             passed += 1
@@ -1186,9 +1193,14 @@ def initialized_data_ranges(
         sec = info.sections.get(name)
         if sec is None:
             continue
-        extent = min(int(sec.size), int(sec.raw_size))
+        # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
+        # invents 1 from bool True; a corrupt section extent must not move
+        # initialized-data accounting.
+        size = try_parse_int(sec.size) or 0
+        raw_size = try_parse_int(sec.raw_size) or 0
+        extent = min(size, raw_size)
         if extent > 0:
-            start = int(sec.va)
+            start = try_parse_int(sec.va) or 0
             ranges.append((start, start + extent))
     for cut_start, cut_end in postlink_copied_ranges(cfg, info=info):
         ranges = cut_range(ranges, cut_start, cut_end)
@@ -1212,9 +1224,11 @@ def postlink_copied_ranges(
     rdata = info.sections.get(".rdata")
     rdata_end = 0
     if rdata is not None:
-        extent = min(int(rdata.size), int(rdata.raw_size))
+        size = try_parse_int(rdata.size) or 0
+        raw_size = try_parse_int(rdata.raw_size) or 0
+        extent = min(size, raw_size)
         if extent > 0:
-            rdata_end = int(rdata.va) + extent
+            rdata_end = (try_parse_int(rdata.va) or 0) + extent
     copied: list[tuple[int, int]] = []
     iat_va, iat_size = pe_data_directory(info, "IAT")
     imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")

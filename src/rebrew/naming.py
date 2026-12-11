@@ -46,6 +46,7 @@ lazy from rebrew.utils import (
     fold_ident,
     preset_module_key,
     rel_display_path,
+    try_parse_int,
 )
 lazy from rebrew.utils import (
     clip_span as clip_span,
@@ -858,20 +859,12 @@ def inside_annotated_vas(
         for va, info in existing.items():
             if va > hi_p:
                 continue
-            raw_size = info.get("size")
-            if type(raw_size) is str:
-                if raw_size.isdecimal():
-                    size = int(raw_size)
-                else:
-                    s = raw_size.strip()
-                    if not s.isdecimal():
-                        continue
-                    size = int(s)
-            else:
-                s = str(raw_size or "").strip()
-                if not s.isdecimal():
-                    continue
-                size = int(s)
+            # try_parse_int: ``isdecimal`` admits non-ASCII digits ``int()``
+            # accepts as a silent wrong extent (e.g. Arabic-Indic ``١٢`` -> 12),
+            # and bare int() truncates a hand-edited float size (12.9 -> 12).
+            size = try_parse_int(info.get("size"))
+            if size is None or size <= 0:
+                continue
             end = va + size
             if end <= lo_p or end <= va:
                 continue
@@ -883,9 +876,9 @@ def inside_annotated_vas(
     from rebrew.metadata.bindings import span_contains_factory
 
     spans = [
-        (va, va + int(s))
+        (va, va + size)
         for va, info in existing.items()
-        if (s := str(info.get("size") or "").strip()).isdecimal()
+        if (size := try_parse_int(info.get("size"))) is not None and size > 0
     ]
     if not spans:
         return set()
