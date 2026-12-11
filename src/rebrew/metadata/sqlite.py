@@ -94,17 +94,26 @@ _PROGRESS_TICK = 10_000
 
 
 def _apply_statement_budget(connection: sqlite3.Connection) -> None:
-    deadline = time.monotonic() + _STATEMENT_BUDGET_S
+    # Per-statement, not per-connection: the deadline is (re)armed by the
+    # trace callback at each statement start, mirroring PostgreSQL's
+    # ``statement_timeout`` (which resets per statement). A deadline fixed
+    # at connect time would expire 30s after a pooled ``reading()``
+    # connection opened and interrupt every later read on it.
+    deadline = [time.monotonic() + _STATEMENT_BUDGET_S]
 
     def _guard() -> int:
         # Return nonzero only once the budget is spent; interrupt() then
         # aborts the running statement with SQLITE_INTERRUPT.
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= deadline[0]:
             connection.interrupt()
             return 1
         return 0
 
+    def _begin(_sql: str) -> None:
+        deadline[0] = time.monotonic() + _STATEMENT_BUDGET_S
+
     connection.set_progress_handler(_guard, _PROGRESS_TICK)
+    connection.set_trace_callback(_begin)
 
 
 _READER_PRAGMAS = (
@@ -2189,6 +2198,7 @@ def _validate_extra(source: Path) -> None:
         ):
             return
         check = sqlite3.connect(_sqlite_ro_uri(source), uri=True, timeout=30)
+        _apply_statement_budget(check)
         try:
             _check_isolated_schema(check, source)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -2545,6 +2555,7 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
             )
         database = root_dir / database_rel
         check = sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
+        _apply_statement_budget(check)
         try:
             _check_isolated_schema(check, database)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -3836,6 +3847,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
             os.close(dir_fd)
     os.chmod(dest, 0o444)
     check = sqlite3.connect(_sqlite_ro_uri(dest), uri=True, timeout=30)
+    _apply_statement_budget(check)
     try:
         _check_database_schema(check, dest)
         if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -3849,6 +3861,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
         # An empty database is a valid state only if the source is empty;
         # re-check the source so a torn copy cannot pass silently.
         src = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
+        _apply_statement_budget(src)
         try:
             src_count = src.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
         finally:
@@ -3874,6 +3887,7 @@ def _read_metadata_database(database: Path, convert: Callable[[str], Any]) -> di
             sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
         ) as connection:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, database.stat().st_size)
+            _apply_statement_budget(connection)
             _check_isolated_schema(connection, database)
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: metadata integrity check failed")
@@ -4051,6 +4065,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     if Path(backup.name) not in verified:
         raise MetadataStorageError(f"{backup}: database is absent from the backup manifest")
     check = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
+    _apply_statement_budget(check)
     try:
         _check_isolated_schema(check, backup)
         integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
@@ -4166,6 +4181,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             def _snapshot_file(db: Path) -> tuple[tuple[str, str], ...] | None:
                 try:
                     conn = sqlite3.connect(_sqlite_ro_uri(db), uri=True, timeout=30)
+                    _apply_statement_budget(conn)
                     try:
                         return _snapshot(db, conn)
                     finally:
@@ -4180,6 +4196,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             location.chmod(0o644)
             try:
                 with contextlib.closing(sqlite3.connect(location, timeout=30)) as live:
+                    _apply_statement_budget(live)
                     if live.execute(
                         "SELECT 1 FROM sqlite_master WHERE name = 'metadata_documents'"
                     ).fetchone():
@@ -4286,6 +4303,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 db_source.close()
             # Verify the staged copy before it becomes the live database.
             check = sqlite3.connect(_sqlite_ro_uri(tmp), uri=True, timeout=30)
+            _apply_statement_budget(check)
             try:
                 _check_database_schema(check, tmp)
                 staged_integrity = check.execute("PRAGMA integrity_check").fetchone()[0]

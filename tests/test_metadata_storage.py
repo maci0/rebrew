@@ -1280,6 +1280,38 @@ class TestBackendContract:
 
 
 class TestSqliteDomainParity:
+    def test_pooled_reader_statement_budget_resets_per_statement(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Regression: the budget deadline was fixed when a pooled
+        # ``reading()`` connection opened, so every statement after it
+        # elapsed was interrupted. It must re-arm per statement
+        # (PostgreSQL ``statement_timeout`` parity). ``documents(recursive=
+        # True)`` runs a range scan needing many progress ticks, unlike a
+        # fingerprint-cached point read that never ticks.
+        import sqlite3
+        import time
+
+        from rebrew.metadata import sqlite as sqlite_module
+        from rebrew.metadata.sqlite import DATABASE_FILENAME
+
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write_text("format = 3\n")
+        database = tmp_path / DATABASE_FILENAME
+        database.chmod(0o644)
+        with sqlite3.connect(database) as connection:
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, 1, ?)",
+                [(f"src/m{i:05d}/rebrew-data.toml", "format = 2\n") for i in range(5000)],
+            )
+        database.chmod(0o444)
+        monkeypatch.setattr(sqlite_module, "_STATEMENT_BUDGET_S", 0.2)
+        with reading():
+            assert store.read("test") == {"format": 3}
+            time.sleep(0.25)
+            assert len(store.documents(recursive=True)) == 5001
+
     def test_all_five_owners_read_and_write_selected_backend(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
