@@ -520,7 +520,9 @@ def test_rebrew_test_honours_the_project_pin_from_any_directory(
 
     monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
     monkeypatch.chdir(tmp_path / cwd)
-    result = fresh_runner().invoke(fresh_command(app), ["test", str(source), "--json", "--no-promote"])
+    result = fresh_runner().invoke(
+        fresh_command(app), ["test", str(source), "--json", "--no-promote"]
+    )
     assert result.exit_code == 0, result.output
     assert len(seen) == 1
     toolchain, cflags = seen[0]
@@ -589,7 +591,9 @@ def test_foreign_compile_command_cannot_promote_with_its_toolchain(
 
     monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
     monkeypatch.chdir(tmp_path)
-    result = fresh_runner().invoke(fresh_command(app), ["test", "0x401000", "--target", "good", "--json"])
+    result = fresh_runner().invoke(
+        fresh_command(app), ["test", "0x401000", "--target", "good", "--json"]
+    )
     assert result.exit_code == 0, (result.output, result.exception)
     evidence = get_entry(cfg, 0x401000, "GOOD")["verification"]
     assert evidence["toolchain"] == DEFAULT_TOOLCHAIN

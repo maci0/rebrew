@@ -80,7 +80,9 @@ def test_rename_file_uses_the_function_row_path_namespace(
     )
     assert load_config(tmp_path).metadata_dir == metadata
     monkeypatch.chdir(tmp_path)
-    result = fresh_runner().invoke(fresh_command(app), ["source", "rename", "--json", "GAME.0x401000", "new_name"])
+    result = fresh_runner().invoke(
+        fresh_command(app), ["source", "rename", "--json", "GAME.0x401000", "new_name"]
+    )
     assert result.exit_code == 0, result.output
     new = source_dir / "new_name.c"
     assert not old.exists()

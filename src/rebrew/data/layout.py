@@ -1186,8 +1186,8 @@ def fill_data(
     by_addr = sorted(
         (va, str(fields["name"]), data_symbol_size(fields, arch=arch))
         for row_module, va, fields in iter_data_symbols(
-        load_data_document(metadata), None, deepcopy=False
-    )
+            load_data_document(metadata), None, deepcopy=False
+        )
         if fields.get("name")
         and fields.get("section") in (".data", ".bss")
         and (module_key is None or preset_module_key(row_module) == module_key)
