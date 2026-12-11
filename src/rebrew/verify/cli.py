@@ -2306,6 +2306,18 @@ def _gate_fails(
     if diff_result is not None:
         if diff_result["regressions"]:
             return True
+        # A case dropped or renamed between baseline and candidate must not
+        # pass silently (``diff_reports`` already omits out-of-scope rows
+        # for scoped runs, so any row here is an in-scope disappearance).
+        # Fewer results than cases is a refused run, not a pass. Only a
+        # previously-unmatched row (ranked at FAIL or worse, or unknown)
+        # may vanish without failing: it was never a passing verdict.
+        def _was_passing(item: dict[str, Any]) -> bool:
+            status = str(item.get("status", "FAIL"))
+            return _STATUS_RANK.get(status, _STATUS_RANK["FAIL"]) < _STATUS_RANK["FAIL"]
+
+        if any(_was_passing(i) for i in diff_result.get("removed", [])):
+            return True
         # Unknown statuses rank worse than any known failure (fail closed):
         # they never read as "no worse than FAIL".
         unknown_rank = max(_STATUS_RANK.values()) + 1

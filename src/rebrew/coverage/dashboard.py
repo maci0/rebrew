@@ -2135,8 +2135,14 @@ class _Handler(BaseHTTPRequestHandler):
             route_ms = (time.perf_counter() - route_started) * 1000.0
             # As in log_request: backwards or non-finite clock steps must not
             # emit ``dur=-1``/``nan``/``inf`` (the Server-Timing test rejects them).
+            # An unmeasured clock decides nothing: say so instead of letting
+            # the 0.0 stand-in pass a regression as instant.
             if not math.isfinite(route_ms) or route_ms < 0:
                 route_ms = 0.0
+                log.warning(
+                    "%s Server-Timing route duration unmeasured; figure decides nothing",
+                    self._request_id,
+                )
             self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")
         self._write_security_headers(
             cache_control=(
