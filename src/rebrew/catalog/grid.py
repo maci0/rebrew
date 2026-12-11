@@ -678,6 +678,22 @@ def build_coverage_data(
             "s" if layout_omitted != 1 else "",
         )
 
+    # Positive-size data globals sorted by VA once: each non-.text section then
+    # takes its [sec_va, sec_va+walk) slice in O(log n + hits) instead of
+    # rescanning the whole map (O(sections × globals)).
+    placed_globals: list[tuple[int, Mapping[str, Any], int]] = []
+    for va, gdata in globals_dict.items():
+        # A zero-length declaration (`extern char g_pad[0];` ->
+        # estimate_type_size 0) has no byte evidence, so no item: `e ==
+        # off` never advances the segment loop, spinning forever.
+        # Store the converted int so a numeric string cannot pass the
+        # guard into the cell arithmetic.
+        size = try_parse_int(gdata.get("size", 4)) or 0
+        if size > 0:
+            placed_globals.append((va, gdata, size))
+    placed_globals.sort(key=lambda item: item[0])
+    placed_global_vas = [item[0] for item in placed_globals]
+
     for sec_name, sec_data in sections.items():
         sec_va = sec_data["va"]
         # The walk bound, not the claimed size: sec_data["size"] keeps the claim.
@@ -701,26 +717,19 @@ def build_coverage_data(
                         "name": fname,
                     }
         else:
-            for va, gdata in globals_dict.items():
+            lo = bisect.bisect_left(placed_global_vas, sec_va)
+            hi = bisect.bisect_left(placed_global_vas, sec_va + sec_size)
+            for va, gdata, size in placed_globals[lo:hi]:
                 off = va - sec_va
-                # A zero-length declaration (`extern char g_pad[0];` ->
-                # estimate_type_size 0) has no byte evidence, so no item: `e ==
-                # off` never advances the segment loop, spinning forever.
-                # Store the converted int so a numeric string cannot pass the
-                # guard into the cell arithmetic.
-                size = try_parse_int(gdata.get("size", 4)) or 0
-                if size <= 0:
-                    continue
-                if 0 <= off < sec_size:
-                    items_by_off[off] = {
-                        "size": size,
-                        # rebrew-data.toml verdict (DRIFT/VERIFIED/UNCHECKED).
-                        # Absent is UNCHECKED, never EXACT (which counted
-                        # never-verified globals as exactMatches in the retired
-                        # writer's per-section stats).
-                        "status": str(gdata.get("status") or DATA_STATUS_UNCHECKED),
-                        "name": gdata["name"],
-                    }  # Estimated from the declaration type (pointer-sized default)
+                items_by_off[off] = {
+                    "size": size,
+                    # rebrew-data.toml verdict (DRIFT/VERIFIED/UNCHECKED).
+                    # Absent is UNCHECKED, never EXACT (which counted
+                    # never-verified globals as exactMatches in the retired
+                    # writer's per-section stats).
+                    "status": str(gdata.get("status") or DATA_STATUS_UNCHECKED),
+                    "name": gdata["name"],
+                }  # Estimated from the declaration type (pointer-sized default)
 
         item_starts = sorted(items_by_off)
         segments: list[tuple[int, int, str, list[str], str | None, str | None]] = []
