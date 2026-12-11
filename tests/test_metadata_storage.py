@@ -76,6 +76,30 @@ class TestBackendContract:
             assert _is_upgradable_v5(location) is False
         assert "metadata schema probe failed" in caplog.text
 
+    def test_upgradable_probe_enforces_the_statement_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Regression (db-review): the schema-upgrade probes opened their
+        # read-only connection without the 30s statement budget every
+        # other reader/writer carries, so a corrupt or adversarial
+        # database could hang the probe on an unbounded scan instead of
+        # failing as "not upgradable".
+        from rebrew.metadata import sqlite as sqlite_module
+        from rebrew.metadata.sqlite import _is_upgradable_v5
+
+        location = tmp_path / DATABASE_FILENAME
+        location.write_bytes(b"not a sqlite database")
+        calls: list[sqlite3.Connection] = []
+        real_budget = sqlite_module.apply_statement_budget
+
+        def _counting(connection: sqlite3.Connection) -> None:
+            calls.append(connection)
+            real_budget(connection)
+
+        monkeypatch.setattr(sqlite_module, "apply_statement_budget", _counting)
+        assert _is_upgradable_v5(location) is False
+        assert len(calls) == 1
+
     @pytest.mark.parametrize("backend", ["toml", "sqlite"])
     def test_writable_reads_preserve_document_comments(self, tmp_path: Path, backend: str) -> None:
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend=backend, root=tmp_path)
