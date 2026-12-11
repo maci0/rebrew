@@ -51,15 +51,20 @@ def annotate_globals(
     with no ``name``: the declaration is what locates them.
     """
 
-    from rebrew.metadata.data import module_visible_to_target, record_data_rows
+    from rebrew.metadata.data import (
+        module_visible_in_scope,
+        record_data_rows,
+        target_scope,
+    )
     from rebrew.metadata.functions import identity_file
     from rebrew.utils import rel_display_path
 
     db = load_data_document(metadata)
+    scope = target_scope(cfg)
     skipped_unnamed = 0
     candidates: dict[str, list[tuple[str, int, bool]]] = {}
     for module, addr, val in iter_data_symbols(db, section=None):
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         if not val.get("name"):
             skipped_unnamed += 1

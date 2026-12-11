@@ -412,10 +412,17 @@ def validate_data_field(key: str, value: Any) -> Any:
 def iter_data_symbols(
     doc: dict[str, Any], section: str | None = ".data"
 ) -> Iterator[tuple[str, int, dict[str, Any]]]:
-    """Yield typed rows for *section* (``.data`` by default), or all rows for ``None``."""
+    """Yield typed rows for *section* (``.data`` by default), or all rows for ``None``.
+
+    Rows are borrowed from *doc* (``deepcopy=False``): callers that only read
+    fields avoid a second full-table clone after :func:`load_data_document`
+    already detached the store. Do not mutate yielded dicts.
+    """
     from rebrew.metadata.document import parse_metadata_doc
 
-    for (module, va), entry in parse_metadata_doc(doc, known_fields=DATA_METADATA_FIELDS).items():
+    for (module, va), entry in parse_metadata_doc(
+        doc, known_fields=DATA_METADATA_FIELDS, deepcopy=False
+    ).items():
         if section is None or entry.get("section") == section:
             yield module, va, entry
 
