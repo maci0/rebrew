@@ -689,6 +689,37 @@ class TestPgsqlSchemaCatalog:
         ]
         assert _catalog_store(tmp_path, catalog)._present(catalog) is True
 
+    def test_writer_upgrades_pre_nul_path_and_missing_project_check(self, tmp_path: Path) -> None:
+        # Trailing-segment path CHECK without the NUL guard, and no project
+        # CHECK: SQLite parity (instr/char(0)) plus validate_pgsql_settings.
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+        table = catalog.public()
+        table["checks"] = {
+            name: expr
+            for name, expr in table["checks"].items()
+            if name != pgsql._PROJECT_CHECK_NAME
+        }
+        table["checks"][pgsql._PATH_CHECK_NAME] = [pgsql._PRE_NUL_PATH_CHECK, True]
+        store = _catalog_store(tmp_path, catalog)
+        with pytest.raises(MetadataStorageError, match="unsupported"):
+            store._present(catalog)
+        with store.transaction():
+            pass
+        assert catalog.public() == _current_catalog().public()
+        statements = [sql for sql, _params in _public_ddl(catalog)]
+        assert [sql for sql in statements if "DROP CONSTRAINT" in sql] == [
+            f"ALTER TABLE {_TABLE_NAME} DROP CONSTRAINT {pgsql._PATH_CHECK_NAME}",
+        ]
+        adds = [sql for sql in statements if "ADD CONSTRAINT" in sql]
+        assert {sql.split()[5] for sql in adds} == {
+            pgsql._PATH_CHECK_NAME,
+            pgsql._PROJECT_CHECK_NAME,
+        }
+        assert all(sql.endswith(" NOT VALID") for sql in adds)
+        assert _catalog_store(tmp_path, catalog)._present(catalog) is True
+
     def test_steady_writers_take_no_ddl_lock_and_rebuild_only_a_wrong_index(
         self, tmp_path: Path
     ) -> None:
