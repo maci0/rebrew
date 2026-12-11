@@ -68,13 +68,13 @@ def instruction_texts(cfg: ProjectConfig, target_bytes: bytes, section_va: int) 
 
     # Imported here, not at module scope, so a test that swaps the disassembler
     # on rebrew.binary.analysis is seen by the call that follows.
-    from rebrew.binary.analysis import disasm_insns
+    from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, disasm_insns
 
     insns = disasm_insns(
         target_bytes,
         section_va,
-        getattr(cfg, "capstone_arch", "CS_ARCH_X86"),
-        getattr(cfg, "capstone_mode", "CS_MODE_32"),
+        getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH),
+        getattr(cfg, "capstone_mode", DEFAULT_CS_MODE),
     )
     return [normalize_instruction(i) for i in insns]
 

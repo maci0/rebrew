@@ -1208,6 +1208,11 @@ def available_cpus() -> int:
     return os.cpu_count() or 1
 
 
+#: Percent returned when the exact share is past float range: far above
+#: 100%, so a report shows saturation instead of crashing on ``inf``.
+_PCT_SATURATED = float(10**6)
+
+
 def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     """``100 * part / whole`` rounded down to *decimals* places; 0.0 when *whole* is 0.
 
@@ -1252,7 +1257,7 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
         except OverflowError:
             # The exact percent is past float range: saturate like the
             # float-overflow path below instead of raising.
-            return float(10**6)
+            return _PCT_SATURATED
     scale = float(10**decimals)
     # Floor exact rationals, not a float product: the old
     # ``floor(round(100 * ratio * scale, 6))`` lifted a share just below a
@@ -1277,16 +1282,16 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
         )
         units = (num_n * 100 * (10**decimals) * den_d) // (num_d * den_n)
     except OverflowError, ZeroDivisionError, ValueError:
-        return float(10**6) if part > 0 else 0.0
+        return _PCT_SATURATED if part > 0 else 0.0
     try:
         result: float = units / scale
     except OverflowError:
-        return float(10**6)
+        return _PCT_SATURATED
     if not math.isfinite(result):
         # The percent overflowed float (ratio > ~1e306, e.g. 1e308/1):
         # the share is far above 100%; saturate instead of crashing a
         # status report on floor(inf).
-        return float(10**6) if result > 0 else 0.0
+        return _PCT_SATURATED if result > 0 else 0.0
     return result
 
 

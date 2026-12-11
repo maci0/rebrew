@@ -341,13 +341,13 @@ def disasm_insns(
     return, or a bare numeric string ("3") — both config styles must work.
     """
     global _DEFAULT_CS_ARCH_INT, _DEFAULT_CS_MODE_INT
-    if cs_arch is DEFAULT_CS_ARCH:
+    if cs_arch == DEFAULT_CS_ARCH:
         if _DEFAULT_CS_ARCH_INT is None:
             _DEFAULT_CS_ARCH_INT = resolve_capstone(DEFAULT_CS_ARCH)
         arch_int = _DEFAULT_CS_ARCH_INT
     else:
         arch_int = resolve_capstone(cs_arch)
-    if cs_mode is DEFAULT_CS_MODE:
+    if cs_mode == DEFAULT_CS_MODE:
         if _DEFAULT_CS_MODE_INT is None:
             _DEFAULT_CS_MODE_INT = resolve_capstone(DEFAULT_CS_MODE)
         mode_int = _DEFAULT_CS_MODE_INT
