@@ -95,6 +95,17 @@ def _check_sync_result(result: Any, target: Any, operation: str) -> None:
     if inspect.isawaitable(result) or inspect.isasyncgen(result):
         if inspect.iscoroutine(result):
             result.close()
+        if inspect.isasyncgen(result):
+            # Refused here synchronously, so schedule its close instead of
+            # abandoning it to GC: aclose() runs the generator's finally.
+            import asyncio
+            import contextlib
+
+            # get_running_loop avoids the deprecated get_event_loop on a
+            # thread with no loop; without one there is nothing that could
+            # ever run aclose(), so the asyncgen is left to its finalizer.
+            with contextlib.suppress(RuntimeError):
+                asyncio.get_running_loop().create_task(result.aclose())
         name = _callable_name(target)
         target_type = type(target).__name__
         raise ComponentError(

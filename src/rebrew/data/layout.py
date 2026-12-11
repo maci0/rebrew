@@ -1666,6 +1666,15 @@ def estimate_type_size(type_str: str) -> int:
     return size if size <= _MAX_ESTIMATED_BYTES else 0
 
 
+def _u32_literal(value: int) -> str:
+    """One u32 element as a C literal: hex at 8+ digits, else decimal.
+
+    The single spelling for both renderers below: the array lane and the
+    scalar lane must not drift on where decimal turns to hex.
+    """
+    return f"0x{value:08x}" if value >= 0x10000000 else str(value)
+
+
 def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple[str, int]:
     """C initializer text + element count for *data* read as *ctype* elements.
 
@@ -1703,10 +1712,8 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     elif not is_ptr and base not in ("float", "double") and elemsize == 2:
         elems = [str(v) for v in struct.unpack_from(f"{byte_order}{count}H", data)]
     elif not is_ptr and base not in ("float", "double") and elemsize == 4:
-        elems = [
-            f"0x{v:08x}" if v >= 0x10000000 else str(v)
-            for v in struct.unpack_from(f"{byte_order}{count}I", data)
-        ]
+        vals_u32 = struct.unpack_from(f"{byte_order}{count}I", data)
+        elems = [_u32_literal(v) for v in vals_u32]
     elif not is_ptr and base not in ("float", "double") and elemsize == 8:
         elems = [
             f"0x{v:016x}" if v else "0" for v in struct.unpack_from(f"{byte_order}{count}Q", data)
@@ -1759,7 +1766,7 @@ def _scalar_literal(data: bytes, ctype: str, size: int, byte_order: str = "<") -
         return str(struct.unpack_from(byte_order + "H", data)[0])
     if size == 4:
         v = struct.unpack_from(byte_order + "I", data)[0]
-        return f"0x{v:08x}" if v >= 0x10000000 else str(v)
+        return _u32_literal(v)
     if size == 8:
         v = struct.unpack_from(byte_order + "Q", data)[0]
         return f"0x{v:016x}" if v else "0"

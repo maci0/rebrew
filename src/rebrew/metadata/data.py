@@ -329,6 +329,7 @@ __all__ = [
     "data_address_owners",
     "data_definition_hash",
     "data_file_index",
+    "data_name_counts",
     "data_rows_for_path",
     "data_status_bucket",
     "delete_data_entries_batch",

@@ -229,6 +229,10 @@ KeyCost = Literal["billed", "free", "unknown"]
 #: ``retry`` and ``wait`` under a new ``Idempotency-Key``.
 _NextStep = Literal["download", "verdict", "final", "wait", "retry", "new_key", "new_key_wait"]
 
+#: Every :data:`_NextStep` member, for validating a ``then`` restored from
+#: a stored error (see :attr:`RecompileError.then`).
+_NEXT_STEPS: frozenset[str] = frozenset(get_args(_NextStep))
+
 #: The two routes a compile reads: ``POST /api/v1/compile`` and the artifact
 #: download ``GET /api/v1/artifacts/{artifact_name}``.
 _Route = Literal["compile", "artifact"]
@@ -627,10 +631,28 @@ class RecompileError(RebrewError, RuntimeError):
 
     #: Set by :func:`compile_source` on the error it raises.
     cost: KeyCost = "free"
-    #: What :func:`compile_source` does next, from the answer's table row.
-    _then: _NextStep | None = None
 
-    STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "error_code", "retry_after", "cost")
+    STRUCTURED_FIELDS = (
+        *RebrewError.STRUCTURED_FIELDS,
+        "error_code",
+        "retry_after",
+        "cost",
+        "then",
+    )
+
+    #: What :func:`compile_source` does next, from the answer's table row.
+    #: A property (not a plain attribute) so ``RebrewError.from_dict`` cannot
+    #: setattr a hostile ``then`` onto a rebuilt error and steer a retry:
+    #: only a member of :data:`_NEXT_STEPS` is accepted, anything else reads
+    #: back as unset and the caller falls back to ``retryable``.
+    @property
+    def then(self) -> _NextStep | None:
+        """The next step this answer prescribed, or ``None`` when unset."""
+        return getattr(self, "_then", None)
+
+    @then.setter
+    def then(self, value: _NextStep | None) -> None:
+        self._then = value if value in _NEXT_STEPS else None
 
     @property
     def retry_after(self) -> float | None:
@@ -934,7 +956,7 @@ def _deadline_refusal(why: str) -> RecompileError:
 def _answered(message: str, rule: _AnswerRule, **fields: Any) -> RecompileError:
     """A :class:`RecompileError` for one answer, retryable unless its *rule* is final."""
     error = RecompileError(message, retryable=rule.then != "final", **fields)
-    error._then = rule.then
+    error.then = rule.then
     return error
 
 
@@ -1804,7 +1826,7 @@ def compile_source(
         if not isinstance(exc, RecompileError):
             return False
         exc.cost = cost
-        then = exc._then or ("retry" if exc.retryable else "final")
+        then = exc.then or ("retry" if exc.retryable else "final")
         if api_key:
             exc.args = (str(exc).replace(api_key, "[redacted]"),)
             exc.__cause__ = None
