@@ -481,8 +481,16 @@ def _display_built(root: Path, path: Path) -> str:
         return str(path)
 
 
-def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
-    """Score the raw link when configured, otherwise the built image."""
+def attach_file_similarity(
+    report: StatusReport, cfg: ProjectConfig, *, info: BinaryInfo | None = None
+) -> None:
+    """Score the raw link when configured, otherwise the built image.
+
+    *info* is the caller's already-parsed target binary (``collect_status``
+    has one). Passing it skips a second ``load_binary`` and reuses the
+    image bytes when the parse already holds them, so status does not
+    re-read the reference file for the section windows.
+    """
     raw = getattr(cfg, "raw_link", None)
     built = find_built_image(cfg.root, cfg.target_name, raw)
     if built is None:
@@ -501,7 +509,11 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
     ref = Path(getattr(cfg, "target_binary", "") or "")
     if not ref.is_file():
         return
-    reference, produced = ref.read_bytes(), built.read_bytes()
+    # Prefer the caller's parse: ``collect_status`` already paid for it, and
+    # ``BinaryInfo.data`` is the same bytes a fresh ``read_bytes`` would
+    # return (often already warm from gap/tail accounting on this run).
+    reference = info.data if info is not None else ref.read_bytes()
+    produced = built.read_bytes()
     matched, total = compare_file_bytes(reference, produced)
     report.file_matched_bytes = matched
     report.file_total_bytes = total
@@ -526,13 +538,15 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
             report.file_content_bytes = covered
             report.file_reference_bytes = ref_bytes
             report.file_content_window = window
-    loaded = target_binary(cfg)
-    if loaded is not None:
+    if info is None:
+        loaded = target_binary(cfg)
+        info = loaded[1] if loaded is not None else None
+    if info is not None:
         # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
         # full copy of each raw section for the XOR/NumPy count.
         ref_view, produced_view = memoryview(reference), memoryview(produced)
         cursor = 0
-        for sec in sorted(loaded[1].sections.values(), key=lambda s: s.file_offset):
+        for sec in sorted(info.sections.values(), key=lambda s: s.file_offset):
             lo, hi = (
                 max(cursor, sec.file_offset),
                 min(len(reference), sec.file_offset + sec.raw_size),
@@ -643,14 +657,17 @@ def load_verify_info(
     # Stale when a source or function metadata (SIZE/CFLAGS/TOOLCHAIN need no
     # source rewrite) changed after the cache. ``last_change_ns`` includes
     # ctime, so a same-size rewrite restoring the old mtime still reads newer.
-    # Stat each path once. An unreadable cache mtime reports stale.
+    # Stat each path once; chain so a cold ``iter_sources`` walk can stop at
+    # the first newer file without materializing the whole tree first.
+    # An unreadable cache mtime reports stale.
     stale = cache_mtime_ns is None
     if cache_mtime_ns:
+        import itertools
         import os
 
         os_stat = os.stat
         paths: Any = iter_sources(cfg.reversed_dir, cfg) if sources is None else sources
-        for src in [*paths, metadata_path(cfg)]:
+        for src in itertools.chain(paths, (metadata_path(cfg),)):
             try:
                 if last_change_ns(os_stat(src)) > cache_mtime_ns:
                     stale = True
@@ -1833,6 +1850,8 @@ def collect_status(
     if trusted is None:
         sources_arg: Any = source_strs
         report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)
-        attach_file_similarity(report, cfg)
+        attach_file_similarity(
+            report, cfg, info=loaded[1] if loaded is not None else None
+        )
 
     return report

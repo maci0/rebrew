@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 lazy import argparse
 lazy import contextlib
+lazy import os
 lazy import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,14 +45,24 @@ def render(relative: Path, data: bytes) -> bytes:
     return data.decode("utf-8").replace(PLACEHOLDER, RENDER_TARGET).encode("utf-8")
 
 
+def _iter_files(root: Path) -> list[Path]:
+    """Every regular file under *root*, without descending into ``__pycache__``."""
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files:
+            path = Path(dirpath) / name
+            if path.is_file() and not path.is_symlink():
+                found.append(path)
+    return sorted(found)
+
+
 def rendered_tree() -> dict[str, bytes]:
     """Map every file under the packaged tree to its rendered bytes."""
     if not SRC.is_dir():
         raise SystemExit(f"packaged skill tree missing: {SRC}")
     files: dict[str, bytes] = {}
-    for path in sorted(SRC.rglob("*")):
-        if not path.is_file():
-            continue
+    for path in _iter_files(SRC):
         relative = path.relative_to(SRC)
         files[relative.as_posix()] = render(relative, path.read_bytes())
     if not files:
@@ -63,9 +74,7 @@ def _current_tree() -> dict[str, bytes]:
     if not DEST.is_dir():
         return {}
     return {
-        path.relative_to(DEST).as_posix(): path.read_bytes()
-        for path in sorted(DEST.rglob("*"))
-        if path.is_file()
+        path.relative_to(DEST).as_posix(): path.read_bytes() for path in _iter_files(DEST)
     }
 
 
@@ -108,10 +117,12 @@ def main() -> int:
         atomic_write_bytes(out, data)
     for name in sorted(set(_current_tree()) - set(wanted), reverse=True):
         (DEST / name).unlink(missing_ok=True)
-    for path in sorted(DEST.rglob("*"), reverse=True):
-        if path.is_dir():
-            with contextlib.suppress(OSError):
-                path.rmdir()
+    # Empty dirs only: ``os.walk`` visits *DEST* itself; leave that root.
+    for dirpath, _dirs, _files in os.walk(DEST, topdown=False):
+        if Path(dirpath) == DEST:
+            continue
+        with contextlib.suppress(OSError):
+            Path(dirpath).rmdir()
     print(f"wrote {len(wanted)} files under {DEST}")
     return 0
 

@@ -413,6 +413,7 @@ def _scan_source_unsorted(
     file: str,
     strict: bool = False,
     cursor: ts.QueryCursor | None = None,
+    language: ts.Language | None = None,
 ) -> list[dict[str, Any]]:
     """Scan one C source *text*; findings are unsorted (caller sorts).
 
@@ -422,22 +423,25 @@ def _scan_source_unsorted(
 
     *cursor*, when provided, is a call-expression ``QueryCursor`` shared
     across files in :func:`scan_paths` so a multi-file scan does not
-    allocate one cursor per path.
+    allocate one cursor per path. *language* is the matching tree-sitter
+    language from that shared setup; when omitted the parser is resolved
+    here (single-file :func:`scan_source`).
     """
     if not text.strip():
         return []
-    parsed = get_ts_parser()
-    if parsed is None:
-        if strict:
-            raise SecurityScanUnavailable("tree-sitter C parser is unavailable")
-        return []
+    if language is None:
+        parsed = get_ts_parser()
+        if parsed is None:
+            if strict:
+                raise SecurityScanUnavailable("tree-sitter C parser is unavailable")
+            return []
+        _, language = parsed
     try:
         tree, source_bytes = parse_c_source(text)
     except ImportError as exc:
         if strict:
             raise SecurityScanUnavailable("tree-sitter C parser is unavailable") from exc
         return []
-    _, language = parsed
 
     # ``split_source_lines``, not ``str.splitlines``: a row here is a
     # tree-sitter 0-based line number, which counts "\n" only.  A NEL in a
@@ -537,7 +541,13 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
             continue
         # Sort once across all files; per-file sorts would be thrown away here.
         findings.extend(
-            _scan_source_unsorted(text, file=str(path), strict=strict, cursor=shared_cursor)
+            _scan_source_unsorted(
+                text,
+                file=str(path),
+                strict=strict,
+                cursor=shared_cursor,
+                language=language,
+            )
         )
     findings.sort(key=lambda finding: (finding["file"], finding["line"], finding["rule"]))
     return findings
