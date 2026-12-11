@@ -147,6 +147,8 @@ def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[st
             that is not a positive integer; the global is then not imported
             at all, so a rename never lands without the rest of its row.
     """
+    if "_invalid_size" in bs_entry:
+        raise ValueError(f"BinSync size {bs_entry['_invalid_size']!r} is not a positive byte count")
     changes: dict[str, Any] = {}
     for field in _GLOBAL_SYNC_FIELDS:
         value = bs_entry.get(field)
