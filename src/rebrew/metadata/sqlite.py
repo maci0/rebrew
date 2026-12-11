@@ -56,6 +56,7 @@ __all__ = [
     "MetadataStorageError",
     "MetadataUnavailableError",
     "SqliteStore",
+    "apply_connection_pragmas",
     "apply_statement_budget",
     "backup_metadata_database",
     "backup_metadata_toml",
@@ -125,7 +126,15 @@ _READER_PRAGMAS = (
 )
 
 
-def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
+def apply_connection_pragmas(connection: sqlite3.Connection) -> None:
+    """Apply busy/cache/temp/mmap pragmas and the 30s statement budget.
+
+    Every connection this module opens goes through here, readers and
+    writers alike: schema rebuilds and backup/restore copies sort and
+    index the whole table, and at SQLite's default 2 MiB cache their
+    sorter spills to a temp file (``unable to open database file`` where
+    the spill path is unavailable) instead of completing in memory.
+    """
     for pragma in _READER_PRAGMAS:
         connection.execute(pragma)
     apply_statement_budget(connection)
@@ -1001,7 +1010,7 @@ def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> No
     else:
         return
     with contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as copy:
-        apply_statement_budget(copy)
+        apply_connection_pragmas(copy)
         connection.backup(copy)
         _upgrade_schema(copy, location, version)
         _check_database_schema(copy, location)
@@ -1020,7 +1029,7 @@ def _has_upgradable_schema(
         with contextlib.closing(
             sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
         ) as connection:
-            apply_statement_budget(connection)
+            apply_connection_pragmas(connection)
             if connection.execute("PRAGMA user_version").fetchone()[0] != version:
                 return False
             if not _table_ddl_matches(connection, ddl):
@@ -1147,7 +1156,7 @@ def _is_migratable_legacy(location: Path) -> bool:
         with contextlib.closing(
             sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
         ) as connection:
-            apply_statement_budget(connection)
+            apply_connection_pragmas(connection)
             return connection.execute("PRAGMA user_version").fetchone()[0] == 1 and (
                 _table_ddl_matches(connection, _LEGACY_DDL)
             )
@@ -1313,7 +1322,7 @@ class SqliteStore:
         connection = sqlite3.connect(_sqlite_ro_uri(self.location), uri=True, timeout=30)
         try:
             try:
-                _apply_reader_pragmas(connection)
+                apply_connection_pragmas(connection)
             except sqlite3.OperationalError as exc:
                 # A hot journal also surfaces on the first cache_size PRAGMA
                 # (forced header recovery), before the schema check; roll
@@ -1322,7 +1331,7 @@ class SqliteStore:
                     raise
                 with self.transaction():
                     pass
-                _apply_reader_pragmas(connection)
+                apply_connection_pragmas(connection)
             try:
                 if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
                     connection.close()
@@ -1760,8 +1769,7 @@ class SqliteStore:
                         sqlite3.connect(self.location, timeout=30, isolation_level=None)
                     ) as connection,
                 ):
-                    connection.execute("PRAGMA busy_timeout = 30000")
-                    apply_statement_budget(connection)
+                    apply_connection_pragmas(connection)
                     connection.execute("PRAGMA journal_mode = DELETE")
                     connection.execute("PRAGMA synchronous = FULL")
                     connection.execute("BEGIN IMMEDIATE")
@@ -2209,7 +2217,7 @@ def _validate_extra(source: Path) -> None:
         ):
             return
         check = sqlite3.connect(_sqlite_ro_uri(source), uri=True, timeout=30)
-        apply_statement_budget(check)
+        apply_connection_pragmas(check)
         try:
             _check_isolated_schema(check, source)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -2566,7 +2574,7 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
             )
         database = root_dir / database_rel
         check = sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
-        apply_statement_budget(check)
+        apply_connection_pragmas(check)
         try:
             _check_isolated_schema(check, database)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -3846,10 +3854,10 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
             ) from exc
     with file_transaction(location.parent, location.name):
         db_source = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        apply_statement_budget(db_source)
+        apply_connection_pragmas(db_source)
         try:
             with contextlib.closing(sqlite3.connect(dest, timeout=30)) as target:
-                apply_statement_budget(target)
+                apply_connection_pragmas(target)
                 db_source.backup(target)
         finally:
             db_source.close()
@@ -3872,7 +3880,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
             os.close(dir_fd)
     Path(dest).chmod(0o444)
     check = sqlite3.connect(_sqlite_ro_uri(dest), uri=True, timeout=30)
-    apply_statement_budget(check)
+    apply_connection_pragmas(check)
     try:
         _check_database_schema(check, dest)
         if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
@@ -3886,7 +3894,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
         # An empty database is a valid state only if the source is empty;
         # re-check the source so a torn copy cannot pass silently.
         src = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        apply_statement_budget(src)
+        apply_connection_pragmas(src)
         try:
             src_count = src.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
         finally:
@@ -3912,7 +3920,7 @@ def _read_metadata_database(database: Path, convert: Callable[[str], Any]) -> di
             sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
         ) as connection:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, database.stat().st_size)
-            apply_statement_budget(connection)
+            apply_connection_pragmas(connection)
             _check_isolated_schema(connection, database)
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: metadata integrity check failed")
@@ -4090,7 +4098,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     if Path(backup.name) not in verified:
         raise MetadataStorageError(f"{backup}: database is absent from the backup manifest")
     check = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
-    apply_statement_budget(check)
+    apply_connection_pragmas(check)
     try:
         _check_isolated_schema(check, backup)
         integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
@@ -4206,7 +4214,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             def _snapshot_file(db: Path) -> tuple[tuple[str, str], ...] | None:
                 try:
                     conn = sqlite3.connect(_sqlite_ro_uri(db), uri=True, timeout=30)
-                    apply_statement_budget(conn)
+                    apply_connection_pragmas(conn)
                     try:
                         return _snapshot(db, conn)
                     finally:
@@ -4221,7 +4229,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             location.chmod(0o644)
             try:
                 with contextlib.closing(sqlite3.connect(location, timeout=30)) as live:
-                    apply_statement_budget(live)
+                    apply_connection_pragmas(live)
                     if live.execute(
                         "SELECT 1 FROM sqlite_master WHERE name = 'metadata_documents'"
                     ).fetchone():
@@ -4267,10 +4275,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                             f"for replacement: {exc}"
                         ) from exc
                 source = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-                apply_statement_budget(source)
+                apply_connection_pragmas(source)
                 try:
                     with contextlib.closing(sqlite3.connect(staged, timeout=30)) as target:
-                        apply_statement_budget(target)
+                        apply_connection_pragmas(target)
                         source.backup(target)
                 finally:
                     source.close()
@@ -4316,13 +4324,12 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         published = False
         try:
             db_source = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
-            apply_statement_budget(db_source)
+            apply_connection_pragmas(db_source)
             try:
                 with contextlib.closing(
                     sqlite3.connect(tmp, timeout=30, isolation_level=None)
                 ) as target:
-                    apply_statement_budget(target)
-                    target.execute("PRAGMA busy_timeout = 30000")
+                    apply_connection_pragmas(target)
                     db_source.backup(target)
                     # A backup an earlier release wrote is installed under the current schema.
                     target.execute("BEGIN IMMEDIATE")
@@ -4333,7 +4340,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 db_source.close()
             # Verify the staged copy before it becomes the live database.
             check = sqlite3.connect(_sqlite_ro_uri(tmp), uri=True, timeout=30)
-            apply_statement_budget(check)
+            apply_connection_pragmas(check)
             try:
                 _check_database_schema(check, tmp)
                 staged_integrity = check.execute("PRAGMA integrity_check").fetchone()[0]

@@ -91,13 +91,13 @@ class TestBackendContract:
         location = tmp_path / DATABASE_FILENAME
         location.write_bytes(b"not a sqlite database")
         calls: list[sqlite3.Connection] = []
-        real_budget = sqlite_module.apply_statement_budget
+        real_pragmas = sqlite_module.apply_connection_pragmas
 
         def _counting(connection: sqlite3.Connection) -> None:
             calls.append(connection)
-            real_budget(connection)
+            real_pragmas(connection)
 
-        monkeypatch.setattr(sqlite_module, "apply_statement_budget", _counting)
+        monkeypatch.setattr(sqlite_module, "apply_connection_pragmas", _counting)
         assert _is_upgradable_v5(location) is False
         assert len(calls) == 1
 
@@ -881,6 +881,48 @@ class TestBackendContract:
                     "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
                     ("a.toml", 1, ""),
                 )
+
+    def test_large_v13_upgrade_uses_writer_cache_pragmas(self, tmp_path: Path) -> None:
+        # The writer opened at SQLite's default 2 MiB cache (only pooled
+        # readers got the 64 MiB / temp-store pragmas), so the rebuild's
+        # index sorts spilled to a temp file and failed with "unable to
+        # open database file" at 20k rows where spill is unavailable.
+        # The write path now applies the same connection pragmas.
+        from rebrew.metadata.sqlite import (
+            _INDEX_DDLS,
+            _NULL_SHA_INDEX_DDL,
+            _PATH_SHA_INDEX_DDL,
+            _ROOT_INDEX_DDL,
+            _SHA256_TRIGGER_DDL,
+            _V13_DDL,
+        )
+
+        path = tmp_path / DATABASE_FILENAME
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 13")
+            connection.execute(_V13_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.execute(_NULL_SHA_INDEX_DDL)
+            connection.execute(_PATH_SHA_INDEX_DDL)
+            connection.execute(_SHA256_TRIGGER_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                [
+                    (f"mod{index:05d}/sub/rebrew-functions.toml", 1, "format = 3\n")
+                    for index in range(20_000)
+                ],
+            )
+        path.chmod(0o644)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
+            assert (
+                connection.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
+                == 20_001
+            )
 
     def test_v13_schema_with_empty_content_is_rejected_not_dropped(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import (

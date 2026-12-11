@@ -288,7 +288,7 @@ def _snapshot_destination(
         # copy survives. The database copy holds every store; no per-store copy.
         import sqlite3
 
-        from rebrew.metadata.sqlite import apply_statement_budget
+        from rebrew.metadata.sqlite import apply_connection_pragmas
 
         def _rows(db: Path) -> str | None:
             # Streamed digest, O(1) memory (fetchall() held both databases'
@@ -298,7 +298,7 @@ def _snapshot_destination(
                 with contextlib.closing(
                     sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=30)
                 ) as conn:
-                    apply_statement_budget(conn)
+                    apply_connection_pragmas(conn)
                     for path, content in conn.execute(
                         "SELECT path, content FROM metadata_documents ORDER BY path"
                     ):
