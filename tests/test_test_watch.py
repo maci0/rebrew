@@ -125,7 +125,8 @@ class TestWatchCli:
     def test_watch_rejects_all(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """--watch combined with --all is an error."""
+        """--watch combined with --all is an error (on a terminal)."""
+        monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
         monkeypatch.setattr(
             test_mod,
             "require_config",
@@ -139,7 +140,8 @@ class TestWatchCli:
     def test_watch_requires_source(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """--watch without a source file is an error."""
+        """--watch without a source file is an error (on a terminal)."""
+        monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
         monkeypatch.setattr(
             test_mod,
             "require_config",
@@ -149,6 +151,25 @@ class TestWatchCli:
             test_mod.main(**_CLI_DEFAULTS, source=None, watch=True)
         assert exc_info.value.exit_code == EXIT_ERROR
         assert "Provide a source file" in capsys.readouterr().err
+
+    def test_watch_without_terminal_refused_before_validation(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """No terminal: tty_required wins over --all/source/config validation.
+
+        Mirrors verify/match: a scripted ``test --watch`` must hear that it
+        needs a terminal, not a downstream missing-source error.
+        """
+        monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: False)
+
+        def _boom(**kwargs: object) -> object:
+            raise AssertionError("require_config must not run before the tty refusal")
+
+        monkeypatch.setattr(test_mod, "require_config", _boom)
+        with pytest.raises(typer.Exit) as exc_info:
+            test_mod.main(**_CLI_DEFAULTS, source=None, watch=True)
+        assert exc_info.value.exit_code == EXIT_ERROR
+        assert "--watch requires a terminal" in capsys.readouterr().err
 
     def test_watch_dispatches_to_loop(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

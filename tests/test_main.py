@@ -228,6 +228,40 @@ class TestClosedStdout:
         assert b"Exception ignored" not in proc.stderr
         assert b"Traceback" not in proc.stderr
 
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            # Text reports go to the shared stderr console; Rich turns the
+            # EPIPE there into SystemExit(1), which the fast runner must
+            # read as 141, not shutdown's 120.
+            ["rebrew.app.main", "status"],
+            ["rebrew.app.main", "todo"],
+            ["rebrew.app.main", "data", "status"],
+            ["rebrew.app.main", "lint"],
+        ],
+    )
+    def test_closed_stderr_pipe_exits_like_sigpipe(self, argv: list[str]) -> None:
+        """``rebrew status 2> >(head -0)`` must exit 141, not 120."""
+        import os
+        import subprocess
+        import sys
+
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)  # reader gone before the child writes anything
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", *argv],
+                stdout=subprocess.PIPE,
+                stderr=write_fd,
+                timeout=120,
+                check=False,
+            )
+        finally:
+            os.close(write_fd)
+        assert proc.returncode == 141, proc.stdout
+        assert b"Exception ignored" not in proc.stdout
+        assert b"Traceback" not in proc.stdout
+
 
 class TestPlainEntryErrorExit:
     def test_error_exit_outside_click_keeps_its_code(

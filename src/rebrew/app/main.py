@@ -1090,24 +1090,43 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     return True
 
 
+def _stderr_pipe_closed() -> bool:
+    """True when a flush of stderr fails because its reader is gone.
+
+    Rich's stderr console turns an EPIPE into ``SystemExit(1)``; a flush
+    here re-raises the same EPIPE only when the pipe is actually closed,
+    which distinguishes it from a genuine mismatch exit 1.
+    """
+    try:
+        sys.stderr.flush()
+    except BrokenPipeError, ValueError, OSError:
+        return True
+    return False
+
+
 def _silence_stdout_pipe() -> None:
-    """Dup /dev/null over stdout's fd and drop pending buffered output.
+    """Dup /dev/null over stdout/stderr fds and drop pending buffered output.
 
     ``print`` to a closed pipe buffers first: the EPIPE surfaces only at
     interpreter shutdown (exit 120 plus an "Exception ignored" line), so
     catching it around the command is not enough. Discarding the buffer
     (``sys.stdout.close()`` detaches it without flushing) and pointing fd 1
-    at /dev/null makes shutdown a no-op.
+    at /dev/null makes shutdown a no-op. Text reports go to the shared
+    stderr console, so fd 2 needs the same treatment or a closed stderr
+    pipe still exits 120 after a text ``status``/``todo``/``lint``.
     """
     # Best-effort at shutdown: a failure here only costs the 141 we already chose.
     with contextlib.suppress(Exception):
         sys.stdout.close()
     with contextlib.suppress(Exception):
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        try:
-            os.dup2(devnull, 1)
-        finally:
-            os.close(devnull)
+        sys.stderr.close()
+    for fd in (1, 2):
+        with contextlib.suppress(Exception):
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull, fd)
+            finally:
+                os.close(devnull)
 
 
 def _run_fast_callable(fn: Callable[[], None]) -> None:
@@ -1115,10 +1134,27 @@ def _run_fast_callable(fn: Callable[[], None]) -> None:
     _freeze_startup_objects()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
     try:
-        fn()
-        # print() to a pipe is block-buffered, so a closed reader's EPIPE
-        # would otherwise surface only at shutdown as exit 120.
-        sys.stdout.flush()
+        try:
+            fn()
+        except SystemExit as exc:
+            # Rich's stderr console turns an EPIPE into SystemExit(1) (its
+            # on_broken_pipe), indistinguishable from a mismatch exit;
+            # run_cli flips that to 141 when stdout was a fifo at entry.
+            # Fast text reports (status/todo/lint) hit exactly this on a
+            # closed stderr pipe. Only the mismatch code reached _silence
+            # below is a genuine exit, so no real 1 is lost.
+            if exc.code == 1 and _stderr_pipe_closed():
+                raise BrokenPipeError from None
+            raise
+        finally:
+            # Flush here so a buffered EPIPE raises in this handler, not
+            # at shutdown as exit 120. Text reports print to the stderr
+            # console, so flush it too (mirrors run_cli's finally).
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except ValueError as exc:
+                    raise BrokenPipeError from exc
     except KeyboardInterrupt:
         sys.exit(130)
     except BrokenPipeError:
