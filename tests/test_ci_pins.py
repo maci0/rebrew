@@ -333,6 +333,27 @@ def _github_action_files() -> tuple[Path, ...]:
 
 
 @cache
+def _github_other_files() -> tuple[Path, ...]:
+    """``.github/`` recipes outside workflows/actions (dependabot, copilot).
+
+    Dependabot carries no ``run:`` today, but its files sit beside the
+    workflows and a future recipe-shaped line there would escape
+    both mode gates whole without this glob, like a new workflow once
+    did.
+    """
+    base = ROOT / ".github"
+    return tuple(
+        sorted(
+            p
+            for p in base.rglob("*")
+            if p.is_file()
+            and not p.is_relative_to(base / "workflows")
+            and not p.is_relative_to(base / "actions")
+        )
+    )
+
+
+@cache
 def _shipped_c_names() -> frozenset[str]:
     """Shipped ``*.c`` basenames; C gates re-walk the same one-file tree."""
     return frozenset(p.name for p in (ROOT / "src").rglob("*.c"))
@@ -7444,8 +7465,11 @@ unshare() {
             # globbed workflows. Pin every file on disk instead.
             *_github_workflow_files(),
             *_github_action_files(),
+            *_github_other_files(),
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
+            ROOT / "AGENTS.md",
+            ROOT / ".pre-commit-config.yaml",
             ROOT / "pyproject.toml",
             *_docs_md_files(),
             *_tools_bench_py_files(),
@@ -11542,6 +11566,7 @@ class TestBenchBuildModeGate:
             # globs take `.y*ml`: a `.yaml` workflow/action would
             # otherwise evade the scan whole.
             *_github_action_files(),
+            *_github_other_files(),
             *_tools_py_files(),
             *_tools_sh_files(),
             # Docs recipes wrap perf/hyperfine/cProfile around the
@@ -11554,6 +11579,8 @@ class TestBenchBuildModeGate:
             # recipe can prescribe the wrong mode unnoticed.
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
+            ROOT / "AGENTS.md",
+            ROOT / ".pre-commit-config.yaml",
             ROOT / "pyproject.toml",
             *_docs_md_files(),
             *_agent_skills_md_files(),
