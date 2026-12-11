@@ -2749,37 +2749,7 @@ def main() -> int:
             )
         except ValueError as exc:
             parser.error(str(exc))
-    revision = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
-    ).stdout.strip()
-    diff = subprocess.run(
-        ["git", "diff", "HEAD", "--", "src", "tools"],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        check=True,
-    ).stdout
-    # ``git diff HEAD`` omits untracked files, so a new ``src/`` module the
-    # timed code imports would change behavior while ``diff_sha256`` still
-    # read clean. Hash untracked ``src``/``tools`` bytes (paths sorted)
-    # beside the tracked diff; ``--exclude-standard`` honors ``.gitignore``.
-    untracked = subprocess.run(
-        [
-            "git",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "src",
-            "tools",
-        ],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    for relpath in sorted(untracked):
-        diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
-    provenance = {"revision": revision, "diff_sha256": hashlib.sha256(diff).hexdigest()}
+    provenance = git_provenance()
     selected = args.bench or list(_BENCHES)
     results = {name: _BENCHES[name]() for name in selected}
     # The stamped fingerprint/provenance above were read before timing;

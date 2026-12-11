@@ -946,9 +946,15 @@ class Section:
         # Computed here, not in the loader, so every Section shares one formula.
         # A reversed cell (end < start, hand-edited TOML) has negative size:
         # it must not subtract covered bytes or inflate the uncovered share.
+        # One pass builds both byte buckets and cell counts; a second walk
+        # for counts (the old ``_bucket_counts(self.cells)``) doubled the
+        # per-cell work on every load.
         buckets: dict[str, int] = {}
+        counts = dict.fromkeys(_BUCKET_KEYS, 0)
+        counts["total_cells"] = len(self.cells)
         for cell in self.cells:
             buckets[cell.state] = buckets.get(cell.state, 0) + max(0, cell.size)
+            counts[BUCKET_OF_STATE.get(cell.state, "other")] += 1
         total = sum(buckets.values())
         covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
         object.__setattr__(self, "buckets", MappingProxyType(buckets))
@@ -957,7 +963,7 @@ class Section:
         # ``catalog.grid``'s 99.99 for one missing byte in 100000). No cells: 0.0.
         object.__setattr__(self, "coverage_pct", floor_pct(covered, total, 2))
         object.__setattr__(self, "cell_count", len(self.cells))
-        object.__setattr__(self, "bucket_counts", MappingProxyType(_bucket_counts(self.cells)))
+        object.__setattr__(self, "bucket_counts", MappingProxyType(counts))
 
 
 #: Mapping from cell states to display buckets. Unmapped states land in other.
@@ -978,7 +984,7 @@ BUCKET_OF_STATE: Mapping[str, str] = MappingProxyType(
     }
 )
 
-#: Every key :func:`_bucket_counts` emits, in the order the served dicts use.
+#: Every key ``Section.bucket_counts`` emits, in the order the served dicts use.
 _BUCKET_KEYS: tuple[str, ...] = (
     "total_cells",
     "exact",
@@ -993,19 +999,6 @@ _BUCKET_KEYS: tuple[str, ...] = (
     "size_mismatch",
     "other",
 )
-
-
-def _bucket_counts(cells: tuple[Cell, ...]) -> dict[str, int]:
-    """Cell COUNTS per served bucket, including the ``other`` catch-all.
-
-    ``other`` (``compile_error``, ``unknown``, data drift/unchecked verdicts)
-    makes ``total_cells`` equal the bucket sum.
-    """
-    counts = dict.fromkeys(_BUCKET_KEYS, 0)
-    counts["total_cells"] = len(cells)
-    for cell in cells:
-        counts[BUCKET_OF_STATE.get(cell.state, "other")] += 1
-    return counts
 
 
 @dataclass(frozen=True, slots=True)
@@ -1270,8 +1263,17 @@ def _derive_function_stats(
     it). Derived, not stored; count maps are sorted for determinism.
     """
     rows = [f for f in functions if f.markerType in FUNCTION_KINDS]
-    starts = sorted({f.va for f in rows})
-    next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
+    # ``sorted(set(...))`` paid O(n log n) plus a set on every load even
+    # though ``CoverageSnapshot.code_functions`` is already VA-sorted; the
+    # next-start map needs only the sorted distinct VAs, so sort the rows
+    # once (stable) and walk distinct VAs in that order — same map, no set.
+    rows.sort(key=lambda f: f.va)
+    next_start: dict[int, int] = {}
+    prev_va: int | None = None
+    for fn in rows:
+        if prev_va is not None and fn.va != prev_va:
+            next_start[prev_va] = fn.va
+        prev_va = fn.va
     by_status: dict[str, int] = {}
     by_module_counts: dict[str, int] = {}
     covered_bytes = 0
