@@ -892,7 +892,7 @@ def _configure_rich_utils() -> None:
                         click_usage is not None and isinstance(self, click_usage)
                     )
                     kind = "usage" if is_usage else "failure"
-                    _write_error(kind, self.format_message(), "")
+                    _write_error(kind, self.format_message(), _usage_hint(self))
                     return
                 if getattr(self, "ctx", None) is None:
                     # Click raises BadOptionUsage (``Option '--x' requires
@@ -903,9 +903,29 @@ def _configure_rich_utils() -> None:
                     with _invocation_lock:
                         self.ctx = _invocation_leaf_ctx
                 original_rich(self)
+                if hint := _usage_hint(self):
+                    sys.stderr.write(f"{hint}\n")
+                    sys.stderr.flush()
 
             rich_show.__dict__["_rebrew_hook"] = True
             _ru.__dict__["rich_format_error"] = rich_show
+
+
+def _usage_hint(exc: Any) -> str:
+    """Actionable hint for a usage error click cannot phrase itself.
+
+    ``--json`` before the subcommand parses at the root group, whose only
+    options are the global ones, so click suggests ``--version`` — the one
+    global nobody meant. The flag belongs after the subcommand (or use
+    ``-o json`` before it). Root scope is the absence of a parent context;
+    a leaf ``--json`` typo still gets click's own possible-options text.
+    """
+    if getattr(exc, "option_name", None) != "--json":
+        return ""
+    ctx = getattr(exc, "ctx", None)
+    if ctx is not None and getattr(ctx, "parent", None) is not None:
+        return ""
+    return "Put --json after the subcommand, e.g. 'rebrew status --json' (or '-o json' before it)."
 
 
 def _install_click_error_hook() -> None:
@@ -922,12 +942,15 @@ def _install_click_error_hook() -> None:
         def show(self: Any, file: Any = None) -> None:
             if json_mode_active(getattr(self, "ctx", None)) or _help_unknown_is_json_invocation():
                 kind = "usage" if isinstance(self, usage_error) else "failure"
-                _write_error(kind, self.format_message(), "")
+                _write_error(kind, self.format_message(), _usage_hint(self))
                 return
             if isinstance(self, usage_error):
                 usage_original(self, file=file)
             else:
                 original(self, file=file)
+            if hint := _usage_hint(self):
+                (file or sys.stderr).write(f"{hint}\n")
+                (file or sys.stderr).flush()
 
         show.__dict__["_rebrew_hook"] = True
         return show
@@ -1995,6 +2018,15 @@ def _remap_completion_exit() -> None:
     for the mismatch outcome. Fish's ``is-args`` probe also exits 1 to mean
     "no completions, fall back to files"; that one must stay 1, so only the
     error messages typer already printed are remapped.
+
+    A ``complete_*`` instruction whose shell env (``COMP_WORDS`` /
+    ``COMP_CWORD``) is missing or unparsable is not a user error a shell
+    can act on: click raises ``KeyError``/``ValueError`` from inside
+    ``complete()``, which reaches the terminal as a bare ``error: 'COMP_WORDS'``
+    line during completion. Swallow it as an empty completion list
+    (exit 0, nothing on stderr) — the shell shows no candidates, same as
+    a query with no matches. Protocol errors typer itself reports
+    (unknown shell/instruction) keep the remap to exit 2 above.
     """
     import typer.completion as _completion
 
@@ -2005,11 +2037,17 @@ def _remap_completion_exit() -> None:
         # 1; capture that write to tell a protocol error from Fish's probe.
         import io
 
+        instruction = str(kwargs.get("instruction") or (args[4] if len(args) > 4 else ""))
         captured = io.StringIO()
         real_stderr = sys.stderr
         sys.stderr = captured
         try:
             rv = original(*args, **kwargs)
+        except KeyError, ValueError:
+            sys.stderr = real_stderr
+            if instruction.startswith("complete_") or instruction == "complete":
+                return 0
+            raise
         finally:
             sys.stderr = real_stderr
         message = captured.getvalue()

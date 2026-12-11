@@ -1818,11 +1818,46 @@ class TestShellCompletionProtocol:
         assert good.returncode == 0, good.stderr
         assert "status" in good.stdout.splitlines()
 
+    @pytest.mark.parametrize(
+        "extra_env",
+        [
+            {},
+            {"COMP_WORDS": "rebrew st"},
+            {"COMP_CWORD": "1"},
+            {"COMP_WORDS": "rebrew st", "COMP_CWORD": "x"},
+        ],
+    )
+    def test_missing_completion_env_is_empty_not_an_error(
+        self, tmp_path: Path, extra_env: dict[str, str]
+    ) -> None:
+        """Missing/unparsable ``COMP_WORDS`` is an empty completion, exit 0.
+
+        click raises ``KeyError``/``ValueError`` from inside ``complete()``;
+        surfacing that as ``error: 'COMP_WORDS'`` on stderr pollutes the
+        terminal during completion. The shell must see no candidates and
+        no stderr, never exit 2 (or 1, the mismatch outcome).
+        """
+        import subprocess
+
+        launcher = tmp_path / "rebrew"
+        launcher.write_text(
+            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+        env = {**dict(__import__("os").environ), "_REBREW_COMPLETE": "complete_bash", **extra_env}
+        result = subprocess.run(
+            [str(launcher)], capture_output=True, text=True, timeout=60, env=env, check=False
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert result.stderr == "", result.stderr
+        assert result.stdout == "", result.stdout
+
     def test_bash_completion_instruction_returns_matches(self, tmp_path: Path) -> None:
         import subprocess
 
-        # Click derives the completion env var from argv[0]'s basename, so
-        # the launcher must literally be named ``rebrew``.
+        # Click derives the completion env var from argv[0]'s basename,
+        # so the launcher must literally be named ``rebrew``.
         launcher = tmp_path / "rebrew"
         launcher.write_text(
             f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
@@ -1840,3 +1875,40 @@ class TestShellCompletionProtocol:
         )
         assert result.returncode == 0, result.stderr
         assert "status" in result.stdout.splitlines()
+
+    def test_json_before_subcommand_carries_hint(self, tmp_path: Path) -> None:
+        """Misplaced ``--json``: envelope hint (or text prose) names placement.
+
+        Click parses ``--json`` at the root group and offers only
+        ``--version`` as a possibility; the hint must say the flag goes
+        after the subcommand (or ``-o json`` before it).
+        """
+        import subprocess
+
+        launcher = tmp_path / "rebrew"
+        launcher.write_text(
+            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+        result = subprocess.run(
+            [str(launcher), "--json", "status"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 2, (result.stdout, result.stderr)
+        payload = json.loads(result.stderr.strip().splitlines()[-1])
+        assert payload["error"]["kind"] == "usage"
+        assert "Put --json after the subcommand" in payload["error"]["hint"]
+        text = subprocess.run(
+            [str(launcher), "-o", "text", "--json", "status"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert text.returncode == 2, (text.stdout, text.stderr)
+        assert "Put --json after the subcommand" in text.stderr
+        assert '{"error"' not in text.stderr
