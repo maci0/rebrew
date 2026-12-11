@@ -98,6 +98,8 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     ):
         digest, key = store(data)
         files.append({"path": name, "digest": digest, "size": len(data), "key": key})
+    source_key = files[1]["key"]
+    assert isinstance(source_key, str)
     live = workspace / "live"
     live.mkdir()
     (live / "sentinel").write_text("unchanged")
@@ -159,7 +161,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     proposal = json.loads(body)
     changed = next(item for item in proposal["files"] if item["path"] == "src/add.c")
     assert base64.b64decode(changed["content"]) == b"int renamed;\n"
-    assert (filestore / files[1]["key"]).read_bytes() == source
+    assert (filestore / source_key).read_bytes() == source
     assert (live / "sentinel").read_text() == "unchanged"
     candidate = "int candidate;\n"
     request.update(
@@ -240,7 +242,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     assert {item["path"]: item["digest"] for item in preview} == {
         item["path"]: item["digest"] for item in files
     }
-    assert (filestore / files[1]["key"]).read_bytes() == source
+    assert (filestore / source_key).read_bytes() == source
     request["dry_run"] = False
     status, body = ops.dispatch(
         config, "rebrew.retained_source_operation", json.dumps(request).encode()
@@ -249,7 +251,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     proposal = json.loads(body)
     assert str(workspace) not in json.dumps(proposal["result"])
     assert any(b"plus" in base64.b64decode(item["content"]) for item in proposal["files"])
-    assert (filestore / files[1]["key"]).read_bytes() == source
+    assert (filestore / source_key).read_bytes() == source
     annotated = "/* ADDRESS: mini 0x00401000 */\nint add(int a, int b) { return a+b; }\n"
     request.update(
         operation="decompme",
