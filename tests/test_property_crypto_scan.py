@@ -93,6 +93,11 @@ _symbols = st.text(
     st.lists(_symbols, max_size=6),
 )
 @settings(max_examples=200, deadline=None)
+# Pin crypto-shaped names: arbitrary text almost never matches a pattern, so
+# without these the loop below asserts nothing and a matcher that dropped
+# every finding (or swapped the confidences) would pass unseen.
+@example([], ["CryptEncrypt"])
+@example([{"name": "EVP_aes_256_cbc"}], [])
 def test_name_findings_report_each_name_once(  # type: ignore[misc]
     junk_imports: list[dict[str, str]], names: list[str]
 ) -> None:
@@ -102,6 +107,10 @@ def test_name_findings_report_each_name_once(  # type: ignore[misc]
     findings = name_findings(imports, names)
     reported = [f["name"] for f in findings]
     assert len(reported) == len(set(reported))
+    if names and any(name.startswith("Crypt") for name in names):
+        assert findings, f"Crypt* function names not reported: {names!r}"
+    if any(isinstance(r.get("name"), str) and r["name"].startswith("EVP_") for r in imports):
+        assert findings, f"EVP_* import names not reported: {imports!r}"
     for finding in findings:
         expected = _HIGH_CONFIDENCE if finding["kind"] == "import" else _MEDIUM_CONFIDENCE
         assert finding["confidence"] == expected

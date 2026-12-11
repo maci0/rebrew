@@ -129,7 +129,10 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
         pytest.skip("tree-sitter C runtime unavailable")
     with tempfile.TemporaryDirectory() as tmp:
         path = _write(tmp, data)
-        for name, sig in extract_function_signatures(path):
+        signatures = list(extract_function_signatures(path))
+        if b"Foo(const char *s" in data:
+            assert signatures, f"pinned definition not extracted from {data!r}"
+        for name, sig in signatures:
             assert name, f"empty function name from {data!r}"
             assert "\n" not in sig and "\r" not in sig, sig
             assert not sig.endswith((";", " ")), sig
@@ -162,6 +165,8 @@ def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type:
     with tempfile.TemporaryDirectory() as tmp:
         path = _write(tmp, data)
         structs = list(extract_structs_from_file(path))
+        if b"struct Bar" in data:
+            assert structs, f"pinned struct not extracted from {data!r}"
         for text in structs:
             assert "{" in text and "}" in text, text
             assert balanced_parens(text), text

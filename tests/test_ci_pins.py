@@ -867,7 +867,9 @@ class TestCiPins:
         for path in (CI_YML, SYNC_YML):
             assert "astral-sh/setup-uv@" not in _repo_text(path), path.name
             jobs = _workflow_yaml(path)["jobs"]
+            assert jobs, f"{path.name}: no jobs parsed; the loop below would assert nothing"
             for name, spec in jobs.items():
+                assert spec.get("steps"), f"{path.name}:{name} has no steps to check"
                 uses = [step.get("uses") for step in spec["steps"]]
                 assert UV_ENV_USES in uses, f"{path.name}:{name} does not use {UV_ENV_USES}"
 
@@ -2820,11 +2822,13 @@ class TestCiPins:
         they are swept too (its Install-the-pinned-Python step was the
         one single-line exception outside this sweep).
         """
+        swept = 0
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
             lines = _repo_text(path).splitlines()
             for i, line in enumerate(lines):
                 if not _RUN_PIPE_RE.match(line):
                     continue
+                swept += 1
                 indent = len(line) - len(line.lstrip())
                 body = []
                 for nxt in lines[i + 1 :]:
@@ -2833,6 +2837,7 @@ class TestCiPins:
                     body.append(nxt.strip())
                 body = [entry for entry in body if entry]
                 assert body and body[0] == "set -euo pipefail", (path.name, body[:2])
+        assert swept > 0, "no run: | blocks swept; the regex no longer matches the workflows"
 
     def test_no_single_line_run_steps(self) -> None:
         """No ``run: <one-liner>`` survives: it inherits ``bash -e`` only.

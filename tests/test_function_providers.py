@@ -1104,16 +1104,48 @@ def test_library_header_rows_are_immutable(tmp_path: Path) -> None:
     from rebrew.verify.cli import _library_header_rows, clear_library_header_cache
 
     cfg = _project(tmp_path)
+    # Seed one real library row (the same header/metadata shape the scan
+    # reads in TestCompiledSources): on an empty project the inner-row
+    # refusal below never executes and a mutable-row regression passes.
+    (tmp_path / "vendor.c").write_text("int checksum(void) { return 7; }\n")
+    write_source(
+        cfg.reversed_dir / "library_vendor.h",
+        "\n// _checksum\n\n",
+        metadata_fields={
+            "GAME.0x10001000": {
+                "kind": "LIBRARY",
+                "size": 7,
+                "name": "checksum",
+                "symbol": "_checksum",
+            }
+        },
+    )
+    record_function_rows(
+        cfg.metadata_dir,
+        [
+            {
+                "module": "GAME",
+                "va": 0x10001000,
+                "identity": {
+                    "file": "vendor.c",
+                    "symbol": "_checksum",
+                    "name": "checksum",
+                    "kind": "LIBRARY",
+                },
+                "fields": {"size": 7},
+            }
+        ],
+    )
     clear_library_header_cache()
     rows = _library_header_rows(cfg)
     assert isinstance(rows, MappingProxyType)
     with pytest.raises(TypeError):
         rows[0xDEAD] = {"kind": "LIBRARY", "module": "", "name": "x", "symbol": "_x"}  # ty: ignore[invalid-assignment] -- MappingProxyType has no __setitem__; TypeError is the assertion
-    if rows:
-        first = next(iter(rows.values()))
-        assert isinstance(first, MappingProxyType)
-        with pytest.raises(TypeError):
-            first["kind"] = "FUNCTION"  # ty: ignore[invalid-assignment] -- MappingProxyType has no __setitem__; TypeError is the assertion
+    assert rows, "seeded library row missing; the inner-row check would be vacuous"
+    first = next(iter(rows.values()))
+    assert isinstance(first, MappingProxyType)
+    with pytest.raises(TypeError):
+        first["kind"] = "FUNCTION"  # ty: ignore[invalid-assignment] -- MappingProxyType has no __setitem__; TypeError is the assertion
     assert _library_header_rows(cfg) is rows
 
 

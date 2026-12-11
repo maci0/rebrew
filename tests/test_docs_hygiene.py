@@ -1231,6 +1231,9 @@ class TestStatusReferenceLines:
 
         doc = _repo_text(ROOT / "docs" / "MATCH_TYPES.md")
         sections = {m["title"] for m in self._SECTION_RE.finditer(doc)}
+        # A parser matching no section would let the loop below pass on the
+        # backtick fallback alone; pin the section shape it must find.
+        assert {"EXACT", "RELOC", "PROVEN"} <= sections, sections
         for status in STATUS_SUMMARIES:
             assert status in sections or f"`{status}`" in doc, (
                 f"{status} has a report reference line but no entry in MATCH_TYPES.md"
