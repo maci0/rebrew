@@ -8861,7 +8861,16 @@ class TestBenchBuildModeGate:
         # figure slipcover does, with no runner refusal between recipe
         # and number; anchored to ``run`` so prose about a coverage run
         # ... stays clean unless optimized mode selects it.
-        r"|slipcover\b|coverage_shards\b|(?:-m\s+coverage\s+run\b|\bcoverage\s+run\b)"
+        # ``c_compile_cost`` times the shipped ``-O2``/``-O0`` object
+        # compiles against ``tools/c-compile-baseline`` and blocks
+        # >25% growth; its own entry refuses ``-O``, but a prescribed
+        # ``python -O tools/c_compile_cost.py`` recipe (like the bench
+        # runners', which also refuse at runtime) still records the
+        # wrong intent, so the token fails closed here too. The
+        # hyphenated ``make c-compile-cost`` target stays out: its
+        # recipe scrubs ``PYTHONOPTIMIZE`` and compiles at shipped
+        # ``-O2``, so timing it is a shipped-mode figure.
+        r"|slipcover\b|coverage_shards\b|c_compile_cost\b|(?:-m\s+coverage\s+run\b|\bcoverage\s+run\b)"
         # Any ``bench_*.py`` runner, not only the three names on disk
         # when the gate was written: a new runner spelling slipped the
         # closed list whole. ``py-spy``/``py_spy`` and the other
@@ -9014,6 +9023,21 @@ class TestBenchBuildModeGate:
     # ``hyperfine 'python -B -O ...'``.
     _EXPLICIT_OPT_TAIL = re.compile(
         r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+(?:-\S+\s+)*?-\S*O\S*(?:\s|$)"
+    )
+    # ``-O`` carried after the figure module itself: ``python -m
+    # timeit -O 'x=1'`` runs the timed statement in the optimized
+    # interpreter (``-O`` ahead of ``-m`` sets ``sys.flags.optimize``;
+    # the arg after ``timeit`` here is the interpreter flag in the
+    # prescribed recipe shape), while the prefix-only scans above
+    # never look past ``timeit``. Same tail for ``-m cProfile`` /
+    # ``-m profile``: their own parsers reject a trailing ``-O`` at
+    # runtime, but a prescribed recipe still names the wrong mode.
+    # Anchored after the module name so a ``-O`` inside the timed
+    # statement string or a later operand stays unmatched unless it
+    # is a flag token of this command; lowercase ``-o`` (output)
+    # carries no capital ``O`` and stays clean.
+    _OPT_AFTER_MODULE_FIGURE = re.compile(
+        r"-m\s+(?:timeit|cProfile|profile)\b[^|;&]*?(?:^|\s)-\S*O\S*(?:\s|$)"
     )
     _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
@@ -9456,6 +9480,43 @@ class TestBenchBuildModeGate:
             # (``python -B -O`` included); a perf flag such as
             # ``-o``/``--output`` or prose naming ``-O`` without an
             # interpreter stays clean.
+            # Module-figure tail: ``-O`` after ``-m timeit`` /
+            # ``-m cProfile`` / ``-m profile`` sits past the token the
+            # prefix scan looks at, so ``python -m timeit -O 'x=1'``
+            # timed shipped code optimized while reading clean. A
+            # trailing ``-O`` in the timed statement string itself is
+            # part of its text, not this command's flag, only when it
+            # follows the statement; the flag shape matches a bare
+            # token directly after the module options.
+            _mod = self._OPT_AFTER_MODULE_FIGURE.search(line)
+            if _mod is not None:
+                # Only the command segment counts: cut at the first
+                # quote (timed statement text / hyperfine wrapper
+                # text), ``#`` comment, or prose separator so docs
+                # explaining "``python -O`` strips asserts" after a
+                # pinned recipe stay clean, while a bare flag token
+                # of this command still fails. A hyperfine-wrapped
+                # ``-m timeit -O`` sits inside single quotes: the
+                # wrapper's own tail scan below does not see a flag
+                # after ``timeit``, so also scan inside one level of
+                # outer quotes when the segment before the quote
+                # names hyperfine/perf wrapping this module.
+                _seg = line[_mod.start() :]
+                _cut = len(_seg)
+                for _sepch in ("'", '"', "#", "`"):
+                    _at = _seg.find(_sepch)
+                    if _at >= 0:
+                        _cut = min(_cut, _at)
+                _cmd = _seg[:_cut]
+                if self._OPT_AFTER_MODULE_FIGURE.search(_cmd):
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
+                _prefix = line[: _mod.start()]
+                if (
+                    "hyperfine" in _prefix or "perf" in _prefix
+                ) and self._OPT_AFTER_MODULE_FIGURE.search(_seg):
+                    hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
             _wrapped = re.match(r"(?:perf\s+(?:stat|record)|hyperfine)\b", line[figure.start() :])
             if _wrapped and self._EXPLICIT_OPT_TAIL.search(line[figure.start() :]):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
@@ -10021,6 +10082,43 @@ class TestBenchBuildModeGate:
         probe.write_text(probe_text, encoding="utf-8")
         offenders = self._offenders(probe)
         assert len(offenders) == expected, (label, offenders)
+
+    def test_offenders_catch_module_tail_and_compile_cost_spellings(self, tmp_path: Path) -> None:
+        # ``-O`` after the figure module (``python -m timeit -O``)
+        # sat past the prefix scan's figure token, so the timed
+        # statement ran in the optimized interpreter while reading
+        # clean; ``c_compile_cost`` named no figure token at all, so
+        # ``python -O tools/c_compile_cost.py`` prescribed the
+        # compile-cost baseline check in the wrong mode unchecked
+        # (the hyphenated ``make c-compile-cost`` target scrubs the
+        # mode and compiles at shipped -O2, so it stays clean).
+        # Standard spellings, prose naming ``-O`` after a pinned
+        # recipe, and a ``-O`` inside the timed statement text stay
+        # clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python -m timeit -O 'x=1'\n"
+            "python -m timeit -n 10 -O 'x=1'\n"
+            "uv run python -m timeit -OO 'x=1'\n"
+            "python -m cProfile -O tools/foo.py\n"
+            "python -m profile -s cumtime -O tools/foo.py\n"
+            "hyperfine 'python -m timeit -O x'\n"
+            "python -O tools/c_compile_cost.py --check tools/c-compile-baseline\n"
+            "uv run python -O tools/c_compile_cost.py --check tools/c-compile-baseline\n"
+            "PYTHONOPTIMIZE=1 python tools/c_compile_cost.py --check x\n"
+            "python -m timeit 'x=1'\n"
+            "python -m cProfile -o out tools/foo.py\n"
+            "python -m profile -s cumtime tools/foo.py\n"
+            "python -m timeit -n 10 'x=1'\n"
+            "python -m timeit 'x -O y'\n"
+            "python tools/c_compile_cost.py --check tools/c-compile-baseline\n"
+            "time make c-compile-cost\n"
+            "make c-compile-cost\n"
+            "env -u PYTHONOPTIMIZE python -m cProfile -o x .venv/bin/rebrew status  # ``python -O`` strips asserts\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_offenders_catch_valgrind_spellings(self, tmp_path: Path) -> None:
         # ``valgrind`` (callgrind/cachegrind) profiles its command with
