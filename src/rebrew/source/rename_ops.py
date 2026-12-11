@@ -175,12 +175,19 @@ def redecorated_symbol(old_sym: str, new_name: str, *, underscore: bool | None =
     return f"{'_' if underscore else ''}{new_name}{tail}"
 
 
+@lru_cache(maxsize=8192)
 def c_name_from_symbol(symbol: str) -> str:
     """C identifier inside an MSVC decorated symbol.
 
     ``_foo`` and ``_foo@8`` are ``foo``. ``foo@@12`` is ``foo``.
     ``@foo@4`` is ``foo``. One leading underscore is the cdecl
     decoration; ``__foo`` is the function ``_foo``.
+
+    Symbol spellings repeat whole-tree (reloc passes probe each name and
+    its bare form, and ``build_name_to_va`` re-derives bare names for
+    every key on the ambiguous path), so memoize the pure fold. The
+    cache is case-sensitive: ``_Foo`` and ``_foo`` are distinct keys
+    with distinct results. Exceptions are not cached by ``lru_cache``.
     """
     name = symbol[1:] if symbol.startswith("_") else symbol
     name = _AT_DECORATION_RE.sub("", name)

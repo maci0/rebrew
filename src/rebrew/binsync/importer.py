@@ -1468,8 +1468,6 @@ def _route_comments(
     """Route per-instruction comments into their owning function's metadata."""
     from bisect import bisect_right
 
-    from rebrew.binsync.state import containing_va
-
     ranges = [
         (
             va,
@@ -1485,6 +1483,24 @@ def _route_comments(
     non_empty = sorted((va, va + size) for va, size in ranges if size > 0)
     disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
     starts = [va for va, _end in non_empty] if disjoint else []
+    # Overlapping fallback index: ranges sorted by VA with a prefix-max end,
+    # so the backward walk stops once no earlier range can reach *addr*.
+    # ``containing_va`` semantics are first-in-list-order, so the walk keeps
+    # the containing range with the smallest original index. Without the
+    # prune one overlap disabled the bisect path and every comment paid a
+    # full O(functions) scan.
+    overlap_index: list[tuple[int, int, int]] = []
+    overlap_starts: list[int] = []
+    overlap_prefix_max_end: list[int] = []
+    if not disjoint:
+        overlap_index = sorted(
+            (va, size, order) for order, (va, size) in enumerate(ranges) if size > 0
+        )
+        overlap_starts = [va for va, _size, _order in overlap_index]
+        _max_end = -1
+        for va, size, _order in overlap_index:
+            _max_end = max(_max_end, va + size)
+            overlap_prefix_max_end.append(_max_end)
     wanted_module = preset_module_key(module) if module is not None else None
     by_func: dict[int, dict[str, dict[str, Any]]] = {}
     for addr, comment in comments_by_addr.items():
@@ -1495,7 +1511,19 @@ def _route_comments(
             idx = bisect_right(starts, addr) - 1
             owner = non_empty[idx][0] if idx >= 0 and addr < non_empty[idx][1] else None
         else:
-            owner = containing_va(ranges, addr)
+            # Pruned walk over the sorted index; same first-in-list-order
+            # winner as ``containing_va`` (smallest original index).
+            owner = None
+            _best_order: int | None = None
+            idx = bisect_right(overlap_starts, addr) - 1
+            while idx >= 0 and overlap_prefix_max_end[idx] > addr:
+                _va, _size, _order = overlap_index[idx]
+                if _va <= addr < _va + _size and (_best_order is None or _order < _best_order):
+                    _best_order = _order
+                    owner = _va
+                    if _order == 0:
+                        break
+                idx -= 1
         if owner is None:
             candidate = comment.get("func_addr")
             # bool is an int subclass; True must not claim ownership of VA 1.
