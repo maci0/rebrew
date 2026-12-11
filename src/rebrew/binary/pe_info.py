@@ -469,9 +469,7 @@ def _pe_payload(pe: Any, path: Path, size: int, arch: str) -> dict[str, object]:
         "security_flags": security,
         "security": checklist,
         "security_score": _security_score(checklist),
-        "flags_summary": [
-            label for key, label in _SECURITY_FLAG_LABELS if security.get(key)
-        ],
+        "flags_summary": [label for key, label in _SECURITY_FLAG_LABELS if security.get(key)],
         "exports": exports,
         "export_count": len(exports),
         "resource_count": _resource_count(pe),

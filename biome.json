@@ -254,7 +254,27 @@
 				"useSetSize": "error",
 				"useSimplifiedBooleanReturn": "error",
 				"useStringStartsEndsWith": "error",
-				"useUnaryMinus": "error"
+				"useUnaryMinus": "error",
+				"noBunModules": "error",
+				"noChainedComparison": "error",
+				"noConsoleSpaces": "error",
+				"noInvalidFileInputAccept": "error",
+				"noInvalidPropertyInitValue": "error",
+				"noJsRestrictedProperties": "error",
+				"noMisplacedListElements": "error",
+				"noNonScalableViewport": "error",
+				"noObjectConstructor": "error",
+				"noObsoleteAttributes": "error",
+				"noObsoleteTags": "error",
+				"noRestrictedDependencies": "error",
+				"noShortTimeValues": "error",
+				"noUndeclaredClasses": "error",
+				"noUnreadableForOfExpression": "error",
+				"noUnsafeIframeSandbox": "error",
+				"noUnusedClasses": "error",
+				"noZeroLengthUnit": "error",
+				"useNullishCoalescing": "error",
+				"useWhileLoopCondition": "error"
 			}
 		}
 	},

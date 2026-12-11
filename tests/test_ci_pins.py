@@ -6572,7 +6572,9 @@ unshare() {
             r" `git ls-files | grep -E '\.(sh|bash)$'`, so a tools/-only selector"
             " would miss a shell file outside tools/)"
         )
-        rules_files = re.search(r"(?m)^\s+files: (.+)$", rules_hook).group(1)  # type: ignore[union-attr]
+        rules_match = re.search(r"(?m)^\s+files: (.+)$", rules_hook)
+        assert rules_match is not None, "shellcheck-rules hook must declare a files: pattern"
+        rules_files = rules_match.group(1)
         for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
             assert re.match(rules_files, consumer), consumer
         assert "pass_filenames: false" in rules_hook, (
@@ -6595,7 +6597,9 @@ unshare() {
             " Makefile-only edit to them must re-run this pin locally), and"
             " every tracked shell file in any directory (consumed under the rc)"
         )
-        rc_files = re.search(r"(?m)^\s+files: (.+)$", rc_hook).group(1)  # type: ignore[union-attr]
+        rc_match = re.search(r"(?m)^\s+files: (.+)$", rc_hook)
+        assert rc_match is not None, "shellcheckrc hook must declare a files: pattern"
+        rc_files = rc_match.group(1)
         for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
             assert re.match(rc_files, consumer), consumer
         assert "pass_filenames: false" in rc_hook and ".shellcheckrc || true" in rc_hook, (
@@ -6871,7 +6875,9 @@ unshare() {
             " every tracked YAML file (the entry tree-lints `git ls-files"
             ' "*.yml" "*.yaml"`; a CI-only selector missed dependabot/docs YAML)'
         )
-        yml_files = re.search(r"(?m)^\s+files: (.+)$", yml_hook).group(1)  # type: ignore[union-attr]
+        yml_match = re.search(r"(?m)^\s+files: (.+)$", yml_hook)
+        assert yml_match is not None, "yamllint hook must declare a files: pattern"
+        yml_files = yml_match.group(1)
         for wf in (
             ".github/workflows/ci.yml",
             ".github/actions/uv-env/action.yml",
