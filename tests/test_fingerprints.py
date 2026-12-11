@@ -475,6 +475,13 @@ class TestSectionEntropies:
         assert _one(8.0) == 8.0
         assert _one(7.99997) == 7.9999
 
+    def test_loader_empty_section_entropy_is_none_not_zero(self, tmp_path: Path) -> None:
+        # Loader lane: a section with no raw bytes is unmeasured (None),
+        # same rule as the PE lane. 0.0 would read as constant data.
+        from rebrew.binary.fingerprints import _section_entropies_from_loader
+
+        assert _section_entropies_from_loader(tmp_path / "missing.bin") == []
+
     def test_entropy_from_counts_out_of_domain_reads_zero_or_renormalised(self) -> None:
         # Zero/negative totals, negative counts, and mismatched totals must
         # not raise ZeroDivisionError/ValueError or read as constant data:

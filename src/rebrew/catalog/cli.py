@@ -172,7 +172,9 @@ def run_catalog(
                             "label": cell.get("label", f"switchdata_{cell_va:08x}"),
                         }
                     )
-            atomic_write_text(labels_path, json.dumps(labels, indent=2) + "\n", encoding="utf-8")
+            atomic_write_text(
+                labels_path, json.dumps(labels, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            )
             console.print(
                 f"Wrote {untrusted_ident(labels_path)} ({len(labels)} labels)", style="dim"
             )

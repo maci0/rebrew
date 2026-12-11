@@ -50,6 +50,7 @@ lazy from rebrew.utils import (
     fold_ident,
     library_header_name,
     pe_name_token,
+    try_parse_int,
 )
 
 app = typer.Typer(
@@ -718,8 +719,9 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
         # IAT slot -> (API name, DLL). The slot, not the name, says which DLL:
         # ordinal N of two DLLs is one name.
         by_slot: dict[int, tuple[str, str]] = {
-            int(rec["iat_va"]): (str(rec.get("name", "")), str(rec.get("dll", "")))
+            iat_va: (str(rec.get("name", "")), str(rec.get("dll", "")))
             for rec in parse_imports(cfg.target_binary)
+            if (iat_va := try_parse_int(rec["iat_va"])) is not None
         }
     except Exception as exc:
         console.print(f"[yellow]warning:[/yellow] import-stub detection skipped: {exc}")

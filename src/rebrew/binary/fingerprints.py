@@ -480,16 +480,18 @@ def _section_entropies_from_loader(path: Path) -> list[dict[str, object]]:
         start = section.file_offset
         end = min(start + section.raw_size, len(raw))
         chunk = raw[start:end] if 0 <= start < end else b""
-        # Floor, not round: round(7.99997, 4) reports a perfect 8.0 for a
-        # section one ulp short of uniform, like every gated percent.
+        # Empty chunk is unmeasured, not 0.0: 0.0 is a constant section's
+        # true entropy. Floor, not round: round(7.99997, 4) reports a
+        # perfect 8.0 for a section one ulp short of uniform.
         raw_entropy = _shannon_entropy(chunk)
+        entropy: float | None = floor_places(raw_entropy, 4) if chunk else None
         out.append(
             {
                 "name": name,
                 "va": section.va,
                 "vsize": section.size,
                 "raw_size": section.raw_size,
-                "entropy": floor_places(raw_entropy, 4),
+                "entropy": entropy,
             }
         )
     return out

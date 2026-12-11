@@ -1252,7 +1252,9 @@ def _render_index(
             ["Name", "VA", "File", "Status", "Size", "CFLAGS", "Blocker"],
             _function_rows_html(chunk, esc_cache=esc_cache),
         )
-        span = _page_va_span([int(fn["va"]) for fn in chunk])
+        span = _page_va_span(
+            [va for fn in chunk if (va := try_parse_int(fn["va"])) is not None]
+        )
         pager, pager_end = _pager_pair("index", page_num, total_pages, total, "functions", span)
         heading = "Function index" if page_num == 1 else "Function index (continued)"
         title = "Function index" if page_num == 1 else f"Function index ({page_num}/{total_pages})"
@@ -1519,7 +1521,11 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
             "the intended PE binary, then regenerate this report.",
         )
 
-    import_rows = [(int(rec["iat_va"]), str(rec["dll"]), str(rec["name"])) for rec in imports]
+    import_rows = [
+        (iat_va, str(rec["dll"]), str(rec["name"]))
+        for rec in imports
+        if (iat_va := try_parse_int(rec["iat_va"])) is not None
+    ]
     import_rows.sort(key=lambda row: row[0])
     stub_rows = sorted(stubs.items())
     stubs_inline = (
@@ -2066,7 +2072,9 @@ def generate_decomp_dev_report(
     """
     report_doc, summary = decomp_dev_report(cfg, trusted=trusted)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(out_path, json.dumps(report_doc, indent=2), encoding="utf-8")
+    atomic_write_text(
+        out_path, json.dumps(report_doc, indent=2, allow_nan=False), encoding="utf-8"
+    )
     return {"out": str(out_path), **summary}
 
 
@@ -2240,7 +2248,9 @@ def decomp_dev_report(
             size = try_parse_int(a.size or 0) or 0
             if size <= 0:
                 continue
-            va = int(a.va)
+            va = try_parse_int(a.va)
+            if va is None:
+                continue
             fuzzy = fuzzy_for(a.status, va)
             items.append(
                 {

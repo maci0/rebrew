@@ -364,7 +364,9 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
         for a in annos:
             if a.is_data:
                 continue
-            va = int(a.va)
+            va = try_parse_int(a.va)
+            if va is None:
+                continue
             size = try_parse_int(a.size or 0) or 0
             if size <= 0:
                 continue
