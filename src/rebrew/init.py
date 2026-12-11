@@ -72,6 +72,7 @@ lazy from rebrew.utils import (
     file_lock,
     read_json_text,
     resolved_path,
+    sha256_file,
     untrusted_ident,
 )
 
@@ -419,7 +420,10 @@ def _stale_scaffold_files(
             continue
         if not path.is_file():
             continue
-        reason = "stale" if _file_digest(path.read_bytes()) == digest else "stale-modified"
+        # Streamed digest: read_bytes()+_file_digest pinned each stale
+        # scaffold file whole in memory only to hash it (same pattern as
+        # sha256_file's other callers).
+        reason = "stale" if sha256_file(path) == digest else "stale-modified"
         stale.append((rel, reason))
     return stale
 
@@ -444,7 +448,7 @@ def _prune_stale_scaffold(
         try:
             if not path.is_file():
                 continue
-            if expected_digest is None or _file_digest(path.read_bytes()) != expected_digest:
+            if expected_digest is None or sha256_file(path) != expected_digest:
                 # Concurrent refresh or hand-edit changed the bytes since the scan.
                 kept.append(rel)
                 continue

@@ -3048,7 +3048,12 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
         # remove was still failing busy (duplicate tracking across sweeps):
         # re-appending it would resurrect a deleted dir in the retry queue.
         remaining = [p for p in remaining if p.exists()]
-        remaining_lasting = [p for p in remaining if p in lasting_pending]
+        # Set membership: the filtered passes below re-test every remaining
+        # dir (up to the queue bound per pass); a list scan made each pass
+        # O(n^2) in the busy-dir count.  Paths are hashable and the set is
+        # built once per sweep, not per item.
+        lasting_set = set(lasting_pending)
+        remaining_lasting = [p for p in remaining if p in lasting_set]
         if remaining and len(remaining) > _BATCH_OBJ_DIRS_MAX:
             logging.getLogger(__name__).debug(
                 "%d temp dirs still busy, keeping the newest %d for a later pass",
@@ -3056,9 +3061,10 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
                 _BATCH_OBJ_DIRS_MAX,
             )
             remaining = remaining[-_BATCH_OBJ_DIRS_MAX:]
-            remaining_lasting = [p for p in remaining if p in lasting_pending]
+            remaining_lasting = [p for p in remaining if p in lasting_set]
         with _BATCH_OBJ_DIRS_LOCK:
-            _BATCH_OBJ_DIRS.extend(p for p in remaining if p not in remaining_lasting)
+            lasting_now = set(remaining_lasting)
+            _BATCH_OBJ_DIRS.extend(p for p in remaining if p not in lasting_now)
             if remaining_lasting:
                 _BATCH_LASTING_DIRS.extend(remaining_lasting)
 
