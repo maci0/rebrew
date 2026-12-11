@@ -631,27 +631,6 @@ def _load_toml_file(path: Path) -> dict[str, Any]:
         return tomllib.loads(text)
 
 
-def _read_previous(path: Path) -> dict[str, Any]:
-    """Read the previous document, or ``{}`` when there is nothing to read.
-
-    Missing, unreadable and unparseable collapse to ``{}``. A wrong *version*
-    is returned as-is; :func:`render_coverage_toml` rejects it for every caller.
-    """
-    try:
-        return _load_toml_file(path)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as exc:
-        # ValueError covers TOMLDecodeError, UnicodeDecodeError and half-written
-        # files. Warn: the rebuild drops all history, resetting dashboard charts.
-        log.warning(
-            "coverage_toml: cannot read %s (%s); the rebuild carries no history",
-            path,
-            exc,
-        )
-        return {}
-
-
 #: Per flock-path thread locks complement the file lock in _coverage_write_lock.
 #: Refcounts discard entries when the final writer releases them.
 @dataclass(slots=True)

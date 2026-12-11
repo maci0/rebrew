@@ -192,32 +192,6 @@ def _dot_label(label: str) -> str:
 _EXTERN_FUNC_CANDIDATE_RE = re.compile(r"\bextern\b[^;]*\(")
 
 
-def _extract_callees(c_path: Path) -> list[str]:
-    """Extract function names from extern declarations in a .c file.
-
-    Callees in :data:`_NOISE_CALLEES` (libc / compiler intrinsics) are
-    dropped to keep the graph readable.
-    """
-    try:
-        text = read_source_text(c_path)[0]
-    except OSError as exc:
-        # No callee list means no edges, so the file reads as a leaf in
-        # the graph rather than as an unreadable one.
-        log.warning("no callee edges for unreadable source %s: %s", c_path, exc)
-        return []
-
-    if (
-        "extern" not in text
-        or "(" not in text
-        or ('"C"' not in text and _EXTERN_FUNC_CANDIDATE_RE.search(text) is None)
-    ):
-        return []
-
-    from rebrew.c_syntax.parser import find_extern_function_names
-
-    return [name for name in find_extern_function_names(text) if name not in _NOISE_CALLEES]
-
-
 def binary_call_edges(info: Any, ranges: list[tuple[int, int, str]]) -> list[tuple[str, str]]:
     """Call/jmp edges between known function ranges from the binary xrefs.
 

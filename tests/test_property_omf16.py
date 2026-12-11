@@ -18,8 +18,6 @@ from hypothesis import strategies as st
 from rebrew.formats.omf16 import (
     Omf16Error,
     Omf16Module,
-    _match_symbol,
-    _record_len,
     code_relocs,
     is_omf16,
     parse_obj_omf16,
@@ -126,11 +124,13 @@ class TestParseOmf16Robust:
     @settings(deadline=None)
     @given(_omf_stream(), _ascii_name)
     def test_symbol_lookup_never_crashes(self, data: bytes, symbol: bytes) -> None:  # type: ignore[misc]
+        from pathlib import Path
+
         mod = _parse_or_none(data)
         if mod is None:
             return
         for name in [symbol.decode(), *mod.names, *mod.publics]:
-            code, relocs = _match_symbol(mod, name)
+            code, relocs = parse_obj_omf16(Path("fuzz.obj"), name, data=data)
             if code is None:
                 assert relocs == {}
                 continue
@@ -161,8 +161,7 @@ class TestParseOmf16Decode:
     @given(_omf_stream(), _ascii_name)
     def test_parse_obj_omf16_never_crashes(self, data: bytes, symbol: bytes) -> None:  # type: ignore[misc]
         """The file-path entry point (with data=) must surface only
-        Omf16Error, and a hit's reloc offsets lie inside the returned
-        code — the same code _match_symbol would report."""
+        Omf16Error, and a hit's reloc offsets lie inside the returned code."""
         from pathlib import Path
 
         name = symbol.decode()
@@ -275,7 +274,6 @@ class TestOmfRecordLength:
         self, rtype: int, body: bytes
     ) -> None:
         data = bytes([rtype]) + struct.pack("<H", 0x8000 | len(body)) + body
-        assert _record_len(data, 0) == 0
         assert not is_omf16(data)
         with pytest.raises(Omf16Error):
             parse_omf16(data)
@@ -290,9 +288,9 @@ class TestOmfRecordLength:
         pos = 0
         records = 0
         while pos < len(data):
-            length = _record_len(data, pos)
-            assert length > 0
-            assert length == int.from_bytes(data[pos + 1 : pos + 3], "little")
+            assert pos + 3 <= len(data)
+            length = int.from_bytes(data[pos + 1 : pos + 3], "little")
+            assert length > 0 and pos + 3 + length <= len(data)
             pos += 3 + length
             records += 1
         assert pos == len(data) and records > 0

@@ -1246,43 +1246,47 @@ class TestConventionStub:
         assert note is not None and "tail-call thunk" in note
 
 
-class TestLooksLikeFragment:
-    """Data regions / misaligned discovery entries start with non-code
-    bytes, the opt-in --skip-fragments filter flags them so batch skeleton
-    slots are not wasted on non-code."""
+class TestSkipFragments:
+    """``list_uncovered(skip_fragments=True)`` drops entries whose first
+    byte cannot start a function; without the flag they are kept."""
 
-    def _cfg(self, tmp_path: Path) -> SimpleNamespace:
-        from types import SimpleNamespace as NS
+    def _cfg(self, tmp_path: Path) -> ProjectConfig:
+        return ProjectConfig(
+            root=tmp_path,
+            ignored_symbols=[],
+            arch="x86_32",
+            target_binary=tmp_path / "x.exe",
+        )
 
-        return NS(arch="x86_32", target_binary=tmp_path / "x.exe")
-
-    def test_data_start_flagged(self, tmp_path: Path, monkeypatch: Any) -> None:
-        from rebrew.skeleton import _looks_like_fragment
-
+    def _vas(self, tmp_path: Path, monkeypatch: Any, raw: bytes, **kw: Any) -> set[int]:
+        cfg = self._cfg(tmp_path)
         (tmp_path / "x.exe").write_bytes(b"MZ")
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, n: bytes.fromhex("13 24"),
+            lambda p, va, n: raw,
         )
-        assert _looks_like_fragment(self._cfg(tmp_path), 0x1000) is True
+        ghidra = [FunctionEntry(va=0x1000, tool_name="f", size=64)]
+        return {va for va, _, _ in list_uncovered(ghidra, {}, cfg, **kw)}
 
-    def test_prologue_start_not_flagged(self, tmp_path: Path, monkeypatch: Any) -> None:
-        from rebrew.skeleton import _looks_like_fragment
+    def test_data_start_skipped(self, tmp_path: Path, monkeypatch: Any) -> None:
+        assert self._vas(tmp_path, monkeypatch, bytes.fromhex("13 24 90 90"), skip_fragments=True) == set()
 
+    def test_prologue_start_kept(self, tmp_path: Path, monkeypatch: Any) -> None:
+        assert self._vas(tmp_path, monkeypatch, bytes.fromhex("55 8b ec"), skip_fragments=True) == {0x1000}
+
+    def test_data_start_kept_without_flag(self, tmp_path: Path, monkeypatch: Any) -> None:
+        assert self._vas(tmp_path, monkeypatch, bytes.fromhex("13 24 90 90")) == {0x1000}
+
+    def test_non_x86_not_filtered(self, tmp_path: Path, monkeypatch: Any) -> None:
+        cfg = self._cfg(tmp_path)
+        cfg.arch = "x86_16"
         (tmp_path / "x.exe").write_bytes(b"MZ")
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, n: bytes.fromhex("55 8b"),
+            lambda p, va, n: bytes.fromhex("13 24 90 90"),
         )
-        assert _looks_like_fragment(self._cfg(tmp_path), 0x1000) is False
-
-    def test_non_x86_not_flagged(self, tmp_path: Path) -> None:
-        from types import SimpleNamespace as NS
-
-        from rebrew.skeleton import _looks_like_fragment
-
-        cfg = NS(arch="x86_16", target_binary=tmp_path / "x.exe")
-        assert _looks_like_fragment(cfg, 0x1000) is False
+        ghidra = [FunctionEntry(va=0x1000, tool_name="f", size=64)]
+        assert {va for va, _, _ in list_uncovered(ghidra, {}, cfg, skip_fragments=True)} == {0x1000}
 
 
 class TestMergedRegionNote:

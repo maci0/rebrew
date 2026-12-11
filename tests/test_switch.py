@@ -389,28 +389,31 @@ class TestBoundDataflow:
 
 
 class TestVaInImageVirtualSize:
-    def test_virtual_extent_counts(self) -> None:
-        """A VA inside the virtual size but past the raw size is in-image."""
-        from rebrew.binary.switch import _va_in_image
+    """``section_at_va`` (the production containment check) honors the
+    virtual extent, falling back to raw size when virtual size is zero."""
 
-        info = SimpleNamespace(
+    def _info(self, size: int, raw_size: int) -> SimpleNamespace:
+        return SimpleNamespace(
             sections={
-                ".text": SimpleNamespace(va=0x401000, size=0x1000, raw_size=0x200),
+                ".text": SimpleNamespace(
+                    name=".text", va=0x401000, size=size, raw_size=raw_size
+                ),
             }
         )
-        assert _va_in_image(info, 0x401800) is True
-        assert _va_in_image(info, 0x402000) is False
+
+    def test_virtual_extent_counts(self) -> None:
+        from rebrew.formats.binary_model import section_at_va
+
+        info = self._info(size=0x1000, raw_size=0x200)
+        assert section_at_va(info, 0x401800) is not None
+        assert section_at_va(info, 0x402000) is None
 
     def test_zero_virtual_falls_back_to_raw(self) -> None:
-        from rebrew.binary.switch import _va_in_image
+        from rebrew.formats.binary_model import section_at_va
 
-        info = SimpleNamespace(
-            sections={
-                ".text": SimpleNamespace(va=0x401000, size=0, raw_size=0x200),
-            }
-        )
-        assert _va_in_image(info, 0x401100) is True
-        assert _va_in_image(info, 0x401300) is False
+        info = self._info(size=0, raw_size=0x200)
+        assert section_at_va(info, 0x401100) is not None
+        assert section_at_va(info, 0x401300) is None
 
 
 class TestNearestBound:

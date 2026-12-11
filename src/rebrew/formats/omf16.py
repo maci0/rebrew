@@ -80,17 +80,6 @@ class _MemoEntry:
     fixup_items: tuple[tuple[int, str], ...]
 
 
-def _record_len(data: bytes, pos: int) -> int:
-    """Length (incl. checksum) of the record starting at *pos*, or 0."""
-    if pos + 3 > len(data):
-        return 0
-    # The length word has no checksum flag.
-    ln = data[pos + 1] | (data[pos + 2] << 8)
-    if ln < 1 or pos + 3 + ln > len(data):
-        return 0
-    return ln
-
-
 def _parse_name_list(body: bytes) -> list[str]:
     """Parse ``[len][name]...`` name lists (0x96 publics, 0xCA statics)."""
     names: list[str] = []
@@ -521,26 +510,6 @@ def _match_symbol_entry(entry: _MemoEntry, symbol: str) -> tuple[bytes | None, d
                 rec = mod.code_records[idx]
                 return rec, code_relocs(rec, 0, len(rec), use32=mod.use32)
     return None, {}
-
-
-def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int, str]]:
-    """Return ``(code_bytes, reloc_offsets)`` for *symbol*, or ``(None, {})``.
-
-    Tries both dialects: offset-based publics (unoptimized) and
-    order-mapped name records (optimized)."""
-    name_index: dict[str, int] = {}
-    for index, candidate in enumerate(mod.names):
-        name_index.setdefault(candidate, index)
-    fixup_items = tuple(sorted(mod.fixups.items()))
-    entry = _MemoEntry(
-        data=b"",
-        mod=mod,
-        public_offsets=tuple(sorted(set(mod.publics.values()))),
-        name_index=name_index,
-        fixup_keys=tuple(o for o, _ in fixup_items),
-        fixup_items=fixup_items,
-    )
-    return _match_symbol_entry(entry, symbol)
 
 
 #: Parsed objects by path, so comparing every function of one translation

@@ -40,7 +40,7 @@ from rebrew.coverage.toml import (
     CoverageTomlError,
     Function,
     Global,
-    _read_previous,
+    _validated_previous,
     load_all_coverage_from,
     load_coverage_from,
     render_coverage_toml,
@@ -552,11 +552,14 @@ class TestHistory:
         doc = tomllib.loads(render_coverage_toml(TARGET, data, previous=previous))
         assert doc["history"] == []
 
-    def test_unreadable_previous_file_starts_history_empty(self, tmp_path: Path) -> None:
-        assert _read_previous(tmp_path / "missing.toml") == {}
+    def test_missing_previous_file_starts_history_empty(self, tmp_path: Path) -> None:
+        assert _validated_previous(tmp_path / "missing.toml", TARGET) == ({}, None)
+
+    def test_malformed_previous_file_raises(self, tmp_path: Path) -> None:
         broken = tmp_path / "broken.toml"
         broken.write_text("this is not = = toml", encoding="utf-8")
-        assert _read_previous(broken) == {}
+        with pytest.raises(CoverageTomlError):
+            _validated_previous(broken, TARGET)
 
     def test_status_spelling_only_change_is_not_a_transition(self, data: dict[str, Any]) -> None:
         # _function_rows stores the canonical spelling; a previous document

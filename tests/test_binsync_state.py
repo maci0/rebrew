@@ -136,7 +136,7 @@ class TestSyncHealthMetadataSnapshots:
         monkeypatch.setattr(state, "load_manifest", lambda _path: {})
         monkeypatch.setattr(state, "binary_identity", lambda _cfg: "")
         monkeypatch.setattr(state, "artifact_hash", lambda _path: "")
-        monkeypatch.setattr(state, "load_sync_baseline", lambda *_args: {})
+        monkeypatch.setattr(state, "load_sync_baseline", lambda *_args, **_kwargs: {})
         monkeypatch.setattr(functions, "load_metadata", load_functions)
         monkeypatch.setattr(data, "load_data_metadata", load_data)
         monkeypatch.setattr(functions, "get_entry", unexpected_granular_read)

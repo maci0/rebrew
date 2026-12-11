@@ -1059,9 +1059,10 @@ def _dump_baseline_toml(doc: dict[str, Any]) -> str:
         return tomlkit.dumps(doc)
 
 
-def _load_sync_baseline(
+def load_sync_baseline(
     cfg: ProjectConfig, state_dir: Path, *, binary_hash: str | None = None
 ) -> dict[str, dict[str, Any]]:
+    """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
     path = sync_baseline_path(cfg, state_dir)
     # read_toml_text (utf-8-sig): tomllib.load rejects a BOM a Windows
     # editor may have added to the baseline sidecar.
@@ -1105,11 +1106,6 @@ def _load_sync_baseline(
             )
             fields["definition"] = {"size": extent, "members": definition}
     return result
-
-
-def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[str, Any]]:
-    """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
-    return _load_sync_baseline(cfg, state_dir)
 
 
 def sync_action(
@@ -1168,7 +1164,7 @@ def acknowledge_sync(
     path.parent.mkdir(parents=True, exist_ok=True)
     binary = binary_identity(cfg)
     with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
-        baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
+        baseline = load_sync_baseline(cfg, state_dir, binary_hash=binary)
         changed = False
         for key in local.keys() & remote.keys():
             kind = key.split(".", 1)[0]
@@ -1206,14 +1202,14 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     """
 
     binary = binary_identity(cfg)
-    own = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
+    own = load_sync_baseline(cfg, state_dir, binary_hash=binary)
     if not own:
         return
     present = remote_sync_records(cfg, peer_dir).keys()
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
-        baseline = _load_sync_baseline(cfg, peer_dir, binary_hash=binary)
+        baseline = load_sync_baseline(cfg, peer_dir, binary_hash=binary)
         changed = False
         for key in present & own.keys():
             merged = {**own[key], **baseline.get(key, {})}
@@ -1300,7 +1296,7 @@ def sync_health(
     local_hash = records_hash(local)
     if manifest.get("input_hash") and manifest["input_hash"] != local_hash:
         issues.append("local_changed_since_export")
-    baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
+    baseline = load_sync_baseline(cfg, state_dir, binary_hash=binary)
     counts = dict.fromkeys(("push", "pull", "conflict", "unbased", "deletion_required"), 0)
     items: list[dict[str, Any]] = []
     for key in sorted(local.keys() | remote.keys()):

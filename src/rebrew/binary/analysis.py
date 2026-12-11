@@ -644,23 +644,7 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
     holds values that print in decimal.
     """
     return (
-        info.arch == "x86_32"
-        and info.format != "ne"
-        and bool(starts)
-        and starts[0] >= _FIRST_HEX_PRINTED
-    )
-
-
-def _screens_x86_64_operands(info: BinaryInfo, starts: list[int]) -> bool:
-    """Whether the operand screen decides x86-64 instructions to decode.
-
-    Same hex-printing condition as :func:`_screens_operands`; x86-64 also
-    passes RIP-relative operands through the screen (see
-    :func:`_prints_image_address`), whose displacement prints in decimal
-    below 10.
-    """
-    return (
-        info.arch == "x86_64"
+        info.arch in ("x86_32", "x86_64")
         and info.format != "ne"
         and bool(starts)
         and starts[0] >= _FIRST_HEX_PRINTED
@@ -1015,7 +999,7 @@ def scan_references(
     if target_va is not None and not slots and not _inside_ranges(starts, ends, target_va):
         return []
     md = capstone_for(info)
-    screen = _screens_operands(info, starts) or _screens_x86_64_operands(info, starts)
+    screen = _screens_operands(info, starts)
     md_lite = capstone_for(info, detail=False) if screen else None
     target_hex = (
         f"0x{target_va:x}" if (target_va is not None and not slots and md_lite is not None) else ""
@@ -1162,7 +1146,7 @@ def data_references(
     # instruction stream, the same offset scan_references skips.
     start = 2 if info.format == "ne" and len(raw) > 2 else 0
     starts, ends = _merged_ranges(info)
-    screen = _screens_operands(info, starts) or _screens_x86_64_operands(info, starts)
+    screen = _screens_operands(info, starts)
     out: list[Xref] = []
     if screen:
         md_lite = capstone_for(info, detail=False)
@@ -1229,7 +1213,7 @@ def reachable_code(
     md_det: Any = None
     raw_mv = memoryview(raw)
     starts, ends = _merged_ranges(info)
-    screen = _screens_operands(info, starts) or _screens_x86_64_operands(info, starts)
+    screen = _screens_operands(info, starts)
     while pending:
         pc = pending.pop()
         chunk = 256

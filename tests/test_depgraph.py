@@ -11,7 +11,6 @@ from source_util import write_source
 from rebrew.data.scan import DispatchEntry, DispatchTable
 from rebrew.depgraph import (
     NodeInfo,
-    _extract_callees,
     _focus_graph,
     _sanitize_id,
     build_graph,
@@ -22,39 +21,59 @@ from rebrew.depgraph import (
 
 
 class TestExtractCallees:
-    def test_basic_extern(self, tmp_path) -> None:
-        c = tmp_path / "test.c"
-        c.write_text(
-            "extern int __cdecl FooBar(int x);\nextern void __cdecl BazQux(void);\n",
-            encoding="utf-8",
+    """Extern callees surface as graph edges through ``build_graph``."""
+
+    def _edges(self, tmp_path, externs: list[str]) -> list[tuple[str, str]]:
+        lines = [f"extern int __cdecl {ext}(void);" for ext in externs]
+        lines.extend(
+            [
+                "/* ADDRESS: SERVER 0x10001000 */",
+                f"int __cdecl FuncA(void) {{ {' '.join(ext + '();' for ext in externs)} return 0; }}",
+            ]
         )
-        callees = _extract_callees(c)
+        write_source(
+            tmp_path / "FuncA.c",
+            "\n".join(lines),
+            metadata_fields={
+                "SERVER.0x10001000": {
+                    "size": 100,
+                    "symbol": "_FuncA",
+                    "status": "RELOC",
+                }
+            },
+        )
+        cfg = SimpleNamespace(
+            metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None
+        )
+        _, edges, _ = build_graph(tmp_path, cfg=cfg)
+        return edges
+
+    def test_basic_extern(self, tmp_path) -> None:
+        edges = self._edges(tmp_path, ["FooBar", "BazQux"])
+        callees = {b for _, b in edges}
         assert "FooBar" in callees
         assert "BazQux" in callees
 
     def test_filters_stdlib(self, tmp_path) -> None:
-        c = tmp_path / "test.c"
-        c.write_text(
-            "extern void* __cdecl malloc(unsigned int);\n"
-            "extern int __cdecl strlen(const char *);\n"
-            "extern int __cdecl MyFunc(int);\n",
-            encoding="utf-8",
-        )
-        callees = _extract_callees(c)
+        edges = self._edges(tmp_path, ["malloc", "strlen", "MyFunc"])
+        callees = {b for _, b in edges}
         assert "malloc" not in callees
         assert "strlen" not in callees
         assert "MyFunc" in callees
 
-    def test_stdcall(self, tmp_path) -> None:
-        c = tmp_path / "test.c"
-        c.write_text("extern int __stdcall WSASend(int, void*, int);\n", encoding="utf-8")
-        callees = _extract_callees(c)
-        assert "WSASend" in callees
-
     def test_no_extern(self, tmp_path) -> None:
-        c = tmp_path / "test.c"
-        c.write_text("int main() { return 0; }\n", encoding="utf-8")
-        assert _extract_callees(c) == []
+        write_source(
+            tmp_path / "FuncA.c",
+            "/* ADDRESS: SERVER 0x10001000 */\nint __cdecl FuncA(void) { return 0; }\n",
+            metadata_fields={
+                "SERVER.0x10001000": {"size": 100, "symbol": "_FuncA", "status": "RELOC"}
+            },
+        )
+        cfg = SimpleNamespace(
+            metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None
+        )
+        _, edges, _ = build_graph(tmp_path, cfg=cfg)
+        assert edges == []
 
 
 class TestBuildGraph:
@@ -597,9 +616,21 @@ class TestEdgeCases:
         assert _sanitize_id("") == "n_node_00000000"
         assert _sanitize_id("!!!") != _sanitize_id("???")
 
-    def test_extract_callees_unreadable(self, tmp_path) -> None:
-        missing = tmp_path / "missing.c"
-        assert _extract_callees(missing) == []
+    def test_unreadable_source_skipped(self, tmp_path) -> None:
+        """A listed source vanished from disk: no edges, no crash (leaf)."""
+        write_source(
+            tmp_path / "FuncA.c",
+            "extern int __cdecl FooBar(void);\n/* ADDRESS: SERVER 0x10001000 */\nint __cdecl FuncA(void) { return FooBar(); }\n",
+            metadata_fields={
+                "SERVER.0x10001000": {"size": 100, "symbol": "_FuncA", "status": "RELOC"}
+            },
+        )
+        (tmp_path / "FuncA.c").unlink()
+        cfg = SimpleNamespace(
+            metadata_dir=tmp_path, module=None, source_ext=".c", shared_dir=None
+        )
+        _, edges, _ = build_graph(tmp_path, cfg=cfg)
+        assert edges == []
 
     def test_sanitize_id_stable(self) -> None:
         res1 = _sanitize_id("func_a")

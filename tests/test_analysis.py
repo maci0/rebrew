@@ -1040,4 +1040,4 @@ class TestOperandScreen:
         # An image range at 0 holds addresses that print in decimal.
         assert not _screens_operands(pe, [0x0, 0x401000])
         assert not _screens_operands(SimpleNamespace(arch="x86_32", format="ne"), [0x10000])
-        assert not _screens_operands(SimpleNamespace(arch="x86_64", format="pe"), [0x401000])
+        assert _screens_operands(SimpleNamespace(arch="x86_64", format="pe"), [0x401000])

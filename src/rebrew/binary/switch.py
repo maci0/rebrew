@@ -355,18 +355,6 @@ def _read_table(
     return entries
 
 
-def _va_in_image(info: Any, va: int) -> bool:
-    """True when *va* falls inside any section of the binary.
-
-    Containment uses the virtual size (the mapped extent); the raw size is
-    the fallback when a section reports no virtual size.
-    """
-    return any(
-        section.va <= va < section.va + (section.size or section.raw_size)
-        for section in info.sections.values()
-    )
-
-
 def _resolve_name(cfg: Any, va: int, func_lookup: dict[int, tuple[str, str]] | None = None) -> str:
     """Function-list / registry name for *va*, or ``""``.
 

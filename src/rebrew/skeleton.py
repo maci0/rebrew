@@ -846,26 +846,6 @@ _POSSIBLE_FUNCTION_STARTS: set[int] = {
 }
 
 
-def _looks_like_fragment(cfg: ProjectConfig, va: int) -> bool:
-    """Flag an x86-32 entry when its first byte looks unlike a function start.
-
-    Requires a successful two-byte read. This opt-in heuristic can flag
-    real functions with unusual opening bytes.
-    """
-    if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
-        return False
-    try:
-        from rebrew.formats.binary_loader import extract_raw_bytes
-
-        raw = extract_raw_bytes(cfg.target_binary, va, 2)
-    except Exception:  # best-effort
-        logger.debug("prologue byte probe failed at 0x%08x", va, exc_info=True)
-        return False
-    if len(raw) < 2:
-        return False
-    return raw[0] not in _POSSIBLE_FUNCTION_STARTS
-
-
 def _is_thunk_bytes(raw: bytes, va: int, md: Any) -> bool:
     """True when *raw* starts with a single ``jmp`` or ``call X; jmp Y`` thunk."""
     if len(raw) < 2:
