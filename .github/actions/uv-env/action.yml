@@ -184,6 +184,5 @@ runs:
           -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE \
           -u UV_VENV_RELOCATABLE \
           UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1 \
-          RUSTFLAGS="--remap-path-prefix=$PWD=." \
-          RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= \
+          RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= \
             uv python install --managed-python "$PYTHON_VERSION"

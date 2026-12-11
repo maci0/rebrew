@@ -3150,8 +3150,9 @@ class TestCiPins:
             assert "export UV_NO_CONFIG=1" in _repo_text(workflow)
         # Fold shell continuations without dropping the single invocation contract.
         assert (
-            'UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
-            in re.sub(r"[ \t]*\\\n[ \t]*", " ", _uv_env_action_text())
+            "UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1 \\\n"
+            '          RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
+            in _uv_env_action_text()
         )
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"
