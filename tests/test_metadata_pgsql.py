@@ -193,14 +193,19 @@ class TestPgsqlConfig:
         assert any(pgsql._INDEX_NAME in sql for sql in creates)
         assert any(pgsql._ROOT_INDEX_NAME in sql for sql in creates)
         for name, expr in pgsql._TAIL_INDEXES:
-            # Covering tail index: ``path`` rides along as a trailing key so
+            # Covering tail index: ``path`` rides along as a trailing key and
+            # ``content_sha256`` (stored generated digest) is INCLUDEd, so
             # ``provisioned_documents_named`` reads its ``(path, digest)``
             # rows from the index (SQLite v11 parity), not a heap fetch each.
             # Plain, not UNIQUE (SQLite parity): the (project, path) primary
             # key already decides path uniqueness, so a unique tail key
             # could never fire beyond it and only taxed every write.
             assert any(
-                f"({expr}), path)" in sql and name in sql and "UNIQUE" not in sql for sql in creates
+                f"({expr}), path)" in sql
+                and name in sql
+                and "UNIQUE" not in sql
+                and "INCLUDE (content_sha256)" in sql
+                for sql in creates
             )
         assert any(sql.startswith("CREATE TABLE") for sql in seen)
 
@@ -270,7 +275,8 @@ class TestPgsqlConfig:
         store.key = "rebrew-functions.toml"
         store.identity = ("x", "proj")
         bodies = [("a/rebrew-libraries.toml", "x=1"), ("rebrew-libraries.toml", "y=2")]
-        # The server hashes: the fake returns digests, never bodies.
+        # The stored generated column carries digests: the fake returns
+        # digests (never bodies), as the INCLUDEd tail index serves them.
         rows = [(path, hashlib.sha256(text.encode()).hexdigest()) for path, text in bodies]
         seen: list[tuple[str, Any]] = []
 
@@ -302,13 +308,14 @@ class TestPgsqlConfig:
         assert documents == tuple(rows)
         named = [entry for entry in seen if "right(path," in entry[0]]
         assert "right(path, 22)" in named[0][0] and "project = %s" in named[0][0]
-        # Server-side digest only: no document body crosses the wire.
-        assert "sha256(convert_to(content, 'UTF8'))" in named[0][0]
-        assert "SELECT path, content" not in named[0][0]
+        # Stored generated digest only: no document body crosses the wire.
+        assert "SELECT path, content_sha256" in named[0][0]
+        assert "sha256(convert_to(content" not in named[0][0]
+        assert "SELECT path, content " not in named[0][0]
         assert named[0][1] == ("proj", "rebrew-libraries.toml", "proj", "/rebrew-libraries.toml")
         store.provisioned_documents_named("weird_name.toml")
         gated = [entry for entry in seen if "right(path, length(%s) + 1)" in entry[0]]
-        assert gated and "sha256(convert_to(content, 'UTF8'))" in gated[0][0]
+        assert gated and "SELECT path, content_sha256" in gated[0][0]
         assert gated[0][1] == (
             "proj",
             "weird_name.toml",
@@ -392,7 +399,7 @@ class TestPgsqlConfig:
             def execute(self, sql: str, params: Any = None) -> _Cursor:
                 seen.append(sql)
                 digest = hashlib.sha256(content["text"].encode()).hexdigest()
-                return _Cursor((1, 1, digest) if "sha256(" in sql else (1, 1))
+                return _Cursor((1, 1, digest) if "content_sha256" in sql else (1, 1))
 
         @contextlib.contextmanager
         def _fake_connection() -> Any:
@@ -403,7 +410,7 @@ class TestPgsqlConfig:
         before = store.fingerprint()
         content["text"] = "after"
         assert store.fingerprint() != before
-        assert "encode(sha256(convert_to(content, 'UTF8')), 'hex')" in seen[0]
+        assert "content_sha256" in seen[0] and "sha256(convert_to(content" not in seen[0]
 
     @pytest.mark.parametrize("command", ["backup", "restore"])
     def test_file_backup_commands_reject_postgresql(
@@ -601,6 +608,7 @@ class _FakeCatalog:
                         ("content", "text", True),
                         ("revision", "bigint", True),
                         ("schema_version", "integer", True),
+                        ("content_sha256", "text", False),
                     ],
                     "defaults": {"revision": "1", "schema_version": "1"},
                     "pk": ["project", "path"],
@@ -639,6 +647,10 @@ class _FakeCatalog:
                 del table["checks"][words[5]]
             elif words[3:5] == ["VALIDATE", "CONSTRAINT"]:
                 table["checks"][words[5]][1] = True
+            elif words[3:6] == ["ADD", "COLUMN", "IF"]:
+                # ADD COLUMN IF NOT EXISTS <name> ...: a no-op when present.
+                if all(c[0] != words[8] for c in table["columns"]):
+                    table["columns"].append((words[8], "text", False))
             else:
                 raise AssertionError(sql)
             return _Rows([])
@@ -737,6 +749,13 @@ _DRIFTS = [
     pytest.param(lambda t: t.update(pk_valid=False), False, id="invalid-primary-key"),
     pytest.param(lambda t: t["defaults"].pop("revision"), True, id="missing-revision-default"),
     pytest.param(lambda t: t["columns"].append(("extra", "text", False)), False, id="extra-column"),
+    # A table predating the stored generated digest column: readers refuse
+    # it (exact-shape parity), a writer adds it in place.
+    pytest.param(
+        lambda t: t["columns"].pop(t["columns"].index(("content_sha256", "text", False))),
+        True,
+        id="missing-digest-column",
+    ),
 ]
 
 
@@ -1210,6 +1229,14 @@ def _sql(dsn: str, *statements: str) -> None:
             connection.execute(statement)
 
 
+def _sql_one(dsn: str, statement: str) -> Any:
+    import psycopg
+
+    with psycopg.connect(dsn) as connection:
+        row = connection.execute(statement).fetchone()
+    return row[0] if row else None
+
+
 def _index_oids(dsn: str) -> dict[str, int]:
     import psycopg
 
@@ -1303,6 +1330,23 @@ class TestPgsqlSchemaOnServer:
                     dsn,
                     "INSERT INTO public.rebrew_metadata_documents (project, path, content) "
                     "VALUES ('game', 'empty.toml', '')",
+                )
+            # The upgrade added the stored generated digest column: the
+            # server computed it for the pre-upgrade row and keeps it in
+            # step with content writes; a forged value is refused (any
+            # attempt to supply a generated column errors).
+            assert _sql_one(
+                dsn,
+                "SELECT content_sha256 = encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+                "FROM public.rebrew_metadata_documents "
+                "WHERE project = 'game' AND path = 'rebrew-functions.toml'",
+            )
+            with pytest.raises(psycopg.errors.Error, match="content_sha256"):
+                _sql(
+                    dsn,
+                    "INSERT INTO public.rebrew_metadata_documents "
+                    "(project, path, content, content_sha256) "
+                    "VALUES ('game', 'forged.toml', 'format = 3', 'deadbeef')",
                 )
             # Steady state: neither rebuilds an index nor takes the
             # shared-DDL lock on the next two transactions.

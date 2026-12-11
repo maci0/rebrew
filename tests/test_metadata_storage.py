@@ -1316,6 +1316,26 @@ class TestBackendContract:
         ):
             _check_database_schema(connection, path)
 
+    def test_provisioned_probe_plan_has_no_multi_index_or(self, tmp_path: Path) -> None:
+        # ``UNION ALL`` arms, not ``OR`` (PostgreSQL parity): each arm is a
+        # plain autoindex range search, either when only internal rows
+        # exist (the path this probe exists to keep cheap) or in general.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        db = tmp_path / DATABASE_FILENAME
+        db.chmod(0o644)
+        probe = (
+            "SELECT 1 FROM metadata_documents WHERE path < '.rebrew/' "
+            "UNION ALL "
+            "SELECT 1 FROM metadata_documents WHERE path >= '.rebrew0' LIMIT 1"
+        )
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as connection:
+            plan = " ".join(row[-1] for row in connection.execute("EXPLAIN QUERY PLAN " + probe))
+        assert "MULTI-INDEX OR" not in plan, plan
+        assert "SEARCH metadata_documents USING" in plan and "path<" in plan, plan
+        assert "path>?" in plan, plan
+
     def test_provisioned_ignores_only_literal_rebrew_prefix(self, tmp_path: Path) -> None:
         # ``LIKE`` is ASCII case-insensitive: ``.REBREW/`` is not internal
         # state and must count as a provisioned document.

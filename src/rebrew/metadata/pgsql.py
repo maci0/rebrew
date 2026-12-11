@@ -76,6 +76,7 @@ _CHECKS = {
     "rebrew_metadata_documents_revision_check": "CHECK (revision > 0)",
     "rebrew_metadata_documents_schema_version_check": "CHECK (schema_version = 1)",
 }
+_SHA256_GENERATED = "encode(sha256(convert_to(content, 'UTF8')), 'hex')"
 _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
     project TEXT NOT NULL CONSTRAINT {_PROJECT_CHECK_NAME} CHECK ({_PROJECT_CHECK}),
     path TEXT NOT NULL CONSTRAINT {_PATH_CHECK_NAME} CHECK ({_PATH_CHECK}),
@@ -84,6 +85,7 @@ _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
         CONSTRAINT rebrew_metadata_documents_revision_check CHECK (revision > 0),
     schema_version INTEGER NOT NULL DEFAULT 1
         CONSTRAINT rebrew_metadata_documents_schema_version_check CHECK (schema_version = 1),
+    content_sha256 TEXT GENERATED ALWAYS AS ({_SHA256_GENERATED}) STORED,
     PRIMARY KEY (project, path)
 )"""
 #: Prefix search for ``documents()``: the primary key btree serves
@@ -108,11 +110,11 @@ _ROOT_INDEX = (
 #: ``right(path, len(name) + 1) = '/' || name`` (plus ``path = name`` at root),
 #: which otherwise scans the project per call. The leading ``project`` column
 #: scopes the lookup to one tenant, like the primary key. The trailing
-#: ``path`` key makes each index covering for that query's ``(path, digest)``
-#: rows (SQLite parity: its v11 tail indexes carry ``path, content_sha256``),
-#: so the server hashes ``content`` from the heap row the index already
-#: points at instead of a second heap fetch per matched row; the digest
-#: itself cannot be indexed (it is computed from ``content`` per query).
+#: ``path`` key plus ``INCLUDE (content_sha256)`` (the stored generated
+#: digest column, SQLite parity: its v11 tail indexes carry
+#: ``path, content_sha256``) makes each index covering for that query's
+#: ``(path, digest)`` rows, so the server reads digests from the index
+#: instead of detoasting ``content`` and re-hashing it per matched row.
 #: Plain (non-unique) indexes, like SQLite's: uniqueness of ``path`` per
 #: project is the primary key's job, and a UNIQUE tail key over
 #: ``(project, right(path, N), path)`` could never fire beyond it (the
@@ -125,44 +127,45 @@ _TAIL_INDEXES = tuple(
     for length in _TAIL_LENGTHS
 )
 _TAIL_INDEX_DDLS = tuple(
-    f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}), path)"
+    f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}), path) "
+    "INCLUDE (content_sha256)"
     for name, expr in _TAIL_INDEXES
 )
 # Literal SQL per tail length (no interpolation), each the exact expression
 # its tail index carries so the planner uses it. Mirrors ``sqlite.py``
-# ``_NAMED_DIGESTS_SQL`` except the server hashes ``content`` (as
-# ``_revision`` does), so lookups transfer ``(path, digest)`` rows, never
-# document bodies.
+# ``_NAMED_DIGESTS_SQL``: digests read the stored generated
+# ``content_sha256`` column (INCLUDEd in each tail index), so lookups
+# transfer ``(path, digest)`` rows from the index, never document bodies.
 # ``UNION ALL`` of the two arms, as in ``sqlite.py``: ``path = name`` and
 # ``right(path, len(name)+1) = '/'||name`` are disjoint, so no dedup is
 # needed and each arm rides its index instead of an OR bitmap sort.
 _NAMED_DIGESTS_SQL: dict[int, LiteralString] = {
     17: (
-        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "SELECT path, content_sha256 "
         "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND path = %s "
         "UNION ALL "
-        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "SELECT path, content_sha256 "
         "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND right(path, 17) = %s "
         'ORDER BY path COLLATE "C"'
     ),
     18: (
-        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "SELECT path, content_sha256 "
         "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND path = %s "
         "UNION ALL "
-        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "SELECT path, content_sha256 "
         "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND right(path, 18) = %s "
         'ORDER BY path COLLATE "C"'
     ),
     22: (
-        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "SELECT path, content_sha256 "
         "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND path = %s "
         "UNION ALL "
-        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "SELECT path, content_sha256 "
         "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND right(path, 22) = %s "
         'ORDER BY path COLLATE "C"'
@@ -655,6 +658,14 @@ class PgsqlStore:
             # SET DEFAULT on a column that already has it is a no-op.
             for column in ("revision", "schema_version"):
                 connection.execute(f"ALTER TABLE {_TABLE} ALTER COLUMN {column} SET DEFAULT 1")
+            # Stored generated digest column (SQLite content_sha256 parity):
+            # a table predating it gains it in place; the server computes
+            # every existing row's value from its own content, so no row
+            # can fail it. IF NOT EXISTS keeps a current table a no-op.
+            connection.execute(
+                f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS content_sha256 "
+                f"TEXT GENERATED ALWAYS AS ({_SHA256_GENERATED}) STORED"
+            )
             present = dict(connection.execute(_NAMED_CHECKS_SQL, (_TABLE,)).fetchall())
             # ``pg_get_constraintdef`` spells each validated CHECK as
             # ``CHECK <expression>``; keep that form for the comparison
@@ -716,8 +727,7 @@ class PgsqlStore:
     def _revision(self) -> tuple[int, str] | None:
         """Read the revision and the server-side content digest, without the body."""
         row = self._fetch_doc_row(
-            "SELECT revision, schema_version, "
-            "encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+            "SELECT revision, schema_version, content_sha256 "
             "FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s"
         )
         return (int(row[0]), str(row[2])) if row is not None else None
@@ -858,11 +868,11 @@ class PgsqlStore:
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+                    "SELECT path, content_sha256 "
                     "FROM public.rebrew_metadata_documents "
                     "WHERE project = %s AND path = %s "
                     "UNION ALL "
-                    "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+                    "SELECT path, content_sha256 "
                     "FROM public.rebrew_metadata_documents "
                     "WHERE project = %s AND right(path, length(%s) + 1) = %s "
                     'ORDER BY path COLLATE "C"',

@@ -1505,9 +1505,13 @@ class SqliteStore:
         # literal) and ``path >= '.rebrew0'`` (paths above '/' (0x2F) there)
         # are its exact case-sensitive complement under the default BINARY
         # collation: ``.REBREW/…`` sorts below and counts as provisioned, as
-        # before. Both arms are autoindex range searches.
+        # before. ``UNION ALL`` arms, not ``OR``: each arm is a plain
+        # autoindex range search (PostgreSQL parity), whereas ``OR`` builds
+        # a MULTI-INDEX OR over both arms. ``LIMIT 1`` binds the compound.
         row = connection.execute(
-            "SELECT 1 FROM metadata_documents WHERE path < '.rebrew/' OR path >= '.rebrew0' LIMIT 1"
+            "SELECT 1 FROM metadata_documents WHERE path < '.rebrew/' "
+            "UNION ALL "
+            "SELECT 1 FROM metadata_documents WHERE path >= '.rebrew0' LIMIT 1"
         ).fetchone()
         return row is not None
 
