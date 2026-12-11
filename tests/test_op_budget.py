@@ -87,7 +87,8 @@ AGED_MTIME_NS = 1_700_000_000_000_000_000
 #: metadata loads hash the store (08ea10ab), and the retained snapshot, staged
 #: fresh each call, is hashed on every racily-clean cache hit.
 OPENS = {
-    "coverage_report retained": 85,  # +1 doc-sidecar read since a4cbbde5f
+    # Three post-read fingerprint checks guard inventory, project and layout memo publication.
+    "coverage_report retained": 88,
     "coverage_report project": 11,
     "instruction_listing": 10,
     "pe_info": 8,
