@@ -5268,7 +5268,9 @@ class TestCiPins:
         assert "dashboard_[^/]+" in hook, (
             "biome hook files must cover shipped dashboard_*.mjs by glob"
         )
-        biome_files = re.search(r"(?m)^\s+files: (.+)$", hook).group(1)  # type: ignore[union-attr]
+        biome_match = re.search(r"(?m)^\s+files: (.+)$", hook)
+        assert biome_match is not None, "biome hook must declare a files: pattern"
+        biome_files = biome_match.group(1)
         for shipped in (
             "src/rebrew/coverage/dashboard_app.mjs",
             "src/rebrew/coverage/dashboard_views.mjs",

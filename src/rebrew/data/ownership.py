@@ -479,9 +479,7 @@ def enrich_library_owners(
             # Streamed digest + mmap member walk: read_bytes() pinned the
             # whole archive only to hash it and slice members back out.
             archive_hash = sha256_file(archive)
-            definitions = _common_definitions(
-                archive, members, wanted_names, explicit_names, None
-            )
+            definitions = _common_definitions(archive, members, wanted_names, explicit_names, None)
         except (OSError, ValueError, RuntimeError) as exc:
             log.warning("cannot read data ownership from %s: %s", archive, exc)
             continue

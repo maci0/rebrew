@@ -479,7 +479,7 @@ def _effects(path: str) -> str:
 # Unbounded collections: offset pagination plus a field selector. Each
 # entry lists the projected fields in declaration order; the two
 # placement checks paginate without projecting (empty stdout_schema).
-_PAGINATED_FIELDS: dict[str, tuple[tuple[str, Any, ...], ...]] = {
+_PAGINATED_FIELDS: dict[str, tuple[tuple[Any, ...], ...]] = {
     "binary extract list": (
         ("va", "string"),
         ("size", "integer"),
@@ -683,7 +683,7 @@ _PAGINATED_FIELDS: dict[str, tuple[tuple[str, Any, ...], ...]] = {
 _PAGINATED_NO_FIELDS = frozenset(["build check-data-placement", "build check-text-placement"])
 
 
-def _output_fields(spec: tuple[tuple[str, Any, ...], ...]) -> list[dict[str, Any]]:
+def _output_fields(spec: tuple[tuple[Any, ...], ...]) -> list[dict[str, Any]]:
     fields: list[dict[str, Any]] = []
     for item in spec:
         field: dict[str, Any] = {"name": item[0], "type": item[1]}

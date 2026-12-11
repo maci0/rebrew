@@ -1252,9 +1252,7 @@ def _render_index(
             ["Name", "VA", "File", "Status", "Size", "CFLAGS", "Blocker"],
             _function_rows_html(chunk, esc_cache=esc_cache),
         )
-        span = _page_va_span(
-            [va for fn in chunk if (va := try_parse_int(fn["va"])) is not None]
-        )
+        span = _page_va_span([va for fn in chunk if (va := try_parse_int(fn["va"])) is not None])
         pager, pager_end = _pager_pair("index", page_num, total_pages, total, "functions", span)
         heading = "Function index" if page_num == 1 else "Function index (continued)"
         title = "Function index" if page_num == 1 else f"Function index ({page_num}/{total_pages})"
@@ -2072,9 +2070,7 @@ def generate_decomp_dev_report(
     """
     report_doc, summary = decomp_dev_report(cfg, trusted=trusted)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(
-        out_path, json.dumps(report_doc, indent=2, allow_nan=False), encoding="utf-8"
-    )
+    atomic_write_text(out_path, json.dumps(report_doc, indent=2, allow_nan=False), encoding="utf-8")
     return {"out": str(out_path), **summary}
 
 

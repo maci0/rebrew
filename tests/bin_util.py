@@ -256,6 +256,7 @@ def make_coff_obj(
     The returned blob has one section; symbol 0 is *func_symbol* (EXTERNAL,
     section 1, value *func_value*); each reloc target is an additional
     EXTERNAL undefined symbol (string-table name when longer than 8 chars).
+
     """
     relocs = relocs or []
     section_symbols = section_symbols or []

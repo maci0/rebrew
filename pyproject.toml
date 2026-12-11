@@ -439,9 +439,11 @@ ignore = ["E501", "B008"]
     # waive tests/ here and drop each entry as tests/ comes clean,
     # mirroring the entries above.
     "D102", "INP001",
-    # RUF031/PTH105/PTH201/D413/ISC004 zero-finding on src/+tools/ after
+    # RUF031/PTH105/PTH201/ISC004 zero-finding on src/+tools/ after
     # autofix; still fire across tests/ fixtures, waived here for now.
-    "RUF031", "PTH105", "PTH201", "D413", "ISC004",
+    # D413 dropped: its single tests/ finding (bin_util.py) is fixed, so
+    # tests/ now gates it like src/+tools/.
+    "RUF031", "PTH105", "PTH201", "ISC004",
 ]
 # Near-clean codes are waived only in the test files that still fire
 # (verified with `ruff check --preview --select <code> tests` under project config):
@@ -635,7 +637,6 @@ ignore = ["E501", "B008"]
 "tests/test_property_ops.py" = ["PT017"]
 "tests/test_property_project_archive.py" = ["PT017"]
 "tests/test_property_recompile_client.py" = ["PT017"]
-"tests/test_property_splat_config.py" = ["PT017"]
 "tests/test_prove.py" = ["ANN001", "ANN002", "ANN003", "ANN202", "TC002"]
 "tests/test_provenance_tags.py" = ["PT012"]
 "tests/test_pytest_workers.py" = ["TC002"]
@@ -1341,4 +1342,5 @@ include = [
     "tests/test_pak_extract.py",
     "tests/test_session_cache.py",
     "tests/test_thread_util.py",
+    "tests/perf10_util.py",
 ]

@@ -193,6 +193,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_stack_cmp.py",
         "test_verify_exports.py",
         "test_perf10_metadata.py",
+        "perf10_util.py",
         "thread_util.py",
         "binsync_peer.py",
         "cli_json.py",

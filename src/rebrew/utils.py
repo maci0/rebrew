@@ -2362,7 +2362,9 @@ def read_source_bytes_text(path: Path) -> tuple[bytes, str, str]:
         encoding, text = "utf-8", raw.decode("utf-8")
     else:
         encoding = detect_source_encoding(raw)
-        text = raw.decode(encoding, errors="replace") if encoding != "utf-8" else raw.decode(encoding)
+        text = (
+            raw.decode(encoding, errors="replace") if encoding != "utf-8" else raw.decode(encoding)
+        )
     resolved = resolved_path(path)
     try:
         st = resolved.stat()

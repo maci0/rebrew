@@ -1742,7 +1742,9 @@ def main(
         completion_paths = _write_completion_scripts(cwd)
         if not json_output:
             for p in completion_paths:
-                console.print(f"[green]Created {p.relative_to(cwd)}[/] (source this for completions)")
+                console.print(
+                    f"[green]Created {p.relative_to(cwd)}[/] (source this for completions)"
+                )
 
     # The TOML is the "already initialized" guard, so it is written after
     # every fallible step (wibo download, toolchain link, completion render),

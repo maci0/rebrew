@@ -1393,8 +1393,10 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
     # Scalar lane: exact count via C-speed int XOR (same idiom as
     # ``compare.diff._write_blocker``): a zero XOR byte is an equal byte.
     return (
-        int.from_bytes(left[:n], "little") ^ int.from_bytes(right[:n], "little")
-    ).to_bytes(n, "little").count(0)
+        (int.from_bytes(left[:n], "little") ^ int.from_bytes(right[:n], "little"))
+        .to_bytes(n, "little")
+        .count(0)
+    )
 
 
 def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
