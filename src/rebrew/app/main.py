@@ -63,6 +63,10 @@ if TYPE_CHECKING:
 
 _OUTPUT_FORMATS = frozenset({"auto", "text", "json"})
 _STDOUT_CONSOLE: Any = None
+#: Guards the lazy stdout console: concurrent first uses (``--version`` on
+#: one thread while another command path materializes piped output) must
+#: register one console, not two that both keep color after ``--no-color``.
+_STDOUT_CONSOLE_LOCK = threading.Lock()
 _ROOT_GROUP_CLS: type[Any] | None = None
 _GLOBAL_OPTIONS_FN: Callable[..., None] | None = None
 
@@ -70,9 +74,13 @@ _GLOBAL_OPTIONS_FN: Callable[..., None] | None = None
 def _get_stdout_console() -> Any:
     """Return the lazily created stdout console."""
     global _STDOUT_CONSOLE
-    if _STDOUT_CONSOLE is None:
-        _STDOUT_CONSOLE = make_stdout_console()
-    return _STDOUT_CONSOLE
+    cached = _STDOUT_CONSOLE
+    if cached is not None:
+        return cached
+    with _STDOUT_CONSOLE_LOCK:
+        if _STDOUT_CONSOLE is None:
+            _STDOUT_CONSOLE = make_stdout_console()
+        return _STDOUT_CONSOLE
 
 
 def _get_root_group_cls() -> type[Any]:

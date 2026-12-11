@@ -3710,3 +3710,25 @@ def test_shared_console_drives_a_rich_progress_bar() -> None:
         assert progress.tasks[task_id].completed == 1
     finally:
         progress.stop()
+
+
+def test_lazy_console_concurrent_materialize_publishes_one_real() -> None:
+    """Workers racing first output share one console and drain queued themes once."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rich.theme import Theme
+
+    from rebrew.utils import _LazyConsole
+
+    console = _LazyConsole()
+    console.push_theme(Theme({"info": "cyan"}))
+
+    def _touch() -> object:
+        console.print("", end="")
+        return console._real
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        reals = list(pool.map(lambda _: _touch(), range(32)))
+    assert len({id(item) for item in reals}) == 1
+    assert reals[0] is not None
+    assert console._pending_themes == []

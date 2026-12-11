@@ -549,53 +549,61 @@ if TYPE_CHECKING:
 
 
 _TARGET_SAFE_CONSOLE_CLS: type[Any] | None = None
+#: Guards the lazy class publish: verify/GA/ops workers materialize the
+#: shared stderr console concurrently, and an unlocked check-then-store
+#: races under free-threaded builds (two class objects published).
+_TARGET_SAFE_CONSOLE_CLS_LOCK = threading.Lock()
 
 
 def _get_target_safe_console_cls() -> type[Any]:
     """Build ``_TargetSafeConsole`` on first use so importing ``utils`` avoids ``rich.console``."""
     global _TARGET_SAFE_CONSOLE_CLS
-    if _TARGET_SAFE_CONSOLE_CLS is not None:
+    cached = _TARGET_SAFE_CONSOLE_CLS
+    if cached is not None:
+        return cached
+    with _TARGET_SAFE_CONSOLE_CLS_LOCK:
+        if _TARGET_SAFE_CONSOLE_CLS is not None:
+            return _TARGET_SAFE_CONSOLE_CLS
+
+        class _TargetSafeConsole(Console):
+            """Console a hostile target string cannot crash or hijack.
+
+            Rich interprets bracketed binary-derived names as markup. Strip terminal
+            controls and invisible formatting before printing. If markup parsing
+            fails, retry with literal text. Use :func:`untrusted_text` at call sites
+            to keep surrounding trusted markup styled.
+            """
+
+            def disable_color(self) -> None:
+                """Turn color off, clearing Rich's cached color-system verdict."""
+                self.no_color = True
+                self._color_system = None  # rich internal, cleared via this owner
+
+            def redetect_color_system(self) -> None:
+                """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
+                self._color_system = self._detect_color_system()  # rich internal
+
+            @override
+            def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
+                scrubbed = tuple(
+                    untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects
+                )
+                try:
+                    super().print(*scrubbed, **kwargs)
+                except MarkupError:
+                    # The offending markup is a hostile (or malformed) tag inside the
+                    # data, not rebrew's own styling. Re-emit without markup: the tags
+                    # show as the literal text they are, and a table cell's row
+                    # survives instead of taking the whole command down.
+                    kwargs.pop("markup", None)
+                    kwargs.pop("highlight", None)
+                    super().print(*scrubbed, markup=False, highlight=False, **kwargs)
+
+        _TARGET_SAFE_CONSOLE_CLS = _TargetSafeConsole
         return _TARGET_SAFE_CONSOLE_CLS
 
-    class _TargetSafeConsole(Console):
-        """Console a hostile target string cannot crash or hijack.
 
-        Rich interprets bracketed binary-derived names as markup. Strip terminal
-        controls and invisible formatting before printing. If markup parsing
-        fails, retry with literal text. Use :func:`untrusted_text` at call sites
-        to keep surrounding trusted markup styled.
-        """
-
-        def disable_color(self) -> None:
-            """Turn color off, clearing Rich's cached color-system verdict."""
-            self.no_color = True
-            self._color_system = None  # rich internal, cleared via this owner
-
-        def redetect_color_system(self) -> None:
-            """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
-            self._color_system = self._detect_color_system()  # rich internal
-
-        @override
-        def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
-            scrubbed = tuple(
-                untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects
-            )
-            try:
-                super().print(*scrubbed, **kwargs)
-            except MarkupError:
-                # The offending markup is a hostile (or malformed) tag inside the
-                # data, not rebrew's own styling. Re-emit without markup: the tags
-                # show as the literal text they are, and a table cell's row
-                # survives instead of taking the whole command down.
-                kwargs.pop("markup", None)
-                kwargs.pop("highlight", None)
-                super().print(*scrubbed, markup=False, highlight=False, **kwargs)
-
-    _TARGET_SAFE_CONSOLE_CLS = _TargetSafeConsole
-    return _TARGET_SAFE_CONSOLE_CLS
-
-
-_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real")
+_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real", "_lock")
 
 
 class _LazyConsole:
@@ -607,40 +615,50 @@ class _LazyConsole:
         super().__setattr__("_real", None)
         super().__setattr__("_pending_themes", [])
         super().__setattr__("_color_disabled", False)
+        # Serializes materialize against push_theme/disable_color: workers share
+        # the process stderr console, and an unlocked check-then-build would
+        # clear pending themes on one console while another wins ``_real``.
+        super().__setattr__("_lock", threading.Lock())
 
     def _materialize(self) -> Any:
-        real = self._real
-        if real is not None:
+        with self._lock:
+            real = self._real
+            if real is not None:
+                return real
+            cls = _get_target_safe_console_cls()
+            real = cls(stderr=True, highlight=False)
+            for pending in self._pending_themes:
+                real.push_theme(pending() if callable(pending) else pending)
+            self._pending_themes.clear()
+            if self._color_disabled:
+                real.disable_color()
+            super().__setattr__("_real", real)
             return real
-        cls = _get_target_safe_console_cls()
-        real = cls(stderr=True, highlight=False)
-        for pending in self._pending_themes:
-            real.push_theme(pending() if callable(pending) else pending)
-        self._pending_themes.clear()
-        if self._color_disabled:
-            real.disable_color()
-        super().__setattr__("_real", real)
-        return real
 
     def push_theme(self, theme: Any, *, inherit: bool = True) -> None:
-        real = self._real
+        # Snapshot under the lock, then call into Rich outside it: Rich must
+        # not re-enter ``_materialize`` while this non-reentrant lock is held.
+        with self._lock:
+            real = self._real
+            if real is None and inherit:
+                self._pending_themes.append(theme)
+                return
         if real is not None:
             real.push_theme(theme() if callable(theme) else theme, inherit=inherit)
             return
-        if inherit:
-            self._pending_themes.append(theme)
-        else:
-            self._materialize().push_theme(theme() if callable(theme) else theme, inherit=False)
+        self._materialize().push_theme(theme() if callable(theme) else theme, inherit=False)
 
     def disable_color(self) -> None:
-        real = self._real
-        if real is not None:
-            real.disable_color()
-        else:
-            super().__setattr__("_color_disabled", True)
+        with self._lock:
+            real = self._real
+            if real is None:
+                super().__setattr__("_color_disabled", True)
+                return
+        real.disable_color()
 
     def redetect_color_system(self) -> None:
-        real = self._real
+        with self._lock:
+            real = self._real
         if real is not None:
             real.redetect_color_system()
 

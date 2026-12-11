@@ -466,14 +466,17 @@ def _helper(root: Path) -> Path:
         partial.chmod(0o700)
         digest = sha256_file(partial)
         partial.replace(helper)
-        # newline="": LF manifest bytes must stay LF on every platform; the
-        # reader at line ~217 strips, but a Windows CRLF write would still
-        # make the on-disk digest record platform-dependent.
-        manifest.write_text(
+        # Atomic replace: a crash mid-write left a torn manifest whose first
+        # line no longer matched the helper digest, so the next prepare raised
+        # UnshareError instead of rebuilding. ``atomic_write_text`` encodes
+        # without newline translation, so LF manifest bytes stay LF on every
+        # platform (CRLF would make the on-disk digest record diverge).
+        atomic_write_text(
+            manifest,
             f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\npath={cc}\n"
             f"ccsha256={cc_digest}\n",
             encoding="utf-8",
-            newline="",
+            durable=False,
         )
     finally:
         partial.unlink(missing_ok=True)
