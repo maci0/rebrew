@@ -18,23 +18,18 @@ Seed shapes (real committed fixtures, never production traffic):
 
 from __future__ import annotations
 
-import importlib.util
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from fuzz_harness import load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-try:
+if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_flirt_sig import run_one_input as _run_one_input
-except ImportError:  # bare pytest without the fuzz group on the path
-    _spec = importlib.util.spec_from_file_location(
-        "fuzz_flirt_sig", Path(__file__).with_name("fuzz_flirt_sig.py")
-    )
-    assert _spec is not None and _spec.loader is not None
-    _fuzz_module = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_fuzz_module)
-    _run_one_input = _fuzz_module.run_one_input
+else:
+    _run_one_input = load_run_one_input("fuzz_flirt_sig")
 
 
 @cache

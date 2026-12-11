@@ -17,14 +17,13 @@ This sibling drives the same harness body as the Atheris target in
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import tomlkit
+from fuzz_harness import load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -45,14 +44,7 @@ from rebrew.metadata.source_schema import (
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_source_provenance import run_one_input as _run_one_input
 else:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    _spec = importlib.util.spec_from_file_location(
-        "fuzz_source_provenance", Path(__file__).with_name("fuzz_source_provenance.py")
-    )
-    assert _spec is not None and _spec.loader is not None
-    _fuzz_module = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_fuzz_module)
-    _run_one_input = _fuzz_module.run_one_input
+    _run_one_input = load_run_one_input("fuzz_source_provenance")
 
 
 def _drive(data: bytes) -> None:

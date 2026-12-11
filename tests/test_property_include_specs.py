@@ -12,11 +12,10 @@ mixed shapes.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_harness import load_run_one_input
 from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -24,14 +23,7 @@ from hypothesis import strategies as st
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_include_specs import run_one_input as _run_one_input
 else:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    _spec = importlib.util.spec_from_file_location(
-        "fuzz_include_specs", Path(__file__).with_name("fuzz_include_specs.py")
-    )
-    assert _spec is not None and _spec.loader is not None
-    _fuzz_module = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_fuzz_module)
-    _run_one_input = _fuzz_module.run_one_input
+    _run_one_input = load_run_one_input("fuzz_include_specs")
 
 
 def _drive(data: bytes) -> None:

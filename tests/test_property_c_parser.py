@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-lazy from types import ModuleType
+from typing import TYPE_CHECKING
 
+from fuzz_harness import load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -178,33 +179,21 @@ def test_msvc_mask_keeps_every_byte_offset(source: str) -> None:  # type: ignore
 
 # --- Atheris twin: tests/fuzz_c_parser.py shares this harness body ---
 
-
-def _load_c_fuzz() -> ModuleType:
-    """Import the Atheris twin without atheris at pytest time (lazy)."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "fuzz_c_parser", Path(__file__).with_name("fuzz_c_parser.py")
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
+    from fuzz_c_parser import run_one_input as _run_one_input
+else:
+    _run_one_input = load_run_one_input("fuzz_c_parser")
 
 
 @settings(max_examples=60, deadline=None)
 @given(st.binary(max_size=256))
 def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc]
     """The shared harness body over arbitrary bytes (template-biased decode)."""
-    module = _load_c_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
-    run_one(blob)
+    _run_one_input(blob)
 
 
 @settings(max_examples=60, deadline=None)
 @given(_UNIT)
 def test_atheris_twin_structure_aware(source: str) -> None:  # type: ignore[misc]
     """Built translation units through the Atheris body (extern/mask/pseudo)."""
-    module = _load_c_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
-    run_one(source.encode("utf-8", "surrogateescape"))
+    _run_one_input(source.encode("utf-8", "surrogateescape"))

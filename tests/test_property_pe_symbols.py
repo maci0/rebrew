@@ -12,9 +12,10 @@ from __future__ import annotations
 import struct
 import tempfile
 from pathlib import Path
-lazy from types import ModuleType
+from typing import TYPE_CHECKING
 
 from bin_util import make_pe
+from fuzz_harness import load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_pe_symbols import (
@@ -204,44 +205,30 @@ class TestLoadConfigFuzz:
 
 # --- Atheris twin: tests/fuzz_pe_symbols.py shares this harness body ---
 
-
-def _load_pe_fuzz() -> ModuleType:
-    """Import the Atheris twin without atheris at pytest time (lazy)."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "fuzz_pe_symbols", Path(__file__).with_name("fuzz_pe_symbols.py")
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
+    from fuzz_pe_symbols import run_one_input as _run_one_input
+else:
+    _run_one_input = load_run_one_input("fuzz_pe_symbols")
 
 
 @settings(max_examples=40, deadline=None)
 @given(st.binary(max_size=512))
 def test_atheris_twin_raw_bytes(data: bytes) -> None:  # type: ignore[misc]
     """The shared harness body over arbitrary bytes."""
-    module = _load_pe_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
-    run_one(data)
+    _run_one_input(data)
 
 
 @settings(max_examples=40, deadline=None)
 @given(_delay_descriptors(), _section_body())
 def test_atheris_twin_structure_aware(descriptors: bytes, tail: bytes) -> None:  # type: ignore[misc]
     """Structure-aware descriptors through the Atheris body (mapped VAs)."""
-    module = _load_pe_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
-    run_one(descriptors + tail)
+    _run_one_input(descriptors + tail)
 
 
 def test_atheris_twin_seed_corpus() -> None:
     """Every committed PE seed parses or refuses cleanly through the harness."""
-    module = _load_pe_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
     corpus = Path(__file__).parent / "fixtures"
     seeds = sorted(corpus.glob("*.exe"))
     assert seeds, "PE seed corpus must not be empty"
     for seed in seeds:
-        run_one(seed.read_bytes())
+        _run_one_input(seed.read_bytes())

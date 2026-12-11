@@ -48,12 +48,6 @@ from rebrew.formats.pe_symbols import pe_directories, pe_symbols
 _BODY_SIZE = 256
 _MAX_BYTES = 8192  # bound work per input; the fuzzer keeps what matters
 
-#: Prefix with a readable hint/name, DLL name and name table, so drawn
-#: pointers often land on a real structure.  Same offsets as the Hypothesis
-#: harness in tests/test_property_pe_symbols.py.
-_BODY_SIZE = 256
-_MAX_BYTES = 8192  # bound work per input; the fuzzer keeps what matters
-
 
 def _section_rva() -> int:
     """RVA the first appended section lands at in ``make_pe``'s layout."""
