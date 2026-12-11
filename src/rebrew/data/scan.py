@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     floor_pct,
     is_racy_stat,
     merged_span_bytes,
+    numpy_module,
     read_source_text,
     rel_display_path,
     replace_lone_surrogates,
@@ -1671,16 +1672,12 @@ def find_dispatch_tables(
         hit_pairs: list[tuple[int, int]] = []
         n_slots = len(sec_bytes) // ptr_size
         # Prefer numpy lanes on large sections; fall back to the scalar walk when
-        # the import fails so intake still matches the scalar reference.
-        use_numpy = False
-        if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8):
-            try:
-                import numpy as np
-            except ImportError:
-                pass
-            else:
-                use_numpy = True
-        if use_numpy:
+        # the shared probe has no numpy so intake still matches the scalar
+        # reference.  Route through ``numpy_module`` (not a per-call import) so
+        # tests can force each lane the same way as ``ne_compare`` /
+        # ``fingerprints`` and a missing import is probed once.
+        np = numpy_module() if len(sec_bytes) >= 16384 and ptr_size in (2, 4, 8) else None
+        if np is not None:
             np_dtype = f"{byte_order}u{ptr_size}"
             chunk_slots = 4_000_000
             single_range = len(code_ranges) == 1
