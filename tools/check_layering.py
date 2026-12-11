@@ -1107,7 +1107,15 @@ def check_layering(root: str) -> list[Violation]:
         try:
             raw = path.read_bytes()
             parsed = ast.parse(raw, filename=str(path))
-        except SyntaxError:
+        except SyntaxError as exc:
+            # An unparseable file never reaches the checks below, so it
+            # would pass clean while carrying any import. Report it as a
+            # violation instead of silently dropping the case.
+            violations.append(
+                Violation(
+                    module, "unparseable module", f"line {exc.lineno or '?'}", exc.lineno or 0
+                )
+            )
             continue
         has_import_module = b"import_module" in raw
         is_command = module in COMMAND_DISPATCH_MODULES

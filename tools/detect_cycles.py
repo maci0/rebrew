@@ -86,6 +86,32 @@ def _get_imports(filepath: str | Path, package_prefix: str, *, module_name: str 
     return imports
 
 
+def _unparseable_modules(root: str) -> list[str]:
+    """Return module names whose files fail to parse, sorted.
+
+    The cycle walk reads imports through the AST, so an unparseable file
+    contributes no edges and its cycles go unseen. Naming it lets
+    main() refuse instead of reporting the graph clean.
+    """
+    bad: list[str] = []
+    package_root = str(Path(root).parent)
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for file in sorted(files):
+            if not file.endswith(".py"):
+                continue
+            path = Path(dirpath) / file
+            try:
+                ast.parse(path.read_bytes(), filename=str(path))
+            except Exception:
+                rel = os.path.relpath(path, package_root)
+                mod_name = rel[:-3].replace(os.sep, ".")
+                if file == "__init__.py":
+                    mod_name = mod_name[: -len(".__init__")]
+                bad.append(mod_name)
+    return sorted(bad)
+
+
 def detect_cycles(root: str) -> list[list[str]]:
     """Return strongly-connected components (size > 1) of the import graph.
 
@@ -153,6 +179,12 @@ def detect_cycles(root: str) -> list[list[str]]:
 
 
 def main() -> None:
+    unparseable = _unparseable_modules("src/rebrew")
+    if unparseable:
+        print("Unparseable modules (no edges read, cycles unchecked):")
+        for name in unparseable:
+            print(name)
+        raise SystemExit(1)
     cycles = detect_cycles("src/rebrew")
     if cycles:
         print("Cycles found:")
