@@ -10341,10 +10341,31 @@ class TestBenchBuildModeGate:
                 # Command position only (leading assignments, a wrapper
                 # token, ``time`` itself, or after ``;``/``|``/``$(``):
                 # prose holding the word ``time`` mid-sentence is not
-                # a timed recipe, matching the profiling gate.
+                # a timed recipe, matching the profiling gate. A
+                # prefix wrapper before ``time`` (``command``/``nice``/
+                # ``sudo``/``env``/``timeout DUR``/``stdbuf FLAGS``),
+                # a group open (``{``), negation (``!``), or a
+                # backslash-escaped ``\time`` (bypassing the shell
+                # keyword for the GNU binary) still puts ``time`` in
+                # command position: ``command time env
+                # PYTHONOPTIMIZE=1 rebrew status`` and an inherited
+                # ``export PYTHONOPTIMIZE=1`` above ``{ time ...; }``
+                # priced shipped code optimized while the prefix-only
+                # shape read clean. Only ``time`` takes the prefix
+                # bridge (``command hyperfine`` is not a wrapper), and
+                # ``command -v`` stays out (it prints a path).
                 _wrapper_at = re.search(
                     r"(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
-                    r"(?:time\s+(?:-p\s+)?|perf\s+(?:stat|record)\b|hyperfine\b)",
+                    r"(?:"
+                    r"(?:(?:command|nice|sudo)\s+(?![-]\S+\s+)"
+                    r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*"
+                    r"|timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+"
+                    r"|stdbuf\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+"
+                    r"|\{?\s*!?\s*\\?)"
+                    r"(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+                    r"\\?time\s+(?:-p\s+)?"
+                    r"|\\?time\s+(?:-p\s+)?"
+                    r"|perf\s+(?:stat|record)\b|hyperfine\b)",
                     _code,
                 )
                 if _wrapper_at is not None:
@@ -11607,6 +11628,42 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 19, offenders
+
+    def test_offenders_catch_wrapper_before_time_wrong_mode(self, tmp_path: Path) -> None:
+        # A prefix wrapper before ``time`` put the timer in command
+        # position while the generic-timed scan only matched ``time``
+        # at the prefix itself: ``command time env
+        # PYTHONOPTIMIZE=1 rebrew status`` (and an exported mode above
+        # ``{ time ...; }`` / ``! time ...`` / ``\time ...``) priced
+        # shipped code optimized unseen, the mirror of the
+        # profiling-recipes gate's ``command``/``nice``/``env`` bridge.
+        # Standard pins, ``command -v`` (prints a path, runs nothing),
+        # and prose holding ``time`` mid-sentence stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "command time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "nice time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "sudo time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "env FOO=1 time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "timeout 60 time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "stdbuf -oL time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "{ time env PYTHONOPTIMIZE=1 rebrew status; }\n"
+            "! time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "\\time env PYTHONOPTIMIZE=1 rebrew status\n"
+            "export PYTHONOPTIMIZE=1\n"
+            "command time rebrew status\n"
+            "nice time rebrew status\n"
+            "{ time rebrew status; }\n"
+            "! time rebrew status\n"
+            "unset PYTHONOPTIMIZE\n"
+            "PYTHONOPTIMIZE=0 command time rebrew status\n"
+            "env -u PYTHONOPTIMIZE command time rebrew status\n"
+            "command -v time rebrew status\n"
+            "It takes time to run PYTHONOPTIMIZE=1 rebrew status.\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 13, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
