@@ -1718,6 +1718,9 @@ def test_report_write_pool_matches_one_worker_bytes(
     for name in sorted(serial):
         assert banded[name] == serial[name], name
         assert not banded[name].startswith(b"STALE-NOISE-"), name
+    # Planted fault: dropping the first serial page must fail the compare.
+    first = next(iter(serial))
+    assert banded != {name: body for name, body in serial.items() if name != first}
 
 
 def test_collect_bound_sources_banded_matches_one_thread(

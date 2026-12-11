@@ -63,10 +63,13 @@ class TestPrecompress:
         the served sidecar / ETag-bodied payload.  The worker count must
         also follow the affinity-capped CPU count, not the host's: a
         process pinned to one core must not spawn a band per host core.
+        Force four bands so a silent one-worker fallback cannot compare
+        the serial path with itself; pin affinity to one core afterwards
+        so a host-sized ``nb_workers`` still fails.
         """
         from compression import zstd as zstd_module
 
-        from rebrew.utils import available_cpus
+        import rebrew.utils as utils_mod
 
         # Past the 1 MiB threaded threshold; odd size so a short final
         # band cannot hide behind a round length.
@@ -83,15 +86,29 @@ class TestPrecompress:
             return real_compress(data, **kwargs)
 
         monkeypatch.setattr(zstd_module, "compress", _spy)
+        monkeypatch.setattr(utils_mod, "available_cpus", lambda: 4)
         compressed = precompress(raw, "zstd")
         assert compressed is not None
-        # The threaded path actually ran and stayed within the CPUs this
-        # process may run on; a cap at 1 still proves the spy saw the band.
-        assert workers_seen == [min(available_cpus(), 8)]
+        assert workers_seen == [4], "banded path did not request four zstd workers"
         assert zstd_decompress(compressed) == raw
-        # Banded bytes equal the serial bytes for the same level.
-        serial = zstd_compress(raw, level=ZSTD_PRECOMPRESS_LEVEL)
+        # Explicit one-worker frame: a banded drift must not pass as equal.
+        serial = zstd_compress(
+            raw,
+            options={
+                CompressionParameter.compression_level: ZSTD_PRECOMPRESS_LEVEL,
+                CompressionParameter.nb_workers: 1,
+            },
+        )
         assert compressed == serial
+        # Planted fault: a truncated payload must fail the byte compare.
+        assert compressed != serial[:-1]
+
+        workers_seen.clear()
+        monkeypatch.setattr(utils_mod, "available_cpus", lambda: 1)
+        pinned = precompress(raw, "zstd")
+        assert pinned is not None
+        assert workers_seen == [1], "pinned process must not spawn host-sized zstd bands"
+        assert pinned == serial
 
     def test_max_effort_beats_a_lower_level(self) -> None:
         """The shared level is the maximum both codecs offer.
