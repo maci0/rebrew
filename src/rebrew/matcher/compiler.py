@@ -1183,6 +1183,7 @@ def flag_sweep(
         # Keep at most n_jobs combinations in flight to bound the queue.
         results = []
         worker_errors = 0
+        submitted = 0
         # Submission order, not a set: with an injected clock the deadline
         # cut must be the same combo prefix on every replay, not chosen by thread timing.
         pending: dict[Any, str] = {}
@@ -1194,6 +1195,7 @@ def flag_sweep(
             for _ in range(min(n_jobs, len(combos))):
                 flags = next(combo_iter)
                 pending[executor.submit(_eval_flags, flags)] = flags
+                submitted += 1
         while pending:
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in sorted(done, key=pending.__getitem__):
@@ -1220,6 +1222,20 @@ def flag_sweep(
                 with contextlib.suppress(StopIteration):
                     flags = next(combo_iter)
                     pending[executor.submit(_eval_flags, flags)] = flags
+                    submitted += 1
+
+    # A deadline-truncated sweep searched only a prefix of the tier: its
+    # best score is the best of what ran, not of the tier. Say so at WARNING
+    # with both counts, so the verdict cannot be read as a whole-tier
+    # "no exact flags" (the empty case already refuses downstream).
+    if submitted < len(combos):
+        log.warning(
+            "Flag sweep truncated by deadline: scored %d of %d combinations (tier=%s); "
+            "best score covers the submitted prefix only",
+            submitted,
+            len(combos),
+            tier,
+        )
 
     # Every combo failed: surface the first compiler error so a broken
     # toolchain / bad source does not read as "no flags matched".

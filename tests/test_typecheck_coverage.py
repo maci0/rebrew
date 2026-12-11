@@ -407,6 +407,9 @@ class TestTyScope:
         assert not dupes, f"duplicate [tool.ty.src] include entries: {dupes}"
 
     def test_ty_rules_keep_default_severities(self) -> None:
-        """Rule severities stay at ty's defaults; an override is how a rule gets silenced."""
+        """Only the two promoted defect rules override ty's default severities."""
         config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-        assert "rules" not in config["tool"]["ty"]
+        assert config["tool"]["ty"]["rules"] == {
+            "division-by-zero": "error",
+            "disjoint-cast": "error",
+        }

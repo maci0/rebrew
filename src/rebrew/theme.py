@@ -217,12 +217,18 @@ def squeeze_css(css: str) -> str:
         if index % 2:
             squeezed.append(part)
             continue
+        # Collapse leftover runs here, segment by segment: a final whole-string
+        # pass would rewrite spaces inside quoted strings ("tab\there" became
+        # "tab here"), and the docstring above promises they pass untouched.
         squeezed.append(
-            _CSS_COMMENT.sub("", _CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", part))).replace(
-                ";}", "}"
+            _CSS_SPACE.sub(
+                " ",
+                _CSS_COMMENT.sub("", _CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", part))).replace(
+                    ";}", "}"
+                ),
             )
         )
-    return _CSS_SPACE.sub(" ", "".join(squeezed)).strip()
+    return "".join(squeezed).strip()
 
 
 def inline(css: str) -> str:

@@ -50,7 +50,12 @@ def pascal_syntax(
 
     tokens = list(_TOKEN_RE.finditer(masked))
     words = [token[0].lower() for token in tokens]
-    implementation = words.index(b"implementation") if b"implementation" in words else -1
+    # One pass: ``words.index`` after ``in`` rescanned the whole token list.
+    implementation = -1
+    for idx, word in enumerate(words):
+        if word == b"implementation":
+            implementation = idx
+            break
     is_unit = bool(words and words[0] == b"unit")
     declarations: dict[int, list[tuple[str, str, str]]] = {}
     # Tokens are in source order. Advance on every heading keyword, even

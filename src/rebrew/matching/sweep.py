@@ -548,7 +548,8 @@ def run_single_flag_sweep(
         json_print(payload)
     else:
         for score, flags_str in results[:10]:
-            console.print(f"{score:.2f}: {flags_str}")
+            score_text = f"{score:.2f}" if math.isfinite(score) else "n/a"
+            console.print(f"{score_text}: {flags_str}")
         if sim_res is not None:
             print_structural_similarity(sim_res)
 
@@ -869,7 +870,8 @@ def run_single_toolchain_sweep(
     table.add_column("Status")
     for score_val, matched, count, total, profile in results:
         tag = "[green]EXACT[/green]" if matched and count == total else ""
-        table.add_row(profile, f"{score_val:.2f}", f"{count}/{total}", tag)
+        score_text = f"{score_val:.2f}" if math.isfinite(score_val) else "n/a"
+        table.add_row(profile, score_text, f"{count}/{total}", tag)
     console.print(table)
     if not_installed:
         console.print(

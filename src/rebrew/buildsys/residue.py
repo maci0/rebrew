@@ -172,12 +172,17 @@ def residue_report(
     # Drop negative offsets/sizes: a hostile or corrupt cache row with
     # lo=-1 sorts first and steals every diff below the first real start;
     # lo+(-size) invents an inverted extent that attributes nothing and
-    # leaves those bytes "outside". Sort key is lo only (stable): a full
-    # tuple sort would reorder same-start duplicates by name and change
-    # which row owns the extent.
+    # leaves those bytes "outside". Clamp survivors to the compared span:
+    # an extent starting at or past ``n`` owns no diff, and clamping keeps
+    # a hostile lo/size past int64 from overflowing the searchsorted
+    # lanes below (``np.fromiter(..., dtype=np.int64)`` raises on it)
+    # without moving any diff -- every clamped start still sorts after
+    # every in-span start, and a clamped end still covers the tail.
+    # Sort key is lo only (stable): a full tuple sort would reorder
+    # same-start duplicates by name and change which row owns the extent.
     ordered = sorted(
         (
-            (lo, size, name)
+            (min(lo, n), min(size, n), name)
             for lo, size, name in bad
             if type(lo) is int and type(size) is int and lo >= 0 and size >= 0
         ),

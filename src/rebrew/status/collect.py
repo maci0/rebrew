@@ -703,12 +703,57 @@ def load_cache_raw(cfg: ProjectConfig) -> dict[str, Any] | None:
     return raw
 
 
+def _verify_details_and_counts(
+    raw: dict[str, Any] | None, library_vas: frozenset[int] | set[int]
+) -> tuple[dict[int, tuple[str, bool]], tuple[int, int, int, int]]:
+    """Per-VA details + summary counts from a validated cache document, one pass.
+
+    ``load_verify_details`` keyed on ``canonical_va_key`` and skipped
+    non-string statuses; ``load_verify_info`` counted rows with any truthy
+    status, resolving VA from the entry's ``va`` field first. Both rules
+    preserved for the counts, the details rule for the map.
+    """
+    from rebrew.metadata.document import canonical_va_key
+
+    details: dict[int, tuple[str, bool]] = {}
+    passed = failed = library_passed = library_total = 0
+    if not isinstance(raw, dict):
+        return details, (0, 0, 0, 0)
+    entries = raw.get("entries")
+    if not isinstance(entries, dict):
+        return details, (0, 0, 0, 0)
+    for va_str, entry_data in entries.items():
+        if not isinstance(entry_data, dict):
+            continue
+        status = entry_data.get("status", "")
+        if entry_data.get("status"):
+            _va = try_parse_int(entry_data.get("va"), base=16)
+            if _va is None:
+                parsed_key = canonical_va_key(va_str)
+                _va = parsed_key if type(parsed_key) is int else None
+            on_library = _va is not None and _va in library_vas
+            library_total += on_library
+            if entry_data.get("passed", False):
+                passed += 1
+                library_passed += on_library
+            else:
+                failed += 1
+        if not isinstance(status, str) or not status:
+            continue
+        va = canonical_va_key(va_str)
+        if type(va) is not int:
+            continue
+        details[va] = (status, bool(entry_data.get("effective_match", False)))
+    return details, (passed, failed, library_passed, library_total)
+
+
 def load_verify_info(
     cfg: ProjectConfig,
     library_vas: frozenset[int] | set[int] = frozenset(),
     raw: dict[str, Any] | None = None,
     *,
     sources: list[Path] | None = None,
+    counts: tuple[int, int, int, int] | None = None,
 ) -> VerifyInfo | None:
     """Load last verify summary from the verify cache file.
 
@@ -730,30 +775,11 @@ def load_verify_info(
     if not isinstance(entries, dict) or not entries:
         return None
 
-    from rebrew.metadata.document import canonical_va_key
-
-    passed = 0
-    failed = 0
-    library_passed = 0
-    library_total = 0
-    for va_key, entry_data in entries.items():
-        if not isinstance(entry_data, dict):
-            continue
-        # A row without a verdict status is malformed — skipped, never
-        # counted as failed.
-        if not entry_data.get("status"):
-            continue
-        _va = try_parse_int(entry_data.get("va"), base=16)
-        if _va is None:
-            parsed_key = canonical_va_key(va_key)
-            _va = parsed_key if type(parsed_key) is int else None
-        on_library = _va is not None and _va in library_vas
-        library_total += on_library
-        if entry_data.get("passed", False):
-            passed += 1
-            library_passed += on_library
-        else:
-            failed += 1
+    if counts is None:
+        _unused, counts_tuple = _verify_details_and_counts(raw, library_vas)
+    else:
+        counts_tuple = counts
+    passed, failed, library_passed, library_total = counts_tuple
 
     # ISO-8601 with explicit offset, like every instant the package emits:
     # " UTC" breaks ``datetime.fromisoformat``; minute truncation would merge
@@ -819,30 +845,11 @@ def load_verify_details(
     proving. *raw* is the already-validated
     document when the caller has one.
     """
-    from rebrew.metadata.document import canonical_va_key
-
     if raw is None:
         raw = load_cache_raw(cfg)
     if raw is None:
         return {}
-
-    entries = raw.get("entries")
-    if not isinstance(entries, dict):
-        return {}
-
-    details: dict[int, tuple[str, bool]] = {}
-    for va_str, entry_data in entries.items():
-        if not isinstance(entry_data, dict):
-            continue
-        status = entry_data.get("status", "")
-        # A hand-edited non-string would reach effective_status's .strip().
-        if not isinstance(status, str) or not status:
-            continue
-        va = canonical_va_key(va_str)
-        # type() rejects bool: isinstance(True, int) would key details at VA 1.
-        if type(va) is not int:
-            continue
-        details[va] = (status, bool(entry_data.get("effective_match", False)))
+    details, _counts = _verify_details_and_counts(raw, frozenset())
     return details
 
 
@@ -1685,7 +1692,14 @@ def collect_status(
     # MISSING_SIZE placeholders (effective_status). One validated read serves
     # per-VA details and the summary, since each load deep-copies the document.
     cache_raw = load_cache_raw(cfg) if trusted is None else None
-    verify_details = load_verify_details(cfg, cache_raw) if trusted is None else {}
+    # One entries walk yields both the per-VA details and the summary counts:
+    # load_verify_details and load_verify_info each re-walked every entry
+    # (VA parse + status check), so collect_status paid the pass twice.
+    verify_details, verify_counts = (
+        _verify_details_and_counts(cache_raw, library_vas)
+        if trusted is None
+        else ({}, (0, 0, 0, 0))
+    )
     verify_statuses = {va: status for va, (status, _eff) in verify_details.items()}
 
     similarity_values: dict[str, list[float]] = {}
@@ -2135,7 +2149,9 @@ def collect_status(
 
     if trusted is None:
         sources_arg: Any = source_strs
-        report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)
+        report.verify_info = load_verify_info(
+            cfg, library_vas, cache_raw, sources=sources_arg, counts=verify_counts
+        )
         attach_file_similarity(report, cfg, info=loaded[1] if loaded is not None else None)
 
     return report

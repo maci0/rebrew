@@ -939,9 +939,19 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
         prepare_library_header(header)
         for cand in cands:
             source = ""
+            # Finite guard like source_auto_writable: ``inf >= 0.85`` is
+            # true, so a corrupt non-finite confidence must not auto-write
+            # SOURCE provenance. (``isfinite`` raises OverflowError on a
+            # huge-int confidence; that reads as unmeasured, not qualifying.)
+            try:
+                conf_qualifies = math.isfinite(cand.confidence) and (
+                    cand.confidence >= SOURCE_AUTO_WRITE_MIN_CONFIDENCE
+                )
+            except OverflowError:
+                conf_qualifies = False
             if (
                 cand.kind == "crt"
-                and cand.confidence >= SOURCE_AUTO_WRITE_MIN_CONFIDENCE
+                and conf_qualifies
                 and cand.source_line > 0
                 and cand.source_ref
                 and "\n" not in cand.source_ref
@@ -1185,7 +1195,10 @@ def main(
                 continue
             console.print(
                 f"  [dim]0x{c.va:08x}[/dim] {c.name} ({c.module}, {c.kind}, "
-                f"conf {c.confidence:.2f})"
+                # Floored/non-finite-safe like as_dict: raw ``:.2f`` reads
+                # 0.8499 as 0.85 beside the >= 0.85 gate it did not meet,
+                # and ``inf`` as a confidence.
+                f"conf {c.as_dict()['confidence']:.2f})"
             )
     else:
         console.print(

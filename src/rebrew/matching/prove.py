@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Never, cast, override
 lazy import contextlib
 lazy import functools
+lazy import math
 lazy import struct
 lazy import time
 lazy import warnings
@@ -777,7 +778,15 @@ def _run_simulation(
     # (wall-clock steps from NTP must not shrink or expand the budget).
 
     now = clock if clock is not None else time.monotonic
-    deadline = now() + timeout
+    # A huge programmatic timeout (10**320 s) overflows the float addition
+    # to OverflowError; saturate to +inf (unbounded) like sweep's deadline.
+    # NaN reads as unbounded too (nan comparisons are always false).
+    try:
+        deadline = now() + timeout
+    except OverflowError:
+        deadline = float("inf")
+    if not math.isfinite(deadline):  # inf or NaN: unbounded
+        deadline = float("inf")
     timed_out = False
 
     while sm.active:
@@ -904,7 +913,7 @@ def _record_write(state: Any) -> None:
         # proof as a generic failure), and a bool/non-int width silently
         # mis-scales the byte length; both leave the store unbounded,
         # like prove_writes._observe. type() rejects bool.
-        byte_width = getattr(state.arch, "byte_width", 0)
+        byte_width: Any = getattr(state.arch, "byte_width", 0)
         if type(byte_width) is not int or byte_width <= 0:
             state.globals[_WRITTEN_KEY] = None
             return

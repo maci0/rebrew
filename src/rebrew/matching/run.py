@@ -403,7 +403,8 @@ def run_single_ga(
             ga_payload["best_source_path"] = str(best_path)
         json_print(ga_payload)
     else:
-        console.print(f"\nDone. Best score: {best_score:.2f}")
+        score_text = f"{best_score:.2f}" if math.isfinite(best_score) else "n/a"
+        console.print(f"\nDone. Best score: {score_text}")
         if best_score < EXACT_SCORE_THRESHOLD:
             console.print("[bold green]EXACT MATCH[/]")
 
@@ -651,7 +652,9 @@ def _run_one_stub_ga(
     try:
         best_src, best_score = ga.run(deadline=deadline, clock=clock)
         matched = best_score < EXACT_SCORE_THRESHOLD
-        output_summary = f"best_score={best_score:.2f}"
+        output_summary = (
+            f"best_score={best_score:.2f}" if math.isfinite(best_score) else "best_score=n/a"
+        )
 
         if matched and best_src is not None:
             # Validate this stub's own champion, not the shared ``best.c``:
@@ -710,7 +713,8 @@ def _run_one_stub_ga(
                 log.warning("GA match validation failed for %s: %s", stub.symbol, exc)
             if not confirmed:
                 matched = False
-                output_summary = f"best_score={best_score:.2f} (reloc-masked only, not confirmed)"
+                score_text = f"{best_score:.2f}" if math.isfinite(best_score) else "n/a"
+                output_summary = f"best_score={score_text} (reloc-masked only, not confirmed)"
             spliced_ok = False
             # Only splice a CONFIRMED champion: ``update_stub_to_matched``
             # promotes STATUS to RELOC, and an unconfirmed (reloc-masked-only)
@@ -888,19 +892,20 @@ def _classify_ga_ceiling(
 
 
 #: The register blocker suggests proving. The encoding blocker also suggests
-#: comparing compiler profiles.
+#: comparing compiler profiles. ``{score}`` is pre-formatted text: a raw
+#: ``{score:.2f}`` on an unscored champion (``inf``) would persist verbatim.
 _CEILING_TEXTS: dict[str, str] = {
     "register": (
         "register-only byte delta (effective match), not byte-reproducible "
         "from portable C (compiler register allocation); GA exhausted "
-        "{generations} generations at best score {score:.2f}; run `rebrew "
+        "{generations} generations at best score {score}; run `rebrew "
         "prove` for PROVEN"
     ),
     "encoding": (
         "encoding-only byte delta (same instructions, different opcode "
         "bytes), so byte identity needs the original compiler build's "
         "encodings, not a C change; GA exhausted {generations} generations at "
-        "best score {score:.2f}; try `rebrew match toolchains`, "
+        "best score {score}; try `rebrew match toolchains`, "
         "or `rebrew prove` for PROVEN"
     ),
 }
@@ -944,10 +949,11 @@ def _maybe_document_ga_ceiling(
     kind = _classify_ga_ceiling(ga, best_src, target_bytes, va_int)
     if kind is None:
         return None
+    score_text = f"{best_score:.2f}" if math.isfinite(best_score) else "n/a"
     text = (
         GA_CEILING_PREFIX
         + " "
-        + _CEILING_TEXTS[kind].format(generations=generations_run, score=best_score)
+        + _CEILING_TEXTS[kind].format(generations=generations_run, score=score_text)
     )
     update_field(
         meta_root,

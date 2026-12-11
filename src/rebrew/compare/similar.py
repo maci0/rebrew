@@ -682,9 +682,9 @@ def submatch_report(
 ) -> dict[str, Any]:
     """Common instruction runs between the functions at *left_va* and *right_va*.
 
-    Returns ``{left_va, right_va, min_run, left_instructions,
-    right_instructions, runs}``; ``runs`` is empty when the two functions
-    share no run of at least *min_run* instructions.
+    Returns ``{left_va, right_va, left_name, right_name, min_run,
+    left_instructions, right_instructions, runs}``; ``runs`` is empty when
+    the two functions share no run of at least *min_run* instructions.
     """
     left = function_unit(cfg, left_va)
     if left is None:

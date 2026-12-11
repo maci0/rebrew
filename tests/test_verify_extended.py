@@ -585,10 +585,14 @@ class TestVerifyCli:
         if scoped:
             args.append("--skip-libraries")
         result = CliRunner().invoke(app, args)
-        assert result.exit_code == 0, result.output or repr(result.exception)
+        # Full run: removing a previously-EXACT row trips the gate (exit 1,
+        # baseline preserved). Scoped run: no removal reported, clean exit.
+        assert result.exit_code == (0 if scoped else 1), result.output or repr(result.exception)
         removed = cli_payload(result)["diff"]["removed"]
         assert [row["name"] for row in removed] == ([] if scoped else ["deleted"])
-        assert (path.read_bytes() == original) == scoped
+        # Scoped: baseline untouched. Full: gate trips, baseline preserved too
+        # (only a passing full run advances it) — so bytes match in both arms.
+        assert path.read_bytes() == original
 
     def test_raw_link_preserves_unmeasured_data_status(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
