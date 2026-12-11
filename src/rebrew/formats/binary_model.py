@@ -79,9 +79,7 @@ class SectionInfo:
             # ASCII section names (``.text``, ``CODE``, …) are already NFC.
             name = self.name
             folded = (
-                name.casefold()
-                if name.isascii()
-                else unicodedata.normalize("NFC", name).casefold()
+                name.casefold() if name.isascii() else unicodedata.normalize("NFC", name).casefold()
             )
             return folded in CODE_SECTION_NAMES
         return self.is_code

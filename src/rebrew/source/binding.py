@@ -215,9 +215,7 @@ def _is_call_target(binary: Path, va: int) -> bool:
                 # ``0x``); the NumPy prefilter already matches those VAs as
                 # integers, so the verify pass must parse the same forms or
                 # a low call target that passed the lane hint is dropped.
-                if mnem == "call" and op_str and (
-                    op_str.startswith("0x") or op_str[0].isdigit()
-                ):
+                if mnem == "call" and op_str and (op_str.startswith("0x") or op_str[0].isdigit()):
                     try:
                         if (int(op_str, 0) & addr_mask) == va_masked:
                             return True

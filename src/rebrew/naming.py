@@ -258,6 +258,7 @@ def parse_byte_delta(blocker: str) -> int | None:
 
     return None
 
+
 # ---------------------------------------------------------------------------
 # Difficulty estimation
 # ---------------------------------------------------------------------------
@@ -301,6 +302,7 @@ def estimate_difficulty(
     if size < 400:
         return 4, "large function, complex control flow"
     return 5, "very large function, expect significant effort"
+
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -964,6 +966,7 @@ def external_vas(
             if mkey in modules:
                 out_add(va)
     return out
+
 
 # ---------------------------------------------------------------------------
 # Naming conventions (from skeleton.py)

@@ -4885,11 +4885,7 @@ class TestCiPins:
             f"Makefile BIOME_VERSION={m.group(1)} != biome.json schema={schema_v.group(1)}"
         )
         assert "make biome" in text, "warn-biome must point at the helper target"
-        hook = (
-            _pre_commit_config_text()
-            .split("- id: biome-check\n", 1)[1]
-            .split("- id:", 1)[0]
-        )
+        hook = _pre_commit_config_text().split("- id: biome-check\n", 1)[1].split("- id:", 1)[0]
         assert "SKIPPED-biome: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
@@ -5845,11 +5841,7 @@ unshare() {
     def test_types_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom ty errors, no cause."""
         assert "ensure-extras" in _makefile_prereqs("types")
-        hook = (
-            _pre_commit_config_text()
-            .split("- id: ty\n", 1)[1]
-            .split("- id:", 1)[0]
-        )
+        hook = _pre_commit_config_text().split("- id: ty\n", 1)[1].split("- id:", 1)[0]
         assert re.search(r"(?m)^\s*entry: make --no-print-directory types\s*$", hook)
 
     def test_types_fails_on_a_ty_warning(self) -> None:

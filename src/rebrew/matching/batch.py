@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+lazy import contextlib
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Callable
@@ -400,10 +401,8 @@ def _publish_stub_backup(filepath: Path, bak_path: Path) -> None:
     tmp = bak_path.with_name(f".{bak_path.name}.{os.getpid()}.tmp")
     try:
         shutil.copy2(filepath, tmp)
-        try:
+        with contextlib.suppress(FileExistsError):
             os.link(tmp, bak_path)
-        except FileExistsError:
-            pass
     finally:
         tmp.unlink(missing_ok=True)
 

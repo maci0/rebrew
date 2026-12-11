@@ -255,9 +255,7 @@ def run_cached_cl(
             # One re-snapshot after staging (not also before): the publish-time
             # check still refuses a stale restore, and the include-closure walk
             # is not paid twice on the common cache-hit path.
-            with tempfile.TemporaryDirectory(
-                prefix=".rebrew-cl-", dir=output.parent
-            ) as directory:
+            with tempfile.TemporaryDirectory(prefix=".rebrew-cl-", dir=output.parent) as directory:
                 candidate = Path(directory) / output.name
                 atomic_write_bytes(candidate, data)
                 if _snapshot(root, spec, args, source, includes, image) == key:

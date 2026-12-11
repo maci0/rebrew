@@ -1093,9 +1093,7 @@ if __debug__:
                     continue
                 if not _slot_in_prefix(item.offset, len(buf)):
                     continue
-                fast = _mips_linked_word(
-                    records, idx, buf, be, target_va, lo16_after=indexed
-                )
+                fast = _mips_linked_word(records, idx, buf, be, target_va, lo16_after=indexed)
                 slow = _mips_linked_word(records, idx, buf, be, target_va)
                 if fast != slow:
                     raise AssertionError(

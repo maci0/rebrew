@@ -80,8 +80,7 @@ class TestDispatchTable:
     def test_coverage_does_not_round_up_to_perfect(self) -> None:
         """199/200 is 99.5%: nearest percent claimed 100%; floor keeps 99%."""
         entries = [
-            DispatchEntry(target_va=0x10001000 + i, name="fn", status="EXACT")
-            for i in range(199)
+            DispatchEntry(target_va=0x10001000 + i, name="fn", status="EXACT") for i in range(199)
         ]
         entries.append(DispatchEntry(target_va=0x20000000, name="", status=""))
         table = DispatchTable(va=0x1002C000, section=".data", entries=entries)

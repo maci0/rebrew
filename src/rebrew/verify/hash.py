@@ -433,9 +433,9 @@ _PACKAGE_FP_MEMO: tuple[tuple[tuple[str, int, int, int, int, str], ...] | None, 
 #: overwrite a different key stayed stuck on the first fingerprint forever).
 _COMPARE_LOGIC_MEMO_LOCK = threading.Lock()
 _COMPARE_LOGIC_MEMO_MAX = 4
-_COMPARE_LOGIC_MEMO: (
-    OrderedDict[tuple[tuple[str, int, int, int, int, str], ...], str] | None
-) = OrderedDict()
+_COMPARE_LOGIC_MEMO: OrderedDict[tuple[tuple[str, int, int, int, int, str], ...], str] | None = (
+    OrderedDict()
+)
 
 
 def _logic_hash_cache_path() -> Path:

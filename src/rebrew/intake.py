@@ -680,9 +680,9 @@ def _read_prior_inventory(path: Path) -> list[Any] | _UnreadableInventory | None
 
 # One format probe per intake binary: warn, suggest, and arch recording
 # each used to call detect_format_and_arch (is_ne + is_mz + LIEF) separately.
-_FORMAT_PROBE: tuple[str, tuple[int, int, int, int] | None, tuple[str | None, str | None]] | None = (
-    None
-)
+_FORMAT_PROBE: (
+    tuple[str, tuple[int, int, int, int] | None, tuple[str | None, str | None]] | None
+) = None
 
 
 def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
