@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1912,7 +1913,7 @@ class TestSeedUsage:
         assert usage.model == _DEFAULT_MODEL
         assert usage.prompt_version == _PROMPT_VERSION
         assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (11, 22, 33)
-        assert usage.duration_s >= 0.0
+        assert usage.duration_s >= 0.0 and math.isfinite(usage.duration_s)
 
     def test_recorded_even_when_no_seed_survives_the_c_gate(self) -> None:
         client = _FakeClient(
@@ -2272,7 +2273,7 @@ class TestSeedUsage:
             None,
             None,
         )
-        assert usage.duration_s >= 0.0
+        assert usage.duration_s >= 0.0 and math.isfinite(usage.duration_s)
         # Unreported, not zero: a zero would read as a measured free request.
         assert "token usage unreported" in usage.describe()
         assert "connection reset by peer" in caplog.text

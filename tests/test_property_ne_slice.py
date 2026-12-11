@@ -202,13 +202,43 @@ def test_walk_fixup_chain_terminates_with_distinct_sites(raw: bytes, location: i
         assert last == CHAIN_END or not 0 <= last <= len(raw) - 2 or last in sites
 
 
+def _pinned_fixup_blob() -> bytes:
+    """A two-segment NE whose first segment carries three real fixup sites.
+
+    Built with the same record layout as ``test_ne_relocations`` so the
+    sites test below reaches its per-site asserts on a known draw.
+    """
+    code = b"\x55\x8b\xec\x8b\x46\x04\x03\x46\x06\x50" + b"\x9a\xff\xff\x00\x00" * 3 + b"\x5d\xcb"
+    fixups = struct.pack("<H", 3) + b"".join(
+        struct.pack("<BBHHH", *record)
+        for record in ((3, 1, 11, 1, 176), (3, 0, 16, 2, 0x123), (3, 0, 24, 1, 0x20))
+    )
+    return make_ne(segments=[(code, 0x0100, fixups), (b"\x00" * 0x10, 0x0001)], modules=["KERNEL"])
+
+
 @settings(max_examples=200, deadline=None)
 @given(_ne_slice_bytes())
+@example(_pinned_fixup_blob())
 def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:  # type: ignore[misc]
     """Fuzz: every site ``read_segment_fixups`` reports lies inside the raw
-    segment, and re-reading the same bytes reports the same sites."""
+    segment, and re-reading the same bytes reports the same sites.
+
+    The pinned draw carries sites at 11, 16 and 24: without it the
+    per-site loop runs on only ~4 of 200 random draws (the rest report
+    no sites), so an always-empty ``read_segment_fixups`` would pass
+    through ``suppress`` on every draw but the pinned one.
+    """
     from rebrew.formats.ne_loader import NeParseError
 
+    if data == _pinned_fixup_blob():
+        found = _fixups_for(data, 1)
+        assert found is not None
+        _length, raw, pinned_fixups = found
+        assert set(pinned_fixups) == {11, 16, 24}
+        for site, fixup in pinned_fixups.items():
+            width = 1 if fixup.additive and fixup.source == 0 else 2
+            assert site >= 0 and site + width <= len(raw), (site, width, len(raw))
+        return
     with suppress(NeParseError):
         found = _fixups_for(data, 1)
         assert found is not None

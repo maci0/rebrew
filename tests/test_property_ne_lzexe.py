@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from bin_util import make_ne
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 # ---------------------------------------------------------------------------
@@ -261,6 +262,21 @@ def test_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -
 
 @settings(max_examples=300, deadline=None)
 @given(st.binary(max_size=512), st.integers(min_value=0, max_value=64))
+# Pin the accepted arm: random draws essentially never form an NE header
+# (0 of 300 in a seeded run), so without a well-formed draw every
+# ``suppress(NeParseError)`` below could swallow an always-raising parser
+# and the test would pass vacuously. The pinned draw is the well-formed
+# ``make_ne`` image (built inline: ``@example`` cannot call it at import
+# time), whose four tables all parse, so each suppress block's asserts
+# execute here.
+@example(
+    make_ne(
+        segments=[(b"\x55\x8b\xec\xc3", 0x00), (b"hello", 0x01)],
+        exports=[("HOLIDAY", 0)],
+        modules=["KERNEL"],
+    ),
+    0x100,
+)
 def test_ne_tables_robust_on_random_bytes(blob: bytes, ne_offset: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes at an arbitrary offset.  Anything the loader
     refuses must surface as :class:`NeParseError`, never a traceback."""
@@ -308,6 +324,52 @@ def test_ne_tables_robust_on_random_bytes(blob: bytes, ne_offset: int) -> None: 
             previous = ordinal
             assert 0 <= segment <= 0xFFFF
             assert 0 <= offset <= 0xFFFF
+
+
+def test_ne_tables_random_bytes_pinned_draw_parses_every_table() -> None:
+    """The pinned draw above must reach the accepted arm of all four parsers.
+
+    A blob whose header parses but whose tables raise would still pass the
+    fuzz test through its ``suppress`` blocks; pin the exact parsed shapes
+    here so a parser that always raises (or returns the wrong tables for a
+    well-formed NE) fails.
+    """
+    from bin_util import make_ne
+
+    from rebrew.formats.ne_loader import (
+        parse_entry_table,
+        parse_exports,
+        parse_imports,
+        parse_ne_header,
+        parse_segments,
+    )
+
+    blob = make_ne(
+        segments=[(b"\x55\x8b\xec\xc3", 0x00), (b"hello", 0x01)],
+        exports=[("HOLIDAY", 0), ("InitApp", 7)],
+        modules=["KERNEL"],
+    )
+    header = parse_ne_header(blob, 0x100)
+    segments = parse_segments(blob, 0x100, header)
+    assert [seg.index for seg in segments] == [1, 2]
+    assert [mod.module for mod in parse_imports(blob, 0x100, header)] == ["KERNEL"]
+    assert [(exp.name, exp.ordinal) for exp in parse_exports(blob, 0x100, header)] == [
+        ("HOLIDAY", 0),
+        ("InitApp", 7),
+    ]
+    # ``make_ne`` writes an empty entry table (length 0); a hand-built fixed
+    # bundle must yield its two entries in order.
+    fixed = bytearray(blob)
+    entry = bytes([2, 1]) + b"\x00" + struct.pack("<H", 0x20) + b"\x00" + struct.pack("<H", 0x30)
+    entry += bytes([0, 0])
+    struct.pack_into("<H", fixed, 0x100 + 0x04, header.entry_table_offset)
+    struct.pack_into("<H", fixed, 0x100 + 0x06, len(entry))
+    # The entry offset in ``make_ne`` points at the (empty) resident-name
+    # area; overwrite from there so the bundle is what the parser reads.
+    start = 0x100 + header.entry_table_offset
+    fixed[start : start + len(entry)] = entry
+    fixed_header = parse_ne_header(bytes(fixed), 0x100)
+    assert parse_entry_table(bytes(fixed), 0x100, fixed_header) == [(1, 1, 0x20), (2, 1, 0x30)]
 
 
 # ---------------------------------------------------------------------------

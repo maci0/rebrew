@@ -407,7 +407,7 @@ def test_parse_ne_tables_random_bytes_no_crash(blob: bytes, ne_off: int) -> None
     ``NeParseError``/``ValueError`` — never IndexError/struct.error."""
     from rebrew.formats.ne_loader import load_ne_binary
 
-    def _check(data: bytes) -> None:
+    def _check(data: bytes, *, pinned: bool = False) -> None:
         with tempfile.NamedTemporaryFile(suffix=".ne", delete=False) as fh:
             fh.write(data)
             tmp = Path(fh.name)
@@ -415,7 +415,13 @@ def test_parse_ne_tables_random_bytes_no_crash(blob: bytes, ne_off: int) -> None
             info = load_ne_binary(tmp)
             assert info.format == "ne"
             assert isinstance(info.sections, dict)
-            assert len(info.ne_segments) >= 0
+            if pinned:
+                # ``len(...) >= 0`` passes even when the loader drops every
+                # segment; the pinned well-formed NE has exactly two.
+                assert len(info.ne_segments) == 2
+                assert [seg.length for seg in info.ne_segments] == [len(_CODE), len(_DATA)]
+            else:
+                assert len(info.ne_segments) >= 0
             for sec in info.sections.values():
                 assert sec.raw_size >= 0
         finally:
@@ -436,7 +442,7 @@ def test_parse_ne_tables_random_bytes_no_crash(blob: bytes, ne_off: int) -> None
     # suppressed either way, which is fine — the pin is what proves the
     # accepted arm executes.
     if bytes(data) == make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)]):
-        _check(bytes(data))
+        _check(bytes(data), pinned=True)
         return
     with suppress(NeParseError, ValueError):
         _check(bytes(data))
