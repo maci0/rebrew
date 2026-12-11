@@ -8654,6 +8654,30 @@ class TestToolchainSync:
         sync = _sync_yml()
         checkout = next(step for step in sync["jobs"]["check-updates"]["steps"] if "uses" in step)
         assert checkout["with"]["fetch-depth"] == 0, checkout
+        # The package job stamps SOURCE_DATE_EPOCH (`git log -1 --pretty=%ct`
+        # at its build steps) and records git reads in buildinfo; a
+        # depth-1 checkout would stamp the attested artifacts with the
+        # grafted boundary time, so the signed dist/ would not rebuild
+        # byte-identically from a full clone of the same commit.
+        package = next(
+            step
+            for step in _ci_yml()["jobs"]["package"]["steps"]
+            if "uses" in step and "checkout" in str(step.get("uses", ""))
+        )
+        assert package["with"]["fetch-depth"] == 0, package
+
+    def test_ci_uv_sync_epoch_falls_back_to_the_tree_stamp(self) -> None:
+        """A .git-less tree stamps like `make build`, not epoch 0.
+
+        The Makefile falls back `git log` -> `stat pyproject.toml` for a
+        git-archive extract; ci_uv_sync.sh stopped at `echo 0`, so the
+        sync's sdist objects carried 1980 while `make build` normalized
+        to the tree stamp, under one uv cache key.
+        """
+        text = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        assert "stat -c %Y pyproject.toml" in text
+        assert "stat -f %m pyproject.toml" in text
+        assert "git log -1 --pretty=%ct 2>/dev/null || stat -c %Y pyproject.toml" in text
 
 
 class TestContributorToolPins:

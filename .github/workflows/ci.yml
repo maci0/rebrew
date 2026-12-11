@@ -986,6 +986,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: the build derives SOURCE_DATE_EPOCH and
+          # dist/rebrew.buildinfo's git reads from HEAD ancestry; a
+          # depth-1 checkout stamps artifacts with the grafted
+          # boundary time instead of HEAD's (toolchain-sync.yml pins
+          # the same for its epoch step).
+          fetch-depth: 0
       - name: Set up uv
         # No sibling clone: this job's sync uses --no-default-groups
         # --no-install-project, so the resembl path dep is never resolved.
