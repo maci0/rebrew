@@ -439,9 +439,7 @@ class Segment:
 
     def __post_init__(self) -> None:
         raw = tuple(sub.rom_start for sub in self.subsegments)
-        object.__setattr__(
-            self, "_sub_starts", raw if raw == tuple(sorted(raw)) else ()
-        )
+        object.__setattr__(self, "_sub_starts", raw if raw == tuple(sorted(raw)) else ())
 
     @property
     def rom_size(self) -> int | None:
