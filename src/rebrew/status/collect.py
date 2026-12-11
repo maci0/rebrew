@@ -408,11 +408,15 @@ class StatusReport:
 # ---------------------------------------------------------------------------
 
 
-def compare_file_bytes(reference: bytes, built: bytes) -> tuple[int, int]:
+def compare_file_bytes(
+    reference: bytes | memoryview, built: bytes | memoryview
+) -> tuple[int, int]:
     """Same-offset match count and span.
 
     The span is the longer length. Bytes the shorter file does not have are
     unmatched, so a truncated image cannot score as the whole reference.
+    Accepts ``memoryview`` so callers can score section windows without
+    copying each slice into a new ``bytes`` object.
     """
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
@@ -526,6 +530,9 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
             report.file_content_window = window
     loaded = target_binary(cfg)
     if loaded is not None:
+        # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
+        # full copy of each raw section for the XOR/NumPy count.
+        ref_view, produced_view = memoryview(reference), memoryview(produced)
         cursor = 0
         for sec in sorted(loaded[1].sections.values(), key=lambda s: s.file_offset):
             lo, hi = (
@@ -534,7 +541,7 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
             )
             if hi <= lo:
                 continue
-            same, span = compare_file_bytes(reference[lo:hi], produced[lo:hi])
+            same, span = compare_file_bytes(ref_view[lo:hi], produced_view[lo:hi])
             report.file_sections[sec.name] = {"matched_bytes": same, "total_bytes": span}
             cursor = hi
         report.file_sections["headers / other"] = {
@@ -1757,12 +1764,14 @@ def collect_status(
             data_spans[bucket].append((va, va + size))
     if embedded and loaded is not None:
         claimed = merge_claimed([(va, va + size) for va, size in spans])
-        pieces = [
-            piece for lo, hi in merge_claimed(embedded) for piece in unclaimed(lo, hi, claimed)
-        ]
+        # One unclaimed walk per embedded item: (A∪B)\C = (A\C)∪(B\C), so
+        # merging the per-item remainders equals unclaiming the merged spans,
+        # and the matcher still needs the per-item lists for whole-item credit.
+        unclaimed_items = [unclaimed(lo, hi, claimed) for lo, hi in embedded]
+        pieces = merge_claimed([piece for item in unclaimed_items for piece in item])
         report.embedded_data_bytes = sum(hi - lo for lo, hi in pieces)
         report.embedded_data_matched_bytes = _matching_embedded_bytes(
-            cfg, loaded[1], [unclaimed(lo, hi, claimed) for lo, hi in embedded]
+            cfg, loaded[1], unclaimed_items
         )
         spans.extend((lo, hi - lo) for lo, hi in pieces)
     gaps = _text_gap_ranges(cfg, spans, loaded[1] if loaded is not None else None)

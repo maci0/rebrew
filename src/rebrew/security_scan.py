@@ -407,12 +407,22 @@ def _snippet(lines: Sequence[str], row: int) -> str:
     return truncate_text(lines[row].strip(), _SNIPPET_MAX_CHARS)
 
 
-def _scan_source_unsorted(text: str, *, file: str, strict: bool = False) -> list[dict[str, Any]]:
+def _scan_source_unsorted(
+    text: str,
+    *,
+    file: str,
+    strict: bool = False,
+    cursor: ts.QueryCursor | None = None,
+) -> list[dict[str, Any]]:
     """Scan one C source *text*; findings are unsorted (caller sorts).
 
     Empty input returns an empty list. When the parser is unavailable,
     *strict* raises :class:`SecurityScanUnavailable`; otherwise the
     function returns an empty list.
+
+    *cursor*, when provided, is a call-expression ``QueryCursor`` shared
+    across files in :func:`scan_paths` so a multi-file scan does not
+    allocate one cursor per path.
     """
     if not text.strip():
         return []
@@ -435,7 +445,8 @@ def _scan_source_unsorted(text: str, *, file: str, strict: bool = False) -> list
     # snippet after it onto the wrong source line. Deferred until the first
     # real finding so a clean file pays only for the call query.
     lines: list[str] | None = None
-    cursor = ts.QueryCursor(_get_call_query(language))
+    if cursor is None:
+        cursor = ts.QueryCursor(_get_call_query(language))
     findings: list[dict[str, Any]] = []
     for _pattern_index, captures in cursor.matches(tree.root_node):
         call = _first_node(captures, "call")
@@ -503,8 +514,13 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
 
     # Every file would come back with no findings, so a report built from this
     # run reads as clean.  Fail before scanning rather than after.
-    if get_ts_parser() is None:
+    parsed = get_ts_parser()
+    if parsed is None:
         raise SecurityScanUnavailable("tree-sitter C parser is unavailable")
+    _, language = parsed
+    # One cursor for the whole walk: matches() resets per root, so a fresh
+    # QueryCursor per file was pure allocation on a multi-file scan.
+    shared_cursor = ts.QueryCursor(_get_call_query(language))
 
     findings: list[dict[str, Any]] = []
     for path in paths:
@@ -520,7 +536,9 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
             log.warning("not scanned (unreadable): %s: %s", path, exc)
             continue
         # Sort once across all files; per-file sorts would be thrown away here.
-        findings.extend(_scan_source_unsorted(text, file=str(path), strict=strict))
+        findings.extend(
+            _scan_source_unsorted(text, file=str(path), strict=strict, cursor=shared_cursor)
+        )
     findings.sort(key=lambda finding: (finding["file"], finding["line"], finding["rule"]))
     return findings
 
