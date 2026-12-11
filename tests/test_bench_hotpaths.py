@@ -1551,6 +1551,17 @@ class TestValidateCurrentRows:
                     {"w": bad}, rows={"w": (0.4, [0.4, 0.4, 0.4], 0.4, [0.4, 0.4, 0.4])}
                 )
 
+    def test_refuses_nonfinite_child_samples(self) -> None:
+        # NaN slips past both ``s < 0`` (usable) and ``s > 0`` (nonzero):
+        # a row carrying off-process work as NaN child samples read
+        # clean on both validators (reproduced: ``[nan]*5`` accepted).
+        rows = {"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+        for bad_child in ([float("nan")] * 3, [float("inf")] * 3):
+            with pytest.raises(ValueError, match="no usable child_cpu_samples"):
+                bench.validate_current_rows(
+                    {"w": {"output_sha256": "x", "child_cpu_samples": bad_child}}, rows=rows
+                )
+
     def test_main_refuses_current_row_with_too_few_samples(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

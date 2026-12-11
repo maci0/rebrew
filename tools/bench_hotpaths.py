@@ -2268,7 +2268,11 @@ def validate_current_rows(
         if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
             _child_samples = row["child_cpu_ns"].get("samples")
         if not isinstance(_child_samples, list) or any(
-            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_samples
+            not isinstance(s, int | float)
+            or isinstance(s, bool)
+            or not math.isfinite(s)
+            or s < 0
+            for s in _child_samples
         ):
             raise ValueError(
                 f"{name}: current row carries no usable child_cpu_samples;"
@@ -2484,7 +2488,10 @@ def validate_compare_baseline(
             if _child_samples is None and isinstance(saved_row.get("child_cpu_ns"), dict):
                 _child_samples = saved_row["child_cpu_ns"].get("samples")
             if not isinstance(_child_samples, list) or any(
-                not isinstance(s, int | float) or isinstance(s, bool) or s < 0
+                not isinstance(s, int | float)
+                or isinstance(s, bool)
+                or not math.isfinite(s)
+                or s < 0
                 for s in _child_samples
             ):
                 raise ValueError(
