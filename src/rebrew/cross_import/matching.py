@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from decimal import Decimal
 lazy import hashlib
 lazy import heapq
@@ -29,6 +30,14 @@ _ANNOTATION_CACHE: dict[
 ] = {}
 _LIBRARY_VA_CACHE: dict[tuple[int, str, str, str], tuple[ProjectConfig, set[int]]] = {}
 _ANNOTATION_CACHE_MAX = 8
+#: Guards both walk caches. Long-lived threaded hosts (ops HTTP handlers,
+#: parallel verify) can call ``annotations_by_va``/``library_vas`` from
+#: several threads; the unlocked check-then-evict in ``_cache_put`` raced
+#: peers (``KeyError`` from ``pop(next(iter(...)))`` on a shrunk dict, and
+#: the bound could be exceeded), and a cold-path return handed out the
+#: live cached dict/set, so a caller mutation poisoned peers. Copies are
+#: made under this lock; the walk itself stays outside it.
+_WALK_CACHE_LOCK = threading.Lock()
 
 
 def _cfg_walk_key(cfg: ProjectConfig) -> tuple[int, str, str, str]:
@@ -41,7 +50,8 @@ def _cfg_walk_key(cfg: ProjectConfig) -> tuple[int, str, str, str]:
 
 
 def _cache_put(cache: dict, key: object, value: object) -> None:
-    if len(cache) >= _ANNOTATION_CACHE_MAX:
+    """Store *value*, evicting oldest-first past the bound. Caller holds the lock."""
+    if key not in cache and len(cache) >= _ANNOTATION_CACHE_MAX:
         cache.pop(next(iter(cache)))
     cache[key] = value
 
@@ -256,9 +266,10 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     from rebrew.metadata.functions import load_metadata
 
     key = _cfg_walk_key(cfg)
-    cached_entry = _ANNOTATION_CACHE.get(key)
-    if cached_entry is not None and cached_entry[0] is cfg:
-        return dict(cached_entry[1])
+    with _WALK_CACHE_LOCK:
+        cached_entry = _ANNOTATION_CACHE.get(key)
+        if cached_entry is not None and cached_entry[0] is cfg:
+            return dict(cached_entry[1])
     out: dict[int, tuple[str, str]] = {}
     metadata_dir = cfg.metadata_dir
     module_name = target_module(cfg)
@@ -275,8 +286,15 @@ def annotations_by_va(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
     ):
         for ann in annos:
             out[ann.va] = (getattr(ann, "status", "") or "", getattr(ann, "filepath", "") or "")
-    _cache_put(_ANNOTATION_CACHE, key, (cfg, out))
-    return out
+    with _WALK_CACHE_LOCK:
+        # A peer may have filled this key while this walk ran; prefer its
+        # entry so the cache holds one generation, and never hand out the
+        # live cached dict (a caller mutation would poison peers).
+        raced = _ANNOTATION_CACHE.get(key)
+        if raced is not None and raced[0] is cfg:
+            return dict(raced[1])
+        _cache_put(_ANNOTATION_CACHE, key, (cfg, out))
+    return dict(out)
 
 
 def registry(cfg: ProjectConfig) -> dict[int, RegistryEntry]:
@@ -500,9 +518,10 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     if reversed_dir is None:
         return set()
     key = _cfg_walk_key(cfg)
-    cached_lib_entry = _LIBRARY_VA_CACHE.get(key)
-    if cached_lib_entry is not None and cached_lib_entry[0] is cfg:
-        return set(cached_lib_entry[1])
+    with _WALK_CACHE_LOCK:
+        cached_lib_entry = _LIBRARY_VA_CACHE.get(key)
+        if cached_lib_entry is not None and cached_lib_entry[0] is cfg:
+            return set(cached_lib_entry[1])
     modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
     # Read the store once, not per header.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
@@ -530,8 +549,12 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     for (row_module, va), entry in function_entries.items():
         if row_module == module and str(entry.get("kind") or "").upper() == "LIBRARY":
             out.add(int(va))
-    _cache_put(_LIBRARY_VA_CACHE, key, (cfg, out))
-    return out
+    with _WALK_CACHE_LOCK:
+        raced = _LIBRARY_VA_CACHE.get(key)
+        if raced is not None and raced[0] is cfg:
+            return set(raced[1])
+        _cache_put(_LIBRARY_VA_CACHE, key, (cfg, out))
+    return set(out)
 
 
 def range_contains_factory(spans: list[tuple[int, int]]) -> Callable[[int], bool]:

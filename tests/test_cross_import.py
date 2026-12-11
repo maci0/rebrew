@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
+import threading
 from types import SimpleNamespace
 from typing import Any, ClassVar
 lazy from pathlib import Path
@@ -583,6 +584,53 @@ class TestImportMechanics:
             'format = 3\n["FIXT.0x00401040"]\nstatus = "EXACT"\nsize = 11\n',
         )
         assert ci.annotations_by_va(cfg) == {0x401040: ("EXACT", "f1.c")}
+
+    def test_walk_caches_are_thread_safe_and_hand_out_copies(self, tmp_path: Path) -> None:
+        """Concurrent cold walks must not corrupt the bounded walk caches.
+
+        Regression: ``_cache_put`` did an unlocked check-then-evict
+        (``pop(next(iter(cache)))``) shared by ops/verify threads, which
+        raced peers into ``KeyError`` and could exceed the bound; the
+        cold path also returned the live cached dict/set, so a caller
+        mutation poisoned every later lookup.
+        """
+        cfg = self._cfg(tmp_path, "fixture.dll", tmp_path / "a.exe", module="FIXT")
+        write_source(
+            cfg.reversed_dir / "f1.c",
+            "/* ADDRESS: FIXT 0x00401040 */\n\nint f1(void){ return 1; }\n",
+            metadata_fields={"FIXT.0x00401040": {"kind": "FUNCTION", "size": 11}},
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["FIXT.0x00401040"]\nstatus = "EXACT"\nsize = 11\n',
+        )
+        expected = {0x401040: ("EXACT", "f1.c")}
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(8)
+
+        def _hammer() -> None:
+            try:
+                barrier.wait(timeout=10)
+                for _ in range(25):
+                    got = ci.annotations_by_va(cfg)
+                    assert got == expected
+                    got[0xDEAD] = ("EXACT", "poison.c")  # must not reach the cache
+                    libs = ci.library_vas(cfg)
+                    libs.add(0xDEAD)
+            except BaseException as exc:
+                errors.append(exc)  # surfaced by the assert below
+
+        threads = [threading.Thread(target=_hammer) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        assert not any(thread.is_alive() for thread in threads)
+        assert errors == []
+        assert ci.annotations_by_va(cfg) == expected
+        assert 0xDEAD not in ci.library_vas(cfg)
+        assert len(ci_matching._ANNOTATION_CACHE) <= ci_matching._ANNOTATION_CACHE_MAX
+        assert len(ci_matching._LIBRARY_VA_CACHE) <= ci_matching._ANNOTATION_CACHE_MAX
 
     def test_source_symbol_comes_from_the_definition(self) -> None:
         """A leading prototype or ``extern`` must not name the import.
