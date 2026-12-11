@@ -1820,16 +1820,18 @@ def compile_source(
         if not exc.retryable or (not no_room and failures > retries):
             # Log the service and elapsed time even when no retries were allowed.
             elapsed_s = time.perf_counter() - started_at
-            if not math.isfinite(elapsed_s) or elapsed_s < 0:
+            elapsed_unmeasured = not math.isfinite(elapsed_s) or elapsed_s < 0
+            if elapsed_unmeasured:
                 elapsed_s = 0.0
             log.warning(
-                "recompile %s gave up after %d attempt(s) over %.1fs (%s%s): %s",
+                "recompile %s gave up after %d attempt(s) over %.1fs (%s%s): %s%s",
                 safe_url,
                 failures + waits,
                 elapsed_s,
                 exc.kind,
                 "" if exc.status_code is None else f" {exc.status_code}",
                 retry_log_detail(exc),
+                " [elapsed unmeasured: 0.0 decides nothing]" if elapsed_unmeasured else "",
             )
             return False
         if then in ("new_key", "new_key_wait"):
@@ -1850,11 +1852,12 @@ def compile_source(
         until = no_room_until if no_room else deadline
         if until is not None and resumes > until:
             elapsed_s = time.perf_counter() - started_at
-            if not math.isfinite(elapsed_s) or elapsed_s < 0:
+            elapsed_unmeasured = not math.isfinite(elapsed_s) or elapsed_s < 0
+            if elapsed_unmeasured:
                 elapsed_s = 0.0
             log.warning(
                 "recompile %s gave up after %d attempt(s) over %.1fs: its next attempt "
-                "would start past %s (%s%s): %s",
+                "would start past %s (%s%s): %s%s",
                 safe_url,
                 failures + waits,
                 elapsed_s,
@@ -1862,6 +1865,7 @@ def compile_source(
                 exc.kind,
                 "" if exc.status_code is None else f" {exc.status_code}",
                 retry_log_detail(exc),
+                " [elapsed unmeasured: 0.0 decides nothing]" if elapsed_unmeasured else "",
             )
             return False
         next_delay = delay

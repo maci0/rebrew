@@ -1991,12 +1991,22 @@ def _compile_via_recompile(
                 # compile outcome; a backwards clock would write a negative
                 # wait the ledger reader drops. A finite but huge elapsed
                 # (mocked clock jump past ~1e16 ms) can still OverflowError
-                # on some platforms — catch that too. Unmeasured reads as 0.
+                # on some platforms — catch that too. An unmeasured wait
+                # reads as 0 in the ledger (the line must round-trip), but
+                # say so: 0.0 silently deciding latency verdicts is the
+                # silent-fallback fault this guard exists to name.
                 waited_ms = (time.monotonic() - waited_from) * 1000.0
-                try:
-                    wait_ms = round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0
-                except OverflowError, ValueError:
-                    wait_ms = 0
+                wait_ms = 0
+                wait_unmeasured = not (math.isfinite(waited_ms) and waited_ms >= 0)
+                if not wait_unmeasured:
+                    try:
+                        wait_ms = round(waited_ms)
+                    except OverflowError, ValueError:
+                        wait_unmeasured = True
+                if wait_unmeasured:
+                    logging.getLogger(__name__).warning(
+                        "recompile wait unmeasured (bad monotonic read); ledger wait_ms=0 decides nothing for this call"
+                    )
                 remote.record(call, outcome=outcome, wait_ms=wait_ms)
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}
     if bundle is not None:

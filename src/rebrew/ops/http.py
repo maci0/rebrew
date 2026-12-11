@@ -369,7 +369,10 @@ class OpsServer(ThreadingHTTPServer):
         body = error_body(WORKER_BUSY, detail, 503)
         with self._metrics_lock:
             self._busy_refusals += 1
-        self.record_request(503, 0.0, "/unknown")
+        # No handler ran and no clock was read: 0.0 here would read as a
+        # measured instant refusal in avg/buckets. NaN routes through
+        # record_request's unmeasured path (global + per-op decide-nothing).
+        self.record_request(503, float("nan"), "/unknown")
         logger.warning(
             "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
             request_id,
@@ -552,9 +555,12 @@ class OpsServer(ThreadingHTTPServer):
                     "latency_ns": 0,
                     "latency_ms_max": 0.0,
                     "slow_requests": 0,
+                    "unmeasured_latency": 0,
                 },
             )
             entry["count"] += 1
+            if unmeasured:
+                entry["unmeasured_latency"] = entry.get("unmeasured_latency", 0) + 1
             entry["latency_ns"] += elapsed_ns
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             slow = elapsed_ms >= SLOW_REQUEST_MS
@@ -704,6 +710,15 @@ class OpsServer(ThreadingHTTPServer):
                 # Avg/max/buckets mix real samples with 0.0 stand-ins.
                 snapshot["latency_figures_decide_nothing"] = 1
                 snapshot["unmeasured_latency_count"] = self._unmeasured_latency_count
+            if self._timeouts or self._unhandled_errors:
+                # Timed-out / crashed requests never reach record_request,
+                # so latency avg/max/buckets and request_count exclude the
+                # slowest units entirely; naming them keeps a gate from
+                # reading the survivors as the whole workload.
+                snapshot["latency_figures_decide_nothing"] = 1
+                snapshot["unmeasured_latency_count"] = (
+                    self._unmeasured_latency_count + self._timeouts + self._unhandled_errors
+                )
             return (
                 snapshot,
                 list(self._latency_ms_buckets),
@@ -711,6 +726,9 @@ class OpsServer(ThreadingHTTPServer):
                     op: {
                         **entry,
                         "latency_ms": telemetry.latency_ms_from_ns(entry["latency_ns"]),
+                        "latency_figures_decide_nothing": 1
+                        if _finite_count(entry.get("unmeasured_latency", 0))
+                        else 0,
                     }
                     for op, entry in self._per_op.items()
                 },
@@ -1589,6 +1607,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                     payload["uptime_decides_nothing"] = True
                 if snapshot.get("latency_figures_decide_nothing"):
                     payload["latency_figures_decide_nothing"] = True
+                    # Count of units whose latency figures decide nothing:
+                    # unmeasured stand-ins plus timed-out/unhandled units
+                    # excluded from latency aggregates entirely.
                     payload["unmeasured_latency_count"] = int(
                         snapshot.get("unmeasured_latency_count", 0)
                     )
@@ -1632,7 +1653,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_latency_figures_decide_nothing 1 when latency avg/max/buckets include unmeasured 0.0 stand-ins and must not decide latency.",
                 "# TYPE rebrew_ops_latency_figures_decide_nothing gauge",
                 f"rebrew_ops_latency_figures_decide_nothing {int(snapshot.get('latency_figures_decide_nothing', 0))}",
-                "# HELP rebrew_ops_unmeasured_latency_count Answered requests whose elapsed_ms was non-finite or negative (counted as 0.0 stand-ins).",
+                "# HELP rebrew_ops_unmeasured_latency_count Requests whose latency decides nothing: answered with non-finite/negative elapsed (0.0 stand-ins), plus timed-out/unhandled requests excluded from latency aggregates.",
                 "# TYPE rebrew_ops_unmeasured_latency_count counter",
                 f"rebrew_ops_unmeasured_latency_count {int(snapshot.get('unmeasured_latency_count', 0))}",
                 "# HELP rebrew_ops_concurrency Configured number of calls answered at once.",
@@ -1712,6 +1733,18 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# TYPE rebrew_ops_per_op_slow_requests_total counter",
                 *(
                     f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {_finite_count(entry.get("slow_requests", 0))}'
+                    for op, entry in _sorted_per_op
+                ),
+                "# HELP rebrew_ops_per_op_unmeasured_latency_count Requests per op whose latency decides nothing (non-finite/negative elapsed stand-ins).",
+                "# TYPE rebrew_ops_per_op_unmeasured_latency_count counter",
+                *(
+                    f'rebrew_ops_per_op_unmeasured_latency_count{{op="{op}"}} {_finite_count(entry.get("unmeasured_latency", 0))}'
+                    for op, entry in _sorted_per_op
+                ),
+                "# HELP rebrew_ops_per_op_latency_figures_decide_nothing 1 when this op's latency figures include unmeasured 0.0 stand-ins and must not decide latency for this op.",
+                "# TYPE rebrew_ops_per_op_latency_figures_decide_nothing gauge",
+                *(
+                    f'rebrew_ops_per_op_latency_figures_decide_nothing{{op="{op}"}} {_finite_count(entry.get("latency_figures_decide_nothing", 0))}'
                     for op, entry in _sorted_per_op
                 ),
             ]
