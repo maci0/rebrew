@@ -2484,6 +2484,52 @@ def active_connections() -> int:
         return _ACTIVE_CONNECTIONS
 
 
+def _finite_ms(value: Any) -> float:
+    """A latency reading as a finite float, ``0.0`` when unusable.
+
+    ``round()`` alone passes NaN/inf through (and raises on a huge int),
+    which then reaches Prometheus as a bare ``nan``/``inf`` token and the
+    health JSON only via the scrubber's rebuild. Corrupt counters are the
+    threat model the ns-total path already saturates against
+    (:func:`rebrew.telemetry.latency_ms_from_ns`); a max/slowest reading
+    gets the same finite-or-zero read instead of leaking the corrupt value.
+    Genuine readings are finite by construction (``log_request`` zeroes a
+    non-finite elapsed), so this only fires on a corrupt counter.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0.0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    try:
+        rounded = round(float(value), 1)
+    except OverflowError, ValueError, TypeError:
+        return 0.0
+    return rounded if math.isfinite(rounded) else 0.0
+
+
+def _latency_avg_ms(total_ms: float, requests: Any) -> float:
+    """Mean latency, ``0.0`` without a usable positive request count.
+
+    ``total_ms / requests`` raises ``OverflowError`` when a corrupt count
+    is a huge int past float range (``1.0 / 10**400``), taking the whole
+    health/metrics snapshot down with it; a corrupt negative or bool count
+    would report a negative (or unit) mean beside a positive total.
+    Compare before converting, like ``_clamp_percent``: any count past
+    float range against a finite total averages to ``0.0`` at 1dp.
+    """
+    if isinstance(requests, bool) or not isinstance(requests, int | float):
+        return 0.0
+    if isinstance(requests, float) and not math.isfinite(requests):
+        return 0.0
+    try:
+        if requests <= 0:
+            return 0.0
+        averaged = total_ms / requests
+    except OverflowError, ZeroDivisionError, TypeError, ValueError:
+        return 0.0
+    return _finite_ms(averaged)
+
+
 def served_totals() -> dict[str, Any]:
     """Running totals and the in-flight gauge for ``/api/health``.
 
@@ -2518,11 +2564,9 @@ def served_totals() -> dict[str, Any]:
                 "requests": int(entry["requests"]),
                 "server_errors": int(entry["server_errors"]),
                 "client_errors": int(entry["client_errors"]),
-                "latency_ms_total": round(latency_ms, 1),
-                "latency_ms_max": round(entry["latency_ms_max"], 1),
-                "latency_ms_avg": round(latency_ms / entry["requests"], 1)
-                if entry["requests"]
-                else 0.0,
+                "latency_ms_total": _finite_ms(latency_ms),
+                "latency_ms_max": _finite_ms(entry["latency_ms_max"]),
+                "latency_ms_avg": _latency_avg_ms(latency_ms, entry["requests"]),
                 "slow_requests": int(entry["slow_requests"]),
             }
         totals = {
@@ -2533,11 +2577,9 @@ def served_totals() -> dict[str, Any]:
             "timeouts": _Handler._timeouts,
             "busy_refusals": _Handler._busy_refusals,
             "slow_requests": _Handler._slow_requests,
-            "slowest_ms": round(_Handler._slowest_ms, 1),
-            "latency_ms_total": round(latency_ms_total, 1),
-            "latency_ms_avg": (
-                round(latency_ms_total / measured_samples, 1) if measured_samples else 0.0
-            ),
+            "slowest_ms": _finite_ms(_Handler._slowest_ms),
+            "latency_ms_total": _finite_ms(latency_ms_total),
+            "latency_ms_avg": _latency_avg_ms(latency_ms_total, measured_samples),
             "latency_buckets": list(_Handler._latency_ms_buckets),
             "per_route": per_route,
         }
@@ -2567,6 +2609,22 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         }
     else:
         _export_stats = telemetry.export_stats()
+    # Re-read the float fields through the same finite guard as the snapshot:
+    # a caller handing in a corrupt totals dict must not emit bare nan/inf or
+    # raise in the ``:.1f`` formatting the way ``served_totals`` no longer can.
+    totals = {
+        **totals,
+        "latency_ms_total": _finite_ms(totals.get("latency_ms_total")),
+        "slowest_ms": _finite_ms(totals.get("slowest_ms")),
+        "per_route": {
+            route: {
+                **entry,
+                "latency_ms_total": _finite_ms(entry.get("latency_ms_total")),
+                "latency_ms_max": _finite_ms(entry.get("latency_ms_max")),
+            }
+            for route, entry in totals.get("per_route", {}).items()
+        },
+    }
     _per_route = sorted(totals["per_route"].items())
     _cumulative: list[int] = []
     _running = 0
