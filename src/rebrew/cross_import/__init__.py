@@ -762,7 +762,7 @@ def main(
             dst_binary_loaded = True
             try:
                 dst_binary_info = load_binary(cfg.target_binary)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 dst_binary_info = None
         try:
             res = (

@@ -485,7 +485,9 @@ def enrich_library_owners(
                 source = Path(command["file"])
                 if not source.is_absolute():
                     source = Path(command["directory"]) / source
-                if (inside := project_build_file(cfg, source, resolved_root=resolved_root)) is not None:
+                if (
+                    inside := project_build_file(cfg, source, resolved_root=resolved_root)
+                ) is not None:
                     source_objects.setdefault(fold_ident(source.name) + ".obj", set()).add(inside)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("cannot resolve data object sources from %s: %s", compilation_db, exc)

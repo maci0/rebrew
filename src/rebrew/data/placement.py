@@ -196,9 +196,11 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
                     raise ValueError(f"{commands}: relative output requires a directory path")
                 obj = Path(directory.replace("\\", "/")) / obj
             selected = by_object.get(PureWindowsPath(obj.name).name, [])
-            if selected and (
-                inside := project_build_file(cfg, obj, resolved_root=resolved_root)
-            ) is not None:
+            if (
+                selected
+                and (inside := project_build_file(cfg, obj, resolved_root=resolved_root))
+                is not None
+            ):
                 add(inside.read_bytes(), selected)
     for library, archive in cached_data_archives(cfg).items():
         members = by_library_member.get(library, {})
