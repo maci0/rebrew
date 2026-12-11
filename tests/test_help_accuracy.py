@@ -9,9 +9,16 @@ from typer_command_cache import cached_command
 
 import rebrew.app.main as main_mod
 
+#: One cloned umbrella tree for every lookup here: ``cached_command`` already
+#: pays one build plus a shallow copy per call (~0.5 ms), and ``_command``
+#: runs once per test (7 tests, 3 of them parametrized over 3 routes), so the
+#: per-call clone was pure rebuild-of-the-walk. Read-only ``.params``/``.help``
+#: walks never mutate the tree, so one clone serves all of them.
+_UMBRELLA: Command = cached_command(main_mod.app)
+
 
 def _command(path: list[str]) -> Command:
-    cmd: Command = cached_command(main_mod.app)
+    cmd: Command = _UMBRELLA
     for name in path:
         assert isinstance(cmd, TyperGroup), path
         sub = cmd.get_command(Context(cmd), name)

@@ -143,9 +143,13 @@ def _options(fn) -> dict[str, OptionInfo]:
 
 class TestSharedOptionHelp:
     def test_every_runtime_callback_is_covered(self) -> None:
+        from typer_command_cache import cached_command
+
         from rebrew.app.main import app
 
-        umbrella = typer.main.get_command(app)
+        # Read-only walk (callbacks/commands only): the cached clone pays one
+        # build per process instead of a fresh umbrella build (~90-300 ms).
+        umbrella = cached_command(app)
         context = typer._click.core.Context(umbrella)
         pending = [
             (umbrella.get_command(context, component.name), component.name)
@@ -480,12 +484,14 @@ class TestVerbosityFlags:
         The shared injection skips a spelling the command already declares, so
         rebrew's own meaning for it survives the global options.
         """
-        import typer
+
+        from typer_command_cache import cached_command
 
         from rebrew.cli import add_global_options
         from rebrew.lint import app as lint_app
 
-        cmd = add_global_options(typer.main.get_command(lint_app))
+        # Clone, not the shared cache tree: ``add_global_options`` mutates.
+        cmd = add_global_options(cached_command(lint_app))
         params = {param.name: param for param in cmd.params}
         assert params["quiet"].help == "Only show errors, suppress warnings"
         assert params["verbose"].help == "Increase log verbosity (-v: info, -vv: debug)."
@@ -882,12 +888,14 @@ class TestComposedHelp:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rich.markup import render
+        from typer_command_cache import cached_command
 
         from rebrew.app.main import app
         from rebrew.cli import add_global_options
 
         monkeypatch.chdir(tmp_path)
-        root = add_global_options(typer.main.get_command(app))
+        # Clone, not the shared cache tree: this test monkeypatches params.
+        root = add_global_options(cached_command(app))
         pending = [((), root)]
         commands = []
         while pending:

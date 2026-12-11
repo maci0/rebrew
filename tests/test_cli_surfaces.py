@@ -134,11 +134,13 @@ class TestMountedHelp:
         assert isinstance(quiet, TyperOption)
         assert quiet.rich_help_panel != "Global options"
 
-    def test_shared_panel_order_is_consistent(self) -> None:
-        from rebrew.app.main import app
-
+    def test_shared_panel_order_is_consistent(self, mounted_root: Command) -> None:
+        # Reuse the module's mounted tree (global options already injected,
+        # built once) instead of rebuilding the umbrella here: a fresh
+        # ``get_command`` costs ~150-300 ms and only re-reads the same
+        # ``rich_help_panel`` tags the mounted fixture already carries.
         rank = {"Output options": 1, "Project options": 2, "Global options": 3}
-        for command, route in _commands(typer.main.get_command(app)):
+        for command, route in _commands(mounted_root):
             ranks = [
                 rank[param.rich_help_panel]
                 for param in command.params

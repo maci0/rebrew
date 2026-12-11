@@ -804,7 +804,9 @@ class TestCiPins:
         """
         ref = _makefile_resembl_ref()
         for name in _RESEMBL_TAG_DOCS:
-            lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+            # ``_repo_text`` serves the same four docs from the process cache
+            # other pin gates already paid to read; a direct read re-read them.
+            lines = _repo_text(ROOT / name).splitlines()
             named: set[str] = set()
             for index, line in enumerate(lines):
                 if "resembl" not in line.lower():
@@ -827,8 +829,7 @@ class TestCiPins:
         """
 
         section = (
-            (ROOT / "docs" / "CI.md")
-            .read_text(encoding="utf-8")
+            _repo_text(ROOT / "docs" / "CI.md")
             .split("## Required status checks", 1)[1]
             .split("\n## ", 1)[0]
         )
@@ -12646,6 +12647,6 @@ class TestBenchBuildModeGate:
         assert 'build_mode != "standard"' in hotpaths
         assert "refusing to benchmark under -O" in hotpaths
         for runner in sorted(ROOT.glob("tools/bench_*.py")):
-            text = runner.read_text(encoding="utf-8")
+            text = _repo_text(runner)
             assert "refuse_optimized_mode(parser, BUILD_MODE)" in text, runner
             assert '"build_mode": BUILD_MODE' in text, runner
