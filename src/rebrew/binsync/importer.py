@@ -829,10 +829,14 @@ def import_state(
         # An equivalent remote spelling (LPVOID for void *, other parameter
         # names, explicit __cdecl) or Ghidra placeholders (undefined4) is no
         # edit: source keeps its text, the baseline settles on the remote one.
+        # Normalize each side once per VA: both gates below read the same pair,
+        # and when the first gate settles ``bs_proto`` to "" the second is off.
+        normalized_bs = normalize_prototype(bs_proto) if bs_proto else ""
+        normalized_local = normalize_prototype(local_proto) if bs_proto and local_proto else ""
         if (
             bs_proto
             and local_proto
-            and normalize_prototype(bs_proto) != normalize_prototype(local_proto)
+            and normalized_bs != normalized_local
             and (
                 prototypes_equivalent(bs_proto, local_proto, aliases)
                 or is_placeholder_prototype(bs_proto)
@@ -844,9 +848,7 @@ def import_state(
         # Prototype (whitespace-normalized). A differing nonempty local one is a
         # conflict: --accept-binsync overwrites, --accept-local keeps, else
         # reported and skipped. A conflict or failure skips only this step.
-        proto_differs = bool(bs_proto) and normalize_prototype(bs_proto) != normalize_prototype(
-            local_proto
-        )
+        proto_differs = bool(bs_proto) and normalized_bs != normalized_local
         proto_row = {
             "va": f"0x{va:08x}",
             "field": "prototype",

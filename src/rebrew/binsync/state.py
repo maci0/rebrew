@@ -1545,12 +1545,21 @@ def type_aliases(
 
 def expand_type_aliases(text: str, aliases: dict[str, str]) -> str:
     """*text* with every alias word replaced by its underlying type, to a fixed point."""
-    for _round in range(_ALIAS_DEPTH):
-        expanded = _WORD_RE.sub(lambda m: aliases.get(m.group(), m.group()), text)
-        if expanded == text:
-            break
-        text = expanded
-    return text
+    if not aliases:
+        return text
+    # Resolve each distinct word once against this alias table, then replay
+    # the fixed rounds over words only. Byte-identical to substituting every
+    # word each round: the rewrite of a word depends only on the word.
+
+    def _expand_word(word: str) -> str:
+        for _round in range(_ALIAS_DEPTH):
+            expanded = _WORD_RE.sub(lambda m: aliases.get(m.group(), m.group()), word)
+            if expanded == word:
+                break
+            word = expanded
+        return word
+
+    return _WORD_RE.sub(lambda m: _expand_word(m.group()), text)
 
 
 _BODY_TOKEN_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[{}]")

@@ -133,6 +133,18 @@ def status_legend_rows(statuses: set[str]) -> list[tuple[str, str]]:
     ]
 
 
+def _build_status_mark_groups() -> tuple[tuple[tuple[str, ...], str], ...]:
+    groups: dict[str, list[str]] = {}
+    for status, color in STATUS_HEX.items():
+        if status == "DISPATCH":
+            continue
+        groups.setdefault(color, []).append(status)
+    return tuple((tuple(v), k) for k, v in groups.items())
+
+
+_STATUS_MARK_GROUPS = _build_status_mark_groups()
+
+
 def status_mark_groups() -> list[tuple[tuple[str, ...], str]]:
     """Return ``STATUS_HEX`` text marks grouped by colour, in table order.
 
@@ -142,12 +154,9 @@ def status_mark_groups() -> list[tuple[tuple[str, ...], str]]:
     cost one rule instead of six.  DISPATCH is left out: it is a graph fill,
     never body text.
     """
-    groups: dict[str, list[str]] = {}
-    for status, color in STATUS_HEX.items():
-        if status == "DISPATCH":
-            continue
-        groups.setdefault(color, []).append(status)
-    return [(tuple(v), k) for k, v in groups.items()]
+    # STATUS_HEX is a module constant, so group once at import; the fresh
+    # list below keeps a mutating caller from poisoning later pages.
+    return list(_STATUS_MARK_GROUPS)
 
 
 def status_text_css(indent: str = "") -> str:
@@ -160,14 +169,26 @@ def status_text_css(indent: str = "") -> str:
     result after its equally specific ``.label`` rule, so one rule colours
     summary cards and table cells alike.
     """
+    cached = _STATUS_TEXT_CSS.get(indent)
+    if cached is not None:
+        return cached
+    return _build_status_text_css(indent)
+
+
+def _build_status_text_css(indent: str) -> str:
     lines: list[str] = []
-    for statuses, color in status_mark_groups():
+    for statuses, color in _STATUS_MARK_GROUPS:
         # Short ``s-`` prefix: these selectors ride in every dashboard shell
         # and report page head, so six bytes per status is wire weight.
         selectors = ", ".join(f".s-{name}" for name in statuses)
         weight = "" if statuses == ("UNKNOWN",) else " font-weight: 600;"
         lines.append(f"{indent}{selectors} {{ color: {color};{weight} }}")
     return "\n".join(lines)
+
+
+#: The two indents the shipped stylesheets use; other indents fall through
+#: to the builder so a one-off caller never grows this table.
+_STATUS_TEXT_CSS: dict[str, str] = {indent: _build_status_text_css(indent) for indent in ("", "  ")}
 
 
 __all__ = [
