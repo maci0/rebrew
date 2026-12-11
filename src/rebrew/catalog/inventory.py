@@ -19,8 +19,22 @@ lazy from rebrew.utils import (
     parse_int_literal,
     replace_lone_surrogates,
     sha256_file,
+    try_parse_int,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
+
+
+def _row_int(value: Any, *, field: str = "value") -> int:
+    """Integral address/size from a native-inventory JSON row.
+
+    Bools and non-integral floats are rejected: ``isinstance(True, int)`` is
+    true in Python, so a JSON ``true`` would otherwise become VA/size 1, and
+    ``int(12.9)`` would truncate a corrupt extent onto a wrong span.
+    """
+    parsed = try_parse_int(value)
+    if parsed is None:
+        raise ValueError(f"native inventory {field} must be an integer, got {value!r}")
+    return parsed
 
 
 def _validate_merges(merges: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -83,8 +97,10 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         if preset_module_key(row_module) != module or row.get("kind") != "FUNCTION":
             continue
         size = row.get("size")
+        # type() rejects bool: isinstance(True, int) is true and would treat a
+        # corrupt True size as a 1-byte EXACT match candidate.
         if (
-            not isinstance(size, int)
+            type(size) is not int
             or size < 1
             or canonical_status(str(row.get("status") or "")) not in MATCHED_STATUSES
         ):
@@ -270,12 +286,8 @@ def repair_inventory_extents(
         rows: dict[int, dict[str, Any]] = {}
         row_vas: list[int] = []
         for row in document:
-            va = int(row["va"]) if isinstance(row["va"], int) else parse_int_literal(str(row["va"]))
-            size = (
-                int(row["size"])
-                if isinstance(row["size"], int)
-                else parse_int_literal(str(row["size"]))
-            )
+            va = _row_int(row["va"], field="va")
+            size = _row_int(row["size"], field="size")
             if va in rows or va < 0 or size < 0:
                 raise ValueError("native inventory has duplicate addresses or negative extents")
             rows[va] = row
@@ -352,9 +364,7 @@ def repair_inventory_extents(
                             "va": f"0x{head_va:x}",
                             "tail": f"0x{tail_va:x}",
                             "old_size": None,
-                            "new_size": int(rows[head_va]["size"])
-                            if isinstance(rows[head_va]["size"], int)
-                            else parse_int_literal(str(rows[head_va]["size"])),
+                            "new_size": _row_int(rows[head_va]["size"], field="size"),
                             "already_applied": True,
                         }
                     )
@@ -368,16 +378,8 @@ def repair_inventory_extents(
                         f"{label} row 0x{head_va if label == 'head' else tail_va:x} is derived "
                         "coverage and cannot establish native extents"
                     )
-            head_size = (
-                int(head_row["size"])
-                if isinstance(head_row["size"], int)
-                else parse_int_literal(str(head_row["size"]))
-            )
-            tail_size = (
-                int(tail_row["size"])
-                if isinstance(tail_row["size"], int)
-                else parse_int_literal(str(tail_row["size"]))
-            )
+            head_size = _row_int(head_row["size"], field="size")
+            tail_size = _row_int(tail_row["size"], field="size")
             if head_size <= 0 or tail_size <= 0:
                 raise ValueError("merge requires positive head and tail extents")
             if head_va + head_size != tail_va:
@@ -457,11 +459,7 @@ def repair_inventory_extents(
             _ssize = (
                 updates[_sva]
                 if _sva in updates
-                else (
-                    int(_srow["size"])
-                    if isinstance(_srow["size"], int)
-                    else parse_int_literal(str(_srow["size"]))
-                )
+                else _row_int(_srow["size"], field="size")
             )
             _running = max(_running, _sva + _ssize)
             _prefix_end.append(_running)
@@ -479,15 +477,7 @@ def repair_inventory_extents(
                 _pred = bisect.bisect_left(starts, va)
                 if _pred > 0 and _prefix_end[_pred - 1] > va:
                     raise ValueError(f"0x{va:x}+{size} overlaps inventory extent")
-            old_size = (
-                None
-                if va in unknown
-                else (
-                    int(row["size"])
-                    if isinstance(row["size"], int)
-                    else parse_int_literal(str(row["size"]))
-                )
-            )
+            old_size = None if va in unknown else _row_int(row["size"], field="size")
             if old_size == size:
                 continue
             event = {
@@ -510,11 +500,7 @@ def repair_inventory_extents(
                 continue
             va = int(item["va"], 16)
             for rva, row in rows.items():
-                size = (
-                    int(row["size"])
-                    if isinstance(row["size"], int)
-                    else parse_int_literal(str(row["size"]))
-                )
+                size = _row_int(row["size"], field="size")
                 if rva < va < rva + size:
                     history = row.get("extent_history", [])
                     if not isinstance(history, list) or any(
@@ -531,9 +517,7 @@ def repair_inventory_extents(
                             "changed_at": changed_at,
                             "retired": {
                                 "va": va,
-                                "size": int(gone["size"])
-                                if isinstance(gone["size"], int)
-                                else parse_int_literal(str(gone["size"])),
+                                "size": _row_int(gone["size"], field="size"),
                                 "name": str(gone.get("name") or ""),
                             },
                         },

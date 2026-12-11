@@ -1322,7 +1322,13 @@ def collect_status(
                     scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=path_tree),
                     inventory,
                 )
-            sizes = {int(item["va"]): int(item["size"]) for item in inventory}
+            # Already validated ints from trusted_function_list / bind; bare
+            # int() would truncate a corrupt float size (12.9 -> 12).
+            sizes = {
+                item["va"]: item["size"]
+                for item in inventory
+                if type(item["va"]) is int and type(item["size"]) is int
+            }
             existing = {
                 va: {
                     **info,

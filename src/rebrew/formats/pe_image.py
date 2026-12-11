@@ -17,6 +17,7 @@ lazy from collections.abc import Iterator
 lazy from typing import Any
 
 lazy from rebrew.formats.pe_headers import pe_header, sections_at
+lazy from rebrew.utils import try_parse_int
 
 #: Cap on import name-table / descriptor slots read from one PE.
 _MAX_IMPORT_SLOTS = 65536
@@ -218,7 +219,12 @@ def derive_link_options(pe: dict[str, Any]) -> tuple[list[str], str]:
     # option, so the built binary never matched a reference whose field is 0.
     def _size(key: str, default: int) -> int:
         value = pe.get(key)
-        return default if value is None else int(value)
+        if value is None:
+            return default
+        # Reject bool / non-integral float: int(True) is 1 and int(12.9)
+        # truncates a corrupt header field into a wrong /STACK or /HEAP.
+        parsed = try_parse_int(value)
+        return default if parsed is None else parsed
 
     stack_reserve, stack_commit = (
         _size("stack_reserve", DEF_STACK_RESERVE),

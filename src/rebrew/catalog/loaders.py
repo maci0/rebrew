@@ -477,14 +477,15 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
             return cached[1]
         list_cached = _function_list_cache.get(path)
         if list_cached is not None and list_cached[0] == fp:
-            vas = frozenset(va for f in list_cached[1] if isinstance((va := f.get("va")), int))
+            # type() rejects bool: isinstance(True, int) would admit JSON true as VA 1.
+            vas = frozenset(va for f in list_cached[1] if type(va := f.get("va")) is int)
             _function_vas_cache[path] = (fp, vas)
             _bound_derived_caches_locked()
             return vas
     # Derive from the returned list. A concurrent rewrite can change the
     # fingerprint between the initial stat and the reload.
     funcs = cached_function_list(cfg)
-    vas = frozenset(va for f in funcs if isinstance((va := f.get("va")), int))
+    vas = frozenset(va for f in funcs if type(va := f.get("va")) is int)
     with _function_list_cache_lock:
         # A failed list read returns () without a list-cache slot, so the
         # memo below would linger unbounded without the bound sweep.
@@ -516,7 +517,8 @@ def cached_function_by_va(cfg: ProjectConfig) -> Mapping[int, Mapping[str, Any]]
     by_va: dict[int, Mapping[str, Any]] = {}
     for entry in funcs:
         va = entry.get("va")
-        if isinstance(va, int):
+        # type() rejects bool: isinstance(True, int) would key the map at VA 1.
+        if type(va) is int:
             by_va.setdefault(va, entry)
     with _function_list_cache_lock:
         current = _function_list_cache.get(path)
@@ -542,7 +544,7 @@ def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
         if cached is not None and cached[0] == fp:
             return cached[1]
     funcs = cached_function_list(cfg)
-    sorted_vas = tuple(sorted(va for f in funcs if isinstance((va := f.get("va")), int)))
+    sorted_vas = tuple(sorted(va for f in funcs if type(va := f.get("va")) is int))
     with _function_list_cache_lock:
         listed = _function_list_cache.get(path)
         if listed is not None and listed[0] == fp:

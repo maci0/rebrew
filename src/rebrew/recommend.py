@@ -1111,7 +1111,10 @@ def _collect_hygiene(
         from rebrew.catalog import cached_function_list
 
         funcs = cached_function_list(cfg)
-        stub = recommend_stub_sort([int(f["va"]) for f in funcs], covered)
+        # type() rejects bool: isinstance(True, int) / int(True) would rank VA 1.
+        stub = recommend_stub_sort(
+            [va for f in funcs if type(va := f["va"]) is int], covered
+        )
         if stub:
             recs.append(stub)
         bare = sum(

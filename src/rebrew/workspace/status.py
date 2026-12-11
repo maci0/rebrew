@@ -61,7 +61,14 @@ class TrustedCoverage:
 
     def bind(self, cfg: Any, entries: list[Any], funcs: Sequence[Mapping[str, Any]]) -> list[Any]:
         """Return *entries* with trusted statuses/sizes bound, or raise if binding is ambiguous or unbound."""
-        inventory = {int(item["va"]): int(item["size"]) for item in funcs}
+        # type() rejects bool/float: isinstance(True, int) is true and
+        # int(12.9) would truncate a corrupt inventory size onto the wrong span.
+        inventory: dict[int, int] = {}
+        for item in funcs:
+            va, size = item["va"], item["size"]
+            if type(va) is not int or type(size) is not int or va < 0 or size < 0:
+                raise ValueError("unsupported or unbound trusted verification")
+            inventory[va] = size
         records = self._by_va
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)
         if any(counts[va] != 1 for va in records):

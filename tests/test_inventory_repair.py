@@ -642,6 +642,25 @@ class TestReviewedRetirement:
             repair_inventory_extents(cfg, {}, retire=retire, reason="proof")
         assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
+    @pytest.mark.parametrize(
+        "corrupt",
+        [
+            [{"va": True, "size": 40, "name": "bad"}],
+            [{"va": 0x401000, "size": True, "name": "bad"}],
+            [{"va": 0x401000, "size": 12.9, "name": "bad"}],
+        ],
+    )
+    def test_bool_or_truncated_float_row_fields_are_rejected(
+        self, tmp_path: Path, corrupt: list[dict[str, Any]]
+    ) -> None:
+        """JSON true / 12.9 must not become VA 1 or a truncated size 12."""
+        cfg, inventory = _project(tmp_path)
+        inventory.write_text(json.dumps(corrupt))
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
+        with pytest.raises(ValueError, match="must be an integer"):
+            repair_inventory_extents(cfg, {0x401000: 16}, reason="proof", dry_run=True)
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
+
     def test_cli_retirement_requires_reviewed_digest(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner
 

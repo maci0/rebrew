@@ -792,7 +792,13 @@ def _collect_functions(
     if trusted is not None:
         inventory = trusted_function_list(cfg)
         trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory)
-        sizes = {int(item["va"]): int(item["size"]) for item in inventory}
+        # Already validated ints from trusted_function_list / bind; bare
+        # int() would truncate a corrupt float size (12.9 -> 12).
+        sizes = {
+            item["va"]: item["size"]
+            for item in inventory
+            if type(item["va"]) is int and type(item["size"]) is int
+        }
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
     if function_entries is not None:
@@ -1528,7 +1534,13 @@ def _render_graph(
             entries = trusted.bind(
                 cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
             )
-            sizes = {int(item["va"]): int(item["size"]) for item in inventory}
+            # Already validated ints from trusted_function_list / bind; bare
+            # int() would truncate a corrupt float size (12.9 -> 12).
+            sizes = {
+                item["va"]: item["size"]
+                for item in inventory
+                if type(item["va"]) is int and type(item["size"]) is int
+            }
             # Resolve each distinct path once; nodes repeat files.
             resolved: dict[str, Path] = {}
 
@@ -1944,7 +1956,13 @@ def decomp_dev_report(
             scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree, source_bindings=per_source),
             inventory,
         )
-        sizes = {int(item["va"]): int(item["size"]) for item in inventory}
+        # Already validated ints from trusted_function_list / bind; bare
+        # int() would truncate a corrupt float size (12.9 -> 12).
+        sizes = {
+            item["va"]: item["size"]
+            for item in inventory
+            if type(item["va"]) is int and type(item["size"]) is int
+        }
         bound = [(path, annos) for path, annos in per_source if annos]
     else:
         bound = iter_source_bindings(

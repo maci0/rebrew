@@ -418,7 +418,8 @@ def pull_data(
         total_count = 0
         if isinstance(count_result, dict):
             raw_count = count_result.get("count", 0)
-            if isinstance(raw_count, int):
+            # type() rejects bool: isinstance(True, int) would page as if count were 1.
+            if type(raw_count) is int:
                 total_count = raw_count
 
         page_size = 200
