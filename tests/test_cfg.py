@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from functools import cache
 from pathlib import Path
 lazy from collections.abc import Generator
 
@@ -25,7 +26,9 @@ from rebrew.config import ConfigWarning
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "src" / "rebrew" / "config"
 
 
+@cache
 def _config_source() -> str:
+    """Concatenated ``rebrew.config`` sources; boolean-key gates re-read the package."""
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(_CONFIG_DIR.glob("*.py")))
 
 

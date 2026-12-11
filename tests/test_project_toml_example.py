@@ -13,6 +13,7 @@ options commented out) as documented.
 from __future__ import annotations
 
 import tomllib
+from functools import cache
 from pathlib import Path
 
 from rebrew.config import (
@@ -36,11 +37,15 @@ _EXAMPLE = _REPO / "rebrew-project.toml.example"
 _MACHINE_WRITTEN = frozenset({"cflags_presets", "origins", "layout"})
 
 
+@cache
 def _example_text() -> str:
+    """Template body; key-shape and documentation gates re-read the same file."""
     return _EXAMPLE.read_text(encoding="utf-8")
 
 
+@cache
 def _example() -> dict[str, object]:
+    """Parsed template; section/key gates share one load."""
     return tomllib.loads(_example_text())
 
 

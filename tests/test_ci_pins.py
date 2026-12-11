@@ -338,7 +338,9 @@ def _makefile_uv_targets() -> set[str]:
     return found
 
 
+@cache
 def _workflow_env(path: Path) -> dict[str, str]:
+    """Top-level workflow ``env:`` map; pin checks re-parse the same workflows."""
     if path == CI_YML:
         text = _ci_yml_text()
     elif path == SYNC_YML:
@@ -350,6 +352,7 @@ def _workflow_env(path: Path) -> dict[str, str]:
     return {m.group("key"): m.group("val") for m in _ENV_RE.finditer(head)}
 
 
+@cache
 def _uv_env_defaults() -> dict[str, str]:
     """Input-name -> default for the shared composite action (the pin site)."""
     import yaml
@@ -358,6 +361,7 @@ def _uv_env_defaults() -> dict[str, str]:
     return {name: spec["default"] for name, spec in action["inputs"].items()}
 
 
+@cache
 def _makefile_resembl_ref() -> str:
     text = _makefile_text()
     m = re.search(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$", text)
@@ -365,6 +369,7 @@ def _makefile_resembl_ref() -> str:
     return m.group(1)
 
 
+@cache
 def _makefile_uv_version() -> str:
     text = _makefile_text()
     m = re.search(r"(?m)^UV_VERSION\s*=\s*(\S+)\s*$", text)
@@ -372,6 +377,7 @@ def _makefile_uv_version() -> str:
     return m.group(1)
 
 
+@cache
 def _makefile_resembl_sha() -> str:
     text = _makefile_text()
     m = re.search(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$", text)
@@ -379,6 +385,7 @@ def _makefile_resembl_sha() -> str:
     return m.group(1)
 
 
+@cache
 def _lock_resembl_version() -> str:
     text = _uv_lock_text()
     m = re.search(

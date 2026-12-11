@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ def _section(text: str, heading: str) -> str:
     return text.split(heading, 1)[1].split("\n## [", 1)[0]
 
 
+@cache
 def _unreleased() -> str:
     """The notes that have not shipped yet.
 
@@ -55,6 +57,8 @@ def _unreleased() -> str:
     commit, and a gate that must be ignored at the one moment it matters is not
     a gate.  Once ``v<version>`` is tagged the section is frozen history and
     drops out, so a later change cannot borrow an old entry.
+
+    Cached: surface and route delta checks re-read the same changelog slice.
     """
     from rebrew import __version__
 

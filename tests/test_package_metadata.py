@@ -736,6 +736,7 @@ _GATED_TEST_IMPORTS = {
 _GATE_HELPERS = frozenset({"importorskip", "find_spec"})
 
 
+@cache
 def _gated_module_names(path: Path) -> frozenset[str]:
     """Module names *path* gates tests on, from ``importorskip``/``find_spec`` literals."""
     text = path.read_text(encoding="utf-8")

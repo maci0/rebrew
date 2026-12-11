@@ -871,8 +871,12 @@ class TestOccurrenceIndex:
             "int f( { s_a + é s_aé + é_s_a + $s_b;\n"
         )
         _, parsed = _parse_source(text, "s_")
-        for name in ("s_a", "s_b", "s_a", "s_b", "s_a_extra", "s_a1", "a-b"):
-            pattern = re.compile(rb"\b" + re.escape(name.encode()) + rb"\b")
+        names = ("s_a", "s_b", "s_a", "s_b", "s_a_extra", "s_a1", "a-b")
+        patterns = {
+            name: re.compile(rb"\b" + re.escape(name.encode()) + rb"\b") for name in set(names)
+        }
+        for name in names:
+            pattern = patterns[name]
             expected = 0
             for match in pattern.finditer(parsed.data):
                 i = bisect_right(parsed.non_code, match.start(), key=lambda span: span[0]) - 1

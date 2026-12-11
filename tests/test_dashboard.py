@@ -6998,6 +6998,7 @@ size = 16
         assert payload["functions"] is not None
 
 
+@cache
 def _coverage_note_block() -> str:
     """The block-quoted note under the endpoint table in ``COVERAGE_DOCUMENT.md``."""
     lines = (_DOCS / "COVERAGE_DOCUMENT.md").read_text(encoding="utf-8").splitlines()
