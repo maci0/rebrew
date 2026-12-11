@@ -22,6 +22,7 @@ so flags, toolchain, and reloc masking resolve per project.
 from __future__ import annotations
 
 import contextlib
+import threading
 lazy import re
 lazy import tempfile
 lazy from collections.abc import Generator
@@ -199,6 +200,10 @@ def _restore_source_on_error(path: Path, original: str, encoding: str) -> Genera
 #: the cap, and a different key miss replaces the oldest.
 _TARGET_BYTES_CACHE_MAX = 4
 _target_bytes_cache: dict[tuple[Any, Any, int, int], bytes] = {}
+# Guards check-then-act + eviction in _target_bytes_for: score_fn runs on
+# pool workers, so unlocked get/pop/set races eviction and can raise
+# KeyError or exceed the cap under free threading. Extraction stays outside.
+_target_bytes_cache_lock = threading.Lock()
 
 
 def _target_bytes_for(cfg: Any, va: int, size: int) -> bytes:
@@ -212,15 +217,21 @@ def _target_bytes_for(cfg: Any, va: int, size: int) -> bytes:
         except (OSError, TypeError, ValueError):
             file_key = None
     key: tuple[Any, Any, int, int] = (binary, file_key, va, size)
-    hit = _target_bytes_cache.get(key)
+    with _target_bytes_cache_lock:
+        hit = _target_bytes_cache.get(key)
     if hit is not None:
         return hit
     from rebrew.formats.binary_loader import extract_raw_bytes
 
     data = extract_raw_bytes(cfg.target_binary, va, size)
-    if len(_target_bytes_cache) >= _TARGET_BYTES_CACHE_MAX:
-        _target_bytes_cache.pop(next(iter(_target_bytes_cache)))
-    _target_bytes_cache[key] = data
+    with _target_bytes_cache_lock:
+        # A peer may have published this key while we extracted; keep one.
+        if key not in _target_bytes_cache:
+            while len(_target_bytes_cache) >= _TARGET_BYTES_CACHE_MAX:
+                _target_bytes_cache.pop(next(iter(_target_bytes_cache)), None)
+            _target_bytes_cache[key] = data
+        else:
+            data = _target_bytes_cache[key]
     return data
 
 

@@ -415,11 +415,15 @@ def _publish_stub_backup(filepath: Path, bak_path: Path) -> None:
     the first stub backup (``FileExistsError`` keeps the winner).
     """
     import os
+    import uuid
 
     # Fast path for retries: link below still serializes the first create.
     if bak_path.exists():
         return
-    tmp = bak_path.with_name(f".{bak_path.name}.{os.getpid()}.tmp")
+    # Unique per call: concurrent splices in one process share the pid, so a
+    # pid-only name lets one caller truncate/link/unlink another's staged
+    # copy (torn backup / FileNotFoundError) before it publishes.
+    tmp = bak_path.with_name(f".{bak_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         shutil.copy2(filepath, tmp)
         with contextlib.suppress(FileExistsError):
