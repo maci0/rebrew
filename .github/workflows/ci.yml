@@ -1114,6 +1114,7 @@ jobs:
           set -euo pipefail
           bash tools/ci_install_rust.sh
       - name: Install package
+        id: install
         shell: bash
         run: |
           set -euo pipefail
@@ -1132,21 +1133,53 @@ jobs:
         # junit-clispec/platform records are uploaded under always().
         # Run the check here so the record exists and a growing or
         # skipped skills test stays visible in CI.
+        # Gate on the install step, not the job: a failed CLI-contract
+        # step must not skip this gate (and its junit); a failed sync
+        # or a cancelled run stays skipped.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           make gen-skills-check
+      - name: Report skills sync skipped
+        # The runner skips the gated step above and prints nothing for
+        # it; name the skip so a failed sync cannot read as having run
+        # gen-skills-check (and produced junit-skills.xml).
+        if: ${{ !cancelled() && steps.install.outcome != 'success' }}
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SKIPPED-skills-sync: install did not succeed"
+          echo "(outcome=${INSTALL_OUTCOME}); gen-skills-check and"
+          echo "junit-skills.xml were not produced in this job"
       - name: Upload per-test timings (cli-contract)
         # junit-clispec.xml is per-test times; without this upload it died
         # with the runner and a growing clispec test was invisible.
-        # Same for junit-skills.xml from the skills step above.
+        # Own upload (not combined with skills): upload-artifact treats
+        # a multi-path list as success when any path matches, so a
+        # missing junit-skills.xml beside a present junit-clispec.xml
+        # stayed green and dropped the skills record silently.
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-clispec
-          path: |
-            build/coverage/junit-clispec.xml
-            build/coverage/junit-skills.xml
+          path: build/coverage/junit-clispec.xml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Upload per-test timings (skills)
+        # Separate from the clispec upload so a missing junit-skills.xml
+        # fails this step instead of riding along a present clispec file.
+        # Only when install succeeded: a failed sync already named
+        # SKIPPED-skills-sync above; requiring the file then would turn
+        # that named skip into a second, opaque missing-artifact error.
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-skills
+          path: build/coverage/junit-skills.xml
           if-no-files-found: error
           overwrite: true
           retention-days: 14

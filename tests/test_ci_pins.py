@@ -1561,21 +1561,68 @@ class TestCiPins:
         and the coverage-timings restore fails when the restored file
         holds no testcase instead of reading an unreadable record as
         balanced shards: a missing artifact still warns (first run).
+        Cli-contract keeps clispec and skills on separate uploads: a
+        multi-path list succeeds when any path matches, so a missing
+        skills record beside a present clispec one stayed green.
         """
         import yaml
 
         ci = yaml.safe_load(_ci_yml_text())
-        for job_name, step_name, record in (
-            ("platforms", "Upload per-test timings (platforms)", "junit-platforms.xml"),
-            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-clispec.xml"),
-            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-skills.xml"),
+        for job_name, step_name, record, upload_if in (
+            (
+                "platforms",
+                "Upload per-test timings (platforms)",
+                "junit-platforms.xml",
+                "${{ always() }}",
+            ),
+            (
+                "cli-contract",
+                "Upload per-test timings (cli-contract)",
+                "junit-clispec.xml",
+                "${{ always() }}",
+            ),
+            (
+                "cli-contract",
+                "Upload per-test timings (skills)",
+                "junit-skills.xml",
+                "${{ always() && steps.install.outcome == 'success' }}",
+            ),
         ):
             steps = ci["jobs"][job_name]["steps"]
             upload = next(step for step in steps if step["name"] == step_name)
-            assert upload["if"] == "${{ always() }}", step_name
+            assert upload["if"] == upload_if, step_name
             assert upload["uses"].startswith("actions/upload-artifact@"), step_name
-            assert record in upload["with"]["path"], step_name
+            path = upload["with"]["path"]
+            assert record in path, step_name
+            # One record per upload: a sibling path in the same step would
+            # let if-no-files-found pass when only the other file exists.
+            assert "junit-clispec.xml" not in path or "junit-skills.xml" not in path, step_name
             assert upload["with"]["if-no-files-found"] == "error", step_name
+        install_step = next(
+            step
+            for step in ci["jobs"]["cli-contract"]["steps"]
+            if step["name"] == "Install package"
+        )
+        assert install_step.get("id") == "install"
+        skills_step = next(
+            step
+            for step in ci["jobs"]["cli-contract"]["steps"]
+            if step["name"] == "Skills sync check"
+        )
+        # A failed CLI-contract step must not skip the skills gate (and
+        # its junit); a failed sync or cancelled run stays skipped.
+        assert skills_step["if"] == (
+            "${{ !cancelled() && steps.install.outcome == 'success' }}"
+        )
+        skills_skip = next(
+            step
+            for step in ci["jobs"]["cli-contract"]["steps"]
+            if step["name"] == "Report skills sync skipped"
+        )
+        assert skills_skip["if"] == (
+            "${{ !cancelled() && steps.install.outcome != 'success' }}"
+        )
+        assert "SKIPPED-skills-sync:" in skills_skip["run"]
         test_steps = ci["jobs"]["test"]["steps"]
         report = next(
             step for step in test_steps if step["name"] == "Report coverage timings restored"
