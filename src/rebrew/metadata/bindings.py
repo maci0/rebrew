@@ -19,7 +19,7 @@ lazy from typing import Any, ClassVar, Final
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
-lazy from rebrew.metadata.document import copy_file_index
+lazy from rebrew.metadata.document import copy_file_index, nfc_module
 lazy from rebrew.utils import (
     fold_ident,
     is_library_header_name,
@@ -1813,7 +1813,7 @@ def _binding_inputs(
     for anchor in anchors:
         if anchor.kind == "DATA":
             anchored.append(
-                data_entries.get((unicodedata.normalize("NFC", anchor.module), anchor.va))
+                data_entries.get((nfc_module(anchor.module), anchor.va))
             )
             continue
         stored = function_entries.get((anchor.module, anchor.va))
@@ -2274,7 +2274,7 @@ def source_bindings(
         elif is_data:
             if data_entries is None:
                 data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-            stored = data_entries.get((unicodedata.normalize("NFC", anchor.module), anchor.va), {})
+            stored = data_entries.get((nfc_module(anchor.module), anchor.va), {})
         if is_data:
             from rebrew.metadata.data import merge_into_data_binding
 
@@ -2373,7 +2373,7 @@ def set_function_extents(directory: Path, sizes: dict[int, int], *, module: str)
     # validates its fingerprint by content digest). The batch write below
     # is the only write, and it happens after every comparison.
     entries = load_metadata(directory, deepcopy=False)
-    module_key = unicodedata.normalize("NFC", module)
+    module_key = nfc_module(module)
     updates = [
         {"module": module, "va": va, "fields": {"size": size}, "updated_by": "fix-sizes"}
         for va, size in sorted(sizes.items())

@@ -7,7 +7,6 @@ import re
 import threading
 from collections import Counter, OrderedDict
 from dataclasses import dataclass
-lazy import unicodedata
 lazy from string import Template
 lazy from typing import Any
 
@@ -32,6 +31,7 @@ lazy from rebrew.config import (
     AddressCommentFormat,
     check_address_comment_pattern,
 )
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.pascal import pascal_syntax
 lazy from rebrew.utils import split_source_lines
 
@@ -148,7 +148,7 @@ def address_comment(module: str, va: int, *, syntax: AddressCommentFormat | None
     if va < 0:
         raise ValueError("an address anchor cannot have a negative address")
     return _address_template(syntax.render_template).substitute(
-        module=unicodedata.normalize("NFC", module), va=f"0x{va:08x}"
+        module=nfc_module(module), va=f"0x{va:08x}"
     )
 
 
@@ -377,7 +377,7 @@ def _scan_anchor_comments(
         ):
             raise ValueError(f"line {line}: expected module and hexadecimal va captures")
         pending.append(
-            (unicodedata.normalize("NFC", module), int(address, 16), line, end_byte, comment_idx)
+            (nfc_module(module), int(address, 16), line, end_byte, comment_idx)
         )
     return pending
 
@@ -545,7 +545,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             ):
                 return None
             module = (
-                raw_module if raw_module.isascii() else unicodedata.normalize("NFC", raw_module)
+                nfc_module(raw_module)
             )
             va_val = int(address, 16)
         # Check the immediately preceding line for a backslash line continuation

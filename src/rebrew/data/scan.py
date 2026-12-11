@@ -15,7 +15,6 @@ from typing import Any
 lazy import os
 lazy import stat as stat_mod
 lazy import struct
-lazy import unicodedata
 lazy import warnings
 lazy from bisect import bisect_right
 lazy from collections import defaultdict
@@ -33,6 +32,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.data import module_visible_to_target
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import iter_sources_and_headers
 lazy from rebrew.utils import (
@@ -432,7 +432,7 @@ def _store_names_the_file(
             va = int(hex_va, 16)
         except ValueError:
             return False
-        module_name = unicodedata.normalize("NFC", module)
+        module_name = nfc_module(module)
         stored = function_entries.get((module_name, va))
         if isinstance(stored, dict) and (stored.get("name") or stored.get("symbol")):
             continue

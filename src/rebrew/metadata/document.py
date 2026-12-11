@@ -734,6 +734,16 @@ def load_metadata_doc(
     return clone_plain(published) if deepcopy else published
 
 
+def nfc_module(module: str) -> str:
+    """Return *module* in NFC; skip the normalize call when it is already ASCII.
+
+    Metadata keys are almost always ASCII (``SERVER``, ``GAME``). Hot lookups
+    used to call ``unicodedata.normalize`` on every probe; ASCII modules are
+    already NFC, so the call is pure overhead on the common path.
+    """
+    return module if module.isascii() else unicodedata.normalize("NFC", module)
+
+
 def qualified_key(module: str | None, va: int) -> str:
     """Return the canonical TOML key for *(module, va)*. An empty module raises ValueError.
 
@@ -748,7 +758,7 @@ def qualified_key(module: str | None, va: int) -> str:
     """
     va_hex = f"0x{va:08x}"
     if module:
-        return f"{unicodedata.normalize('NFC', module)}.{va_hex}"
+        return f"{nfc_module(module)}.{va_hex}"
     raise ValueError("metadata identities require a non-empty target module")
 
 
@@ -775,7 +785,7 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
     # must not resolve to a VA other readers skip.
     if not digits or digits.strip("0123456789abcdefABCDEF"):
         return None
-    return (module if module.isascii() else unicodedata.normalize("NFC", module)), int(digits, 16)
+    return nfc_module(module), int(digits, 16)
 
 
 def build_metadata_key_index(doc: dict[str, Any]) -> dict[tuple[str, int], str]:
@@ -820,7 +830,7 @@ def resolve_metadata_key(
     single-entry write.
     """
     if module:
-        module = unicodedata.normalize("NFC", module)
+        module = nfc_module(module)
     canonical = qualified_key(module, va)
     want = (module, va)
     if index is None:
@@ -847,7 +857,7 @@ def delete_metadata_entries(
         if type(va) is not int:
             raise ValueError(f"delete target VA must be an int, got {va!r}")
         va_int = va
-        norm_mod = unicodedata.normalize("NFC", str(module))
+        norm_mod = nfc_module(str(module))
         toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
         if toml_key not in doc:
             continue

@@ -17,7 +17,6 @@ writes their stubs and metadata using text from ``blocker_reason``.
 from __future__ import annotations
 
 lazy import re
-lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -34,6 +33,7 @@ lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import target_module
 lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
 lazy from rebrew.utils import try_parse_int
 
@@ -133,7 +133,7 @@ def main(
         metadata = load_metadata(cfg.metadata_dir, deepcopy=False)
         for va, info in existing.items():
             module = info.get("module") or cfg.module
-            entry = metadata.get((unicodedata.normalize("NFC", module), va)) or {}
+            entry = metadata.get((nfc_module(module), va)) or {}
             if info.get("status") == "STUB" and not entry.get("blocker"):
                 # try_parse_int: bare int() truncates 12.9->12 / True->1 and
                 # raises OverflowError on inf; a corrupt size is unknown.

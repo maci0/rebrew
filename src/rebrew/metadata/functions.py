@@ -44,6 +44,7 @@ lazy from rebrew.metadata.document import (
     delete_metadata_entries,
     load_metadata_doc,
     load_metadata_for_write,
+    nfc_module,
     parse_stamp,
     pop_metadata_doc_cache,
     resolve_metadata_key,
@@ -324,7 +325,7 @@ def get_entry(directory: Path | str | Any, va: int, module: str) -> dict[str, An
         module: Target module name (e.g. ``"SERVER"``).
 
     """
-    entry = load_metadata(directory, deepcopy=False).get((unicodedata.normalize("NFC", module), va))
+    entry = load_metadata(directory, deepcopy=False).get((nfc_module(module), va))
     return clone_plain(entry) if entry else {}
 
 
@@ -689,7 +690,7 @@ def _ensure_entry_table(
     key_index: dict[tuple[str, int], str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve and return (toml_key, entry) for (module, va), creating table if missing."""
-    norm_module = unicodedata.normalize("NFC", module)
+    norm_module = nfc_module(module)
     toml_key = resolve_metadata_key(doc_dict, norm_module, va, index=key_index)
     if toml_key not in doc_dict:
         doc_dict[toml_key] = tomlkit.table()
@@ -1021,13 +1022,18 @@ def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str,
 
 def load_status_history(directory: Path | str | Any, module: str) -> list[dict[str, Any]]:
     """Read durable comparison transitions, including retired source identities."""
-    module = unicodedata.normalize("NFC", module)
-    rows = [
-        {"va": va, **event}
-        for (owner, va), entry in load_metadata(directory, deepcopy=False).items()
-        if owner == module
-        for event in _merge_status_history(entry.get("status_history", []), [])
-    ]
+    module = nfc_module(module)
+    rows: list[dict[str, Any]] = []
+    for (owner, va), entry in load_metadata(directory, deepcopy=False).items():
+        if owner != module:
+            continue
+        # Most rows have no history; skip the empty merge (validate+dedup+sort)
+        # that used to run once per function in the module.
+        history = entry.get("status_history")
+        if not history:
+            continue
+        for event in _merge_status_history(history, []):
+            rows.append({"va": va, **event})
     return sorted(rows, key=lambda row: (row["changed_at"], row["va"]))
 
 
@@ -1056,7 +1062,7 @@ def import_status_history(
         return 0
     if dry_run:
         stored = load_metadata(directory, deepcopy=False)
-        module = unicodedata.normalize("NFC", module)
+        module = nfc_module(module)
         return sum(
             _merge_status_history(
                 old := stored.get((module, va), {}).get("status_history", []), events

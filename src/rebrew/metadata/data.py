@@ -33,6 +33,7 @@ lazy from rebrew.metadata.document import (
     delete_metadata_entries,
     load_metadata_doc,
     load_metadata_for_write,
+    nfc_module,
     parse_stamp,
     pop_metadata_doc_cache,
     qualified_key,
@@ -642,7 +643,7 @@ def get_data_entry(directory: Path | str | Any, va: int, module: str) -> dict[st
 
     """
     cached = _load_data_doc(directory, deepcopy=False)
-    entry = cached.get((unicodedata.normalize("NFC", module), va))
+    entry = cached.get((nfc_module(module), va))
     return clone_plain(entry) if entry is not None else {}
 
 
@@ -782,7 +783,7 @@ def patch_data_fields_batch(
         fields = update.get("fields")
         if not isinstance(fields, dict) or not fields:
             raise ValueError("data patches require a non-empty fields table")
-        target = merged.setdefault((unicodedata.normalize("NFC", module), va), {})
+        target = merged.setdefault((nfc_module(module), va), {})
         for field, value in fields.items():
             if field not in _DATA_PATCH_FIELDS:
                 raise ValueError(f"{field!r} is not a non-verdict data patch field")
@@ -825,7 +826,7 @@ def _ensure_data_table(
         doc[toml_key] = tomlkit.table()
         # The index keys on the NFC module (build_metadata_key_index uses
         # parse_metadata_key); store that spelling or resolves miss.
-        key_index[(unicodedata.normalize("NFC", module), va_int)] = toml_key
+        key_index[(nfc_module(module), va_int)] = toml_key
     elif not isinstance(doc[toml_key], dict):
         raise ValueError(
             f"data metadata entry {toml_key!r} is not a table "
@@ -959,7 +960,7 @@ def move_data_entry(
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.bindings import address_pairs
 
-    module = unicodedata.normalize("NFC", module)
+    module = nfc_module(module)
     if not module:
         raise ValueError("data metadata writes require a non-empty module")
     if old_va == new_va:
@@ -1116,7 +1117,7 @@ def merge_into_data_binding(
     if not module:
         return ann
     entry = (
-        entries.get((unicodedata.normalize("NFC", module), ann.va), {})
+        entries.get((nfc_module(module), ann.va), {})
         if entries is not None
         else get_data_entry(directory, ann.va, module=module)
     )

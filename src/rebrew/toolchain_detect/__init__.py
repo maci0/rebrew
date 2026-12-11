@@ -93,7 +93,9 @@ lazy from rebrew.toolchain_detect.tables import (
     BORLANDC_IMPORTS,
     BORLANDC_MARKERS,
     CONFIDENCE_RANK,
+    DELPHI_MARKER_SET,
     DELPHI_MARKERS,
+    DELPHI_MARKERS_BYTES,
     DETECTION_TABLES,
     ICC_MARKERS,
     LINKER_ERA_PROFILES,
@@ -263,7 +265,7 @@ def _detect_toolchain_core(
     # load_binary cannot parse (e.g. 16-bit NE Delphi), where the
     # section/import/codegen signals below are unavailable.
     strings = scan_strings(raw)
-    delphi_hits = [s for s in strings if s in DELPHI_MARKERS]
+    delphi_hits = [s for s in strings if s in DELPHI_MARKER_SET]
     if not delphi_hits:
         # The capped string list can miss markers beyond the first 256
         # strings (16-bit NE files carry long header/name tables first).
@@ -271,7 +273,9 @@ def _detect_toolchain_core(
         if b"Borland Delphi" in raw:
             delphi_hits = ["Borland Delphi"]
         else:
-            delphi_hits = [m for m in DELPHI_MARKERS if m.encode() in raw][:3]
+            delphi_hits = [
+                m.decode() for m in DELPHI_MARKERS_BYTES if m in raw
+            ][:3]
     # One joined haystack for every marker family: each marker was
     # any-marker-in-each-string, i.e. markers x strings substring scans.
     joined_strings = "\x00".join(strings)

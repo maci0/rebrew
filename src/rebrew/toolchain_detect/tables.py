@@ -25,6 +25,12 @@ DELPHI_MARKERS = (
     "EOutOfMemory",
     "EInOutError",
 )
+#: Exact membership for the capped string scan; tuple membership was linear
+#: in the marker count on every extracted string.
+DELPHI_MARKER_SET = frozenset(DELPHI_MARKERS)
+#: UTF-8 bytes of :data:`DELPHI_MARKERS` for a full-file marker scan; built
+#: once so each detect call does not re-encode every marker.
+DELPHI_MARKERS_BYTES = tuple(m.encode() for m in DELPHI_MARKERS)
 
 MSVC_MARKERS = (
     "Microsoft Visual C++ Runtime Library",
