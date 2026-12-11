@@ -99,4 +99,4 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 
 ## Python type checking
 
-Use `ty` for local Python type checking. Run `uvx ty check` on the relevant paths from the project root, or `uv run ty check` if the project already pins `ty`.
+Use `ty` for local Python type checking. Run `uv run --frozen --no-sync ty check` on the relevant paths from the project root (`ty` is pinned in the `dev` dependency group and `uv.lock`; a bare tool-run invocation resolves the floating latest release and bypasses the lock).

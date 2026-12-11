@@ -477,6 +477,65 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert _st.median(tight_new) == 2.0
 
 
+def test_main_compare_exits_nonzero_on_wall_only_slowdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Planted sleep/lock shape: CPU tight flat at 1s, wall tight doubled
+    # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
+    # wiring its wall median/samples to the CPU values passes it while a
+    # wall-only regression reads inconclusive (exit 0). Pin the veto here.
+    import hashlib
+    import json as _json
+    import platform as _platform
+
+    _pin_fixed_hash_seed(monkeypatch)
+    output = _stub_struct_scan(monkeypatch)
+    tight_old = [0.9, 1.0, 1.1]
+    tight_wall = [1.9, 2.0, 2.1]
+
+    def fake_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        reset = kwargs.get("reset")
+        for _ in range(kwargs.get("repeat", 9)):
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 1.0,
+            "wall_seconds": 2.0,
+            "cpu_samples": tight_old,
+            "wall_samples": tight_wall,
+            "child_cpu_samples": [0.0] * len(tight_wall),
+        }
+
+    fp = hashlib.sha256()
+    fp.update(Path(scans.__file__).read_bytes())
+    fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": scans.BUILD_MODE,
+        "python": sys.version,
+        "platform": _platform.platform(),
+        "native_threads": 1,
+        "hash_randomization": False,
+        "hash_seed": "0",
+        "clock": scans.CLOCK,
+        "child_cpu_counted": scans._child_cpu_counted(),
+        "output_sha256": output,
+        "runner_sha256": fp.hexdigest(),
+        "cpu_seconds": 1.0,
+        "wall_seconds": 1.0,
+        "cpu_samples": tight_old,
+        "wall_samples": tight_old,
+        "child_cpu_samples": [0.0] * len(tight_old),
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(scans, "measure", fake_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    assert scans.main() == 1
+
+
 def test_main_refuses_current_row_with_too_few_samples(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

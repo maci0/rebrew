@@ -46,6 +46,7 @@ lazy from rebrew.flags import Checkbox, Flags, FlagSet
 lazy from rebrew.utils import (
     interruptible_pool,
     read_source_text,
+    resolved_path,
     run_process_group,
     safe_shlex_split,
     try_parse_int,
@@ -751,8 +752,10 @@ def build_candidate_obj_only(
             workdir.mkdir()
             candidate_includes = list(extra_include_dirs or [])
             shared = getattr(cfg, "shared_dir", None)
-            if shared is not None and Path(shared).is_dir():
-                candidate_includes.append(str(Path(shared).resolve()))
+            if shared is not None:
+                shared_path = Path(shared)
+                if shared_path.is_dir():
+                    candidate_includes.append(str(resolved_path(shared_path)))
             obj_file, err = compile_to_obj(
                 cast("_ProjectConfig", cfg),
                 src_path,
@@ -790,8 +793,10 @@ def build_candidate_obj_only(
     # needs the shared root (as effective_compile_flags adds it), else
     # GA/diff diverge from verify.
     shared = getattr(cfg, "shared_dir", None) if cfg is not None else None
-    if shared is not None and Path(shared).is_dir():
-        all_flags.append(f"{'-I' if posix_style else '/I'}{Path(shared).resolve()}")
+    if shared is not None:
+        shared_path = Path(shared)
+        if shared_path.is_dir():
+            all_flags.append(f"{'-I' if posix_style else '/I'}{resolved_path(shared_path)}")
     extra_inc = extra_include_dirs or []
 
     # Resolve relative /I flags (e.g. /Ireferences/zlib-1.1.3 from

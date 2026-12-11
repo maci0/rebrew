@@ -1686,14 +1686,18 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     # ``True``, an ``int`` subclass, and a boolean stamp is not an instant.
     if type(recorded) is not int or not isinstance(backend, str):
         return None
+    # Skew and whole seconds in exact integer nanoseconds first: doing
+    # the tolerance subtraction after float division loses whole seconds
+    # at large ages (``1e21 - 86400`` rounds back to ``1e21``). A stamp
+    # past float range still reads as no receipt, as before.
+    age_ns = time.time_ns() - recorded
+    if age_ns < 0:
+        age_ns = max(0, -age_ns - BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S * 1_000_000_000)
+    seconds, remainder_ns = divmod(age_ns, 1_000_000_000)
     try:
-        age = (time.time_ns() - recorded) / 1_000_000_000
+        age = float(seconds) + remainder_ns / 1_000_000_000
     except OverflowError:
-        # A ns stamp past float range names no float age; treat it as no
-        # receipt, like the bool stamp above, instead of crashing doctor.
         return None
-    if age < 0.0:
-        age = max(0.0, -age - BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S)
     return age, backend
 
 

@@ -7024,6 +7024,12 @@ run it, confirm a second run gives the same hashes, then paste them in.
 --fixture reuses another profile's smoke inputs for a named new or overlay
 profile; it requires --print-goldens and never supplies an expected hash.
 
+A bare run skips withdrawn profiles and profiles with neither an image nor
+a vendored host tree; an explicit NAME for a withdrawn profile is refused,
+and an explicit NAME with neither an image nor a host tree fails as
+infrastructure. A run that decides nothing (every target skipped) fails
+with exit 2 instead of passing.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | none | Toolchain name; omitted runs the built-in smoke recipes |
@@ -8381,9 +8387,11 @@ required import would break them on a plain install.
 
 Aggregates per-function structural signatures (mnemonic histogram, call
 count, branch count; the same fields `rebrew similarity function` and
-`rebrew source import-related` build) across **every** target function
+`rebrew source import-related` build) across every target function
 against another binary, such as a different game version or a DLL+EXE pair
-sharing code. Best-match scores use the size-less blend (60%
+sharing code. A function whose bytes cannot be read or disassembled refuses
+the comparison (exit 2, naming the missed addresses) instead of scoring a
+partial side as complete. Best-match scores use the size-less blend (60%
 mnemonic-histogram cosine, 20% call-count agreement, 20% branch-count
 agreement); unlike `similarity function` / `import-related`, size is not a
 term. Each target function best-matches one function in the other binary

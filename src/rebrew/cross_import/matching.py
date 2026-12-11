@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import math
+from decimal import Decimal
 lazy import hashlib
 lazy import heapq
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -16,6 +18,13 @@ lazy from rebrew.utils import preset_module_key, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _log = logging.getLogger(__name__)
+
+
+def _finite_number(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not isinstance(value, float) or math.isfinite(value)
+
 
 __all__ = [
     "annotations_by_va",
@@ -88,14 +97,6 @@ def score_gap_at_least(top: float, other: float, gap: float) -> bool:
     corrupt score row) cannot confirm a gap: ``Decimal(repr(nan))`` raises
     ``InvalidOperation`` and would abort ranking mid-import.
     """
-    import math
-    from decimal import Decimal
-
-    def _finite_number(value: object) -> bool:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return False
-        return not isinstance(value, float) or math.isfinite(value)
-
     if not (_finite_number(top) and _finite_number(other) and _finite_number(gap)):
         return False
     try:
@@ -113,13 +114,6 @@ def score_gate_usable(min_score: float, min_gap: float) -> bool:
     everything in another, and a sole candidate bypasses a nan/inf gap.
     Fail closed at every gate.
     """
-    import math
-
-    def _finite_number(value: object) -> bool:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return False
-        return not isinstance(value, float) or math.isfinite(value)
-
     if not (_finite_number(min_score) and _finite_number(min_gap)):
         return False
     # Scores live in [0, 100]: a negative bound admits scores/gaps the
@@ -143,6 +137,7 @@ def rank_source_candidates(
     if similarity_score_fn is None and similarity_scores_fn is None:
         raise ValueError("similarity_score_fn or similarity_scores_fn is required")
     candidates = list(src_sigs.values())
+    gate_usable = score_gate_usable(min_score, min_gap)
     for d_va, d_sig in dest_sigs.items():
         # Select the top two (descending ``(score, va)`` tie-break) in O(S), not a full sort.
         if similarity_scores_fn is not None:
@@ -152,7 +147,7 @@ def rank_source_candidates(
             scores = (similarity_score_fn(d_sig, sig) for sig in candidates)
         ranked = heapq.nlargest(2, zip(scores, src_sigs, strict=True))
         verdict = "no-match"
-        if ranked and score_gate_usable(min_score, min_gap) and ranked[0][0] >= min_score:
+        if ranked and gate_usable and ranked[0][0] >= min_score:
             second = ranked[1][0] if len(ranked) > 1 else -1.0
             verdict = (
                 "matched" if score_gap_at_least(ranked[0][0], second, min_gap) else "ambiguous"

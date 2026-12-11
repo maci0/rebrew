@@ -274,8 +274,10 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
     modifier = 0.0
 
     # A negative delta is corrupt input (byte deltas are magnitudes), not a
-    # 0-byte quick win.
-    if delta is not None and delta >= 0:
+    # 0-byte quick win. Only a real int counts: ``True`` read as 1 byte and
+    # ``2.9`` as a <=4 quick win, and a str delta crashed the ranking with
+    # TypeError instead of reading as unmeasured like every other corrupt row.
+    if type(delta) is int and delta >= 0:
         if delta <= 4:
             modifier += 25.0
         elif delta <= 20:
@@ -298,7 +300,9 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
         elif size > 500:
             modifier -= 5.0
 
-    if match_pct >= 90.0 and (delta is None or delta < 0 or delta > 20):
+    if match_pct >= 90.0 and (
+        delta is None or type(delta) is not int or delta < 0 or delta > 20
+    ):
         modifier -= 15.0
 
     final_score = base_score + modifier

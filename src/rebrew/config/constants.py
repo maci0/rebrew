@@ -396,7 +396,17 @@ class LinkConfig:
             # warning. Only ASCII decimal digits count, matching env/int parsers.
             if not (major.isascii() and major.isdigit() and minor.isascii() and minor.isdigit()):
                 raise ValueError("not a decimal N.N version")
-            maj, mn = int(major), int(minor)
+            # Bound significant digits before int(): a 5000-digit component
+            # builds a huge int (or, past sys.get_int_max_str_digits(), raises
+            # the conversion-limit ValueError) just to fail the range check,
+            # while leading-zero padding of a valid version ("0005.12",
+            # printed by %-formatted configs) must stay valid. Stripping
+            # zeros first keeps both spellings on the range check alone.
+            major_sig = major.lstrip("0") or "0"
+            minor_sig = minor.lstrip("0") or "0"
+            if len(major_sig) > len(str(maximum)) or len(minor_sig) > len(str(maximum)):
+                raise ValueError("out of range")
+            maj, mn = int(major_sig), int(minor_sig)
             if not (0 <= maj <= maximum and 0 <= mn <= maximum):
                 raise ValueError("out of range")
             return maj, mn

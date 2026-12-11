@@ -165,7 +165,11 @@ lazy from rebrew.compiler.cache import (
 lazy from rebrew.compiler.context import CONTEXT_UNIT_NAME, CompileContext
 lazy from rebrew.compiler.delphi16 import Delphi16Error
 lazy from rebrew.compiler.delphi_compare import build_program, compare_ne_function, is_delphi
-lazy from rebrew.compiler.headless import XVFB_RUN_SERVER_ARGS, ensure_xvfb_session
+lazy from rebrew.compiler.headless import (
+    XVFB_RUN_SERVER_ARGS,
+    ensure_xvfb_session,
+    environ_snapshot,
+)
 lazy from rebrew.compiler.msvc_env import (
     msvc_env_from_config,
     resolve_runner_path,
@@ -329,7 +333,10 @@ def maybe_headless_wine(
         # another server.  The env copy is taken after the pair for the same
         # reason: a copy made first could carry a peer's XAUTHORITY.
         caller_cookie = env is not None and bool(env.get("XAUTHORITY"))
-        env = dict(env) if env is not None else {**os.environ}
+        # Locked copy, not ``{**os.environ}``: a peer republishing Xvfb
+        # between items tears the XAUTHORITY/display pair (and can raise
+        # on the size-changing iteration); the snapshot is one generation.
+        env = dict(env) if env is not None else environ_snapshot()
         env["DISPLAY"] = display
         if cookie:
             # The selected server's cookie outranks one already in *env*: that
@@ -3287,11 +3294,16 @@ def precompile_batch(
             rev = Path(cfg.reversed_dir)
             rev_resolved = rev.resolve()
 
-            def tree_snapshot() -> dict[str, tuple[int, int, int, int]]:
+            def tree_snapshot(
+                paths: list[Path] | None = None,
+            ) -> dict[str, tuple[int, int, int, int]]:
                 # Change time catches an in-place rewrite that restores the
                 # old mtime and keeps the inode, so a tree edited between
-                # staging and compile is not compiled or published.
-                paths = [rev, *rev.rglob("*")]
+                # staging and compile is not compiled or published. The
+                # later calls re-stat the walked *paths* (identity can
+                # change in place) without re-walking the tree.
+                if paths is None:
+                    paths = [rev, *rev.rglob("*")]
                 return {
                     str(path): (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
                     for path in paths
@@ -3299,8 +3311,13 @@ def precompile_batch(
                 }
 
             try:
-                staged_snapshot = tree_snapshot()
-                for child in sorted(rev.rglob("*")):
+                # One walk serves both the snapshot and the staging copy:
+                # the snapshot lstat()s each path and the copy loop needs
+                # the same sorted list, so rglob ran twice per batch.
+                rev_paths = [rev, *rev.rglob("*")]
+                staged_snapshot = tree_snapshot(rev_paths)
+                rev_children = rev_paths[1:]
+                for child in sorted(rev_children, key=str):
                     if child.is_dir() or child.is_symlink():
                         continue
                     link = workdir / child.relative_to(rev)
@@ -3454,7 +3471,7 @@ def precompile_batch(
                             staged_key = _staged_cache_key(entry, staged_name)
                             if staged_key is not None:
                                 pre_keys[id(entry)] = staged_key
-            if tree_snapshot() != staged_snapshot:
+            if tree_snapshot(rev_paths) != staged_snapshot:
                 return group_out
             # Faulty TUs may emit no object. Discard copies of old outputs
             # from this private staging tree before collecting partial results.
@@ -3481,7 +3498,7 @@ def precompile_batch(
                 image_id=admitted,
                 **options,
             )
-            if tree_snapshot() != staged_snapshot:
+            if tree_snapshot(rev_paths) != staged_snapshot:
                 return group_out
             if err and not objs:
                 log.debug("batch group failed, falling back per file: %s", err[:120])

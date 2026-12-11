@@ -27,6 +27,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     read_toml_text,
+    resolved_path,
     strip_bidi_format,
     try_parse_int,
 )
@@ -127,7 +128,7 @@ def inventory_path_for(reversed_dir: Path | str, cfg: Any = None) -> Path:
     cfg_reversed = getattr(cfg, "reversed_dir", "")
     if override and cfg_reversed:
         try:
-            if rd.resolve() == Path(cfg_reversed).resolve():
+            if resolved_path(rd) == resolved_path(Path(cfg_reversed)):
                 p = config_path(override)
                 root = getattr(cfg, "root", None)
                 return p if p.is_absolute() else (Path(root) / p if root else p)
@@ -208,7 +209,10 @@ def parse_int_list(values: list[Any] | None, field_name: str) -> list[int]:
         if isinstance(v, int):
             parsed.append(v)
         elif isinstance(v, float):
-            if math.isfinite(v) and v.is_integer():
+            # Past 2**53 a float cannot name every integer: float(2**60 + 1)
+            # is 2**60, so accepting it silently rewrites the VA/thunk this
+            # list names (same bound as try_parse_int / llm_budget_value).
+            if math.isfinite(v) and v.is_integer() and abs(v) <= 2**53:
                 parsed.append(int(v))
             else:
                 raise ConfigError(

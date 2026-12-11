@@ -4419,7 +4419,10 @@ def try_parse_int(value: Any, *, base: int = 10) -> int | None:
 
     Ints and integral floats pass through. Bools (``int(True)`` is 1) and
     non-integral floats (``int(12.9)`` truncates; ``±inf``/NaN raise or fail)
-    yield ``None``. Strings go through :func:`parse_int_literal`. Prefer this
+    yield ``None``, as do floats past ``2**53``: past that magnitude a float
+    cannot name every integer, so ``int(12345678901234567890.0)`` invents
+    ``...567168`` (``float(2**60 + 1)`` converts to ``2**60``) — a VA or size
+    nobody wrote. Strings go through :func:`parse_int_literal`. Prefer this
     over a bare ``int()`` or ``try``/``except`` around ``int()`` at call sites.
     """
     kind = type(value)
@@ -4442,7 +4445,9 @@ def try_parse_int(value: Any, *, base: int = 10) -> int | None:
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value.is_integer() else None
+        if not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53:
+            return None
+        return int(value)
     try:
         return parse_int_literal(str(value), base=base)
     except ValueError:

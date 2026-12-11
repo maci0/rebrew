@@ -127,11 +127,16 @@ class AlignedMatcher(SequenceMatcher[str]):
 
     @override
     def get_matching_blocks(self) -> list[Match]:
-        """Equal blocks via LCSseq, cached; stdlib fallback when junk filtering applies."""
+        """Equal blocks via LCSseq, cached; stdlib fallback when junk filtering applies.
+
+        Returns a copy: the cached list is shared state, and a caller
+        mutating the returned list would corrupt every later read on this
+        (potentially worker-shared) aligner.
+        """
         if self.matching_blocks is not None:
-            return self.matching_blocks
+            return list(self.matching_blocks)
         if self.isjunk is not None or self.autojunk:
-            return super().get_matching_blocks()
+            return list(super().get_matching_blocks())
         blocks = [
             Match(op.src_start, op.dest_start, op.src_end - op.src_start)
             for op in LCSseq.opcodes(self.a, self.b)
@@ -146,7 +151,12 @@ class AlignedMatcher(SequenceMatcher[str]):
         # publish under free-threading.
         with _LAST_VISITS_LOCK:
             type(self).last_visits = visits
-        return blocks
+        return list(blocks)
+
+    @override
+    def get_opcodes(self) -> list[tuple[Any, ...]]:
+        """Difflib opcodes as a copy, so callers cannot mutate the cached list."""
+        return list(super().get_opcodes())
 
 
 def align_texts(target: list[str], candidate: list[str]) -> dict[str, int | float]:

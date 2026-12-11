@@ -217,6 +217,19 @@ def partition(
     )
     fallback = statistics.median(usable.values()) if usable else None
 
+    # All-zero loads (junit ``time="0"`` across the suite) never raise
+    # ``loads``, so picking keeps shard 0 and leaves the rest empty —
+    # pytest then exits "no tests collected" on those shards. Fall back
+    # to byte size like a missing weight map. Deciding before the fill
+    # avoids stat-ing every file only to discard a zeroed load map:
+    # with sanitized non-negative weights, a zero median plus an
+    # all-zero weight map means every resolved load would be zero.
+    # Median zero alone is not enough: a minority of positive weights
+    # under a zero median must keep balancing, so confirm all-zero.
+    if fallback == 0 and usable is not None and all(load == 0 for load in usable.values()):
+        usable = None
+        fallback = None
+
     # Resolve each path's load once: the size fallback is a ``stat`` syscall,
     # and the pick loop must not re-enter it after the sort key already did.
     file_loads: dict[Path, float] = {}
@@ -226,15 +239,6 @@ def partition(
         elif fallback is not None:
             file_loads[path] = fallback
         else:
-            file_loads[path] = float(path.stat().st_size)
-
-    # All-zero loads (junit ``time="0"`` across the suite, or a median of
-    # zeros) never raise ``loads``, so ``index(min(loads))`` keeps picking
-    # shard 0 and leaves the rest empty — pytest then exits "no tests
-    # collected" on those shards. Fall back to byte size like a missing
-    # weight map.
-    if file_loads and all(load == 0 for load in file_loads.values()):
-        for path in files:
             file_loads[path] = float(path.stat().st_size)
 
     # Min-heap of (load, shard index): the lowest index wins a tie, exactly

@@ -466,6 +466,30 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
     same way as ``ne_compare`` / ``merged_span_bytes``; when the probe is empty
     the chunked big-int XOR fallback keeps the same count.
     """
+    # Only byte-format contiguous buffers may take the lanes below: a
+    # strided memoryview raises BufferError in frombuffer/from_bytes, and
+    # a non-byte-format one counts elements while the lanes count bytes.
+    # Materializing via tobytes() keeps the byte contract for both. Any
+    # other bytes-like driver (``array`` of wider elements, ``bytearray``)
+    # goes through ``memoryview`` first: ``int.from_bytes`` on an
+    # ``array('H')`` would read element values, not their bytes, and the
+    # NumPy lane would read a different length than the span counts.
+    def _byte_view(buf: bytes | memoryview) -> bytes | memoryview:
+        if isinstance(buf, (bytes, bytearray)) and not isinstance(buf, memoryview):
+            # Fast path for the common bytes/bytearray callers: bytearray
+            # supports frombuffer/from_bytes as bytes; leave untouched.
+            return buf
+        view = buf if isinstance(buf, memoryview) else memoryview(buf)
+        if (
+            view.format not in (None, "B", "b", "c")
+            or not view.contiguous
+            or view.ndim != 1
+        ):
+            return view.tobytes()
+        return view
+
+    reference = _byte_view(reference)
+    built = _byte_view(built)
     span = max(len(reference), len(built))
     if len(reference) == len(built) and reference == built:
         return span, span
@@ -555,9 +579,13 @@ def find_built_image(root: Path, target_name: str, raw_link: Path | None = None)
     return direct if direct.is_file() else None
 
 
-def _display_built(root: Path, path: Path) -> str:
+def _display_built(root: Path, path: Path, *, resolved_root: Path | None = None) -> str:
+    # ``resolved_root`` lets a caller that displays several paths under one
+    # root (``attach_file_similarity``) pay the root ``resolve()`` once
+    # instead of per path; the per-path resolve stays (symlink-correct).
     try:
-        return path.resolve().relative_to(Path(root).resolve()).as_posix()
+        base = resolved_root if resolved_root is not None else Path(root).resolve()
+        return path.resolve().relative_to(base).as_posix()
     except ValueError:
         return str(path)
 
@@ -573,13 +601,16 @@ def attach_file_similarity(
     re-read the reference file for the section windows.
     """
     raw = getattr(cfg, "raw_link", None)
+    resolved_root = Path(cfg.root).resolve()
     built = find_built_image(cfg.root, cfg.target_name, raw)
     if built is None:
         # A configured raw_link never falls back to build/<target>, so a
         # missing one scores nothing at all.  Say so: the panel would
         # otherwise read as "not built yet" on a project that built fine.
         if raw is not None:
-            report.file_missing_raw_link = _display_built(cfg.root, Path(raw))
+            report.file_missing_raw_link = _display_built(
+                cfg.root, Path(raw), resolved_root=resolved_root
+            )
             log.warning(
                 "status: configured raw_link %s does not exist, no image "
                 "similarity score (not falling back to build/%s)",
@@ -598,7 +629,7 @@ def attach_file_similarity(
     matched, total = compare_file_bytes(reference, produced)
     report.file_matched_bytes = matched
     report.file_total_bytes = total
-    report.file_built = _display_built(cfg.root, built)
+    report.file_built = _display_built(cfg.root, built, resolved_root=resolved_root)
     largest = max(len(reference), len(produced))
     if getattr(cfg, "binary_format", "") == "ne" and largest > NE_CONTENT_MAX_IMAGE_BYTES:
         log.warning(
@@ -1209,6 +1240,15 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
             import itertools
 
             try:
+                # int64 lanes truncate floats and coerce bools silently, so
+                # only exact int pairs may take them; anything else (and
+                # over-int64 ints, via OverflowError below) keeps scalar.
+                if not all(
+                    len(pair) == 2 and type(lo) is int and type(hi) is int
+                    for pair in claimed
+                    for lo, hi in (pair,)
+                ):
+                    raise TypeError("non-int claim")
                 arr = np.fromiter(
                     itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
                 ).reshape(-1, 2)
@@ -1231,7 +1271,7 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
                     out_starts[1:] = starts[gap_idx + 1]
                     out_ends[:-1] = max_ends[gap_idx]
                 return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
-            except OverflowError, ValueError:
+            except OverflowError, ValueError, TypeError:
                 pass
     merged: list[tuple[int, int]] = []
     for lo, hi in sorted(claimed):
@@ -1873,7 +1913,16 @@ def collect_status(
     report.matched_bytes = matched_bytes
     report.naked_matched = naked_matched
     report.naked_bytes = naked_bytes
-    report.total_text_bytes = _text_size if text_section is not None else compute_text_size(cfg)
+    # ``loaded`` already parsed the target this run; its ``text_size`` is the
+    # same header read ``compute_text_size`` would re-pay (exists + layout
+    # header / LIEF parse) when ``target_binary`` failed. Sanitized like
+    # ``_text_size``: a corrupt bool/float/negative size reads as unknown.
+    if text_section is not None:
+        report.total_text_bytes = _text_size
+    elif loaded is not None:
+        report.total_text_bytes = _nonneg_int(loaded[1].text_size) or 0
+    else:
+        report.total_text_bytes = compute_text_size(cfg)
     # Functions nobody has started (not pseudo-functions, not library code).
     for va in ghidra_vas - existing.keys() - library_vas - pseudo_vas:
         span_va, size = _span(va, {})

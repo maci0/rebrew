@@ -48,6 +48,7 @@ lazy from rebrew.binsync.state import (
     result_paths,
     sync_health,
     sync_health_messages,
+    type_sync_records,
 )
 lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
@@ -523,7 +524,12 @@ def export_state(
         *func_entries,
         *catalog_func_entries,
     ]
-    local_records = local_sync_records(cfg, [*all_func_entries, *global_entries])
+    # Explicit type scan so ``local_records`` below is the projection the
+    # post-write health check reuses, not a second extraction.
+    shared_type_records = type_sync_records(cfg)
+    local_records = local_sync_records(
+        cfg, [*all_func_entries, *global_entries], type_records=shared_type_records
+    )
     from rebrew.binsync.state import load_binsync_comments
 
     def _remote_snapshot() -> tuple[
@@ -788,7 +794,10 @@ def export_state(
             )
             shared_records = remote_sync_records(cfg, outdir, local=local_records)
             acknowledge_sync(cfg, outdir, local_records, shared_records)
-            health = sync_health(cfg, outdir, local_records, shared_records)
+            # ``manifest.toml`` was just written with this hash in hand.
+            health = sync_health(
+                cfg, outdir, local_records, shared_records, content_hash=manifest_hash
+            )
 
         # Optional git commit (opt-in, after all writes including manifest)
         commit_hash: str | None = None

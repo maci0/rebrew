@@ -70,9 +70,21 @@ def defined_data_rows(cfg: Any, link_symbols: set[str], *, unique: bool = False)
     return sorted(rows, key=lambda row: (row.va, row.name))
 
 
-def symbolic_expression(value: int, rows: list[DataRow], starts: list[int]) -> str | None:
-    """``&name`` or ``((char *) &name + 0xOFF)`` for *value*, from the nearest row containing it."""
+def symbolic_expression(
+    value: int,
+    rows: list[DataRow],
+    starts: list[int],
+    ends_prefix_max: list[int] | None = None,
+) -> str | None:
+    """``&name`` or ``((char *) &name + 0xOFF)`` for *value*, from the nearest row containing it.
+
+    With *ends_prefix_max* (prefix-max of row ends, as in :func:`_containing_rows`)
+    the backward scan stops once every earlier row ends at or before *value*,
+    instead of walking all rows starting before *value* on a gap miss.
+    """
     for index in range(bisect.bisect_right(starts, value) - 1, -1, -1):
+        if ends_prefix_max is not None and ends_prefix_max[index] <= value:
+            break
         row = rows[index]
         if value < row.va + row.size:
             offset = value - row.va
@@ -257,7 +269,7 @@ def missing_relocations(
             if raw is None:
                 continue
             value = int.from_bytes(raw, "little")
-            expression = symbolic_expression(value, rows, row_starts)
+            expression = symbolic_expression(value, rows, row_starts, row_ends_prefix_max)
             if unique:
                 key = function, value
                 if (

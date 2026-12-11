@@ -39,6 +39,7 @@ lazy import sys
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
+lazy from fractions import Fraction
 lazy from typing import Any, Self
 
 # One BLAS thread, set at import before any workload imports numpy: the
@@ -160,6 +161,19 @@ def _sample_spread(samples: list[float] | list[bool], median: float) -> float:
     return (ordered[-1] - ordered[0]) / median
 
 
+def _exact_median(samples: list[int | float]) -> Fraction:
+    """Exact median of *samples* as a Fraction (floats read by exact value).
+
+    ``statistics.median`` routes the even-count average through float
+    division, losing units past 2**53; Fractions keep every stored unit.
+    """
+    ordered = sorted(Fraction(s) for s in samples)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
 def _samples_recompute_median(median: Any, samples: Any) -> bool:
     """True when *samples* is a non-empty list of finite positive numbers
     (bools excluded) whose median is *median*.
@@ -183,7 +197,13 @@ def _samples_recompute_median(median: Any, samples: Any) -> bool:
                 and s > 0
                 for s in samples
             )
-            and median == statistics.median(samples)
+            # Exact recomputation: ``statistics.median`` averages the two
+            # middle samples through float division, so past 2**53 the
+            # float median equates distinct exact medians (samples
+            # ``2**53, 2**53 + 2`` recompute a stored ``2**53``, and a
+            # float-stated ``2**53 + 1`` passes for the exact midpoint).
+            # Median of the stored values via exact Fraction arithmetic.
+            and _exact_median(samples) == median
         )
     except OverflowError:
         # Huge hand-edited ints past float range: isfinite raises instead
@@ -204,6 +224,29 @@ def _output_sha256(value: Any) -> str:
     """
     blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr).encode()
     return hashlib.sha256(blob).hexdigest()
+
+
+def clock_label() -> str:
+    """Live clock label for text tables: ``CLOCK`` re-probed per call.
+
+    Text (non-JSON) tables printed only ``[<build mode>]`` beside each
+    figure: on a host without ``RUSAGE_CHILDREN`` the table read as a
+    total-work verdict while ``child_cpu_counted=False`` lived only in
+    the JSON document and one probe-time stderr line. Naming the clock
+    in the table itself keeps a captured stdout table from crediting a
+    subprocess move as a speedup; counted hosts name the split exactly
+    as ``CLOCK`` does.
+    """
+    if _child_cpu_counted():
+        return (
+            "clock: process_time_ns (cpu, primary; child rusage beside, never summed),"
+            " perf_counter_ns (wall, regression veto); child_cpu_counted=True"
+        )
+    return (
+        "clock: process_time_ns self-only, child CPU NOT counted"
+        " (decides nothing on off-process work), perf_counter_ns (wall,"
+        " regression veto); child_cpu_counted=False"
+    )
 
 
 def git_provenance() -> dict[str, str]:
@@ -2648,6 +2691,8 @@ def main() -> int:
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )
+    if not args.json:
+        print(clock_label())
     report = {
         "schema": 1,
         "clock": CLOCK,

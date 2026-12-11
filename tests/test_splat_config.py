@@ -35,6 +35,10 @@ from rebrew.buildsys.splat_config import (
 runner = CliRunner()
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "splat_config"
+_WIN32_APP_YAML = FIXTURE_DIR / "win32_app.yaml"
+#: Fixture text read once at import; hypothesis draws and ``_stage_splat``
+#: reuse it instead of re-reading the same 1.25 KiB file per call.
+_WIN32_APP_TEXT = _WIN32_APP_YAML.read_text(encoding="utf-8")
 SYMBOL_FILES = ("symbol_addrs.txt", "undefined_funcs_auto.txt", "undefined_syms_auto.txt")
 
 IMAGE_BASE = 0x400000
@@ -158,7 +162,7 @@ def _stage_splat(tmp_path: Path) -> Path:
     for name in SYMBOL_FILES:
         shutil.copy2(FIXTURE_DIR / name, cfg_dir / name)
     yaml_path = cfg_dir / "win32_app.yaml"
-    yaml_path.write_text((FIXTURE_DIR / "win32_app.yaml").read_text(encoding="utf-8"))
+    yaml_path.write_text(_WIN32_APP_TEXT)
     (cfg_dir / "fixture.exe").write_bytes(_build_pe())
     return yaml_path
 
@@ -347,10 +351,10 @@ class TestYamlSubsetFuzz:
     ) -> None:
         """Mutations of the production splat fixture must parse into SplatConfig
         or raise ValueError — never an unhandled exception."""
-        fixture_path = FIXTURE_DIR / "win32_app.yaml"
+        fixture_path = _WIN32_APP_YAML
         if not fixture_path.is_file():
             pytest.skip("win32_app.yaml fixture not found")
-        content = bytearray(fixture_path.read_bytes())
+        content = bytearray(_WIN32_APP_TEXT.encode("utf-8"))
         for i, b in enumerate(noise[:n_flips]):
             idx = (b + i * 13) % len(content)
             content[idx] ^= 0xFF if b & 1 else (b or 1)
@@ -395,7 +399,7 @@ class TestParseSplatText:
         )
 
     def test_reads_an_anonymous_buffer_the_path_parser_cannot_resolve(self) -> None:
-        text = FIXTURE_DIR.joinpath("win32_app.yaml").read_text(encoding="utf-8")
+        text = _WIN32_APP_TEXT
         descriptor = os.memfd_create("splat-text", os.MFD_CLOEXEC)
         try:
             os.write(descriptor, text.encode())
@@ -451,7 +455,7 @@ class TestParseSplatText:
 
     @settings(max_examples=60, deadline=None)
     @given(st.text(max_size=400))
-    @example(text=FIXTURE_DIR.joinpath("win32_app.yaml").read_text(encoding="utf-8"))
+    @example(text=_WIN32_APP_TEXT)
     def test_arbitrary_text_is_a_model_or_a_value_error(self, text: str) -> None:  # type: ignore[misc]
         """Non-vacuity: random text never satisfies the required-field gate
         (0 accepted in 1000 draws), so without the fixture ``@example`` a

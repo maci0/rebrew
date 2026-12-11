@@ -31,8 +31,9 @@ PACKED = FIXTURES / "tc16_hello_lzexe.exe"
 ORIGINAL = FIXTURES / "tc16_hello.exe"
 
 
-def _header(path: Path) -> list[int]:
-    return list(struct.unpack_from("<14H", path.read_bytes(), 0))
+def _header(source: Path | bytes) -> list[int]:
+    data = source if isinstance(source, bytes | bytearray) else source.read_bytes()
+    return list(struct.unpack_from("<14H", data, 0))
 
 
 class TestDetection:
@@ -87,11 +88,12 @@ class TestUnpack:
         assert r.sp == ohead[8]
 
     def test_to_bytes_is_valid_mz(self) -> None:
-        out = unpack_lzexe(PACKED).to_bytes()
+        unpacked = unpack_lzexe(PACKED)
+        out = unpacked.to_bytes()
         assert out[:2] in (b"MZ", b"ZM")
         words = struct.unpack_from("<14H", out, 0)
         assert words[0x0C] == 0x1C  # lfarlc -> our reloc table position
-        assert words[4] * 16 + len(unpack_lzexe(PACKED).image) == len(out)
+        assert words[4] * 16 + len(unpacked.image) == len(out)
 
     def test_alloc_words_wrap_as_u16(self, tmp_path: Path) -> None:
         """minalloc/maxalloc are rebuilt with 16-bit wraparound like unlzexe's
@@ -114,28 +116,30 @@ class TestDecompress:
     def test_decompress_stream_offset(self) -> None:
         """The stream starts at 0x20 for a tiny pack (cparhdr=2, e_cs covers)."""
         data = PACKED.read_bytes()
-        ihead = _header(PACKED)
+        ihead = _header(data)
         # param block at CS:0000 -> inf[4] = compressed size in paragraphs
         fpos = (ihead[0x0B] + ihead[4]) * 16
         inf = struct.unpack_from("<8H", data, fpos)
         stream_off = (ihead[0x0B] - inf[4] + ihead[4]) * 16
         img = _decompress(data, stream_off)
-        ohead = _header(ORIGINAL)
-        assert img == ORIGINAL.read_bytes()[ohead[4] * 16 :]
+        orig = ORIGINAL.read_bytes()
+        ohead = _header(orig)
+        assert img == orig[ohead[4] * 16 :]
 
     def test_literals_then_matches(self) -> None:
         """Sanity: the fixture's first bytes are verbatim literals (control word
         of all-ones), and the stream ends with the 0-byte terminator."""
         data = PACKED.read_bytes()
-        ihead = _header(PACKED)
+        ihead = _header(data)
         fpos = (ihead[0x0B] + ihead[4]) * 16
         inf = struct.unpack_from("<8H", data, fpos)
         stream_off = (ihead[0x0B] - inf[4] + ihead[4]) * 16
         img = _decompress(data, stream_off)
         # First 16 literals are the original startup code copied verbatim
         # (the packer leaves the first block uncompressed).
-        ohead = _header(ORIGINAL)
-        orig_img = ORIGINAL.read_bytes()[ohead[4] * 16 :]
+        orig = ORIGINAL.read_bytes()
+        ohead = _header(orig)
+        orig_img = orig[ohead[4] * 16 :]
         assert img[:16] == orig_img[:16]
         assert len(img) > 1000
 
@@ -144,7 +148,8 @@ class TestCorruption:
     def test_truncated_file_raises_cleanly(self, tmp_path: Path) -> None:
         """A truncated LZEXE file must raise NotLzexeError (not struct.error /
         IndexError / silent garbage) so the CLI reports a clean error."""
-        data = PACKED.read_bytes()[: len(PACKED.read_bytes()) // 2]
+        packed = PACKED.read_bytes()
+        data = packed[: len(packed) // 2]
         f = tmp_path / "trunc.exe"
         f.write_bytes(data)
         with pytest.raises(NotLzexeError):

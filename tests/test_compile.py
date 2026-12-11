@@ -2878,6 +2878,104 @@ class TestPrecompileBatchParallel:
                 cleanup_batch_obj_dirs(only=reported)
         assert serial_keys is not None
 
+    def test_threaded_shared_file_fanout_matches_serial(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Two entries on one file across two groups: each keeps its group's object.
+
+        A shared ``.c`` stages once but must fan out to every entry naming
+        it; dropping the second entry of a staged file (or keying the fan-out
+        by file instead of entry) would hand one entry no object -- or the
+        sibling group's bytes -- under the threaded merge.  Serial and banded
+        runs must return the same ids with the same flags-derived bytes, and
+        the banded run must really use worker threads.
+        """
+        import threading
+
+        from rebrew.compiler.compile import cleanup_batch_obj_dirs, precompile_batch
+
+        rev = tmp_path / "src"
+        rev.mkdir()
+        for name in ("shared.c", "a.c", "b.c"):
+            (rev / name).write_text(f"int {Path(name).stem}(void){{return 1;}}\n", encoding="utf-8")
+
+        def _fake_batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                obj.write_bytes(b" ".join(f.encode() for f in flags) or b"noflags")
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
+        _patch_posix_batch_toolchain(monkeypatch, keep_cflags=True)
+
+        def _entry(name: str, cflags: str, symbol: str) -> Any:
+            return SimpleNamespace(
+                filepath=name, toolchain="", cflags=cflags, module="", symbol=symbol
+            )
+
+        entries = [
+            _entry("shared.c", "-O1", "first"),
+            _entry("shared.c", "-O1", "second"),
+            _entry("a.c", "-O1", "a"),
+            _entry("shared.c", "-O2", "other_group"),
+            _entry("b.c", "-O2", "b"),
+        ]
+        main_thread = threading.get_ident()
+        seen_by_jobs: dict[int, list[tuple[str, ...]]] = {}
+        bytes_by_jobs: dict[int, dict[int, bytes]] = {}
+        for jobs in (2, 1):
+            worker_threads: set[int] = set()
+            seen_groups: list[tuple[str, ...]] = []
+            lock = threading.Lock()
+            real_batch = _fake_batch
+
+            def _spy(
+                spec,
+                src_names,
+                flags,
+                workdir,
+                mounts,
+                timeout,
+                image_id=None,
+                *,
+                _threads=worker_threads,
+                _seen=seen_groups,
+                _lock=lock,
+                _real=real_batch,
+            ):
+                with _lock:
+                    _threads.add(threading.get_ident())
+                    _seen.append(tuple(src_names))
+                return _real(spec, src_names, flags, workdir, mounts, timeout, image_id)
+
+            monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _spy)
+            cfg = _batch_cfg(tmp_path, rev, default_jobs=jobs)
+            reported: list[Path] = []
+            out = precompile_batch(cfg, entries, lasting=reported)
+            try:
+                assert sorted(seen_groups) == [("a.c", "shared.c"), ("b.c", "shared.c")]
+                # Planted fault: staging shared.c once per group must not
+                # collapse its two -O1 entries into one result.
+                assert {id(entries[0]), id(entries[1])} <= set(out)
+                if jobs > 1:
+                    assert worker_threads - {main_thread}, "banded run used no worker threads"
+                got = {e.symbol: Path(out[id(e)]).read_bytes() for e in entries}
+                assert b"O1" in got["first"] and b"O2" not in got["first"]
+                assert b"O1" in got["second"] and b"O2" not in got["second"]
+                assert b"O1" in got["a"] and b"O2" not in got["a"]
+                assert b"O2" in got["other_group"] and b"O1" not in got["other_group"]
+                assert b"O2" in got["b"] and b"O1" not in got["b"]
+                seen_by_jobs[jobs] = list(seen_groups)
+                bytes_by_jobs[jobs] = got
+            finally:
+                cleanup_batch_obj_dirs(only=reported)
+        assert seen_by_jobs[2] == seen_by_jobs[1] or sorted(seen_by_jobs[2]) == sorted(
+            seen_by_jobs[1]
+        )
+        assert bytes_by_jobs[2] == bytes_by_jobs[1]
+
 
 class TestPrecompileBatchCleanup:
     def test_partial_batch_returns_only_objects_emitted_by_this_run(

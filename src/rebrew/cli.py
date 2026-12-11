@@ -1950,10 +1950,28 @@ def parse_va(va_str: str, *, json_mode: bool = False) -> int:
     Always interprets as base-16 (with or without ``0x`` prefix).  A bad
     argument is a usage error — exit ``EXIT_ERROR`` (2), not ``EXIT_MISMATCH``
     (1), so scripts can distinguish "bad invocation" from "needs code work".
+
+    A value past the signed-64-bit VA bound (``VA_MAX``) is likewise a
+    usage error: downstream stores clamp or reject past it, so accepting
+    ``0x1_0000_0000_0000_0000`` here would invent an address no consumer
+    can hold.  Significant digits are bounded before ``int()`` so a
+    5000-digit hex string exits as a bad VA instead of tripping the
+    interpreter's digit limit inside ``parse_int_literal``.
     """
-    try:
-        va = parse_int_literal(va_str, base=16)
-    except ValueError:
+    from rebrew.workspace.va import VA_MAX
+
+    stripped = va_str.strip()
+    digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
+    if digits[:2].lower() == "0x":
+        digits = digits[2:]
+    if len(digits.lstrip("0")) > 16:
+        va = -1
+    else:
+        try:
+            va = parse_int_literal(va_str, base=16)
+        except ValueError:
+            va = -1
+    if va > VA_MAX:
         va = -1
     if va < 0:
         error_exit(

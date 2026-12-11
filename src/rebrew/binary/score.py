@@ -17,6 +17,7 @@ Usage:
 
 from __future__ import annotations
 
+lazy from itertools import pairwise
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -169,20 +170,67 @@ def _pct_text(same: int, compared: int) -> str:
 
 def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) -> dict[str, Any]:
     """Same-offset matches overall and per reference section window."""
+    # One whole-image pass serves both the per-section windows and the file
+    # totals: the old code rescanned the compared sections plus the whole
+    # file (up to 2x the image bytes), each pass re-counting the same bytes.
+    # ``_count_window`` is additive over disjoint ranges, so section counts
+    # are the sub-sums of the file pass split at each section boundary.
+    windows: list[tuple[str, int, int]] = []
+    for name in _COMPARED:
+        section = reference_sections.get(name)
+        if section is None:
+            continue
+        windows.append((name, section.file_offset, section.file_offset + section.raw_size))
+    # Split points partition [0, len(reference)) at every clipped window edge
+    # (and at len(built), where matched bytes stop and only missing-byte
+    # informative counts accrue -- see _reference_window).
+    file_stop = len(reference)
+    edges = {0, file_stop}
+    if 0 <= len(built) <= file_stop:
+        edges.add(len(built))
+    for _, start, end in windows:
+        edges.add(min(max(start, 0), file_stop))
+        edges.add(min(max(end, 0), file_stop))
+    ordered = sorted(edges)
+
+    # Per-interval additive counts over [a, b): _count_window clips to the
+    # shorter buffer, so intervals at/past len(built) contribute only the
+    # missing tail, counted directly (nonzero reference bytes).
+    interval_counts: list[tuple[int, int, int]] = []
+    for a, b in pairwise(ordered):
+        if a >= b:
+            interval_counts.append((0, 0, 0))
+            continue
+        if a < len(built):
+            same, info_same, info_comp = _count_window(reference, built, a, b)
+            # _count_window clips stop to len(built); the missing tail of
+            # this interval (beyond built, below reference) still counts as
+            # informative-compared, matching _reference_window.
+            tail_from = max(a, len(built))
+            if tail_from < b:
+                info_comp += (b - tail_from) - reference[tail_from:b].count(0)
+            interval_counts.append((same, info_same, info_comp))
+        else:
+            interval_counts.append((0, 0, (b - a) - reference[a:b].count(0)))
+
+    def _sum_window(start: int, end: int) -> tuple[int, int, int, int]:
+        lo = min(max(start, 0), file_stop)
+        hi = min(max(end, 0), file_stop)
+        same = info_same = info_comp = 0
+        for (a, b), (s, i, c) in zip(pairwise(ordered), interval_counts, strict=True):
+            if a >= lo and b <= hi:
+                same += s
+                info_same += i
+                info_comp += c
+        return same, info_same, info_comp, max(0, hi - lo)
+
     sections: dict[str, dict[str, int]] = {}
     total = 0
     compared = 0
     info_total = 0
     info_compared = 0
-    for name in _COMPARED:
-        section = reference_sections.get(name)
-        if section is None:
-            continue
-        start = section.file_offset
-        end = start + section.raw_size
-        same, informative_same, informative_compared, clipped = _reference_window(
-            reference, built, start, end
-        )
+    for name, start, end in windows:
+        same, informative_same, informative_compared, clipped = _sum_window(start, end)
         sections[name] = {
             "same": same,
             "compared": clipped,
@@ -193,9 +241,7 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
         compared += clipped
         info_total += informative_same
         info_compared += informative_compared
-    file_same, file_info_same, file_info_compared, file_compared = _reference_window(
-        reference, built, 0, len(reference)
-    )
+    file_same, file_info_same, file_info_compared, file_compared = _sum_window(0, len(reference))
     return {
         "same": total,
         "compared": compared,

@@ -131,12 +131,14 @@ def variants(decl: str) -> list[tuple[str, str]]:
     """Candidate rewrites of one declaration, as (label, text).
 
     Pure in *decl*; memoized because a multi-round sweep re-asks for every
-    unchanged declaration each round. Callers must not mutate the result.
+    unchanged declaration each round. Returns a copy: the cached list is
+    shared across concurrent sweeps, so handing it out would let one
+    caller's mutation corrupt every other caller's view.
     """
     with _variants_cache_lock:
         hit = _variants_cache.get(decl)
-    if hit is not None:
-        return hit
+        if hit is not None:
+            return list(hit)
     body = _strip_literals(decl).strip()
     out = []
     for label, pat, repl in QUALIFIERS:
@@ -151,11 +153,11 @@ def variants(decl: str) -> list[tuple[str, str]]:
         # A peer may have published this key while we derived; keep one.
         hit = _variants_cache.get(decl)
         if hit is not None:
-            return hit
+            return list(hit)
         while len(_variants_cache) >= _VARIANTS_CACHE_MAX:
             _variants_cache.pop(next(iter(_variants_cache)), None)
         _variants_cache[decl] = out
-    return out
+    return list(out)
 
 
 def function_span(lines: list[str], symbol: str) -> tuple[int, int]:

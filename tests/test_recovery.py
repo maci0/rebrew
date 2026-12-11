@@ -1311,7 +1311,7 @@ def test_schema_v7_backup_verifies_and_restores(
     assert result.exit_code == 0, result.output
     database = restored / DATABASE_FILENAME
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
     store = metadata_store(restored / "rebrew-functions.toml", backend="sqlite", root=restored)
     assert store.read("test")["GAME.0x1000"]["size"] == 4
 

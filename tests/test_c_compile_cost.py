@@ -170,6 +170,10 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     measured = {flag for flag in c_compile_cost._WARNING_FLAGS if flag.startswith("-W")}
     tool = _tool_text()
     measured |= {token.strip('",') for token in tool.split() if token.strip('",').startswith("-W")}
+    # Non-vacuity: an empty shipped/measured set (a helper rename breaking
+    # the text scrape) satisfies ``shipped <= measured`` checking nothing.
+    assert shipped, "no -W flags scraped from the shipped helper; subset check would be vacuous"
+    assert measured, "no -W flags in the measured set; subset check would be vacuous"
     assert shipped <= measured
     assert '"-U_FORTIFY_SOURCE"' in tool or "'-U_FORTIFY_SOURCE'" in tool
     assert c_compile_cost._SHIPPED_O2_OBJECT_FLAGS == (
@@ -189,6 +193,9 @@ def test_measured_flags_match_shipped_warning_set() -> None:
         for token in unopt_recipe.replace("\\\n", " ").split()
         if token.startswith("-W") and not token.startswith("-Wl,")
     }
+    assert gate_warnings, (
+        "no -W flags in c-unoptimized-check recipe; subset checks would be vacuous"
+    )
     assert gate_warnings <= measured
     fast_compile = makefile.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
     # First cc -O0 -c line only (the object compile), not the thinner link smoke.

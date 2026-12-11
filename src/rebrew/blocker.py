@@ -166,6 +166,15 @@ def blocker_set(
         # would render as "−5B diff — try flag sweep".
         if delta_int < 0:
             error_exit(f"Invalid --delta value: {delta!r} (must be >= 0)", json_mode=json_output)
+        # A hex delta past the interpreter digit limit parses into a huge
+        # int (base 16 is exempt from that limit) whose decimal rendering
+        # then crashes JSON/TOML writers. No function extent exceeds
+        # signed 64-bit bytes, so bound it like naming._bounded_int.
+        if delta_int > (1 << 63) - 1:
+            error_exit(
+                f"Invalid --delta value: {delta!r} (must be <= {2**63 - 1})",
+                json_mode=json_output,
+            )
     module, va_int = resolve_function(cfg, function, va, json_output)
 
     payload: dict[str, Any] = {

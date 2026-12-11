@@ -2169,3 +2169,33 @@ def test_stub_parameters_do_not_count_toward_borland_warning_limit() -> None:
     content = generate_stubs(["_f"], {"f": parse_extern_decl("extern int f(int a, int b);")})
     assert "#ifdef __BORLANDC__\n#pragma warn -par\n#endif" in content
     assert content.index("#pragma warn -par") < content.index("int __cdecl f(")
+
+
+def test_concurrent_run_builds_do_not_corrupt_cmake_and_exclude(tmp_path: Path) -> None:
+    """Two builds on one root must serialize: racing the backup/recover renames
+    left ``CMakeLists.txt`` blanked and errored, interleaving the ``.off`` move."""
+    import threading
+
+    from rebrew.buildsys.gen_stubs import _run_build
+
+    cmake = tmp_path / "CMakeLists.txt"
+    cmake.write_text('set(LINK_STUBS "link_stubs.c")\n', encoding="utf-8")
+    stub = tmp_path / "link_stubs.c"
+    stub.write_text("int something = 1;\n", encoding="utf-8")
+    errors: list[BaseException] = []
+
+    def _go() -> None:
+        try:
+            _run_build(tmp_path, "true", stub, "LINK_STUBS", json_mode=True)
+        except BaseException as exc:  # record every thread failure
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_go) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not errors, errors
+    assert cmake.read_text(encoding="utf-8") == 'set(LINK_STUBS "link_stubs.c")\n'
+    assert stub.read_text(encoding="utf-8") == "int something = 1;\n"
+    assert not (tmp_path / "CMakeLists.txt.gen-stubs.orig").exists()

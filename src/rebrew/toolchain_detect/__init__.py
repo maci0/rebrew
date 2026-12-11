@@ -343,16 +343,9 @@ def _detect_toolchain_core(
     # No built-in unpacker — point the user at finding an unpacked copy.
     # Packed stays None (not determined) when a probe could not read the file.
     if not info.packed:
-        head: bytes | None
-        try:
-            with open(path, "rb") as fh:
-                head = fh.read(0x400)
-        except OSError as exc:
-            # Packed stays undetermined (None); log at debug so an unreadable
-            # file does not read as "scanned, not packed" when debugging why
-            # detection said nothing about packing.
-            logger.debug("PKLITE probe failed for %s: %s", path, exc)
-            head = None
+        # ``raw`` already holds the file (or b"" on a read failure, whose
+        # slice is empty rather than PKLITE): no reopen for the head probe.
+        head = raw[:0x400] if raw else None
         if head is not None and b"PKLITE" in head:
             info.packed, info.packer = True, "pklite"
             info.add(

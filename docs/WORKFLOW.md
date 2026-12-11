@@ -65,7 +65,7 @@ rebrew binary asm show 0x00401000
 
 ### 4. Implement the function
 
-Use the compiler’s dialect. For MSVC 6, use C89 and the [matching patterns](CODEGEN_PATTERNS.md).
+Use the compiler's dialect. For MSVC 6, use C89 and the [matching patterns](CODEGEN_PATTERNS.md).
 
 ### 5. Test the match
 

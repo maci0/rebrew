@@ -303,24 +303,47 @@ class TestMissingExtrasWarning:
             count = len(key_pattern.findall(source))
             assert count == 1, f"_GATED_FILES repeats {module!r} ({count} keys)"
 
-        probes = {
-            module: re.compile(rf'(?:importorskip|find_spec)\(\s*["\']{re.escape(module)}["\']')
-            for module in modules
-        }
+        # One combined probe: a regex search per module rescaned every test
+        # file once per gated module. Group 1 names the module found.
+        probe = re.compile(
+            r'(?:importorskip|find_spec)\(\s*["\']('
+            + "|".join(re.escape(module) for module in modules)
+            + r')["\']'
+        )
         from tools.coverage_shards import discover_test_files
 
         expected: dict[str, set[str]] = {module: set() for module in modules}
-        # Read each test file once and reuse the bytes for the ast.parse
-        # whole-module-gate scan below, instead of two full directory reads.
-        file_texts: dict[Path, str] = {}
+        # One pass per file: the gated scan, plus the ast.parse below only for
+        # files that mention importorskip at all (the column-0 check needs a
+        # tree; parsing the whole directory for the rare gated file is the
+        # old two-pass shape).
+        import ast
+
+        unlisted: set[str] = set()
+        listed = set(modules)
         for path in discover_test_files(_ROOT / "tests"):
             if path.name == Path(__file__).name:
                 continue
             text = path.read_text(encoding="utf-8")
-            file_texts[path] = text
-            for module, pattern in probes.items():
-                if pattern.search(text):
-                    expected[module].add(path.stem)
+            for module in probe.findall(text):
+                expected[module].add(path.stem)
+            if "importorskip" not in text:
+                continue
+            tree = ast.parse(text, filename=str(path))
+            for node in tree.body:
+                value: ast.expr | None = None
+                if isinstance(node, ast.Expr | ast.Assign | ast.AnnAssign):
+                    value = node.value
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "importorskip"
+                    and value.args
+                    and isinstance(value.args[0], ast.Constant)
+                    and isinstance(value.args[0].value, str)
+                    and value.args[0].value.split(".", 1)[0] not in listed
+                ):
+                    unlisted.add(f"{path.name}: {value.args[0].value}")
         # ``test_pytest_workers`` / ``test_package_metadata`` mention the gate
         # strings in prose and ``_warn_missing_test_extras`` mocks but gate
         # nothing; drop them.
@@ -339,26 +362,6 @@ class TestMissingExtrasWarning:
         # it and reads as full green (``test_drift`` on capstone did). Only
         # column-0 calls count: a per-test ``importorskip`` still collects its
         # test and ``-rs`` names it.
-        import ast
-
-        unlisted: set[str] = set()
-        listed = set(modules)
-        for path, text in file_texts.items():
-            tree = ast.parse(text, filename=str(path))
-            for node in tree.body:
-                value: ast.expr | None = None
-                if isinstance(node, ast.Expr | ast.Assign | ast.AnnAssign):
-                    value = node.value
-                if (
-                    isinstance(value, ast.Call)
-                    and isinstance(value.func, ast.Attribute)
-                    and value.func.attr == "importorskip"
-                    and value.args
-                    and isinstance(value.args[0], ast.Constant)
-                    and isinstance(value.args[0].value, str)
-                    and value.args[0].value.split(".", 1)[0] not in listed
-                ):
-                    unlisted.add(f"{path.name}: {value.args[0].value}")
         assert not unlisted, (
             "whole-module importorskip gates on modules missing from "
             "_MISSING_GROUPS (add the module there and to _GATED_FILES, "

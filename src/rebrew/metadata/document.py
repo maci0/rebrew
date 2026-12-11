@@ -282,6 +282,8 @@ def clear_metadata_doc_cache(
     unit into a sidecar decode, passing a TOML-parse regression unseen.
     The digest sidecar and stat memo go too: a surviving digest sidecar
     lets the next read skip hashing the store bytes it claims to time.
+    The parsed-TOML-member memo and stamp-parse memo go too: a surviving
+    member lets the next load reuse the parse instead of re-parsing.
     """
     global _METADATA_DOC_PUBLISH_SEQ
     sidecars: list[Path] = []
@@ -309,6 +311,14 @@ def clear_metadata_doc_cache(
         sidecar.unlink(missing_ok=True)
     if cold:
         clear_digest_memo()
+        # Parsed-member memo and stamp parses survive a cold doc clear,
+        # so the next load reuses them instead of re-parsing; a cold
+        # claimant timed those hits as cold work. Clear through storage,
+        # mirroring clear_digest_memo's no-import-if-absent rule.
+        from rebrew.metadata.storage import clear_store_parsed_members
+
+        clear_store_parsed_members()
+        _parse_iso_stamp.cache_clear()
 
 
 def copy_file_index(

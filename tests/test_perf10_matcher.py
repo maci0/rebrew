@@ -180,6 +180,67 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert matcher_bench.main(["--compare", str(report)]) == 1
 
 
+def test_main_compare_exits_nonzero_on_wall_only_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted sleep/lock shape: CPU tight flat at 1s, wall tight doubled
+    # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
+    # wiring its wall verdict keys to the CPU values passes it while a
+    # wall-only regression reads inconclusive (exit 0). Pin the veto here.
+    import hashlib
+    import json as _json
+    import platform as _platform
+    import sys
+
+    tight_old = [900_000_000, 1_000_000_000, 1_100_000_000]
+    tight_wall = [1_900_000_000, 2_000_000_000, 2_100_000_000]
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "wall_ns": {"median": 2_000_000_000, "samples": tight_wall},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight_wall)},
+            "output_sha256": matcher_bench.EXPECTED_DIGEST[wl["name"]],
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        tuple((lambda n=n: {"name": n}) for n in matcher_bench.EXPECTED_DIGEST),
+    )
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    own = Path(matcher_bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _old(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "wall_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight_old)},
+            "output_sha256": digest,
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": matcher_bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": matcher_bench.HASH_RANDOMIZATION,
+        "hash_seed": matcher_bench.HASH_SEED,
+        "child_cpu_counted": matcher_bench._child_cpu_counted(),
+        "clock": matcher_bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            wl_name: _old(digest) for wl_name, digest in matcher_bench.EXPECTED_DIGEST.items()
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    assert matcher_bench.main(["--compare", str(report)]) == 1
+
+
 def test_score_candidate_workload_never_masks_registers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

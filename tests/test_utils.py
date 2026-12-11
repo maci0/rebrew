@@ -1886,6 +1886,17 @@ class TestTryParseInt:
         assert try_parse_int(float("nan")) is None
         assert try_parse_int(None) is None
 
+    def test_rejects_float_past_exact_int_range(self) -> None:
+        from rebrew.utils import try_parse_int
+
+        # Past 2**53 a float cannot name every integer: int(float(2**60 + 1))
+        # is 2**60, so the conversion invents a VA/size nobody wrote.
+        assert try_parse_int(float(2**53)) == 2**53
+        assert try_parse_int(float(2**53 + 2)) is None
+        assert try_parse_int(12345678901234567890.0) is None
+        assert try_parse_int(1e308) is None
+        assert try_parse_int(-(2.0**54)) is None
+
     def test_strings_go_through_parse_int_literal(self) -> None:
         from rebrew.utils import try_parse_int
 

@@ -33,9 +33,12 @@ dashboard and report from drifting apart.
 """
 
 import re
+from types import MappingProxyType
 
-#: Semantic name -> value for the shared chrome.
-TOKENS: dict[str, str] = {
+#: Semantic name -> value for the shared chrome. Published as a mapping
+#: proxy: dashboard/report threads read these tables concurrently, so a
+#: mutable dict would let one caller's write corrupt another's render.
+TOKENS = MappingProxyType({
     # text
     "ink": "#2a201a",
     "muted": "#3b322b",
@@ -86,10 +89,10 @@ TOKENS: dict[str, str] = {
     "leading-body": "1.5",
     # shape
     "radius": "2px",
-}
+})
 
 #: Status palette (relumea-brand): LIGHT mirrors web word tokens; TERMINAL balances black/white grounds. Keep verdicts, origin, activity, warnings semantically separate.
-LIGHT: dict[str, str] = {
+LIGHT = MappingProxyType({
     "exact": "#0f7a42",
     "reloc": "#00686e",
     "proven": "#265937",
@@ -107,9 +110,9 @@ LIGHT: dict[str, str] = {
     # SIZE_MISMATCH compiled, so it is not painted as the machine-error red:
     # the function map's legend lists it apart from "Compile error".
     "size": "#5a0220",
-}
+})
 
-TERMINAL: dict[str, str] = {
+TERMINAL = MappingProxyType({
     "exact": "#1e864f",
     "reloc": "#02828b",
     "proven": "#547f67",
@@ -123,9 +126,9 @@ TERMINAL: dict[str, str] = {
     "fail": "#bf544c",
     "size": "#e6036c",
     "warn": "#9a6d20",
-}
+})
 
-RICH_STYLES: dict[str, str] = {
+RICH_STYLES = MappingProxyType({
     "green": TERMINAL["exact"],
     "cyan": TERMINAL["live"],
     "blue": TERMINAL["near"],
@@ -141,7 +144,7 @@ RICH_STYLES: dict[str, str] = {
     "yellow bold": f"bold {TERMINAL['warn']}",
     "bold red": f"bold {TERMINAL['fail']}",
     "red bold": f"bold {TERMINAL['fail']}",
-}
+})
 
 #: The rebrew mark: the mascot's ``0x`` mug, in phosphor green on the harness
 #: leather (the ``ink`` token, so the tab and the page cannot drift apart).

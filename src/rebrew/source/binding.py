@@ -7,6 +7,7 @@ lazy import hashlib
 lazy import json
 lazy import re
 lazy import shlex
+lazy import threading
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -141,12 +142,56 @@ def supported_decorated_signature(prototype: str) -> bool:
 _GENERATED_NAME = re.compile(r"(?:fcn|sub|FUN)_([0-9A-Fa-f]{6,16})")
 
 
-def _is_call_target(binary: Path, va: int) -> bool:
-    """True when an x86 ``call rel32`` in a code section of *binary* lands on *va*.
+#: Verified ``call rel32`` targets per binary revision, keyed on stat
+#: identity (ino, size, mtime_ns, ctime_ns). One scan per revision serves
+#: every generated-name check; a bare per-VA probe reloaded the image and
+#: re-disassembled every code section per call. Bounded by entry count;
+#: a miss only rescans.
+_CALL_TARGETS_CACHE_MAX = 4
+_call_targets_cache: dict[tuple[int, int, int, int], tuple[frozenset[int], int]] = {}
+#: Guards ``_call_targets_cache``: pool workers (coverage/verify) call
+#: ``_is_call_target`` concurrently, and the unlocked check-then-store plus
+#: eviction loop raced (two threads could evict the same key, KeyError,
+#: or grow past the bound). Held only for dict ops, never across the scan.
+_call_targets_cache_lock = threading.Lock()
 
-    An inventory can miss functions; a direct call proves one starts there.
-    Non-x86 or unreadable images answer False.
+
+def _call_target_set(binary: Path) -> tuple[frozenset[int], int] | None:
+    """Verified ``call rel32`` targets in *binary* plus its address mask.
+
+    Returns None for a non-x86 or unreadable image. A path that cannot be
+    stat-ed (tests stub the loader) scans uncached so a stubbed image is
+    never pinned to a stale identity.
     """
+    try:
+        stat = binary.stat()
+    except OSError:
+        return _scan_call_targets(binary)
+    identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    with _call_targets_cache_lock:
+        cached = _call_targets_cache.get(identity)
+    if cached is not None:
+        return cached
+    scanned = _scan_call_targets(binary)
+    if scanned is None:
+        return None
+    try:
+        after = binary.stat()
+    except OSError:
+        return scanned
+    if (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) != identity:
+        return scanned
+    with _call_targets_cache_lock:
+        # Re-check under the lock: a peer may have published this identity
+        # while we scanned; last write wins with the same value.
+        _call_targets_cache[identity] = scanned
+        while len(_call_targets_cache) > _CALL_TARGETS_CACHE_MAX:
+            _call_targets_cache.pop(next(iter(_call_targets_cache)), None)
+    return scanned
+
+
+def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
+    """Scan *binary* once for its boundary-verified ``call rel32`` targets."""
     import capstone
 
     from rebrew.binary.analysis import capstone_handle
@@ -155,19 +200,19 @@ def _is_call_target(binary: Path, va: int) -> bool:
     try:
         info = load_binary(binary)
     except OSError, ValueError:
-        return False
+        return None
     arch_str = str(info.arch)
     if not arch_str.startswith("x86"):
-        return False
+        return None
     cs_arch, cs_mode = capstone_config_for(info)
     is_16 = cs_mode == capstone.CS_MODE_16
     addr_mask = 0xFFFFFFFFFFFFFFFF if cs_mode == capstone.CS_MODE_64 else 0xFFFFFFFF
-    va_masked = va & addr_mask
     md = capstone_handle(cs_arch, cs_mode, detail=False)
     chunk_size = 65536
     # Prefilter lanes are optional: without numpy the disasm scan alone is the
     # scalar reference. Route through the shared probe so tests can force either.
     np = None if is_16 else numpy_module()
+    found: set[int] = set()
 
     for section in info.sections.values():
         if not section.is_code_section:
@@ -176,6 +221,7 @@ def _is_call_target(binary: Path, va: int) -> bool:
         if sec_len < 3:
             continue
         data = info.data[section.file_offset : section.file_offset + sec_len]
+        candidates: set[int] | None = None
         if np is not None:
             # Skip hint only: a 64-bit all-ones Python mask overflows
             # ``int64 & mask``, and a VA outside int64 must not abort the scan.
@@ -192,10 +238,11 @@ def _is_call_target(binary: Path, va: int) -> bool:
                 targets = (section.va + e8_pos.astype(np.int64) + 5 + rels).astype(
                     np.uint64
                 ) & np.uint64(addr_mask)
-                if not np.any(targets == np.uint64(va_masked)):
+                candidates = {int(t) for t in np.unique(targets).tolist()}
+                if not candidates:
                     continue
             except OverflowError, ValueError, TypeError:
-                pass
+                candidates = None
         # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
         # An undecodable byte ends the section's scan, as one md.disasm pass
         # would: past it no instruction boundary is known (a false-negative limit).
@@ -218,15 +265,29 @@ def _is_call_target(binary: Path, va: int) -> bool:
                 # a low call target that passed the lane hint is dropped.
                 if mnem == "call" and op_str and (op_str.startswith("0x") or op_str[0].isdigit()):
                     try:
-                        if (int(op_str, 0) & addr_mask) == va_masked:
-                            return True
+                        target = int(op_str, 0) & addr_mask
                     except ValueError:
-                        pass
+                        continue
+                    if candidates is None or target in candidates:
+                        found.add(target)
                 next_pos = off + int(size)
             if next_pos <= pos or (next_pos < end and not carried):
                 break
             pos = next_pos
-    return False
+    return frozenset(found), addr_mask
+
+
+def _is_call_target(binary: Path, va: int) -> bool:
+    """True when an x86 ``call rel32`` in a code section of *binary* lands on *va*.
+
+    An inventory can miss functions; a direct call proves one starts there.
+    Non-x86 or unreadable images answer False.
+    """
+    scanned = _call_target_set(binary)
+    if scanned is None:
+        return False
+    targets, addr_mask = scanned
+    return (va & addr_mask) in targets
 
 
 def _rename_first_hint(cfg: ProjectConfig, name: str) -> str:

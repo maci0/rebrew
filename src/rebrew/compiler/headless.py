@@ -301,6 +301,20 @@ def _adopt(display: str, pid: int) -> bool:
     return True
 
 
+def environ_snapshot() -> dict[str, str]:
+    """One-generation copy of ``os.environ`` for a child process.
+
+    :func:`_adopt` and the spawn path publish ``XAUTHORITY`` and
+    ``REBREW_XVFB_DISPLAY`` as two writes under ``_XVFB_INIT_LOCK``; copying
+    the mapping unlocked can tear the pair (new display, previous cookie)
+    or raise ``RuntimeError: dictionary changed size during iteration``
+    when a peer publishes between items.  Callers that build one child env
+    from the process env take this snapshot instead.
+    """
+    with _XVFB_INIT_LOCK:
+        return dict(os.environ)
+
+
 def xvfb_cookie_for(display: str) -> str:
     """``XAUTHORITY`` recorded for *display*, or ``""`` when the pair disagrees.
 

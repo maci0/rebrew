@@ -642,7 +642,7 @@ def _cc_pin_index(
         with _CC_PIN_CACHE_LOCK:
             hit = _CC_PIN_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            return hit[1], _copy_source_key_index(hit[2])
+            return dict(hit[1]), _copy_source_key_index(hit[2])
     pins: dict[str, tuple[str | None, str]] = {}
     for entry in cc:
         pins[entry["file"]] = _extract_pin(_codegen_flags(entry["tokens"]))
@@ -651,7 +651,7 @@ def _cc_pin_index(
         with _CC_PIN_CACHE_LOCK:
             if key not in _CC_PIN_CACHE and len(_CC_PIN_CACHE) >= _GROUPS_CACHE_MAX:
                 _CC_PIN_CACHE.pop(next(iter(_CC_PIN_CACHE)))
-            _CC_PIN_CACHE[key] = (identity, pins, _copy_source_key_index(index))
+            _CC_PIN_CACHE[key] = (identity, dict(pins), _copy_source_key_index(index))
     return pins, index
 
 
@@ -869,7 +869,7 @@ def per_file_pin(
         with _LEGACY_PIN_CACHE_LOCK:
             hit = _LEGACY_PIN_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            pins = hit[1]
+            pins = dict(hit[1])
     if pins is None:
         recorded = _recorded_in_order(flags_make.read_text(encoding="utf-8", errors="replace"))
         # Keys embed relative source paths, e.g. ``CMakeFiles/dir/src/a/one.c.obj``
@@ -892,7 +892,7 @@ def per_file_pin(
             with _LEGACY_PIN_CACHE_LOCK:
                 if key not in _LEGACY_PIN_CACHE and len(_LEGACY_PIN_CACHE) >= _GROUPS_CACHE_MAX:
                     _LEGACY_PIN_CACHE.pop(next(iter(_LEGACY_PIN_CACHE)))
-                _LEGACY_PIN_CACHE[key] = (identity, pins)
+                _LEGACY_PIN_CACHE[key] = (identity, dict(pins))
     return pins.get(source_path.name + ".obj", (None, ""))
 
 
@@ -986,9 +986,7 @@ def _check_file_api(
     # exist but name none of the File API sources (stale or foreign tree).
     if checked == 0:
         against = (
-            str(build_ninja)
-            if build_ninja.is_file()
-            else str(build_dir / "compile_commands.json")
+            str(build_ninja) if build_ninja.is_file() else str(build_dir / "compile_commands.json")
         )
         return _check_result(
             "not-configured",
@@ -1179,8 +1177,7 @@ def check(
         # compile_commands.json. Route it there rather than refusing: the
         # File API path can only cross-check records this tree does not have.
         has_flags_make = any(
-            (d / "flags.make").is_file()
-            for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
+            (d / "flags.make").is_file() for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
         )
         if has_flags_make and not (build_dir / "build.ninja").is_file():
             pass

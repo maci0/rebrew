@@ -738,14 +738,18 @@ from the profile's declared target (catalogue row `arch`; `bits` from the
 registry where set, else the row) is `MISMATCH (writes <arch>/<bits>,
 declared <arch>/<bits>)` and fails regardless of its golden, since no target
 of the profile can match it (`msvc-9.0-sp1` wrote IA-64 objects under an x86
-name). 16-bit x86 profiles and other object formats are unchecked; withdrawn
-profiles are skipped. Recipes mask volatile fields such as COFF timestamps and
-Turbo C 2.0 / 3.1 COMENT ticks. Without a profile argument, the command
-iterates the built-in recipe table. An earlier local `borland-2.0` image
-differed from its recorded golden. After bumping a pinned source (new
-tarball/snapshot), `rebrew toolchain smoke --print-goldens` regenerates the
-masked hashes WITHOUT comparing: run it twice, confirm stable hashes, then
-paste them into `_SMOKE_GOLDEN`.
+name). 16-bit x86 profiles and other object formats are unchecked. A bare
+run skips withdrawn profiles and profiles with neither an image nor a
+vendored host tree, but a named withdrawn profile is refused and a named
+profile with neither an image nor a host tree fails as infrastructure; a
+run where every target is skipped fails with exit 2 instead of passing.
+Recipes mask volatile fields such as COFF timestamps and Turbo C 2.0 / 3.1
+COMENT ticks. Without a profile argument, the command iterates the built-in
+recipe table. An earlier local `borland-2.0` image differed from its
+recorded golden. After bumping a pinned source (new tarball/snapshot),
+`rebrew toolchain smoke --print-goldens` regenerates the masked hashes
+WITHOUT comparing: run it twice, confirm stable hashes, then paste them
+into `SMOKE_GOLDEN` in `src/rebrew/toolchain_cli/smoke.py`.
 
 For a new or overlay profile without a golden, select a compatible built-in
 recipe explicitly:
@@ -762,7 +766,9 @@ each compile so a stale object cannot pass.
 
 Exit code: `1` when an object mismatches its golden (image drift, the finding
 this gate surfaces), `2` when a toolchain could not run (missing image, docker
-timeout, no object). `--json` reports the same split in `{"results": …,
+timeout, no object), when a named profile has neither an image nor a vendored
+host tree, or when a run decides nothing because every target was skipped.
+`--json` reports the same split in `{"results": …,
 "passed": false}`.
 
 `rebrew toolchain vendor <name>` assembles the **host tree** from the image's

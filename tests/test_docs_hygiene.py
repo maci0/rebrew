@@ -30,7 +30,7 @@ from pathlib import Path
 
 from cli_json import cli_reference_text
 from stmt_walk import iter_statements
-from typer_command_cache import cached_command
+from typer_command_cache import cached_command, fresh_command
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS
 from rebrew.app.plugin import Panel
@@ -232,7 +232,7 @@ def test_every_cli_option_documented() -> None:
 
     from rebrew.app.main import app
 
-    root = cached_command(app)
+    root = fresh_command(app)
     reference = _cli_md()
     headings = list(_CLI_HEADING_RE.finditer(reference))
     global_options = {"--help", "--version", "--verbose", "--quiet"}

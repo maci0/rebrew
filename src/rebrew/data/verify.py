@@ -61,6 +61,7 @@ def verify_data_bytes(
     """
 
     scope = target_scope(cfg)
+    arch = getattr(cfg, "arch", "x86_32")
     db = load_data_document(metadata_path)
     matched = 0
     mismatched: list[dict[str, Any]] = []
@@ -86,7 +87,7 @@ def verify_data_bytes(
         if not fields.get("name"):
             continue
         name = str(fields["name"])
-        size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
+        size = data_symbol_size(fields, arch=arch)
         if "size" not in fields and "type" not in fields:
             size = sizes.get(va, 0)
         row: dict[str, Any] = {
@@ -96,9 +97,7 @@ def verify_data_bytes(
             "size": size,
             "status": "UNCHECKED",
         }
-        definition_hash = data_definition_hash(
-            module, va, fields, arch=getattr(cfg, "arch", "x86_32")
-        )
+        definition_hash = data_definition_hash(module, va, fields, arch=arch)
         row["definition_hash"] = definition_hash
         digest = hashlib.sha256(definition_hash.encode())
         for label, data in (("reference", expected.get(va)), ("built", actual.get(va))):

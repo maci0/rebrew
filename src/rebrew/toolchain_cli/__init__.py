@@ -623,11 +623,13 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew toolchain smoke --json\n\n"
-        "Compiles a fixed probe in each selected image and compares masked object hashes with recorded expectations."
+        "Compiles a fixed probe in each selected image and compares masked object hashes with recorded expectations. A bare run skips withdrawn and image-less profiles; a named withdrawn profile is refused and a named image-less profile fails. A run that decides nothing (every target skipped) fails instead of passing."
     ),
 )
 def smoke_cmd(
-    name: str | None = typer.Argument(None, help="Toolchain name; all image-backed by default"),
+    name: str | None = typer.Argument(
+        None, help="Toolchain name; omitted runs the built-in smoke recipes"
+    ),
     print_goldens: bool = typer.Option(
         False,
         "--print-goldens",
@@ -646,15 +648,28 @@ def smoke_cmd(
     Deterministic inputs: a FIXED work directory and a FIXED source mtime (the object metadata embeds both the source path and its modification time; fresh writes would break the golden hashes).
 
     --print-goldens recomputes the masked hashes WITHOUT comparing, so a maintainer who bumps a pinned toolchain source (new tarball/snapshot) can refresh the recorded expectations: run it, verify the new hashes are stable across a second run, then paste them in. --fixture selects another profile's smoke inputs for a named new or overlay profile; it is only accepted with --print-goldens and never supplies an expected hash for that profile.
+
+    A bare run skips withdrawn profiles and profiles with neither an image nor a vendored host tree; an explicit NAME for a withdrawn profile is refused, and an explicit NAME with neither an image nor a host tree fails as infrastructure. A run that decides nothing (every target skipped) fails with exit 2 instead of passing.
     """
     import os
 
-    from rebrew.compiler.toolchain import get_toolchain, image_runner_override
+    from rebrew.compiler.toolchain import ToolchainError, get_toolchain, image_runner_override
 
     if fixture is not None and (not print_goldens or name is None):
         error_exit(
             "--fixture requires a named toolchain and --print-goldens", json_mode=json_output
         )
+    if name is not None and fixture is None:
+        # A named withdrawn toolchain must not read as a skipped pass: the
+        # bare run skips withdrawn profiles (documented gate scope), but an
+        # explicit request for one decided nothing and must refuse, like
+        # pull/vendor.
+        try:
+            withdrawn = get_toolchain(name).withdrawn
+        except ToolchainError:  # unknown name: the loop below refuses it
+            withdrawn = ""
+        if withdrawn:
+            error_exit(f"toolchain {name!r} is withdrawn: {withdrawn}", json_mode=json_output)
     targets = [name] if name else sorted(smoke.SMOKE_GOLDEN)
     results: dict[str, str] = {}
     # Two failure kinds, two exit codes: a toolchain that cannot run at all
@@ -672,10 +687,18 @@ def smoke_cmd(
         for tool in targets:
             spec = get_toolchain(tool)
             if spec.withdrawn:
+                # Bare run only (an explicit named case refused above):
+                # documented gate scope, kept visible, never counted OK.
                 results[tool] = f"skip (withdrawn: {spec.withdrawn})"
                 continue
             if spec.image is None and spec.host_path is None:
-                results[tool] = "skip (no image, no vendored host tree)"
+                # Nothing to run: a named case decided nothing, so fail it
+                # as infrastructure instead of passing silently.
+                if name is not None:
+                    results[tool] = "FAIL (no image, no vendored host tree)"
+                    infra_ok = False
+                else:
+                    results[tool] = "skip (no image, no vendored host tree)"
                 continue
             recipe = smoke.SMOKE_GOLDEN.get(fixture or tool)
             if recipe is None:
@@ -760,6 +783,13 @@ def smoke_cmd(
             obj.unlink(missing_ok=True)
         # An infrastructure failure outranks a reproducibility finding: the
         # toolchain that could not run tells nothing about the others.
+        # Refuse a run that decided nothing: every target skipped (bare run
+        # over only withdrawn/no-image profiles) must not pass as
+        # byte-reproducible. Print-goldens values are decided hashes.
+        if not print_goldens and not any(
+            status == "OK" or status.startswith(("MISMATCH", "FAIL")) for status in results.values()
+        ):
+            infra_ok = False
         code = EXIT_ERROR if not infra_ok else (EXIT_OK if reproducible else EXIT_MISMATCH)
         if json_output:
             json_print(

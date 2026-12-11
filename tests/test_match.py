@@ -2329,6 +2329,9 @@ class TestMutationFocusWeights:
         from rebrew.matching.cli import mutation_focus_weights
 
         weights = mutation_focus_weights("equivalent")
+        # Non-vacuity: an empty weights map (a focus returning {}) passed
+        # the loop without checking a single operator name.
+        assert weights, "mutation_focus_weights('equivalent') is empty; check would be vacuous"
         defined = {fn.__name__ for fn in ALL_MUTATIONS}
         for op in weights:
             assert op in defined, f"{op} not in ALL_MUTATIONS"

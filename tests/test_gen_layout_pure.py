@@ -23,6 +23,9 @@ from rebrew.buildsys.gen_layout import (
 from rebrew.formats.pe_image import derive_link_options, parse_pe
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "mini_pe.exe"
+#: Fixture bytes read once at import; ``parse_pe`` calls reuse them instead
+#: of re-reading the same file per test.
+_FIXTURE_BYTES = _FIXTURE.read_bytes()
 
 
 class TestParsePe:
@@ -45,7 +48,7 @@ class TestParsePe:
     def test_zero_stack_reserve_is_not_treated_as_absent(self) -> None:
         """A reference whose SizeOfStackReserve is 0 is a real value, not a
         missing one: the option (and toml key) must still be derived."""
-        _, _, _, pe = parse_pe(_FIXTURE.read_bytes())
+        _, _, _, pe = parse_pe(_FIXTURE_BYTES)
         pe["stack_reserve"] = 0
         opts, toml = derive_link_options(pe)
         assert any(o.startswith("/STACK:0x0,") for o in opts)
@@ -62,7 +65,7 @@ class TestParsePe:
         assert "ordinal 42 of SHELL32.dll" in text
 
     def test_sections_and_imports(self) -> None:
-        sections, exports, imports, pe = parse_pe(_FIXTURE.read_bytes())
+        sections, exports, imports, pe = parse_pe(_FIXTURE_BYTES)
         assert [s.name for s in sections] == [".text"]
         assert exports == []
         assert len(imports) == 1
@@ -170,7 +173,7 @@ class TestEmitters:
 
 class TestDeriveLinkOptions:
     def test_mini_pe_delta_is_subsystem_only(self) -> None:
-        _, _, _, pe = parse_pe(_FIXTURE.read_bytes())
+        _, _, _, pe = parse_pe(_FIXTURE_BYTES)
         opts, toml = derive_link_options(pe)
         assert opts == ["/SUBSYSTEM:CONSOLE"]
         assert 'timestamp = "0x0"' in toml
@@ -214,7 +217,7 @@ class TestLinkSweepHelpers:
     def test_candidates_cover_alignment_probes(self) -> None:
         from rebrew.buildsys.link_sweep import _candidates
 
-        _, _, _, pe = parse_pe(_FIXTURE.read_bytes())
+        _, _, _, pe = parse_pe(_FIXTURE_BYTES)
         names = [c.name for c in _candidates(pe)]
         assert names[0] == "base"
         assert "align_0x1000" in names
@@ -229,7 +232,7 @@ class TestOftZeroFallback:
         empty `imports` list)."""
         import struct
 
-        data = bytearray(_FIXTURE.read_bytes())
+        data = bytearray(_FIXTURE_BYTES)
         e = struct.unpack_from("<I", data, 0x3C)[0]
         opt = e + 24
         optsz = struct.unpack_from("<H", data, e + 20)[0]
@@ -340,7 +343,7 @@ def _non_ascii_section_name() -> bytes:
     also valid UTF-8, which a decoder other than Latin-1 changes."""
     from rebrew.formats.pe_headers import pe_header
 
-    blob = bytearray(_FIXTURE.read_bytes())
+    blob = bytearray(_FIXTURE_BYTES)
     _e, _nsec, optsz, opt, _base = pe_header(bytes(blob))
     blob[opt + optsz : opt + optsz + 8] = b"\x01\x01\x01\xc2\x80\x00\x00\x00"
     return bytes(blob)
@@ -570,7 +573,7 @@ def test_parse_pe_examples_reach_their_documented_verdicts() -> None:
     the valid images parse (the non-ASCII name decodes Latin-1, not
     UTF-8) and the truncated optional header raises.
     """
-    for blob in (_FIXTURE.read_bytes(), _deep_pe(), _non_ascii_section_name()):
+    for blob in (_FIXTURE_BYTES, _deep_pe(), _non_ascii_section_name()):
         _exercise_parse_pe(blob)
     sections, _, imports, _pe = parse_pe(_non_ascii_section_name())
     assert [s.name for s in sections] == ["\x01\x01\x01Â\x80"]
@@ -584,7 +587,7 @@ def test_parse_pe_examples_reach_their_documented_verdicts() -> None:
 @example(_short_optional_header())
 @example(_deep_pe())
 @example(_non_ascii_section_name())
-@example(_FIXTURE.read_bytes())
+@example(_FIXTURE_BYTES)
 def test_parse_pe_shaped_bytes_hold_invariants(blob: bytes) -> None:
     """Header dimensions that reach the export and import walks stay well-typed.
 

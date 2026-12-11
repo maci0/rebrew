@@ -191,8 +191,10 @@ static json_object *load(const char *path) {
   }
   json_object *u = field(p, "user");
   keys(u, "|uid||gid|");
-  if (json_object_get_int(field(u, "uid")) != 1000 ||
-      json_object_get_int(field(u, "gid")) != 1000) {
+  /* get_int64, not get_int: uid 4294968296 (= 2^32+1000) truncates to
+   * 1000 in the 32-bit getter and would pass as the required identity. */
+  if (json_object_get_int64(field(u, "uid")) != 1000 ||
+      json_object_get_int64(field(u, "gid")) != 1000) {
     reject("process uid/gid (requires 1000)");
   }
   char **argv = strings(field(p, "args"));

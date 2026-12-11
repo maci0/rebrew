@@ -190,12 +190,14 @@ def _sig_entries(
             continue
         base = _sig_base(root)
         keys = (listed or {}).get(base)
+        # One walk serves both suffixes (``rglob("*")`` + suffix filter matches
+        # ``rglob("*<suffix>")`` exactly, directories included); the old code
+        # walked the sig tree twice when no index listed it.
+        source_keys: list[str] = (
+            [_sig_key(path, base) for path in base.rglob("*")] if keys is None else keys
+        )
         for suffix in (".sig", ".pat"):
-            found = (
-                [_sig_key(path, base) for path in base.rglob(f"*{suffix}")]
-                if keys is None
-                else [key for key in keys if key.endswith(suffix)]
-            )
+            found = [key for key in source_keys if key.endswith(suffix)]
             # Sorted by path components, as sorting the paths themselves orders them.
             for key in sorted(found, key=lambda k: k.split("/")):
                 parent, _, name = key.rpartition("/")
@@ -932,6 +934,7 @@ def arch_stride(arch: str) -> int:
     return _ARCH_STRIDE.get(arch, _FUNC_ALIGNMENT)
 
 
+_X86_STOPS: frozenset[str] = frozenset(("int3", "hlt", "ud2", ".byte"))
 _X86_32_ONE_BYTE_OPS: frozenset[int] = frozenset((*range(0x50, 0x60), 0x90, 0xC9))
 _X86_32_MODRM_OPS: frozenset[int] = frozenset(
     (
@@ -1105,7 +1108,7 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
         is_sh2 = arch == "sh2"
         is_fixed_width = is_mips or is_ppc or is_arm32 or is_arm64 or is_sh2
         is_x86 = not is_fixed_width
-        x86_stops = frozenset(("int3", "hlt", "ud2", ".byte"))
+        x86_stops = _X86_STOPS
         for chunk_limit in (128, 512, max_scan):
             chunk_end = min(offset + chunk_limit, scan_end)
             if pos >= chunk_end:

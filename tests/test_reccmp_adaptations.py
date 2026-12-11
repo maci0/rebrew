@@ -33,14 +33,14 @@ class TestSequenceMatcherWithPins:
         plain = difflib.SequenceMatcher(None, a, b, autojunk=False)
         assert [op.tag for op in m.get_opcodes()] == [op[0] for op in plain.get_opcodes()]
 
-    def test_invalid_pins_dropped(self) -> None:
-        m = SequenceMatcherWithPins("ab", "ab", [(99, 0), (0, 99), (1, 1)])
-        # Exact blocks: ``all(tag == "equal")`` without extent passes on
-        # a one-character diff that drops the surviving pin (1, 1).
-        assert [(op.tag, op.a_start, op.a_end, op.b_start, op.b_end) for op in m.get_opcodes()] == [
-            ("equal", 0, 1, 0, 1),
-            ("equal", 1, 2, 1, 2),
-        ]
+    def test_out_of_range_pin_refused(self) -> None:
+        # A pin outside either stream must fail closed: silently dropping
+        # it widens its island and can misalign later blocks, so a caller
+        # would read a verdict built on a pin it never kept.
+        with pytest.raises(ValueError, match="out of range"):
+            SequenceMatcherWithPins("ab", "ab", [(99, 0), (1, 1)])
+        with pytest.raises(ValueError, match="out of range"):
+            SequenceMatcherWithPins("ab", "ab", [(0, 99), (1, 1)])
 
     def test_non_monotonic_pins_raise(self) -> None:
         with pytest.raises(ValueError, match="monotonous"):

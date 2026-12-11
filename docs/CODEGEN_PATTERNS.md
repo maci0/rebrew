@@ -74,7 +74,7 @@ to see which of these apply.
 | Pattern | Effect | Solution |
 |---------|--------|----------|
 | Variable declaration order | Changes register allocation | Match Ghidra's variable order |
-| `for` vs `do-while` loops | The loop form can change where the condition is tested. Probe18’s plain `do-while` has no entry test and did not peel | Match the target’s control flow. See [codegen/RULES.md](codegen/RULES.md) F7 for the context-dependent Guild case |
+| `for` vs `do-while` loops | The loop form can change where the condition is tested. Probe18's plain `do-while` has no entry test and did not peel | Match the target's control flow. See [codegen/RULES.md](codegen/RULES.md) F7 for the context-dependent Guild case |
 | `char` vs `int` return type | `char` uses `mov al,N` (2B), `int` uses `mov eax,N` (5B) | Match target's return instruction size |
 | Store ordering | Controls parameter load scheduling | Match Ghidra's assignment order |
 | FPU operand order | `fld [a]; fmul [b]` vs `fld [b]; fmul [a]`, both mathematically equal but produce different bytes | Try swapping the source operands and compare the x87 sequence under the target flags |

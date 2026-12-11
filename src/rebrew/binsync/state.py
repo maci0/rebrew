@@ -740,7 +740,10 @@ def keys_by_va(records: dict[str, dict[str, Any]], kind: str) -> dict[int, str]:
 
 
 def local_sync_records(
-    cfg: ProjectConfig, entries: Sequence[Any] | None = None
+    cfg: ProjectConfig,
+    entries: Sequence[Any] | None = None,
+    *,
+    type_records: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Project native field values from the same annotations all sync paths use."""
     from rebrew.config import target_module
@@ -817,7 +820,9 @@ def local_sync_records(
                 fields["stack_vars"] = fields.get("stack_vars") or {}
                 fields["comments"] = fields.get("comments") or {}
         records[sync_key(kind, module, va)] = fields
-    records.update(type_sync_records(cfg))
+    # Callers that already hold a type scan (export/import pass their
+    # before-scan) reuse it instead of re-extracting every definition file.
+    records.update(type_records if type_records is not None else type_sync_records(cfg))
     return records
 
 
@@ -1158,6 +1163,7 @@ def sync_health(
     *,
     peer: bool = False,
     indexed: dict[int, Any] | None = None,
+    content_hash: str | None = None,
 ) -> dict[str, Any]:
     """Actionable freshness and field decisions shared by previews and sync commands.
 
@@ -1177,7 +1183,10 @@ def sync_health(
         issues.append("binary_mismatch")
     if manifest.get("metadata_schema") and manifest["metadata_schema"] != str(FORMAT_VERSION):
         issues.append("schema_mismatch")
-    if manifest.get("content_hash") and manifest["content_hash"] != artifact_hash(state_dir):
+    # ``content_hash`` lets a caller that just hashed (export's manifest
+    # write, import's origin read) reuse it instead of re-walking the tree.
+    current_hash = content_hash if content_hash is not None else artifact_hash(state_dir)
+    if manifest.get("content_hash") and manifest["content_hash"] != current_hash:
         issues.append("remote_changed_since_export")
     local_hash = records_hash(local)
     if manifest.get("input_hash") and manifest["input_hash"] != local_hash:

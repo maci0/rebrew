@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import cache
 
 import pytest
 
@@ -12,6 +13,13 @@ from rebrew.workspace.names import (
     is_data_address_name,
     is_placeholder_name,
 )
+
+
+@cache
+def _compiled(pattern: str) -> re.Pattern[str]:
+    """Published pattern compiled once; both rule tests compile the same string."""
+    return re.compile(pattern)
+
 
 #: Generated labels: one per pattern alternative, plus decorated and
 #: rebrew-generated spellings each pre-merge consumer relied on (BinSync
@@ -82,7 +90,7 @@ class TestIsPlaceholderName:
 
     def test_published_pattern_is_the_rule(self) -> None:
         """A client compiling the published string gets the same answers."""
-        compiled = re.compile(PLACEHOLDER_NAME_PATTERN)
+        compiled = _compiled(PLACEHOLDER_NAME_PATTERN)
         for name in PLACEHOLDERS + CHOSEN:
             assert (compiled.fullmatch(name) is not None) == is_placeholder_name(name), name
         assert PLACEHOLDER_NAME_PATTERN.startswith("^")
@@ -116,6 +124,6 @@ class TestIsDataAddressName:
         assert not is_data_address_name(name)
 
     def test_published_pattern_is_the_rule(self) -> None:
-        compiled = re.compile(DATA_ADDRESS_NAME_PATTERN)
+        compiled = _compiled(DATA_ADDRESS_NAME_PATTERN)
         for name in DATA_ADDRESS_NAMES + DATA_CHOSEN:
             assert (compiled.fullmatch(name) is not None) == is_data_address_name(name), name

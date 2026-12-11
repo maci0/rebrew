@@ -433,8 +433,11 @@ _NO_VA = 2**63
 
 
 def _norm_c(text: str) -> str:
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line.rstrip() for line in normalized.split("\n")]
+    # LF-only is the common case: the two CR scans copied the whole text
+    # before anything was trimmed (measured ~25% of this helper).
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
     start = 0
     while start < len(lines) and not lines[start]:
         start += 1

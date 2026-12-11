@@ -2894,6 +2894,69 @@ class TestFileSimilarity:
         scalar = sum(a == b for a, b in zip(reference, built, strict=False))
         assert compare_file_bytes(reference, built) == (scalar, max(len(reference), len(built)))
 
+    def test_compare_file_bytes_strided_and_typed_views_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Strided and non-byte-format views count their ``tobytes()`` bytes exactly.
+
+        ``compare_file_bytes`` materialises a strided or non-byte-format
+        memoryview via ``tobytes()`` before the lanes; a lane that counted
+        elements (a ``<H`` view) or raised ``BufferError`` (a ``[::2]``
+        view) instead of bytes would miscount matched bytes in status
+        accounting. Force each probe lane on both view kinds and pin the
+        count against a scalar walk over ``tobytes()``; counting elements
+        is a planted fault the compare must reject.
+        """
+        import random
+        import struct
+
+        import rebrew.utils as utils
+
+        rng = random.Random(43)
+        np_mod = pytest.importorskip("numpy")
+        threshold = 65536
+        # Strided byte views above and below the numpy threshold.
+        for size in (128, threshold + 33):
+            raw = rng.randbytes(2 * size + 11)
+            ref_view = memoryview(raw)[::2][:size]
+            built_bytes = bytearray(raw[::2][:size])
+            built_bytes[0] ^= 0xFF
+            built_raw = bytearray(2 * size)
+            built_raw[::2] = built_bytes
+            built_view = memoryview(bytes(built_raw))[::2][:size]
+            want = (
+                sum(a == b for a, b in zip(raw[::2][:size], built_view.tobytes(), strict=False)),
+                size,
+            )
+            assert want[0] == size - 1
+            for mod in (None, np_mod):
+                monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+                monkeypatch.setattr(utils, "_NUMPY_MOD", mod)
+                got = compare_file_bytes(ref_view, built_view)
+                assert got == want, (size, mod)
+                if want[0]:
+                    assert got != (want[0] - 1, want[1])
+
+        # Non-byte-format view: ``<H`` elements, counted as raw bytes.
+        words = [rng.randrange(1 << 16) for _ in range(40000)]
+        raw_t = struct.pack("<40000H", *words)
+        ref_typed = memoryview(raw_t).cast("H")
+        built_mut = bytearray(raw_t)
+        built_mut[0] ^= 0xFF
+        built_typed = memoryview(bytes(built_mut)).cast("H")
+        want_typed = (
+            sum(a == b for a, b in zip(raw_t, built_mut, strict=False)),
+            len(raw_t),
+        )
+        assert want_typed[0] == len(raw_t) - 1
+        for mod in (None, np_mod):
+            monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+            monkeypatch.setattr(utils, "_NUMPY_MOD", mod)
+            got = compare_file_bytes(ref_typed, built_typed)
+            assert got == want_typed, mod
+            if want_typed[0]:
+                assert got != (want_typed[0] - 1, want_typed[1])
+
     def test_floor_pct_does_not_round_up(self) -> None:
         report = StatusReport(file_matched_bytes=2, file_total_bytes=6)
         assert report.file_similarity_pct == 33.3

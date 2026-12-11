@@ -51,6 +51,7 @@ from tools.bench_hotpaths import (
     _GcFrozen,
     _self_cpu_ns,
     check_timed_medians,
+    clock_label,
     git_provenance,
     refuse_optimized_mode,
     refuse_random_hash_seed,
@@ -513,6 +514,7 @@ def main() -> int:
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
                 f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix}"
             )
+        print(clock_label())
     if saved is None:
         return 0
     return compare_exit_code(row["verdict"] for row in report["workloads"].values())

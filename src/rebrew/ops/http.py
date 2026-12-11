@@ -121,6 +121,20 @@ def _finite_count(value: Any) -> int:
     return max(value, 0)
 
 
+def _finite_latency_ms(value: Any) -> float:
+    """Latency figure as float, or 0.0 when corrupt: NaN/inf must not decide.
+
+    A torn or hand-edited per-op map (or a poisoned global max) otherwise
+    exports ``nan``/``inf`` Prometheus gauges, or round()/format() raises
+    out of /health and /metrics, reading as an unmeasured latency that
+    silently decides. 0.0 here is a labelled stand-in like
+    ``_finite_count``'s, never a measured instant sample.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if math.isfinite(value) and value >= 0 else 0.0
+
+
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
 #: completed reply a byte-identical retry replays.  ``fingerprint`` binds the
 #: key to its op/path and body so reuse with another request is refused.
@@ -691,7 +705,7 @@ class OpsServer(ThreadingHTTPServer):
                 "server_error_count": self._server_error_count,
                 "client_error_count": self._client_error_count,
                 "latency_ms_total": latency_ms_total,
-                "latency_ms_max": self._latency_ms_max,
+                "latency_ms_max": _finite_latency_ms(self._latency_ms_max),
                 "latency_ms_avg": (latency_ms_total / self._request_count)
                 if self._request_count
                 else 0.0,
@@ -1600,9 +1614,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "errors": snapshot["error_count"],
                     "server_errors": snapshot["server_error_count"],
                     "client_errors": snapshot["client_error_count"],
-                    "latency_ms_avg": round(snapshot["latency_ms_avg"], 3),
-                    "latency_ms_max": round(snapshot["latency_ms_max"], 3),
-                    "uptime_seconds": round(snapshot["uptime_seconds"], 3),
+                    "latency_ms_avg": round(_finite_latency_ms(snapshot["latency_ms_avg"]), 3),
+                    "latency_ms_max": round(_finite_latency_ms(snapshot["latency_ms_max"]), 3),
+                    "uptime_seconds": round(_finite_latency_ms(snapshot["uptime_seconds"]), 3),
                     "concurrency": server.concurrency,
                     "connections": snapshot.get("connections", 0),
                     "busy_refusals": snapshot.get("busy_refusals", 0),
@@ -1653,13 +1667,13 @@ class OpsHandler(BaseHTTPRequestHandler):
                 f"rebrew_ops_client_errors_total {snapshot['client_error_count']}",
                 "# HELP rebrew_ops_latency_ms_total Total latency of answered ops requests, in milliseconds.",
                 "# TYPE rebrew_ops_latency_ms_total counter",
-                f"rebrew_ops_latency_ms_total {snapshot['latency_ms_total']:.3f}",
+                f"rebrew_ops_latency_ms_total {_finite_latency_ms(snapshot['latency_ms_total']):.3f}",
                 "# HELP rebrew_ops_latency_ms_max Maximum latency of an answered ops request, in milliseconds.",
                 "# TYPE rebrew_ops_latency_ms_max gauge",
-                f"rebrew_ops_latency_ms_max {snapshot['latency_ms_max']:.3f}",
+                f"rebrew_ops_latency_ms_max {_finite_latency_ms(snapshot['latency_ms_max']):.3f}",
                 "# HELP rebrew_ops_uptime_seconds Seconds since the server started.",
                 "# TYPE rebrew_ops_uptime_seconds gauge",
-                f"rebrew_ops_uptime_seconds {snapshot['uptime_seconds']:.3f}",
+                f"rebrew_ops_uptime_seconds {_finite_latency_ms(snapshot['uptime_seconds']):.3f}",
                 "# HELP rebrew_ops_uptime_decides_nothing 1 when uptime_seconds is an unmeasured stand-in (bad clock) and must not decide server age.",
                 "# TYPE rebrew_ops_uptime_decides_nothing gauge",
                 f"rebrew_ops_uptime_decides_nothing {int(snapshot.get('uptime_decides_nothing', 0))}",
@@ -1711,7 +1725,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                     for i, bound in enumerate(LATENCY_BUCKETS_MS)
                 ),
                 f"rebrew_ops_latency_count {snapshot['request_count']}",
-                f"rebrew_ops_latency_sum {snapshot['latency_ms_total']:.3f}",
+                f"rebrew_ops_latency_sum {_finite_latency_ms(snapshot['latency_ms_total']):.3f}",
                 "# HELP rebrew_ops_per_op_requests_total Requests per op (bounded by the op set).",
                 "# TYPE rebrew_ops_per_op_requests_total counter",
                 *(
@@ -1733,13 +1747,13 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_per_op_latency_ms_total Total latency per op, in milliseconds.",
                 "# TYPE rebrew_ops_per_op_latency_ms_total counter",
                 *(
-                    f'rebrew_ops_per_op_latency_ms_total{{op="{op}"}} {entry["latency_ms"]:.3f}'
+                    f'rebrew_ops_per_op_latency_ms_total{{op="{op}"}} {_finite_latency_ms(entry["latency_ms"]):.3f}'
                     for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_latency_ms_max Maximum latency per op, in milliseconds.",
                 "# TYPE rebrew_ops_per_op_latency_ms_max gauge",
                 *(
-                    f'rebrew_ops_per_op_latency_ms_max{{op="{op}"}} {entry.get("latency_ms_max", 0.0):.3f}'
+                    f'rebrew_ops_per_op_latency_ms_max{{op="{op}"}} {_finite_latency_ms(entry.get("latency_ms_max", 0.0)):.3f}'
                     for op, entry in _sorted_per_op
                 ),
                 "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",

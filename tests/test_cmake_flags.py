@@ -221,6 +221,24 @@ def test_shared_source_flags_are_scoped_in_one_cmake_build(
     )
     assert configured.returncode == 0, configured.stdout + configured.stderr
     commands = json.loads((tmp_path / "build/compile_commands.json").read_text())
+    # Non-vacuity: an empty compile_commands (or one missing either scoped
+    # target) passed the loop below via only the else branch -- flags
+    # leaking between targets, the bug under test, went unasserted.
+    assert commands, "cmake produced no compile commands; scoped-flag checks would be vacuous"
+    seen_targets = {
+        label
+        for command in commands
+        if (
+            label := (
+                "server_build"
+                if "server_build.dir" in command["command"]
+                else "client_build"
+                if "client_build.dir" in command["command"]
+                else ""
+            )
+        )
+    } - {""}
+    assert seen_targets == {"server_build", "client_build"}, seen_targets
     for command in commands:
         argv = shlex.split(command["command"])
         if "server_build.dir" in command["command"]:

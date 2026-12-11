@@ -623,6 +623,12 @@ def clear_binary_cache() -> None:
     with _load_binary_lock:
         _load_binary_cache.clear()
         _load_binary_cache_bytes = 0
+        # IAT slots are keyed on the same file identity: a clear that kept
+        # them would serve slots scanned from the pre-clear bytes after a
+        # rewrite+clear. Lock order _load_binary_lock -> _iat_slot_lock is
+        # the only nesting (iat_slot_vas never takes the load lock).
+        with _iat_slot_lock:
+            _iat_slot_cache.clear()
 
 
 def _stat_matches(entry: BinaryInfo, stat: os.stat_result) -> bool:

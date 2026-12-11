@@ -3,9 +3,13 @@
 The binary-level analog of the per-function diff metrics: instead of scoring
 ONE function against the target (``rebrew similarity function``,
 ``rebrew diagnose near``, ``rebrew diff``),
-this aggregates the per-function structural signatures across EVERY function
+this aggregates the per-function structural signatures across every function
 of two binaries — the current project target vs another binary (a different
-game version, or a DLL+EXE pair sharing code).
+game version, or a DLL+EXE pair sharing code). A function whose bytes cannot
+be read or disassembled refuses the whole comparison: the CLI raises an
+error naming the missed addresses instead of scoring a partial side as a
+complete whole-binary comparison. (:func:`aggregate_similarity` itself still
+excludes ``signature is None`` rows; only the CLI loader refuses them.)
 
 For each function in binary A, the best-matching function in binary B is
 found from the same structural signatures ``rebrew similarity function`` and
@@ -370,8 +374,9 @@ def aggregate_similarity(
 
     *funcs_a* / *funcs_b* are lists of ``{"va", "size", "name", "signature"}``
     records (signature may be ``None`` for undecodable functions, which are
-    skipped).  Returns the aggregate dict (``overall`` byte-weighted 0-100,
-    ``mean``/``median``, threshold buckets with byte shares, and the
+    excluded from both sides).  Returns the aggregate dict (``overall``
+    byte-weighted 0-100, ``mean``/``median``, threshold buckets with byte
+    shares, and the
     *low_count* lowest-scoring A functions with their B match).
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
@@ -579,8 +584,8 @@ def _load_side(
     """Load ``{va, size, name, signature}`` records for one binary.
 
     Raises :class:`ValueError` when any inventory row with a usable VA and
-    size cannot be read: a partial side would still score, and that score
-    would read as a complete whole-binary comparison.
+    size cannot be read or disassembled: a partial side would still score,
+    and that score would read as a complete whole-binary comparison.
     """
     from rebrew.catalog import load_function_structure
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
@@ -617,6 +622,12 @@ def _load_side(
             skipped.append(va)
             continue
         sig = disasm_signature(code, va, cs_arch, cs_mode)
+        if sig is None:
+            # Undecodable bytes are as unreadable as a failed extract:
+            # keeping the row with signature=None lets aggregate_similarity
+            # drop it and score a partial side as a complete comparison.
+            skipped.append(va)
+            continue
         out.append({"va": va, "size": size, "name": str(f.get("name", "")), "signature": sig})
     if skipped:
         sample = ", ".join(f"{va:#x}" for va in skipped[:10])
@@ -735,7 +746,8 @@ app = typer.Typer(
         "[dim]Finds each function's best structural match with the size-less "
         "60/20/20 blend (histogram cosine, call agreement, branch agreement). "
         "Reports byte-weighted similarity and the lowest-scoring matches. "
-        "Requires the same architecture.[/dim]"
+        "Requires the same architecture. A function that cannot be read or "
+        "disassembled refuses the comparison instead of scoring a partial side.[/dim]"
     ),
 )
 

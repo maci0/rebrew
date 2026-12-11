@@ -11,7 +11,6 @@ Resolve the layout package, binary paths and image base from project config.
 
 from __future__ import annotations
 
-lazy import bisect
 lazy import json
 lazy from pathlib import Path
 lazy from typing import Any
@@ -184,13 +183,17 @@ def residue_report(
         ),
         key=lambda row: row[0],
     )
-    starts = [lo for lo, _size, _name in ordered]
     extents: list[tuple[int, int, str]] = []
-    for lo, size, name in ordered:
+    for idx, (lo, size, name) in enumerate(ordered):
         if extents and lo == extents[-1][0]:
             continue  # duplicate rows share a start; the first one owns it
-        nxt = bisect.bisect_right(starts, lo)
-        end = ordered[nxt][0] if nxt < len(starts) else lo + size
+        # ``ordered`` is sorted by lo, so the next distinct start is the
+        # extent end (bisect_right on ``starts`` resolves to the same row,
+        # skipping all same-lo duplicates).
+        nxt = idx + 1
+        while nxt < len(ordered) and ordered[nxt][0] == lo:
+            nxt += 1
+        end = ordered[nxt][0] if nxt < len(ordered) else lo + size
         extents.append((lo, end, name))
 
     # ``diffs`` is ascending, so each extent's share is two vectorized bisections.

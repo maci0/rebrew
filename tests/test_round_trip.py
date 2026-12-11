@@ -1775,6 +1775,15 @@ class TestFixHeaders:
         assert fields["subsystem_version_major"] == 4
         assert fields["subsystem_version_minor"] == 0
 
+        # Leading-zero padding past the int digit limit stays valid (the
+        # significant digits name the version); a huge significant
+        # component warns instead of building a giant int.
+        fields = LinkConfig(linker_version="0" * 5000 + "5.12").to_patch_fields()
+        assert fields["linker_version_major"] == 5
+        with pytest.warns(UserWarning, match="not a valid 'N.N' version"):
+            fields = LinkConfig(linker_version="9" * 5000 + ".1").to_patch_fields()
+        assert "linker_version_major" not in fields
+
 
 class TestPeHeaderFieldWidths:
     """Header fields are 1, 2, or 4 bytes wide; reads and writes must use

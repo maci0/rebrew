@@ -136,7 +136,13 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         if old_size == size and not interior and not containers:
             continue
         comparison = row.get("verification") or {}
-        data = extract_bytes_at_va(binary, va, size, trim_padding=False)
+        try:
+            data = extract_bytes_at_va(binary, va, size, trim_padding=False)
+        except ValueError:
+            # A stored size past the loader's per-read cap cannot be
+            # verified against the binary: this row reads unverified
+            # below instead of aborting the whole preview.
+            data = None
         if (
             not data
             or len(data) != size
@@ -147,11 +153,17 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             items.append({"va": f"0x{va:x}", "state": "unverified", "size": size})
             continue
         overhang = max([end, va + (old_size or 0), *(s + rows[s] for s in interior + containers)])
-        tail = (
-            extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)
-            if overhang > end
-            else b""
-        )
+        try:
+            tail = (
+                extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)
+                if overhang > end
+                else b""
+            )
+        except ValueError:
+            # An overhang past the loader's per-read cap (a corrupt
+            # inventory extent) reads as an unreadable tail below,
+            # not an abort of the whole preview.
+            tail = None
         padding = bytes(PADDING_BYTES) if binary.arch in {"x86_16", "x86_32", "x86_64"} else b""
         stripped = tail.lstrip(padding) if tail else b""
         first_code = len(tail) - len(stripped) if tail and stripped else None
@@ -310,22 +322,27 @@ def repair_inventory_extents(
             rows[va] = row
             row_vas.append(va)
         retired: list[dict[str, Any]] = []
+        # One index pass over every extent_history: the replayed-retirement
+        # probe below used to rescan all rows per missing VA (O(retire *
+        # rows * history)); membership in this set is the same test.
+        retired_vas: set[int] = set()
+        for retained in rows.values():
+            history = retained.get("extent_history")
+            if not isinstance(history, list):
+                continue
+            for item in history:
+                if not isinstance(item, dict):
+                    continue
+                retired_rec = item.get("retired")
+                if isinstance(retired_rec, dict) and type(retired_rec.get("va")) is int:
+                    retired_vas.add(retired_rec["va"])
         for va in sorted(retire_list):
             if va not in rows:
                 # Replayed retirement (retry after lost response, crash-
                 # restart): converge only when a retained row's
                 # extent_history records retiring this address; a mistyped
                 # address inside an extent is still refused.
-                if any(
-                    isinstance(history, list)
-                    and any(
-                        isinstance(item, dict)
-                        and isinstance(item.get("retired"), dict)
-                        and item["retired"].get("va") == va
-                        for item in history
-                    )
-                    for history in (r.get("extent_history") for r in rows.values())
-                ):
+                if va in retired_vas:
                     retired.append(
                         {
                             "va": f"0x{va:x}",
@@ -361,6 +378,10 @@ def repair_inventory_extents(
 
         merged: list[dict[str, Any]] = []
         _merged_tail_ids: set[int] = set()
+        # Sorted once; each merge deletes its tail from the list (O(n) memmove,
+        # no re-sort of every row per pair). Bisect positions stay valid
+        # because heads are never removed and tails are removed as we go.
+        _merge_vas = sorted(rows)
         for head_va, tail_va in merge_list:
             if head_va not in rows:
                 raise ValueError(f"merge address 0x{head_va:x} is absent from inventory")
@@ -404,16 +425,15 @@ def repair_inventory_extents(
                     f"merge head 0x{head_va:x}+{head_size} does not end at tail 0x{tail_va:x}"
                 )
             new_size = tail_va + tail_size - head_va
-            _sorted_vas = sorted(rows)
-            _nxt = bisect.bisect_right(_sorted_vas, head_va)
+            _nxt = bisect.bisect_right(_merge_vas, head_va)
             if (
-                _nxt < len(_sorted_vas)
-                and _sorted_vas[_nxt] != tail_va
-                and _sorted_vas[_nxt] < head_va + new_size
+                _nxt < len(_merge_vas)
+                and _merge_vas[_nxt] != tail_va
+                and _merge_vas[_nxt] < head_va + new_size
             ):
                 raise ValueError("merge must stop before the next inventory start")
-            _after = bisect.bisect_right(_sorted_vas, tail_va)
-            if _after < len(_sorted_vas) and tail_va + tail_size > _sorted_vas[_after]:
+            _after = bisect.bisect_right(_merge_vas, tail_va)
+            if _after < len(_merge_vas) and tail_va + tail_size > _merge_vas[_after]:
                 raise ValueError("merge must stop before the next inventory start")
             if not complete_span(head_va, new_size):
                 raise ValueError(
@@ -441,6 +461,7 @@ def repair_inventory_extents(
             # re-scan the whole document per pair (O(merges x rows)).
             _merged_tail_ids.add(id(tail_row))
             del rows[tail_va]
+            del _merge_vas[bisect.bisect_left(_merge_vas, tail_va)]
             merged.append(
                 {
                     "va": f"0x{head_va:x}",
@@ -457,13 +478,19 @@ def repair_inventory_extents(
         unknown = set(updates) - rows.keys()
         if unknown and not add_missing:
             raise ValueError(f"selected addresses are absent from inventory: {sorted(unknown)}")
+        _insert_at = 0
         for va in sorted(unknown):
             row = {"va": va, "size": 0, "name": f"fcn.{va:08x}"}
             rows[va] = row
             # Preserve the relative order and contents of every pre-existing row.
-            index = next((i for i, item_va in enumerate(row_vas) if item_va > va), len(document))
-            document.insert(index, row)
-            row_vas.insert(index, va)
+            # Admissions arrive ascending, so the insertion point only moves
+            # forward: advance a cursor instead of rescanning row_vas per VA
+            # (O(admissions x rows) on a large inventory).
+            while _insert_at < len(row_vas) and row_vas[_insert_at] <= va:
+                _insert_at += 1
+            document.insert(_insert_at, row)
+            row_vas.insert(_insert_at, va)
+            _insert_at += 1
         starts = sorted(rows)
         following = dict(zip(starts, [*starts[1:], None], strict=True))
         # Prefix-max of effective ends (admitted rows use their update size)
