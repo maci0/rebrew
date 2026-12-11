@@ -403,6 +403,12 @@ class TestGitExecOverrides:
             ["git", "-C", str(state), "config", "core.sshCommand", str(scripts["tree"])],
             check=True,
         )
+        # The other transport variables must not shadow the one under test:
+        # an ambient ``GIT_SSH_COMMAND`` (deploy key on this host) outranks
+        # ``GIT_SSH`` in git's own precedence and in ``_git_env`` alike, so
+        # the ``GIT_SSH`` case silently tested the ambient command instead.
+        for name in ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND"):
+            monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv(variable, str(scripts["operator"]))
         result = run_git(state, "ls-remote", url)
         assert result.returncode != 0
