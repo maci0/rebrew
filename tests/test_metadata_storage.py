@@ -587,8 +587,7 @@ class TestBackendContract:
             )
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
             before = connection.execute(
-                "SELECT revision FROM metadata_documents "
-                "WHERE path = 'rebrew-functions.toml'"
+                "SELECT revision FROM metadata_documents WHERE path = 'rebrew-functions.toml'"
             ).fetchone()[0]
         store.write_text(reviewed)
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
