@@ -86,7 +86,9 @@ MAX_CLUSTER_CANDIDATES = 4000
 
 #: Immediates and displacements normalised away before comparison: a thunk
 #: that jumps to 0x1000 and one that jumps to 0x2000 are the same thunk.
-_IMMEDIATE_RE = re.compile(r"\b(?:0x[0-9a-fA-F]+|\d+)\b")
+#: Optional leading sign collapses Capstone ``-1`` / ``+0x10`` to ``IMM``
+#: (same key the hand decoder writes for signed imm8), not ``-IMM``.
+_IMMEDIATE_RE = re.compile(r"[+-]?(?:0x[0-9a-fA-F]+|\d+)\b")
 
 
 # ---------------------------------------------------------------------------
@@ -180,14 +182,17 @@ def normalize_operands(op_str: str) -> str:
     """
     if not op_str:
         return ""
+    # Sole immediate (optional sign): Capstone jump/call targets and signed
+    # imm forms. Keep this ahead of the register stripper.
+    sole = op_str[1:] if op_str[0] in "+-" else op_str
     if (
-        len(op_str) > 2
-        and op_str[0] == "0"
-        and op_str[1] == "x"
+        len(sole) > 2
+        and sole[0] == "0"
+        and sole[1] == "x"
         and " " not in op_str
         and "," not in op_str
     ):
-        tail = op_str[2:]
+        tail = sole[2:]
         if tail.isascii() and tail.isalnum():
             try:
                 int(tail, 16)
@@ -379,15 +384,28 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
 
 
 def normalized_instructions(
-    code: bytes, va: int, cs_arch: int | str = DEFAULT_CS_ARCH, cs_mode: int | str = DEFAULT_CS_MODE
+    code: bytes,
+    va: int,
+    cs_arch: int | str = DEFAULT_CS_ARCH,
+    cs_mode: int | str = DEFAULT_CS_MODE,
+    *,
+    _via_full_capstone: bool = False,
 ) -> list[NormalizedInsn]:
-    """Disassemble *code* at *va* into normalized instructions."""
+    """Disassemble *code* at *va* into normalized instructions.
+
+    ``_via_full_capstone``: when True, skip the x86-32 hand decoder so a
+    caller can prove that path keeps Capstone's text, sizes and keys.
+    """
     if not code:
         return []
     arch = resolve_capstone(cs_arch)
     mode = resolve_capstone(cs_mode)
     md = capstone_handle(arch, mode)
-    if arch == resolve_capstone(DEFAULT_CS_ARCH) and mode == resolve_capstone(DEFAULT_CS_MODE):
+    if (
+        not _via_full_capstone
+        and arch == resolve_capstone(DEFAULT_CS_ARCH)
+        and mode == resolve_capstone(DEFAULT_CS_MODE)
+    ):
         return _x86_32_normalized_instructions(code, va, md)
     return [
         NormalizedInsn(
@@ -398,6 +416,44 @@ def normalized_instructions(
         )
         for address, size, mnemonic, op_str in md.disasm_lite(code, va)
     ]
+
+
+if __debug__:
+
+    def _check_x86_32_fast_normalize_matches_capstone() -> None:
+        # Hand decoder claims Capstone text/keys; re-check on every import so a
+        # Capstone, flag or decoder change cannot silently diverge.
+        cases = (
+            b"",
+            bytes.fromhex("558bec83ec04c9c3"),  # prologue + leave/ret
+            bytes.fromhex("5051c3"),  # push/push/ret
+            bytes.fromhex("4048c3"),  # inc/dec/ret
+            bytes.fromhex("e800000000c3"),  # call rel32
+            bytes.fromhex("e900000000c3"),  # jmp rel32
+            bytes.fromhex("eb00c3"),  # jmp rel8
+            bytes.fromhex("7400c3"),  # je rel8
+            bytes.fromhex("0f8400000000c3"),  # je rel32
+            bytes.fromhex("83c001c3"),  # add eax, 1
+            bytes.fromhex("83e8ffc3"),  # sub eax, -1
+            bytes.fromhex("8b4508c3"),  # mov eax, [ebp+8]
+            bytes.fromhex("8b45f8c3"),  # mov eax, [ebp-8]
+            bytes.fromhex("8901c3"),  # mov [ecx], eax
+            bytes.fromhex("85c0c3"),  # test eax, eax
+            bytes.fromhex("01c1c3"),  # add ecx, eax
+            bytes.fromhex("b801000000c3"),  # mov eax, 1 (Capstone fallback)
+            bytes.fromhex("ff1500004000c3"),  # call [abs32] (Capstone fallback)
+            b"\x90\x90\xc3",
+        )
+        for code in cases:
+            fast = normalized_instructions(code, 0x1000)
+            slow = normalized_instructions(code, 0x1000, _via_full_capstone=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"x86-32 fast normalize diverged from Capstone reference for "
+                    f"{code.hex()}: fast={fast!r} capstone={slow!r}"
+                )
+
+    _check_x86_32_fast_normalize_matches_capstone()
 
 
 # ---------------------------------------------------------------------------

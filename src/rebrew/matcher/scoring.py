@@ -1103,6 +1103,41 @@ def _mnemonic_edits(target: list[str], candidate: list[str]) -> tuple[int, int]:
     return total_diffed, longest_run
 
 
+if __debug__:
+
+    def _check_score_fast_paths_match_full() -> None:
+        # Identical-bytes and equal-mnemonic shortcuts claim exact Score
+        # equality with the full path; re-check on import so a flag or
+        # normalizer change cannot silently diverge.
+        identical = b"\x55\x8b\xec" + b"\x90" * 64
+        for relocs in (None, {}, {8: "x", 16: "y"}):
+            fast = score_candidate(identical, identical, relocs)
+            slow = score_candidate(identical, identical, relocs, _identical_fast_path=False)
+            if fast != slow:
+                raise AssertionError(
+                    f"identical-bytes fast path diverged from full score for "
+                    f"relocs={relocs!r}: fast={fast!r} full={slow!r}"
+                )
+        short = b"\x55\x8b\xec\xc3"
+        fast = score_candidate(short, short, {1: "x"})
+        slow = score_candidate(short, short, {1: "x"}, _identical_fast_path=False)
+        if fast != slow:
+            raise AssertionError(
+                f"identical-bytes short fast path diverged: fast={fast!r} full={slow!r}"
+            )
+        # Same mnemonics, different immediates: shortcut skips _mnemonic_edits.
+        a = bytes.fromhex("b801000000c3")  # mov eax, 1; ret
+        b = bytes.fromhex("b802000000c3")  # mov eax, 2; ret
+        fast = score_candidate(a, b, {})
+        slow = score_candidate(a, b, {}, _mnemonic_equal_fast_path=False)
+        if fast != slow:
+            raise AssertionError(
+                f"mnemonic-equal fast path diverged from full edits: fast={fast!r} full={slow!r}"
+            )
+
+    _check_score_fast_paths_match_full()
+
+
 def precompute_target(
     target_bytes: bytes, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
 ) -> tuple[bytes, list[str]]:
