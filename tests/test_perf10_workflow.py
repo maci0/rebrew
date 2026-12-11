@@ -146,6 +146,64 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert bench.main(["--compare", str(report)]) == 1
 
 
+def test_main_compare_exits_nonzero_on_wall_only_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted sleep/lock shape: CPU tight flat at 1s, wall tight doubled
+    # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
+    # wiring its wall verdict keys to the CPU values passes it while a
+    # wall-only regression reads inconclusive (exit 0). Pin the veto here.
+    import hashlib
+    import platform as _platform
+    import sys
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_wall = [1.9, 2.0, 2.1]
+    output = bench.EXPECTED["todo_rank"]["digest"]
+
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_median_seconds": 1.0,
+            "cpu_samples": tight_old,
+            "wall_median_seconds": 2.0,
+            "wall_samples": tight_wall,
+            "child_cpu_samples": [0.0] * len(tight_wall),
+            "output_sha256": output,
+            "cache_state": "cold: test stub",
+        }
+
+    monkeypatch.setattr(bench, "WORKLOADS", {"todo_rank": fake})
+    monkeypatch.setattr(bench, "EXPECTED", {"todo_rank": bench.EXPECTED["todo_rank"]})
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "todo_rank": {
+                "cpu_median_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_median_seconds": 1.0,
+                "wall_samples": tight_old,
+                "child_cpu_samples": [0.0] * len(tight_old),
+                "output_sha256": output,
+            }
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(json.dumps(baseline), encoding="utf-8")
+    assert bench.main(["--compare", str(report)]) == 1
+
+
 def test_measure_refuses_negative_cpu_median(monkeypatch: pytest.MonkeyPatch) -> None:
     # A backwards clock gave a negative median that ``not cpu_median``
     # accepted, so a rate over it read as a speedup. Refuse whole.

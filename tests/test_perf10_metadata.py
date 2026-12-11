@@ -214,6 +214,84 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert bench.main() == 1
 
 
+def test_main_compare_exits_nonzero_on_wall_only_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted sleep/lock shape: CPU tight flat at 1s, wall tight doubled
+    # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
+    # wiring its wall verdict keys to the CPU values passes it while a
+    # wall-only regression reads inconclusive (exit 0). Pin the veto here.
+    import hashlib
+    import platform as _platform
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_wall = [1.9, 2.0, 2.1]
+
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 1.0,
+                "cpu_samples": tight_old,
+                "wall_seconds_median": 2.0,
+                "wall_samples": tight_wall,
+                "child_cpu_samples": [0.0] * len(tight_wall),
+                "output_sha256": digest,
+            }
+
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _row(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_seconds_median": 1.0,
+            "cpu_samples": tight_old,
+            "wall_seconds_median": 1.0,
+            "wall_samples": tight_old,
+            "child_cpu_samples": [0.0] * len(tight_old),
+            "output_sha256": digest,
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "metadata_cold_load_validate": _row(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": _row(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(report)])
+    assert bench.main() == 1
+
+
 def _project(root: Path, backend: str) -> None:
     route = (
         'read_backends = ["sqlite", "toml"]\nwrite_backends = ["sqlite", "toml"]\n'
