@@ -243,7 +243,7 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
     # ``-O2`` matches the shipped helper's object flags; ``-O0`` keeps
     # ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs
     # ``-O``, and distro specs may still inject it).
-    mode_flags = list(_SHIPPED_O2_OBJECT_FLAGS) if mode == "-O2" else ["-U_FORTIFY_SOURCE"]
+    mode_flags = _SHIPPED_O2_OBJECT_FLAGS if mode == "-O2" else ("-U_FORTIFY_SOURCE",)
     cmd = [
         cc,
         mode,

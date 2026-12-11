@@ -380,7 +380,6 @@ QUERY_IF_BODY_RETURN = _q(
     "(if_statement condition: (parenthesized_expression) @cond consequence: (compound_statement) @if_body alternative: (else_clause (compound_statement) @else_body ) ) @expr"
 )
 QUERY_IF_STMT = _q("(if_statement) @if_stmt")
-# --- Queries for new mutations ---
 QUERY_BIN_COND_IF = _q(
     "(if_statement condition: (parenthesized_expression (binary_expression left: (_) @left right: (_) @right) @bin) consequence: (_) @body) @stmt"
 )

@@ -33,8 +33,6 @@ lazy from rebrew.matcher.mutations.runtime import (
     hoist_and_replace as _hoist_and_replace,
 )
 
-# --- Queries ---
-
 
 def _bin_op_q(op: str) -> LazyQuery:
     return LazyQuery(
@@ -267,8 +265,6 @@ def mut_zero_to_bitand(s: str, rng: random.Random) -> str | None:
 # ---------------------------------------------------------------------------
 # MSVC6 binary-cleanup mutations
 # ---------------------------------------------------------------------------
-
-# --- Queries ---
 
 _QUERY_IF_ELSE_FULL = LazyQuery(
     C_LANGUAGE,

@@ -42,19 +42,13 @@ def imports_payload(
     offset: int = 0,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    """Build the ``--json`` payload for ``rebrew binary imports list``.
+    """Core ``--json`` object for ``rebrew binary imports list``.
 
     Combines :func:`parse_imports` with the ``jmp dword ptr [iat]`` stub map
-    *stubs* (computed via :func:`find_import_stubs` when omitted) into the
-    importable object behind ``rebrew binary imports list --json``: one record
-    per imported API with a hex ``iat_va`` string and an ``ordinal`` (null when
-    the import is by name), a nullable hex ``hint_name_rva`` for PE named
-    imports, and one stub record per detected import thunk with a hex ``va``
-    string.  *offset* / *limit* page the import rows (sorted by ``iat_va``, as
-    the text list); ``count`` stays the unpaged total while stubs stay full.
-    The CLI adds ``offset`` / ``limit`` / ``truncated`` around this payload.
-    An unrecognized or unparseable binary yields empty ``imports`` / ``stubs``
-    lists, never an exception.
+    *stubs* (via :func:`find_import_stubs` when omitted). *offset* / *limit*
+    page import rows sorted by ``iat_va``; ``count`` is the unpaged total and
+    stubs stay full. The CLI wraps with ``offset`` / ``limit`` / ``truncated``.
+    Unparseable binaries yield empty lists, never an exception.
     """
     if stubs is None:
         stubs = find_import_stubs(binary_path)
@@ -292,16 +286,14 @@ def inspect_imports(
 
     if json_output:
         payload = imports_payload(binary, stubs, offset=offset, limit=limit)
-        paged = payload["imports"]
-        truncated = page_truncated(payload["count"], offset, len(paged))
         json_print(
             {
                 "binary": payload["binary"],
                 "count": payload["count"],
                 "offset": offset,
                 "limit": limit,
-                "truncated": truncated,
-                "imports": paged,
+                "truncated": page_truncated(payload["count"], offset, len(payload["imports"])),
+                "imports": payload["imports"],
                 "stubs": payload["stubs"],
             }
         )

@@ -858,51 +858,19 @@ class TestAllBatch:
         result = CliRunner().invoke(app, args)
         return result, calls
 
-    def test_all_with_source_arg_errors(self, monkeypatch, tmp_path: Path) -> None:
-        from types import SimpleNamespace as NS
-
-        from typer.testing import CliRunner
-
-        from rebrew.compare.near_diag import app
-
-        monkeypatch.setattr(
-            "rebrew.compare.near_diag.require_config",
-            lambda target=None, json_mode=False: NS(
-                root=tmp_path,
-                reversed_dir=tmp_path,
-                metadata_dir=tmp_path,
-                module="S",
-                source_ext=".c",
-                target_name="S",
-                target_binary=tmp_path / "x.exe",
-            ),
-        )
-        result = CliRunner().invoke(app, ["--all", "somefile.c"])
+    @pytest.mark.parametrize(
+        ("args", "needle"),
+        [
+            (["--all", "somefile.c"], "cannot be combined with --all"),
+            (["--all", "--va", "0x1000"], "--va cannot be combined with --all"),
+        ],
+    )
+    def test_all_rejects_combined_selectors(
+        self, monkeypatch, tmp_path: Path, args: list[str], needle: str
+    ) -> None:
+        result, _ = self._invoke(monkeypatch, tmp_path, args, annos=[], capture_batch=False)
         assert result.exit_code == 2
-        assert "cannot be combined with --all" in result.output
-
-    def test_all_with_va_errors(self, monkeypatch, tmp_path: Path) -> None:
-        from types import SimpleNamespace as NS
-
-        from typer.testing import CliRunner
-
-        from rebrew.compare.near_diag import app
-
-        monkeypatch.setattr(
-            "rebrew.compare.near_diag.require_config",
-            lambda target=None, json_mode=False: NS(
-                root=tmp_path,
-                reversed_dir=tmp_path,
-                metadata_dir=tmp_path,
-                module="S",
-                source_ext=".c",
-                target_name="S",
-                target_binary=tmp_path / "x.exe",
-            ),
-        )
-        result = CliRunner().invoke(app, ["--all", "--va", "0x1000"])
-        assert result.exit_code == 2
-        assert "--va cannot be combined with --all" in result.output
+        assert needle in result.output
 
     def test_batch_writes_blockers_for_each(self, monkeypatch, tmp_path: Path) -> None:
         annos = [

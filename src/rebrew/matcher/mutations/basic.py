@@ -108,8 +108,6 @@ lazy from rebrew.matcher.mutations.runtime import (
 )
 lazy from rebrew.utils import parse_c_integer_literal, split_source_lines
 
-# --- Mutations ---
-
 
 def _query_mut(
     s: str, rng: random.Random, query: LazyQuery, repl: Callable[[bytes, dict[str, ts.Node]], bytes]
