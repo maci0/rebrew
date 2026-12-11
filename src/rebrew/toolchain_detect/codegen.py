@@ -182,29 +182,34 @@ def count_const_hoists(text: bytes) -> int:
     """
     n = 0
     reg_field = {0xBB: 3, 0xBD: 5, 0xBE: 6, 0xBF: 7}  # opcode -> 89 /r reg field
-    get_reg = reg_field.get
-    # Precompute 89 store sites once; each hoist candidate then bisects its
-    # 32-byte window instead of rescanning it (was O(n * window)).
+    # ``bytes.find`` (C memmem) locates each opcode instead of a Python
+    # per-byte scan over the whole .text: candidate opcodes are sparse, so
+    # the hoist scan touches only their sites, not every byte.
     store_sites: list[tuple[int, int]] = []
-    for j in range(len(text) - 1):
-        if text[j] == 0x89:
-            rm = text[j + 1]
+    pos = text.find(b"\x89")
+    while pos >= 0:
+        # A trailing 0x89 has no ModRM byte; the per-byte scan stopped before it.
+        if pos + 1 < len(text):
+            rm = text[pos + 1]
             if (rm >> 6) != 3:
-                store_sites.append((j, (rm >> 3) & 7))
+                store_sites.append((pos, (rm >> 3) & 7))
+        pos = text.find(b"\x89", pos + 1)
     if not store_sites:
         return 0
     site_pos = [p for p, _ in store_sites]
     bisect_left = bisect.bisect_left
-    for i in range(len(text) - 5):
-        reg = get_reg(text[i])
-        if reg is None or text[i + 3] != 0 or text[i + 4] != 0:
-            continue
-        lo = bisect_left(site_pos, i + 5)
-        hi = bisect_left(site_pos, i + 5 + 32)
-        for k in range(lo, hi):
-            if store_sites[k][1] == reg:
-                n += 1
-                break
+    for opcode, reg in reg_field.items():
+        pos = text.find(bytes((opcode,)))
+        while pos >= 0:
+            # pos+4 < len(text) is the small-immediate test's in-range guard.
+            if pos + 5 < len(text) and text[pos + 3] == 0 and text[pos + 4] == 0:
+                lo = bisect_left(site_pos, pos + 5)
+                hi = bisect_left(site_pos, pos + 5 + 32)
+                for k in range(lo, hi):
+                    if store_sites[k][1] == reg:
+                        n += 1
+                        break
+            pos = text.find(bytes((opcode,)), pos + 1)
     return n
 
 

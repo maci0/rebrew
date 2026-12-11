@@ -1954,7 +1954,10 @@ def generate_stubs(
             lines.append("}")
         lines.append("")
 
-    if any(_WINAPI_MACRO_RE.search(line) for line in lines):
+    # One search over the joined text instead of a regex call per line:
+    # \b word boundaries mean a match never spans a newline, so this is the
+    # same predicate as the per-line ``any``.
+    if _WINAPI_MACRO_RE.search("\n".join(lines)):
         # Those words are macros. A definition that uses the bare word is a
         # syntax error unless this TU defines them.
         include_at = lines.index("#include <time.h>") + 1

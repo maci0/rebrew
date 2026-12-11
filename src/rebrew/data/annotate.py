@@ -21,7 +21,6 @@ lazy from rebrew.utils import (
     c_comment_safe,
     is_safe_c_ident,
     read_source_text,
-    split_source_lines,
     strip_generated_timestamp,
     try_parse_int,
 )
@@ -401,14 +400,15 @@ def _source_decls_by_va(
             # A skipped file drops its globals from the header; name it.
             log.warning("skipping unreadable source %s: %s", cfile, exc)
             continue
-        for line in split_source_lines(text):
-            m = _VA_COMMENT_RE.search(line)
-            if not m:
-                continue
+        # One regex pass over the whole text instead of a search per line:
+        # VA comments are sparse, so this avoids per-line call overhead on
+        # every source line. Line bounds come from the match offsets.
+        for m in _VA_COMMENT_RE.finditer(text):
             va = int(m.group(1), 16)
             if va in found:
                 continue
-            decl = line[: m.start()].strip().rstrip(";").strip()
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            decl = text[line_start : m.start()].strip().rstrip(";").strip()
             if not decl:
                 continue
             name, type_str = "", ""

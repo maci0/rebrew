@@ -1240,6 +1240,9 @@ def _parse_stub_globals(stub_file: Path) -> dict[str, tuple[str, int | None, str
     out: dict[str, tuple[str, int | None, str]] = {}
     text, _ = read_source_text(stub_file)
     for line in split_source_lines(text):
+        # The pattern requires ``=``; skip the regex on every other line.
+        if "=" not in line:
+            continue
         m = _STUB_DEF_RE.match(line)
         if not m:
             continue
