@@ -29,6 +29,9 @@ from rebrew.formats.coff import _coff_symbol_names, load_coff
 _FIXTURES = Path(__file__).parent / "fixtures"
 _MINI_OBJ = _FIXTURES / "mini.obj"
 _THUMB_ARM = _FIXTURES / "thumb_arm.o"
+# Fixture bytes read once per process; the mutated-seed test copies via bytearray(...).
+_MINI_OBJ_BYTES = _MINI_OBJ.read_bytes()
+_THUMB_ARM_BYTES = _THUMB_ARM.read_bytes()
 
 _SETTINGS = settings(max_examples=200, deadline=None)
 
@@ -77,7 +80,7 @@ class TestLoadCoffFuzz:
         self._assert_names_match_contract(symbols, names, _coff_symbol_names(data))
 
     def test_seed_corpus_mini_obj(self) -> None:
-        data = _MINI_OBJ.read_bytes()
+        data = _MINI_OBJ_BYTES
         out = _load_coff_or_none(data)
         assert out is not None
         _binary, symbols, names = out
@@ -85,7 +88,7 @@ class TestLoadCoffFuzz:
         self._assert_names_match_contract(symbols, names, _coff_symbol_names(data))
 
     def test_seed_corpus_thumb_arm_is_coff_none_but_arch_ok(self) -> None:
-        data = _THUMB_ARM.read_bytes()
+        data = _THUMB_ARM_BYTES
         # An ELF object is not a COFF object: load_coff must refuse it,
         # while object_arch still classifies it.
         assert load_coff(data) is None
@@ -97,7 +100,7 @@ class TestLoadCoffFuzz:
         st.integers(min_value=0, max_value=64),
     )
     def test_mutated_mini_obj_never_crashes(self, noise: bytes, flips: int) -> None:  # type: ignore[misc]
-        seed = bytearray(_MINI_OBJ.read_bytes())
+        seed = bytearray(_MINI_OBJ_BYTES)
         # Flip a handful of bytes at deterministic pseudo-random offsets
         # derived from the fuzzed noise, plus optionally truncate.
         if seed:
@@ -148,15 +151,15 @@ class TestObjectArchFuzz:
         assert object_arch(b".") is None
 
     def test_seed_corpus(self) -> None:
-        assert object_arch(_MINI_OBJ.read_bytes()) == ("x86_32", "little")
-        assert object_arch(_THUMB_ARM.read_bytes()) == ("arm32", "little")
+        assert object_arch(_MINI_OBJ_BYTES) == ("x86_32", "little")
+        assert object_arch(_THUMB_ARM_BYTES) == ("arm32", "little")
 
     @_SETTINGS
     @given(st.binary(max_size=256, min_size=1))
     def test_mutated_seed_never_crashes(self, noise: bytes) -> None:  # type: ignore[misc]
         from rebrew.formats.binary_loader import _arch_maps
 
-        seed = bytearray(_MINI_OBJ.read_bytes())
+        seed = bytearray(_MINI_OBJ_BYTES)
         for i, byte in enumerate(noise[: min(len(noise), 8)]):
             seed[(byte * 31 + i) % len(seed)] ^= 0xFF
         known_arches = set()
@@ -180,7 +183,7 @@ class TestLoadCoffPair:
 
     def test_archive_member_round_trip(self, tmp_path: Path) -> None:
 
-        member = _MINI_OBJ.read_bytes()
+        member = _MINI_OBJ_BYTES
         # Build a one-member ar archive around the seed object.
         header = (
             b"mini.obj/       "

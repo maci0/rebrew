@@ -1,6 +1,7 @@
 """Tests for rebrew.formats.pe_headers — PE header field read/patch/parity."""
 
 import random
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,9 @@ from rebrew.formats.pe_headers import (
 _FIXTURE = Path(__file__).parent / "fixtures" / "mini_pe.exe"
 
 
+@cache
 def _fixture() -> bytes:
+    """Fixture bytes, read once per process; callers copy before mutating."""
     return _FIXTURE.read_bytes()
 
 

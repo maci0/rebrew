@@ -29,6 +29,9 @@ from rebrew.formats.lzexe import (
 FIXTURES = Path(__file__).parent / "fixtures"
 PACKED = FIXTURES / "tc16_hello_lzexe.exe"
 ORIGINAL = FIXTURES / "tc16_hello.exe"
+# Fixture bytes read once per process; mutating callers copy via bytearray(...).
+_PACKED_BYTES = PACKED.read_bytes()
+_ORIGINAL_BYTES = ORIGINAL.read_bytes()
 
 
 def _header(source: Path | bytes) -> list[int]:
@@ -50,7 +53,7 @@ class TestDetection:
 
     def test_header_shape_mismatch_not_lzexe(self, tmp_path: Path) -> None:
         # An MZ header with lfarlc != 0x1c must not be detected.
-        data = bytearray(PACKED.read_bytes())
+        data = bytearray(_PACKED_BYTES)
         data[0x18:0x1A] = struct.pack("<H", 0x40)  # lfarlc -> 0x40
         f = tmp_path / "bad_lfarlc.exe"
         f.write_bytes(data)
@@ -67,8 +70,8 @@ class TestUnpack:
         r = unpack_lzexe(PACKED)
         assert r.version == 91
 
-        orig = ORIGINAL.read_bytes()
-        ohead = _header(ORIGINAL)
+        orig = _ORIGINAL_BYTES
+        ohead = _header(_ORIGINAL_BYTES)
         o_image = orig[ohead[4] * 16 :]
         assert r.image == o_image
 
@@ -81,7 +84,7 @@ class TestUnpack:
 
     def test_entry_and_stack_restored(self) -> None:
         r = unpack_lzexe(PACKED)
-        ohead = _header(ORIGINAL)
+        ohead = _header(_ORIGINAL_BYTES)
         assert r.cs == ohead[0x0B]
         assert r.ip == ohead[0x0A]
         assert r.ss == ohead[7]
@@ -99,7 +102,7 @@ class TestUnpack:
         """minalloc/maxalloc are rebuilt with 16-bit wraparound like unlzexe's
         WORD math; a packed minalloc smaller than the stub's reserve must not
         make ``to_bytes`` fail on a negative header word."""
-        data = bytearray(PACKED.read_bytes())
+        data = bytearray(_PACKED_BYTES)
         struct.pack_into("<H", data, 0x0A, 0)  # packed minalloc = 0
         packed = tmp_path / "min0.exe"
         packed.write_bytes(bytes(data))
@@ -115,21 +118,21 @@ class TestUnpack:
 class TestDecompress:
     def test_decompress_stream_offset(self) -> None:
         """The stream starts at 0x20 for a tiny pack (cparhdr=2, e_cs covers)."""
-        data = PACKED.read_bytes()
+        data = _PACKED_BYTES
         ihead = _header(data)
         # param block at CS:0000 -> inf[4] = compressed size in paragraphs
         fpos = (ihead[0x0B] + ihead[4]) * 16
         inf = struct.unpack_from("<8H", data, fpos)
         stream_off = (ihead[0x0B] - inf[4] + ihead[4]) * 16
         img = _decompress(data, stream_off)
-        orig = ORIGINAL.read_bytes()
+        orig = _ORIGINAL_BYTES
         ohead = _header(orig)
         assert img == orig[ohead[4] * 16 :]
 
     def test_literals_then_matches(self) -> None:
         """Sanity: the fixture's first bytes are verbatim literals (control word
         of all-ones), and the stream ends with the 0-byte terminator."""
-        data = PACKED.read_bytes()
+        data = _PACKED_BYTES
         ihead = _header(data)
         fpos = (ihead[0x0B] + ihead[4]) * 16
         inf = struct.unpack_from("<8H", data, fpos)
@@ -137,7 +140,7 @@ class TestDecompress:
         img = _decompress(data, stream_off)
         # First 16 literals are the original startup code copied verbatim
         # (the packer leaves the first block uncompressed).
-        orig = ORIGINAL.read_bytes()
+        orig = _ORIGINAL_BYTES
         ohead = _header(orig)
         orig_img = orig[ohead[4] * 16 :]
         assert img[:16] == orig_img[:16]
@@ -148,7 +151,7 @@ class TestCorruption:
     def test_truncated_file_raises_cleanly(self, tmp_path: Path) -> None:
         """A truncated LZEXE file must raise NotLzexeError (not struct.error /
         IndexError / silent garbage) so the CLI reports a clean error."""
-        packed = PACKED.read_bytes()
+        packed = _PACKED_BYTES
         data = packed[: len(packed) // 2]
         f = tmp_path / "trunc.exe"
         f.write_bytes(data)
@@ -158,7 +161,7 @@ class TestCorruption:
     def test_midstream_corruption_raises_or_detects(self, tmp_path: Path) -> None:
         """Deleting bytes mid-stream must not produce a silent success —
         either detection rejects the file or the unpack raises cleanly."""
-        data = bytearray(PACKED.read_bytes())
+        data = bytearray(_PACKED_BYTES)
         del data[len(data) // 3 : len(data) // 3 + 100]
         f = tmp_path / "corrupt.exe"
         f.write_bytes(bytes(data))
@@ -173,7 +176,7 @@ class TestCorruption:
         """Corrupting a byte past the stub keeps detection (91) and must
         make decompression raise NotLzexeError naming the corrupt stream,
         not struct.error/IndexError or a silent wrong image."""
-        data = bytearray(PACKED.read_bytes())
+        data = bytearray(_PACKED_BYTES)
         data[1024] = 0xFF
         f = tmp_path / "corrupt-stream.exe"
         f.write_bytes(bytes(data))
@@ -265,7 +268,7 @@ def test_unpack_lzexe_fixture_mutation_no_crash(  # type: ignore[misc]
 
     if not PACKED.is_file():
         pytest.skip("tc16_hello_lzexe.exe fixture not present")
-    base = bytearray(PACKED.read_bytes())
+    base = bytearray(_PACKED_BYTES)
     # Deterministic-ish flips from the noise bytes so hypothesis can shrink.
     for i, b in enumerate(noise[:n_flips]):
         idx = (b + i * 17) % len(base)

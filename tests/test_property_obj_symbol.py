@@ -20,6 +20,10 @@ from rebrew.matcher.parsers import list_obj_symbols, parse_obj_symbol_bytes
 FIXTURES = Path(__file__).parent / "fixtures"
 _SEEDS = ("mini.obj", "thumb_arm.o", "tg_msvc16.obj", "tg_watcom.o")
 _SYMBOL = "_func1"
+# Fixture bytes read once per process; the mutated-seed test copies via bytearray(...).
+_FIXTURE_BYTES = {
+    name: (FIXTURES / name).read_bytes() for name in _SEEDS if (FIXTURES / name).is_file()
+}
 
 # Structured magic prefixes the dispatcher branches on.
 _MAGICS = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\x4c\x01\x00\x00", b"\x80\x04\x00\x00")
@@ -80,7 +84,7 @@ def test_obj_dispatch_never_crashes(data: bytes) -> None:
 def test_mutated_fixture_never_crashes(seed_name: str, pos: int, xor: int) -> None:
     """Single-byte mutations of real committed fixtures (the shapes parsers
     actually encounter) must keep the same contract."""
-    data = bytearray((FIXTURES / seed_name).read_bytes())
+    data = bytearray(_FIXTURE_BYTES[seed_name])
     if not data:
         return
     data[pos % len(data)] ^= xor or 1
@@ -141,7 +145,7 @@ def test_real_fixture_roundtrip(seed_name: str) -> None:
         return
     code, relocs = parse_obj_symbol_bytes(path, _ROUNDTRIP[seed_name])
     assert code is not None, seed_name
-    assert code in (FIXTURES / seed_name).read_bytes()
+    assert code in _FIXTURE_BYTES[seed_name]
     if seed_name == "mini.obj":
         assert relocs == {5: "_extern_var"}
         assert "_func1" in list_obj_symbols(path)

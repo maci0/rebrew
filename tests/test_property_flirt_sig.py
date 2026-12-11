@@ -19,6 +19,7 @@ Seed shapes (real committed fixtures, never production traffic):
 from __future__ import annotations
 
 import importlib.util
+from functools import cache
 from pathlib import Path
 
 from hypothesis import given, settings
@@ -36,7 +37,9 @@ except ImportError:  # bare pytest without the fuzz group on the path
     _run_one_input = _fuzz_module.run_one_input
 
 
+@cache
 def _seed() -> bytes:
+    """Seed bytes, read once per process instead of per hypothesis example."""
     path = Path(__file__).parent / "fixtures" / "flirt_sig" / "probe.sig"
     return path.read_bytes() if path.exists() else b""
 

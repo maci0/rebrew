@@ -20,6 +20,10 @@ from hypothesis import strategies as st
 
 from rebrew.binary.resource import _rsrc_bytes
 
+# Seed bytes read once per process instead of per hypothesis example.
+_SEED_PATH = Path(__file__).parent / "fixtures" / "mini_pe.exe"
+_SEED = _SEED_PATH.read_bytes() if _SEED_PATH.exists() else b""
+
 
 def _run(blob: bytes) -> tuple[bytes | None, dict[str, object]] | None:
     """``_rsrc_bytes`` over *blob* on disk; ``None`` when it reports the file unparseable."""
@@ -68,6 +72,5 @@ class TestRsrcBytes:
 
     @given(st.binary(max_size=4096))
     def test_truncated_seed(self, data: bytes) -> None:  # type: ignore[misc]
-        seed = Path(__file__).parent / "fixtures" / "mini_pe.exe"
-        blob = seed.read_bytes() if seed.exists() else b""
+        blob = _SEED
         _check(blob[: len(data) % (len(blob) + 1)] if blob else data)
