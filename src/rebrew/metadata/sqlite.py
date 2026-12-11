@@ -115,7 +115,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 11
+_SCHEMA_VERSION = 12
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -286,6 +286,17 @@ _NULL_SHA_INDEX_DDL = (
     "ON metadata_documents(id) WHERE content_sha256 IS NULL"
 )
 _NULL_SHA_INDEX_NAME = "metadata_documents_sha256_null"
+#: Covering index for the whole-store snapshot compare
+#: (``SELECT path, content_sha256 ... ORDER BY path`` in restore): the
+#: ``path`` UNIQUE autoindex alone forced a table lookup per row, reading
+#: each ``content`` overflow page only to fetch the 64-byte digest that
+#: precedes it. Schema v12 adds only this over v11 (same table DDL): v11
+#: upgrades by ``CREATE INDEX`` in the writer transaction
+#: (``_upgrade_v11_schema``), like the v6→v7 root index.
+_PATH_SHA_INDEX_DDL = (
+    "CREATE INDEX metadata_documents_path_sha ON metadata_documents(path, content_sha256)"
+)
+_PATH_SHA_INDEX_NAME = "metadata_documents_path_sha"
 _NAMED_DIGESTS_SQL = {
     17: (
         "SELECT path, content_sha256 FROM metadata_documents "
@@ -328,6 +339,7 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
         *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
         ("index", _ROOT_INDEX_NAME),
         ("index", _NULL_SHA_INDEX_NAME),
+        ("index", _PATH_SHA_INDEX_NAME),
         ("index", "sqlite_autoindex_metadata_documents_1"),
         ("trigger", _SHA256_TRIGGER_NAME),
     }
@@ -359,7 +371,11 @@ def _indexes_match(connection: sqlite3.Connection, expected: dict[str, str]) -> 
 
 
 def _expected_indexes(
-    *, with_root: bool, with_null_sha: bool = False, with_covering: bool = True
+    *,
+    with_root: bool,
+    with_null_sha: bool = False,
+    with_covering: bool = True,
+    with_path_sha: bool = False,
 ) -> dict[str, str]:
     tails = _INDEX_DDLS if with_covering else _V10_TAIL_DDLS
     expected = dict(zip(_INDEX_NAMES, tails, strict=True))
@@ -367,6 +383,8 @@ def _expected_indexes(
         expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
     if with_null_sha:
         expected[_NULL_SHA_INDEX_NAME] = _NULL_SHA_INDEX_DDL
+    if with_path_sha:
+        expected[_PATH_SHA_INDEX_NAME] = _PATH_SHA_INDEX_DDL
     return expected
 
 
@@ -424,7 +442,9 @@ def _check_database_schema(
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     if not all(
         indexes.get(name) == ddl
-        for name, ddl in _expected_indexes(with_root=True, with_null_sha=True).items()
+        for name, ddl in _expected_indexes(
+            with_root=True, with_null_sha=True, with_path_sha=True
+        ).items()
     ):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     if trigger_ddl != _SHA256_TRIGGER_DDL:
@@ -500,6 +520,8 @@ def _finalize_schema(
             connection.execute(ddl)
     connection.execute(_ROOT_INDEX_DDL)
     connection.execute(_NULL_SHA_INDEX_DDL)
+    if version is None:
+        connection.execute(_PATH_SHA_INDEX_DDL)
     connection.execute(_SHA256_TRIGGER_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION if version is None else version}")
 
@@ -674,13 +696,21 @@ def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _allowed_v9_objects() -> set[tuple[str, str]]:
-    """Schema objects of a v9 database (current set minus the v10 NULL-sha index)."""
-    return _allowed_schema_objects() - {("index", _NULL_SHA_INDEX_NAME)}
+    """Schema objects of a v9 database (current set minus later indexes)."""
+    return _allowed_schema_objects() - {
+        ("index", _NULL_SHA_INDEX_NAME),
+        ("index", _PATH_SHA_INDEX_NAME),
+    }
 
 
 def _allowed_v10_objects() -> set[tuple[str, str]]:
-    """Schema objects of a v10 database (current names; tail DDLs checked separately)."""
-    return _allowed_schema_objects()
+    """Schema objects of a v10 database (v11 names minus the v12 index)."""
+    return _allowed_schema_objects() - {("index", _PATH_SHA_INDEX_NAME)}
+
+
+def _allowed_v11_objects() -> set[tuple[str, str]]:
+    """Schema objects of a v11 database (v10 names; tail DDLs checked separately)."""
+    return _allowed_v10_objects()
 
 
 def _expected_v10_indexes() -> dict[str, str]:
@@ -708,7 +738,8 @@ def _upgrade_v10_schema(connection: sqlite3.Connection, location: Path) -> None:
         connection.execute(f"DROP INDEX {name}")
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    connection.execute("PRAGMA user_version = 11")
+    _upgrade_v11_schema(connection, location)
 
 
 def _upgrade_v9_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -727,6 +758,26 @@ def _upgrade_v9_schema(connection: sqlite3.Connection, location: Path) -> None:
     connection.execute(_NULL_SHA_INDEX_DDL)
     connection.execute("PRAGMA user_version = 10")
     _upgrade_v10_schema(connection, location)
+
+
+def _upgrade_v11_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Add the covering ``(path, content_sha256)`` index to a schema-v11 database.
+
+    Same table DDL as v12; only the snapshot-compare index is missing.
+    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
+    rolls back and leaves the v11 database untouched.
+    """
+    if not _table_ddl_matches(connection, _EXPECTED_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 11")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_v11_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 11")
+    if not _indexes_match(
+        connection,
+        _expected_indexes(with_root=True, with_null_sha=True, with_covering=True),
+    ):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 11")
+    connection.execute(_PATH_SHA_INDEX_DDL)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
@@ -769,6 +820,8 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _upgrade_v9_schema(connection, location)
     elif version == 10:
         _upgrade_v10_schema(connection, location)
+    elif version == 11:
+        _upgrade_v11_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -881,6 +934,27 @@ def _is_upgradable_v10(location: Path) -> bool:
             return _indexes_match(connection, _expected_v10_indexes())
     except sqlite3.Error as exc:
         logger.warning("metadata schema probe failed for %s (v10): %s", location, exc)
+        return False
+
+
+def _is_upgradable_v11(location: Path) -> bool:
+    """Whether *location* is a schema-v11 database eligible for the v12 index."""
+    try:
+        with contextlib.closing(
+            sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
+        ) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 11:
+                return False
+            if not _table_ddl_matches(connection, _EXPECTED_DDL):
+                return False
+            if [obj for obj in _schema_objects(connection) if obj not in _allowed_v11_objects()]:
+                return False
+            return _indexes_match(
+                connection,
+                _expected_indexes(with_root=True, with_null_sha=True, with_covering=True),
+            )
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (v11): %s", location, exc)
         return False
 
 
@@ -1082,6 +1156,7 @@ class SqliteStore:
                     or _is_upgradable_v8(self.location)
                     or _is_upgradable_v9(self.location)
                     or _is_upgradable_v10(self.location)
+                    or _is_upgradable_v11(self.location)
                 ):
                     raise
                 with self.transaction():
