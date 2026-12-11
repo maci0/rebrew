@@ -3613,6 +3613,47 @@ class TestHostValidation:
         finally:
             dashboard._DNS_SLOTS = held  # type: ignore[attr-defined]
 
+    def test_local_interface_ips_start_failure_releases_slot_once(self) -> None:
+        """A resolver thread that ran before ``start`` raised releases its DNS slot once, not twice.
+
+        ``_resolve`` releases in ``finally``; the ``start`` failure path used
+        to release again, inflating the ``BoundedSemaphore`` past its cap (or
+        raising ``ValueError`` that masked the start failure). A never-run
+        thread must still release exactly once via the failure path.
+        """
+        import socket as _socket
+        from unittest import mock
+
+        import rebrew.coverage.dashboard as dashboard
+        from rebrew.coverage.dashboard import _local_interface_ips
+
+        def _up(*_args: Any, **_kwargs: Any) -> Any:
+            return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("192.0.2.7", 0))]
+
+        def _run_then_raise(self: threading.Thread) -> None:
+            target = getattr(self, "_target", None)
+            if target is not None:
+                target()
+            raise RuntimeError("start failed after run")
+
+        def _raise_without_run(self: threading.Thread) -> None:
+            raise RuntimeError("can't start new thread")
+
+        for start_impl, label in ((_run_then_raise, "ran"), (_raise_without_run, "never-ran")):
+            held = dashboard._DNS_SLOTS
+            slots = threading.BoundedSemaphore(1)
+            try:
+                dashboard._DNS_SLOTS = slots  # type: ignore[attr-defined]
+                with (
+                    mock.patch.object(_socket, "getaddrinfo", _up),
+                    mock.patch.object(threading.Thread, "start", start_impl),
+                    pytest.raises(RuntimeError, match="start failed|can't start"),
+                ):
+                    _local_interface_ips()
+                assert slots._value == 1, label
+            finally:
+                dashboard._DNS_SLOTS = held  # type: ignore[attr-defined]
+
     def test_handler_rejects_foreign_host(self) -> None:
         """A request whose Host is not the bound host gets 403 before reading coverage data."""
         from rebrew.coverage.dashboard import Dashboard, _Handler, allowed_hosts_for

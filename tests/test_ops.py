@@ -2931,6 +2931,40 @@ class TestUrlBinaries:
             assert "192.0.2.7:8000" not in hosts
             assert {"127.0.0.1:8000", "localhost:8000", "[::1]:8000"} <= set(hosts)
 
+    def test_wildcard_allow_list_start_failure_releases_slot_once(self) -> None:
+        """A resolver thread that ran before ``start`` raised releases its DNS slot once, not twice."""
+        from unittest import mock
+
+        import rebrew.ops.http as ops_http
+        from rebrew.ops.http import allowed_hosts_for
+
+        def _up(*_args: Any, **_kwargs: Any) -> Any:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.7", 0))]
+
+        def _run_then_raise(self: threading.Thread) -> None:
+            target = getattr(self, "_target", None)
+            if target is not None:
+                target()
+            raise RuntimeError("start failed after run")
+
+        def _raise_without_run(self: threading.Thread) -> None:
+            raise RuntimeError("can't start new thread")
+
+        for start_impl in (_run_then_raise, _raise_without_run):
+            held = ops_http._DNS_SLOTS
+            slots = threading.BoundedSemaphore(1)
+            try:
+                ops_http._DNS_SLOTS = slots  # type: ignore[attr-defined]
+                with (
+                    mock.patch.object(socket, "getaddrinfo", _up),
+                    mock.patch.object(threading.Thread, "start", start_impl),
+                    pytest.raises(RuntimeError, match="start failed|can't start"),
+                ):
+                    allowed_hosts_for("0.0.0.0", 8000)
+                assert slots._value == 1
+            finally:
+                ops_http._DNS_SLOTS = held  # type: ignore[attr-defined]
+
 
 class TestRefusals:
     @pytest.mark.parametrize(

@@ -187,7 +187,10 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
         _result: list[Any] = []
         _error: list[BaseException] = []
 
+        _resolve_entered = threading.Event()
+
         def _resolve() -> None:
+            _resolve_entered.set()
             try:
                 import socket as _socket
 
@@ -197,7 +200,6 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
             finally:
                 _DNS_SLOTS.release()
 
-        _thread = threading.Thread(target=_resolve, daemon=True)
         _started = _DNS_SLOTS.acquire(blocking=False)
         if not _started:
             logger.warning(
@@ -207,9 +209,14 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
             )
         else:
             try:
+                _thread = threading.Thread(target=_resolve, daemon=True)
                 _thread.start()
             except BaseException:
-                _DNS_SLOTS.release()
+                # ``_resolve`` releases in ``finally`` when it runs; release
+                # here only when it never entered, or the slot releases
+                # twice and the ``BoundedSemaphore`` cap inflates.
+                if not _resolve_entered.is_set():
+                    _DNS_SLOTS.release()
                 raise
             _thread.join(DNS_TIMEOUT_SECONDS)
         if not _started:

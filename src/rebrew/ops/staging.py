@@ -207,7 +207,10 @@ def check_download_host(hostname: str) -> str:
     _result: list[Any] = []
     _error: list[BaseException] = []
 
+    _resolve_entered = threading.Event()
+
     def _resolve() -> None:
+        _resolve_entered.set()
         try:
             _result.append(_socket.getaddrinfo(hostname, 443, type=_socket.SOCK_STREAM))
         except BaseException as exc:  # propagated below; resolve runs on a thread
@@ -215,11 +218,15 @@ def check_download_host(hostname: str) -> str:
         finally:
             slots.release()
 
-    _thread = threading.Thread(target=_resolve, daemon=True)
     try:
+        _thread = threading.Thread(target=_resolve, daemon=True)
         _thread.start()
     except BaseException:
-        slots.release()
+        # ``_resolve`` releases in ``finally`` when it runs; release here
+        # only when it never entered, or the slot releases twice and the
+        # ``BoundedSemaphore`` cap inflates.
+        if not _resolve_entered.is_set():
+            slots.release()
         raise
     _thread.join(ops_binding("DNS_TIMEOUT_SECONDS", DNS_TIMEOUT_SECONDS))
     if _thread.is_alive():

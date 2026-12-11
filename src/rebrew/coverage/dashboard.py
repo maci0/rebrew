@@ -1473,7 +1473,10 @@ def _local_interface_ips() -> set[str]:
         )
         return set()
 
+    _resolve_entered = threading.Event()
+
     def _resolve() -> None:
+        _resolve_entered.set()
         try:
             _result.append(socket.getaddrinfo(socket.gethostname(), None))
         except BaseException as exc:
@@ -1481,11 +1484,18 @@ def _local_interface_ips() -> set[str]:
         finally:
             _DNS_SLOTS.release()
 
-    _thread = threading.Thread(target=_resolve, daemon=True)
     try:
+        _thread = threading.Thread(target=_resolve, daemon=True)
         _thread.start()
     except BaseException:
-        _DNS_SLOTS.release()
+        # ``_resolve`` releases its slot in ``finally`` when it runs, so a
+        # start that fails after the thread ran would double-release and
+        # inflate the ``BoundedSemaphore`` past its cap. Release here only
+        # when ``_resolve`` never entered (and so never released); if it
+        # entered, its ``finally`` already released or will release on an
+        # uncancellable hung lookup.
+        if not _resolve_entered.is_set():
+            _DNS_SLOTS.release()
         raise
     _thread.join(10)
     if _thread.is_alive():
