@@ -45,6 +45,7 @@ lazy from rebrew.formats.binary_loader import (
     capstone_handle as capstone_handle,
 )
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, section_at_va
+lazy from rebrew.utils import numpy_module
 
 
 class CapstoneUnavailable(RebrewError, RuntimeError):
@@ -1507,9 +1508,15 @@ _NUMPY_STRING_SCAN_MIN_BYTES = 16 * 1024
 def _scan_ascii_and_utf16_numpy(
     raw: bytes, va: int, section: str, min_len: int, out: list[StringEntry]
 ) -> None:
-    """Append ASCII and UTF-16LE runs from *raw* using shared NumPy masks."""
-    import numpy as np
+    """Append ASCII and UTF-16LE runs from *raw* using shared NumPy masks.
 
+    Caller must have a live :func:`rebrew.utils.numpy_module` probe; the
+    shared probe (not a bare ``import``) lets tests force the scalar path
+    the same way as ``ne_compare`` / fingerprints.
+    """
+    np = numpy_module()
+    if np is None:
+        return
     n = len(raw)
     if n < min_len:
         return
@@ -1597,7 +1604,11 @@ def iter_strings(
             continue
         va, size = rng
         raw = extract_bytes(info, va, size)
-        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES:
+        # Prefer NumPy lanes on large sections; fall back to the regex
+        # scanners when the shared probe has no numpy so string inventory
+        # still matches the scalar reference (same contract as
+        # ``ne_compare`` / fingerprints / ``data.scan``).
+        if len(raw) >= _NUMPY_STRING_SCAN_MIN_BYTES and numpy_module() is not None:
             _scan_ascii_and_utf16_numpy(raw, va, name, min_len, strings)
         else:
             strings.extend(_scan_ascii(raw, va, name, min_len))

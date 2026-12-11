@@ -37,7 +37,7 @@ lazy from rebrew.binary.jump_table import (
     dispatch_operand,
     index_bound,
 )
-lazy from rebrew.utils import floor_pct
+lazy from rebrew.utils import floor_pct, numpy_module
 
 #: A cosine this close to 1.0 is float noise from identical histograms
 #: (a few ulp: ``8 * eps``). An absolute 1e-12 snap instead credited a
@@ -832,7 +832,10 @@ def cfg_similarity(
 
     # Small CFGs (common in near-match diagnostics): pure-Python dict cosine
     # avoids 5+ NumPy array allocations and BLAS dispatch overhead per call.
-    if n_t <= 16 and n_c <= 16:
+    # Large CFGs without a live numpy probe take the same scalar form so the
+    # greedy match still equals the documented scalar reference.
+    np = None if (n_t <= 16 and n_c <= 16) else numpy_module()
+    if np is None:
         t_hists = _block_hists(tb)
         c_hists = _block_hists(cb)
         used_c = [False] * n_c
@@ -870,8 +873,6 @@ def cfg_similarity(
     else:
         # Greedy best-match blocks by mnemonic-multiset cosine (vectorized via numpy),
         # weighted by instruction count.
-        import numpy as np
-
         vocab: dict[str, int] = {}
         vocab_get = vocab.get
         for _, _, mnems in tb:
