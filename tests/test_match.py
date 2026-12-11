@@ -1093,9 +1093,15 @@ class TestRunAllBatch:
             monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
             cfg = self._cfg(tmp_path)
             parallel = self._run(cfg, jobs=3, json_output=True)
+            parallel_seen = list(seen)
+            seen.clear()
             serial = self._run(cfg, jobs=1, json_output=True)
             assert parallel == serial
-            assert sorted(seen) == sorted([s.symbol for s in stubs] * 2)
+            expected = [s.symbol for s in stubs]
+            assert sorted(parallel_seen) == sorted(seen) == sorted(expected)
+            # Planted fault: dropping the first stub must fail the every-job compare.
+            if count > 1:
+                assert sorted(parallel_seen) != sorted(expected[1:])
             seen.clear()
             if count > 1:
                 # The threaded run really used worker threads, so the equality

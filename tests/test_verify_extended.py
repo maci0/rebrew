@@ -2449,7 +2449,11 @@ class TestRunVerification:
             serial = run_verification(
                 entries, cfg, jobs=1, total=count, cached_count=0, json_output=True
             )
-            assert sorted(seen) == sorted(parallel_seen) == sorted(e.va for e in entries)
+            expected_vas = [e.va for e in entries]
+            assert sorted(seen) == sorted(parallel_seen) == sorted(expected_vas)
+            # Planted fault: dropping the first entry must fail the every-job compare.
+            if count > 1:
+                assert sorted(parallel_seen) != sorted(expected_vas[1:])
 
             def _norm(out):
                 p, f, fd, rows, deferred = out

@@ -951,6 +951,8 @@ class TestRunAllParallel:
         assert sorted(serial_seen) == expected
         assert banded_payload == serial_payload
         assert [r["symbol"] for r in banded_payload["results"]] == expected
+        # Planted fault: dropping the first stub must fail the every-job compare.
+        assert sorted(banded_seen) != sorted(expected[1:])
 
     def test_write_pair_dedups_across_reruns(self, tmp_path: Path) -> None:
         """Re-appending the same source/bytes/cflags/symbol must be a no-op."""

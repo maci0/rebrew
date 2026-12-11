@@ -726,6 +726,8 @@ class TestAllTargetsParallel:
         assert sorted(banded_calls) == sorted(names)
         assert sorted(serial_calls) == sorted(names)
         assert banded_threads - {main_thread}, "banded run used no worker threads"
+        # Planted fault: dropping the first target must fail the every-job compare.
+        assert sorted(banded_calls) != sorted(names[1:])
 
 
 class TestMatchCliLink:

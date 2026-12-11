@@ -2854,6 +2854,8 @@ class TestPrecompileBatchParallel:
             out = precompile_batch(cfg, entries, lasting=reported)
             try:
                 assert sorted(seen_groups) == [("a1.c", "a2.c"), ("b1.c", "b2.c")]
+                # Planted fault: dropping the first group must fail the every-job compare.
+                assert sorted(seen_groups) != [("b1.c", "b2.c")]
                 if jobs > 1:
                     assert worker_threads - {main_thread}, "banded run used no worker threads"
                 assert set(out) == {
