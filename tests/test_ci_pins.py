@@ -3280,11 +3280,25 @@ class TestCiPins:
             "unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH\n",
             "unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH\n",
             "unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS\n",
-            "unset LDFLAGS CXXFLAGS CC CXX CPP AR LD NM RANLIB\n",
+            # Scrub then force: dropping CCACHE alone re-enables a wrapper.
+            "unset LDFLAGS CXXFLAGS CCACHE_DISABLE SCCACHE_DISABLE CC CXX CPP AR LD NM RANLIB\n",
             "unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR\n",
             "unset TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS\n",
+            "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1",
+            "export ZERO_AR_DATE=1",
+            'export RUSTFLAGS="--remap-path-prefix=$PWD=."',
+            "export RUSTC_WRAPPER=",
+            "export RUSTC_WORKSPACE_WRAPPER=",
         ):
             assert knob in step["run"], knob
+        # Force pins must land after the scrub that drops them, or a
+        # ccache wrapper / cargo config.toml still reaches the gate.
+        assert step["run"].index("unset LDFLAGS CXXFLAGS CCACHE_DISABLE") < step["run"].index(
+            "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1"
+        )
+        assert step["run"].index("export RUSTFLAGS=") < step["run"].index(
+            "uv run --frozen --managed-python"
+        )
 
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
         """A stale dist/ must not pass `sdist-check` / `smoke-wheel`.
@@ -6856,12 +6870,32 @@ unshare() {
         sync = _sync_yml_text()
         for line in sync.splitlines():
             if "uv run" in line and "rebrew" in line:
-                assert "env -u PYTHONOPTIMIZE" in line, line
+                # The scrub is `unset PYTHONOPTIMIZE` on its own line (not
+                # `env -u`), matching every other ambient drop in the step.
+                assert "unset PYTHONOPTIMIZE" in sync, line
         # The verdict run also pins the reproducible clock/locale/hash
         # seed the Makefile recipes and ci.yml export, so its bytes do
         # not depend on the runner's clock or locale.
         assert 'export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"' in sync
         assert "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in sync
+        # Scrub then force the cargo/ccache pins: unsetting RUSTFLAGS /
+        # CCACHE_DISABLE alone re-enables ~/.cargo/config.toml and a
+        # cache wrapper under one recorded pin (ci_uv_sync.sh posture).
+        assert "unset LDFLAGS CXXFLAGS CCACHE_DISABLE SCCACHE_DISABLE" in sync
+        assert "unset CARGO_ENCODED_RUSTFLAGS" in sync
+        assert "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in sync
+        assert "export ZERO_AR_DATE=1" in sync
+        assert 'export BUILD_PATH_PREFIX_MAP="$PWD=."' in sync
+        assert 'export RUSTFLAGS="--remap-path-prefix=$PWD=."' in sync
+        assert "export RUSTC_WRAPPER=" in sync
+        assert "export RUSTC_WORKSPACE_WRAPPER=" in sync
+        assert "unset RUSTFLAGS" not in sync, (
+            "toolchain-sync must pin RUSTFLAGS to the path remap, not leave it unset"
+        )
+        assert sync.index("unset LDFLAGS CXXFLAGS CCACHE_DISABLE") < sync.index(
+            "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1"
+        )
+        assert sync.index("export RUSTFLAGS=") < sync.index("uv run --frozen --managed-python")
 
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
         """The shipped C helper must build at -O0 in a gate, not only -O2.
