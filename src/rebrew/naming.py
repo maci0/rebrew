@@ -615,8 +615,9 @@ def load_data(
 
             anchored_unindexed: list[Path] = []
             for cfile_str in unindexed:
+                cfile = Path(cfile_str)
                 try:
-                    raw = Path(cfile_str).read_bytes()
+                    raw = cfile.read_bytes()
                 except OSError:
                     continue
                 if not custom_syntax:
@@ -628,7 +629,6 @@ def load_data(
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
-                cfile = Path(cfile_str)
                 try:
                     anchors = parse_address_anchors(
                         raw.decode("utf-8", errors="replace"),

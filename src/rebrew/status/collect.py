@@ -475,6 +475,9 @@ def linker_produced_match(
     ``splice`` is a half-open ``[start, end)`` in each buffer. Dropping it
     from the span means copied answer-key bytes cannot raise the score. A
     tail past the shorter file still counts as unmatched.
+
+    Compares head and tail windows via ``memoryview`` so a multi-MiB image
+    never allocates concatenated copies of the cut buffers.
     """
     if splice is None:
         return compare_file_bytes(reference, built)
@@ -482,12 +485,32 @@ def linker_produced_match(
     if start < 0 or end < start:
         return compare_file_bytes(reference, built)
 
-    def cut(buf: bytes) -> bytes:
-        if start >= len(buf):
-            return buf
-        return buf[:start] + buf[min(end, len(buf)) :]
+    n_ref, n_built = len(reference), len(built)
+    if start >= n_ref and start >= n_built:
+        return compare_file_bytes(reference, built)
 
-    return compare_file_bytes(cut(reference), cut(built))
+    def _cut_len(length: int) -> int:
+        if start >= length:
+            return length
+        return start + (length - min(end, length))
+
+    # start past only one buffer: that side is unspliced, so the first
+    # min(shorter, start) bytes of the cut longer side are a plain prefix.
+    if start >= n_ref:
+        matched, _ = compare_file_bytes(reference, memoryview(built)[:n_ref])
+        return matched, max(n_ref, _cut_len(n_built))
+    if start >= n_built:
+        matched, _ = compare_file_bytes(memoryview(reference)[:n_built], built)
+        return matched, max(_cut_len(n_ref), n_built)
+
+    head_matched, _ = compare_file_bytes(
+        memoryview(reference)[:start], memoryview(built)[:start]
+    )
+    tail_matched, tail_span = compare_file_bytes(
+        memoryview(reference)[min(end, n_ref) :],
+        memoryview(built)[min(end, n_built) :],
+    )
+    return head_matched + tail_matched, start + tail_span
 
 
 def find_built_image(root: Path, target_name: str, raw_link: Path | None = None) -> Path | None:
