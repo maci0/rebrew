@@ -5005,10 +5005,9 @@ unshare() {
         assert "ensure-resembl|ensure-extras) bucket=setup" in recipe, (
             "doctor must bucket the two checks the bootstrap steps install"
         )
-        assert (
-            "ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite"
-            in recipe
-        ), "suite-only gaps must not block the setup path"
+        assert "ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite" in recipe, (
+            "suite-only gaps must not block the setup path"
+        )
         assert "ensure-local-gates) bucket=gates" in recipe, (
             "CI-gate tools must not block the setup path"
         )
@@ -7961,6 +7960,10 @@ class TestRequireExtras:
             )
             == 3
         )
+        # Scrub drops ambient UV_NO_CACHE, then the recipe sets it: a host
+        # whose ~/.cache/uv is not writable otherwise fails the soft warn
+        # with "Could not acquire lock" instead of naming missing extras.
+        assert block.count("UV_NO_CACHE=1 SOURCE_DATE_EPOCH=") == 3, block
         assert "python3 tools/require_extras.py" not in block, block
         assert "command -v python3" not in block, block
         assert (
@@ -7974,6 +7977,24 @@ class TestRequireExtras:
         assert block.count("extras, 'similarity' and 'm2c' groups cannot be checked.") == 3
         assert block.count("uv sync --locked --all-extras --group similarity --group m2c") == 3
         assert block.count("exit 1") == 2
+
+    def test_edit_loop_uv_runs_set_no_cache_after_scrub(self) -> None:
+        """Day-to-day frozen runs must not depend on a writable ~/.cache/uv.
+
+        Recipes scrub ambient ``UV_CACHE_DIR`` (an empty export breaks
+        ``uv build``). Without a deliberate ``UV_NO_CACHE=1`` after that
+        scrub, ``make test-one`` / ``lint`` / ``format`` fail with uv's
+        lock error on hosts that cannot write the default cache.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        test_one = text.split("\ntest-one:", 1)[1].split("\ntest-failed:", 1)[0]
+        test_failed = text.split("\ntest-failed:", 1)[1].split("\ncoverage:", 1)[0]
+        lint_block = text.split("\nlint: format-check warn-resembl ensure-uv\n", 1)[1].split(
+            "\n# Dashboard-JS gate", 1
+        )[0]
+        assert "UV_NO_CACHE=1 SOURCE_DATE_EPOCH=" in test_one
+        assert "UV_NO_CACHE=1 SOURCE_DATE_EPOCH=" in test_failed
+        assert lint_block.count("UV_NO_CACHE=1 SOURCE_DATE_EPOCH=") == 4, lint_block
 
 
 class TestBenchBuildModeGate:

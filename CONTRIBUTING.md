@@ -100,7 +100,10 @@ in `tests/test_packaging.py` fails the suite listing every distribution left
 ## Quick commands
 
 `make help` owns the contributor target list, one-line descriptions, and
-bootstrap steps. The edit-test loop:
+bootstrap steps. Day-to-day Make targets scrub ambient `UV_CACHE_DIR` and set
+`UV_NO_CACHE=1` so they do not need a writable `~/.cache/uv`; `make setup` /
+`make build` still use the default cache (set `XDG_CACHE_HOME` to a writable
+directory if that cache is not). The edit-test loop:
 
 ```bash
 make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop (bare `make test-one` refuses; empty T never runs the suite)

@@ -66,18 +66,16 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     assert shipped <= measured
     assert "-U_FORTIFY_SOURCE" in tool
     makefile = MAKEFILE.read_text(encoding="utf-8")
-    unopt_recipe = makefile.split("\nc-unoptimized-check:", 1)[1].split(
-        "\nc-optimized-check:", 1
-    )[0]
+    unopt_recipe = makefile.split("\nc-unoptimized-check:", 1)[1].split("\nc-optimized-check:", 1)[
+        0
+    ]
     gate_warnings = {
         token
         for token in unopt_recipe.replace("\\\n", " ").split()
         if token.startswith("-W") and not token.startswith("-Wl,")
     }
     assert gate_warnings <= measured
-    fast_compile = makefile.split("\nc-fast:", 1)[1].split(
-        "\n# Per-source compile cost", 1
-    )[0]
+    fast_compile = makefile.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
     # First cc -O0 -c line only (the object compile), not the thinner link smoke.
     fast_obj = fast_compile.split("cc -O0", 1)[1].split(" -c ", 1)[0]
     fast_warnings = {

@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** day-to-day Make recipes (`test-one`, `test-failed`, `lint`/`fix`/`format`/`format-check`, and the `--no-sync` extras probes) set `UV_NO_CACHE=1` after scrubbing ambient `UV_CACHE_DIR`, so a host whose default `~/.cache/uv` is not writable still gets the extras skip/error and can run the edit-test loop instead of failing with uv's "Could not acquire lock". Pinned in `tests/test_ci_pins.py` (`test_makefile_probe_does_not_build_the_venv_it_reports_on`, `test_edit_loop_uv_runs_set_no_cache_after_scrub`).
+- **Fixed:** `make format-check` / `make lint` pass on a clean tree again (`tests/test_c_compile_cost.py`, `tests/test_ci_pins.py`, and `tools/bench_hotpaths.py` reformatted with the locked ruff).
 - **Fixed:** the Makefile now exports `ZERO_AR_DATE=1` for every recipe shell (matching `tools/ci_uv_sync.sh` and the C gates) and `dist/rebrew.buildinfo` records it, so `make build` / `sdist-check` no longer leave Darwin `ar` member mtimes to the wall clock under one uv cache key. Pinned in `tests/test_ci_pins.py::TestCiPins::test_makefile_pins_zero_ar_date_for_every_recipe`.
 - **Fixed:** `make c-fast`'s -O0 object compile carries `-Walloca` and `-Wstack-protector` again, matching `c-unoptimized-check`, and the shipped helper build plus `tools/c_compile_cost.py` carry `-Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object` with the Makefile C gates, so the edit loop and compile-cost check cannot pass a cheaper warning set than CI.
 

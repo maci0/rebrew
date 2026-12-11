@@ -653,8 +653,7 @@ def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
     if len(cpu_samples) != len(wall_samples):
         return False
     return all(
-        _cpu_within_wall_jitter(c, w)
-        for c, w in zip(cpu_samples, wall_samples, strict=True)
+        _cpu_within_wall_jitter(c, w) for c, w in zip(cpu_samples, wall_samples, strict=True)
     )
 
 
