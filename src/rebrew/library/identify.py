@@ -501,7 +501,8 @@ def _signature_batches(selected: list[tuple[Path, str]]) -> Iterator[list[tuple[
             file_size = 0
         if batch and size + file_size > IDENTIFY_BATCH_BYTES:
             yield batch
-            batch, size = [], 0
+            empty_batch: list[tuple[Path, str]] = []
+            batch, size = empty_batch, 0
         batch.append((base, key))
         size += file_size
     if batch:

@@ -1108,7 +1108,8 @@ class SqliteStore:
                 if connection is None:
                     yield None, None, None
                     return
-                kept = (connection, identity, {})
+                empty_cache: _NamedCache = {}
+                kept = (connection, identity, empty_cache)
                 readers[self.location] = kept
             yield kept[0], stat, kept[2]
 

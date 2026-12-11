@@ -1338,6 +1338,8 @@ class _CappedStreamAdapter:
         for chunk in self._resp.iter_bytes():
             if self._deadline_s is not None and time.monotonic() > self._deadline_s:
                 raise TimeoutError("LLM response body exceeded the per-request time budget")
+            if not isinstance(chunk, bytes):
+                raise TypeError(f"LLM response chunk must be bytes, not {type(chunk).__name__}")
             yield chunk
 
     def close(self) -> None:

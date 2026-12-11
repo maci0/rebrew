@@ -460,5 +460,6 @@ class TestTyScope:
             "unused-awaitable": "error",
             "unused-ignore-comment": "error",
             "unused-type-ignore-comment": "error",
+            "unsound-yield": "error",
             "useless-overload-body": "error",
         }

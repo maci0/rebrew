@@ -6272,6 +6272,7 @@ unshare() {
             "invalid-enum-member-annotation",
             "invalid-legacy-positional-parameter",
             "invalid-named-tuple-override",
+            "unsound-yield",
             "useless-overload-body",
         ):
             assert f'{rule} = "error"' in rules, rule

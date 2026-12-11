@@ -453,7 +453,7 @@ def retained_snapshot(
             or cfg.target_binary.stat().st_size != binary_size
         ):
             raise ops.invalid_request("retained binary differs from analysis capture")
-        retained = {root / entry.path for entry in merged}
+        retained: set[Path] = {root / entry.path for entry in merged}
 
         def verify_files() -> None:
             for entry in merged:

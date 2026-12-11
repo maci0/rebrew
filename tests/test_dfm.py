@@ -23,6 +23,7 @@ from rebrew.formats.dfm import (
     SetOfIdentifiers,
     Str,
     True_,
+    Value,
     encode,
     parse_form,
     parse_forms,
@@ -125,7 +126,15 @@ class TestFormCodec:
             Str("x" * 256).encode()
         with pytest.raises(DfmError, match="signed range"):
             Int8(256).encode()
-        for bad in (Int8(128), Int16(32768), Int32(2**31), Int8(True), Int8(1.5), Int16(5.0)):
+        bad_values: tuple[Value, ...] = (
+            Int8(128),
+            Int16(32768),
+            Int32(2**31),
+            Int8(True),
+            Int8(1.5),  # ty: ignore[invalid-argument-type] -- float is the refusal case
+            Int16(5.0),  # ty: ignore[invalid-argument-type] -- float is the refusal case
+        )
+        for bad in bad_values:
             with pytest.raises(DfmError, match="signed range"):
                 bad.encode()
 

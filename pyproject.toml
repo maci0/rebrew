@@ -851,6 +851,13 @@ unsupported-base = "error"
 unsupported-dynamic-base = "error"
 unused-awaitable = "error"
 unused-type-ignore-comment = "error"
+# unsound-yield promoted (2026-12): the six findings were untyped empty
+# collections (`[]`/`{}`) widening the yield type at batch/reader/snapshot
+# seams, an unguarded `Any` HTTP chunk, and a tomlkit-key `yield from`;
+# each site now narrows its type or validates the chunk, so a new unsound
+# yield fails instead of passing silently. The unsound-assignment/
+# return family stays off (200+ findings at `Any`-typed seams).
+unsound-yield = "error"
 
 [tool.ty.analysis]
 # ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not

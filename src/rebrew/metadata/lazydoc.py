@@ -193,9 +193,9 @@ class LazyDocument(MutableMapping[str, Any]):
         # Snapshot under the lock: yielding live chunks while a peer
         # appends/tombstones them would race the caller's iteration.
         with self._lock:
-            yield from list(self._preamble) + [
-                key for chunk in self._chunks if chunk.keys for key in chunk.keys
-            ]
+            keys: list[str] = list(self._preamble)
+            keys.extend(key for chunk in self._chunks if chunk.keys for key in chunk.keys)
+            yield from keys
 
     @override
     def __len__(self) -> int:
