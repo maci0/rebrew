@@ -431,9 +431,7 @@ def make_macho_ppc_obj(
         else:
             symbolnum, extern = (symbol_index[target], 1) if target is not None else (0, 0)
             entry_parts.append(
-                struct.pack(
-                    ">iI", address, symbolnum << 8 | length << 5 | extern << 4 | rtype
-                )
+                struct.pack(">iI", address, symbolnum << 8 | length << 5 | extern << 4 | rtype)
             )
     entries = b"".join(entry_parts)
     commands_size = 56 + 68 + 24

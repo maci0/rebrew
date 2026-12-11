@@ -377,7 +377,17 @@ def test_well_formed_config_reaches_the_model(work_dir: str, text: str) -> None:
         # a field name in the message.
         msg = str(exc)
         assert len(msg) >= 8 and any(
-            token in msg for token in (work_dir, "options", "segments", "platform", "compiler", "start", "target_path", "line")
+            token in msg
+            for token in (
+                work_dir,
+                "options",
+                "segments",
+                "platform",
+                "compiler",
+                "start",
+                "target_path",
+                "line",
+            )
         ), msg
         return
     _assert_model_invariants(cfg)

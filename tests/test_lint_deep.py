@@ -76,7 +76,9 @@ class TestLintFileEdgeCases:
         )
         modern_result = lint_file(modern)
         # Malformed anchor: lint reports E001 (not a crash) naming the line.
-        assert [code for _line, code, _msg in modern_result.errors] == ["E001"], modern_result.errors
+        assert [code for _line, code, _msg in modern_result.errors] == ["E001"], (
+            modern_result.errors
+        )
         assert "expected a full-line ADDRESS: MODULE 0xVA comment" in modern_result.errors[0][2]
 
     def test_suspicious_va(self, tmp_path: Path) -> None:

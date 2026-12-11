@@ -1610,9 +1610,7 @@ def main(
             kind="usage",
         )
     if (ceiling_only or max_delta is not None) and not all_sources:
-        error_exit(
-            "--ceiling and --max-delta require --all", json_mode=json_output, kind="usage"
-        )
+        error_exit("--ceiling and --max-delta require --all", json_mode=json_output, kind="usage")
     if all_sources and (start_offset or end_offset):
         error_exit(
             "--start-offset and --end-offset cannot be combined with --all",

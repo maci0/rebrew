@@ -425,9 +425,7 @@ def main(
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
-        error_exit(
-            "--instructions requires --json", json_mode=False, code=EXIT_ERROR, kind="usage"
-        )
+        error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR, kind="usage")
     object_evidence = option_default(object_evidence, False)
     if object_evidence and (
         not option_default(json_output, False) or option_default(all_sources, False)
