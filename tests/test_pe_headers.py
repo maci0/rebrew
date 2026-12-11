@@ -134,6 +134,54 @@ class TestPeChecksum:
         odd = _fixture() + b"\x5a"
         assert _pe_checksum(odd) != scalar(odd) + 1
 
+    def test_checksum_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced NumPy and no-numpy word sums equal the scalar checksum.
+
+        ``_pe_checksum`` routes through ``numpy_module`` so tests can force
+        each form; the odd-length cases above run whichever lane the probe
+        already selected, so a ``<u2`` dtype or odd-byte pad drift in the
+        unused lane stays silent. Seeding the probe forces each form on
+        even/odd lengths, a nonzero checksum field, and a short last byte;
+        flipping the length term by one is a planted fault the compare must
+        reject.
+        """
+        import rebrew.utils as utils
+        from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
+
+        def scalar(data: bytes) -> int:
+            lfanew = pe_lfanew(data)
+            tmp = bytearray(data)
+            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
+                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
+            if len(tmp) & 1:
+                tmp.append(0)
+            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
+            while total >> 16:
+                total = (total & 0xFFFF) + (total >> 16)
+            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+
+        rng = random.Random(13)
+        cases = [_fixture() + rng.randbytes(extra) for extra in range(9)]
+        fielded = bytearray(_fixture() + b"\x5a")
+        lfanew = pe_lfanew(bytes(fielded))
+        assert lfanew is not None
+        fielded[lfanew + 0x58 : lfanew + 0x58 + 4] = b"\x11\x22\x33\x44"
+        cases.append(bytes(fielded))
+
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for data in cases:
+            assert _pe_checksum(data) == scalar(data)
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for data in cases:
+            want = scalar(data)
+            assert _pe_checksum(data) == want
+            assert _pe_checksum(data) != want + 1
+
     def test_checksum_matches_scalar_sum_at_odd_lfanew(self) -> None:
         """A checksum field at an odd offset zeroes lane-for-lane.
 
