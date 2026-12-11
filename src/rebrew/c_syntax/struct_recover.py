@@ -81,7 +81,13 @@ lazy from rebrew.c_syntax.parser import (
     unwrap_parens,
 )
 lazy from rebrew.c_syntax.types import type_size
-lazy from rebrew.utils import atomic_write_text, fold_ident, parse_int_literal, read_source_text
+lazy from rebrew.utils import (
+    atomic_write_text,
+    fold_ident,
+    parse_int_literal,
+    read_source_text,
+    resolved_path,
+)
 
 # ---------------------------------------------------------------------------
 # Evidence parsing
@@ -1107,10 +1113,19 @@ def recover_project_structs(
     sources += list(iter_library_headers(cfg.reversed_dir, cfg, scanned=tree))
     # ``--output`` may point outside the source tree; without scanning it,
     # a second run would re-append the same typedefs (duplicate definitions).
+    # Resolve every source once (resolved_path memoizes on lstat identity);
+    # the old per-element resolve() re-walked each path, and the belt below
+    # re-resolved the whole list again — O(sources) resolves, twice.
+    resolved_sources = {resolved_path(p) for p in sources}
+    output_in_sources = False
     if output is not None and output.exists():
-        apply_key = output.resolve()
-        if not any(p.resolve() == apply_key for p in sources):
+        output_key = resolved_path(output)
+        # ``output`` may be a symlink spelling of a scanned file; Path equality
+        # against the resolved set covers that without a per-element resolve.
+        output_in_sources = output_key in resolved_sources or output in sources
+        if not output_in_sources:
             sources.append(output)
+            resolved_sources.add(output_key)
     existing = existing_structs(sources)
     # Offsets ≥ the image base are absolute addresses (Kuna folds
     # global_base + index into ``var + 0xADDR``), never member offsets.
@@ -1123,7 +1138,7 @@ def recover_project_structs(
         # Belt: skip names already present in the output target (partial writes).
         # ``existing`` already covers output when the scan above appended it
         # (or listed it); only an unscanned output needs its own parse.
-        if output.exists() and output.resolve() in {p.resolve() for p in sources}:
+        if output.exists() and output_in_sources:
             already = existing
         else:
             already = existing_structs([output]) if output.exists() else {}

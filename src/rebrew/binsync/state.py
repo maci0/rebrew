@@ -501,6 +501,11 @@ def _result_list(result: dict[str, object], key: str) -> list[Any]:
     return value
 
 
+#: Cache key for the discovered source list in ``global_name_and_type``'s
+#: batch cache (a ``dict[Path, Any]``); a tuple can never equal a ``Path``.
+_SOURCE_LIST_SENTINEL: tuple[str, ...] = ("__rebrew_source_list__",)
+
+
 def global_name_and_type(
     cfg: Any, va: int, filepath: str, *, cache: dict[Path, Any] | None = None
 ) -> tuple[str | None, str | None]:
@@ -517,11 +522,23 @@ def global_name_and_type(
     if directory is None:
         return None, None
     candidate = Path(directory) / filepath if filepath else None
-    paths = (
-        [candidate]
-        if candidate is not None and candidate.is_file()
-        else iter_sources(Path(directory), cfg)
-    )
+    if candidate is not None and candidate.is_file():
+        paths: Sequence[Path] = (candidate,)
+    elif cache is not None:
+        # Batch callers (resolve_global_names/types) share one cache dict
+        # across many entries. The old fallback re-walked the whole tree
+        # (iter_sources scandir) on every call whose filepath did not
+        # resolve, even though the per-file bindings were already cached —
+        # O(entries x tree). Cache the discovered list itself under a
+        # sentinel key no Path can equal, so repeat misses reuse one walk.
+        sentinel = _SOURCE_LIST_SENTINEL
+        cached_paths = cache.get(sentinel)  # type: ignore[arg-type]
+        if cached_paths is None:
+            cached_paths = iter_sources(Path(directory), cfg)
+            cache[sentinel] = cached_paths  # type: ignore[assignment]
+        paths = cached_paths
+    else:
+        paths = iter_sources(Path(directory), cfg)
     for path in paths:
         if cache is not None and path in cache:
             bindings, variables = cache[path]

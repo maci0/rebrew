@@ -851,8 +851,8 @@ def _audit_contracts(
     }
 
 
-def _parameter_names(prototype: str) -> list[str | None]:
-    parsed = ParsedSource.parse(prototype.rstrip(";") + ";")
+def _parameter_names(parsed: Any) -> list[str | None]:
+    """Parameter names from an already-parsed prototype (``ParsedSource``)."""
     for node in _nodes(parsed.tree.root_node):
         if node.type == "function_declarator":
             params = node.child_by_field_name("parameters")
@@ -867,9 +867,9 @@ def _parameter_names(prototype: str) -> list[str | None]:
 
 
 def _definition_prototype(prototype: str, original: str) -> str:
-    names = _parameter_names(original)
+    names = _parameter_names(ParsedSource.parse(original.rstrip(";") + ";"))
     canonical = ParsedSource.parse(prototype.rstrip(";") + ";")
-    if len(names) != len(_parameter_names(prototype)):
+    if len(names) != len(_parameter_names(canonical)):
         raise ValueError("reviewed signature must preserve definition parameter count")
     edits = []
     params = next(n for n in _nodes(canonical.tree.root_node) if n.type == "parameter_list")
