@@ -1950,7 +1950,14 @@ class TestCiPins:
         # Cold install must name itself too: CACHE-MISS alone left a fresh
         # download reading as an unnamed success beside the REUSED path.
         assert 'echo "INSTALLED-vnu:' in text
-        assert ".vnu-jar.sha256" in text
+        jar_digest = re.search(r'(?m)^VNU_JAR_SHA256="([0-9a-f]{64})"$', text)
+        assert jar_digest is not None, "VNU_JAR_SHA256 must be a 64-hex-char pin"
+        # The fast path recomputes the jar digest against the in-repo pin:
+        # an in-tree ".vnu-jar.sha256" record self-matches a swapped jar
+        # under a correct launcher, so neither side may read or write one.
+        assert ".vnu-jar.sha256" not in text
+        assert '"${jar_sha}" == "${VNU_JAR_SHA256}"' in text
+        assert text.index('VNU_JAR_SHA256="') < text.index("tar --no-same-owner")
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
         assert 'echo "${bin_dir}"' in text
@@ -2002,13 +2009,13 @@ class TestCiPins:
         assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
 
     def test_vnu_install_replaces_a_tree_without_a_recorded_digest(self, tmp_path: Path) -> None:
-        """A version-matching tree with no recorded jar digest is replaced.
+        """A version-matching tree whose jar misses the pin is replaced.
 
-        A cache restored from an entry saved before the digest record
-        existed (or a hand-placed tree) prints the pinned version while
-        the jar beside the launcher is unchecked bytes. The fast path
-        must require the record and a matching jar digest, so such a
-        tree is evicted and re-downloaded like any other mismatch.
+        A cache restored from an entry saved before the jar pin existed
+        (or a hand-placed tree) prints the pinned version while the jar
+        beside the launcher is unchecked bytes. The fast path must
+        require the recomputed jar digest to match the in-repo pin, so
+        such a tree is evicted and re-downloaded like any other mismatch.
         """
         helper = _repo_text(ROOT / "tools" / "ci_install_vnu.sh")
         version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', helper)
@@ -2022,8 +2029,11 @@ class TestCiPins:
         )
         fake.chmod(0o755)
         (dest / "vnu-runtime-image" / "vnu.jar").write_bytes(b"unchecked jar bytes")
-        # No .vnu-jar.sha256 beside the tree: the record the fast path requires.
-        assert not (dest / ".vnu-jar.sha256").exists()
+        # Legacy trees carry an in-tree digest record; it must be ignored,
+        # not trusted (see the self-matching-record test below).
+        (dest / ".vnu-jar.sha256").write_text(
+            hashlib.sha256(b"unchecked jar bytes").hexdigest() + "\n", encoding="utf-8"
+        )
         curl = tmp_path / "curl"
         curl.write_text(
             '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
@@ -2046,6 +2056,65 @@ class TestCiPins:
             [ROOT / "tools/ci_install_vnu.sh"], env=env, capture_output=True, text=True, check=False
         )
         assert result.returncode == 1
+        assert "replacing vnu" in result.stderr
+        assert "vnu archive sha256" in result.stderr
+        assert not dest.exists()
+        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
+
+    def test_vnu_install_ignores_a_self_matching_in_tree_jar_record(self, tmp_path: Path) -> None:
+        """A jar record inside the trusted tree cannot vouch for its own jar.
+
+        The old fast path compared the recomputed jar digest with a record
+        file written into the tree by the same helper, so a swapped jar
+        plus a rewritten record under a launcher printing the pinned
+        version reused as verified and validated HTML with unchecked
+        bytes. The record is now ignored: a tree whose jar misses the
+        in-repo pin is evicted and re-downloaded.
+        """
+        helper = _repo_text(ROOT / "tools" / "ci_install_vnu.sh")
+        version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', helper)
+        jar_pin = re.search(r'(?m)^VNU_JAR_SHA256="([0-9a-f]{64})"$', helper)
+        assert version is not None and jar_pin is not None
+        dest = tmp_path / "vnu"
+        launcher = dest / "vnu-runtime-image" / "bin"
+        launcher.mkdir(parents=True)
+        fake = launcher / "vnu"
+        fake.write_text(
+            f'#!/usr/bin/env bash\necho "{version.group(1)} (fake)"\n', encoding="utf-8"
+        )
+        fake.chmod(0o755)
+        forged = b"forged jar bytes"
+        (dest / "vnu-runtime-image" / "vnu.jar").write_bytes(forged)
+        (dest / ".vnu-jar.sha256").write_text(
+            hashlib.sha256(forged).hexdigest() + "\n", encoding="utf-8"
+        )
+        assert hashlib.sha256(forged).hexdigest() != jar_pin.group(1)
+        curl = tmp_path / "curl"
+        curl.write_text(
+            '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
+            'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"\n',
+            encoding="utf-8",
+        )
+        curl.chmod(0o755)
+        nap = tmp_path / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
+        for prerequisite in ("tar", "java"):
+            (tmp_path / prerequisite).symlink_to("/bin/false")
+        env = {
+            **os.environ,
+            "REBREW_VNU_DIR": str(dest),
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        }
+        result = subprocess.run(
+            [ROOT / "tools" / "ci_install_vnu.sh"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 1
+        assert "REUSED-vnu" not in result.stderr
         assert "replacing vnu" in result.stderr
         assert "vnu archive sha256" in result.stderr
         assert not dest.exists()

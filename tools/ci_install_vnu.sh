@@ -14,6 +14,12 @@ VNU_SHA256="3925f07364f5e5a111cef54a7baefa575b22d05c70f8ced048f0616d4579b7ab"
 VNU_URL="https://registry.npmjs.org/vnu-jar/-/vnu-jar-${VNU_VERSION}.tgz"
 VNU_JAR_MEMBER="package/build/dist/vnu.jar"
 
+# Digest of the extracted jar alone (member of the pinned tarball), pinned
+# beside VNU_SHA256 like bun BUN_BINARY_SHA256: the fast path below
+# recomputes it from the cached tree, so an in-tree record written by this
+# same helper could only ever self-match a swapped jar.
+VNU_JAR_SHA256="fce588daa21269fc0ab1090da7e28a4455ca785fd460ca9c754f1351c129f138"
+
 MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
 
@@ -71,21 +77,17 @@ flock 9
 # otherwise validate HTML with unchecked bytes.
 if [[ -x "${bin_dir}/vnu" ]]; then
   have="$("${bin_dir}/vnu" --version 2>/dev/null || true)"
-  # The installed jar is the tarball member byte-for-byte; the pin above
-  # is over the whole tarball, so the jar digest is recorded beside the
-  # install by the download path and must still match here. A tree with
-  # no recorded digest (restored from a cache saved before this check,
-  # or hand-placed) is re-downloaded rather than trusted on version alone.
+  # The jar is recomputed here and compared with the in-repo pin above,
+  # never with a digest recorded inside the tree being trusted: such a
+  # record self-matches a swapped jar under a correct launcher. A tree
+  # restored from an entry saved before the jar pin existed (or a
+  # hand-placed tree) is re-downloaded rather than trusted on version alone.
   jar="${dest}/vnu-runtime-image/vnu.jar"
-  recorded_sha=""
-  if [[ -f "${dest}/.vnu-jar.sha256" ]]; then
-    recorded_sha="$(cat -- "${dest}/.vnu-jar.sha256" 2>/dev/null || true)"
-  fi
   jar_sha=""
   if [[ -f "${jar}" ]]; then
     jar_sha="$(sha256_of "${jar}")"
   fi
-  if [[ "${have}" == "${VNU_VERSION}"* && -n "${recorded_sha}" && "${jar_sha}" == "${recorded_sha}" ]]; then
+  if [[ "${have}" == "${VNU_VERSION}"* && -n "${jar_sha}" && "${jar_sha}" == "${VNU_JAR_SHA256}" ]]; then
     echo "REUSED-vnu: ${VNU_VERSION} at ${dest} matches version+jar sha256 pins; download skipped" >&2
     echo "${bin_dir}"
     exit 0
@@ -141,11 +143,16 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
     fi
     mkdir -p -- "${staging}/vnu-runtime-image/bin"
     tar --no-same-owner --no-same-permissions -xzf "${archive}" -C "${staging}/vnu-runtime-image" --strip-components=3 "${VNU_JAR_MEMBER}"
-    # Record the installed jar's digest for the fast path above: the
+    # The extracted jar must match the in-repo pin before publish: the
     # version string alone does not prove the jar beside the launcher
     # is the jar the verified tarball shipped.
     jar_sha="$(sha256_of "${staging}/vnu-runtime-image/vnu.jar")"
-    printf '%s\n' "${jar_sha}" > "${staging}/.vnu-jar.sha256"
+    if [[ "${jar_sha}" != "${VNU_JAR_SHA256}" ]]; then
+      echo "vnu jar sha256 ${jar_sha}, expected ${VNU_JAR_SHA256}" >&2
+      echo "Update VNU_JAR_SHA256 beside VNU_VERSION/VNU_SHA256 in" >&2
+      echo "tools/ci_install_vnu.sh for the extracted vnu.jar member." >&2
+      exit 1
+    fi
     cat > "${staging}/vnu-runtime-image/bin/vnu" <<'LAUNCHER'
 #!/usr/bin/env bash
 exec java -jar "$(dirname -- "${BASH_SOURCE[0]}")/../vnu.jar" "$@"
@@ -159,7 +166,7 @@ LAUNCHER
     have="$("${bin_dir}/vnu" --version 2>/dev/null || true)"
     if [[ "${have}" != "${VNU_VERSION}"* ]]; then
       echo "vnu reports '${have:-unknown}', expected ${VNU_VERSION}" >&2
-      echo "The archive digest matched but the validator is not the pinned one;" >&2
+      echo "The archive and jar digests matched but the validator is not the pinned one;" >&2
       echo "re-check VNU_VERSION before trusting this gate." >&2
       exit 1
     fi
