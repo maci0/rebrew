@@ -1291,6 +1291,10 @@ def main(
                 )
 
     data_report: dict[str, Any] | None = None
+    # Shared link-map read for the data and text blocks below; defined here
+    # so a text-only run (no data block) does not hit an unbound name.
+    _map_text: str | None = None
+    map_path: Path | None = None
     if data:
         from rebrew.data.verify import (
             section_symbol_bytes,
@@ -1315,9 +1319,8 @@ def main(
             from rebrew.data.ownership import decode_link_map
             from rebrew.data.verify import link_map_symbols
 
-            built_symbols = link_map_symbols(
-                decode_link_map(map_path.read_bytes()), image=built_path
-            )
+            _map_text = decode_link_map(map_path.read_bytes())
+            built_symbols = link_map_symbols(_map_text, image=built_path)
             if getattr(cfg, "arch", "x86_32") == "x86_32":
                 from rebrew.data.placement import private_data_symbols
 
@@ -1508,7 +1511,13 @@ def main(
         if text_map.is_file():
             from rebrew.data.ownership import decode_link_map, parse_link_map
 
-            symbols = parse_link_map(decode_link_map(text_map.read_bytes()), image=built_path)
+            if _map_text is not None and text_map == map_path:
+                # Data block already read this map; one parse only.
+                symbols = parse_link_map(_map_text, image=built_path)
+            else:
+                _map_text = decode_link_map(text_map.read_bytes())
+                symbols = parse_link_map(_map_text, image=built_path)
+                map_path = text_map
             text_mapped = {(s.name, s.va) for s in symbols if s.is_function}
             actual = map_function_vas(symbols)
             placement_source = str(text_map)

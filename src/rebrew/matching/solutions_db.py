@@ -183,12 +183,16 @@ def main(
     else:
         rows = _collect_solutions(cfg)
         if symbol:
-            needle = unicodedata.normalize("NFC", symbol).casefold()
-            rows = [
-                r
-                for r in rows
-                if needle in unicodedata.normalize("NFC", str(r["symbol"])).casefold()
-            ]
+            needle = (
+                symbol if symbol.isascii() else unicodedata.normalize("NFC", symbol)
+            ).casefold()
+            kept = []
+            for r in rows:
+                s = str(r["symbol"])
+                hay = s if s.isascii() else unicodedata.normalize("NFC", s)
+                if needle in hay.casefold():
+                    kept.append(r)
+            rows = kept
         if min_size > 0:
             rows = [r for r in rows if r["size"] >= min_size]
         if max_size > 0:

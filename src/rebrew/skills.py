@@ -195,17 +195,26 @@ def _match_listed_skill(name: str, skills: list[dict[str, Any]]) -> dict[str, An
     frontmatter ``name``. User overrides are already applied by
     :func:`_list_skills`.
     """
-    want = unicodedata.normalize("NFC", name)
+    want = name if name.isascii() else unicodedata.normalize("NFC", name)
     by_origin: dict[str, list[dict[str, Any]]] = {"user": [], "packaged": []}
     for entry in skills:
         by_origin.setdefault(entry["origin"], []).append(entry)
     for origin in ("user", "packaged"):
-        ordered = sorted(
-            by_origin.get(origin, ()),
-            key=lambda e: unicodedata.normalize("NFC", Path(e["path"]).parent.name),
-        )
-        for entry in ordered:
-            parent = unicodedata.normalize("NFC", Path(entry["path"]).parent.name)
+        # Decorate once: the sort key and the match test normalized the
+        # same parent name twice per entry.
+        decorated = []
+        for e in by_origin.get(origin, ()):
+            raw_parent = Path(e["path"]).parent.name
+            decorated.append(
+                (
+                    raw_parent
+                    if raw_parent.isascii()
+                    else unicodedata.normalize("NFC", raw_parent),
+                    e,
+                )
+            )
+        decorated.sort(key=lambda item: item[0])
+        for parent, entry in decorated:
             if parent == want or entry["name"] == want:
                 return entry
     return None
