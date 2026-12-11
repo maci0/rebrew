@@ -157,7 +157,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version .bun-version biome.json rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -1687,7 +1687,11 @@ biome-format: warn-biome
 biome-format-check:
 	@set -eu; \
 	if command -v biome >/dev/null 2>&1; then \
-	  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	    -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check; \
 	else \
 	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI's pre-commit job installs it)"; \
 	fi
@@ -1702,7 +1706,11 @@ clang-format-check:
 	if command -v clang-format >/dev/null 2>&1; then \
 	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
-	  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-format --dry-run --Werror "$$@"; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	    -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-format --dry-run --Werror "$$@"; \
 	else \
 	  echo "SKIPPED-clang-format: clang-format not on PATH; C format check skipped (see warn-clang-format; CI installs it)"; \
 	fi

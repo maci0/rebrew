@@ -3448,6 +3448,10 @@ class TestCiPins:
         # BOM beside a fresh buildinfo.
         assert "tools/generate_sbom.py" in build_inputs
         assert "tools/licenses.py" in build_inputs
+        # generate_sbom.py imports tools.licenses through the tools package,
+        # so tools/__init__.py is read on every SBOM build exactly as the
+        # license table is; an edit there must refresh dist/ too.
+        assert "tools/__init__.py" in build_inputs
         # check_sdist_wheel.py is the sdist-check comparator: an edit there
         # changes what that gate accepts although no shipped byte moves, so
         # a stale buildinfo would let `make sdist-check` re-verify the
@@ -4991,6 +4995,10 @@ class TestCiPins:
         recipe = text.split("\nbiome-format-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "biome check" in recipe
         assert "SKIPPED-biome:" in recipe
+        # Same ambient scrub as the C gates: an inherited compiler/cache
+        # env must not change the verdict under one pin.
+        assert "env -u CPATH" in recipe
+        assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check" in recipe
 
     def test_make_all_fails_without_ci_gate_tools(self) -> None:
         """`make all` claimed CI parity but its C/biome gates warn-skipped.
@@ -7116,10 +7124,17 @@ unshare() {
             assert target not in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
             assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
+            # Both C gates scrub the ambient compiler/cache env like every
+            # sibling compile gate: an inherited CPATH/CFLAGS/CC wrapper
+            # must not be able to change the verdict under one pin.
+            assert "env -u CPATH" in recipe, target
             if target == "clang-tidy-check":
-                assert "env -u CPATH" in recipe, target
                 assert (
                     "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-tidy" in recipe
+                ), target
+            else:
+                assert (
+                    "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-format" in recipe
                 ), target
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
