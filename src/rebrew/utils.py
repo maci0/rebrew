@@ -1502,39 +1502,35 @@ class BoundedLRU[K, V]:
     ) -> None:
         self._maxsize = maxsize
         self._getsizeof = getsizeof
-        self._cache: LRUCache[K, V] | None = None
+        # Eager: lazy ``_cache is None`` construction raced concurrent first
+        # ``put``/``replace_where`` callers (check-then-act published two
+        # caches; the loser's inserts were orphaned). One published instance
+        # before the object escapes ``__init__`` needs no lock to publish.
+        self._cache: LRUCache[K, V] = LRUCache(maxsize=maxsize, getsizeof=getsizeof)
         self.lock = threading.Lock()
-
-    def _ensure_cache(self) -> LRUCache[K, V]:
-        cache = self._cache
-        if cache is None:
-            cache = LRUCache(maxsize=self._maxsize, getsizeof=self._getsizeof)
-            self._cache = cache
-        return cache
 
     def get(self, key: K, default: V | None = None) -> V | None:
         """Cached value for *key*, or *default*; thread-safe."""
         with self.lock:
             cache = self._cache
-            if cache is not None and key in cache:
+            if key in cache:
                 return cache[key]
             return default
 
     def put(self, key: K, value: V) -> None:
         """Store *value*; silently drops when the size bound is exceeded."""
         with self.lock, contextlib.suppress(ValueError):
-            self._ensure_cache()[key] = value
+            self._cache[key] = value
 
     def clear(self) -> None:
         """Drop every entry; thread-safe."""
         with self.lock:
-            if self._cache is not None:
-                self._cache.clear()
+            self._cache.clear()
 
     def replace_where(self, key: K, value: V, predicate: Callable[[K], bool]) -> V:
         """Return existing *key* if present, else drop matching keys and store *value*."""
         with self.lock:
-            cache = self._ensure_cache()
+            cache = self._cache
             if key in cache:
                 return cache[key]
             for old in [k for k in cache if predicate(k)]:
