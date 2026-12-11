@@ -503,7 +503,10 @@ def _compare_logic_hash() -> str:
             h.update(b"\x00")
             continue
         try:
-            h.update(Path(path_str).read_bytes())
+            # Streamed: read_bytes() pinned each module whole only to hash it.
+            with Path(path_str).open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    h.update(chunk)
         except OSError:
             # The stat succeeded but the read did not: fold the same
             # unreadable marker in rather than skipping the module.

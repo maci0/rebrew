@@ -862,6 +862,7 @@ _PE_LAYOUT_FIELDS = (
     "sections",
     "data_directories",
 )
+_PE_LAYOUT_FIELD_SET = frozenset(_PE_LAYOUT_FIELDS)
 _PE_LAYOUT_CACHE_LIMIT = 1 << 20
 
 #: Digest of this module and ``binary_model``'s source, computed once per
@@ -953,7 +954,7 @@ def _read_pe_layout(entry: Path, key: list[str], path: Path) -> BinaryInfo | Non
         if (
             stored_key != key
             or not isinstance(layout, dict)
-            or layout.keys() != set(_PE_LAYOUT_FIELDS)
+            or layout.keys() != _PE_LAYOUT_FIELD_SET
         ):
             return None
         layout["sections"] = {
@@ -1517,6 +1518,14 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
         return frozenset()
 
 
+#: Minimum matching symbols before a mangling guess wins (avoids false positives).
+_LANGUAGE_SYMBOL_THRESHOLD = 3
+#: Section names that prove a Go binary without walking the symbol table.
+_GO_SECTIONS = frozenset({".gopclntab", ".gosymtab"})
+#: Section names that prove an Objective-C binary without walking symbols.
+_OBJC_SECTIONS = frozenset({"__objc_methnames", "__objc_classlist", "__objc_selrefs"})
+
+
 def detect_source_language(binary_path: Path) -> tuple[str, str]:
     """Detect likely source language from binary symbol names and sections.
 
@@ -1530,10 +1539,6 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
         Falls back to ``("C", ".c")`` when no strong signal is found.
 
     """
-    _THRESHOLD = 3  # minimum matching symbols to avoid false positives
-    _GO_SECTIONS = frozenset({".gopclntab", ".gosymtab"})
-    _OBJC_SECTIONS = frozenset({"__objc_methnames", "__objc_classlist", "__objc_selrefs"})
-
     binary_path = Path(binary_path)
     if not binary_path.exists():
         return ("C", ".c")
@@ -1574,7 +1579,7 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
         nonlocal go_count, rust_count, d_count, cpp_msvc_count, cpp_itanium_count
         if sym_name.startswith(("go.", "go:")):
             go_count += 1
-            return go_count >= _THRESHOLD
+            return go_count >= _LANGUAGE_SYMBOL_THRESHOLD
         if sym_name.startswith("_R") and len(sym_name) > 2 and sym_name[2:3].isalpha():
             rust_count += 1
         elif sym_name.startswith("_D") and len(sym_name) > 2 and sym_name[2:3].isdigit():
@@ -1601,11 +1606,14 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
     except (AttributeError, TypeError) as exc:
         log.debug("export table of %s unreadable while guessing language: %s", binary_path, exc)
 
-    if rust_count >= _THRESHOLD:
+    if rust_count >= _LANGUAGE_SYMBOL_THRESHOLD:
         return ("Rust", ".rs")
-    if d_count >= _THRESHOLD:
+    if d_count >= _LANGUAGE_SYMBOL_THRESHOLD:
         return ("D", ".d")
-    if cpp_msvc_count >= _THRESHOLD or cpp_itanium_count >= _THRESHOLD:
+    if (
+        cpp_msvc_count >= _LANGUAGE_SYMBOL_THRESHOLD
+        or cpp_itanium_count >= _LANGUAGE_SYMBOL_THRESHOLD
+    ):
         return ("C++", ".cpp")
     return ("C", ".c")
 

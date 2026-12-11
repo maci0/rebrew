@@ -24,9 +24,10 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import override
+from typing import Any, override
 lazy import itertools
 lazy import struct
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 lazy import capstone
@@ -139,6 +140,40 @@ def _looks_like_name_string(data: bytes, off: int) -> bool:
     return all(0x20 <= c < 0x7F for c in data[off + 1 : off + 1 + ln])
 
 
+def _lite_stream_has_mnems(
+    decoded: Iterable[tuple[int, int, str, str]], *, min_insns: int, mnems: frozenset[str]
+) -> bool:
+    """True when a ``disasm_lite`` stream has ≥ *min_insns* and a mnemonic in *mnems*.
+
+    Stops as soon as both conditions hold so a long window is not materialised
+    into a list only to ask ``len`` and ``any``.
+    """
+    count = 0
+    found = False
+    for _addr, _size, mnem, _op in decoded:
+        count += 1
+        if mnem in mnems:
+            found = True
+        if count >= min_insns and found:
+            return True
+    return count >= min_insns and found
+
+
+def _full_stream_has_mnems(
+    decoded: Iterable[Any], *, min_insns: int, mnems: frozenset[str]
+) -> bool:
+    """True when a ``disasm`` stream has ≥ *min_insns* and a mnemonic in *mnems*."""
+    count = 0
+    found = False
+    for insn in decoded:
+        count += 1
+        if insn.mnemonic in mnems:
+            found = True
+        if count >= min_insns and found:
+            return True
+    return count >= min_insns and found
+
+
 def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) -> bool:
     """Heuristically decide whether a segment holds 16-bit code.
 
@@ -175,8 +210,11 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     # existing verdicts rest on). A miss falls through to the deep pass.
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
-            decoded = list(md.disasm_lite(window[i:], 0))
-            if len(decoded) >= 5 and any(mnem in _CONTROL_FLOW_MNEMS for _, _, mnem, _ in decoded):
+            if _lite_stream_has_mnems(
+                md.disasm_lite(window[i:], 0),
+                min_insns=5,
+                mnems=_CONTROL_FLOW_MNEMS,
+            ):
                 return True
             break
 
@@ -188,30 +226,27 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     use_lite = capstone.Cs.disasm.__qualname__ == "Cs.disasm"
     segment = data[content : content + max(length - (content - file_offset), 0)]
     mv = memoryview(segment)
-    tried = 0
-    for match in _DEEP_PROLOG_RE.finditer(segment, pos):
-        if tried >= PROBE_MAX_CANDIDATES:
+    for tried, match in enumerate(_DEEP_PROLOG_RE.finditer(segment, pos), start=1):
+        if tried > PROBE_MAX_CANDIDATES:
             break
-        tried += 1
         offset = match.start()
         if use_lite:
-            decoded_deep = list(
+            if _lite_stream_has_mnems(
                 md.disasm_lite(
                     mv[offset : offset + PROBE_DECODE_INSTRUCTIONS * 15],
                     0,
                     count=PROBE_DECODE_INSTRUCTIONS,
-                )
-            )
-            if len(decoded_deep) < 8:
-                continue
-            if any(mnem in _RET_MNEMS for _, _, mnem, _ in decoded_deep):
+                ),
+                min_insns=8,
+                mnems=_RET_MNEMS,
+            ):
                 return True
-        else:
-            instructions = list(md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS))
-            if len(instructions) < 8:
-                continue
-            if any(i.mnemonic in _RET_MNEMS for i in instructions):
-                return True
+        elif _full_stream_has_mnems(
+            md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS),
+            min_insns=8,
+            mnems=_RET_MNEMS,
+        ):
+            return True
     return False
 
 
