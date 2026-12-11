@@ -634,6 +634,7 @@ def find_similar(
                     size_need = need
         except OverflowError, ValueError:
             size_need = None
+    _DECIMAL_20 = Decimal(20)
     for va, cand in registry.items():
         if va == query_va:
             continue
@@ -644,7 +645,7 @@ def find_similar(
             lo = min(cand_size, query_size)
             hi = max(query_size, cand_size)
             # 20 * lo/hi >= need  ⇔  20 * lo >= need * hi
-            if Decimal(20) * lo < size_need * hi:
+            if _DECIMAL_20 * lo < size_need * hi:
                 continue
         sig = signature(va, cand_size)
         if sig is None:
