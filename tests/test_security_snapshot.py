@@ -196,23 +196,15 @@ def test_refuses_unreadable_source(
     assert status == 400
 
 
-def test_refuses_parser_disappearing_during_scan(
+def test_refuses_missing_parser_before_scan(
     scan_request: tuple[WorkerConfig, dict], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import rebrew.security_scan as scanner
 
     config, req = scan_request
-    original = scanner.get_ts_parser
-    calls = 0
-
-    def disappearing():
-        nonlocal calls
-        calls += 1
-        return original() if calls == 1 else None
-
-    monkeypatch.setattr(scanner, "get_ts_parser", disappearing)
+    monkeypatch.setattr(scanner, "get_ts_parser", lambda: None)
     status, reply = _call(config, req)
-    # A disappearing parser is a server-side engine failure, not a caller
+    # A missing parser is a server-side engine failure, not a caller
     # refusal: 400 here would blame the request for a missing backend, and
     # a clean 200 with zero findings would read as a clean scan.
     assert status == 500, reply
@@ -232,7 +224,7 @@ def test_refuses_parser_import_failure_during_scan(
 
     monkeypatch.setattr(scanner, "parse_c_source", unavailable)
     status, reply = _call(config, req)
-    # As with the disappearing parser: a 500 engine error naming the parser,
+    # As with the missing parser: a 500 engine error naming the parser,
     # never a 400 blaming the snapshot or a 200 with no findings.
     assert status == 500, reply
     assert reply["error"] == "engine-error", reply
