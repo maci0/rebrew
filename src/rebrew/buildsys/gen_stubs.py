@@ -1004,6 +1004,12 @@ def collect_conditional_callable_aliases(src_dir: Path) -> set[str]:
 
 _FACTS_QUERY_WRITES: typing.Any = None
 _FACTS_QUERY_NO_WRITES: typing.Any = None
+#: Guards first-use compilation of the two facts queries. Module-level
+#: handles are process-wide; tree-sitter's ``Query`` constructor can release
+#: the GIL, so two threads observing ``None`` would race the assignment
+#: (same hazard as :class:`rebrew.matcher.mutations.queries.LazyQuery` and
+#: :func:`rebrew.metadata.source_provenance._fn_def_query`).
+_FACTS_QUERY_LOCK = threading.Lock()
 _FACTS_CACHE_VERSION = 1
 _FACTS_CACHE_MIN_FILES = 64
 
@@ -1025,11 +1031,14 @@ def _facts_query(collect_written: bool) -> typing.Any:
             "(update_expression argument: (_) @update_arg)\n"
         )
     query = Query(Language(tree_sitter_c.language()), src)
-    if collect_written:
-        _FACTS_QUERY_WRITES = query
-    else:
-        _FACTS_QUERY_NO_WRITES = query
-    return query
+    with _FACTS_QUERY_LOCK:
+        if collect_written:
+            if _FACTS_QUERY_WRITES is None:
+                _FACTS_QUERY_WRITES = query
+            return _FACTS_QUERY_WRITES
+        if _FACTS_QUERY_NO_WRITES is None:
+            _FACTS_QUERY_NO_WRITES = query
+        return _FACTS_QUERY_NO_WRITES
 
 
 def _facts_cache_path(src_dir: Path, collect_written: bool) -> Path | None:

@@ -1519,6 +1519,53 @@ class TestStrippedSourceMemo:
         assert gen_stubs._STRIPPED_SOURCE_MEMO_CHARS == 0
 
 
+class TestFactsQueryConcurrency:
+    """First-use compilation of the shared tree-sitter facts queries is locked."""
+
+    def test_facts_query_first_use_is_thread_safe(self) -> None:
+        """Parallel source walks share the module-level Query singletons.
+
+        First-use compilation must not race: two threads observing
+        ``None`` would both construct a Query (GIL may release inside the
+        constructor) and leave inconsistent handles.
+        """
+        import threading
+
+        gen_stubs._FACTS_QUERY_WRITES = None
+        gen_stubs._FACTS_QUERY_NO_WRITES = None
+        results: list[object] = []
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(16)
+        lock = threading.Lock()
+
+        def _worker(*, collect_written: bool) -> None:
+            try:
+                barrier.wait(timeout=30)
+                compiled = gen_stubs._facts_query(collect_written)
+                with lock:
+                    results.append((collect_written, compiled))
+            except BaseException as exc:
+                with lock:
+                    errors.append(exc)
+
+        threads = [
+            threading.Thread(target=_worker, kwargs={"collect_written": written})
+            for written in (True, False)
+            for _ in range(8)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert errors == []
+        assert len(results) == 16
+        writes = {id(q) for written, q in results if written}
+        no_writes = {id(q) for written, q in results if not written}
+        assert writes == {id(gen_stubs._FACTS_QUERY_WRITES)}
+        assert no_writes == {id(gen_stubs._FACTS_QUERY_NO_WRITES)}
+        assert writes != no_writes
+
+
 def test_conditional_callable_alias_requires_reviewed_special(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
