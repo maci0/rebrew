@@ -7036,9 +7036,6 @@ size = 16
         assert not pattern.fullmatch("???")
 
 
-_DOCS = Path(__file__).resolve().parents[1] / "docs"
-
-
 @cache
 def _cli_dashboard_section() -> str:
     """The `rebrew coverage serve` section of ``CLI.md``, from its heading to the next one."""

@@ -56,10 +56,6 @@ def _bookkeeping(imports: list[tuple[str, list[str]]], record_order: list[str], 
     """
     n = len(imports)
 
-    def _entry(api: str) -> bytes:
-        entry = struct.pack("<H", 0) + api.encode("ascii") + b"\x00"
-        return entry + (b"\x00" if len(entry) % 2 else b"")
-
     # descriptors + INT/IAT arrays only; the records + names are appended
     blob = bytearray(20 * (n + 1) + sum(8 * (len(a) + 1) for _, a in imports))
 
