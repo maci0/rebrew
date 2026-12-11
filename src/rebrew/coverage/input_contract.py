@@ -264,7 +264,7 @@ def _coverage_discovery(root: Path, target: str) -> tuple[set[str], Any]:
                         source = directory / source
                     if not source.resolve().is_relative_to(root):
                         raise CoverageInputError("compile source escapes the snapshot")
-            except (OSError, ValueError, UnicodeDecodeError) as exc:
+            except (OSError, ValueError) as exc:
                 raise CoverageInputError("invalid compile commands") from exc
     paths: set[str] = set()
     for item in coverage_inputs(cfg):

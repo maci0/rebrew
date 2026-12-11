@@ -2313,7 +2313,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
                 )
             if data_rows:
                 set_data_fields_batch(metadata_dir, data_rows)
-    except (OSError, ValueError, UnicodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise RenameError(f"rename transaction failed: {exc}", files=[]) from exc
     return len(changes)
 
@@ -2401,7 +2401,7 @@ def apply_rename_plan(cfg: ProjectConfig, plan: RenamePlan) -> int:
                 provenance_edits,
                 symbol_rename=symbol_rename,
             )
-    except (RenameError, OSError, UnicodeEncodeError, ValueError) as exc:
+    except (RenameError, OSError, ValueError) as exc:
         for change in reversed(written):
             try:
                 atomic_write_text(change.path, change.old_text, encoding=change.encoding)

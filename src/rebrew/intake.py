@@ -712,7 +712,7 @@ def _probe_format_and_arch(bin_path: Path) -> tuple[str | None, str | None]:
             return cached[2]
     try:
         result: tuple[str | None, str | None] = detect_format_and_arch(bin_path)
-    except OSError, ValueError, FileNotFoundError:
+    except OSError, ValueError:
         result = (None, None)
     with _FORMAT_PROBE_LOCK:
         # A peer probe may have filled the slot while this one ran: keep the

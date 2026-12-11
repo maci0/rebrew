@@ -661,7 +661,7 @@ def _anchored_name(filepath: Path, selected: Selection) -> str:
     try:
         text, _ = read_source_text(filepath)
         anchors = parse_address_anchors(text, syntax=address_comments_for_file(filepath))
-    except OSError, UnicodeDecodeError, ValueError:
+    except OSError, ValueError:
         return ""  # an unreadable or malformed file is reported by the plan itself
     return next(
         (a.name for a in anchors if a.va == selected.va and a.module == selected.module), ""

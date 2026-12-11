@@ -222,7 +222,7 @@ def _new_cookie(display: str) -> Path | None:
             number.encode("ascii"),
             secrets.token_bytes(_XVFB_COOKIE_BYTES),
         )
-    except ValueError, UnicodeEncodeError:
+    except ValueError:
         # Oversized hostname/display or a non-ASCII display spelling: no
         # cookie rather than a crash before any Xvfb setup (the caller
         # already degrades to wine without a virtual display).

@@ -105,7 +105,7 @@ def TestOneInput(data: bytes) -> None:
         return
     try:
         raw = json.loads(body, object_pairs_hook=unique_json_object)
-    except ValueError, RecursionError, UnicodeDecodeError:
+    except ValueError, RecursionError:
         return
     try:
         value: Any = parse_request(cls, raw)

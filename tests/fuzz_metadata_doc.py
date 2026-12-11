@@ -102,7 +102,7 @@ def TestOneInput(data: bytes) -> None:
             loaded = load_metadata_doc(
                 root / "rebrew-functions.toml", {}, "metadata", deepcopy=False
             )
-        except ValueError, UnicodeError, OSError:
+        except ValueError, OSError:
             return
         _assert_rows_shape(loaded)
 

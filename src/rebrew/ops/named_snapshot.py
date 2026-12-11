@@ -121,7 +121,7 @@ def _validate_manifest(req: Any) -> None:
             entry.path == "rebrew-project.toml" for entry in req.files
         ):
             raise ValueError("invalid manifest bounds or missing project config")
-    except KeyError, TypeError, ValueError, UnicodeError, RecursionError:
+    except KeyError, TypeError, ValueError, RecursionError:
         raise ops.invalid_request("invalid retained source manifest") from None
 
 
@@ -409,7 +409,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
         return [selected[p] for p in sorted(selected)], binary_path, binary_size
     except _CaptureRefusal as exc:
         raise ops.invalid_request(f"invalid retained analysis capture: {exc}") from None
-    except KeyError, TypeError, ValueError, UnicodeError, RecursionError, StopIteration:
+    except KeyError, TypeError, ValueError, RecursionError, StopIteration:
         raise ops.invalid_request("invalid retained analysis capture") from None
 
 

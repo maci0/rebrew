@@ -113,7 +113,7 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
         return None
     try:
         data = json.loads(raw[start:])
-    except (json.JSONDecodeError, ValueError) as exc:
+    except ValueError as exc:
         logger.warning("diec output for %s is not JSON: %s", path, exc)
         return None
     dets = data.get("detects") or []

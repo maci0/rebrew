@@ -221,7 +221,7 @@ def check_target_binary(cfg: ProjectConfig) -> CheckResult:
                 f"{sections} sections)"
             ),
         )
-    except (ValueError, FileNotFoundError, OSError) as e:
+    except (ValueError, OSError) as e:
         return CheckResult(
             name="Target binary",
             status=FAIL,
@@ -549,7 +549,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                     message=f"{display_runner} + {cl_path.name} (timed out on smoke test)",
                     fix="The runner may be slow to start. This is usually fine for actual compilation.",
                 )
-            except (FileNotFoundError, OSError) as e:
+            except OSError as e:
                 return CheckResult(
                     name="Compiler",
                     status=FAIL,

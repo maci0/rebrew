@@ -66,7 +66,7 @@ def _load_one(
         try:
             records = load_source_provenance(root)
             files = load_source_files(root)
-        except ValueError, UnicodeError, OSError, RecursionError:
+        except ValueError, OSError, RecursionError:
             return None
         finally:
             clear_source_read_cache()
@@ -120,7 +120,7 @@ def run_one_input(data: bytes) -> None:
         clear_source_read_cache()
         try:
             again = (load_source_provenance(root), load_source_files(root))
-        except ValueError, UnicodeError, OSError, RecursionError:
+        except ValueError, OSError, RecursionError:
             again = None
         finally:
             clear_source_read_cache()

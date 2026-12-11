@@ -3932,7 +3932,7 @@ def _read_metadata_database(database: Path, convert: Callable[[str], Any]) -> di
                     raise MetadataStorageError(f"{database}: invalid isolated metadata document")
                 documents[path] = convert(content)
             return documents
-    except (sqlite3.Error, ValueError, UnicodeError, ParseError) as exc:
+    except (sqlite3.Error, ValueError, ParseError) as exc:
         raise MetadataStorageError(f"{database}: invalid isolated metadata: {exc}") from exc
 
 

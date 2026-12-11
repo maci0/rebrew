@@ -1825,7 +1825,7 @@ def _merge_definitions(
             payload["tolerated_unresolved_includes"] = tolerated
             if expected_digest is not None and expected_digest != digest:
                 raise ValueError("merge inputs changed; review a new preview")
-        except (OSError, ValueError, UnicodeError) as exc:
+        except (OSError, ValueError) as exc:
             _refuse_error(exc)
     elif expected_digest is not None:
         error_exit(
@@ -1915,7 +1915,7 @@ def _merge_definitions(
                 replace_source_metadata(
                     Path(meta), definitions, files, expected_hash=store.digest()
                 )
-        except (OSError, ValueError, UnicodeError) as exc:
+        except (OSError, ValueError) as exc:
             _refuse_error(exc)
     _report_merge(
         json_output=json_output,

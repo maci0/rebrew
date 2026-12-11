@@ -99,7 +99,7 @@ def main(
             merges=merge_pairs,
             retire=[parse_va(value, json_mode=json_output) for value in retire],
         )
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if sync_rows and not dry_run:
         from rebrew.metadata.bindings import set_function_extents

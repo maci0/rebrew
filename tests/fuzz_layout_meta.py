@@ -111,7 +111,7 @@ def _drive_package(data: bytes) -> None:
             (pkg / name).write_bytes(data)
         try:
             loaded = load_package(pkg)
-        except (ValueError, UnicodeDecodeError, OSError) as exc:
+        except (ValueError, OSError) as exc:
             assert str(exc) or isinstance(exc, OSError)
             return
         # Accepted: every field stays in the range the fixers write into.

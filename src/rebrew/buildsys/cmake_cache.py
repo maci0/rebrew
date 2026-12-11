@@ -332,7 +332,7 @@ def run_cached_cl(
                     stderr=stderr.getvalue(),
                 )
                 cache.put(key, msgspec.json.encode(saved_record))
-        except (OSError, ValueError, UnicodeError) as exc:
+        except (OSError, ValueError) as exc:
             # Cache write is best-effort (run succeeded), but a persistent
             # failure (read-only cache dir) silently disables caching for
             # every later compile; log it so the operator can tell

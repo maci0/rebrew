@@ -91,7 +91,7 @@ def _detect_quiet(path: Path) -> tuple[str, str | None] | None:
         warnings.simplefilter("ignore")
         try:
             return detect_format_and_arch(path)
-        except UnsupportedBinaryFormat, FileNotFoundError, OSError:
+        except UnsupportedBinaryFormat, OSError:
             return None
 
 

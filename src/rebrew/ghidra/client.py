@@ -451,7 +451,7 @@ def _post_mcp_tool_body(
     else:
         try:
             data = JsonRpcResponse.from_dict(json_loader())
-        except ValueError, UnicodeDecodeError:
+        except ValueError:
             if not raise_on_http_error:
                 logger.warning(
                     "MCP tool %s request %s returned invalid JSON from %s",

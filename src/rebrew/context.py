@@ -127,7 +127,7 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
                 + [f"{sig};" for _name, sig in definitions]
                 + [f"{sig};" for sig in prototypes]
             )
-        except (OSError, ValueError, UnicodeDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             # Warn because skipped files still count in file_count.
             logger.warning("context: skipping %s: %s", path, exc)
             continue

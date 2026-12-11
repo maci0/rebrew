@@ -162,7 +162,7 @@ class TestDocumentReader:
                 path.write_bytes(text.encode("utf-8", "surrogatepass"))
             try:
                 loaded = _load(path, "metadata")
-            except ValueError, UnicodeError:
+            except ValueError:
                 return
             for module, va in loaded:
                 assert isinstance(module, str)

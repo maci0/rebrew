@@ -305,7 +305,7 @@ def _parse_eh_frame(
                     if size > 0:
                         extents.append((start, size))
             pos = end
-    except struct.error, KeyError, ValueError, IndexError, UnicodeDecodeError:
+    except struct.error, KeyError, ValueError, IndexError:
         logger.debug("malformed .eh_frame record at offset 0x%x; kept what came before", pos)
     return extents
 
@@ -1381,7 +1381,7 @@ def main(
                     )
                     + "\n",
                 )
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             error_exit(str(exc), json_mode=json_output)
 
     if json_output:

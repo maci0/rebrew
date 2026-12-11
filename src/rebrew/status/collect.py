@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
 lazy import bisect
-lazy import json
 lazy import math
 lazy from collections.abc import Callable
 lazy from pathlib import Path
@@ -1656,7 +1655,7 @@ def collect_status(
                 for va, info in existing.items()
                 if va in sizes
             }
-    except (OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError) as exc:
         if trusted is not None:
             raise
         # Degrade to a zeroed report. ValueError is what loaders raise for a

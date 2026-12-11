@@ -4031,7 +4031,7 @@ def compile_and_compare(
             return _pin(
                 classify_compare_result(False, f"EXTRACT_ERROR: {exc}", target_bytes, None, None)
             )
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError) as exc:
+    except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
         # The compile could not run: no verdict on the source (see _not_run).
         not_run = ToolchainError(
             str(exc),

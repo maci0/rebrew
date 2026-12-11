@@ -108,7 +108,7 @@ def TestOneInput(data: bytes) -> None:
 
         try:
             fmt, arch = detect_format_and_arch(path)
-        except UnsupportedBinaryFormat, FileNotFoundError, OSError:
+        except UnsupportedBinaryFormat, OSError:
             fmt, arch = None, None
         else:
             assert fmt in ("pe", "elf", "macho", "ne", "mz")

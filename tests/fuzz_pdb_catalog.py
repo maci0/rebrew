@@ -157,7 +157,7 @@ def run_one_input(data: bytes) -> None:
     # document; anything else is the documented ValueError path.
     try:
         decoded: Any = json.loads(body.decode("utf-8"))
-    except UnicodeDecodeError, ValueError:
+    except ValueError:
         _assert_catalog_json(body, labels=False)
         return
     if not isinstance(decoded, list):
