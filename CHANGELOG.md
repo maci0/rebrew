@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** the bench build-mode gate fails a timed bare `ninja`/`cmake --build` after a split `CFLAGS=-O0` (own line, `export`, `env`, or `make CFLAGS=...`) and a plain timed `make CFLAGS=-O0`, plus a timed build after a meson debug/plain configure, the same way it already fails a split cmake flags configure: shipped mode is `-O2`/Release, so an env-carried wrong-mode tree cannot stand in for shipped compile cost. Shipped `-O2` values, an empty reset, and a later release configure stay clean. Pinned in `tests/test_ci_pins.py::TestBenchBuildModeGate::test_offenders_catch_timed_env_cflags_and_meson_wrong_mode`.
+
 ## [6.145.0] - 2026-12-12
 
 - **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.21.0 (was 1.20.0): `TOOLCHAINS_RELEASE` is `1.21.0` and `TOOLCHAINS_MANIFEST_SHA256` is `55f3274dd8c13bc399243ac84008f2c8aac32f8a36bca2b8e421180e83a34df8`. `BUILTIN_TOOLCHAINS` gains `watcom-10.5-win16` (347, was 346): the full Watcom C/C++ 10.5 CD with WLINK, WLIB, WASM, WDISASM and the LIB286 runtime, run under wibo, with a measured smoke golden. `winworldpc.com` joins the trusted toolchain download hosts, since that release pins the CD from WinWorld.

@@ -53,6 +53,20 @@ _ENV_NAME_TOKEN_RE = re.compile(r"[A-Z_]{2,}")
 _PYTHONOPTIMIZE_ASSIGN_RE = re.compile(r"PYTHONOPTIMIZE\s*=\s*")
 _SHELL_TOKEN_SPLIT_RE = re.compile(r"[\s\x27\x22;|&]")
 _CMAKE_WORD_RE = re.compile(r"\bcmake\b")
+#: Ambient CFLAGS-family mode carriers: a split ``CFLAGS=-O0`` (or
+#: ``export``/``env``/``make CFLAGS=...``) above a timed bare
+#: ``ninja``/``cmake --build`` priced that wrong-mode tree as shipped
+#: Release while only the cmake ``-D`` flags posture was tracked.
+_C_FLAGS_ENV_RE = re.compile(r"\b(CFLAGS|CXXFLAGS|CPPFLAGS)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)")
+_C_ASSIGN_CMD_RE = re.compile(
+    r"^(?:(?:time|nice|command|sudo|env|export|make)\s+(?:-\S+\s+)*)*"
+    r"(?:[\w.]+\s*=\s*\S*\s+)*(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*="
+)
+_MAKE_CFLAG_RE = re.compile(
+    r"\bmake\s+(?:-\S+\s+)*?(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)"
+)
+_MESON_WORD_RE = re.compile(r"\bmeson\b")
+_MESON_BUILDTYPE_RE = re.compile(r"--buildtype(?:=|\s+)['\"]?([A-Za-z]+)")
 
 #: Profiling-recipe gate shapes: shared by the surface scan and its probe
 #: tests so neither recompiles, and the probe cannot drift from the gate.
@@ -9067,7 +9081,7 @@ class TestBenchBuildModeGate:
     # ninja-compatible driver; ``nmake``/``jom``/``msbuild`` are the
     # MSVC generator rebuilds the earlier ninja-only scan missed.
     _GENERATOR_BUILD = re.compile(
-        r"\b(?:ninja|samu|nmake|jom)\b|\bmake\s+-C\b|\bmsbuild(?:\.exe)?\b",
+        r"\b(?:ninja|samu|nmake|jom|meson\s+compile)\b|\bmake\s+-C\b|\bmsbuild(?:\.exe)?\b",
         re.IGNORECASE,
     )
     _MSBUILD = re.compile(r"\bmsbuild(?:\.exe)?\b", re.IGNORECASE)
@@ -9216,6 +9230,29 @@ class TestBenchBuildModeGate:
             return True
         return any(flag not in seg for flag in TestBenchBuildModeGate._SHIPPED_HELPER_OBJECT_FLAGS)
 
+    @staticmethod
+    def _c_flag_value_bad(value: str) -> bool:
+        """True when a flags value prices a non-shipped compile.
+
+        Last ``-O`` token decides (shipped is exactly ``-O2``), and
+        sanitizers/coverage/debug-info or MSVC ``/GL``/``/Zi``
+        spellings count the same way on a ``CMAKE_*_FLAGS`` value, an
+        ambient ``CFLAGS`` value, or a ``make CFLAGS=...`` override.
+        An empty value (the reset spelling) is clean.
+        """
+        if not value:
+            return False
+        _fopts = list(TestBenchBuildModeGate._C_ANY_MODE.finditer(value))
+        _fshipped = list(TestBenchBuildModeGate._C_SHIPPED_MODE.finditer(value))
+        _mopts = list(TestBenchBuildModeGate._MSVC_OPT.finditer(value))
+        _mshipped = list(TestBenchBuildModeGate._MSVC_SHIPPED_OPT.finditer(value))
+        return bool(
+            TestBenchBuildModeGate._C_INSTRUMENTED.search(value)
+            or TestBenchBuildModeGate._MSVC_EXTRA_MODE.search(value)
+            or (_fopts and (not _fshipped or _fopts[-1].start() != _fshipped[-1].start()))
+            or (_mopts and (not _mshipped or _mopts[-1].start() != _mshipped[-1].start()))
+        )
+
     def _offenders(self, path: Path) -> list[str]:
         hits: list[str] = []
         # Join backslash continuations first: recipes split across
@@ -9257,6 +9294,15 @@ class TestBenchBuildModeGate:
         cmake_build_type: str | None = None
         cmake_debug_info: bool | None = None
         cmake_flag_values: dict[str, str] = {}
+        # Ambient/make CFLAGS posture, same last-assignment-wins rule:
+        # ``CFLAGS=-O0`` (own line, ``export``, ``env``, or a
+        # ``make CFLAGS=...`` override) rides into every later timed
+        # generator/cmake build through the environment, so a bare
+        # ``time ninja`` priced an -O0 tree as shipped -O2 unseen.
+        # Only command-position assignments update it (prose naming
+        # the variables stays inert); an empty value resets it.
+        env_c_flag_values: dict[str, str] = {}
+        meson_buildtype: str | None = None
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
@@ -9297,6 +9343,22 @@ class TestBenchBuildModeGate:
                     cmake_debug_info = _di_here
                 for _fname, _fval in self._CMAKE_FLAGS.findall(line):
                     cmake_flag_values[_fname] = _fval.strip("'\"")
+            _stripped = line.strip()
+            if _C_ASSIGN_CMD_RE.match(_stripped) or re.search(
+                r"\benv\b[^|;&]*?\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=", line
+            ):
+                for _ename, _eval in _C_FLAGS_ENV_RE.findall(line):
+                    env_c_flag_values[_ename] = _eval.strip("'\"")
+            if _MAKE_CFLAG_RE.search(line) or re.search(
+                r"\b(?:ninja|samu|nmake|jom)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
+                line,
+            ):
+                for _ename, _eval in _C_FLAGS_ENV_RE.findall(line):
+                    env_c_flag_values[_ename] = _eval.strip("'\"")
+            if _MESON_WORD_RE.search(line):
+                _mbt = _MESON_BUILDTYPE_RE.findall(line)
+                if _mbt:
+                    meson_buildtype = _mbt[-1].lower()
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
             # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
             # an omitted build type to Release). A timed ``cl /Od``,
@@ -9345,28 +9407,9 @@ class TestBenchBuildModeGate:
                     # tokens classify the value. MSVC /O2 spellings
                     # in a flags value ride the same last-token rule
                     # via _MSVC_OPT/_MSVC_EXTRA_MODE.
-                    _cmake_flags_bad = False
-                    for _fval in cmake_flag_values.values():
-                        if not _fval:
-                            continue
-                        _fopts = list(self._C_ANY_MODE.finditer(_fval))
-                        _fshipped = list(self._C_SHIPPED_MODE.finditer(_fval))
-                        _mopts = list(self._MSVC_OPT.finditer(_fval))
-                        _mshipped = list(self._MSVC_SHIPPED_OPT.finditer(_fval))
-                        if (
-                            self._C_INSTRUMENTED.search(_fval)
-                            or self._MSVC_EXTRA_MODE.search(_fval)
-                            or (
-                                _fopts
-                                and (not _fshipped or _fopts[-1].start() != _fshipped[-1].start())
-                            )
-                            or (
-                                _mopts
-                                and (not _mshipped or _mopts[-1].start() != _mshipped[-1].start())
-                            )
-                        ):
-                            _cmake_flags_bad = True
-                            break
+                    _cmake_flags_bad = any(
+                        self._c_flag_value_bad(_fval) for _fval in cmake_flag_values.values()
+                    ) or any(self._c_flag_value_bad(_fval) for _fval in env_c_flag_values.values())
                     # Explicit ``--config Release`` is shipped for this
                     # build line even when an earlier single-config
                     # Debug configure remains in the file (different
@@ -9401,28 +9444,9 @@ class TestBenchBuildModeGate:
                     # Debug type (flags still fail), an explicit
                     # non-Release fails, and a bare timed msbuild fails
                     # because VS defaults to Debug.
-                    _cmake_flags_bad = False
-                    for _fval in cmake_flag_values.values():
-                        if not _fval:
-                            continue
-                        _fopts = list(self._C_ANY_MODE.finditer(_fval))
-                        _fshipped = list(self._C_SHIPPED_MODE.finditer(_fval))
-                        _mopts = list(self._MSVC_OPT.finditer(_fval))
-                        _mshipped = list(self._MSVC_SHIPPED_OPT.finditer(_fval))
-                        if (
-                            self._C_INSTRUMENTED.search(_fval)
-                            or self._MSVC_EXTRA_MODE.search(_fval)
-                            or (
-                                _fopts
-                                and (not _fshipped or _fopts[-1].start() != _fshipped[-1].start())
-                            )
-                            or (
-                                _mopts
-                                and (not _mshipped or _mopts[-1].start() != _mshipped[-1].start())
-                            )
-                        ):
-                            _cmake_flags_bad = True
-                            break
+                    _cmake_flags_bad = any(
+                        self._c_flag_value_bad(_fval) for _fval in cmake_flag_values.values()
+                    ) or any(self._c_flag_value_bad(_fval) for _fval in env_c_flag_values.values())
                     _msbuild_configs = self._MSBUILD_CONFIG.findall(line)
                     _bad_generator = _cmake_flags_bad
                     if _msbuild_configs:
@@ -9436,12 +9460,27 @@ class TestBenchBuildModeGate:
                         _bad_generator = _bad_generator or (
                             (cmake_build_type is not None and cmake_build_type != "Release")
                             or cmake_debug_info is True
+                            or meson_buildtype not in (None, "release")
                             # Bare timed msbuild (no Configuration=) is
                             # Debug under VS; other generators inherit
                             # only the cmake posture above.
                             or self._MSBUILD.search(line) is not None
                         )
                     if _bad_generator:
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
+                elif re.search(
+                    r"\b(?:make|env)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
+                    line,
+                ) and re.search(r"\bmake\b", line):
+                    # Plain (non -C) timed make prices its tree through
+                    # the command line / environment flags alone:
+                    # ``time make CFLAGS=-O0 all`` and
+                    # ``time env CFLAGS=-O0 make all`` never named
+                    # ``cmake``/``ninja``/``cc`` and read clean. A
+                    # shipped -O2 value stays clean; ``make -C`` is
+                    # owned by the generator branch above.
+                    if any(self._c_flag_value_bad(_fval) for _fval in env_c_flag_values.values()):
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
                 if _msvc_line:
@@ -10633,6 +10672,46 @@ class TestBenchBuildModeGate:
         # configure and after Release/-O2 clear stay clean; untimed
         # lines stay clean.
         assert len(offenders) == 12, offenders
+
+    def test_offenders_catch_timed_env_cflags_and_meson_wrong_mode(self, tmp_path: Path) -> None:
+        # Ambient/make CFLAGS and meson buildtype ride into a timed
+        # bare generator/cmake/make build the same way a split cmake
+        # configure does: ``CFLAGS=-O0`` (own line, export, env, or a
+        # ``make CFLAGS=...`` override) above ``time ninja`` priced an
+        # -O0 tree as shipped -O2 while only ``-D`` flags posture was
+        # tracked, and a plain ``time make CFLAGS=-O0`` never named
+        # cmake/ninja/cc at all. A meson debug/plain configure above
+        # a timed ninja/meson-compile build is the same wrong-mode
+        # tree. Shipped -O2 values, an empty reset, a later release
+        # configure, and prose stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "CFLAGS=-O0\n"
+            "time ninja -C build\n"
+            "export CFLAGS=-O0\n"
+            "time cmake --build build\n"
+            "time make CFLAGS=-O0 all\n"
+            "time env CFLAGS=-O0 make all\n"
+            "time env CFLAGS=-O0 ninja -C build\n"
+            "time ninja -C build CFLAGS=-O0\n"
+            "meson setup build --buildtype=debug\n"
+            "time ninja -C build\n"
+            "meson setup build --buildtype=plain\n"
+            "time meson compile -C build\n"
+            "CFLAGS=-O2\n"
+            "time ninja -C build\n"
+            "time make CFLAGS=-O2 all\n"
+            "meson setup build --buildtype=release\n"
+            "time ninja -C build\n"
+            "CFLAGS=-O0\n"
+            "CFLAGS=\n"
+            "time ninja -C build\n"
+            "set CFLAGS=-O0 for local diagnosis (prose)\n"
+            "time ninja -C build\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
