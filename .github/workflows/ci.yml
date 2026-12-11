@@ -829,6 +829,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: ci_uv_sync.sh below derives SOURCE_DATE_EPOCH
+          # from `git log -1 --pretty=%ct`; a depth-1 checkout stamps
+          # the grafted boundary time instead of HEAD's, under the
+          # shared uv cache (lint/platforms/package pin the same).
+          fetch-depth: 0
       - name: Set up uv and the sibling resembl checkout
         uses: ./.github/actions/uv-env
         with:
@@ -1174,6 +1179,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: ci_uv_sync.sh below derives SOURCE_DATE_EPOCH
+          # from `git log -1 --pretty=%ct` (and gen-skills-check reads
+          # the tree the same way); a depth-1 checkout stamps the
+          # grafted boundary time instead of HEAD's, under the shared
+          # uv cache (lint/platforms/package pin the same).
+          fetch-depth: 0
       - name: Set up uv and the sibling resembl checkout
         uses: ./.github/actions/uv-env
         with:

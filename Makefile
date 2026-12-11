@@ -2228,8 +2228,13 @@ platforms: warn-resembl ensure-uv
 # is build-repro's second source tree: its EXIT trap removes it on the failure,
 # mismatch and happy paths alike, but a SIGKILL or a lost terminal skips the
 # trap and leaves a full copy of the tree (and its dist/) behind.
+# tools/objconv is the gitignored vendored binary `make build-objconv`
+# compiles from the OBJCONV_SHA-pinned sibling checkout: leaving it behind
+# made a pin bump followed by `make clean && make test` silently reuse the
+# previous converter (the runtime prefers the vendored path) instead of
+# skipping OMF parsing or rebuilding at the new pin.
 clean:
-	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .scratch/coverage-timings .venv-pkg .hypothesis
+	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .scratch/coverage-timings .venv-pkg .hypothesis tools/objconv
 	rm -f e.txt err.txt err2.txt err3.txt err4.txt o.txt out.txt out2.txt out3.txt out4.txt stderr.txt
 	find src tests tools -type d -name __pycache__ -prune -exec rm -rf {} +
 

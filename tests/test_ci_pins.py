@@ -9043,13 +9043,18 @@ class TestToolchainSync:
         # SOURCE_DATE_EPOCH the same way (ci_uv_sync.sh derives it from
         # `git log -1` too); a depth-1 checkout there stamps the grafted
         # boundary instead of HEAD's, under the shared uv cache.
-        for job_name in ("lint", "platforms"):
-            job_checkout = next(
-                step
-                for step in _ci_yml()["jobs"][job_name]["steps"]
-                if "uses" in step and "checkout" in str(step.get("uses", ""))
-            )
-            assert job_checkout["with"]["fetch-depth"] == 0, (job_name, job_checkout)
+        # Sweep every ci.yml job instead of naming one by one: the
+        # pre-commit and cli-contract jobs also sync through
+        # ci_uv_sync.sh, so a newly added job that forgets fetch-depth
+        # would stamp its sdist objects with the shallow boundary
+        # under the same cache keys with nothing naming the skip.
+        for job_name, job in _ci_yml()["jobs"].items():
+            for job_checkout in job["steps"]:
+                if "uses" in job_checkout and "checkout" in str(job_checkout.get("uses", "")):
+                    assert job_checkout["with"]["fetch-depth"] == 0, (
+                        job_name,
+                        job_checkout,
+                    )
 
     def test_ci_uv_sync_epoch_falls_back_to_the_tree_stamp(self) -> None:
         """A .git-less tree stamps like `make build`, not epoch 0.
