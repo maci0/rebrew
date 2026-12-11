@@ -69,6 +69,10 @@ def _mutate(blob: bytes, noise: bytes) -> bytes:
 
 @given(st.binary(max_size=512))
 @settings(max_examples=300, deadline=None)
+# Pin a parseable PE: random bytes essentially never carry a valid section
+# table, so without this example the bounds loop below asserts nothing and
+# a _sections returning {} for every input would pass unseen.
+@example(_text_pe(b"\x90" * 16))
 def test_sections_rejects_or_bounds_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes into ``_sections`` raise ``ResidueError`` or return a
     table whose extents lie inside the buffer -- never struct.error,

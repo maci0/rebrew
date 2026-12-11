@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.c_syntax.parser import get_ts_parser
@@ -93,13 +93,20 @@ def test_findings_match_the_rule_table_and_the_source_lines(  # type: ignore[mis
 
 @given(st.text(max_size=400))
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+# Pin a planted unsafe call: random text almost never spells one, so without
+# this example the loop below asserts nothing over real findings.
+@example("void f(char *d, char *s) {\n    strcpy(d, s);\n}\n")
 def test_arbitrary_text_never_raises(text: str) -> None:  # type: ignore[misc]
     """Any text, including a syntax error or one that is only whitespace,
     scans to a well-formed list without raising."""
     _require_parser()
+    saw_finding = False
     for finding in scan_source(text, file="fuzz.c"):
+        saw_finding = True
         assert finding["rule"] in _BY_RULE
         assert finding["line"] >= 1
+    if "strcpy(" in text:
+        assert saw_finding, text
 
 
 def test_a_planted_call_is_reported() -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from fuzz_harness import balanced_parens
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.c_syntax.parser import get_ts_parser
@@ -111,6 +111,10 @@ def _write(tmp: str, data: bytes) -> Path:
 
 @settings(max_examples=150, deadline=None)
 @given(_c_source())
+# Pin a banned-token definition: drawn chunks are sampled by kind, so a run
+# can draw only junk/struct chunks and the loop below asserts nothing; an
+# extractor returning [] for every input would pass unseen.
+@example(b"__cdecl int __stdcall Foo(const char *s, int (*fn)(int)) { return 0; }\n")
 def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:  # type: ignore[misc]
     """Every emitted signature is Ghidra-safe and never raises on junk input.
 
@@ -143,6 +147,9 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(_c_source())
+# Pin a struct definition for the same reason: junk-only draws yield no
+# structs, so the loops below would assert nothing on those examples.
+@example(b"struct Bar { int a; };\n")
 def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type: ignore[misc]
     """Struct extraction never raises and never emits an unbalanced body.
 
