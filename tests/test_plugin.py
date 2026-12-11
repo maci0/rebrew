@@ -1272,7 +1272,13 @@ class TestAsyncCallableRefusal:
             provides = ()
             apply = ThrowingApplyDescriptor()
 
-        CoeffectScope(Context()).add(DescribedComponent())
+        # Registration must finish without touching ``apply``. A silent no-op
+        # ``add`` would also "not raise"; providing the unmet need forces the
+        # waiting entry to activate and proves the component was recorded.
+        ctx = Context()
+        CoeffectScope(ctx).add(DescribedComponent())
+        with pytest.raises(RuntimeError, match="apply descriptor invoked"):
+            ctx.provide("unmet_service", object())
 
     def test_component_apply_instance_async_override_refused_at_registration(self) -> None:
         async def async_apply(ctx: Any) -> None:
@@ -1299,10 +1305,15 @@ class TestAsyncCallableRefusal:
             async def apply(self, ctx: Any) -> None:
                 pass
 
-        scope = CoeffectScope(Context())
+        ctx = Context()
+        scope = CoeffectScope(ctx)
         comp = AsyncClassWithSyncInstance()
-        comp.apply = lambda ctx: None  # type: ignore[method-assign]
+        applied: list[str] = []
+        comp.apply = lambda _ctx: applied.append("on")  # type: ignore[method-assign]
         scope.add(comp)
+        assert applied == []
+        ctx.provide("unmet_service", object())
+        assert applied == ["on"]
 
 
 class TestCleanupFailureContainment:

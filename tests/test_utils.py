@@ -3702,5 +3702,11 @@ def test_shared_console_drives_a_rich_progress_bar() -> None:
 
     progress = Progress(console=_LazyConsole(), transient=True)
     progress.start()
-    progress.add_task("work", total=1)
-    progress.stop()
+    try:
+        task_id = progress.add_task("work", total=1)
+        progress.update(task_id, advance=1)
+        # Live entered the console: a proxy without __enter__ raises before any
+        # task advances, so a completed tick proves the shared stderr console ran.
+        assert progress.tasks[task_id].completed == 1
+    finally:
+        progress.stop()
