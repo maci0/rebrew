@@ -948,11 +948,38 @@ def section_ranges(reference: Path) -> list[tuple[int, int, str]]:
     )
 
 
-def native_section(va: int, ranges: list[tuple[int, int, str]]) -> str:
-    """Name of the loaded section that contains *va*, or ``""``."""
-    for start, end, name in ranges:
+def native_section(
+    va: int, ranges: list[tuple[int, int, str]], *, starts: list[int] | None = None
+) -> str:
+    """Name of the loaded section that contains *va*, or ``""``.
+
+    Without *starts*, probes linearly (correct for any order; single-probe
+    callers and tests). With *starts* — the sorted starts matching *ranges*,
+    as from :func:`section_ranges` — probes by bisect (same contract as
+    ``data.scan._classify_in_ranges``), so a multi-row caller passes them
+    once instead of rebuilding keys per probe.
+    """
+    if not ranges:
+        return ""
+    # Caller-supplied starts mark the sorted contract (collect_rdata_symbols);
+    # a bare ranges list without starts is probed at most a few times, so a
+    # linear scan stays correct for unsorted test lists and cheap for the
+    # handful of sections a real image has.
+    if starts is None:
+        for start, end, name in ranges:
+            if start <= va < end:
+                return name
+        return ""
+    import bisect
+
+    idx = bisect.bisect_right(starts, va) - 1
+    while idx >= 0:
+        start, end, name = ranges[idx]
         if start <= va < end:
             return name
+        if idx == 0 or ranges[idx - 1][1] <= va:
+            break
+        idx -= 1
     return ""
 
 
@@ -973,6 +1000,7 @@ def collect_rdata_symbols(
     """
     from rebrew.metadata.data import load_data_metadata
 
+    starts = [start for start, _end, _name in ranges] if ranges is not None else None
     sections: dict[str, set[str]] = {}
     for (row_module, va), row in load_data_metadata(metadata_dir, deepcopy=False).items():
         if module is not None and row_module != module:
@@ -982,7 +1010,7 @@ def collect_rdata_symbols(
         name = row.get("name")
         section: str | None
         if ranges is not None:
-            section = native_section(va, ranges)
+            section = native_section(va, ranges, starts=starts)
         else:
             stored = row.get("section")
             if not isinstance(stored, str):

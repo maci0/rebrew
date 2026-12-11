@@ -188,21 +188,25 @@ def _retire_shared_stub(cfg: ProjectConfig, path: Path, claim: tuple[str, int]) 
     """Delete only an unowned single-body stub; return whether it was retired."""
     from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
     from rebrew.metadata.anchors import parse_address_anchors
-    from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import identity_file, load_metadata, stored_file_matches
+    from rebrew.metadata.functions import load_metadata
     from rebrew.utils import SOURCE_BACKUP_DIRNAME, source_backup
 
     text, encoding = read_source_text(path)
-    rel = identity_file(path, cfg.metadata_dir)
-    owners = [
-        *load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).values(),
-        *load_data_metadata(cfg.metadata_dir, deepcopy=False).values(),
-    ]
     syntax = getattr(cfg, "address_comments", None)
     kept = _strip_claim(text, claim, syntax=syntax)
     indexes = parse_address_anchors(kept, syntax=syntax)
     definitions, _declarations, _uses = find_variable_roles(text)
-    remaining = any(stored_file_matches(str(row.get("file") or ""), rel) for row in owners)
+    # Indexed file probe: the stores are cached, but a full-table scan per
+    # retired stub is O(rows) per import in a batch; file_backed_by_metadata
+    # uses the memoized file indexes for both stores.
+    from rebrew.metadata.bindings import file_backed_by_metadata
+
+    remaining = file_backed_by_metadata(
+        path,
+        cfg.metadata_dir,
+        project_root=getattr(cfg, "root", None),
+        function_entries=load_metadata(cfg.metadata_dir, deepcopy=False, slim=True),
+    )
     if remaining or indexes or definitions or len(find_c_function_definitions(text)) != 1:
         if kept != text:
             with source_backup(
