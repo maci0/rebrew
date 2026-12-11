@@ -44,6 +44,7 @@ lazy from collections.abc import Callable, Generator, Mapping
 import pytest
 from bin_util import append_pe_section, le32, make_import_call_pe, make_pe, make_pe_stub
 from ops_in_process import install_in_process_rebrew
+from parse_util import package_py_files, package_py_text
 from recompile_stub import serve_recompile
 from session_cache import build_once
 
@@ -266,9 +267,9 @@ def _refusal_sites(*modules: str) -> dict[str, _Definition]:
     constants = {name: value for name, value in vars(ops).items() if isinstance(value, str)}
     src = Path(ops.__file__).parent.parent
     sites: dict[str, _Definition] = {}
-    paths = [src / f"{module}.py" for module in modules] or sorted(src.rglob("*.py"))
+    paths = [src / f"{module}.py" for module in modules] or package_py_files(src)
     for path in paths:
-        text = path.read_text(encoding="utf-8")
+        text = package_py_text(path)
         # A whole-tree scan is read for its refusals only, and a file that names
         # none of the refusal calls has none; parsing all of src dominated it.
         if not modules and not any(call in text for call in _REFUSAL_CALLS):

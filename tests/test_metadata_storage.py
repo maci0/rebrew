@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 import tomlkit
+from parse_util import package_py_files, package_py_text
 from typer.testing import CliRunner
 
 from rebrew.config import load_config, project_toml_lock
@@ -1795,11 +1796,11 @@ class TestStorageBoundary:
         }
         violations = []
         scanned = 0
-        for path in root.rglob("*.py"):
+        for path in package_py_files(root):
             scanned += 1
             if path.relative_to(root).as_posix() in backends:
                 continue
-            source = path.read_text()
+            source = package_py_text(path)
             if "rebrew.metadata.files" not in source:
                 continue  # cannot import it; parsing every file dominated the cost
             # Statements only: every import is one, and ``ast.walk`` also

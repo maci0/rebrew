@@ -29,6 +29,7 @@ from functools import cache
 from pathlib import Path
 
 from cli_json import cli_reference_text
+from parse_util import package_py_files, package_py_text
 from stmt_walk import iter_statements
 from typer_command_cache import cached_command
 
@@ -860,7 +861,7 @@ def _external_allowlist(pkg: Path) -> set[str] | None:
 @cache
 def _import_statements(path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
     """The import statements of one module, at any nesting depth, parsed once per process."""
-    text = path.read_text(encoding="utf-8")
+    text = package_py_text(path)
     if "import" not in text:
         return ()
     tree = ast.parse(text)
@@ -870,9 +871,7 @@ def _import_statements(path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
 @cache
 def _package_py_files() -> tuple[Path, ...]:
     """Packaged ``*.py`` paths under ``src/rebrew``; import gates re-walk once."""
-    return tuple(
-        path for path in sorted(PACKAGE_ROOT.rglob("*.py")) if "__pycache__" not in path.parts
-    )
+    return package_py_files(PACKAGE_ROOT)
 
 
 @cache

@@ -21,7 +21,7 @@ import re
 from functools import cache
 from pathlib import Path
 
-from parse_util import package_py_text
+from parse_util import package_py_files, package_py_text
 
 _REPO = Path(__file__).resolve().parents[1]
 _NAME_RE = re.compile(r"REBREW_[A-Z0-9_]+")
@@ -68,10 +68,11 @@ def _source_names() -> set[str]:
     ``test_env_example_has_no_phantom_vars`` both walk the same trees.
     """
     names: set[str] = set()
-    for root in ("src", "tools"):
-        for path in (_REPO / root).rglob("*.py"):
-            # src/ bodies are the shared package texts; tools/ keeps its own
-            # (lossy) read, as non-UTF-8 tool bytes must not fail the scan.
+    # package_py_files walks each tree once per process (shared with the
+    # errors/temp-dir scans); bodies come from the same text cache, with a
+    # lossy fallback for any non-UTF-8 tool bytes.
+    for root in (_REPO / "src" / "rebrew", _REPO / "tools"):
+        for path in package_py_files(root):
             try:
                 text = package_py_text(path)
             except UnicodeDecodeError:

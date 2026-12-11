@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 import typer
+from parse_util import package_py_files, package_py_text
 from route_help import composed_route_help
 from typer.models import OptionInfo
 
@@ -55,9 +56,7 @@ PACKAGE_ROOT = ROOT / "src" / "rebrew"
 @functools.cache
 def _package_py_files() -> tuple[Path, ...]:
     """Packaged ``*.py`` paths; import-contract scans re-walk the same tree."""
-    return tuple(
-        path for path in sorted(PACKAGE_ROOT.rglob("*.py")) if "__pycache__" not in path.parts
-    )
+    return package_py_files(PACKAGE_ROOT)
 
 
 @functools.cache
@@ -818,7 +817,7 @@ class TestScriptDispatch:
         scanned = 0
         for path in _package_py_files():
             scanned += 1
-            text = path.read_text(encoding="utf-8")
+            text = package_py_text(path)
             if "load_config" not in text:
                 continue
             tree = ast.parse(text)

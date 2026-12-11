@@ -32,6 +32,7 @@ lazy from collections.abc import Mapping
 
 import pytest
 from collect_inventory import start_collect_only
+from parse_util import package_py_files, package_py_text
 from session_cache import build_once
 from stmt_walk import iter_statements
 
@@ -133,7 +134,7 @@ def _local_module_names() -> set[str]:
     """
     names = set(_LOCAL_IMPORTS)
     for tree in (SRC, *(ROOT / name for name in _DEV_TREES)):
-        for path in tree.rglob("*.py"):
+        for path in package_py_files(tree):
             names.add(path.stem)
     names.add("tools")
     return names
@@ -201,7 +202,9 @@ def dev_imports(tmp_path_factory: pytest.TempPathFactory) -> dict[Path, frozense
 @cache
 def _file_imports(path: Path) -> frozenset[str]:
     found: set[str] = set()
-    text = path.read_text(encoding="utf-8")
+    # Package bodies share parse_util's text cache (src scan only); dev-tree
+    # files keep a direct read — tmp_path probes never enter the cache there.
+    text = package_py_text(path) if path.is_relative_to(SRC) else path.read_text(encoding="utf-8")
     tree = ast.parse(text, filename=str(path))
     # A dynamic-import call spells its helper's name, so a file that names none
     # needs only its statements, which hold every import.
@@ -694,7 +697,7 @@ class TestDeclaredScripts:
         for path in sorted(SRC.rglob("__init__.py")):
             if "__pycache__" in path.parts:
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = package_py_text(path)
             if "def main_entry" in text:
                 rel = path.parent.relative_to(ROOT / "src")
                 modules.append(".".join(rel.parts))
@@ -899,7 +902,7 @@ class TestCollectedTestFiles:
         for path in _tests_py_files():
             if path.name.startswith("test_") or path.name.endswith("_test.py"):
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            tree = ast.parse(package_py_text(path), filename=str(path))
             for node in tree.body:
                 if isinstance(
                     node, (ast.FunctionDef, ast.AsyncFunctionDef)
