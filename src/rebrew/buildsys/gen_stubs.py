@@ -1007,9 +1007,9 @@ _FACTS_QUERY_WRITES: typing.Any = None
 _FACTS_QUERY_NO_WRITES: typing.Any = None
 #: Guards first-use compilation of the two facts queries. Module-level
 #: handles are process-wide; tree-sitter's ``Query`` constructor can release
-#: the GIL, so two threads observing ``None`` would race the assignment
-#: (same hazard as :class:`rebrew.matcher.mutations.queries.LazyQuery` and
-#: :func:`rebrew.metadata.source_provenance._fn_def_query`).
+#: the GIL, so two threads observing ``None`` would both compile and race the
+#: assignment (same hazard as :class:`rebrew.matcher.mutations.queries.LazyQuery`).
+#: Compilation itself runs under the lock so only one handle is published.
 _FACTS_QUERY_LOCK = threading.Lock()
 _FACTS_CACHE_VERSION = 1
 _FACTS_CACHE_MIN_FILES = 64
@@ -1020,26 +1020,28 @@ def _facts_query(collect_written: bool) -> typing.Any:
     cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
     if cached is not None:
         return cached
-    import tree_sitter_c
-    from tree_sitter import Language, Query
-
-    src = (
-        "(call_expression function: (identifier) @call)\n(declaration) @decl\n(preproc_def) @pdef\n"
-    )
-    if collect_written:
-        src += (
-            "(assignment_expression left: (_) @assign_lhs)\n"
-            "(update_expression argument: (_) @update_arg)\n"
-        )
-    query = Query(Language(tree_sitter_c.language()), src)
     with _FACTS_QUERY_LOCK:
+        cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
+        if cached is not None:
+            return cached
+        import tree_sitter_c
+        from tree_sitter import Language, Query
+
+        src = (
+            "(call_expression function: (identifier) @call)\n"
+            "(declaration) @decl\n(preproc_def) @pdef\n"
+        )
         if collect_written:
-            if _FACTS_QUERY_WRITES is None:
-                _FACTS_QUERY_WRITES = query
-            return _FACTS_QUERY_WRITES
-        if _FACTS_QUERY_NO_WRITES is None:
+            src += (
+                "(assignment_expression left: (_) @assign_lhs)\n"
+                "(update_expression argument: (_) @update_arg)\n"
+            )
+        query = Query(Language(tree_sitter_c.language()), src)
+        if collect_written:
+            _FACTS_QUERY_WRITES = query
+        else:
             _FACTS_QUERY_NO_WRITES = query
-        return _FACTS_QUERY_NO_WRITES
+        return query
 
 
 def _facts_cache_path(src_dir: Path, collect_written: bool) -> Path | None:

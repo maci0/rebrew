@@ -952,6 +952,14 @@ def sync_action(
     return "conflict"
 
 
+#: Serializes baseline read-modify-write in this process before the sidecar
+#: ``flock``. On Windows ``msvcrt.locking`` raises after a short retry instead
+#: of waiting for another thread of this process, so :func:`file_lock`'s
+#: contract requires a companion thread lock (same pairing as
+#: :func:`rebrew.metadata.locking.file_transaction`).
+_SYNC_BASELINE_THREAD_LOCK = threading.Lock()
+
+
 def acknowledge_sync(
     cfg: ProjectConfig,
     state_dir: Path,
@@ -963,7 +971,7 @@ def acknowledge_sync(
     path = sync_baseline_path(cfg, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     binary = binary_identity(cfg)
-    with file_lock(path.with_suffix(".lock")):
+    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
         changed = False
         for key in local.keys() & remote.keys():
@@ -1008,7 +1016,7 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     present = remote_sync_records(cfg, peer_dir).keys()
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with file_lock(path.with_suffix(".lock")):
+    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, peer_dir, binary_hash=binary)
         changed = False
         for key in present & own.keys():
@@ -1502,50 +1510,49 @@ def _blank_plain_function_bodies(source: str) -> str:
 #: Per-language compiled queries; bounded like the former ``lru_cache(maxsize=2)``.
 _STATE_TYPE_QUERIES: dict[Any, tuple[Any, Any, Any, Any]] = {}
 _STATE_TYPE_QUERIES_MAX = 2
-#: Guards first-use compilation: tree-sitter's ``Query`` constructor can
-#: release the GIL, so two threads missing the map would both compile and
-#: leave distinct handles (same hazard as :func:`rebrew.buildsys.gen_stubs._facts_query`).
+#: Guards first-use compilation and map mutation: tree-sitter's ``Query``
+#: constructor can release the GIL, so two threads missing the map would both
+#: compile and leave distinct handles (same hazard as
+#: :class:`rebrew.matcher.mutations.queries.LazyQuery`). Compilation runs under
+#: the lock so callers always share one published tuple per language.
 _STATE_TYPE_QUERIES_LOCK = threading.Lock()
 
 
 def _state_type_queries(language: Any) -> tuple[Any, Any, Any, Any]:
     """Compiled tree-sitter queries for unsafe type checks, alias expansion, and pack extraction."""
-    cached = _STATE_TYPE_QUERIES.get(language)
-    if cached is not None:
-        return cached
-    from tree_sitter import Query
-
-    unsafe_q = Query(
-        language,
-        "(type_definition) @node\n"
-        "(struct_specifier body: (_)) @node\n"
-        "(enum_specifier body: (_)) @node",
-    )
-    expand_q = Query(
-        language,
-        "(struct_specifier body: (_)) @struct\n"
-        "(field_declaration type: (type_identifier) @member_type)",
-    )
-    combined_q = Query(
-        language,
-        "(type_definition) @typedef\n"
-        "(struct_specifier body: (_)) @struct\n"
-        "(enum_specifier body: (_)) @enum\n"
-        "(field_declaration type: (type_identifier) @member_type)",
-    )
-    combined_pack_q = Query(
-        language,
-        "(type_definition) @typedef\n"
-        "(struct_specifier body: (_)) @struct\n"
-        "(enum_specifier body: (_)) @enum\n"
-        "(field_declaration type: (type_identifier) @member_type)\n"
-        "(preproc_call) @pack",
-    )
-    compiled = (unsafe_q, expand_q, combined_q, combined_pack_q)
     with _STATE_TYPE_QUERIES_LOCK:
         cached = _STATE_TYPE_QUERIES.get(language)
         if cached is not None:
             return cached
+        from tree_sitter import Query
+
+        unsafe_q = Query(
+            language,
+            "(type_definition) @node\n"
+            "(struct_specifier body: (_)) @node\n"
+            "(enum_specifier body: (_)) @node",
+        )
+        expand_q = Query(
+            language,
+            "(struct_specifier body: (_)) @struct\n"
+            "(field_declaration type: (type_identifier) @member_type)",
+        )
+        combined_q = Query(
+            language,
+            "(type_definition) @typedef\n"
+            "(struct_specifier body: (_)) @struct\n"
+            "(enum_specifier body: (_)) @enum\n"
+            "(field_declaration type: (type_identifier) @member_type)",
+        )
+        combined_pack_q = Query(
+            language,
+            "(type_definition) @typedef\n"
+            "(struct_specifier body: (_)) @struct\n"
+            "(enum_specifier body: (_)) @enum\n"
+            "(field_declaration type: (type_identifier) @member_type)\n"
+            "(preproc_call) @pack",
+        )
+        compiled = (unsafe_q, expand_q, combined_q, combined_pack_q)
         if (
             language not in _STATE_TYPE_QUERIES
             and len(_STATE_TYPE_QUERIES) >= _STATE_TYPE_QUERIES_MAX
