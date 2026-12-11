@@ -66,6 +66,8 @@ _PHONY_BLOCK_RE = re.compile(r"(?s)^\.PHONY:(.*?)(?=\n\n)", re.M)
 #: Repo-relative path citations in rule files; ALL-CAPS runs mark placeholders.
 _REPO_PATH_REF_RE = re.compile(r"`([\w./-]+\.(?:md|py|toml|json|cmake))`")
 _PLACEHOLDER_CAPS_RE = re.compile(r"[A-Z]{2,}")
+#: Local skill-reference pointer; scanned once per markdown file.
+_SKILL_REF_RE = re.compile(r"`(references/[\w./-]+\.md)`")
 #: Word chars for route-boundary checks without compiling per route.
 _WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 _WORD_OR_HYPHEN = _WORD_CHARS | frozenset("-")
@@ -474,7 +476,7 @@ def test_skill_local_reference_paths_exist() -> None:
     for skill_dir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
         for md in skill_dir.rglob("*.md"):
             text = md.read_text(encoding="utf-8")
-            for match in re.finditer(r"`(references/[\w./-]+\.md)`", text):
+            for match in _SKILL_REF_RE.finditer(text):
                 checked += 1
                 rel = match.group(1)
                 if not (skill_dir / rel).is_file():

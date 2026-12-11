@@ -41,6 +41,30 @@ _ENV_RE = re.compile(r'(?m)^\s*(?P<key>[A-Z][A-Z0-9_]+):\s*"(?P<val>[^"]+)"\s*$'
 _USES_RE = re.compile(r"(?m)^\s+uses:\s+(?P<uses>\S+)\s*(?:#.*)?$")
 _SHA_REF_RE = re.compile(r"^[0-9a-f]{40}$")
 _RESEMBL_TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
+#: Command-separator / CI job-block splits applied once per line/body.
+_SEGMENTS_RE = re.compile(r"[;&|]")
+_JOB_BLOCKS_RE = re.compile(r"\n(?=  [a-z][a-z-]*:\n)")
+#: Per-line env/assignment shapes in the timed-compile scan (``_offenders``).
+_ENV_CFLAGS_RE = re.compile(r"\benv\b[^|;&]*?\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=")
+_MAKE_NINJA_CFLAGS_RE = re.compile(
+    r"\b(?:ninja|samu|nmake|jom)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*="
+)
+_CARGO_PROFILE_ANY_RE = re.compile(r"\bCARGO_PROFILE_[A-Z_]+\s*=")
+_CARGO_PROFILE_CMD_RE = re.compile(r"\b(?:env|export)\b[^|;&]*?\bCARGO_PROFILE_[A-Z_]+\s*=")
+_CARGO_PROFILE_ASSIGN_RE = re.compile(
+    r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:CARGO_PROFILE_|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)"
+)
+#: Makefile target-line shapes; the deps map derives once for many checks.
+_MAKE_TARGET_LINE_RE = re.compile(r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)$")
+_TARGET_VAR_ASSIGN_RE = re.compile(r"\s*[A-Za-z_][A-Za-z0-9_]*\s*[:+]?=")
+_WRAPPED_FIGURE_RE = re.compile(r"(?:perf\s+(?:stat|record)|hyperfine)\b")
+_PROFILER_FIGURE_RE = re.compile(
+    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|perf\s+(?:stat|record)|hyperfine)\b"
+)
+_PROFILER_CMD_RE = re.compile(
+    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage\s+run)\b"
+)
+_XARGS_RE = re.compile(r"\bxargs\b")
 #: Recipe / workflow shapes scanned once per target or line, not recompiled.
 _MAKEFILE_TARGET_RE = re.compile(
     r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)\n(?P<recipe>(?:[ \t].*\n|\n)*)"
@@ -340,13 +364,11 @@ def _tools_ci_sh_files() -> tuple[Path, ...]:
 def _makefile_target_deps() -> dict[str, set[str]]:
     """First-rule deps for every Makefile target; pin checks reuse the map."""
     deps: dict[str, set[str]] = {}
-    for match in re.finditer(
-        r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)$", _makefile_text()
-    ):
+    for match in _MAKE_TARGET_LINE_RE.finditer(_makefile_text()):
         # A target-specific variable assignment (`all: VAR := 1`) names no
         # prerequisites; skipping it keeps the real rule below authoritative
         # instead of shadowing it with the assignment's tokens.
-        if re.match(r"\s*[A-Za-z_][A-Za-z0-9_]*\s*[:+]?=", match.group("deps")):
+        if _TARGET_VAR_ASSIGN_RE.match(match.group("deps")):
             continue
         deps.setdefault(match.group("name"), set(match.group("deps").split()))
     return deps
@@ -4931,7 +4953,7 @@ class TestCiPins:
         # having skipped every one of those scripts.
         test_job = next(
             block
-            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", _ci_yml_text())
+            for block in _JOB_BLOCKS_RE.split(_ci_yml_text())
             if block.splitlines()[0].strip().rstrip(":") == "test"
         )
         assert "tools/ci_install_bun.sh" in test_job
@@ -6471,7 +6493,7 @@ unshare() {
         ci = _ci_yml_text()
         pre_commit_job = next(
             block
-            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
+            for block in _JOB_BLOCKS_RE.split(ci)
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "shellcheck" in pre_commit_job
@@ -6693,7 +6715,7 @@ unshare() {
         ci = _ci_yml_text()
         pre_commit_job = next(
             block
-            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
+            for block in _JOB_BLOCKS_RE.split(ci)
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "yamllint" in pre_commit_job
@@ -7176,7 +7198,7 @@ unshare() {
         ci = _ci_yml_text()
         pre_commit_job = next(
             block
-            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
+            for block in _JOB_BLOCKS_RE.split(ci)
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "ci_apt_install.sh clang-format" not in pre_commit_job
@@ -7378,7 +7400,7 @@ unshare() {
                 # exports a bare assignment the same way (once exported
                 # a variable stays exported; ``unset`` clears it), so
                 # walk ``;`` segments left to right like the figure gate.
-                for _seg in re.split(r"[;&|]", line):
+                for _seg in _SEGMENTS_RE.split(line):
                     _ton = _SET_ALLEXPORT_RE.search(_seg)
                     _toff = _SET_NOALLEXPORT_RE.search(_seg)
                     if _toff is not None and (_ton is None or _toff.start() < _ton.start()):
@@ -9808,7 +9830,7 @@ class TestBenchBuildModeGate:
             # state applies only to assignments after its toggle on the
             # same line (``set -a; PYTHONOPTIMIZE=1`` exports; the bare
             # assignment before ``set -a`` does not).
-            for _seg in re.split(r"[;&|]", line):
+            for _seg in _SEGMENTS_RE.split(line):
                 _ton = self._SET_ALLEXPORT.search(_seg)
                 _toff = self._SET_NOALLEXPORT.search(_seg)
                 if _toff is not None and (_ton is None or _toff.start() < _ton.start()):
@@ -9867,15 +9889,10 @@ class TestBenchBuildModeGate:
                 for _fname, _fval in self._CMAKE_FLAGS.findall(line):
                     cmake_flag_values[_fname] = _fval.strip("'\"")
             _stripped = line.strip()
-            if _C_ASSIGN_CMD_RE.match(_stripped) or re.search(
-                r"\benv\b[^|;&]*?\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=", line
-            ):
+            if _C_ASSIGN_CMD_RE.match(_stripped) or _ENV_CFLAGS_RE.search(line):
                 for _ename, _eval in _C_FLAGS_ENV_RE.findall(line):
                     env_c_flag_values[_ename] = _eval.strip("'\"")
-            if _MAKE_CFLAG_RE.search(line) or re.search(
-                r"\b(?:ninja|samu|nmake|jom)\b[^|;&]*\b(?:CFLAGS|CXXFLAGS|CPPFLAGS)\s*=",
-                line,
-            ):
+            if _MAKE_CFLAG_RE.search(line) or _MAKE_NINJA_CFLAGS_RE.search(line):
                 for _ename, _eval in _C_FLAGS_ENV_RE.findall(line):
                     env_c_flag_values[_ename] = _eval.strip("'\"")
             if _MESON_WORD_RE.search(line):
@@ -9884,13 +9901,10 @@ class TestBenchBuildModeGate:
                     meson_buildtype = _mbt[-1].lower()
             if (
                 _C_ASSIGN_CMD_RE.match(_stripped)
-                or re.search(r"\b(?:env|export)\b[^|;&]*?\bCARGO_PROFILE_[A-Z_]+\s*=", line)
+                or _CARGO_PROFILE_CMD_RE.search(line)
                 or (
-                    re.search(r"\bCARGO_PROFILE_[A-Z_]+\s*=", line)
-                    and re.search(
-                        r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:CARGO_PROFILE_|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)",
-                        _stripped,
-                    )
+                    _CARGO_PROFILE_ANY_RE.search(line)
+                    and _CARGO_PROFILE_ASSIGN_RE.search(_stripped)
                 )
             ):
                 for _prof, _key, _val in self._CARGO_PROFILE_ENV.findall(line):
@@ -10400,14 +10414,11 @@ class TestBenchBuildModeGate:
                 ) and self._OPT_AFTER_MODULE_FIGURE.search(_seg):
                     hits.append(f"{path}:{lineno}: {line.strip()}")
                     continue
-            _wrapped = re.match(r"(?:perf\s+(?:stat|record)|hyperfine)\b", line[figure.start() :])
+            _wrapped = _WRAPPED_FIGURE_RE.match(line[figure.start() :])
             if _wrapped and self._EXPLICIT_OPT_TAIL.search(line[figure.start() :]):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
-            if not re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|perf\s+(?:stat|record)|hyperfine)\b",
-                line[figure.start() :],
-            ):
+            if not _PROFILER_FIGURE_RE.match(line[figure.start() :]):
                 sep = -1
             else:
                 sep = line.find("--", figure.start())
@@ -10423,16 +10434,13 @@ class TestBenchBuildModeGate:
             # the tail from an ``xargs`` invocation for the same
             # explicit-``-O`` shapes; a standard ``xargs python``
             # bench stays clean.
-            _xargs = re.search(r"\bxargs\b", line[figure.start() :])
+            _xargs = _XARGS_RE.search(line[figure.start() :])
             if _xargs is not None and self._EXPLICIT_OPT_TAIL.search(
                 line[figure.start() + _xargs.start() :]
             ):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
-            if re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage\s+run)\b",
-                line[figure.start() :],
-            ):
+            if _PROFILER_CMD_RE.match(line[figure.start() :]):
                 # External profilers name the timed command as their
                 # first operand, with or without ``--`` (``memray run
                 # python -O x.py``, ``viztracer -o out.json python -O
