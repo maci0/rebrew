@@ -166,7 +166,7 @@ make test-one T=tests/test_annotation_roundtrip.py  # edit-test loop: one file/n
 make test-failed  # rerun only the failures recorded by the last make test/test-one run
 make lint   # ruff check . + ruff format --check (make format for the formatter, make fix for auto-fixable findings incl. biome-format)
 make biome-check  # biome check on dashboard JS (make biome-format writes; make biome installs the pin)
-make types   # checks the modules listed in pyproject.toml; a ty warning fails it
+make types   # runs ty check over the [tool.ty.src] include paths in pyproject.toml; a ty warning fails it
 make check  # pre-commit hooks with consistent terminal settings
 make all    # lint, types, audit, coverage floor (full test suite under slipcover), generated-surface and layering checks, shipped-C gates, cli-contract; make pr-check adds hooks, platforms, package gates (clean tree only; uncommitted: make all)
 ```
