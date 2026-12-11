@@ -630,7 +630,7 @@ def _rebuild_metadata_schema(
 
 
 def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Add the root-level partial index to a schema-v6 database, then upgrade to v9."""
+    """Add the root-level partial index to a schema-v6 database, then upgrade to the current schema."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
     allowed_v6 = _allowed_v6_objects()
@@ -644,7 +644,7 @@ def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v7 database under schema v9 with lowercase-hex ``content_sha256``."""
+    """Rebuild a schema-v7 database under the current DDL with lowercase-hex ``content_sha256``."""
     if not _table_ddl_matches(connection, _V6_DDL):
         raise MetadataStorageError(f"{location}: unsupported metadata schema 7")
     allowed_v7 = _allowed_v6_objects() | {("index", _ROOT_INDEX_NAME)}
@@ -669,7 +669,7 @@ def _upgrade_v7_schema(connection: sqlite3.Connection, location: Path) -> None:
 
 
 def _upgrade_v8_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v8 database under schema v9 with a lowercase-hex digest CHECK.
+    """Rebuild a schema-v8 database under the current DDL with a lowercase-hex digest CHECK.
 
     Writer-produced digests already satisfy the new CHECK. A hand-inserted
     non-hex 64-character value fails the copy INSERT and rolls the upgrade

@@ -34,7 +34,7 @@ else:
 
 
 def _drive(data: bytes) -> None:
-    """Drive the shared harness body (typed for mypy, plain at runtime)."""
+    """Drive the shared harness body (typed for ty, plain at runtime)."""
     _run_one_input(data)
 
 

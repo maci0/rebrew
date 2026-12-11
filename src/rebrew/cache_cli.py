@@ -23,7 +23,7 @@ lazy from rebrew.compiler.cache import (
 lazy from rebrew.utils import BYTES_PER_MIB, try_parse_int
 
 #: Re-exported for callers rendering the CLI default (JSON exposes
-#: ``size_limit_mib``); mypy's implicit-reexport rule requires the name in
+#: ``size_limit_mib``); the type checker's implicit-reexport rule requires the name in
 #: ``__all__`` before a test reads it off this module.
 __all__ = [
     "DEFAULT_CACHE_BACKEND",

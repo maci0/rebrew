@@ -840,7 +840,7 @@ def build_cmd(
         error_exit(msg, json_mode=json_output)
     repo = require_toolchains_repo()
     verarch = spec.image.rsplit(":", 1)[1]
-    image = spec.image  # narrowed local — mypy does not narrow into the closure
+    image = spec.image  # narrowed local — the type checker does not narrow into the closure
     # ``family`` and the image tag come from the toolchain registry, which a
     # plugin or an overlay dir can define.  Both become directories in the
     # toolchains repo, and the directory holding a Dockerfile becomes the

@@ -197,7 +197,7 @@ class CompareResult:
         # keys); a payload that kept them as an object is read back the
         # same way. Anything else is a corrupt payload, not an empty table.
         # Narrowed by the _COMPARE_STATUS_VALUES membership check above;
-        # mypy cannot narrow ``in frozenset[str]`` to the Literal.
+        # The type checker cannot narrow ``in frozenset[str]`` to the Literal.
         assert isinstance(status, str)
         status_hint = cast("CompareStatus", status)
         for field_name in ("self_relocations", "reloc_symbols"):

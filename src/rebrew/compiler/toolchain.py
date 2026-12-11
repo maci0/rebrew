@@ -2292,7 +2292,7 @@ def pull_toolchain(name: str, timeout: int = 1200) -> tuple[str, bool]:
             kind="missing",
             name=name,
         )
-    image = spec.image  # narrowed local: mypy does not narrow into the closure
+    image = spec.image  # narrowed local: the type checker does not narrow into the closure
     if not docker_available():
         raise ToolchainError(
             "docker is not available — cannot pull images",

@@ -860,7 +860,7 @@ def _toolchain_cache_id(spec: ToolchainSpec, image_id: str | None) -> str | None
     """
     image = spec.image
     # A toolchain always carries a non-null image tag for cache identity;
-    # assert so mypy knows `image` is a str below.
+    # assert so the type checker knows `image` is a str below.
     assert image is not None, "toolchain cache id requires an image"
     if image_id is None:
         return None

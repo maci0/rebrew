@@ -400,7 +400,7 @@ def refresh_mutations() -> list[Callable[..., str | None]]:
 # Re-export only PACKAGED operators (module attributes here, so
 # `from .mutator import *` binds them). Plugin mutations (rebrew.mutations)
 # live in the plugin's module: they join ALL_MUTATIONS, never __all__.
-# String-literal base list lets mypy resolve `import *` re-exports; extend()
+# String-literal base list lets the type checker resolve `import *` re-exports; extend()
 # avoids a starred expression (PLE0604).
 __all__ = [
     "ALL_MUTATIONS",
