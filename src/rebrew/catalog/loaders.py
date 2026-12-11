@@ -483,14 +483,19 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
             _bound_derived_caches_locked()
             return vas
     # Derive from the returned list. A concurrent rewrite can change the
-    # fingerprint between the initial stat and the reload.
+    # fingerprint between the initial stat and the reload: never memoize
+    # under the stale fp (that would pin another revision's VA set to this
+    # path until eviction). Match :func:`cached_sorted_function_vas` /
+    # :func:`cached_function_by_va`: store only when the list slot still
+    # carries this fp. A failed list read returns () without a list slot,
+    # so that path stays unmemoized too.
     funcs = cached_function_list(cfg)
     vas = frozenset(va for f in funcs if type(va := f.get("va")) is int)
     with _function_list_cache_lock:
-        # A failed list read returns () without a list-cache slot, so the
-        # memo below would linger unbounded without the bound sweep.
-        _function_vas_cache[path] = (fp, vas)
-        _bound_derived_caches_locked()
+        listed = _function_list_cache.get(path)
+        if listed is not None and listed[0] == fp:
+            _function_vas_cache[path] = (fp, vas)
+            _bound_derived_caches_locked()
     return vas
 
 

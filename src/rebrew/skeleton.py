@@ -1019,6 +1019,19 @@ def _preserve_overwrite(cfg: ProjectConfig, filepath: Path) -> Path | None:
         return backup_path
 
 
+def _project_source_lock(cfg: ProjectConfig) -> Any:
+    """Project-config lock shared with every other coordinated source edit.
+
+    Skeleton create is check-then-act on the destination path: without this,
+    two concurrent ``rebrew skeleton`` processes (or a skeleton racing a
+    rename/inline) both see a missing file and the later atomic rename
+    silently replaces the earlier source while both still record metadata.
+    """
+    from rebrew.metadata.locking import file_transaction
+
+    return file_transaction(Path(cfg.root).resolve(), "rebrew-project.toml")
+
+
 def _run_batch_mode(
     cfg: ProjectConfig,
     ghidra_funcs: list[FunctionEntry],
@@ -1104,9 +1117,17 @@ def _run_batch_mode(
         if dry_run:
             console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({size_val}B)")
         else:
-            overwrite_backup = _preserve_overwrite(cfg, filepath)
-            atomic_write_text(filepath, content, encoding="utf-8")
-            _write_skeleton_metadata(cfg, filepath, va_val, size_val, cfg.module, name_val)
+            with _project_source_lock(cfg):
+                # Re-check under the lock: the pre-generate exists() is only a
+                # fast skip; a concurrent creator can land before we write.
+                if filepath.exists() and not force:
+                    console.print(
+                        f"[yellow]SKIP[/] {untrusted_ident(rel_path)} (already exists)"
+                    )
+                    continue
+                overwrite_backup = _preserve_overwrite(cfg, filepath)
+                atomic_write_text(filepath, content, encoding="utf-8")
+                _write_skeleton_metadata(cfg, filepath, va_val, size_val, cfg.module, name_val)
 
         symbol_val = "_" + sanitize_name(name_val)
         test_cmd = generate_test_command(rel_path, symbol_val, va_val, size_val)
@@ -1357,23 +1378,36 @@ def _run_append_mode(
             f"[dim]Would {operation}[/dim] to {untrusted_ident(rel_display_path(append_path, root))}"
         )
     else:
-        if existing is not None:
-            overwrite_backup = _preserve_overwrite(cfg, append_path)
-            if overwrite_backup is None:
+        with _project_source_lock(cfg):
+            # The replacement was built from an unlocked read; refuse if another
+            # writer landed between that read and this publish.
+            try:
+                current_text, _current_encoding = read_source_text(append_path)
+            except OSError as exc:
+                error_exit(str(exc), json_mode=json_output)
+            if current_text != existing_text:
                 error_exit(
-                    "Could not preserve the existing source; nothing was written",
+                    "append target changed; review a new skeleton preview "
+                    "(nothing was written)",
                     json_mode=json_output,
                 )
-        atomic_write_text(append_path, replacement, encoding=encoding)
-        _write_skeleton_metadata(
-            cfg,
-            append_path,
-            va_int,
-            size,
-            module_val,
-            generated_name,
-            overwrite_name=bool(name),
-        )
+            if existing is not None:
+                overwrite_backup = _preserve_overwrite(cfg, append_path)
+                if overwrite_backup is None:
+                    error_exit(
+                        "Could not preserve the existing source; nothing was written",
+                        json_mode=json_output,
+                    )
+            atomic_write_text(append_path, replacement, encoding=encoding)
+            _write_skeleton_metadata(
+                cfg,
+                append_path,
+                va_int,
+                size,
+                module_val,
+                generated_name,
+                overwrite_name=bool(name),
+            )
 
     rel_path_val = rel_display_path(append_path, root)
     symbol_val = "_" + sanitize_name(generated_name)
@@ -1461,7 +1495,12 @@ def _run_single_va_mode(
     # the same operation already applied (crash after the write, retried
     # job): converge like append mode's already_present instead of exit 2,
     # so automation retrying skeleton creation succeeds on the second run.
-    if filepath_val.exists() and not force:
+    # Non-dry-run holds the project lock across the re-check and write so a
+    # concurrent skeleton/rename cannot pass the exists check and replace us.
+    def _refuse_or_present_existing() -> bool:
+        """True when the caller should return (present or refused); False to create."""
+        if not filepath_val.exists() or force:
+            return False
         existing_text = ""
         if filepath_val.is_file():
             with contextlib.suppress(OSError, UnicodeDecodeError):
@@ -1489,30 +1528,37 @@ def _run_single_va_mode(
                         "replaced_backup": None,
                     }
                 )
-            return
+            return True
         if dry_run:
             console.print(f"[dim]Would skip[/dim] {untrusted_ident(rel_path_val)} (already exists)")
-            return
+            return True
         error_exit(
             f"{rel_path_val} already exists — re-run with --force to overwrite "
             "(nothing was written)",
             json_mode=json_output,
         )
+        return True
+
     overwrite_backup: Path | None = None
     if dry_run:
+        if _refuse_or_present_existing():
+            return
         console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path_val)}")
     else:
-        overwrite_backup = _preserve_overwrite(cfg, filepath_val)
-        atomic_write_text(filepath_val, content_val, encoding="utf-8")
-        _write_skeleton_metadata(
-            cfg,
-            filepath_val,
-            va_int,
-            size,
-            module_val,
-            name if name else ghidra_name,
-            overwrite_name=bool(name),
-        )
+        with _project_source_lock(cfg):
+            if _refuse_or_present_existing():
+                return
+            overwrite_backup = _preserve_overwrite(cfg, filepath_val)
+            atomic_write_text(filepath_val, content_val, encoding="utf-8")
+            _write_skeleton_metadata(
+                cfg,
+                filepath_val,
+                va_int,
+                size,
+                module_val,
+                name if name else ghidra_name,
+                overwrite_name=bool(name),
+            )
 
     symbol_val = "_" + sanitize_name(name if name else ghidra_name)
     test_cmd = generate_test_command(str(rel_path_val), symbol_val, va_int, size)
