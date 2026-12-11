@@ -563,7 +563,10 @@ class TestCrtMatchCli:
         cfg = self._cfg(tmp_path, crt_sources={})
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--json"])
-        assert result.exit_code != 0
+        # Exact refusal code: ``!= 0`` passes a crash (1) naming crt_sources
+        # in a traceback path, so a config-load bug masquerades as this check.
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["code"] == 2
         assert "crt_sources" in result.output
 
     def test_index_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -593,7 +596,8 @@ class TestCrtMatchCli:
         cfg = self._cfg(tmp_path, crt_sources={"MSVCRT": "crt"})
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--json"])
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["code"] == 2
         assert "Provide a VA or use --all" in result.output
 
     def test_va_no_library_marker_errors(
@@ -606,7 +610,8 @@ class TestCrtMatchCli:
         cfg = self._cfg(tmp_path, crt_sources={"MSVCRT": "crt"})
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--json", "0x10001000"])
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["code"] == 2
         assert "No library binding found" in result.output
 
     def test_single_va_match_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -783,7 +788,8 @@ class TestCrtMatchCliBranches:
         cfg = _cli_cfg(tmp_path, library_modules=["MSVCRT"], crt_sources={"MSVCRT": "crt"})
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--json", "0x10001000"])
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["code"] == 2
         assert "has no symbol/name" in result.output
 
     def test_va_module_without_index_falls_back(
@@ -1053,7 +1059,10 @@ class TestSingleVaModuleFallback:
         result = CliRunner().invoke(app, ["--json", "0x10001000"])
         assert result.exit_code == 0
         data = cli_payload(result)
-        assert data["match_count"] >= 1
+        # Both entries for the one fixture hit (definition + filename), as
+        # test_single_va_match_json pins: ``>= 1`` passes a fallback that
+        # returns only one of them, which the [0] pin below cannot see.
+        assert data["match_count"] == 2
         assert data["matches"][0]["source_file"] == "MALLOC.C"
 
     def test_no_indexes_at_all_errors(
@@ -1074,7 +1083,8 @@ class TestSingleVaModuleFallback:
         cfg = self._cfg(tmp_path, crt_sources={})
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--json", "0x10001000"])
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["code"] == 2
         assert "No crt_sources configured" in result.output
 
 

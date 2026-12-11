@@ -279,9 +279,12 @@ class TestLayoutFreshness:
         binary.write_bytes(data)
         fingerprint = layout_fingerprint(binary)
         # Hex digest length is the contract; a truthy empty-ish string or a
-        # truncated hash would still pass ``assert fingerprint``.
+        # truncated hash would still pass ``assert fingerprint``. ``int(...)``
+        # parses the hex to prove every char is a hex digit (``>= 0`` alone
+        # passes for any 64-char string of digits, e.g. a decimal counter).
         assert len(fingerprint) == 64
-        assert int(fingerprint, 16) >= 0
+        assert fingerprint == fingerprint.lower()
+        int(fingerprint, 16)
         (tmp_path / "layout.fingerprint").write_text(fingerprint + "\n", encoding="utf-8")
         data[offsets[part]] ^= 1
         binary.write_bytes(data)

@@ -68,7 +68,10 @@ class TestUmbrellaCli:
 
     def test_unknown_command_fails(self) -> None:
         r = runner.invoke(app, ["definitely-not-a-command"])
-        assert r.exit_code != 0
+        # Usage errors are exit 2 (see test_unknown_command_with_help...);
+        # ``!= 0`` also passes exit 1, so a handler change collapsing
+        # unknown-command into a generic failure went unnoticed here.
+        assert r.exit_code == 2
         assert "No such command" in r.output
         assert "definitely-not-a-command" in r.output
 

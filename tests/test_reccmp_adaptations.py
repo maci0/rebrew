@@ -269,4 +269,14 @@ class TestNearDiagWiring:
         compiled = disasm_insns(b"\x90" + shared, 0x401000)
         counts, _ = align_and_classify(target, compiled, set())
         # The anchor's 5 bytes must be classified 'match', not scrambled.
-        assert counts["match"] >= 5
+        # Exact: target 7 bytes vs compiled 6; the extra nop is structural,
+        # so match=6. ``>= 5`` also passes a split that loses the anchor's
+        # last byte to structural (match=5) while keeping the pin aligned.
+        assert counts == {
+            "match": 6,
+            "register": 0,
+            "encoding": 0,
+            "equivalent": 0,
+            "reloc": 0,
+            "structural": 1,
+        }

@@ -40,7 +40,12 @@ class TestQuotedKeys:
         path.write_text('[compiler]\nexecution_backend = "docker"\n')
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(cfg_app, ["set", 'compiler."execution_backend"', "bogus"])
-        assert result.exit_code != 0
+        # Exact code + named message: ``!= 0`` alone also passes a crash
+        # (exit 1) or a different refusal that never reaches backend
+        # validation, so a bug dropping the quoted-key check (bogus
+        # written, or KeyError) slipped through as long as exit != 0.
+        assert result.exit_code == 2, result.output
+        assert "compiler.execution_backend must be one of" in result.output
         assert "bogus" not in path.read_text()
 
 

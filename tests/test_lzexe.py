@@ -342,8 +342,13 @@ class TestUnpackCli:
 
         result = self._run("--json", "--output", str(packed), str(packed))
 
-        assert result.exit_code != 0
-        assert "must differ" in cli_payload(result)["error"]
+        # Exact 2 (usage/refusal), not ``!= 0``: exit 1 would also pass with
+        # the right substring if the refusal were replaced by a crash that
+        # happens to name the path, and the JSON kind would go unchecked.
+        assert result.exit_code == 2, result.stdout
+        payload = cli_payload(result)
+        assert payload["code"] == 2
+        assert "must differ" in payload["error"]
         assert packed.read_bytes() == before
 
     def test_output_naming_a_configured_reference_binary_is_refused(
@@ -366,7 +371,8 @@ class TestUnpackCli:
 
         result = self._run("--json", "--output", "original/SETUP.EXE", str(packed))
 
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.stdout
+        assert cli_payload(result)["code"] == 2
         assert "configured reference binary" in cli_payload(result)["error"]
         assert reference.read_bytes() == b"MZ reference"
 
@@ -405,7 +411,8 @@ class TestUnpackCli:
 
         result = self._run("--json", str(missing))
 
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.stdout
+        assert cli_payload(result)["code"] == 2
         assert cli_payload(result)["error"] == f"binary not found: {missing}"
 
     def test_unpacked_mz_reports_the_packer_message(self, tmp_path: Path) -> None:
@@ -417,7 +424,8 @@ class TestUnpackCli:
 
         result = self._run("--json", str(plain))
 
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.stdout
+        assert cli_payload(result)["code"] == 2
         error = cli_payload(result)["error"]
         assert "LZEXE" in error
         assert not (tmp_path / "plain.exe.unpacked.exe").exists()
