@@ -31,6 +31,7 @@ lazy from rebrew.formats.pe_headers import pe_layout
 lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
+    is_json_int,
     read_json_text,
     truncate_text,
     try_parse_int,
@@ -285,11 +286,6 @@ def _nonmatching_from_cache(cfg: Any, image_base: int, text_rva: int) -> list[tu
     return out
 
 
-def _is_int(value: Any) -> bool:
-    """True for a JSON integer (``bool`` is an ``int`` subclass but not one)."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def _load_baseline(path: Path) -> tuple[int | None, dict[str, int], str | None]:
     """Read text residue, per-function counts and measurement stage from a saved report.
 
@@ -307,7 +303,7 @@ def _load_baseline(path: Path) -> tuple[int | None, dict[str, int], str | None]:
     if not isinstance(old, dict):
         raise ResidueError(f"baseline {path} must be a JSON object, got {type(old).__name__}")
     text_differing = old.get("text_differing")
-    if text_differing is not None and not _is_int(text_differing):
+    if text_differing is not None and not is_json_int(text_differing):
         raise ResidueError(f"baseline {path}: text_differing must be an integer")
     rows = old.get("functions", [])
     if not isinstance(rows, list):
@@ -317,7 +313,7 @@ def _load_baseline(path: Path) -> tuple[int | None, dict[str, int], str | None]:
         if (
             not isinstance(row, dict)
             or not isinstance(row.get("name"), str)
-            or not _is_int(row.get("bytes"))
+            or not is_json_int(row.get("bytes"))
         ):
             raise ResidueError(
                 f"baseline {path}: functions[{n}] must be an object with a string "

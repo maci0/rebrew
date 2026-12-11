@@ -426,6 +426,13 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
 # that visits many roots must not retain each project's source names until exit.
 EXTERN_CACHE: dict[str, dict[str, Any]] = {}
 EXTERN_CACHE_MAX = 8
+#: Hard cap on merge retries in :func:`flush_extern_cache` and
+#: :func:`_merge_evicted_extern_cache`. Each retry means a concurrent
+#: remember landed or a live record was evicted mid-merge; without a cap
+#: a continuously-remembering peer keeps the flusher looping forever
+#: (and holding its caller). Past the cap the flush gives up leaving
+#: ``dirty`` set, so the next flush retries the remaining names.
+EXTERN_FLUSH_MAX_ATTEMPTS = 8
 #: Guarded: the bounded insert is a multi-step next(iter)+pop on the shared
 #: dict, and batch callers can materialize stubs from more than one thread.
 EXTERN_CACHE_LOCK = threading.Lock()
@@ -627,7 +634,11 @@ def _merge_evicted_extern_cache(
     Returns True when the snapshot reached disk or a live record's flush.
     """
     key = extern_path_key(Path(cache["dir"]))
-    while True:
+    # Bounded: each retry means the live record found was itself evicted
+    # before its lock was taken. A churn of evictions under a bounded map
+    # (EXTERN_CACHE_MAX small) must not keep this merge looping forever;
+    # past the cap fall back to writing the orphan's snapshot alone.
+    for _attempt in range(EXTERN_FLUSH_MAX_ATTEMPTS):
         with EXTERN_CACHE_LOCK:
             live = EXTERN_CACHE.get(key)
         if live is None:
@@ -650,6 +661,9 @@ def _merge_evicted_extern_cache(
             live["dirty"] = True
             _flush_extern_cache_locked(live)
             return not live.get("dirty")
+    # Every live record found was evicted mid-merge: write the orphan's
+    # snapshot alone rather than looping (see EXTERN_FLUSH_MAX_ATTEMPTS).
+    return _write_extern_files(Path(cache["dir"]), files_snap)
 
 
 def flush_extern_cache(cache: dict[str, Any]) -> None:
@@ -660,9 +674,11 @@ def flush_extern_cache(cache: dict[str, Any]) -> None:
     record (bounded map dropped it while a caller still held it) merges into
     the live replacement instead of rewriting the sidecar from a stale map.
     A remember that lands between the snap and the merge is picked up by
-    another merge pass before this returns.
+    another merge pass before this returns, up to
+    :data:`EXTERN_FLUSH_MAX_ATTEMPTS` passes; past that the record stays
+    dirty for the next flush instead of looping under a remember stream.
     """
-    while True:
+    for _attempt in range(EXTERN_FLUSH_MAX_ATTEMPTS):
         with cache["lock"]:
             if not cache.get("dirty"):
                 return
@@ -695,6 +711,9 @@ def flush_extern_cache(cache: dict[str, Any]) -> None:
                 continue
             cache["dirty"] = False
             return
+    # Attempts exhausted with newer remembers still landing: leave the
+    # record dirty (set by those remembers) for the next flush.
+    return
 
 
 def caller_counts(

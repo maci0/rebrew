@@ -223,7 +223,8 @@ def _crc64_collection_paths(path: Path, paths: tuple[Path, ...]) -> str:
     return f"crc64:{c0:08x}{c1:08x}:{total:x}"
 
 
-def _digest_sidecar_file(path: Path) -> Path:
+def digest_sidecar_file(path: Path) -> Path:
+    """CRC digest sidecar beside *path* (single owner of the sidecar layout)."""
     return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.digest.json"
 
 
@@ -258,7 +259,7 @@ def metadata_cache_digest(path: Path) -> str | None:
         if cached is not None:
             return cached
         if total_size >= _DIGEST_SIDECAR_MIN_BYTES:
-            sidecar = _digest_sidecar_file(path)
+            sidecar = digest_sidecar_file(path)
             try:
                 sc_stat = sidecar.stat()
                 if sc_stat.st_mtime_ns >= max_ts + _DIGEST_RACY_MARGIN_NS:
@@ -278,7 +279,7 @@ def metadata_cache_digest(path: Path) -> str | None:
     if racy_clean:
         DIGEST_STAT_MEMO.put(memo_key, digest)
         if total_size >= _DIGEST_SIDECAR_MIN_BYTES:
-            sidecar = _digest_sidecar_file(path)
+            sidecar = digest_sidecar_file(path)
             try:
                 encoded = json.dumps(
                     {

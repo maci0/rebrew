@@ -4636,3 +4636,8 @@ def parse_c_integer_literal(text: str) -> int:
         except ValueError:
             return sign * _parse_ascii_int(body, 10)
     return sign * _parse_ascii_int(body, 10)
+
+
+def is_json_int(value: Any) -> bool:
+    """True for a JSON integer. ``bool`` is an ``int`` subclass and is rejected."""
+    return isinstance(value, int) and not isinstance(value, bool)

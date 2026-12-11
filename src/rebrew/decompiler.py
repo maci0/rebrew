@@ -22,6 +22,7 @@ Usage (internal)::
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 lazy import atexit
@@ -118,6 +119,13 @@ _RE_ANALYSIS_TIMEOUT_S = 300
 #: How long a caller waits on another caller's in-flight analysis before
 #: rechecking the cache. The analysis timeout plus slack bounds each wait.
 _RE_ANALYSIS_WAIT_S = _RE_ANALYSIS_TIMEOUT_S + 30
+#: Total bound on :func:`_re_cached_project` waiting on successive leaders
+#: for one key. Each single wait is bounded by :data:`_RE_ANALYSIS_WAIT_S`,
+#: but without an overall deadline a queue of leaders (each timing out or
+#: failing to publish) would keep a waiter looping forever. Three waits
+#: cover a leader, its successor, and one retry claim; past that the
+#: caller fails closed (`None`) instead of parking forever.
+_RE_CACHE_WAIT_DEADLINE_S = 3 * _RE_ANALYSIS_WAIT_S
 
 #: Per-process rizin/radare2 project dirs, keyed by
 #: ``(resolved binary path, tool)``.  The first ``_run_re`` call for a binary
@@ -394,6 +402,11 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
     key = _re_project_key(binary, tool)
     tool_digest = _re_analysis_key(tool)
     bin_fp = binary_fingerprint(binary)
+    # Overall bound on waiting for successive leaders: each wait below is
+    # capped at _RE_ANALYSIS_WAIT_S, but a chain of leaders that time out
+    # or fail to publish would otherwise keep this caller re-looping
+    # forever. Past the deadline fail closed (None, like a failed init).
+    wait_deadline = time.monotonic() + _RE_CACHE_WAIT_DEADLINE_S
     while True:
         stale: str | None = None
         # Snapshot under the lock; re-read the marker *outside* it.  Holding
@@ -438,8 +451,12 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
 
         if not leader:
             # A leader is already running ``aaa`` for this key.  Wait for it
-            # for up to _RE_ANALYSIS_WAIT_S, then recheck the cache and claim.
-            event.wait(_RE_ANALYSIS_WAIT_S)
+            # for up to _RE_ANALYSIS_WAIT_S (and no past the overall wait
+            # deadline), then recheck the cache and claim.
+            remaining_wait_s = wait_deadline - time.monotonic()
+            if remaining_wait_s <= 0:
+                return None
+            event.wait(min(_RE_ANALYSIS_WAIT_S, remaining_wait_s))
             continue
 
         try:

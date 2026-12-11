@@ -106,7 +106,7 @@ lazy from rebrew.metadata.functions import (
 )
 lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
-lazy from rebrew.utils import floor_pct, resolved_path, truncate_text, untrusted_ident
+lazy from rebrew.utils import floor_pct, is_json_int, resolved_path, truncate_text, untrusted_ident
 lazy from rebrew.verify.hash import comparison_inputs, comparison_inputs_current
 
 log = logging.getLogger(__name__)
@@ -1108,11 +1108,6 @@ def _feed(hasher: Any, text: str) -> None:
     hasher.update(b"\n")
 
 
-def _json_int(value: object) -> bool:
-    """True for a JSON integer. ``bool`` is an ``int`` subclass and is rejected."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def _name_map_identity(cfg: ProjectConfig) -> str:
     """Hash of name-map inputs other than per-file source and header stats."""
     from rebrew.config import METADATA_FILENAME
@@ -1219,7 +1214,7 @@ def _valid_name_map(mapping: object) -> dict[str, int] | None:
         return None
     loaded: dict[str, int] = {}
     for name, va in mapping.items():
-        if not isinstance(name, str) or not _json_int(va):
+        if not isinstance(name, str) or not is_json_int(va):
             return None
         loaded[name] = va
     return loaded
@@ -1244,8 +1239,8 @@ def _scan_fact_ok(facts: object) -> TypeGuard[dict[str, Any]]:
     for row in bindings:
         if (
             not isinstance(row, dict)
-            or not _json_int(row.get("va"))
-            or not _json_int(row.get("line"))
+            or not is_json_int(row.get("va"))
+            or not is_json_int(row.get("line"))
         ):
             return False
     return all(isinstance(row, dict) for row in externs)
@@ -1256,12 +1251,12 @@ def _annotation_facts_ok(rows: object) -> TypeGuard[list[dict[str, Any]]]:
     if not isinstance(rows, list):
         return False
     for row in rows:
-        if not isinstance(row, dict) or not _json_int(row.get("va")):
+        if not isinstance(row, dict) or not is_json_int(row.get("va")):
             return False
         line = row.get("line", 0)
         if line is None:
             line = 0
-        if not _json_int(line):
+        if not is_json_int(line):
             return False
     return True
 
