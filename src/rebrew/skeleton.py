@@ -427,14 +427,19 @@ def _ret_arg_count(insns: list[Any], word_size: int = 4) -> int:
     """Number of stack args implied by the function's ``ret N`` epilogue.
 
     *word_size* is 4 for x86-32 targets, 2 for 16-bit DOS/NE targets
-    (word-sized stack args).
+    (word-sized stack args).  A pop count that is not a whole number of
+    words (``ret 6`` on a 4-byte target) implies no usable count: ``//``
+    would invent one arg from six bytes and drop the remainder, inventing
+    a signature the same way a ``foo@6`` decoration is refused.
     """
     from rebrew.binary.asm import ret_pop_count
 
     for insn in reversed(insns):
         if insn.mnemonic.startswith("ret"):
             n = ret_pop_count(insn.op_str)
-            return max(0, n // word_size) if n and word_size > 0 else 0
+            if not n or word_size <= 0 or n % word_size:
+                return 0
+            return n // word_size
     return 0
 
 
