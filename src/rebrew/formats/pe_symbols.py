@@ -438,7 +438,7 @@ def _read_exports(pe: Any, image_base: int) -> tuple[list[PeExport], list[str]]:
         name = original or (f"export_{ordinal}" if ordinal is not None else "")
         if not name:
             continue
-        if bool(getattr(entry, "is_forwarded", False)):
+        if getattr(entry, "is_forwarded", False):
             exports.append(
                 PeExport(name=name, ordinal=ordinal, va=None, forwarder=forwarder_target(entry))
             )

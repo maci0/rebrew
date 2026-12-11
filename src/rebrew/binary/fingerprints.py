@@ -211,7 +211,7 @@ def _export_hash_from_pe(pe: Any) -> str | None:
     if table is None:
         # LIEF returns None for an image with no export directory: a real
         # "no exports" answer, not an unreadable table.
-        if not bool(getattr(pe, "has_exports", False)):
+        if not getattr(pe, "has_exports", False):
             return export_hash_from_pairs([])
         return None
     entries = getattr(table, "entries", None)
@@ -387,7 +387,7 @@ def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
     # Constant data sums to -0.0 (``-1.0 * log2(1.0)`` negated); normalise
     # so JSON/text output reads 0.0, and clamp float dust past the [0, 8]
     # domain (uniform data can sum to 8.000000000001).
-    return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
+    return min(8.0, max(0.0, entropy)) + 0.0
 
 
 def _shannon_entropy(data: bytes) -> float:

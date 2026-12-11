@@ -25,6 +25,22 @@ def _fixture() -> bytes:
     return _FIXTURE.read_bytes()
 
 
+def _scalar_checksum(data: bytes) -> int:
+    """Independent scalar recomputation of the PE checksum for *data*."""
+    from rebrew.formats.pe_headers import pe_lfanew
+
+    lfanew = pe_lfanew(data)
+    tmp = bytearray(data)
+    if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
+        tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
+    if len(tmp) & 1:
+        tmp.append(0)
+    total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+
+
 class TestReadFields:
     def test_reads_known_fields(self) -> None:
         fields = read_pe_header_fields(_fixture())
@@ -115,27 +131,15 @@ class TestPeChecksum:
         against an independent scalar recomputation at odd lengths,
         checksum field zeroed, length term on the original length.
         """
-        from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
-
-        def scalar(data: bytes) -> int:
-            lfanew = pe_lfanew(data)
-            tmp = bytearray(data)
-            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
-                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
-            if len(tmp) & 1:
-                tmp.append(0)
-            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
-            while total >> 16:
-                total = (total & 0xFFFF) + (total >> 16)
-            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+        from rebrew.formats.pe_headers import _pe_checksum
 
         rng = random.Random(7)
         for extra in range(8):
             data = _fixture() + rng.randbytes(extra)
-            assert _pe_checksum(data) == scalar(data), f"extra={extra} len={len(data)}"
+            assert _pe_checksum(data) == _scalar_checksum(data), f"extra={extra} len={len(data)}"
         # Planted fault: flipping the length term by one must fail the exact compare.
         odd = _fixture() + b"\x5a"
-        assert _pe_checksum(odd) != scalar(odd) + 1
+        assert _pe_checksum(odd) != _scalar_checksum(odd) + 1
 
     def test_checksum_forced_vector_and_fallback_match_scalar(
         self, monkeypatch: pytest.MonkeyPatch
@@ -153,18 +157,6 @@ class TestPeChecksum:
         import rebrew.utils as utils
         from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
 
-        def scalar(data: bytes) -> int:
-            lfanew = pe_lfanew(data)
-            tmp = bytearray(data)
-            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
-                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
-            if len(tmp) & 1:
-                tmp.append(0)
-            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
-            while total >> 16:
-                total = (total & 0xFFFF) + (total >> 16)
-            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
-
         rng = random.Random(13)
         cases = [_fixture() + rng.randbytes(extra) for extra in range(9)]
         fielded = bytearray(_fixture() + b"\x5a")
@@ -176,12 +168,12 @@ class TestPeChecksum:
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
         monkeypatch.setattr(utils, "_NUMPY_MOD", None)
         for data in cases:
-            assert _pe_checksum(data) == scalar(data)
+            assert _pe_checksum(data) == _scalar_checksum(data)
 
         np = pytest.importorskip("numpy")
         monkeypatch.setattr(utils, "_NUMPY_MOD", np)
         for data in cases:
-            want = scalar(data)
+            want = _scalar_checksum(data)
             assert _pe_checksum(data) == want
             assert _pe_checksum(data) != want + 1
 
@@ -198,18 +190,6 @@ class TestPeChecksum:
         """
         from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
 
-        def scalar(data: bytes) -> int:
-            lfanew = pe_lfanew(data)
-            tmp = bytearray(data)
-            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
-                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
-            if len(tmp) & 1:
-                tmp.append(0)
-            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
-            while total >> 16:
-                total = (total & 0xFFFF) + (total >> 16)
-            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
-
         base = bytearray(_fixture())
         lfanew = int.from_bytes(base[0x3C:0x40], "little")
         # Odd e_lfanew: move the PE signature (and its checksum field at
@@ -225,8 +205,8 @@ class TestPeChecksum:
         data = bytes(shifted)
         assert pe_lfanew(data) == lfanew + 1
         assert (lfanew + 1 + 0x58) & 1
-        assert _pe_checksum(data) == scalar(data)
-        assert _pe_checksum(data + b"\x5a") == scalar(data + b"\x5a")
+        assert _pe_checksum(data) == _scalar_checksum(data)
+        assert _pe_checksum(data + b"\x5a") == _scalar_checksum(data + b"\x5a")
 
     def test_checksum_forced_lanes_match_scalar_on_random_and_edges(
         self, monkeypatch: pytest.MonkeyPatch

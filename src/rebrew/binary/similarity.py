@@ -436,7 +436,7 @@ def aggregate_similarity(
         # precision Python ints match Fraction(str(score)) bit-for-bit without
         # allocating/sorting Fraction objects.
         if total_bytes_a > 0:
-            if bool(np.all(finite_mask)):
+            if np.all(finite_mask):
                 scaled_all = scaled_f.astype(np.int64).tolist()
                 weighted_int = sum(sc * sz for sc, sz in zip(scaled_all, sizes_a, strict=True))
             else:

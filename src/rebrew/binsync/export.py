@@ -911,7 +911,7 @@ _EXPORT_COUNT_KEYS: tuple[str, ...] = (
 
 def print_export_result(result: dict[str, object], *, json_output: bool, dry_run: bool) -> None:
     """Render an :func:`export_state` result (the CLI summary path)."""
-    if bool(result.get("empty")):
+    if result.get("empty"):
         error_exit("No annotations found.", json_mode=json_output)
 
     outdir = str(result["outdir"])

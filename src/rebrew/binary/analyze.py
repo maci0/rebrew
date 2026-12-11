@@ -455,7 +455,7 @@ def _is_exec_section(sec: Any) -> bool:
     resolved = getattr(sec, "is_code_section", None)
     if resolved is not None:
         return bool(resolved)
-    return bool(getattr(sec, "is_code", False)) or sec.name in (".text", "text")
+    return bool(getattr(sec, "is_code", False) or sec.name in (".text", "text"))
 
 
 def _collect_vtordisp(info: Any) -> list[dict[str, Any]]:
