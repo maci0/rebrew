@@ -73,7 +73,7 @@ assert.match(
 // delegation as every sibling empty state, so clicking it reloads.
 assert.match(
 	document.getElementById("status-reference-list").innerHTML,
-	/<button type='button' id='empty-r-ref' class='link-button'>Reload dashboard<\/button>/,
+	/<button id='empty-r-ref' class='link-button'>Reload dashboard<\/button>/,
 	"status reference failure offers a working Reload",
 );
 

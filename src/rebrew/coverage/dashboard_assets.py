@@ -248,7 +248,7 @@ __STATUS_FORCED__
 <div id="filter-actions" hidden>
 <button class="btn" id="clear-filters">Clear filters</button>
 </div>
-<section id="summary" aria-labelledby="summary-heading" aria-busy="false" hidden>
+<section id="summary" aria-labelledby="summary-heading" hidden>
 <h2 id="summary-heading">Function coverage</h2>
 <div class="cards" id="cards" role="group" aria-label="Function coverage metrics"></div>
 <details id="status-reference" class="legend" hidden><summary>Status reference</summary><dl id="status-reference-list"></dl></details>
@@ -266,7 +266,7 @@ __STATUS_FORCED__
 <p id="results-hint" hidden></p>
 <div id="empty-fn" hidden><span id="empty-state" role="status"></span> <span id="empty-fn-action"></span></div>
 <div id="results" class="table-scroll" tabindex="0" role="region"
-  aria-label="Function results" aria-busy="false" hidden>
+  aria-label="Function results" hidden>
 <table id="rows"><caption class="visually-hidden">Functions matching the selected filters</caption><thead><tr>
   <th scope="col">VA</th><th scope="col">Name</th><th scope="col">Symbol</th>
   <th scope="col">Size</th><th scope="col">Status</th>

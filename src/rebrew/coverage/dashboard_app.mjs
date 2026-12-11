@@ -118,15 +118,15 @@ function setFunctionsEmptyMessage() {
     const onlyQuery = !$("status").value && !m.blank && !m.value && !!$("q").value.trim();
     if (onlyQuery) {
       el.textContent = "No functions match this search.";
-      action.innerHTML = "<button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button> or try another query.";
+      action.innerHTML = "<button id='empty-clear-fn' class='link-button'>Clear filters</button> or try another query.";
     } else {
       el.textContent = "No functions match these filters.";
-      action.innerHTML = "<button type='button' id='empty-clear-fn' class='link-button'>Clear filters</button>, or broaden Status and Module.";
+      action.innerHTML = "<button id='empty-clear-fn' class='link-button'>Clear filters</button>, or broaden Status and Module.";
     }
     bindEmptyClear("empty-clear-fn", "q");
   } else {
     el.textContent = "No functions recorded for this target yet. Register their source bindings, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-fn' class='link-button'>Reload</button>.";
+    action.innerHTML = "<button id='empty-r-fn' class='link-button'>Reload</button>.";
   }
 }
 function bindEmptyClear(btnId, inputId) {
@@ -277,7 +277,7 @@ function loadStatusReference() {
     if (!statusReferenceByStatus) return;
     if (globalThis.STATUS_REFERENCE) renderStatusReference(statusReferenceByStatus);
     else $("status-reference-list").innerHTML =
-      "<dd>Status meanings failed to load. <button type='button' id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
+      "<dd>Status meanings failed to load. <button id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
   });
 }
 function renderStatusReference(byStatus) {
@@ -581,7 +581,7 @@ function renderSummary(s) {
     if (status) {
       const pressed = currentView === "functions" && $("status").value === status;
       const active = pressed ? " active" : "";
-      return "<button type=button class='card" + active + "' data-status='" + esc(status)
+      return "<button class='card" + active + "' data-status='" + esc(status)
         + "' aria-label='" + esc(v + " " + k) + "' aria-describedby='" + hintId
         + "' aria-pressed='" + (pressed ? "true" : "false") + "'>"
         + inner + "<span class=visually-hidden id='" + hintId + "'>" + esc(title) + "</span></button>";
@@ -979,7 +979,7 @@ async function init() {
     // and textContent keeps a target or error carrying markup as text.
     $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => target + ": " + error).join("; ")
       + ". Fix the coverage inputs, then Reload.";
-    $("boot-action").innerHTML = "<button type='button' id='empty-r-boot' class='link-button'>Reload</button>.";
+    $("boot-action").innerHTML = "<button id='empty-r-boot' class='link-button'>Reload</button>.";
     $("boot-status").hidden = false;
     $("boot-action").hidden = false;
   }
@@ -1098,7 +1098,7 @@ async function init() {
   }
   viewLoad ??= currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // No idle warm: /views.js (4130 B zstd) is fetched on first intent only
+  // No idle warm: /views.js (4107 B zstd) is fetched on first intent only
   // (lazy-tab hover/focus, opening the Status reference, switching to a
   // lazy view, or a hash that names one: init() starts its import above,
   // overlapping the summary fetch). A Functions-only cold visit pays only

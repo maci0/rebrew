@@ -114,9 +114,9 @@ function ensureLazyTable(hostId) {
 // alone, but its Show more binding is (re)made, since onclick assignment
 // is idempotent too.
 const LAZY_PANELS = {
-  "view-sections": "<h2 class='visually-hidden'>Sections</h2><p id='sections-hint' hidden></p><div id='empty-sections' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Check the target binary, then Reload.</span> <span><button type='button' id='empty-r-sections' class='link-button'>Reload</button>.</span></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' aria-busy='false' hidden></div>",
-  "view-globals": "<h2 class='visually-hidden'>Globals</h2><p id='globals-hint' hidden></p><div id='empty-gq' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' aria-busy='false' hidden></div><div id='globals-show-more-wrap' hidden><button type='button' class='btn' id='show-more-globals'>Show more globals</button></div>",
-  "view-history": "<h2 class='visually-hidden'>Status history</h2><p id='history-hint' hidden></p><div id='empty-hq' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' aria-busy='false' hidden></div><div id='history-show-more-wrap' hidden><button type='button' class='btn' id='show-more-history'>Show more history</button></div>",
+  "view-sections": "<h2 class='visually-hidden'>Sections</h2><p id='sections-hint' hidden></p><div id='empty-sections' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Check the target binary, then Reload.</span> <span><button id='empty-r-sections' class='link-button'>Reload</button>.</span></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
+  "view-globals": "<h2 class='visually-hidden'>Globals</h2><p id='globals-hint' hidden></p><div id='empty-gq' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' hidden></div><div id='globals-show-more-wrap' hidden><button class='btn' id='show-more-globals'>Show more globals</button></div>",
+  "view-history": "<h2 class='visually-hidden'>Status history</h2><p id='history-hint' hidden></p><div id='empty-hq' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Comparisons record history, then Reload.</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' hidden></div><div id='history-show-more-wrap' hidden><button class='btn' id='show-more-history'>Show more history</button></div>",
 };
 function ensureLazyPanels() {
   // The lazy panels' hint/empty/show-more rules ride this chunk with the
@@ -237,11 +237,11 @@ function setHistoryEmptyMessage() {
   const action = $("empty-hq-action");
   if ($("hq").value.trim()) {
     el.textContent = "No history entries match this search.";
-    action.innerHTML = "<button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
+    action.innerHTML = "<button id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
     bindEmptyClear("empty-clear-hq", "hq");
   } else {
     el.textContent = "No status changes recorded for this target yet. Comparisons record history, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
+    action.innerHTML = "<button id='empty-r-history' class='link-button'>Reload</button>.";
   }
 }
 function setGlobalsEmptyMessage() {
@@ -249,11 +249,11 @@ function setGlobalsEmptyMessage() {
   const action = $("empty-gq-action");
   if (filtersActive("globals")) {
     el.textContent = "No globals match this search.";
-    action.innerHTML = "<button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
+    action.innerHTML = "<button id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
     bindEmptyClear("empty-clear-gq", "gq");
   } else {
     el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
+    action.innerHTML = "<button id='empty-r-gq' class='link-button'>Reload</button>.";
   }
 }
 async function renderGlobals(data, options) {

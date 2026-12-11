@@ -1151,7 +1151,13 @@ class TestHandle:
         assert "aria-label='Section results'" in body
         assert "aria-label='Global results'" in body
         assert "aria-label='History results'" in body
-        assert body.count('aria-busy="false"') + body.count("aria-busy='false'") == 5
+        # aria-busy defaults false: the attribute ships only when set true
+        # by whileBusy, so no static false rides the cold flight.
+        assert body.count('aria-busy="false"') + body.count("aria-busy='false'") == 0
+        # Buttons carry no redundant type="button": the page is formless
+        # (form-action 'none'), so the attribute never changes behavior.
+        assert "type='button'" not in body and 'type="button"' not in body
+        assert "type=button" not in body
         assert 'aria-selected="true"' in body
         assert 'role="tablist"' in body
         # APG tabs: panels contain focusable tables, so they are not tab stops.
@@ -3080,7 +3086,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11272), ("br", 10049), ("gzip", None)],
+        [("zstd", 11252), ("br", 10020), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
