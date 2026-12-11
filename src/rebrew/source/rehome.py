@@ -16,7 +16,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
-lazy from rebrew.utils import is_library_header_name, untrusted_ident
+lazy from rebrew.utils import is_library_header_name, try_parse_int, untrusted_ident
 
 app = typer.Typer(
     help="Point function and data rows at the source file that now defines them.",
@@ -180,7 +180,9 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
         value = value.strip()
         if not sep or not value:
             raise ValueError(f"rehome wants 0xVA=PATH or 0xVA=PATH:NAME, got {spec!r}")
-        va = int(va_s, 16)
+        va = try_parse_int(va_s, base=16)
+        if va is None or va < 0:
+            raise ValueError(f"rehome wants 0xVA=PATH or 0xVA=PATH:NAME, got {spec!r}")
         entry = stored.get((module_key, va), {})
         old_name = _row_name(entry)
         if not old_name:
@@ -213,7 +215,7 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
     updates = [
         {
             "module": module,
-            "va": int(r["va"], 16),
+            "va": try_parse_int(r["va"], base=16) or 0,
             "identity": {"file": r["file"]}
             | ({"name": r["name"], "symbol": r["symbol"]} if "symbol" in r else {}),
         }
@@ -284,7 +286,11 @@ def retarget_file(
         for module, va, entry in data
     ]
     updates = [
-        {"module": row["module"], "va": int(row["va"], 16), "identity": {"file": row["file"]}}
+        {
+            "module": row["module"],
+            "va": try_parse_int(row["va"], base=16) or 0,
+            "identity": {"file": row["file"]},
+        }
         for row in function_rows
     ]
     _check_definition_ownership(cfg, updates)

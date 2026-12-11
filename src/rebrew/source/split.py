@@ -79,6 +79,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     source_newline,
+    try_parse_int,
     untrusted_ident,
 )
 
@@ -258,10 +259,10 @@ def _split_definitions(
     selected: list[SourceSpan]
     requested: int | None = None
     if va is not None:
-        va_cleaned = va.removeprefix("0x").removeprefix("0X")
-        try:
-            target_va = int(va_cleaned, 16)
-        except ValueError:
+        # Bare int(..., 16) reads ``-1``/``1_000``/non-ASCII digits as a VA
+        # nobody wrote; refuse anything but a non-negative hex spelling.
+        target_va = try_parse_int(va, base=16)
+        if target_va is None or target_va < 0:
             error_exit(f"Invalid VA (must be hex): {va}", json_mode=json_output, kind="usage")
         target_module_name = preset_module_key(cfg.module) if cfg.module else ""
         matched = [
@@ -687,9 +688,8 @@ def _already_split_va(
     meta = getattr(cfg, "metadata_dir", None)
     if meta is None:
         return None
-    try:
-        target_va = int(va.removeprefix("0x").removeprefix("0X"), 16)
-    except ValueError:
+    target_va = try_parse_int(va, base=16)
+    if target_va is None or target_va < 0:
         return None
     target_module_name = preset_module_key(cfg.module) if cfg.module else ""
     matched = [
@@ -891,7 +891,7 @@ def main(
                     "files": [
                         {
                             "source": rel_display_path(source_path, cfg.reversed_dir),
-                            "va": f"0x{int((va or '').removeprefix('0x').removeprefix('0X'), 16):08x}",
+                            "va": f"0x{(try_parse_int(va or '', base=16) or 0):08x}",
                             "symbol": symbol,
                             "output": rel_display_path(out_path, dest_dir),
                             "retargeted": [],

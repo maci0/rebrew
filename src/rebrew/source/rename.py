@@ -43,7 +43,7 @@ lazy from rebrew.source.rename_ops import (
     redecorated_symbol,
     rename_source_name,
 )
-lazy from rebrew.utils import read_source_text, rel_display_path, resolved_path
+lazy from rebrew.utils import read_source_text, rel_display_path, resolved_path, try_parse_int
 
 #: Offending sources named in a rename failure, one line each.
 _RENAME_FAILURE_FILE_LIMIT = 10
@@ -92,10 +92,11 @@ def _parse_identity(ident: str) -> tuple[str, int] | None:
     module, sep, va_text = ident.rpartition(".")
     if not sep or not module or not va_text.lower().startswith("0x"):
         return None
-    try:
-        return module, int(va_text, 16)
-    except ValueError:
+    # int(..., 16) reads ``0x1_000``/non-ASCII digits; strict parser refuses.
+    va = try_parse_int(va_text, base=16)
+    if va is None or va < 0:
         return None
+    return module, va
 
 
 def _row_source(cfg: Any, stored: str) -> Path | None:
@@ -114,10 +115,8 @@ def _row_source(cfg: Any, stored: str) -> Path | None:
 def _parse_va(ident: str) -> int | None:
     if not ident.lower().startswith("0x"):
         return None
-    try:
-        return int(ident, 16)
-    except ValueError:
-        return None
+    va = try_parse_int(ident, base=16)
+    return va if va is not None and va >= 0 else None
 
 
 @app.callback(invoke_without_command=True)
