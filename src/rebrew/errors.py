@@ -49,6 +49,7 @@ lazy from pathlib import PurePath
 if TYPE_CHECKING:
     from rebrew.angr_analysis import AngrAnalysisError as AngrAnalysisError
     from rebrew.binary.analysis import CapstoneUnavailable as CapstoneUnavailable
+    from rebrew.binary.discover import PaddingReadError as PaddingReadError
     from rebrew.binary.fingerprints import FingerprintError as FingerprintError
     from rebrew.binary.pdb_export import PdbExportError as PdbExportError
     from rebrew.binsync.export import StateCommitError as StateCommitError
@@ -332,6 +333,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "NotLzexeError": ("rebrew.formats.lzexe", "NotLzexeError"),
     "Omf16Error": ("rebrew.formats.omf16", "Omf16Error"),
     "OrphanInventoryError": ("rebrew.orphans", "OrphanInventoryError"),
+    "PaddingReadError": ("rebrew.binary.discover", "PaddingReadError"),
     "PdbExportError": ("rebrew.binary.pdb_export", "PdbExportError"),
     "ProjectArchiveError": ("rebrew.project_archive", "ProjectArchiveError"),
     "RecompileError": ("rebrew.compiler.recompile_client", "RecompileError"),
@@ -464,6 +466,7 @@ __all__ = [
     "Omf16Error",
     "OpsError",
     "OrphanInventoryError",
+    "PaddingReadError",
     "PdbExportError",
     "ProjectArchiveError",
     "ProjectCoverageError",
