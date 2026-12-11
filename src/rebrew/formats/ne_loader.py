@@ -68,7 +68,15 @@ class NeHeader:
 
     @property
     def sector_size(self) -> int:
-        """Logical sector size: segments are byte-aligned to this."""
+        """Logical sector size: segments are byte-aligned to this.
+
+        Caps the shift at 16 (64 KiB sectors): a larger value is never
+        emitted by a real NE linker, and ``1 <<`` of a forged u16 would
+        dominate every ``sector_off * sector_size`` product in
+        :func:`parse_segments`.
+        """
+        if self.alignment_shift > 16:
+            raise NeParseError(f"corrupt NE alignment_shift {self.alignment_shift}")
         return 1 << self.alignment_shift
 
 
@@ -520,13 +528,23 @@ class NeExport:
 
 
 def parse_ne_header(data: bytes, ne_offset: int) -> NeHeader:
-    """Parse the NE header at *ne_offset* (the MZ ``e_lfanew``)."""
+    """Parse the NE header at *ne_offset* (the MZ ``e_lfanew``).
+
+    Rejects ``alignment_shift`` above 16 here (not only in
+    :func:`read_ne_header`): ``sector_size`` is ``1 << alignment_shift``, and
+    callers such as property fuzz that invoke :func:`parse_segments` on this
+    return value would otherwise multiply segment sector offsets by
+    ``1 << 65535`` for a forged u16 shift and hang before any later gate.
+    """
     if ne_offset < 0 or ne_offset + 0x40 > len(data):
         raise NeParseError("NE header truncated")
     if data[ne_offset : ne_offset + 2] != NE_MAGIC:
         raise NeParseError("not an NE executable")
     h = ne_offset
     try:
+        alignment_shift = u16(data, h + 0x32)
+        if alignment_shift > 16:
+            raise NeParseError(f"corrupt NE alignment_shift {alignment_shift}")
         return NeHeader(
             entry_table_offset=u16(data, h + 0x04),
             entry_table_length=u16(data, h + 0x06),
@@ -537,7 +555,7 @@ def parse_ne_header(data: bytes, ne_offset: int) -> NeHeader:
             resident_names_offset=u16(data, h + 0x26),
             module_ref_table_offset=u16(data, h + 0x28),
             imported_names_offset=u16(data, h + 0x2A),
-            alignment_shift=u16(data, h + 0x32),
+            alignment_shift=alignment_shift,
             entry_offset=u16(data, h + 0x14),
             entry_segment=u16(data, h + 0x16),
         )
@@ -717,14 +735,14 @@ def parse_exports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeExpor
 
 
 def read_ne_header(data: bytes) -> tuple[int, NeHeader]:
-    """Read a validated MZ/NE header from bytes, returning its offset and fields."""
+    """Read a validated MZ/NE header from bytes, returning its offset and fields.
+
+    ``alignment_shift`` is validated inside :func:`parse_ne_header`.
+    """
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise NeParseError("NE image needs a complete MZ header")
     ne_offset = struct.unpack_from("<I", data, 0x3C)[0]
-    header = parse_ne_header(data, ne_offset)
-    if header.alignment_shift > 16:
-        raise NeParseError(f"corrupt NE alignment_shift {header.alignment_shift}")
-    return ne_offset, header
+    return ne_offset, parse_ne_header(data, ne_offset)
 
 
 def segment_file_ranges(data: bytes) -> list[tuple[int, int]]:

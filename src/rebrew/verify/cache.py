@@ -698,7 +698,10 @@ class VerifyCacheEntry:
 
         The cache is a hand-editable file, so a field whose value has another
         type than its annotation raises ``TypeError``; every reader treats
-        that as a corrupt cache.
+        that as a corrupt cache.  ``match_percent`` is saturated into
+        ``[0.0, 100.0]`` after the type check so a hand-edited ``10**400``
+        (or ``nan``) becomes a finite rank key for status/todo instead of
+        raising later in ``float(entry.match_percent)``.
         """
         names = (
             _entry_field_names()
@@ -716,6 +719,8 @@ class VerifyCacheEntry:
                     f"verify cache field {name!r} holds {type(value).__name__}, "
                     f"not {' | '.join(kind.__name__ for kind in kinds[name])}"
                 )
+            if name == "match_percent" and value is not None:
+                values[name] = _clamp_percent(value)
         return cls(**values)
 
     def result_row(self) -> dict[str, Any]:
