@@ -49,7 +49,7 @@ def conditional_fragments(
     del parse
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return [], []
-    lexical, directives = _lexical_view(raw, None)
+    lexical, directives = _lexical_view(raw, "conditional")
     events = [(match.start(), match.end(), match[0]) for match in _BRACE.finditer(lexical)]
     events.extend(directives)
     events.sort()
@@ -103,12 +103,15 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, b
     """Blank comments, literals and directive lines in *raw*.
 
     Returns the blanked copy and each directive's ``(start, end, keyword)``.
-    Callers treat the result as read-only; a 1-slot thread-local memo shares
-    one sweep when ``conditional_fragments`` and ``top_level_blocks`` both
-    inspect the same source bytes.
+    Callers treat the result as read-only; a 1-slot-per-caller thread-local
+    memo shares one sweep when ``conditional_fragments`` and
+    ``top_level_blocks`` both inspect the same source bytes (*tree* is the
+    caller tag; the tree itself is not read).
     """
-    del tree
-    cached = getattr(_LEXICAL_VIEW_LOCAL, "entry", None)
+    # One slot per caller tag: a single shared slot thrashes when two
+    # callers alternate between different sources, never hitting.
+    slot = f"entry_{tree}" if isinstance(tree, str) else "entry_fallback"
+    cached = getattr(_LEXICAL_VIEW_LOCAL, slot, None)
     if cached is not None and cached[0] == raw:
         return cached[1], cached[2]
     if _LEXICAL_SCAN_RE.search(raw) is not None:
@@ -131,7 +134,7 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, b
         lexical[match.start() : end] = raw[match.start() : end].translate(_MASK)
     result_lex = bytes(lexical)
     result_dirs = tuple(directives)
-    _LEXICAL_VIEW_LOCAL.entry = (raw, result_lex, result_dirs)
+    setattr(_LEXICAL_VIEW_LOCAL, slot, (raw, result_lex, result_dirs))
     return result_lex, result_dirs
 
 
@@ -142,7 +145,8 @@ def top_level_blocks(raw: bytes, tree: Any) -> list[tuple[int, int]]:
     The spans cover *raw* from the start; text after the last closing brace is
     not a block.
     """
-    lexical, _directives = _lexical_view(raw, tree)
+    del tree  # kept for the caller's signature; the lexical view tags by caller
+    lexical, _directives = _lexical_view(raw, "top_level")
     blocks: list[tuple[int, int]] = []
     start = depth = 0
     for match in _BRACE.finditer(lexical):

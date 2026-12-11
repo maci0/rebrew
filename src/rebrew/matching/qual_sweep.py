@@ -113,8 +113,23 @@ def _strip_literals(text: str) -> str:
     return b"".join(parts).decode("utf-8", errors="surrogateescape")
 
 
+#: Bounds the per-declaration ``variants`` memo: a sweep re-derives the same
+#: declaration text every round (only the accepted unit changes), and each
+#: derivation re-parses it twice through tree-sitter. Keyed by the exact
+#: declaration text, so a hit is the identical rewrite list.
+_VARIANTS_CACHE_MAX = 512
+_variants_cache: dict[str, list[tuple[str, str]]] = {}
+
+
 def variants(decl: str) -> list[tuple[str, str]]:
-    """Candidate rewrites of one declaration, as (label, text)."""
+    """Candidate rewrites of one declaration, as (label, text).
+
+    Pure in *decl*; memoized because a multi-round sweep re-asks for every
+    unchanged declaration each round. Callers must not mutate the result.
+    """
+    hit = _variants_cache.get(decl)
+    if hit is not None:
+        return hit
     body = _strip_literals(decl).strip()
     out = []
     for label, pat, repl in QUALIFIERS:
@@ -125,6 +140,9 @@ def variants(decl: str) -> list[tuple[str, str]]:
             continue
         if _strip_literals(new).strip() != body:
             out.append((label, new))
+    if len(_variants_cache) >= _VARIANTS_CACHE_MAX:
+        _variants_cache.pop(next(iter(_variants_cache)))
+    _variants_cache[decl] = out
     return out
 
 
@@ -173,6 +191,39 @@ def _restore_source_on_error(path: Path, original: str, encoding: str) -> Genera
         raise
 
 
+#: Reference bytes for the function being swept, extracted once per sweep:
+#: ``score_fn`` runs per candidate per round against the same target, and
+#: re-extracting re-parses the binary each time. Keyed by the extraction
+#: inputs plus the binary's (mtime, size) stamp, so a rebuilt reference in
+#: a long-lived process misses instead of serving the old bytes. Bounded by
+#: the cap, and a different key miss replaces the oldest.
+_TARGET_BYTES_CACHE_MAX = 4
+_target_bytes_cache: dict[tuple[Any, Any, int, int], bytes] = {}
+
+
+def _target_bytes_for(cfg: Any, va: int, size: int) -> bytes:
+    """Reference bytes for ``(cfg.target_binary, va, size)``, extracted once."""
+    binary = getattr(cfg, "target_binary", None)
+    file_key: Any = None
+    if binary is not None:
+        try:
+            stamp = Path(binary).stat()
+            file_key = (stamp.st_mtime_ns, stamp.st_size)
+        except (OSError, TypeError, ValueError):
+            file_key = None
+    key: tuple[Any, Any, int, int] = (binary, file_key, va, size)
+    hit = _target_bytes_cache.get(key)
+    if hit is not None:
+        return hit
+    from rebrew.formats.binary_loader import extract_raw_bytes
+
+    data = extract_raw_bytes(cfg.target_binary, va, size)
+    if len(_target_bytes_cache) >= _TARGET_BYTES_CACHE_MAX:
+        _target_bytes_cache.pop(next(iter(_target_bytes_cache)))
+    _target_bytes_cache[key] = data
+    return data
+
+
 def score_fn(
     cfg: Any,
     path: Path,
@@ -194,9 +245,7 @@ def score_fn(
     multi-KiB functions, and two consecutive byte counts floor to the same
     6dp percent once ``size > 1e8``. A one-byte qualifier win must still win.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes
-
-    target_bytes = extract_raw_bytes(cfg.target_binary, va, size)
+    target_bytes = _target_bytes_for(cfg, va, size)
     res = compile_and_compare(
         cfg,
         path,
@@ -308,14 +357,18 @@ def main(
 
     # Resolved from the real source dir: candidates compile from a scratch
     # dir whose walk-up would miss the function's rebrew-libraries.toml.
+    # ``source_dir`` is a frame constant for the whole sweep; the reference
+    # bytes are likewise extracted once by ``_target_bytes_for`` inside
+    # ``score_fn`` rather than re-read per candidate compile.
+    source_dir = path.resolve().parent
     toolchain, cflags = resolve_compile_overrides(
         cfg,
-        path.resolve().parent,
+        source_dir,
         getattr(sel, "toolchain", None),
         getattr(sel, "cflags", None),
         getattr(sel, "module", ""),
     )
-    base = score_fn(cfg, path, va_int, size, sym, toolchain, cflags, path.resolve().parent)
+    base = score_fn(cfg, path, va_int, size, sym, toolchain, cflags, source_dir)
     baseline = base
     console.print(f"baseline {base[0]} matched, object size {base[1]} vs target {size}")
     moves: list[dict[str, Any]] = []
@@ -357,7 +410,7 @@ def main(
                     "".join(head) + "".join(alt) + "".join(tail), encoding=encoding, newline=""
                 )
                 return (k, lab, new), score_fn(
-                    cfg, tmp, va_int, size, sym, toolchain, cflags, path.resolve().parent
+                    cfg, tmp, va_int, size, sym, toolchain, cflags, source_dir
                 )
 
             # Private dir per round: a concurrent sweep of the same symbol (another
