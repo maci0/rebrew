@@ -2369,6 +2369,7 @@ __all__ = [
     "containerd_image_id",
     "docker_available",
     "docker_hardening_args",
+    "finite_compile_timeout",
     "get_toolchain",
     "image_compile_env",
     "image_content_id",

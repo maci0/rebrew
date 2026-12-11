@@ -408,6 +408,7 @@ __all__ = [
     "MutationLog",
     "compute_population_diversity",
     "crossover",
+    "export_bindings",
     "get_target_range",
     "mutate_chain",
     "mutate_code",
