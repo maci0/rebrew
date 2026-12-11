@@ -372,7 +372,7 @@ class TestSourceHash:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("version = 1\nentries = {}\n", encoding="utf-8")
         st = path.stat()
-        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - int(10 * 1e9)))
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - 10_000_000_000))
         assert load_verify_cache_raw(cfg, isolate=False)["version"] == 1
         st = path.stat()
         path.write_text("version = 9\nentries = {}\n", encoding="utf-8")

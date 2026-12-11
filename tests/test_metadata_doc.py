@@ -129,7 +129,7 @@ class TestParsedDocumentCache:
         store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "STUB"\n', encoding="utf-8")
         assert load_metadata(tmp_path, deepcopy=False)[("GAME", 0x1000)]["status"] == "STUB"
         st = store.stat()
-        os.utime(store, ns=(st.st_atime_ns, st.st_mtime_ns - int(10 * 1e9)))
+        os.utime(store, ns=(st.st_atime_ns, st.st_mtime_ns - 10_000_000_000))
         # Cold in-memory, warm sidecar: still the stored doc.
         clear_metadata_cache()
         assert load_metadata(tmp_path, deepcopy=False)[("GAME", 0x1000)]["status"] == "STUB"
@@ -403,7 +403,7 @@ class TestParseMetadataDocValidation:
         import os
 
         aged = store_path.stat()
-        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - int(10 * 1e9)))
+        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - 10_000_000_000))
         real_store = metadata_store(store_path.resolve())
 
         class _FailingDigest:
@@ -452,7 +452,7 @@ class TestParseMetadataDocValidation:
         import os
 
         aged = store_path.stat()
-        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - int(10 * 1e9)))
+        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - 10_000_000_000))
         cache: dict[Any, Any] = {}
         assert load_metadata_doc(store_path, cache, "function metadata", deepcopy=True)
         held_during_clone: list[bool] = []

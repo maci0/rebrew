@@ -40,6 +40,10 @@ def address_space_cap(headroom: int = CAP_HEADROOM_BYTES) -> Generator[None]:
     if resource is None or sys.platform == "darwin" or not Path("/proc/self/statm").exists():
         yield
         return
+    # Bool is an int subclass: True would set headroom to 1 byte and OOM the
+    # test body. A negative headroom pulls the soft limit below the mapping.
+    if type(headroom) is not int or headroom < 0:
+        headroom = CAP_HEADROOM_BYTES
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
     mapped = (
         int(Path("/proc/self/statm").read_text(encoding="utf-8").split()[0])

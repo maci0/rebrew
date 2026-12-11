@@ -127,7 +127,9 @@ def _assert_text_fits(root: ET.Element) -> list[str]:
     placed: list[tuple[float, float, float, str]] = []
     for text in root.iter(f"{_SVG}text"):
         line = "".join(text.itertext())
-        width = len(line) * int(text.attrib["font-size"]) * _MONO_ADVANCE
+        # float, not int(): a fractional font-size (e.g. 12.5) truncated to
+        # 12 under-measures width and lets overlapping labels pass.
+        width = len(line) * float(text.attrib["font-size"]) * _MONO_ADVANCE
         x, y = float(text.attrib["x"]), float(text.attrib["y"])
         anchor = text.attrib.get("text-anchor", "start")
         left = x - width if anchor == "end" else x - width / 2 if anchor == "middle" else x
