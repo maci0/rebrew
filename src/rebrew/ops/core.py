@@ -96,11 +96,7 @@ def trace_id() -> str:
     return telemetry.current_trace_id()
 
 
-class _EscapingFormatter(telemetry.EscapingFormatter):
-    """The shared escaping formatter (see ``rebrew.telemetry.EscapingFormatter``)."""
-
-
-class CorrelatedFormatter(_EscapingFormatter):
+class CorrelatedFormatter(telemetry.EscapingFormatter):
     """Stamp library records raised inside a request with its id and trace id.
 
     Mirrors the dashboard's formatter: a warning from engine code running
@@ -129,7 +125,7 @@ def attach_server_log_handler() -> Callable[[], None]:
     pivoted to by id.  Mirrors the dashboard: the ops logger gets an INFO
     handler on the console, the package logger gets the correlated
     formatter, both stamped in UTC with a level column and both escaping
-    the rendered line (:class:`_EscapingFormatter`).  Returns a
+    the rendered line (:class:`rebrew.telemetry.EscapingFormatter`).  Returns a
     disposer restoring both loggers.
     """
     fmt = telemetry.SERVER_LOG_TIME_FORMAT
@@ -138,7 +134,7 @@ def attach_server_log_handler() -> Callable[[], None]:
         stream=console.file,
         handler_name=_OPS_HANDLER_NAME,
         package_handler_name=_PACKAGE_HANDLER_NAME,
-        own_formatter=telemetry.utc_formatter(fmt, cls=_EscapingFormatter),
+        own_formatter=telemetry.utc_formatter(fmt, cls=telemetry.EscapingFormatter),
         package_formatter=telemetry.utc_formatter(fmt, cls=CorrelatedFormatter),
     )
 

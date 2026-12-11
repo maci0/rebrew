@@ -3039,7 +3039,6 @@ class TestFixSizes:
             duplicate_vas=[],
             library_excluded=0,
             excluded_keys=set(),
-            cached_count=0,
         )
         _save_report(
             cfg,

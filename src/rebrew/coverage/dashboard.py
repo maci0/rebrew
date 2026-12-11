@@ -1819,11 +1819,7 @@ def _server_notice(level: str, message: str) -> None:
     console.print(_stamped(level, message), soft_wrap=not console.is_terminal)
 
 
-class _EscapingFormatter(telemetry.EscapingFormatter):
-    """The shared escaping formatter (see ``rebrew.telemetry.EscapingFormatter``)."""
-
-
-class _CorrelatedFormatter(_EscapingFormatter):
+class _CorrelatedFormatter(telemetry.EscapingFormatter):
     """Render a record raised inside another ``rebrew`` module for this stream.
 
     The dashboard's own lines put their request id in the message and escape
@@ -1853,7 +1849,7 @@ def _attach_server_log_handler() -> Callable[[], None]:
 
     Both handlers use UTC timestamps. The package handler adds the active
     request ID and available trace ID to library records; both handlers
-    escape the rendered line (:class:`_EscapingFormatter`). The dashboard
+    escape the rendered line (:class:`rebrew.telemetry.EscapingFormatter`). The dashboard
     logger is raised to INFO; the package logger keeps its configured level.
 
     Return an idempotent disposer that restores the replaced handlers,
@@ -1864,7 +1860,7 @@ def _attach_server_log_handler() -> Callable[[], None]:
         stream=console.file,
         handler_name=_DASHBOARD_HANDLER_NAME,
         package_handler_name=_PACKAGE_HANDLER_NAME,
-        own_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_EscapingFormatter),
+        own_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=telemetry.EscapingFormatter),
         package_formatter=telemetry.utc_formatter(_LOG_TIME_FORMAT, cls=_CorrelatedFormatter),
     )
 

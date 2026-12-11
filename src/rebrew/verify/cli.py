@@ -1645,7 +1645,6 @@ def main(
             duplicate_vas=[],
             library_excluded=0,
             excluded_keys=set(),
-            cached_count=0,
         )
     if text_report is not None and text_built is not None:
         if text_mapped is not None:
@@ -1763,7 +1762,6 @@ class BatchResult:
     duplicate_vas: list[dict[str, str]]
     library_excluded: int
     excluded_keys: set[str]
-    cached_count: int
     #: Functions named by the discovery inventory (function_structure.json) —
     #: the denominator "how much is not yet reversed" for the report summary.
     inventory_count: int = 0
@@ -1881,7 +1879,6 @@ def run_batch(
         duplicate_vas=duplicate_vas,
         library_excluded=library_excluded,
         excluded_keys=excluded_keys,
-        cached_count=cached_count,
         inventory_count=inventory_count,
         library_vas=library_vas,
         library_providers=library_providers,

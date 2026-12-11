@@ -594,7 +594,7 @@ def calling_convention(
 def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], str | None]:
     """Disassemble an EXTENT-derived window at *va* for epilogue analysis.
 
-    Shared by ``calling_convention_at`` and skeleton generation.  The window
+    Shared by ``pattern_and_convention_at`` and skeleton generation.  The window
     is exact when the extent terminated on a ``ret`` (or a tiny <=16 B
     ``jmp`` thunk); otherwise it is padded past a branch-merge ``jmp`` so
     the true epilogue stays visible (a flat 64-byte slice truncated longer
@@ -656,18 +656,6 @@ def next_function_va(cfg: ProjectConfig, va: int) -> int | None:
         return None
     idx = bisect.bisect_right(vas, va)
     return vas[idx] if idx < len(vas) else None
-
-
-def calling_convention_at(cfg: ProjectConfig, va: int) -> str:
-    """Infer the calling convention of the function at *va* (extent-based).
-
-    Shared by ``rebrew binary function`` and skeleton generation.  Returns
-    ``"unknown"`` on any failure.
-    """
-    insns, _kind = disassembled_extent_window(cfg, va)
-    if not insns:
-        return "unknown"
-    return calling_convention(insns, next_va=next_function_va(cfg, va))
 
 
 def pattern_and_convention_at(cfg: ProjectConfig, va: int) -> tuple[str | None, str]:
