@@ -9902,7 +9902,7 @@ class TestBenchBuildModeGate:
         # ``line_profiler``) take the same speed figure with no runner
         # refusal in between, and ``pytest --benchmark-only`` is a
         # bench figure command, not a plain test run.
-        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|\bpyinstrument\b|\bviztracer\b|\bvalgrind\b|--benchmark(?:-only)?\b"
+        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|\bpyinstrument\b|\bviztracer\b|\bvalgrind\b|\baustin\b|\bsamply\b|--benchmark(?:-only)?\b"
         # Any ``timeit`` figure command, not only ``python -m timeit``:
         # ``python -O -m timeit``, a path/versioned interpreter, and a
         # ``uv run`` prefix all timed shipped code under -O while the
@@ -9922,7 +9922,7 @@ class TestBenchBuildModeGate:
         r"bench_|perf|hyperfine|cProfile|unshare_runner|c-unoptimized-check"
         r"|c-sanitizer-check|c-fast|slipcover|coverage|c_compile_cost"
         r"|py-spy|py_spy|memray|scalene|line_profiler|pyinstrument"
-        r"|viztracer|valgrind|--benchmark|timeit|profile"
+        r"|viztracer|valgrind|austin|samply|--benchmark|timeit|profile"
     )
     # Wrong-mode C compile spellings for a figure: the shipped helper
     # builds at ``-O2`` (``compiler/unshare.py``, ``c-optimized-check``),
@@ -12182,6 +12182,30 @@ class TestBenchBuildModeGate:
             "timing/benchmark/profile commands in optimized mode "
             f"(shipped mode is standard; -O strips asserts): {offenders}"
         )
+
+    def test_offenders_catch_austin_and_samply_spellings(self, tmp_path: Path) -> None:
+        # ``austin``/``samply`` were in ``_PROFILER_FIGURE_RE`` /
+        # ``_PROFILER_CMD_RE`` and the profiling gate's closed list but
+        # never in ``_FIGURE`` itself, so the hint pre-filter skipped
+        # the line whole: ``austin python -O x.py``, ``samply record
+        # python -O x.py`` and ``PYTHONOPTIMIZE=1 samply record
+        # ./rebrew status`` timed shipped code optimized while reading
+        # clean. Standard spellings stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "austin python -O x.py\n"
+            "PYTHONOPTIMIZE=1 austin -i 100 python x.py\n"
+            "samply record python -O x.py\n"
+            "PYTHONOPTIMIZE=1 samply record ./rebrew status\n"
+            "samply record -- python -O x.py\n"
+            "austin python x.py\n"
+            "samply record python x.py\n"
+            "PYTHONOPTIMIZE=0 samply record python x.py\n"
+            "PYTHONOPTIMIZE=0 austin python -O x.py\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 6, offenders
 
     def test_offenders_catch_xargs_appended_optimized_flag(self, tmp_path: Path) -> None:
         # ``xargs`` appends its input at the end of the command it
