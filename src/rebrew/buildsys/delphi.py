@@ -51,11 +51,13 @@ def main(
     output = output if output is not None else cfg.bin_dir / f"{source.stem.upper()}.EXE"
     destinations = [output, *([map_output] if map_output is not None else [])]
     target_binary = cfg.target_binary.resolve()
+    # Hoist verbatim: output is invariant over its single reuse below.
+    output_resolved = output.resolve()
     if any(path.resolve() == target_binary for path in destinations):
         error_exit(
             "build outputs must not replace the configured reference binary", json_mode=json_output
         )
-    if map_output is not None and map_output.resolve() == output.resolve():
+    if map_output is not None and map_output.resolve() == output_resolved:
         error_exit("executable and map need distinct output paths", json_mode=json_output)
     try:
         flags = (

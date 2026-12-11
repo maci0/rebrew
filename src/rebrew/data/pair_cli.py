@@ -203,7 +203,10 @@ def pair(
         rewrites, content = _plan_rewrite(source, plan)
     if not dry_run:
         if expected is not None and (content is not None or len(writes) > 1):
-            if not all(path.is_relative_to(cfg_a.root.resolve()) for path in watched):
+            # Hoist: cfg_a.root is invariant over watched (<=2 stores);
+            # a resolve() per path re-walks the filesystem for no change.
+            resolved_root = cfg_a.root.resolve()
+            if not all(path.is_relative_to(resolved_root) for path in watched):
                 raise ValueError(
                     "coordinated data pairing requires both metadata stores in the project"
                 )

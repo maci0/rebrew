@@ -147,7 +147,8 @@ def verify_data_bytes(
     if need_placement:
         from collections import deque
 
-        arch_name = getattr(cfg, "arch", "x86_32")
+        # Reuse the arch read at function entry; cfg cannot change mid-call.
+        arch_name = arch
         alias_children: dict[tuple[str, int], list[tuple[tuple[str, int], int]]] = {}
         for row, (_, va, fields) in zip(results, row_meta, strict=True):
             key = row["module"], va
@@ -281,6 +282,8 @@ def section_symbol_bytes(
     scope = target_scope(cfg)
     db = load_data_document(metadata_path)
     info = load_binary(binary_path)
+    # Hoist verbatim: both reads are invariant over the symbol loop.
+    size_arch = getattr(info, "arch", "") or getattr(cfg, "arch", "x86_32")
     by_va: dict[int, bytes] = {}
     sizes: dict[int, int] = {}
     for module, va, val in iter_data_symbols(db, section=None, deepcopy=False):
@@ -291,9 +294,7 @@ def section_symbol_bytes(
             continue
         if not module_visible_in_scope(module, scope):
             continue
-        size = data_symbol_size(
-            val, arch=getattr(info, "arch", "") or getattr(cfg, "arch", "x86_32")
-        )
+        size = data_symbol_size(val, arch=size_arch)
         if size <= sizes.get(va, 0):
             continue
         sec = info.sections.get(declared)
