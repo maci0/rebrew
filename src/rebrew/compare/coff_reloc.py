@@ -1436,6 +1436,11 @@ def _masked_equal_count(
     min_len = min(min_len, len(obj_bytes), len(target_bytes))
     if min_len <= 0:
         return 0
+    if not valid_relocs:
+        # No mask to apply: delegate verbatim instead of allocating a
+        # full-length zero mask (NumPy) or an empty masked set plus a
+        # per-byte walk (scalar) around the same equal-byte count.
+        return _equal_byte_count(obj_bytes, target_bytes, min_len)
     np = numpy_module()
     if np is not None:
         reloc_mask = np.zeros(min_len, dtype=bool)
