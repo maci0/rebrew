@@ -2159,15 +2159,10 @@ def _enum_members(definition: str) -> dict[str, int]:
     tree, raw = parse_c_source(definition.strip())
     enum_spec: Any = None
     for node in tree.root_node.named_children:
-        if node.type == "type_definition":
-            spec = node.child_by_field_name("type")
-            if spec is not None and spec.type == "enum_specifier":
-                enum_spec = spec
-                break
-        elif node.type == "enum_specifier":
+        if node.type == "enum_specifier":
             enum_spec = node
             break
-        elif node.type == "declaration":
+        if node.type in ("type_definition", "declaration"):
             spec = node.child_by_field_name("type")
             if spec is not None and spec.type == "enum_specifier":
                 enum_spec = spec

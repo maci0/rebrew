@@ -189,7 +189,7 @@ def coverage_json_payload(
     matching: int,
     stub: int,
     documented: int,
-    pct: int,
+    pct: float,
     byte_coverage_pct: float | None,
     status_counts: dict[str, int],
     total_items: int,

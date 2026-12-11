@@ -36,7 +36,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 lazy import bisect
-lazy import math
 lazy import struct
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path, PureWindowsPath
@@ -45,7 +44,7 @@ lazy from typing import Any
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.pe_headers import PE32_PLUS_MAGIC
-lazy from rebrew.utils import ascii_fold_preserve_case, ascii_slug
+lazy from rebrew.utils import ascii_fold_preserve_case, ascii_slug, try_parse_int
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -760,18 +759,16 @@ def as_list(obj: Any, attr: str) -> list[Any]:
 def _int_or_none(value: Any) -> int | None:
     """*value* as an int, or ``None`` when it is not integer-like.
 
-    Finite integral floats are accepted; non-integral floats and bools are
-    rejected so ``int(12.9)`` cannot invent a truncated RVA/size, as are
-    integral floats past ``2**53`` (``int(float(2**60 + 1))`` invents
-    ``2**60``, like ``utils.try_parse_int``).
+    Delegates to :func:`rebrew.utils.try_parse_int` so the bool/float/str
+    rules cannot drift from the shared parse: bools and non-integral or
+    past-``2**53`` floats are rejected instead of inventing an RVA/size.
+    LIEF enum fields (``optional_header.magic``) fall back to ``int()``:
+    an ``IntEnum`` formats its name, not its number, through
+    ``try_parse_int``'s string path, so unwrapping ``.value`` first
+    recovers the numeric field the old local copy read via ``int()``.
     """
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53:
-            return None
-        return int(value)
-    try:
-        return int(value)
-    except TypeError, ValueError:
-        return None
+    parsed = try_parse_int(value)
+    if parsed is not None:
+        return parsed
+    inner = getattr(value, "value", None)
+    return try_parse_int(inner) if inner is not None and inner is not value else None

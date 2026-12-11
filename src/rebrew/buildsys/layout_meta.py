@@ -53,7 +53,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.formats.pe_headers import pe_header
+lazy from rebrew.formats.pe_headers import pe_header, sections_at
 lazy from rebrew.utils import atomic_write_text, last_change_ns, load_tomllib
 
 #: Cap on export AddressOfFunctions / AddressOfNames entries.  A forged
@@ -309,16 +309,22 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
 
     from rebrew.formats.pe_image import walk_import_slots
 
+    # Section names/geometry come from the section table's own bytes
+    # (byte-preserving latin1, NUL-trimmed), as parse_pe does; LIEF hands
+    # names back decoded as UTF-8, which changes non-ASCII bytes.
+    table = sections_at(data, _opt + optsz, nsec)
+    if len(table) != len(binary.sections):
+        raise ValueError("PE section table disagrees with its parse")
     sections: list[SectionMeta] = [
         SectionMeta(
-            s.name.decode("latin1") if isinstance(s.name, bytes) else str(s.name),
-            int(s.virtual_address),
-            int(s.virtual_size),
-            int(s.sizeof_raw_data),
-            int(s.pointerto_raw_data),
-            int(s.characteristics),
+            raw.name,
+            raw.virtual_address,
+            raw.virtual_size,
+            raw.size_of_raw_data,
+            raw.pointer_to_raw_data,
+            raw.characteristics,
         )
-        for s in binary.sections
+        for raw in table
     ]
 
     def off(rva: int) -> int | None:
