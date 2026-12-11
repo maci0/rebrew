@@ -215,6 +215,14 @@ def _pre_commit_config() -> Any:
     return yaml.safe_load(_pre_commit_config_text())
 
 
+@cache
+def _parsed_yaml_text(text: str) -> Any:
+    """Parsed YAML for one static body; parametrized gates re-parse the same file."""
+    import yaml
+
+    return yaml.safe_load(text)
+
+
 def _workflow_yaml(path: Path) -> Any:
     """Parsed workflow/action YAML; CI and sync reuse the module-level caches."""
     if path == CI_YML:
@@ -223,9 +231,7 @@ def _workflow_yaml(path: Path) -> Any:
         return _sync_yml()
     if path == UV_ENV_ACTION:
         return _uv_env_action()
-    import yaml
-
-    return yaml.safe_load(_repo_text(path))
+    return _parsed_yaml_text(_repo_text(path))
 
 
 @cache
@@ -7592,8 +7598,9 @@ unshare() {
 
         def optimized_recipe(line: str) -> bool:
             # Cheap prefilter: every recipe shape holds a capital O
-            # (``PYTHONOPTIMIZE`` or a flag cluster such as ``-BO``).
-            return "O" in line and recipe.search(line) is not None
+            # (``PYTHONOPTIMIZE`` or a flag cluster such as ``-BO``)
+            # and a Python driver (``python`` or ``uv run … python``).
+            return "O" in line and "python" in line and recipe.search(line) is not None
 
         for combined in (
             "python -BO .venv/bin/rebrew status",
@@ -7635,8 +7642,9 @@ unshare() {
                 # a variable stays exported; ``unset`` clears it), so
                 # walk ``;`` segments left to right like the figure gate.
                 for _seg in _SEGMENTS_RE.split(line):
-                    _ton = _SET_ALLEXPORT_RE.search(_seg)
-                    _toff = _SET_NOALLEXPORT_RE.search(_seg)
+                    # Both shapes name ``set``; skip their searches without it.
+                    _ton = _SET_ALLEXPORT_RE.search(_seg) if "set" in _seg else None
+                    _toff = _SET_NOALLEXPORT_RE.search(_seg) if "set" in _seg else None
                     if _toff is not None and (_ton is None or _toff.start() < _ton.start()):
                         allexport = False
                     elif _ton is not None:
@@ -9717,6 +9725,14 @@ class TestBenchBuildModeGate:
         # one).
         r"|-m\s+profile\b|\bprofile\s+-s\s+\S+\b)"
     )
+    # Literal hint for ``_FIGURE``: every alternative above contains one
+    # of these substrings, so a line matching no hint cannot be a figure.
+    _FIGURE_HINT_RE = re.compile(
+        r"bench_|perf|hyperfine|cProfile|unshare_runner|c-unoptimized-check"
+        r"|c-sanitizer-check|c-fast|slipcover|coverage|c_compile_cost"
+        r"|py-spy|py_spy|memray|scalene|line_profiler|pyinstrument"
+        r"|viztracer|valgrind|--benchmark|timeit|profile"
+    )
     # Wrong-mode C compile spellings for a figure: the shipped helper
     # builds at ``-O2`` (``compiler/unshare.py``, ``c-optimized-check``),
     # so a timed ``cc -O0``, ``cc`` with no ``-O`` (defaults to ``-O0``),
@@ -10587,7 +10603,11 @@ class TestBenchBuildModeGate:
                         and self._STANDARD_PIN.search(_code) is None
                     )
                     _generic_timed_bad = _cargo_bad or _pyopt_bad or _inherited_bad
-            figure = self._FIGURE.search(line)
+            # Literal pre-filter: every ``_FIGURE`` alternative contains
+            # one of these literals, so a line naming none cannot match.
+            # One alternation search replaces the full pattern's per-line
+            # backtracking on the (vast) non-figure majority.
+            figure = self._FIGURE.search(line) if self._FIGURE_HINT_RE.search(line) else None
             if figure is not None and _generic_timed_bad:
                 # A figure line already carrying a wrong generic mode
                 # (``hyperfine 'cargo bench --profile dev'`` matched

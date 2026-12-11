@@ -11,6 +11,10 @@ from hypothesis import strategies as st
 from rebrew.c_syntax.float_const import FLOAT_OPCODES
 from rebrew.library.gen_flirt_pat import bytes_to_pat_line
 
+#: Fixture draw pinned by ``@example`` below; read once at import so the
+#: per-example equality check does not re-read it for every Hypothesis draw.
+_OMF16_FIXTURE = (Path(__file__).parent / "fixtures" / "tg_msvc16.obj").read_bytes()
+
 if TYPE_CHECKING:
     from rebrew.catalog.models import GhidraDataLabel
 
@@ -942,7 +946,7 @@ def _assert_omf16_module_shape(mod: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=256))
-@example((Path(__file__).parent / "fixtures" / "tg_msvc16.obj").read_bytes())
+@example(_OMF16_FIXTURE)
 def test_parse_omf16_random_bytes_no_crash(blob: bytes) -> None:
     """Arbitrary .obj bytes: parse returns a shaped module or Omf16Error —
     never IndexError/struct.error/UnicodeDecodeError.
@@ -960,7 +964,7 @@ def test_parse_omf16_random_bytes_no_crash(blob: bytes) -> None:
         # A parse that found code must agree is_omf16 saw a code record.
         assert is_omf16(data) is True
 
-    if blob == (Path(__file__).parent / "fixtures" / "tg_msvc16.obj").read_bytes():
+    if blob == _OMF16_FIXTURE:
         _check(blob)
         return
     with suppress(Omf16Error):

@@ -1,6 +1,9 @@
 """Coverage input contract preserves custody, readset and match evidence."""
 
 import hashlib
+import json
+from functools import cache
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +14,14 @@ from rebrew.coverage.input_contract import (
     verification_records_digest,
     verify_coverage_readset,
 )
+
+
+@cache
+def _worker_comparisons() -> dict:
+    """Recorded worker fixture; two tests re-read and re-parse the same file."""
+    return json.loads(
+        (Path(__file__).parent / "fixtures/coverage/worker-comparisons.json").read_text()
+    )
 
 
 def contract():
@@ -200,9 +211,7 @@ def test_recorded_worker_comparisons_project_without_losing_status():
     import json
     from pathlib import Path
 
-    fixture = json.loads(
-        (Path(__file__).parent / "fixtures/coverage/worker-comparisons.json").read_text()
-    )
+    fixture = _worker_comparisons()
     assert fixture["compiler"] == "gcc-14.2.0"
     binary = (Path(__file__).parent / "fixtures/coverage/comparison-reference.elf").read_bytes()
     assert hashlib.sha256(binary).hexdigest() == fixture["binary_sha256"]
@@ -244,9 +253,7 @@ def test_recorded_relocation_is_qualified_as_matched():
     import json
     from pathlib import Path
 
-    fixture = json.loads(
-        (Path(__file__).parent / "fixtures/coverage/worker-comparisons.json").read_text()
-    )
+    fixture = _worker_comparisons()
     observed = fixture["unqualified_relocation"]
     result = observed["result"]
     binary = (Path(__file__).parent / "fixtures/coverage/reloc-worker-reference.exe").read_bytes()
