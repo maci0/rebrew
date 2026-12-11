@@ -3057,6 +3057,85 @@ class TestFlagSweepDeadline:
         ):
             assert "clock" in inspect.signature(fn).parameters, fn.__qualname__
 
+    def test_threaded_sweep_runs_every_combo_once_like_serial(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded ``flag_sweep`` must equal the one-thread sweep, combo for combo.
+
+        ``flag_sweep`` fans flag combinations over ``interruptible_pool``
+        (bounded submission, refilled on completion) and merges by flag
+        string, so a dropped or duplicated submission silently loses or
+        doubles a candidate. The serial (``n_jobs=1``) and banded runs must
+        return the same sorted results, each combo must be evaluated
+        exactly once per run, and the banded run must really use worker
+        threads (else it compares the one-thread path with itself).
+        """
+        from rebrew.matcher.compiler import flag_sweep
+
+        main_thread = threading.get_ident()
+        lock = threading.Lock()
+        seen: list[str] = []
+        worker_threads: set[int] = set()
+        barrier = threading.Barrier(2)
+
+        def _fake_build(
+            source_code,
+            cl_cmd,
+            inc_dir,
+            full_flags,
+            symbol,
+            *,
+            _seen=seen,
+            _lock=lock,
+            _threads=worker_threads,
+            _barrier=barrier,
+            **_kw,
+        ):
+            del source_code, cl_cmd, inc_dir, symbol
+            # Only the first two banded jobs rendezvous, proving two real
+            # workers ran at once; later jobs must not wait on a barrier
+            # nobody else reaches (they would deadlock serially).
+            with _lock:
+                _seen.append(full_flags)
+                _threads.add(threading.get_ident())
+                first_pair = len(_seen) <= 2
+            if first_pair:
+                _barrier.wait(timeout=10)
+            return SimpleNamespace(ok=False, error_msg="")
+
+        monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
+        kwargs: dict[str, Any] = {
+            "source_code": "int f(void) { return 0; }",
+            "target_bytes": b"\x55\x8b\xec\xc3",
+            "cl_cmd": "cl.exe",
+            "inc_dir": "/tmp",
+            "base_cflags": "/O2",
+            "symbol": "_f",
+            "tier": "quick",
+        }
+        banded = flag_sweep(**kwargs, n_jobs=2)  # type: ignore[arg-type]
+        banded_seen = list(seen)
+        banded_threads = set(worker_threads)
+        seen.clear()
+        worker_threads.clear()
+        with lock:
+            # Serial run: pre-fill past 2 so the rendezvous is disarmed and
+            # the one worker cannot deadlock on a Barrier(2).
+            seen.extend(["/O2 serial-seed-a", "/O2 serial-seed-b"])
+        serial = flag_sweep(**kwargs, n_jobs=1)  # type: ignore[arg-type]
+        serial_seen = [
+            s for s in seen if not s.endswith(("serial-seed-a", "serial-seed-b"))
+        ]
+
+        assert banded == serial == []
+        assert sorted(banded_seen) == sorted(serial_seen)
+        assert len(banded_seen) == len(set(banded_seen)), "combo evaluated twice"
+        # Planted fault: dropping the first combo must fail the compare.
+        if len(banded_seen) > 1:
+            assert sorted(banded_seen) != sorted(banded_seen[1:])
+            assert banded_seen != serial_seen[1:]
+        assert banded_threads - {main_thread}, "banded sweep used no worker threads"
+
 
 class TestReseedClamping:
     def test_reseed_count_never_negative(self) -> None:
