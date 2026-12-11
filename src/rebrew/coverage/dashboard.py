@@ -1235,7 +1235,15 @@ class Dashboard:
                 # The old key was `db`, from the SQLite store this replaced.
                 payload["coverage_source"] = str(self.source)
             if self.served is not None:
-                payload.update(self.served())
+                # The decide-nothing stamps ride the totals dict for the
+                # metrics exposition only; the probe body stays the
+                # documented Health schema (docs/dashboard-api.yaml).
+                _served = {
+                    k: v
+                    for k, v in self.served().items()
+                    if k not in ("unmeasured_latency_count", "latency_figures_decide_nothing")
+                }
+                payload.update(_served)
             # Trace export health: current loss (spans dropped or failed since the
             # collector last accepted a batch) degrades to 503; lifetime totals do
             # not, so a past outage does not keep a recovered server degraded.
@@ -1931,9 +1939,13 @@ class _Handler(BaseHTTPRequestHandler):
     #: the average into a false improvement.
     _latency_ns_total: ClassVar[int] = 0
     #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
+    #: Measured samples only: an unmeasured stand-in enters no bucket, so
+    #: ``sum(buckets)`` is the measured-sample count every latency mean
+    #: divides by (global and per-route alike) and the histogram count
+    #: never mixes in a 0.0 the clock refused to measure.
     _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
-    #: Answered requests whose elapsed_ms was missing, non-finite, or negative
-    #: and therefore entered avg/max/buckets as a 0.0 stand-in. Twin of the ops
+    #: Answered requests whose elapsed_ms was missing, non-finite, or negative,
+    #: counted with no latency sample (no bucket, no ns, no max). Twin of the ops
     #: server's ``_unmeasured_latency_count``: when non-zero, or when
     #: ``_requests`` exceeds the bucket sum (busy refusals with no sample),
     #: latency figures decide nothing (``/api/metrics`` publishes the gauge).
@@ -2388,16 +2400,17 @@ class _Handler(BaseHTTPRequestHandler):
                 # The ETag short-circuit, so revalidations are visible as their
                 # own outcome rather than lost in the 200s they avoided.
                 type(self)._not_modified += 1
-            type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
-            type(self)._latency_ns_total += elapsed_ns
-            for _index, _bound in enumerate(LATENCY_BUCKETS_MS):
-                if elapsed_ms <= _bound:
-                    type(self)._latency_ms_buckets[_index] += 1
-                    break
-            else:
-                type(self)._latency_ms_buckets[-1] += 1
-            if elapsed_ms >= _SLOW_REQUEST_MS:
-                type(self)._slow_requests += 1
+            if not unmeasured:
+                type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
+                type(self)._latency_ns_total += elapsed_ns
+                for _index, _bound in enumerate(LATENCY_BUCKETS_MS):
+                    if elapsed_ms <= _bound:
+                        type(self)._latency_ms_buckets[_index] += 1
+                        break
+                else:
+                    type(self)._latency_ms_buckets[-1] += 1
+                if elapsed_ms >= _SLOW_REQUEST_MS:
+                    type(self)._slow_requests += 1
             route = urlparse(getattr(self, "path", "") or "").path
             route = route if route in _KNOWN_ROUTES else "/unknown"
             entry = type(self)._per_route.setdefault(
@@ -2409,13 +2422,19 @@ class _Handler(BaseHTTPRequestHandler):
                     "latency_ns_total": 0,
                     "latency_ms_max": 0.0,
                     "slow_requests": 0.0,
+                    "latency_samples": 0,
+                    "unmeasured_latency": 0,
                 },
             )
             entry["requests"] += 1
-            entry["latency_ns_total"] += elapsed_ns
-            entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
-            if elapsed_ms >= _SLOW_REQUEST_MS:
-                entry["slow_requests"] += 1
+            if unmeasured:
+                entry["unmeasured_latency"] += 1
+            else:
+                entry["latency_samples"] += 1
+                entry["latency_ns_total"] += elapsed_ns
+                entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
+                if elapsed_ms >= _SLOW_REQUEST_MS:
+                    entry["slow_requests"] += 1
             if status >= 500:
                 entry["server_errors"] += 1
             elif status >= 400:
@@ -2560,14 +2579,22 @@ def served_totals() -> dict[str, Any]:
         per_route = {}
         for route, entry in sorted(_Handler._per_route.items()):
             latency_ms = telemetry.latency_ms_from_ns(entry["latency_ns_total"])
+            # Per-route mean over this route's measured samples only, like
+            # the global mean: dividing by ``requests`` would dilute a
+            # route's latency with unmeasured 0.0 stand-ins (and refusals
+            # that never reach this table) and pass a regression as the
+            # unmeasured share grows. Entries a test built without the
+            # sample counters fall back to ``requests``.
+            samples = entry.get("latency_samples", entry["requests"])
             per_route[route] = {
                 "requests": int(entry["requests"]),
                 "server_errors": int(entry["server_errors"]),
                 "client_errors": int(entry["client_errors"]),
                 "latency_ms_total": _finite_ms(latency_ms),
                 "latency_ms_max": _finite_ms(entry["latency_ms_max"]),
-                "latency_ms_avg": _latency_avg_ms(latency_ms, entry["requests"]),
+                "latency_ms_avg": _latency_avg_ms(latency_ms, samples),
                 "slow_requests": int(entry["slow_requests"]),
+                "unmeasured_latency": int(entry.get("unmeasured_latency", 0)),
             }
         totals = {
             "requests": _Handler._requests,
@@ -2581,6 +2608,10 @@ def served_totals() -> dict[str, Any]:
             "latency_ms_total": _finite_ms(latency_ms_total),
             "latency_ms_avg": _latency_avg_ms(latency_ms_total, measured_samples),
             "latency_buckets": list(_Handler._latency_ms_buckets),
+            "unmeasured_latency_count": _Handler._unmeasured_latency_count,
+            "latency_figures_decide_nothing": bool(
+                _Handler._unmeasured_latency_count or _Handler._requests != measured_samples
+            ),
             "per_route": per_route,
         }
     totals["active_connections"] = active_connections()
@@ -2621,6 +2652,7 @@ def _metrics_text(totals: dict[str, Any]) -> str:
                 **entry,
                 "latency_ms_total": _finite_ms(entry.get("latency_ms_total")),
                 "latency_ms_max": _finite_ms(entry.get("latency_ms_max")),
+                "latency_ms_avg": _finite_ms(entry.get("latency_ms_avg")),
             }
             for route, entry in totals.get("per_route", {}).items()
         },
@@ -2714,19 +2746,29 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     # ``histogram_quantile`` read a count larger than every bucket (a p95
     # that never lands). ``requests_total`` still carries the full load.
     _latency_count = _cumulative[-1] if _cumulative else 0
-    # Stand-in 0.0 samples still enter avg/max/buckets (same as the ops
-    # server), and busy refusals bump ``requests`` with no bucket entry:
-    # publish the decide-nothing gauge so a scrape never treats those
-    # figures as a latency verdict. Read under the same lock as the totals
-    # snapshot; kept off the /api/health JSON so the OpenAPI Health schema
-    # stays the contract for that probe.
-    with _Handler._stats_lock:
-        _unmeasured = _Handler._unmeasured_latency_count
+    # The decide-nothing verdict is part of the totals snapshot itself:
+    # served_totals() stamps it under the stats lock, so this scrape
+    # judges the figures it publishes, not whatever the live counters
+    # reached between the snapshot and the exposition. A caller handing
+    # in totals without the stamped fields gets the same verdict derived
+    # from those totals (requests vs bucket sum), never a torn re-read.
+    _unmeasured = totals.get("unmeasured_latency_count")
+    if isinstance(_unmeasured, bool) or not isinstance(_unmeasured, int):
+        _unmeasured = (
+            1
+            if (
+                totals.get("latency_figures_decide_nothing")
+                or totals.get("requests") != _latency_count
+            )
+            else 0
+        )
     _incomplete = totals["requests"] != _latency_count
-    _decide_nothing = 1 if (_unmeasured or _incomplete) else 0
+    _decide_nothing = (
+        1 if (_unmeasured or _incomplete or totals.get("latency_figures_decide_nothing")) else 0
+    )
     lines.extend(
         (
-            "# HELP rebrew_dashboard_latency_figures_decide_nothing 1 when latency avg/max/buckets include unmeasured 0.0 stand-ins or omit requests that have no latency sample (busy refusals) and must not decide latency.",
+            "# HELP rebrew_dashboard_latency_figures_decide_nothing 1 when latency avg/max/buckets omit requests that have no latency sample (unmeasured clock stand-ins, busy refusals) and must not decide latency.",
             "# TYPE rebrew_dashboard_latency_figures_decide_nothing gauge",
             f"rebrew_dashboard_latency_figures_decide_nothing {_decide_nothing}",
             "# HELP rebrew_dashboard_unmeasured_latency_count Answered requests whose elapsed_ms was missing, non-finite, or negative, or busy refusals counted in requests with no latency sample.",
@@ -2771,7 +2813,21 @@ def _metrics_text(totals: dict[str, Any]) -> str:
             "latency_ms_max",
             True,
         ),
+        (
+            "latency_ms_avg",
+            "gauge",
+            "Mean measured latency per route, in milliseconds.",
+            "latency_ms_avg",
+            True,
+        ),
         ("slow_requests_total", "counter", "Slow requests per route.", "slow_requests", False),
+        (
+            "unmeasured_latency_total",
+            "counter",
+            "Unmeasured latency stand-ins per route.",
+            "unmeasured_latency",
+            False,
+        ),
     ):
         name = f"rebrew_dashboard_per_route_{metric}"
         lines.extend(
