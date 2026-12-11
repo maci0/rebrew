@@ -420,6 +420,16 @@ if __debug__:
     _check_ratio_int_fast_path_matches_clean()
 
 
+def _is_empty_signature(sig: dict[str, Any]) -> bool:
+    """True when the signature decoded no instructions (no work compared).
+
+    Real signatures carry a positive ``size`` and a non-empty histogram;
+    ``disasm_signature`` returns ``None`` for empty/undecodable bytes, so
+    an empty dict here only arrives from a direct or corrupt caller.
+    """
+    return _size_or_zero(sig.get("size")) == 0 and not sig.get("histogram")
+
+
 def similarity_score(
     sig_a: dict[str, Any] | None,
     sig_b: dict[str, Any] | None,
@@ -442,6 +452,13 @@ def similarity_score(
     just-below-95 score through as 95.0.  Display rounds it, not this value.
     """
     if sig_a is None or sig_b is None:
+        return 0.0
+    # Empty signatures (size 0 / no histogram) carry no compared work:
+    # _ratio(0, 0) == 1.0 credited their call/branch terms in full, so an
+    # empty-vs-code pair scored 40.0 and empty-vs-empty read as related.
+    # Callers normally drop empty decodes (``disasm_signature`` returns
+    # None) before scoring; refuse here too so a direct caller cannot.
+    if _is_empty_signature(sig_a) or _is_empty_signature(sig_b):
         return 0.0
     return _weighted_score(
         sig_a, sig_b, _cosine(sig_a["histogram"], sig_b["histogram"]), size_a, size_b
@@ -525,7 +542,10 @@ def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -
             [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in batch],
         )[0]
         for sig, value in zip(batch, scaled, strict=True):
-            yield _weighted_score(query, sig, _unscale_cosine(float(value)))
+            if _is_empty_signature(query) or _is_empty_signature(sig):
+                yield 0.0
+            else:
+                yield _weighted_score(query, sig, _unscale_cosine(float(value)))
 
 
 def find_similar(

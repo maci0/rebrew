@@ -1182,9 +1182,13 @@ def flag_sweep(
         # cut must be the same combo prefix on every replay, not chosen by thread timing.
         pending: dict[Any, str] = {}
         combo_iter = iter(combos)
-        for _ in range(min(n_jobs, len(combos))):
-            flags = next(combo_iter)
-            pending[executor.submit(_eval_flags, flags)] = flags
+        # An already-reached deadline starts nothing: seeding n_jobs first
+        # ran a whole batch past the bound (virtual-clock replays bounded
+        # by ticks then scored combos the budget never admitted).
+        if deadline is None or now() < deadline:
+            for _ in range(min(n_jobs, len(combos))):
+                flags = next(combo_iter)
+                pending[executor.submit(_eval_flags, flags)] = flags
         while pending:
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in sorted(done, key=pending.__getitem__):

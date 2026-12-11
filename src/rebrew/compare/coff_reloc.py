@@ -1491,13 +1491,25 @@ def smart_reloc_compare(
         # generator re-walked every resolved byte of large xtensa objects.
         _common = min(len(resolved), len(target_bytes))
         count = _equal_byte_count(resolved, target_bytes, _common)
-        return resolved == target_bytes, count, max(len(resolved), len(target_bytes)), [], []
+        # Empty buffers compare equal vacuously; refuse like the main path.
+        nonempty = max(len(resolved), len(target_bytes)) > 0
+        return (
+            resolved == target_bytes and nonempty,
+            count,
+            max(len(resolved), len(target_bytes)),
+            [],
+            [],
+        )
 
     min_len = min(len(obj_bytes), len(target_bytes))
     max_len = max(len(obj_bytes), len(target_bytes))
 
     if max_len == 0:
-        return True, 0, 0, [], []
+        # Zero bytes compared is no verification: a matched=True here read
+        # as byte-identical over work never done (empty extraction passing
+        # test/verify). The xtensa typed branch above already compares
+        # resolved == target over empty buffers, so refuse here too.
+        return False, 0, 0, [], []
 
     valid_relocs: list[int] = []
     invalid_relocs: list[int] = []
