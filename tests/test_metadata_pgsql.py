@@ -242,7 +242,11 @@ class TestPgsqlConfig:
         # 1-based, so that rest starts at length(prefix) + 2; + 1 starts at the slash and drops
         # every child (D-engines12-002; the fake cannot run the SQL, no server here).
         assert "position('/' in substr(path, length(%s) + 2)) = 0" in seen[0][0]
-        assert seen[1][1] == ("proj", "my_dir/", "my_dir0", "my_dir")
+        # Recursive: the exact row and the half-open range as separate
+        # UNION ALL arms (``prefix`` sorts before ``prefix/``), each an
+        # in-order ``text_pattern_ops`` scan; an ``OR`` would force a sort.
+        assert "UNION ALL" in seen[1][0] and " OR " not in seen[1][0]
+        assert seen[1][1] == ("proj", "my_dir", "proj", "my_dir/", "my_dir0")
 
     def test_provisioned_documents_named_filters_in_sql(self, tmp_path: Path) -> None:
         # SQLite parity: named-document token must work for PostgreSQL too,

@@ -881,11 +881,19 @@ class PgsqlStore:
                     (self.project,),
                 ).fetchall()
             elif recursive:
+                # ``prefix`` sorts before ``prefix/`` in C order, so the
+                # UNION ALL of the exact row and the range arm is already
+                # ordered: each arm rides the ``text_pattern_ops`` index in
+                # order with no sort, unlike the ``OR`` form (SQLite parity:
+                # ``SqliteStore.documents``).
                 rows = connection.execute(
+                    "SELECT path FROM public.rebrew_metadata_documents "
+                    "WHERE project = %s AND path = %s "
+                    "UNION ALL "
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    'AND ((path COLLATE "C" >= %s AND path COLLATE "C" < %s) OR path = %s) '
+                    'AND path COLLATE "C" >= %s AND path COLLATE "C" < %s '
                     'ORDER BY path COLLATE "C"',
-                    (self.project, prefix + "/", prefix + "0", prefix),
+                    (self.project, prefix, self.project, prefix + "/", prefix + "0"),
                 ).fetchall()
             else:
                 rows = connection.execute(
