@@ -1795,7 +1795,13 @@ class TestLoadBaseline:
         monkeypatch.setattr(verify_cache, "is_racy_stat", lambda mtime_ns: False)
         prev, warning = verify_cache.load_baseline(cfg)
         assert warning is None
+        # Non-None alone is not a usable gate: a truncated or swapped
+        # baseline would still compare after ageing past the racy window.
         assert prev is not None
+        assert prev["target"] == "SERVER"
+        assert prev["summary"] == {}
+        assert prev["results"] == []
+        assert prev["binary_id"] == verify_cache.binary_id(cfg)
 
     def test_a_same_stat_rewrite_is_a_different_binary(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

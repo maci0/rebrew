@@ -284,7 +284,14 @@ def test_same_target_identity_changes_do_not_evict_sibling(
     else:
         gold.target_binary.write_bytes(b"different")
     assert load_verify_cache(cache_path_for(gold), gold) is None
-    assert load_verify_cache(cache_path_for(tl), tl) is not None
+    # Sibling acceptance must keep the earned EXACT row, not merely a
+    # non-None document (an emptied or rewritten sibling cache would hide
+    # eviction while still looking "present").
+    sibling = load_verify_cache(cache_path_for(tl), tl)
+    assert sibling is not None
+    assert list(sibling.entries) == ["0x00001000"]
+    assert sibling.entries["0x00001000"].status == "EXACT"
+    assert sibling.entries["0x00001000"].passed is True
 
 
 def test_save_drops_a_verdict_measured_against_a_replaced_target(tmp_path: Path) -> None:

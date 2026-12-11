@@ -688,9 +688,28 @@ class TestCacheIdentityAgreesAcrossReaders:
         cfg = _make_cfg(tmp_path)
         self._write(cfg)
 
-        assert load_cache_raw(cfg) is not None
-        assert len(load_verify_entries(cfg)) == 1
-        assert load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg) is not None
+        # Acceptance alone is not enough: a reader that drops the EXACT row
+        # (or rewrites passed/status) would still return a non-None document
+        # and a one-entry map of the wrong verdict, so status/todo/verify
+        # would disagree while this test stayed green.
+        raw = load_cache_raw(cfg)
+        assert raw is not None
+        assert raw["entries"]["0x00002000"]["status"] == "EXACT"
+        assert raw["entries"]["0x00002000"]["passed"] is True
+        assert raw["entries"]["0x00002000"]["name"] == "func_b"
+
+        todo = load_verify_entries(cfg)
+        assert list(todo) == ["0x00002000"]
+        assert todo["0x00002000"].status == "EXACT"
+        assert todo["0x00002000"].passed is True
+        assert todo["0x00002000"].name == "func_b"
+
+        loaded = load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg)
+        assert loaded is not None
+        assert list(loaded.entries) == ["0x00002000"]
+        assert loaded.entries["0x00002000"].status == "EXACT"
+        assert loaded.entries["0x00002000"].passed is True
+        assert loaded.entries["0x00002000"].name == "func_b"
 
     def test_foreign_compiler_hash_rejected_by_every_reader(self, tmp_path: Path) -> None:
         from rebrew.buildsys.residue import _nonmatching_from_cache

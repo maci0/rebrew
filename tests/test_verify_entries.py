@@ -912,7 +912,13 @@ class TestBinaryIdCacheGuard:
             entries={},
         )
         cache_path.write_text(_cache_text(cache.to_dict()))
-        assert verify_cache_mod.load_verify_cache(cache_path, cfg) is not None
+        accepted = verify_cache_mod.load_verify_cache(cache_path, cfg)
+        # Acceptance must keep the written identity, not merely return
+        # a non-None shell that lost target/version under a binary rewrite.
+        assert accepted is not None
+        assert accepted.target == "T"
+        assert accepted.version == 2
+        assert accepted.binary_id == verify_cache_mod.binary_id(cfg)
 
         # Same target name, different binary bytes → cache must be rejected.
         bin_path.write_bytes(b"MZ2")
@@ -921,7 +927,11 @@ class TestBinaryIdCacheGuard:
         # Legacy caches (no binary_id) stay accepted.
         cache.binary_id = ""
         cache_path.write_text(_cache_text(cache.to_dict()))
-        assert verify_cache_mod.load_verify_cache(cache_path, cfg) is not None
+        legacy = verify_cache_mod.load_verify_cache(cache_path, cfg)
+        assert legacy is not None
+        assert legacy.target == "T"
+        assert legacy.version == 2
+        assert legacy.binary_id == ""
 
 
 def test_verify_entry_survives_a_raising_logger(

@@ -78,8 +78,20 @@ def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
     handle = (tmp_path / "probe.lock").open("a+", encoding="utf-8")
     try:
         if os.name == "posix":
+            import fcntl
+
+            # Entering the body without raising is not enough: a no-op
+            # lock or a silent LOCK_EX upgrade both used to pass here.
+            # A real LOCK_SH lets a second shared lock in and blocks EX.
             with file_handle_lock(handle, shared=True):
-                pass
+                peer = (tmp_path / "probe.lock").open("a+", encoding="utf-8")
+                try:
+                    fcntl.flock(peer.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    with pytest.raises(BlockingIOError):
+                        fcntl.flock(peer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    fcntl.flock(peer.fileno(), fcntl.LOCK_UN)
+                    peer.close()
         else:
             with (
                 pytest.raises(OSError, match="shared locks are not supported"),
