@@ -1426,6 +1426,46 @@ def copied_span_index(copied: list[tuple[int, int]]) -> Callable[[int, int], boo
     return contains
 
 
+def _trusted_status_map(
+    trusted: Any, root: Path, reversed_dir: Path, filenames_by_va: dict[int, str]
+) -> dict[int, str]:
+    """Trusted status per VA, resolving each unique binding path once.
+
+    :meth:`~rebrew.workspace.status.TrustedCoverage.verdict` resolves its
+    source on every call. A status report asks once per function, so many
+    VAs that share a file would repeat the same ``Path.resolve``. Match that
+    predicate with a filename-keyed relative-path cache instead.
+    """
+    resolved_root = root.resolve()
+    rel_by_name: dict[str, str | None] = {}
+
+    def rel_source(filename: str) -> str | None:
+        if filename in rel_by_name:
+            return rel_by_name[filename]
+        try:
+            source = (reversed_dir / filename).resolve()
+        except OSError:
+            rel_by_name[filename] = None
+            return None
+        if not source.is_relative_to(resolved_root):
+            rel_by_name[filename] = None
+            return None
+        name = source.relative_to(resolved_root).as_posix()
+        rel_by_name[filename] = name
+        return name
+
+    records = {record.va: record for record in trusted.records}
+    out: dict[int, str] = {}
+    for va, filename in filenames_by_va.items():
+        record = records.get(va)
+        if record is None:
+            out[va] = "UNKNOWN"
+            continue
+        rel = rel_source(filename)
+        out[va] = record.status if rel is not None and record.source == rel else "UNKNOWN"
+    return out
+
+
 def collect_status(
     cfg: ProjectConfig,
     *,
@@ -1500,19 +1540,19 @@ def collect_status(
                 for item in inventory
                 if type(item["va"]) is int and type(item["size"]) is int
             }
+            # Resolve each unique binding path once: verdict() re-resolves
+            # per call, and a trusted report asks once per function VA.
+            status_by_va = _trusted_status_map(
+                trusted,
+                Path(cfg.root),
+                Path(cfg.reversed_dir),
+                {va: info["filename"] for va, info in existing.items() if va in sizes},
+            )
             existing = {
                 va: {
                     **info,
                     "size": str(sizes[va]),
-                    "status": (
-                        record.status
-                        if (
-                            record := trusted.verdict(
-                                cfg.root, cfg.reversed_dir / info["filename"], va
-                            )
-                        )
-                        else "UNKNOWN"
-                    ),
+                    "status": status_by_va.get(va, "UNKNOWN"),
                     "kind": "FUNCTION",
                     "source": "",
                 }
