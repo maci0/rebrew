@@ -7231,6 +7231,36 @@ unshare() {
             "lint job re-runs format-check verbatim; `make lint` already depends on it"
         )
 
+    def test_lint_job_keeps_per_step_timings(self) -> None:
+        """``make lint``'s halves must leave a retained time record.
+
+        The test job keeps per-test junit times (see the coverage-timings
+        upload), but the lint job kept no step record: a growing ruff,
+        clang-tidy, C-mode, ty or audit step read only as a longer job.
+        Each gate step records seconds and exit code to
+        ``build/ci-timings/lint-steps.tsv`` and the step summary, and an
+        ``always()`` upload keeps failed/cancelled runs' records. Timing
+        must not change verdicts: a failed gate still exits nonzero.
+        """
+        ci = _ci_yml_text()
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        for step in (
+            "ruff-lint-format",
+            "clang-format-check",
+            "clang-tidy-check",
+            "c-unoptimized-check",
+            "c-optimized-check",
+            "c-sanitizer-check",
+            "c-compile-cost",
+            "ty-types",
+            "uv-audit",
+        ):
+            assert f"printf '{step}\\t%s\\t%s\\n'" in lint_job, step
+            assert 'exit "$_rc"' in lint_job, step
+        assert "name: lint-step-timings" in lint_job
+        assert "if: ${{ always() }}" in lint_job
+        assert "build/ci-timings/lint-steps.tsv" in lint_job
+
     def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
         """Copy-paste ``uv run`` lines execute on the interpreter CI runs.
 

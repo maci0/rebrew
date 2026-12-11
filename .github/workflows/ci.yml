@@ -90,6 +90,14 @@ jobs:
           bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
+      # Each gate step below records its wall-clock seconds to the lint
+      # job's retained timing artifact (and the run summary): the test
+      # job keeps per-test junit times, but the lint job kept no record
+      # of how long ruff, clang-tidy, the three C compile modes, ty or
+      # `uv audit` took, so a growing step read as a longer job with no
+      # step named. Timing only: the commands, order and verdicts are
+      # unchanged, and a failed step still exits nonzero after its
+      # record line is written.
       # One step, not two: `make lint` depends on `format-check`, so a
       # separate format-check step re-ran the whole-tree check verbatim
       # (same verdict, second wall time on the critical chain) — and
@@ -100,38 +108,68 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make lint
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make lint || _rc=$?
+          printf 'ruff-lint-format\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'ruff-lint-format: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: C format check
         shell: bash
         run: |
           set -euo pipefail
-          make clang-format-check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make clang-format-check || _rc=$?
+          printf 'clang-format-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'clang-format-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: C analysis check
         shell: bash
         run: |
           set -euo pipefail
-          make clang-tidy-check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make clang-tidy-check || _rc=$?
+          printf 'clang-tidy-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'clang-tidy-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: C unoptimized check
         shell: bash
         run: |
           set -euo pipefail
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make c-unoptimized-check C_REQUIRE_VERDICT=1
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make c-unoptimized-check C_REQUIRE_VERDICT=1 || _rc=$?
+          printf 'c-unoptimized-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'c-unoptimized-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: C optimized check
         shell: bash
         run: |
           set -euo pipefail
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make c-optimized-check C_REQUIRE_VERDICT=1
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make c-optimized-check C_REQUIRE_VERDICT=1 || _rc=$?
+          printf 'c-optimized-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'c-optimized-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: C sanitizer check
         shell: bash
         run: |
           set -euo pipefail
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make c-sanitizer-check C_REQUIRE_VERDICT=1
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make c-sanitizer-check C_REQUIRE_VERDICT=1 || _rc=$?
+          printf 'c-sanitizer-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'c-sanitizer-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: C compile cost check
         # Blocks >25% CPU growth (MAX_GROWTH in tools/c_compile_cost.py)
         # of each shipped C source over its copy in
@@ -142,12 +180,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make c-compile-cost C_COMPILE_REQUIRE_VERDICT=1 || _rc=$?
+          printf 'c-compile-cost\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'c-compile-cost: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: ty type check
         shell: bash
         run: |
           set -euo pipefail
-          make types
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make types || _rc=$?
+          printf 'ty-types\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'ty-types: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Dependency vulnerability audit
         # Blocking gate: `uv audit` exits 1 on known-vulnerable packages, so
         # CI audits the checked-in lock.  diskcache's
@@ -158,7 +206,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make audit
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make audit || _rc=$?
+          printf 'uv-audit\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/lint-steps.tsv
+          printf 'uv-audit: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
+      - name: Upload lint step timings
+        # `always()` keeps failed and cancelled runs' records, like the
+        # coverage-timings upload: a cancelled run is where a growing
+        # step hides. `warn` (not `error`) when no gate step ran: a run
+        # cancelled during checkout/setup has no timing worth keeping,
+        # and unlike the junit records a missing lint-steps.tsv names
+        # no promised check, so it must not fail an otherwise green job.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-step-timings
+          path: build/ci-timings/lint-steps.tsv
+          if-no-files-found: warn
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
 
   test:
     runs-on: ubuntu-24.04
