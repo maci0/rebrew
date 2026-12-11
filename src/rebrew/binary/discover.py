@@ -132,6 +132,14 @@ Discoverer = Callable[[Path], list[tuple[int, int, str]]]
 logger = logging.getLogger(__name__)
 
 
+class PaddingReadError(ValueError):
+    """A padding check could not read the bytes between a ``ret`` and the next start.
+
+    Distinct from other refine failures so callers can refuse oversized gap
+    sizes without treating every refine exception as fatal.
+    """
+
+
 @dataclass(slots=True)
 class Discovery:
     """A merged function-discovery result."""
@@ -589,23 +597,27 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
 
 
 def _is_padding(info: Any, va: int, end: int) -> bool:
-    """True when [va, end) disassembles to nothing but padding bytes."""
+    """True when [va, end) disassembles to nothing but padding bytes.
+
+    A read failure raises: treating it as ``False`` ("not padding") selects the
+    full gap as the function size and swallows every start between ``ret`` and
+    the next candidate, which then ships as a validated inventory.
+    """
     from rebrew.binary.analysis import extract_bytes
 
     try:
         raw = extract_bytes(info, va, end - va)
     except Exception as exc:
-        # As in `_function_start`, False covers both "could not read" and
-        # "not padding"; report a read failure once per run, not at DEBUG.
         _report_prologue_read_failed(
             "could not read %d bytes at 0x%x for a padding test (%s); "
-            "failures here are treated as 'not padding', so a systematic "
-            "read problem looks like a missing boundary",
+            "refusing to size functions without the padding check",
             end - va,
             va,
             exc,
         )
-        return False
+        raise PaddingReadError(
+            f"could not read {end - va} bytes at 0x{va:x} for a padding test ({exc})"
+        ) from exc
     return is_x86_padding_bytes(raw)
 
 
@@ -1148,9 +1160,13 @@ def _merge_discovered(
         funcs = _validate_and_refine(
             info, funcs, vouched=frozenset(unwind) | frozenset(symbols), thunks=thunks
         )
+    except PaddingReadError:
+        # A failed padding read used to select the full gap and swallow starts
+        # between ret and the next candidate; refuse instead of shipping that.
+        raise
     except Exception as exc:
-        # Unvalidated gap-based sizes are still emitted, but the user must
-        # know the refine pass was skipped.
+        # Unvalidated gap-based sizes are still emitted for other refine
+        # failures, but the user must know the refine pass was skipped.
         logger.warning("size refine step failed (emitting unvalidated sizes): %s", exc)
 
     funcs = [
@@ -1221,7 +1237,10 @@ def main(
     selected_fields = _requested_function_fields(fields, json_mode=json_output)
     bin_path = resolve_binary_arg(binary, target=target, json_mode=json_output)
 
-    d = discover_functions(bin_path, min_size=min_size)
+    try:
+        d = discover_functions(bin_path, min_size=min_size)
+    except PaddingReadError as exc:
+        error_exit(str(exc), json_mode=json_output)
     total = len(d.functions)
     paged = d.functions[offset_val:]
     if limit_val is not None:
