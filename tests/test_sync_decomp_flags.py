@@ -75,10 +75,11 @@ class TestGenerateFlagDataPy:
 
 
 class TestReproducibleOutput:
-    def test_msvc7_only_ids_are_sorted(self) -> None:
-        # A bare set repr varies with PYTHONHASHSEED; generation must not.
+    def test_generated_output_has_no_unread_constant(self) -> None:
+        # The generator's own MSVC7_ONLY_IDS set already filters MSVC6_FLAGS;
+        # emitting it into flag_data.py left a name nothing reads.
         out = sdf.generate_flag_data_py([], [], "2026-08-07")
-        assert 'MSVC7_ONLY_IDS = ("msvc_disable_buffer_security_checks", "msvc_fp")' in out
+        assert "MSVC7_ONLY_IDS = (" not in out
 
 
 class TestSyncDate:

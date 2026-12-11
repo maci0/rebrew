@@ -17,7 +17,6 @@ Usage:
 import argparse
 import difflib
 import importlib.util
-import json
 import os
 import re
 import subprocess
@@ -257,12 +256,6 @@ from rebrew.flags import Checkbox, Flags, FlagSet
 
     tiers_lines = []
     tiers_lines.append("")
-    tiers_lines.append("")
-    tiers_lines.append("# Flag IDs only available in MSVC 7.x+")
-    # Sorted tuple in JSON spelling: set repr order follows PYTHONHASHSEED,
-    # and tuple repr's single quotes fail the format gate.
-    ids = ", ".join(json.dumps(i) for i in sorted(MSVC7_ONLY_IDS))
-    tiers_lines.append(f"MSVC7_ONLY_IDS = ({ids})")
     tiers_lines.append("")
     tiers_lines.append("# Sweep tiers — which flag IDs to include per effort level.")
     tiers_lines.append("# quick:    core code-affecting axes (~fast)")

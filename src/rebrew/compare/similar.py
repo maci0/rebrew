@@ -314,7 +314,7 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     cosine = min(1.0, max(0.0, dot / (norm_a * norm_b)))
     # Identical histograms: norms are sqrt of a sum of squares, so the
     # quotient sits a few ulp below 1.0; snap before weighting so a perfect
-    # match stays 100.0 after ``_floor_score`` (see ``_COSINE_ONE_EPS``).
+    # match stays 100.0 after flooring (see ``_COSINE_ONE_EPS``).
     if cosine > 1.0 - _COSINE_ONE_EPS:
         return 1.0
     return cosine
@@ -508,27 +508,12 @@ def _weighted_score(
     hist = (min(1.0, max(0.0, cosine)) if math.isfinite(cosine) else 0.0) * 100.0
     calls = _ratio(sig_a["calls"], sig_b["calls"]) * 100.0
     branches = _ratio(sig_a["branches"], sig_b["branches"]) * 100.0
+    # ``floor_places`` floors the shortest-repr decimal to 6 places (like
+    # every gated percent in rebrew) and reads non-finite/non-numeric as 0.0.
     if size_a and size_b:
         size = _ratio(size_a, size_b) * 100.0
-        return _floor_score(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size)
-    return _floor_score(0.6 * hist + 0.2 * calls + 0.2 * branches)
-
-
-def _floor_score(score: float) -> float:
-    """*score* floored to six decimals, like every gated percent in rebrew.
-
-    ``floor(round(score * 1e6, 6)) / 1e6`` still lifts a share just below a
-    cut onto it: ``94.99999999999999`` (``nextafter(95, 0)``) rounds the
-    scaled value to ``95000000.0`` and a ``>= 95.0`` ``--min-score`` gate
-    then admits a below-cut pair. Floor the shortest-repr decimal instead
-    (:func:`rebrew.utils.floor_places`), which keeps that input at
-    ``94.999999`` and still preserves exact decimals such as ``57.3``.
-
-    A non-finite or non-numeric score reads as 0.0: a corrupt cosine/count
-    term must score the pair as unrelated, not crash the ranking or emit
-    non-JSON floats.
-    """
-    return floor_places(score, 6)
+        return floor_places(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size, 6)
+    return floor_places(0.6 * hist + 0.2 * calls + 0.2 * branches, 6)
 
 
 def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:

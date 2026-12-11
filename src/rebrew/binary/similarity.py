@@ -225,7 +225,7 @@ def _score_block(
         else:
             block += _count_agreement(left[rows], right)
     if round_floor:
-        # Floored like compare.similar._floor_score / utils.floor_places.
+        # Floored like the scalar lane's utils.floor_places.
         # Bare ``floor(x * 1e6)`` never lifts a just-below-cut share onto
         # the cut (``nextafter(95, 0)`` stays 94.999999). Cosine snap above
         # keeps identical pairs at exact 100.0 so this path no longer needs
