@@ -481,6 +481,39 @@ class TestBackendContract:
             ).fetchone()[0]
         assert invalidated is None
         assert store.digest() == hashlib.sha256(b"format = 3\n# edited\n").hexdigest()
+        # A NULL content_sha256 must not stall revision: NULL != hex is
+        # unknown in SQL, so the upsert used to rewrite content and leave
+        # revision unchanged. Change content while the hash is still NULL.
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            before = connection.execute(
+                "SELECT revision, content_sha256 FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert before[1] is None
+        store.write_text("format = 3\n# via store\n")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            changed = connection.execute(
+                "SELECT revision, content, content_sha256 FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert changed[0] == before[0] + 1
+        assert changed[1] == "format = 3\n# via store\n"
+        assert changed[2] == hashlib.sha256(b"format = 3\n# via store\n").hexdigest()
+        # Same body with a NULL hash only restores the digest.
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content_sha256 = NULL "
+                "WHERE path = 'rebrew-functions.toml'"
+            )
+        store.write_text("format = 3\n# via store\n")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            same = connection.execute(
+                "SELECT revision, content_sha256 FROM metadata_documents "
+                "WHERE path = 'rebrew-functions.toml'"
+            ).fetchone()
+        assert same[0] == changed[0]
+        assert same[1] == changed[2]
 
     @pytest.mark.parametrize(
         "row",

@@ -93,6 +93,17 @@ def _apply_reader_pragmas(connection: sqlite3.Connection) -> None:
         connection.execute(pragma)
 
 
+#: Lowercase hex alphabet of ``hashlib.sha256(...).hexdigest()``. A stored
+#: ``content_sha256`` of length 64 that is not hex is treated as missing so
+#: readers re-hash ``content`` instead of trusting hand-inserted garbage.
+_SHA256_HEX = frozenset("0123456789abcdef")
+
+
+def _is_stored_sha256(value: object) -> bool:
+    """True when *value* is a 64-character lowercase hex SHA-256 digest."""
+    return isinstance(value, str) and len(value) == 64 and _SHA256_HEX.issuperset(value)
+
+
 def _sqlite_ro_uri(path: Path) -> str:
     """Build a read-only SQLite ``file:`` URI without importing ``urllib.request``."""
     if os.name == "nt":
@@ -1047,8 +1058,8 @@ class SqliteStore:
         missing_at: list[int] = []
         for path, sha in rows:
             path_str = str(path)
-            if isinstance(sha, str) and len(sha) == 64:
-                result.append((path_str, sha))
+            if _is_stored_sha256(sha):
+                result.append((path_str, str(sha)))
             else:
                 missing_at.append(len(result))
                 missing.append(path_str)
@@ -1091,7 +1102,14 @@ class SqliteStore:
         return row[0] if row else None
 
     def write_text(self, content: str) -> None:
-        """Replace a document with rendered text, advancing its revision only on change."""
+        """Replace a document with rendered text, advancing its revision only on change.
+
+        ``content_sha256`` may be NULL after the invalidate trigger or a
+        mid-migration row. ``NULL != excluded`` is unknown in SQL, so a bare
+        sha inequality left ``revision`` stuck while content changed; equal
+        hashes still short-circuit, equal content with a NULL sha only
+        refills the hash, and a real content change bumps the revision.
+        """
         sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
         with self.transaction():
             connection = _connections()[self.location]
@@ -1107,8 +1125,12 @@ class SqliteStore:
                 "ON CONFLICT(path) DO UPDATE SET "
                 "content_sha256=excluded.content_sha256, "
                 "content=excluded.content, "
-                "revision=CASE WHEN metadata_documents.content_sha256 != excluded.content_sha256 "
-                "THEN revision+1 ELSE revision END",
+                "revision=CASE "
+                "WHEN metadata_documents.content_sha256 = excluded.content_sha256 "
+                "THEN revision "
+                "WHEN metadata_documents.content = excluded.content "
+                "THEN revision "
+                "ELSE revision+1 END",
                 (self.key, sha, content),
             )
 
@@ -1185,8 +1207,8 @@ class SqliteStore:
         ).fetchone()
         if row is None:
             return None
-        if isinstance(row[0], str) and len(row[0]) == 64:
-            return row[0]
+        if _is_stored_sha256(row[0]):
+            return str(row[0])
         content_row = connection.execute(
             "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
         ).fetchone()
@@ -3653,8 +3675,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     missing_at: list[int] = []
                     for path, sha in rows:
                         path_str = str(path)
-                        if isinstance(sha, str) and len(sha) == 64:
-                            result.append((path_str, sha))
+                        if _is_stored_sha256(sha):
+                            result.append((path_str, str(sha)))
                         else:
                             missing_at.append(len(result))
                             missing.append(path_str)
