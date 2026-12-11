@@ -1201,7 +1201,13 @@ def bench_catalog_grid() -> dict[str, Any]:
                 assert doc["registry"] == 2 and doc["text_size"] > 0, (
                     f"catalog_grid timed run did no fixture work: {doc!r}"
                 )
-            return {"ops": 1, "output_sha256": _output_sha256(payload_sink[1]), **row}
+            # Pin the hash to the fixture-decided payload, not this run's
+            # own first timed output: hashing ``payload_sink[1]`` let a
+            # canned payload on every run (warm-up included) match itself
+            # and read as a speedup over a real baseline differing only
+            # by re-measurement. Hashing the pinned expectation makes the
+            # stored proof name the work the fixture decides.
+            return {"ops": 1, "output_sha256": _output_sha256(_expected_payload), **row}
         finally:
             # Restore on every path: a failed assert would leave the process
             # standing in a directory the enclosing TemporaryDirectory removes.
@@ -2113,11 +2119,26 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
         # shape but a drifting VA past the per-run pin only if the pin
         # loosened; pin every run's slice to the first run's hash so the
         # stored proof covers the timed repeats, not only the warm-up.
-        _run_hash = _output_sha256(sink[: len(paths) * 2])
+        # Pin that hash absolutely, not from this run's own first slice:
+        # a shortcut serving the same canned bindings on every run
+        # (warm-up included) made the first run the reference, hashed it,
+        # and read as a speedup over a real baseline whose stored hash
+        # differed only by re-measurement. The sequence below is the
+        # fixture-decided output (VA, name, kind per path, FUNCTION then
+        # DATA), independent of the sink.
+        _expected_bindings = [
+            binding
+            for i, path in enumerate(paths)
+            for binding in (
+                (0x10001000 + i * 64, path.stem, frozenset({"FUNCTION"})),
+                (0x10080000 + i * 4, f"g{i}", frozenset({"DATA"})),
+            )
+        ]
+        _run_hash = _output_sha256(_expected_bindings)
         _run_len = len(paths) * 2
         assert all(
             _output_sha256(sink[k * _run_len : (k + 1) * _run_len]) == _run_hash for k in range(8)
-        ), "binding timed run output differs from the first run"
+        ), "binding timed run output differs from the fixture-decided bindings"
         return {"ops": len(paths), "output_sha256": _run_hash, **row}
 
 

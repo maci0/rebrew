@@ -1396,6 +1396,34 @@ class TestSharedCompareValidator:
         with pytest.raises(AssertionError):
             bench.bench_bindings_small()
 
+    def test_binding_tree_rejects_canned_bindings_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Canned bindings on every run (warm-up included) matched the
+        # first run's self-derived hash and read as a speedup over a
+        # real baseline differing only by re-measurement. The stored
+        # hash is now pinned to the fixture-decided sequence, so a
+        # canned repeat fails even when every run agrees.
+        import types
+
+        import rebrew.metadata.bindings as bindings_mod
+
+        canned_by_path: dict[Any, list[Any]] = {}
+
+        def fake(path: Any, metadata_dir: Any = None) -> Any:
+            if path not in canned_by_path:
+                canned_by_path[path] = [
+                    types.SimpleNamespace(name=path.stem, kind="FUNCTION", va=0x10001000),
+                    types.SimpleNamespace(
+                        name=path.stem.replace("f", "g", 1), kind="DATA", va=0x10080000
+                    ),
+                ]
+            return canned_by_path[path]
+
+        monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_bindings_small()
+
     def test_refuses_samples_not_recomputing_median(self) -> None:
         before, rows = self._baseline()
         rows["unit"] = (9.0, [2.0], 4.0, [4.0])
