@@ -7697,7 +7697,11 @@ class TestCiAptInstall:
         text = _repo_text(self.HELPER)
         assert "MAX_ATTEMPTS=3" in text
         assert "RETRY_BASE_DELAY_SECONDS=5" in text
-        assert 'retry "apt-get update" run_root apt-get update -qq' in text
+        assert 'retry "apt-get update" run_root apt-get update -qq "${apt_sources[@]}"' in text
+        assert "GITHUB_ACTIONS:-}" in text
+        assert "Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources" in text
+        assert "Dir::Etc::sourceparts=-" in text
+        assert '"${apt_sources[@]}" "${missing[@]}"' in text
         assert "DEBIAN_FRONTEND=noninteractive" in text
         assert "--no-install-recommends" in text
         # Success is proven by the required capability, not apt's exit code alone.

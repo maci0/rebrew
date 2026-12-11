@@ -193,6 +193,13 @@ if [[ ${#missing[@]} -eq 0 ]]; then
   exit 0
 fi
 
+# The pinned CI packages come from Ubuntu. An unrelated runner feed can
+# otherwise fail the entire refresh before any requested package is resolved.
+apt_sources=()
+if [[ "${GITHUB_ACTIONS:-}" == true && -r /etc/apt/sources.list.d/ubuntu.sources ]]; then
+  apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+fi
+
 # Log the configured Ubuntu archive URI and suites from legacy sources.list
 # or deb822. URI alone cannot distinguish noble from noble-updates; the
 # suite set is what apt resolves against. Installed versions logged below.
@@ -230,12 +237,12 @@ fi
 if ((apt_lists_fresh)); then
   echo "apt lists fresh (<60 min): reusing without update"
 else
-  retry "apt-get update" run_root apt-get update -qq
+  retry "apt-get update" run_root apt-get update -qq "${apt_sources[@]}"
 fi
 # A runner can ship newer tools than our pins. Apt needs explicit consent to
 # install an older version with -y. Every requested package has an exact pin.
 retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
-  apt-get install -y --no-install-recommends --allow-downgrades "${missing[@]}"
+  apt-get install -y --no-install-recommends --allow-downgrades "${apt_sources[@]}" "${missing[@]}"
 
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
 # installed a package dpkg cannot report: every shipped tool needs a record.
