@@ -120,6 +120,11 @@ def _strip_literals(text: str) -> str:
 #: declaration text, so a hit is the identical rewrite list.
 _VARIANTS_CACHE_MAX = 512
 _variants_cache: dict[str, list[tuple[str, str]]] = {}
+# Guards check-then-act + eviction in ``variants``: parallel sweeps (another
+# target sharing this root, or a caller pool) race the unlocked get/pop/set,
+# which can pop a drained cache (KeyError), exceed the cap, or publish one
+# caller's list object to every caller. Derivation stays outside the lock.
+_variants_cache_lock = threading.Lock()
 
 
 def variants(decl: str) -> list[tuple[str, str]]:
@@ -128,7 +133,8 @@ def variants(decl: str) -> list[tuple[str, str]]:
     Pure in *decl*; memoized because a multi-round sweep re-asks for every
     unchanged declaration each round. Callers must not mutate the result.
     """
-    hit = _variants_cache.get(decl)
+    with _variants_cache_lock:
+        hit = _variants_cache.get(decl)
     if hit is not None:
         return hit
     body = _strip_literals(decl).strip()
@@ -141,9 +147,14 @@ def variants(decl: str) -> list[tuple[str, str]]:
             continue
         if _strip_literals(new).strip() != body:
             out.append((label, new))
-    if len(_variants_cache) >= _VARIANTS_CACHE_MAX:
-        _variants_cache.pop(next(iter(_variants_cache)))
-    _variants_cache[decl] = out
+    with _variants_cache_lock:
+        # A peer may have published this key while we derived; keep one.
+        hit = _variants_cache.get(decl)
+        if hit is not None:
+            return hit
+        while len(_variants_cache) >= _VARIANTS_CACHE_MAX:
+            _variants_cache.pop(next(iter(_variants_cache)), None)
+        _variants_cache[decl] = out
     return out
 
 
