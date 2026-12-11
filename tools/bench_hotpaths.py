@@ -1118,9 +1118,9 @@ def measure(
     median over fewer samples carries no spread, so ``compare_verdict``
     could only read it inconclusive (exit 0) over a real regression.
     """
-    if repeat < MIN_COMPARE_SAMPLES:
+    if not isinstance(repeat, int) or isinstance(repeat, bool) or repeat < MIN_COMPARE_SAMPLES:
         raise RuntimeError(
-            f"too few timed samples ({repeat} < {MIN_COMPARE_SAMPLES});"
+            f"too few timed samples ({repeat!r} < {MIN_COMPARE_SAMPLES});"
             " refusing to report a rate a gate cannot verdict"
         )
     # Single-slot sink: keep the last return so a pure timed call cannot be
@@ -2461,7 +2461,18 @@ def _check_workload_labels(name: str, row: dict[str, Any]) -> None:
     that label it always emit ``cold:``/``warm:``-prefixed text, and
     ``dimensions``/``inputs`` always a non-empty mapping; rows
     carrying neither field (bench_hotpaths) are untouched.
+
+    A non-dict row names no workload at all: ``"cache_state" in row``
+    on an int raised ``TypeError`` out of the validators (exit 1
+    traceback, not the refusal ``parser.error`` callers surface), so
+    refuse it here as the ``ValueError`` every other malformed row
+    raises.
     """
+    if not isinstance(row, dict):
+        raise ValueError(
+            f"{name}: workload row is not an object ({row!r});"
+            " refusing to verdict a row that states no work"
+        )
     if "cache_state" in row:
         state = row["cache_state"]
         if not isinstance(state, str) or not state.startswith(("cold:", "warm:")):
@@ -2639,6 +2650,30 @@ def validate_current_rows(
                 f" ({_child_samples!r}); refusing to verdict off-process work"
                 " on the self-CPU figure"
             )
+        # A stored child median beside usable samples must recompute
+        # from them (``child_cpu_seconds`` in hotpaths rows,
+        # ``child_cpu_ns.median`` in matcher rows): a hand-edited
+        # median passed every refusal above while the samples read
+        # clean, so a report could state child work its deciding
+        # figure denies. Absent medians stay tolerated (older rows).
+        _child_median: Any = None
+        _child_median_label = ""
+        if "child_cpu_seconds" in row:
+            _child_median, _child_median_label = row["child_cpu_seconds"], "child_cpu_seconds"
+        elif isinstance(row.get("child_cpu_ns"), dict) and "median" in row["child_cpu_ns"]:
+            _child_median = row["child_cpu_ns"]["median"]
+            _child_median_label = "child_cpu_ns.median"
+        if _child_median_label:
+            try:
+                _child_ok = _exact_median(_child_samples) == _child_median
+            except (OverflowError, ValueError, TypeError):
+                _child_ok = False
+            if not _child_ok:
+                raise ValueError(
+                    f"{name}: {_child_median_label} {_child_median!r} does not recompute"
+                    f" from its samples ({_child_samples!r});"
+                    " refusing to report a rate over unverifiable child figures"
+                )
 
 
 def validate_compare_baseline(
@@ -2889,6 +2924,31 @@ def validate_compare_baseline(
                 f" ({len(_child_samples)} != {len(cpu_samples)});"
                 " refusing to compare against an unverifiable baseline"
             )
+        if isinstance(saved_row, dict) and isinstance(_child_samples, list) and _child_samples:
+            # Mirror of the current-side recomputation: a hand-edited
+            # child median beside clean samples stated child work the
+            # deciding figure denies.
+            _child_median: Any = None
+            _child_median_label = ""
+            if "child_cpu_seconds" in saved_row:
+                _child_median = saved_row["child_cpu_seconds"]
+                _child_median_label = "child_cpu_seconds"
+            elif isinstance(saved_row.get("child_cpu_ns"), dict) and "median" in saved_row[
+                "child_cpu_ns"
+            ]:
+                _child_median = saved_row["child_cpu_ns"]["median"]
+                _child_median_label = "child_cpu_ns.median"
+            if _child_median_label:
+                try:
+                    _child_ok = _exact_median(_child_samples) == _child_median
+                except (OverflowError, ValueError, TypeError):
+                    _child_ok = False
+                if not _child_ok:
+                    raise ValueError(
+                        f"{name}: baseline {_child_median_label} {_child_median!r} does not"
+                        f" recompute from its samples ({_child_samples!r});"
+                        " refusing to compare against an unverifiable baseline"
+                    )
     return saved
 
 

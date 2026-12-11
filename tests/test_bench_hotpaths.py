@@ -1734,11 +1734,34 @@ class TestValidateCurrentRows:
                     {"w": {"output_sha256": "x", "child_cpu_samples": bad_child}}, rows=rows
                 )
 
+    def test_refuses_unrecomputable_child_median_and_nondict_row(self) -> None:
+        # A stored child median beside usable samples must recompute
+        # from them: 999.0 over [0, 0, 0] passed both validators while
+        # the samples read clean, stating child work the deciding
+        # figure denies. A non-dict row crashed with TypeError out of
+        # the label check instead of the ValueError refusal callers
+        # surface; both spellings (hotpaths seconds, matcher ns) refuse.
+        rows = {"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+        for row in (
+            {
+                "output_sha256": "x",
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+                "child_cpu_seconds": 999.0,
+            },
+            {"output_sha256": "x", "child_cpu_ns": {"median": 999, "samples": [0, 0, 0]}},
+        ):
+            with pytest.raises(ValueError, match="does not recompute"):
+                bench.validate_current_rows({"w": row}, rows=rows)
+        with pytest.raises(ValueError, match="is not an object"):
+            bench.validate_current_rows({"w": 42}, rows=rows)  # type: ignore[dict-item]
+
     def test_main_refuses_current_row_with_too_few_samples(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         def workload() -> dict[str, Any]:
-            return _unit_workload(cpu_samples=[2.0], wall_samples=[4.0], child_cpu_samples=[0.0])
+            return _unit_workload(
+                cpu_samples=[2.0], wall_samples=[4.0], child_cpu_samples=[0.0]
+            )
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])
