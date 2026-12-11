@@ -859,6 +859,12 @@ _register_mask_insns: OrderedDict[tuple[bytes, int, int], tuple[int, int]] = Ord
 _register_mask_insns_lock = threading.Lock()
 
 
+def clear_register_mask_cache() -> None:
+    """Drop every cached register-mask instruction entry."""
+    with _register_mask_insns_lock:
+        _register_mask_insns.clear()
+
+
 def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> bytes:
     """Mask register bits in one normalized instruction using its raw bytes."""
     key = (raw, cs_arch, cs_mode)

@@ -2121,6 +2121,12 @@ class TestSinkCountPins:
                 "bench_mutation_apply",
                 id="mutation_apply-parse",
             ),
+            pytest.param(
+                "rebrew.matcher.scoring",
+                "clear_register_mask_cache",
+                "bench_diff_structural",
+                id="diff_structural-register_mask",
+            ),
         ],
     )
     def test_cold_workload_resets_memo_per_sample(

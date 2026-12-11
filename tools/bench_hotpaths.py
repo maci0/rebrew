@@ -1663,8 +1663,19 @@ def bench_parse_tree() -> dict[str, Any]:
 
 
 def bench_diff_structural() -> dict[str, Any]:
-    """diff_functions + structural_similarity over 200 realistic pairs."""
-    from rebrew.matcher.scoring import diff_functions, structural_similarity
+    """diff_functions + structural_similarity over 200 realistic pairs.
+
+    Cold per sample: ``structural_similarity`` runs register-aware, so
+    ``measure``'s warm-up fills the register-mask LRU and every timed
+    sample would hit it (detail-disasm per instruction skipped) while
+    claiming the full diff work. The reset drops that LRU before each
+    timed sample, as the other cold benches drop their memos.
+    """
+    from rebrew.matcher.scoring import (
+        clear_register_mask_cache,
+        diff_functions,
+        structural_similarity,
+    )
 
     target = _REAL_BODY * 4
     rng = random.Random(11)
@@ -1682,7 +1693,7 @@ def bench_diff_structural() -> dict[str, Any]:
             sink.append(diff_functions(target, c, None, as_dict=True))
             sink.append(structural_similarity(target, c))
 
-    row = measure(run, repeat=5)
+    row = measure(run, repeat=5, reset=clear_register_mask_cache)
     assert len(sink) == 2 * len(candidates) * 6
     # Pin every run to absolute expected totals/ratios, not the first
     # run: comparing repeats to the warm-up's own output passed a
