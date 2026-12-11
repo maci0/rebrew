@@ -889,7 +889,8 @@ def _walk_modules(root: str) -> Iterator[tuple[str, Path, bool]]:
     root = os.path.normpath(root)
     package_root = str(Path(root).parent)
     for dirpath, dirs, files in os.walk(root):
-        dirs.sort()
+        # Same prune as ``detect_cycles``: ``__pycache__`` never holds source.
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for file in sorted(files):
             if file.endswith(".py"):
                 path = Path(dirpath) / file

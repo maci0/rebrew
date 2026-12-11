@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import sys
+from functools import cache
 from pathlib import Path
 lazy import subprocess
 
@@ -38,6 +39,18 @@ _NO_TAG = "v0.0.0"
 _UNRELEASED_HEADING = re.compile(r"^## \[Unreleased\]$")
 _RESEMBL_REF_RE = re.compile(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$")
 _RESEMBL_SHA_RE = re.compile(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$")
+
+
+@cache
+def _version_section_heading(version: str) -> re.Pattern[str]:
+    """``## [<version>] - `` heading matcher; compiled once per version string."""
+    return re.compile(rf"^## \[{re.escape(version)}\] - ")
+
+
+@cache
+def _version_dated_heading(version: str) -> re.Pattern[str]:
+    """Dated ``## [<version>] - YYYY-MM-DD`` heading; compiled once per version."""
+    return re.compile(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
 
 
 def _package_version() -> str:
@@ -108,8 +121,8 @@ def _section_body(text: str, heading: re.Pattern[str]) -> list[str]:
 def _problems(version: str, text: str) -> list[str]:
     """Return every CHANGELOG contract the current version breaks."""
     problems: list[str] = []
-    section = re.compile(rf"^## \[{re.escape(version)}\] - ")
-    dated = re.compile(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
+    section = _version_section_heading(version)
+    dated = _version_dated_heading(version)
     headings = [line for line in text.splitlines() if section.match(line)]
     if len(headings) != 1:
         problems.append(
@@ -152,7 +165,7 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
     if not _is_bumped_past(version, last):
         # Not bumped (reported elsewhere): the dated section is already shipped.
         return problems
-    segment = re.compile(r"^## \[" + re.escape(version) + r"\] - ")
+    segment = _version_section_heading(version)
     breaking = [line for line in _section_body(text, segment) if line.startswith("- **Breaking:**")]
     # A break under [Unreleased] ships in this release, so a patch cut from it
     # still needs the minor bump.

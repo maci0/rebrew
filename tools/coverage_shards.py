@@ -115,23 +115,28 @@ _NO_RECURSE = (
 )
 
 
+def _is_norecurse_dir(name: str) -> bool:
+    """True when *name* matches pytest's default ``norecursedirs`` (plus ``__pycache__``)."""
+    return any(fnmatch.fnmatch(name, pattern) for pattern in _NO_RECURSE)
+
+
 def discover_test_files(tests_dir: Path) -> list[Path]:
     """Every file pytest collection from *tests_dir* would visit, sorted.
 
     Default ``python_files``: ``test_*.py`` and ``*_test.py``, recursively.
     Passing these explicitly does not change what runs, but makes the
     shards cover exactly the collected set, so no nested file drops out.
+
+    Directories matching :data:`_NO_RECURSE` are pruned during the walk so
+    ``rglob`` cannot descend into ``__pycache__`` / ``venv`` / ``build`` trees
+    only to discard every path under them afterward.
     """
-    found = [
-        path
-        for path in tests_dir.rglob("*.py")
-        if (path.name.startswith("test_") or path.name.endswith("_test.py"))
-        and not any(
-            fnmatch.fnmatch(part, pattern)
-            for part in path.relative_to(tests_dir).parts[:-1]
-            for pattern in _NO_RECURSE
-        )
-    ]
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(tests_dir):
+        dirs[:] = sorted(d for d in dirs if not _is_norecurse_dir(d))
+        for name in files:
+            if name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
+                found.append(Path(dirpath) / name)
     return sorted(found)
 
 
@@ -184,7 +189,12 @@ def partition(
     return [sorted(shard) for shard in shards]
 
 
-def _resolve_classname(root: Path, classname: str) -> Path | None:
+def _resolve_classname(
+    root: Path,
+    classname: str,
+    *,
+    known_files: set[Path] | None = None,
+) -> Path | None:
     """Map a junit classname to the test file it ran in, or None.
 
     pytest writes dotted module paths with an optional class suffix
@@ -194,12 +204,20 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
     prefix naming a real ``.py`` under *root/tests* wins, so class suffixes
     and nested files resolve correctly. ``tests/test_<name>.py`` is accepted
     too. Unknown shapes return None: time dropped, never guessed.
+
+    *known_files*, when provided, is a set of existing paths under ``tests/``
+    so each candidate is a set membership check instead of a ``stat`` syscall
+    (junit records repeat classnames across thousands of cases).
     """
     if not classname:
         return None
+
+    def _exists(candidate: Path) -> bool:
+        return candidate in known_files if known_files is not None else candidate.is_file()
+
     if "/" in classname:
         candidate = root / classname
-        return candidate if candidate.suffix == ".py" and candidate.is_file() else None
+        return candidate if candidate.suffix == ".py" and _exists(candidate) else None
     parts = [part for part in classname.split(".") if part]
     # Prefer the ``tests``-package reading; else the whole dotted path.
     sequences = [parts[1:], parts] if parts[:1] == ["tests"] else [parts]
@@ -207,9 +225,23 @@ def _resolve_classname(root: Path, classname: str) -> Path | None:
         # Try the full remainder, then drop trailing (class) segments.
         for end in range(len(module_parts), 0, -1):
             candidate = root / "tests" / Path(*module_parts[:end]).with_suffix(".py")
-            if candidate.is_file():
+            if _exists(candidate):
                 return candidate
     return None
+
+
+def _known_test_files(root: Path) -> set[Path]:
+    """Existing ``.py`` paths under *root*/tests for classname resolution."""
+    tests = root / "tests"
+    if not tests.is_dir():
+        return set()
+    known: set[Path] = set()
+    for dirpath, dirs, files in os.walk(tests):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files:
+            if name.endswith(".py"):
+                known.add(Path(dirpath) / name)
+    return known
 
 
 def _shard_records(out_dir: Path) -> list[Path]:
@@ -267,6 +299,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """
     weights: dict[Path, float] = {}
     resolved_cache: dict[str, Path | None] = {}
+    known_files = _known_test_files(root)
     for record in _timing_records(out_dir):
         try:
             tree = ET.parse(record)
@@ -312,7 +345,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             if classname in resolved_cache:
                 path = resolved_cache[classname]
             else:
-                path = _resolve_classname(root, classname)
+                path = _resolve_classname(root, classname, known_files=known_files)
                 resolved_cache[classname] = path
             if path is None:
                 dropped += 1
@@ -352,6 +385,7 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
     resolved_cache: dict[str, Path | None] = {}
+    known_files = _known_test_files(root)
     # A record naming a file this run never handed out is stale or another
     # run's; it must not cover an expected file by coincidence. Fail.
     expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
@@ -377,7 +411,7 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             if classname in resolved_cache:
                 path = resolved_cache[classname]
             else:
-                path = _resolve_classname(root, classname)
+                path = _resolve_classname(root, classname, known_files=known_files)
                 resolved_cache[classname] = path
             if path is not None and path not in expected_set and path.resolve() not in expected_set:
                 problems.append(

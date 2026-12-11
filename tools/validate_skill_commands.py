@@ -24,6 +24,7 @@ import re
 from functools import cache
 from pathlib import Path
 lazy import argparse
+lazy import os
 lazy import sys
 lazy from typing import cast
 
@@ -57,7 +58,8 @@ _FLAG_RE = re.compile(r"(--[a-z][a-z0-9-]+)")
 # Strip terminal styling from help-probe diagnostics.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _SUBCMD_RE = re.compile(r"[a-z][a-z0-9-]*")
-_TABLE_INVOCATION_RE = re.compile(r"`(rebrew [^`]+)`")
+# Same shape as inline spans; table command cells reuse it.
+_TABLE_INVOCATION_RE = _INLINE_SPAN_RE
 
 # Universal Typer flags. --json and --target are validated per route (a blanket
 # exemption hid commands lacking them).
@@ -241,6 +243,17 @@ def _probe_failure_message(skill_name: str, subcommand: str, output: str) -> str
     return f"{skill_name}: rebrew {subcommand} — subcommand not found"
 
 
+def _package_agents_mds() -> list[Path]:
+    """``AGENTS.md`` files under ``src/rebrew``, without descending into ``__pycache__``."""
+    root = _REPO_ROOT / "src" / "rebrew"
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        if "AGENTS.md" in files:
+            found.append(Path(dirpath) / "AGENTS.md")
+    return sorted(found)
+
+
 def _current_docs() -> list[Path]:
     """Current guides/rules; dated release records and proposals are not CLI contracts."""
     docs = _REPO_ROOT / "docs"
@@ -252,7 +265,7 @@ def _current_docs() -> list[Path]:
             _REPO_ROOT / name
             for name in ("README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md")
         ),
-        *sorted((_REPO_ROOT / "src" / "rebrew").rglob("AGENTS.md")),
+        *_package_agents_mds(),
         _REPO_ROOT / "src" / "rebrew" / "AGENTS.md.template",
     ]
 
