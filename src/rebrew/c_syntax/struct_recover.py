@@ -54,6 +54,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -914,11 +915,17 @@ def _collect_functions(
     functions: str | None,
     all_funcs: bool,
     filter_substr: str | None,
+    *,
+    scanned: Sequence[Path] | None = None,
 ) -> list[tuple[int, str]]:
     """Resolve the function set to decompile: explicit VAs, --all, or filtered.
 
     Raises ``ValueError`` for an unparseable VA, an empty selection, or
     conflicting selectors; the CLI turns either into ``error_exit``.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; :func:`recover_project_structs` shares one walk with the
+    existing-struct scan that follows.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -960,7 +967,7 @@ def _collect_functions(
     # Fold the filter once, not per annotation: the loop below runs over
     # every source binding in the project.
     folded_filter = fold_ident(filter_substr) if filter_substr else ""
-    for src in iter_sources(cfg.reversed_dir, cfg):
+    for src in iter_sources(cfg.reversed_dir, cfg, scanned=scanned):
         annos = read_source_bindings(
             src,
             target_name=target_module_name,
@@ -1017,7 +1024,12 @@ def recover_project_structs(
         NoDecompilationError: No backend returned code for any selected
             function (the CLI exits ``EXIT_ERROR`` with the same message).
     """
-    funcs = _collect_functions(cfg, functions, all_funcs, filter_substr)
+    # One scandir feeds function selection (--all/--filter) and the existing-
+    # struct inventory that follows decompilation.
+    from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
+
+    tree = scan_files(cfg.reversed_dir)
+    funcs = _collect_functions(cfg, functions, all_funcs, filter_substr, scanned=tree)
     if limit is not None:
         if limit < 0:
             raise ValueError("limit must be non-negative")
@@ -1056,9 +1068,6 @@ def recover_project_structs(
     # Existing project structs for the merge report, library headers included:
     # name_decomp.py scans them, so recover_structs must too or its "new"
     # structs duplicate existing ones.
-    from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-
-    tree = scan_files(cfg.reversed_dir)
     sources = list(iter_sources(cfg.reversed_dir, cfg, scanned=tree))
     sources += list(iter_library_headers(cfg.reversed_dir, cfg, scanned=tree))
     # ``--output`` may point outside the source tree; without scanning it,

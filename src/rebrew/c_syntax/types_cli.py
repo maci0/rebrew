@@ -87,10 +87,12 @@ def check(
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.c_syntax.type_metadata import check_types
     from rebrew.c_syntax.types import check_struct, parse_structs
-    from rebrew.source.discovery import iter_sources
+    from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
 
+    # One scandir feeds both the declared-struct walk and the .dec.c filter.
+    tree = scan_files(cfg.reversed_dir)
     declared: dict[str, Any] = {}
-    for src in iter_sources(cfg.reversed_dir, cfg):
+    for src in iter_sources(cfg.reversed_dir, cfg, scanned=tree):
         try:
             text = read_source_text(src)[0]
         except OSError as exc:
@@ -100,10 +102,10 @@ def check(
             declared.setdefault(name, struct)
     # Fold suffix case/NFD (discovery contract) so X.DEC.C is not missed on
     # case-sensitive filesystems; files_with_ext already skips symlinks.
-    from rebrew.source.discovery import files_with_ext
-
     dec_files = [
-        p for p in files_with_ext(cfg.reversed_dir, {".c"}) if p.name.casefold().endswith(".dec.c")
+        p
+        for p in files_with_ext(cfg.reversed_dir, {".c"}, scanned=tree)
+        if p.name.casefold().endswith(".dec.c")
     ]
     evidence = collect_evidence(dec_files)
     findings: list[dict[str, Any]] = []

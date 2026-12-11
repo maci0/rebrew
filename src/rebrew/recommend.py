@@ -856,7 +856,7 @@ def _collect_hygiene(
     """
 
     if sources is None:
-        sources = iter_sources(cfg.reversed_dir, cfg)
+        sources = iter_sources(cfg.reversed_dir, cfg, scanned=scanned)
     recs: list[Recommendation] = []
     names = names or {}
 

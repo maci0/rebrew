@@ -817,10 +817,26 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     report.checks.append(_resolve_check("check_includes")(cfg))
     report.checks.append(_resolve_check("check_libs")(cfg))
     report.checks.append(_resolve_check("check_function_list")(cfg))
-    report.checks.append(_resolve_check("check_source_files")(cfg))
+    # One tree walk for the two source-inventory checks that follow.
+    from rebrew.source.discovery import scan_files
+
+    source_tree = scan_files(cfg.reversed_dir) if cfg.reversed_dir.exists() else None
+    source_files_check = _resolve_check("check_source_files")
+    function_bindings_check = _resolve_check("check_function_bindings")
+    # Share the walk with the packaged hooks; a patched hook that still
+    # takes only *cfg* is called without *scanned*.
+    report.checks.append(
+        source_files_check(cfg, scanned=source_tree)
+        if source_files_check is check_source_files
+        else source_files_check(cfg)
+    )
     report.checks.append(_resolve_check("check_bin_dir")(cfg))
     report.checks.append(_resolve_check("check_metadata_files")(cfg))
-    report.checks.append(_resolve_check("check_function_bindings")(cfg))
+    report.checks.append(
+        function_bindings_check(cfg, scanned=source_tree)
+        if function_bindings_check is check_function_bindings
+        else function_bindings_check(cfg)
+    )
     report.checks.append(_resolve_check("check_shared_sources")(cfg))
     report.checks.append(_resolve_check("check_external_libs")(cfg))
     report.checks.append(_resolve_check("check_layout_package")(cfg))

@@ -31,7 +31,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.data.layout import built_text_va
 lazy from rebrew.utils import untrusted_ident
-lazy from rebrew.verify.hash import expected_text_function_extents, expected_text_functions
+lazy from rebrew.verify.hash import expected_text_function_extents
 
 if TYPE_CHECKING:
     from rebrew.data.ownership import LinkSymbol
@@ -298,15 +298,16 @@ def main(
     except (RuntimeError, OSError, ValueError) as exc:
         error_exit(f"cannot read the build's .text layout: {exc}", json_mode=json_output)
 
-    expected = expected_text_functions(cfg)
+    # One binding walk serves both the VA audit and --rounding: the helpers
+    # each re-walk the tree, so calling both would scan every source twice.
+    extents = expected_text_function_extents(cfg)
+    expected = {name: va for name, (va, _size) in extents.items()}
     rows, n_ok, n_bad, n_missing = audit_text(expected, actual)
     deviations_all = [r for r in rows if r["status"] != "OK"]
     page = deviations_all[offset:]
     shown = page[:limit]
     truncated = len(page) > limit
-    rounding_report = (
-        audit_rounding(expected_text_function_extents(cfg), actual) if rounding else None
-    )
+    rounding_report = audit_rounding(extents, actual) if rounding else None
 
     if json_output:
 
