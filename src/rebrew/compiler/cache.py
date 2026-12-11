@@ -1636,12 +1636,26 @@ def unresolved_still_missing(
     stay empty for the life of the process and every later edit to the new
     header would be a cache hit.
     """
-    # Each distinct probe once, in order: a header both modes and several
-    # includers miss is recorded once per miss (63% repeats on guild-rebrew).
-    for name, dirs in dict.fromkeys(unresolved):
-        if _find_in_dirs(_include_path(name), [_include_path(d) for d in dirs]) is not None:
-            return False
-    return True
+    # Same per-call directory listing cache as :func:`shadow_unchanged`: a
+    # standalone caller (``source merge``'s post-publish check) otherwise
+    # re-``scandir``s every search root for each distinct missing name.
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    try:
+        # Each distinct probe once, in order: a header both modes and several
+        # includers miss is recorded once per miss (63% repeats on guild-rebrew).
+        # Reuse Path roots for a shared search-dir tuple across different names.
+        roots_for: dict[tuple[str, ...], list[Path]] = {}
+        for name, dirs in dict.fromkeys(unresolved):
+            roots = roots_for.get(dirs)
+            if roots is None:
+                roots = [_include_path(d) for d in dirs]
+                roots_for[dirs] = roots
+            if _find_in_dirs(_include_path(name), roots) is not None:
+                return False
+        return True
+    finally:
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
@@ -1654,10 +1668,16 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     """
     token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     try:
+        # Reuse Path roots for a shared search-dir tuple across distinct probes.
+        roots_for: dict[tuple[str, ...], list[Path]] = {}
         for mode, name, dirs in dict.fromkeys(shadows):
             if mode in {"winner", "escape-winner"}:
                 spelling, expected, parent, *search = dirs
-                roots = [_include_path(d) for d in search]
+                search_key = tuple(search)
+                roots = roots_for.get(search_key)
+                if roots is None:
+                    roots = [_include_path(d) for d in search]
+                    roots_for[search_key] = roots
                 path = _include_path(name)
                 lexical: list[tuple[str, str]] = []
                 if mode == "escape-winner":
@@ -1671,7 +1691,10 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
                 ):
                     return False
                 continue
-            roots = [_include_path(d) for d in dirs]
+            roots = roots_for.get(dirs)
+            if roots is None:
+                roots = [_include_path(d) for d in dirs]
+                roots_for[dirs] = roots
             path = _include_path(name)
             if mode == "escape":
                 found = _resolve_escaping_include(path, roots)

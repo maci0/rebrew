@@ -60,7 +60,6 @@ lazy from rebrew.config import (
     target_module,
     validate_target_name,
 )
-lazy from rebrew.formats.binary_loader import is_mz, is_ne
 lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
@@ -762,14 +761,25 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
             exc_info=True,
         )
         return
+    from rebrew.formats.binary_loader import detect_format_and_arch
     from rebrew.init import warn_profile_family_mismatch, warn_profile_mismatch
 
-    if is_ne(binary):
+    # Reuse one format probe instead of is_ne + is_mz after detect_toolchain
+    # already opened the binary for family/arch evidence.
+    try:
+        fmt, arch = detect_format_and_arch(binary)
+    except (OSError, ValueError, FileNotFoundError):
+        fmt, arch = None, tc.arch
+    if fmt == "ne":
         warn_profile_mismatch(profile, "ne", "x86_16")
-    elif is_mz(binary):
+    elif fmt == "mz":
         warn_profile_mismatch(profile, "mz", "x86_16")
-    elif tc.arch:
-        warn_profile_mismatch(profile, "pe", tc.arch)
+    else:
+        # Keep the historical "pe" label for every non-NE/MZ format so
+        # warn_profile_mismatch messages stay byte-identical.
+        resolved_arch = arch or tc.arch
+        if resolved_arch:
+            warn_profile_mismatch(profile, "pe", resolved_arch)
     warn_profile_family_mismatch(profile, tc)
     notes.append(
         f"explicit --toolchain {profile} — alignment with the detected "
@@ -898,15 +908,21 @@ def main(
 
     project = Path(".")
     # Record the detected format and architecture before discovery.
+    # One detect_format_and_arch covers NE/MZ/PE/ELF: the previous is_ne →
+    # is_mz → detect chain opened the same file up to four times on a PE.
+    from rebrew.formats.binary_loader import detect_format_and_arch
 
-    if is_ne(bin_path):
+    try:
+        fmt, arch = detect_format_and_arch(bin_path)
+    except (OSError, ValueError, FileNotFoundError):
+        fmt, arch = None, None
+    if fmt == "ne":
         _set_target_arch(project, target_name, "x86_16", fmt="ne")
         notes.append("16-bit NE target — target arch set to x86_16 (CS_MODE_16)")
-    elif is_mz(bin_path):
+    elif fmt == "mz":
         _set_target_arch(project, target_name, "x86_16", fmt="mz")
         notes.append("plain DOS MZ target — target arch set to x86_16 (CS_MODE_16)")
-    elif native := _native_format_and_arch(bin_path):
-        fmt, arch = native
+    elif fmt is not None and arch is not None and (fmt, arch) != ("pe", "x86_32"):
         _set_target_arch(project, target_name, arch, fmt=fmt)
         notes.append(f"{fmt} {arch} target — target format and arch set from the header")
 

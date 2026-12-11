@@ -1177,10 +1177,12 @@ class TestCallReferences:
         answer: dict[str, list[object]] = {"references": [], "import_slots": []}
         started, release = threading.Event(), threading.Event()
         scanned = 0
+        scanned_lock = threading.Lock()
 
         def scan() -> tuple[Mapping[str, Any], bool]:
             nonlocal scanned
-            scanned += 1
+            with scanned_lock:
+                scanned += 1
             started.set()
             assert release.wait(timeout=WAIT_SECONDS)
             return answer, True
@@ -4528,24 +4530,31 @@ class TestReconstructionOps:
         good = supervise.Supervision(preloaded=True)
         answers = [transient, good]
         calls = {"n": 0}
+        calls_lock = threading.Lock()
         entered = threading.Event()
 
         def _fake_probe() -> supervise.Supervision:
-            calls["n"] += 1
+            with calls_lock:
+                calls["n"] += 1
+                answer = answers.pop(0)
             entered.set()
-            return answers.pop(0)
+            return answer
 
         monkeypatch.setattr(
             supervise, "_probe_capabilities", functools.lru_cache(maxsize=1)(_fake_probe)
         )
         results: list[supervise.Supervision] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def _worker() -> None:
             try:
-                results.append(supervise.capabilities())
+                value = supervise.capabilities()
+                with observed_lock:
+                    results.append(value)
             except BaseException as exc:  # surfaced by the assertion below
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         from thread_util import join_all
 

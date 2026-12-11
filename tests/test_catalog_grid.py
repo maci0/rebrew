@@ -6,6 +6,7 @@ from rebrew.catalog.grid import (
     _build_section_index,
     _find_ghidra_data_label,
     _lookup_section,
+    covered_bytes,
 )
 from rebrew.catalog.models import GhidraDataLabel
 
@@ -104,6 +105,31 @@ class TestFindGhidraDataLabel:
         )
         assert _find_ghidra_data_label(0x5100, idx)[0] == 0x5100
         assert _find_ghidra_data_label(0x5150, idx) is None
+
+
+class TestCoveredBytesCorruptSizes:
+    """Registry/annotation sizes must be integer extents, not truncated floats."""
+
+    def test_bool_and_float_sizes_do_not_invent_covered_bytes(self) -> None:
+        # True is truthy and ``True < 0`` is false, so ``va + True`` used to
+        # claim one invented byte; int(12.9) mixed a truncated float into the
+        # span. Both must be skipped; only the real 16-byte row counts.
+        by_va = {
+            0x1000: [{"size": True, "is_function": True, "status": "STUB"}],
+            0x1100: [{"size": 16, "is_function": True, "status": "EXACT"}],
+            0x1200: [{"size": 12.9, "is_function": True, "status": "STUB"}],
+            0x1300: [{"size": float("inf"), "is_function": True, "status": "STUB"}],
+        }
+        assert covered_bytes(by_va, {}) == 16
+
+    def test_corrupt_registry_size_falls_back_then_skips(self) -> None:
+        by_va = {
+            0x1000: [{"size": 8, "is_function": True, "status": "EXACT"}],
+            0x1100: [{"size": True, "is_function": True, "status": "STUB"}],
+        }
+        # Registry float is refused; annotation 8 is used. Registry True with
+        # annotation True leaves nothing to claim.
+        assert covered_bytes(by_va, {0x1000: 12.9, 0x1100: True}) == 8  # type: ignore[dict-item]
 
 
 class TestBuildCells:

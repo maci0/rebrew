@@ -537,6 +537,8 @@ class TestRestoreOnSignal:
 
         watched = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
         before = {number: signal.getsignal(number) for number in watched}
+        from thread_util import join_all
+
         outcome: list[dict[int, object]] = []
         errors: list[BaseException] = []
 
@@ -550,8 +552,7 @@ class TestRestoreOnSignal:
 
         worker = threading.Thread(target=work)
         worker.start()
-        worker.join(timeout=10)
-        assert not worker.is_alive()
+        join_all([worker], timeout=10)
         assert errors == []
         assert outcome == [{}]
         assert {number: signal.getsignal(number) for number in watched} == before

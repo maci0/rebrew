@@ -326,6 +326,16 @@ class TestElfFixupWidth:
 
         assert _elf_fixup_width(self._reloc("SOMETHING_NEW", 0)) == 4
 
+    def test_truncating_float_size_does_not_invent_a_byte_mask(self) -> None:
+        # int(12.9) took the size path and masked one byte (_reloc_span(12));
+        # a non-integral size must skip that path. X86_64_RELATIVE then hits
+        # the 4-byte instruction-word default; RISCV_32 keeps its type width.
+        from rebrew.library.gen_flirt_pat import _elf_fixup_width
+
+        assert _elf_fixup_width(self._reloc("X86_64_RELATIVE", 12.9)) == 4
+        assert _elf_fixup_width(self._reloc("RISCV_32", True)) == 4
+        assert _elf_fixup_width(self._reloc("X86_64_RELATIVE", float("nan"))) == 4
+
 
 class TestBytesToPatLine:
     """Tests for bytes_to_pat_line()."""

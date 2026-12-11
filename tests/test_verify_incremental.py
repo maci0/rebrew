@@ -2091,17 +2091,23 @@ class TestHeadersHash:
         from thread_util import join_all
 
         results: list[str] = []
+        errors: list[BaseException] = []
         results_lock = threading.Lock()
 
         def _hash_once() -> None:
-            digest = headers_hash(cfg)
-            with results_lock:
-                results.append(digest)
+            try:
+                digest = headers_hash(cfg)
+                with results_lock:
+                    results.append(digest)
+            except BaseException as exc:
+                with results_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=_hash_once) for _ in range(8)]
         for thread in threads:
             thread.start()
         join_all(threads, timeout=10)
+        assert errors == []
         assert len(set(results)) == 1
         assert reads.count(header) == 1
 

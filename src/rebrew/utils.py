@@ -2332,7 +2332,14 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
     if fingerprint is not None:
         with _TOML_CACHE_LOCK:
             hit = _TOML_CACHE.get(path)
-            cached = hit if hit is not None and hit[0] == fingerprint else None
+            if hit is not None and hit[0] != fingerprint:
+                # Drop only the stale entry we rejected; leave a peer's
+                # fresher publish for the next lookup (same shape as
+                # walk_up_to_root / COFF memo).
+                del _TOML_CACHE[path]
+                cached = None
+            else:
+                cached = hit
         if cached is not None:
             # Clone and (on a racy stamp) re-hash outside the lock:
             # ``clone_plain`` walks the whole document and a content-hash
@@ -2359,9 +2366,17 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
         digest = hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
         stored = clone_plain(result)
         with _TOML_CACHE_LOCK:
-            if len(_TOML_CACHE) >= _TOML_CACHE_MAX and path not in _TOML_CACHE:
-                _TOML_CACHE.popitem(last=False)
-            _TOML_CACHE[path] = (fingerprint, digest, stored)
+            peer = _TOML_CACHE.get(path)
+            # Do not clobber a peer with a different fingerprint: a slow
+            # load that passed its live-stat check before a rewrite can
+            # finish after a peer published the fresher parse and would
+            # otherwise pin the memo on the stale generation (a concurrent
+            # reader that still holds the old fingerprint then hits and
+            # serves those bytes while disk already moved on).
+            if peer is None or peer[0] == fingerprint:
+                if len(_TOML_CACHE) >= _TOML_CACHE_MAX and path not in _TOML_CACHE:
+                    _TOML_CACHE.popitem(last=False)
+                _TOML_CACHE[path] = (fingerprint, digest, stored)
     return result
 
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import override
+from typing import Self, SupportsIndex, override
 lazy import threading
 lazy import unicodedata
 lazy from pathlib import Path
@@ -180,11 +180,18 @@ class CrtIndex(list[CrtSourceEntry]):
         self._raw: dict[tuple[str, str], tuple[CrtSourceEntry, ...]] | None = None
         self._norm: dict[tuple[str, str], tuple[CrtSourceEntry, ...]] | None = None
         self._built_for = -1
-        # Guards the (_raw, _norm, _built_for) triple: publishing _raw
-        # before _norm / _built_for let a peer answer from a torn pair
-        # (new raw with stale norm, or a stale length).  Build and read
-        # are one section; appends after a build still rebuild below.
+        # Guards the (_raw, _norm, _built_for) triple and list mutations:
+        # publishing _raw before _norm / _built_for let a peer answer from a
+        # torn pair, and an unlocked append during a hits() rebuild resized
+        # the list under the iterator (missed/duplicate entries or
+        # RuntimeError). Build, read, and mutate share one section.
         self._hits_lock = threading.Lock()
+
+    def _invalidate_hits_locked(self) -> None:
+        """Drop the name maps; caller holds ``_hits_lock``."""
+        self._raw = None
+        self._norm = None
+        self._built_for = -1
 
     def hits(
         self, module_upper: str, binary_raw: str, binary_norm: str
@@ -207,9 +214,67 @@ class CrtIndex(list[CrtSourceEntry]):
             )
 
     @override
+    def append(self, entry: CrtSourceEntry) -> None:
+        with self._hits_lock:
+            super().append(entry)
+            self._invalidate_hits_locked()
+
+    @override
+    def extend(self, entries: Any) -> None:
+        with self._hits_lock:
+            super().extend(entries)
+            self._invalidate_hits_locked()
+
+    @override
+    def insert(self, index: SupportsIndex, entry: CrtSourceEntry) -> None:
+        with self._hits_lock:
+            super().insert(index, entry)
+            self._invalidate_hits_locked()
+
+    @override
+    def clear(self) -> None:
+        with self._hits_lock:
+            super().clear()
+            self._invalidate_hits_locked()
+
+    @override
+    def pop(self, index: SupportsIndex = -1) -> CrtSourceEntry:
+        with self._hits_lock:
+            entry = super().pop(index)
+            self._invalidate_hits_locked()
+            return entry
+
+    @override
+    def remove(self, entry: CrtSourceEntry) -> None:
+        with self._hits_lock:
+            super().remove(entry)
+            self._invalidate_hits_locked()
+
+    @override
+    def __iadd__(self, other: Any) -> Self:
+        with self._hits_lock:
+            super().__iadd__(other)
+            self._invalidate_hits_locked()
+        return self
+
+    @override
+    def __setitem__(self, index: Any, entry: Any) -> None:
+        with self._hits_lock:
+            super().__setitem__(index, entry)
+            self._invalidate_hits_locked()
+
+    @override
+    def __delitem__(self, index: Any) -> None:
+        with self._hits_lock:
+            super().__delitem__(index)
+            self._invalidate_hits_locked()
+
+    @override
     def __add__(self, other: list[Any], /) -> CrtIndex:  # type: ignore[override]
         if isinstance(other, list):
-            return CrtIndex([*self, *other])
+            with self._hits_lock:
+                snapshot = list(self)
+            return CrtIndex([*snapshot, *other])
         return NotImplemented
 
 

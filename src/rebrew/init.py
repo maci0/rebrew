@@ -16,6 +16,7 @@ lazy import re
 lazy import shlex
 lazy import shutil
 lazy import subprocess
+lazy from collections.abc import Mapping
 
 import typer
 lazy import tomlkit
@@ -68,6 +69,7 @@ lazy from rebrew.utils import (
     ascii_slug,
     atomic_write_bytes,
     atomic_write_text,
+    file_lock,
     read_json_text,
     untrusted_ident,
 )
@@ -135,6 +137,22 @@ def _require_packaged_asset(path: Path) -> Path:
 # Records each file rebrew rendered into .agents/skills with its digest, so a
 # refresh can drop files the packaged tree no longer ships.
 _SCAFFOLD_MANIFEST = ".agents/skills/.rebrew-scaffold.json"
+#: Serializes scaffold write/prune/manifest publish in-process; paired with a
+#: per-project ``file_lock`` on the manifest sidecar so concurrent
+#: ``--refresh-agents`` / init skill installs (ops workers, parallel lint
+#: refresh) cannot prune a peer's freshly written skill or drop peer keys
+#: from the manifest (same shape as stock digests / signature install).
+_SCAFFOLD_REFRESH_LOCK = threading.Lock()
+
+
+def _scaffold_lock_path(cwd: Path) -> Path:
+    """Advisory lock for one project's scaffold write/prune (under ``.agents/``).
+
+    Kept beside ``.agents/``, not under ``skills/``: a refused-only skill
+    install must leave ``skills/`` empty, and skill-tree listings must not
+    treat the lock as scaffold content.
+    """
+    return cwd / ".agents" / ".rebrew-scaffold.lock"
 
 
 def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
@@ -405,16 +423,33 @@ def _stale_scaffold_files(
     return stale
 
 
-def _prune_stale_scaffold(cwd: Path, stale: list[tuple[str, str]]) -> list[str]:
-    """Delete untouched stale scaffold files; keep (and return) edited ones."""
+def _prune_stale_scaffold(
+    cwd: Path, stale: list[tuple[str, str]], *, owned_digests: Mapping[str, str]
+) -> list[str]:
+    """Delete untouched stale scaffold files; keep (and return) edited ones.
+
+    *owned_digests* is the manifest snapshot the stale list was built from.
+    Re-check that digest under the caller's scaffold lock before unlink: a
+    peer refresh (or hand-edit) that changed the bytes since the scan must
+    keep the file, not delete the peer's write.
+    """
     kept: list[str] = []
     for rel, reason in stale:
         if reason != "stale":
             kept.append(rel)
             continue
         path = cwd / rel
-        # missing_ok: the stale scan is not locked against a concurrent
-        # refresh (or an operator delete) that already removed the file.
+        expected_digest = owned_digests.get(rel)
+        try:
+            if not path.is_file():
+                continue
+            if expected_digest is None or _file_digest(path.read_bytes()) != expected_digest:
+                # Concurrent refresh or hand-edit changed the bytes since the scan.
+                kept.append(rel)
+                continue
+        except OSError:
+            kept.append(rel)
+            continue
         path.unlink(missing_ok=True)
         parent = path.parent
         # Reap emptied skill directories, but keep .agents/ itself.
@@ -440,9 +475,8 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
 
     dest_skills = dest / ".agents" / "skills"
     dest_root = dest_skills.resolve()
-    written = 0
     refused = 0
-    rendered: dict[str, bytes] = {}
+    planned: list[tuple[Path, Path, bytes]] = []
     for rel, data in files.items():
         # REBREW_SKILLS_DIR overlays feed this map: refuse absolute paths and
         # ``..`` so a hostile tree cannot write outside ``.agents/skills``.
@@ -456,19 +490,35 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
             console.print(f"[yellow]warning:[/yellow] skipping escaping skill path {rel!r}")
             refused += 1
             continue
-        out.parent.mkdir(parents=True, exist_ok=True)
-        # Skip byte-equal files so reruns keep mtimes and report no false
-        # regeneration. Atomic + durable: a crash must not truncate a skill
-        # the manifest still claims.
-        if not out.is_file() or out.read_bytes() != data:
-            atomic_write_bytes(out, data)
-            written += 1
-        rendered[rel_path.as_posix()] = data
+        planned.append((rel_path, out, data))
 
-    if rendered:
-        _write_scaffold_manifest(
-            dest, {f".agents/skills/{rel}": data for rel, data in rendered.items()}
-        )
+    if not planned:
+        if refused:
+            console.print(
+                f"[yellow]warning:[/yellow] no agent-skills written ({refused} path(s) skipped)."
+            )
+        return
+
+    written = 0
+    rendered: dict[str, bytes] = {}
+    # Same lock as ``_refresh_agents``: init skill install and a concurrent
+    # refresh must not interleave write/prune/manifest on this tree.
+    (dest / ".agents").mkdir(parents=True, exist_ok=True)
+    with _SCAFFOLD_REFRESH_LOCK, file_lock(_scaffold_lock_path(dest)):
+        for rel_path, out, data in planned:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            # Skip byte-equal files so reruns keep mtimes and report no false
+            # regeneration. Atomic + durable: a crash must not truncate a skill
+            # the manifest still claims.
+            if not out.is_file() or out.read_bytes() != data:
+                atomic_write_bytes(out, data)
+                written += 1
+            rendered[rel_path.as_posix()] = data
+
+        if rendered:
+            _write_scaffold_manifest(
+                dest, {f".agents/skills/{rel}": data for rel, data in rendered.items()}
+            )
 
     if written:
         console.print("[green]Created .agents/skills/[/] (workflow instructions)")
@@ -1098,10 +1148,9 @@ def _refresh_agents(
                 json_mode=json_output,
             )
 
-    manifest = _load_scaffold_manifest(cwd)
-    stale = _stale_scaffold_files(cwd, expected, manifest)
-
     if check or dry_run:
+        manifest = _load_scaffold_manifest(cwd)
+        stale = _stale_scaffold_files(cwd, expected, manifest)
         drift: list[dict[str, str]] = []
         for rel, want in expected.items():
             path = cwd / rel
@@ -1125,25 +1174,34 @@ def _refresh_agents(
             raise typer.Exit(code=EXIT_MISMATCH if drift else EXIT_OK)
         return
 
-    written = 0
-    for rel, data_bytes in expected.items():
-        path = cwd / rel
-        if path.is_file() and path.read_bytes() == data_bytes:
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Resolve first so an in-project symlink's target gets the bytes
-        # (external links were refused above). The atomic, fsynced write means
-        # a crash cannot truncate AGENTS.md/PRINCIPLES.md behind the manifest.
-        atomic_write_bytes(path.resolve(), data_bytes)
-        written += 1
-    kept = _prune_stale_scaffold(cwd, stale)
+    (cwd / ".agents").mkdir(parents=True, exist_ok=True)
+    # Write, prune, and manifest publish are one critical section: a concurrent
+    # refresh that pruned from a pre-lock stale list deleted a peer's skill and
+    # left the peer's manifest claiming a missing file.
+    with _SCAFFOLD_REFRESH_LOCK, file_lock(_scaffold_lock_path(cwd)):
+        manifest = _load_scaffold_manifest(cwd)
+        stale = _stale_scaffold_files(cwd, expected, manifest)
+        written = 0
+        for rel, data_bytes in expected.items():
+            path = cwd / rel
+            if path.is_file() and path.read_bytes() == data_bytes:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Resolve first so an in-project symlink's target gets the bytes
+            # (external links were refused above). The atomic, fsynced write means
+            # a crash cannot truncate AGENTS.md/PRINCIPLES.md behind the manifest.
+            atomic_write_bytes(path.resolve(), data_bytes)
+            written += 1
+        kept = _prune_stale_scaffold(cwd, stale, owned_digests=manifest)
+        rendered = {
+            rel: data for rel, data in expected.items() if rel.startswith(".agents/skills/")
+        }
+        if rendered or manifest:
+            _write_scaffold_manifest(cwd, rendered)
     for rel in kept:
         console.print(
             f"[yellow]warning:[/yellow] {rel} is no longer packaged and was edited; kept as is."
         )
-    rendered = {rel: data for rel, data in expected.items() if rel.startswith(".agents/skills/")}
-    if rendered or manifest:
-        _write_scaffold_manifest(cwd, rendered)
     if json_output:
         json_print(
             {

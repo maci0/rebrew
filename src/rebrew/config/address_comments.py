@@ -192,10 +192,19 @@ PROJECT_TOML: dict[Path, tuple[tuple[int, int, int, int, str | None], dict[str, 
 def remember_project_cache(cache: dict[Path, Any], path: Path, value: Any) -> None:
     """Store *value* for *path*, dropping the oldest path past the cap.
 
-    Replacing *path* moves it to the end so a live project is not evicted.
-    Touch-and-evict is one critical section.
+    *value* is ``(stamp, payload)``. Replacing *path* moves it to the end so a
+    live project is not evicted. Touch-and-evict is one critical section.
+
+    A peer entry whose stamp differs is left alone: a slow load that passed its
+    live-stat check before a rewrite can finish after a peer published the
+    fresher parse, and overwriting that peer would pin the memo on the stale
+    generation (same publish guard as :func:`rebrew.utils._load_tomllib_cached`
+    / walk-up).
     """
     with _PROJECT_CACHE_LOCK:
+        peer = cache.get(path)
+        if peer is not None and peer[0] != value[0]:
+            return
         cache.pop(path, None)
         cache[path] = value
         while len(cache) > PROJECT_CACHE_MAX:
@@ -219,7 +228,12 @@ def _touch_project_cache[S, T](cache: dict[Path, tuple[S, T]], path: Path, stamp
     """Value for *path* when its stamp still matches, moved to the tail."""
     with _PROJECT_CACHE_LOCK:
         hit = cache.get(path)
-        if hit is None or hit[0] != stamp:
+        if hit is None:
+            return None
+        if hit[0] != stamp:
+            # Drop only the stale entry we rejected; leave a peer that already
+            # matches *stamp* alone (same shape as the TOML / walk-up memos).
+            del cache[path]
             return None
         cache[path] = cache.pop(path)
         return hit[1]

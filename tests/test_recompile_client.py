@@ -2543,9 +2543,12 @@ class TestBundleServiceCache:
 
         client = Client()
         results: list[bool] = []
+        results_lock = threading.Lock()
 
         def probe() -> None:
-            results.append(rc.accepts_include_bundles("http://svc", client=client))
+            accepted = rc.accepts_include_bundles("http://svc", client=client)
+            with results_lock:
+                results.append(accepted)
 
         threads = [threading.Thread(target=probe) for _ in range(4)]
         for thread in threads:
@@ -2712,12 +2715,16 @@ class TestCompilerListing:
         http = httpx.Client(transport=httpx.MockTransport(handle))
         results: list[frozenset[str] | None] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def _call() -> None:
             try:
-                results.append(rc.installed_compilers("http://svc", client=http))
+                compilers = rc.installed_compilers("http://svc", client=http)
+                with observed_lock:
+                    results.append(compilers)
             except BaseException as exc:  # collect; fail outside threads
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         workers = 8
         threads = [threading.Thread(target=_call, daemon=True) for _ in range(workers)]

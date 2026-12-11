@@ -1810,11 +1810,13 @@ def import_type_definitions(
     ]
     written = 0
     landed_names: set[str] = set()
-    # ``landed`` includes blocks appended in this call so two keys that emit
-    # the same text cannot both land.  A type the header already declares is
-    # out of ``new`` (``local_names`` parses this header too); a substring
-    # test of the name against the file dropped `Foo` beside `struct FooBar`.
-    landed = existing
+    # Exact texts appended in this call so two keys that emit the same body
+    # cannot both land.  Substring check against *existing* keeps the old
+    # "already in the header" guard; a name-only test used to drop `Foo`
+    # beside `struct FooBar`.  A growing ``landed += block`` string made
+    # each membership scan re-walk every prior append (quadratic in the
+    # number of new types).
+    landed_exact: set[str] = set()
     for name in sorted(new):
         definition = _definition_text(name, new[name])
         if not definition:
@@ -1828,11 +1830,11 @@ def import_type_definitions(
             definition = f"/* UNPARSED from BinSync (no known layout):\n{inert}\n*/"
         # Deduplicate the emitted text. It can be an UNPARSED comment or a
         # declaration whose name differs from its BinSync key.
-        if definition.strip() in landed:
+        stripped = definition.strip()
+        if stripped in landed_exact or stripped in existing:
             continue
-        block = definition + "\n\n"
-        blocks.append(block)
-        landed += block
+        blocks.append(definition + "\n\n")
+        landed_exact.add(stripped)
         landed_names.add(name)
         written += 1
 

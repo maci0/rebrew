@@ -1121,6 +1121,8 @@ class TestRecordWiseDigest:
     def test_record_hashes_are_safe_under_concurrent_reads(self) -> None:
         import threading
 
+        from thread_util import join_all
+
         from rebrew.metadata.replication import _content_sha256, _digest, _Record
 
         content = 'note = "' + "x" * 50_000 + '"\n'
@@ -1128,21 +1130,23 @@ class TestRecordWiseDigest:
         expected = (_content_sha256(content), _digest(content, False))
         seen: list[tuple[str, str]] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
         barrier = threading.Barrier(8)
 
         def read() -> None:
             try:
                 barrier.wait(timeout=10)
-                for _ in range(20):
-                    seen.append((record.content_sha256, record.digest))
+                local = [(record.content_sha256, record.digest) for _ in range(20)]
+                with observed_lock:
+                    seen.extend(local)
             except BaseException as exc:
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=read) for _ in range(8)]
         for thread in threads:
             thread.start()
-        for thread in threads:
-            thread.join(timeout=30)
+        join_all(threads, timeout=30)
         assert errors == []
         assert seen and set(seen) == {expected}
 

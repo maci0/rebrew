@@ -191,7 +191,8 @@ def test_shared_similarity_checker_is_thread_safe(tmp_path: Path) -> None:
                     with scores_lock:
                         scores.append(score)
             except BaseException as exc:
-                errors.append(exc)
+                with scores_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=shared_worker) for _ in range(8)]
         for thread in threads:

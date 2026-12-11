@@ -87,6 +87,79 @@ def test_data_shift_scores_vector_lanes_match_scalar() -> None:
                 assert got != want[1:]
 
 
+def test_data_shift_scores_forced_vector_and_fallback_match_scalar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forced NumPy and no-numpy shift scores equal the clamped scalar walk.
+
+    ``data_shift_scores`` routes through ``numpy_module`` above 256 B so
+    tests can force each form; the ambient cases above run whichever lane
+    the probe already selected, and their shift windows stay inside both
+    buffers, so a missing ``max(0, width ± delta)`` clamp (Python's
+    ``buf[:-N]`` is not empty) stays silent. Seeding the probe forces each
+    form on wide buffers, oversize positive/negative shifts, and a short
+    last batch; dropping the first shift row is a planted fault the
+    compare must reject.
+    """
+    import random
+
+    import rebrew.utils as utils
+    from rebrew.verify.placement import data_shift_scores
+
+    def _scalar(reference: bytes, built: bytes, step: int, shifts: int) -> list[dict[str, int]]:
+        width = len(reference)
+        out: list[dict[str, int]] = []
+        for delta in range(-shifts * step, shifts * step + 1, step):
+            if delta < 0:
+                ref_b = reference[-delta:]
+                cand_b = built[: max(0, width + delta)]
+            else:
+                ref_b = reference[: max(0, width - delta)]
+                cand_b = built[delta : delta + len(ref_b)]
+            limit = min(len(ref_b), len(cand_b))
+            out.append(
+                {"shift": delta, "matches": sum(ref_b[i] == cand_b[i] for i in range(limit))}
+            )
+        return out
+
+    rng = random.Random(17)
+    cases: list[tuple[bytes, bytes, int, int]] = [
+        (b"\x01" * 256, b"\x01" * 256, 4, 2),
+        (b"\x02" * 300, b"\x03" * 250, 1, 3),
+        (rng.randbytes(257), rng.randbytes(257), 7, 1),
+        # Oversize shifts: |delta| past both lengths must score an empty prefix.
+        (b"\xaa" * 260, b"\xbb" * 260, 100, 4),
+        (b"\x10" * 300, b"\x10" * 40, 80, 5),
+    ]
+    for _ in range(8):
+        ref_len = rng.choice([256, 257, 300, 512])
+        built_len = max(0, ref_len + rng.choice([-40, -1, 0, 1, 80]))
+        cases.append(
+            (
+                rng.randbytes(ref_len),
+                rng.randbytes(built_len),
+                rng.choice([1, 4, 9, 64]),
+                rng.choice([1, 2, 3, 6]),
+            )
+        )
+
+    monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+    monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+    for reference, built, step, shifts in cases:
+        assert data_shift_scores(reference, built, step=step, shifts=shifts) == _scalar(
+            reference, built, step, shifts
+        )
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+    for reference, built, step, shifts in cases:
+        want = _scalar(reference, built, step, shifts)
+        got = data_shift_scores(reference, built, step=step, shifts=shifts)
+        assert got == want
+        if len(want) > 1:
+            assert got != want[1:]
+
+
 def _project(tmp_path: Path) -> Path:
     """A project whose active target's build output is ``build/server``."""
     root = tmp_path
