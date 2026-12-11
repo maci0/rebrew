@@ -58,9 +58,9 @@ class TestMibOrZero:
         """Past 2**53 a float cannot name every integer: float(2**60+1) is 2**60."""
         from rebrew.compiler.cache import mib_or_zero
 
-        assert mib_or_zero(float(2**53)) > 0.0
-        assert mib_or_zero(float(2**53 + 2)) == 0.0
-        assert mib_or_zero(float(2**60 + 1)) == 0.0
+        assert mib_or_zero(float(2**53)) > 0.0  # ty: ignore[invalid-argument-type] -- float past int64 gate is the case under test
+        assert mib_or_zero(float(2**53 + 2)) == 0.0  # ty: ignore[invalid-argument-type] -- float past int64 gate is the case under test
+        assert mib_or_zero(float(2**60 + 1)) == 0.0  # ty: ignore[invalid-argument-type] -- float past int64 gate is the case under test
 
 
 class TestStats:

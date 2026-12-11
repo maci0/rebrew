@@ -59,7 +59,10 @@
 # hicpp-function-size and hicpp-ignored-remove-result likewise verified
 # zero-finding (2026-12) and stay enabled; insecureAPI.strcpy (strcat,
 # length-checked above) and DeprecatedOrUnsafeBufferHandling still fire
-# on the bounded idiom and stay off. insecureAPI.decodeValueOfObjCType
+# on the bounded idiom and stay off. insecureAPI.sprintf verified
+# zero-finding (2026-12): this file contains no sprintf call (every
+# format goes through snprintf with a checked return), so a future
+# sprintf fails the gate. insecureAPI.decodeValueOfObjCType
 # (Objective-C only, never fires on this C file) is enabled so the family
 # stays complete apart from those two justified-off checks.
 # misc-* (except include-cleaner, which fires on json-c umbrella headers),
@@ -191,6 +194,7 @@ Checks: >
   clang-analyzer-security.insecureAPI.mktemp,
   clang-analyzer-security.insecureAPI.rand,
   clang-analyzer-security.insecureAPI.vfork,
+  clang-analyzer-security.insecureAPI.sprintf,
   clang-analyzer-security.insecureAPI.decodeValueOfObjCType,
   android-cloexec-*,
   android-cloexec-accept,
