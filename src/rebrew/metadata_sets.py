@@ -8,6 +8,7 @@ parsing or naming them itself. See ``docs/METADATA.md#dispatch-metadata-contract
 lazy import datetime as dt
 lazy import hashlib
 lazy import math
+lazy import os
 lazy from pathlib import Path
 lazy from typing import Any, cast
 
@@ -82,30 +83,50 @@ def _store(root: Path, backend: str, relative: str) -> MetadataStore:
     return metadata_store(root / relative, backend=backend, root=root)
 
 
-def _is_toml_metadata(path: Path) -> bool:
-    """A TOML store file or one of its ``.d`` drop-ins."""
-    names = managed_metadata_filenames()
-    return path.name in names or (
-        path.suffix.casefold() == ".toml"
-        and path.parent.suffix.casefold() == ".d"
-        and path.parent.with_suffix(".toml").name in names
-    )
+def _is_toml_metadata(name: str, parent_name: str, suffix: str) -> bool:
+    """A TOML store file or one of its ``.d`` drop-ins, by bare name parts."""
+    names = _MANAGED_NAMES
+    if name in names:
+        return True
+    if suffix.casefold() != ".toml" or parent_name.casefold() != ".d":
+        return False
+    # Parent ``rebrew-functions.d`` -> collection stem ``rebrew-functions.toml``.
+    stem = parent_name[:-2] if parent_name.endswith(".d") else parent_name[:-1]
+    return f"{stem}.toml" in names
+
+
+_MANAGED_NAMES = managed_metadata_filenames()
+_SQLITE_FOREIGN_NAMES = frozenset(
+    {DATABASE_FILENAME} | {DATABASE_FILENAME + suffix for suffix in _SQLITE_SIDECARS}
+)
 
 
 def _refuse_foreign(root: Path, backend: str) -> None:
-    """Refuse a file of the other backend: it would be carried and never read."""
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(root).as_posix()
-        if backend == "toml":
-            foreign = path.name == DATABASE_FILENAME or any(
-                path.name == DATABASE_FILENAME + suffix for suffix in _SQLITE_SIDECARS
-            )
-        else:
-            foreign = relative == STATE_PATH or _is_toml_metadata(path)
-        if foreign:
-            raise MetadataSetError(f"{relative} is not read by this project's {backend} metadata")
+    """Refuse a file of the other backend: it would be carried and never read.
+
+    ``os.walk`` yields file names with no per-entry stat; ``rglob`` +
+    ``is_file()`` stat every entry and ``sorted`` materialized the whole
+    tree before the first check.
+    """
+    root_str = os.fspath(root)
+    is_toml = backend == "toml"
+    for dirpath, _dirs, files in os.walk(root_str):
+        for name in files:
+            if is_toml:
+                if name not in _SQLITE_FOREIGN_NAMES:
+                    continue
+                relative = os.path.relpath(os.path.join(dirpath, name), root_str)
+                raise MetadataSetError(
+                    f"{relative.replace(os.sep, '/')} is not read by this project's {backend} metadata"
+                )
+            parent_name = os.path.basename(dirpath)
+            suffix = os.path.splitext(name)[1]
+            rel_dir = os.path.relpath(dirpath, root_str)
+            relative = name if rel_dir == "." else f"{rel_dir.replace(os.sep, '/')}/{name}"
+            if relative == STATE_PATH or _is_toml_metadata(name, parent_name, suffix):
+                raise MetadataSetError(
+                    f"{relative} is not read by this project's {backend} metadata"
+                )
 
 
 def _toml_document_stores(root: Path) -> list[tuple[str, MetadataStore]]:
@@ -193,19 +214,14 @@ def describe_metadata(
         files = _physical_files(root, backend, documents)
     except (OSError, ValueError) as exc:
         raise MetadataSetError(str(exc)) from exc
+    entries: list[dict[str, str]] = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        entries.append(
+            {"path": rel, "sha256": single_file_doc.get(rel) or sha256_file(path)}
+        )
     return {
-        "files": sorted(
-            (
-                {
-                    "path": path.relative_to(root).as_posix(),
-                    "sha256": single_file_doc.get(
-                        path.relative_to(root).as_posix(), sha256_file(path)
-                    ),
-                }
-                for path in files
-            ),
-            key=lambda entry: _utf8(entry["path"]),
-        ),
+        "files": sorted(entries, key=lambda entry: _utf8(entry["path"])),
         "documents": [
             {"path": path, "logical_sha256": documents[path]}
             for path in sorted(documents, key=_utf8)
