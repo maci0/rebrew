@@ -1127,6 +1127,22 @@ def _identifier_uses(
     return uses
 
 
+def _splice_uses(source: bytes, uses: list[ts.Node], replacement: bytes) -> bytes:
+    """*source* with every use span replaced by *replacement*, in one pass.
+
+    Back-to-front slicing copies the tail per use (O(n·u)); joining the
+    untouched spans ascending copies each byte once.
+    """
+    parts: list[bytes] = []
+    prev = 0
+    for use in sorted(uses, key=lambda n: n.start_byte):
+        parts.append(source[prev : use.start_byte])
+        parts.append(replacement)
+        prev = use.end_byte
+    parts.append(source[prev:])
+    return b"".join(parts)
+
+
 def _is_address_taken(use: ts.Node) -> bool:
     """True when *use* sits under a unary ``&`` (its address escapes)."""
     parent = use.parent
@@ -1320,9 +1336,7 @@ def mut_walk_in_parameter(s: str, rng: random.Random) -> str | None:
         return None
 
     declaration, init, _local_name, param, uses = rng.choice(candidates)
-    out = b_source
-    for use in sorted(uses, key=lambda n: n.start_byte, reverse=True):
-        out = out[: use.start_byte] + param + out[use.end_byte :]
+    out = _splice_uses(b_source, uses, param)
     assignment = param + b" = " + out[init.start_byte : init.end_byte] + b";"
     out = out[: declaration.start_byte] + assignment + out[declaration.end_byte :]
     return decode_source(out)
@@ -1378,9 +1392,7 @@ def mut_home_byte_in_param_slot(s: str, rng: random.Random) -> str | None:
 
     declaration, init, _local_name, param, uses = rng.choice(candidates)
     home = b"((unsigned char*)&" + param + b")[" + encode_source(str(rng.choice((0, 1)))) + b"]"
-    out = b_source
-    for use in sorted(uses, key=lambda n: n.start_byte, reverse=True):
-        out = out[: use.start_byte] + home + out[use.end_byte :]
+    out = _splice_uses(b_source, uses, home)
     replacement = b""
     if init is not None:
         replacement = home + b" = " + out[init.start_byte : init.end_byte] + b";"
