@@ -89,16 +89,9 @@ def materialize_anchors(
         _check_bindings(text, path, preloaded_data, syntax)
         definitions = find_c_function_definitions(text)
         rows = function_rows_for_file(path, metadata_dir, entries, project_root=project_root)
-        # Fold each module spelling once per file: active, anchors, and the
-        # write pass used to re-key the same rows three times.
-        mod_key_cache: dict[str, str] = {}
-
-        def _mod_key(module: str, *, _cache: dict[str, str] = mod_key_cache) -> str:
-            key = _cache.get(module)
-            if key is None:
-                key = _cache[module] = preset_module_key(module)
-            return key
-
+        # preset_module_key is lru-cached in utils; active, anchors, and the
+        # write pass share that one fold per file.
+        _mod_key = preset_module_key
         active = {
             (_mod_key(module), va): row for module, va, row in rows if not retired_binding(row)
         }

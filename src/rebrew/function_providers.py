@@ -39,18 +39,10 @@ def select_source_bindings(
     Both compile selection and operand catalogs must use this same decision.
     """
     metadata_dir = getattr(cfg, "metadata_dir", None)
-    # Module keys and roots once: rank() used to re-fold the same module and
-    # re-walk source_roots for every duplicate VA on a large binding set.
-    mod_key_cache: dict[str, str] = {}
-
-    def _mod_key(module: str) -> str:
-        key = mod_key_cache.get(module)
-        if key is None:
-            key = mod_key_cache[module] = preset_module_key(module)
-        return key
-
+    # preset_module_key is lru-cached in utils; roots are resolved once so
+    # rank() does not re-walk source_roots for every duplicate VA.
     managed = {
-        (_mod_key(module), va): row
+        (preset_module_key(module), va): row
         for (module, va), row in (
             load_metadata(metadata_dir, deepcopy=False) if metadata_dir else {}
         ).items()
@@ -64,7 +56,7 @@ def select_source_bindings(
         filepath = getattr(entry, "filepath", "")
         if entry.kind in DATA_KINDS or counts[entry.va] < 2:
             return entry.va, False, False, False, _is_header_path(filepath)
-        row = managed.get((_mod_key(entry.module or default_module), entry.va), {})
+        row = managed.get((preset_module_key(entry.module or default_module), entry.va), {})
         path = contained_path(roots, filepath)
         bound = bool(
             metadata_dir
@@ -307,15 +299,11 @@ def compiled_source_annotations(
         cfg
     )
     filepath_cache: dict[tuple[bool, str], str] = {}
-    mod_key_cache: dict[str, str] = {}
     results: list[SourceBinding] = []
     for (module, va), entry in metadata.items():
         if skip_vas is not None and va in skip_vas:
             continue
-        mod_key = mod_key_cache.get(module)
-        if mod_key is None:
-            mod_key = mod_key_cache[module] = preset_module_key(module)
-        if mod_key != target_module_name:
+        if preset_module_key(module) != target_module_name:
             continue
         kind = entry.get("kind")
         if kind not in {"FUNCTION", "LIBRARY"}:

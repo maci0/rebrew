@@ -1418,16 +1418,9 @@ def _check_stored_rows(
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
         raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
-    # Fold each annotation's module once: the rows map, data-name map, and
-    # the keep pass used to re-key the same bindings.
-    mod_key_cache: dict[str, str] = {}
-
-    def _mod_key(module: str, *, _cache: dict[str, str] = mod_key_cache) -> str:
-        key = _cache.get(module)
-        if key is None:
-            key = _cache[module] = preset_module_key(module)
-        return key
-
+    # preset_module_key is lru-cached in utils, so rows, data-name, and keep
+    # passes share one fold without a per-call dict.
+    _mod_key = preset_module_key
     rows = {(_mod_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
     data_names: dict[tuple[str, int], set[str]] = {}
     for ann in annos:

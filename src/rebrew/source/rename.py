@@ -796,14 +796,7 @@ def _plan_data(
     va_ident = _parse_va(target_ident)
     target_norm = unicodedata.normalize("NFC", target_ident)
     target_module_name = preset_module_key(getattr(cfg, "module", "") or "")
-    mod_key_cache: dict[str, str] = {}
-
-    def _mod_key(module: str) -> str:
-        key = mod_key_cache.get(module)
-        if key is None:
-            key = mod_key_cache[module] = preset_module_key(module)
-        return key
-
+    _mod_key = preset_module_key
     identity_key = (_mod_key(identity[0]), identity[1]) if identity is not None else None
 
     def named(key: tuple[str, int], row: dict[str, Any]) -> bool:

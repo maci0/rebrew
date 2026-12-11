@@ -930,14 +930,7 @@ def _assemble_pieces(
     targets, and a client VA below the server image would sort it ahead of code
     that precedes it in the linked order.
     """
-    mod_key_cache: dict[str, str] = {}
-
-    def _mod_key(module: str) -> str:
-        key = mod_key_cache.get(module)
-        if key is None:
-            key = mod_key_cache[module] = preset_module_key(module)
-        return key
-
+    _mod_key = preset_module_key
     target_key = _mod_key(target_module_name)
     for layout in layouts:
         original = (

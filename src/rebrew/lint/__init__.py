@@ -1276,9 +1276,7 @@ if __debug__:
 
     _w031_inline_sig = _w031_warn_sig(_w031_inline)
     _w031_helper_sig = _w031_warn_sig(_w031_helper)
-    assert _w031_inline_sig, (
-        f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
-    )
+    assert _w031_inline_sig, "W031 selfcheck produced no warnings"
     assert _w031_helper_sig == _w031_inline_sig, (
         f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
     )
@@ -1302,9 +1300,7 @@ if __debug__:
             _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
         )
     )
-    assert _w034_inline_sig, (
-        f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
-    )
+    assert _w034_inline_sig, "W034 selfcheck produced no warnings"
     assert _w034_helper_sig == _w034_inline_sig, (
         f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
     )
