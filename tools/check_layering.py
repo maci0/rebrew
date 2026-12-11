@@ -279,6 +279,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "matching.sweep",
             "metadata.bindings",
             "metadata.data",
+            "metadata.document",
             "metadata.functions",
             "metadata.native_identity",
             "source.discovery",
