@@ -586,6 +586,27 @@ def main(
         if output is None:
             sys.stdout.write(svg)
         else:
-            atomic_write_text(output, svg, encoding="utf-8")
+            try:
+                atomic_write_text(output, svg, encoding="utf-8")
+            except OSError as exc:
+                error_exit(f"cannot write SVG {output}: {exc.strerror or exc}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        error_exit(str(exc))
+        # The input document is the caller's, so a malformed one is a usage
+        # error, not a failure: name the shape expected instead of leaking
+        # the stdlib's ``Expecting value``/bare-key messages.
+        if isinstance(exc, KeyError):
+            message = f"status JSON is missing required key {exc.args[0]!r}"
+        elif input_file is not None and isinstance(exc, OSError):
+            message = f"cannot read status JSON {input_file}: {exc.strerror or exc}"
+        elif isinstance(exc, ValueError) and str(exc).startswith(("--mode must be", "status JSON")):
+            message = str(exc)
+        elif isinstance(exc, ValueError):
+            source = f"status JSON {input_file}" if input_file else "status JSON on stdin"
+            message = f"{source} is not valid JSON: {exc}"
+        else:
+            message = str(exc)
+        error_exit(
+            message,
+            kind="usage",
+            hint="Pipe in the output of 'rebrew status --json' or pass such a file.",
+        )

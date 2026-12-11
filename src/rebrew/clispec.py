@@ -707,6 +707,9 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
     if media_type is not None:
         entry["output_kind"] = "opaque"
         entry["media_type"] = media_type
+        # A stream is neither a single document nor an unbounded
+        # collection; declare that instead of omitting cardinality.
+        entry["cardinality"] = "stream"
     elif path in _PAGINATED_FIELDS:
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)

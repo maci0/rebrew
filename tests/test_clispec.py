@@ -79,7 +79,7 @@ def test_schema_declares_passthrough_output_kinds(schema_document: dict) -> None
         "sync watch",
     ):
         assert commands[path]["output_kind"] == "opaque"
-        assert "cardinality" not in commands[path]
+        assert commands[path]["cardinality"] == "stream"
         assert "stdout_schema" not in commands[path]
         assert "output_fields" not in commands[path]
 

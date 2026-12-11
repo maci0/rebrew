@@ -318,8 +318,40 @@ def test_progress_svg_rejects_non_object_targets(
     with pytest.raises(CommandExit) as caught:
         main(None, "summary", "today", None)
     assert caught.value.exit_code == 2
-    assert caught.value.kind == "failure"
+    assert caught.value.kind == "usage"
     assert caught.value.message == "status JSON 'targets' must be an object"
+
+
+@pytest.mark.parametrize("payload", ["not json", ""])
+def test_progress_svg_rejects_non_json_stdin_as_usage(
+    payload: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Malformed stdin names the source and the expected shape, exit 2."""
+    from rebrew.cli import CommandExit
+
+    monkeypatch.setattr(
+        sys, "stdin", io.TextIOWrapper(io.BytesIO(payload.encode()), encoding="utf-8")
+    )
+    with pytest.raises(CommandExit) as caught:
+        main(None, "summary", "today", None)
+    assert caught.value.exit_code == 2
+    assert caught.value.kind == "usage"
+    assert caught.value.message.startswith("status JSON on stdin is not valid JSON: ")
+
+
+def test_progress_svg_names_missing_required_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A document missing a required key names it, not the bare key repr."""
+    from rebrew.cli import CommandExit
+
+    raw = json.dumps({"targets": {"t": {}}}).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"))
+    with pytest.raises(CommandExit) as caught:
+        main(None, "summary", "today", None)
+    assert caught.value.exit_code == 2
+    assert caught.value.kind == "usage"
+    assert caught.value.message == "status JSON is missing required key 'functions'"
 
 
 def test_progress_separates_assembly_and_semantic_verdicts() -> None:
