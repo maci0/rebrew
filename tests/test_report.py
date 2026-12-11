@@ -1314,13 +1314,18 @@ class TestChromeTokens:
         It is the only way to read a full string or every referring VA, and at
         the 14px cell font its line box sat on the 24px threshold
         (WCAG 2.2 SC 2.5.8), so the minimum is pinned rather than incidental.
+        Only the strings (plain-table) variant carries the disclosure rules;
+        index, imports, stub, graph and note pages render no ``td``
+        disclosure, so their variants drop them.
         """
         from rebrew.coverage.report import _stylesheet
 
-        assert (
-            "td summary{cursor:pointer;padding:0.35rem 0;min-height:2.75rem;display:flex;"
-            in _stylesheet()
-        )
+        rule = "td summary{cursor:pointer;padding:0.35rem 0;min-height:2.75rem;display:flex;"
+        assert rule in _stylesheet(plain_table=True)
+        assert "td details{" not in _stylesheet()
+        assert rule not in _stylesheet()
+        assert rule not in _stylesheet(imports_only=True)
+        assert rule not in _stylesheet(continuation=True)
 
     def test_stylesheet_carries_no_comments(self) -> None:
         """The inlined report stylesheet ships without its template comments.
@@ -1401,6 +1406,25 @@ class TestChromeTokens:
         assert ".note{" not in continuation
         assert ".legend" in continuation
         assert ".s-EXACT" in continuation
+        # No index page renders a ``td`` disclosure (the legend's own
+        # ``<details>`` sits outside the table), so the strings-only
+        # disclosure rules ship on strings pages only.
+        assert "td details{" not in continuation
+        assert "td details{" not in _stylesheet()
+
+        imports_only = _stylesheet(imports_only=True)
+        assert "td details{" not in imports_only
+        assert "td summary{" not in imports_only
+        assert "code{" not in imports_only
+        assert "td.mono{" in imports_only
+        assert ".legend" not in imports_only
+        assert "table{" in imports_only
+        assert ".pager{" in imports_only
+        # Strings keep the disclosure rules the imports variant drops.
+        assert "td details{" in plain_table
+        assert len(precompress(imports_only.encode(), "gzip") or b"") < len(
+            precompress(plain_table.encode(), "gzip") or b""
+        )
 
         full_gzip = len(precompress(_stylesheet().encode(), "gzip") or b"")
         assert len(precompress(plain_table.encode(), "gzip") or b"") < full_gzip
@@ -1435,6 +1459,7 @@ class TestChromeTokens:
             _stylesheet(),
             _stylesheet(graph_only=True),
             _stylesheet(plain_table=True),
+            _stylesheet(imports_only=True),
             _stylesheet(note_only=True),
             _stylesheet(continuation=True),
         )

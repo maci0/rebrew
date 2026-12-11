@@ -3103,10 +3103,15 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 | 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
 
 `graph.html` inlines a trimmed stylesheet (2,339 B raw / 856 B gzip, against
-the full 5,352 / 1,724), dropping rules for elements its body lacks (table,
+the full 5,237 / 1,709), dropping rules for elements its body lacks (table,
 card, legend, pager, `h3`, note, `code`). Plain-table, note-only, and
 index-continuation variants likewise drop `h3` rules (continuation pages
-also `.note`). Every other page keeps the full stylesheet.
+also `.note`). The strings-only `td details` / `td summary` disclosure rules
+ship only on strings pages: index, imports, and stub bodies render no
+in-cell disclosure (the legend's own `<details>` sits outside the table),
+so every other variant drops them (full gzip 1,730 -> 1,709; imports pages
+take an imports variant that also drops the `code` alternative, gzip
+1,266 -> 1,221).
 
 A rebuild deletes owned pages and `.gz`/`.zst` sidecars it did not write,
 so a static server cannot keep serving a stale body under the same name.

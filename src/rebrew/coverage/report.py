@@ -89,12 +89,9 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
 lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
-
-# Unaliased: tests patch this seam to cap the write pool.
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
-    available_cpus,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -102,6 +99,10 @@ lazy from rebrew.utils import (
     truncate_text,
     try_parse_int,
 )
+
+# Aliased: tests patch ``_available_cpus`` to cap the write pool.
+# NOTE: keep the private-name import local to this module; do not surface it.
+lazy from rebrew.utils import available_cpus as _real_available_cpus
 
 # ---------------------------------------------------------------------------
 # Shared HTML skeleton
@@ -118,6 +119,11 @@ _PAGES: list[tuple[str, str]] = [
 # Rows per index/strings/imports page, bounding the entry document's parse
 # cost on large projects; extra pages link via a no-JS pager.
 _TABLE_PAGE_SIZE = 250
+
+
+def _available_cpus() -> int:
+    """CPUs this process may run on, not the host's (see ``utils.available_cpus``)."""
+    return _real_available_cpus()
 
 
 def _total_pages(total: int) -> int:
@@ -265,11 +271,34 @@ _PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
 #: (``extra``) takes the plain-table variant instead.
 _NOTE_DROP_PREFIXES: tuple[str, ...] = (*_PLAIN_TABLE_DROP_PREFIXES, *_TABLE_CSS_PREFIXES)
 
+#: Selector prefixes only the strings table matches: its cells collapse
+#: into ``<details>`` disclosures (``string_rows.html.j2``), so every other
+#: variant drops the disclosure rules (145 raw B; gzip 1730 -> 1709 full,
+#: 1266 -> 1224 plain). The legend's own ``<details>`` is never inside a
+#: ``td``, so ``td details`` / ``td summary`` match nothing on index,
+#: imports, or stub pages.
+_STRINGS_ONLY_CSS_PREFIXES: tuple[str, ...] = ("td details", "td summary")
+
 #: Selector prefixes index pages 2+ never match: cards (99 gzip B), the
 #: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``
 #: (256 raw B more) ride page 1 only (``index_body.html.j2``). Legend and
 #: status marks stay.
-_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".note", "h3")
+_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (
+    ".cards",
+    ".card",
+    ".note",
+    "h3",
+    *_STRINGS_ONLY_CSS_PREFIXES,
+)
+
+#: Extra drops for imports/stub pages (``_paginate_rows``): the disclosure
+#: rules above, plus the ``code`` alternative of ``td.mono,code`` (import
+#: and stub rows render no ``<code>``).
+_IMPORTS_DROP_PREFIXES: tuple[str, ...] = (*_STRINGS_ONLY_CSS_PREFIXES, "code")
+_IMPORTS_TABLE_DROP_PREFIXES: tuple[str, ...] = (
+    *_PLAIN_TABLE_DROP_PREFIXES,
+    *_IMPORTS_DROP_PREFIXES,
+)
 
 #: Selector fragments only ``graph.html`` matches (364 B raw, 42 B gzip /
 #: 41 B zstd at last measurement), dropped elsewhere by :func:`_reduce_css`.
@@ -385,6 +414,7 @@ def _stylesheet(
     plain_table: bool = False,
     note_only: bool = False,
     continuation: bool = False,
+    imports_only: bool = False,
 ) -> str:
     """The inlined report stylesheet with comments and line breaks stripped.
 
@@ -393,15 +423,19 @@ def _stylesheet(
     on one space so descendant combinators keep their whitespace.
 
     ``plain_table`` drops the card/legend/status rules no strings or
-    imports table matches; ``note_only`` additionally drops the table
+    imports table matches; ``imports_only`` additionally drops the
+    strings-only disclosure rules and the ``code`` alternative no
+    imports/stub row matches; ``note_only`` additionally drops the table
     and pager rules a heading-plus-note page matches none of.
     """
     squeezed = _squeezed_stylesheet()
-    if note_only or plain_table or continuation:
+    if note_only or plain_table or continuation or imports_only:
         reduced = _reduce_css(squeezed)
         prefixes = (
             _NOTE_DROP_PREFIXES
             if note_only
+            else _IMPORTS_TABLE_DROP_PREFIXES
+            if imports_only
             else _PLAIN_TABLE_DROP_PREFIXES
             if plain_table
             else _INDEX_CONTINUATION_DROP_PREFIXES
@@ -410,8 +444,9 @@ def _stylesheet(
         _require_stylesheet_covers(reduced, variant, prefixes)
         return variant
     if not graph_only:
-        variant = _reduce_css(squeezed)
-        _require_stylesheet_covers(squeezed, variant, (), markers=True)
+        reduced = _reduce_css(squeezed)
+        variant = _drop_prefix_rules(reduced, _STRINGS_ONLY_CSS_PREFIXES)
+        _require_stylesheet_covers(reduced, variant, _STRINGS_ONLY_CSS_PREFIXES)
         return variant
     # graph.html: drop table/card/legend/pager rules. A media block keeps its
     # surviving inner rules and drops when none survive (reduced-motion has
@@ -730,12 +765,14 @@ def _page(
     plain_table: bool = False,
     note_only: bool = False,
     continuation: bool = False,
+    imports_only: bool = False,
 ) -> str:
     """Wrap *body* in the shared page skeleton (inline CSS, no external assets).
 
     Stylesheet variants drop rules the body cannot match: ``graph``
     (``graph.html``: table, card, legend, pager), ``plain_table``
-    (strings/imports: card/legend/status), ``note_only`` (heading plus note:
+    (strings: card/legend/status), ``imports_only`` (imports/stubs: those
+    plus the strings-only disclosures), ``note_only`` (heading plus note:
     those plus table and pager), ``continuation`` (index pages 2+: page-1-only
     card rules).
     """
@@ -753,6 +790,7 @@ def _page(
                 plain_table=plain_table,
                 note_only=note_only,
                 continuation=continuation,
+                imports_only=imports_only,
             )
         ),
         body=body,
@@ -1431,7 +1469,7 @@ def _paginate_rows(
         pages.append(
             (
                 _paged_href(stem, page_num),
-                _page(page_title, target, active, body, plain_table=True),
+                _page(page_title, target, active, body, imports_only=True),
             )
         )
     return pages
@@ -1818,7 +1856,7 @@ def _collect_bound_sources(
             )
         )
 
-    workers = min(available_cpus(), 8)
+    workers = min(_available_cpus(), 8)
     if len(sources) < 256 or workers <= 1:
         return _bind(sources)
 
@@ -1985,7 +2023,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         _write_sidecar(Path(str(item_path) + suffix), blob)
         return (item_name + suffix, item_kinds) if blob is not None else None
 
-    with ThreadPoolExecutor(max_workers=min(len(jobs), available_cpus(), 8)) as pool:
+    with ThreadPoolExecutor(max_workers=min(len(jobs), _available_cpus(), 8)) as pool:
         for sidecar in pool.map(_compress_one, jobs):
             if sidecar is not None:
                 declared[sidecar[0]] = sidecar[1]
