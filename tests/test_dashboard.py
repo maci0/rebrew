@@ -1167,7 +1167,7 @@ class TestHandle:
         assert 'aria-label="Reload and retry"' in body
         assert 'id="reload"' in body  # re-reads the coverage documents without a page reload
         # A reload drops the previous boot's loaded marks, else a revisited view keeps stale rows.
-        assert "viewLoaded[name]=false" in js
+        assert "viewLoaded[name]=!1" in js  # wire copy: ``false`` rides as ``!1``
         # The reset covers every view only if both lists name the same views;
         # a view in one only would never load again. viewLoaded rides
         # Object.assign (for the lazy chunk), not a const binding.
@@ -1284,8 +1284,8 @@ class TestHandle:
         assert "/api/sections" in body
         assert "/api/globals" in body
         assert "/api/history" in body
-        assert "loadGlobalsWhenReady({append:true})" in body
-        assert "loadHistoryWhenReady({append:true})" in body
+        assert "loadGlobalsWhenReady({append:!0})" in body  # wire ``!0``, see above
+        assert "loadHistoryWhenReady({append:!0})" in body
         assert "loadedGlobalsCount" in body
         assert "Retry summary" in body
         # Errors announce via role=alert only (no double-speaking with status).
@@ -3086,13 +3086,49 @@ class TestEncodingNegotiation:
         assert "for (let i=0;i<3;i++)" in wire
         assert script_for_wire(wire) == wire
 
+    def test_script_for_wire_trims_dead_code(self) -> None:
+        """``;`` before ``}``, block-close newlines and boolean literals go.
+
+        The wire copy drops the empty statement before a block close, the
+        newline after a block-closing brace (never an object literal's,
+        where it can carry ASI), and rewrites ``true``/``false`` as
+        ``!0``/``!1`` -- except as a property name, object key or member
+        base, and never inside a string or regex. Fixed point.
+        """
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        source = (
+            "function f() { return true; }\n"
+            "if (ok) { done(false); }\n"
+            "const o = { a: 1 }\n"
+            "foo();\n"
+            "bar();\n"
+            'const s = "true";\n'
+            "const r = /true/;\n"
+            "x.true = 1;\n"
+            "const k = { true: 1 };\n"
+            "const y = true.x;\n"
+        )
+        wire = script_for_wire(source)
+        # Second application squeezes ``return !0`` to ``return!0`` (the
+        # ``!`` terminates the keyword); both spellings parse identically.
+        assert "return !0}" in wire or "return!0}" in wire
+        assert "done(!1)}" in wire
+        assert "const o={a:1}\nfoo();bar();const s=" in wire
+        assert '"true"' in wire
+        assert "/true/" in wire
+        assert "x.true=1;" in wire
+        assert "{true:1}" in wire
+        assert "true.x" in wire
+        assert script_for_wire(wire) == wire
+
     # ids name only the encoding: the default "<accept>-<expected_body>" form
     # renames the nodeid per asset edit, stranding the old id in lastfailed
     # (never pruned by a partial run) and sending `make test-failed` down its
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11312), ("br", 10060), ("gzip", None)],
+        [("zstd", 11273), ("br", 10019), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -4154,7 +4190,7 @@ class TestHostValidation:
         # Bootstrap reuses the functionsLoad slot so chunked inserts are awaited
         # with summary/view (a bare renderFunctions call would float).
         assert "functionsLoad=renderFunctions(boot.functions," in js
-        assert "loadCurrentView(true)" in js
+        assert "loadCurrentView(!0)" in js  # wire copy: ``true`` rides as ``!0``
         assert "renderSummary" in js
         assert "renderFunctions" in js
         # Lazy-view renderers ride /views.js (first-use import), not the cold entry script.

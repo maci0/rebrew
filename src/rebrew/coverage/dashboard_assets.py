@@ -468,10 +468,110 @@ def script_for_wire(source: str) -> str:
             parts.append(line)
             prev = line
         wire = "".join(parts)
-    wire = _merge_adjacent_decls(wire)
+    wire = _trim_wire_dead_code(_merge_adjacent_decls(wire))
     if source.endswith("\n"):
         return wire + "\n"
     return wire
+
+
+def _trim_wire_dead_code(script: str) -> str:
+    """Drop inert bytes that survive squeezing: ``;`` before ``}``, the newline
+    after a block-closing ``}``, and the literals ``true``/``false``.
+
+    An empty statement before a block close and a line break after a block
+    close never change parsing (ASI needs neither), and ``!0``/``!1`` are the
+    boolean literals. Strings and regexes pass through untouched, as do
+    ``}`` closing an object literal (the newline can carry an ASI boundary
+    there) and ``true``/``false`` as a property name (``x.true``), member
+    base (``true.x``) or object key (``{true: 1}``). Wire copy only; the
+    ``.mjs`` sources stay readable.
+    """
+    out: list[str] = []
+    # Brace kinds: True for a block, False for an object literal/pattern.
+    stack: list[bool] = []
+    prev = ""  # last significant character emitted
+    mode = ""  # quote char, "regex", or "class" inside one
+    word_start = -1  # out index where the pending word began
+    word_prev = ""  # ``prev`` captured when that word began
+    index = 0
+
+    def flush_word(end: int) -> None:
+        nonlocal word_start
+        if word_start < 0:
+            return
+        word = "".join(out[word_start:])
+        start, word_start = word_start, -1
+        if word not in ("true", "false"):
+            return
+        # A ``.`` or word char before the word means a property name, and a
+        # following ``:``/``.`` an object key or member base (``!0.x`` would
+        # negate the ``0`` instead).
+        if word_prev.isalnum() or word_prev in "_$.":
+            return
+        if script[end:].lstrip(" ")[:1] in (":", "."):
+            return
+        out[start:] = ["!0" if word == "true" else "!1"]
+        # ``return true`` -> ``return!0``: the ``!`` terminates the keyword,
+        # so the separating space goes too -- and a second squeeze pass then
+        # finds nothing to change (the trim stays a fixed point).
+        if (
+            start >= 2
+            and out[start - 1] == " "
+            and (out[start - 2].isalnum() or out[start - 2] in "_$")
+        ):
+            del out[start - 1]
+
+    while index < len(script):
+        char = script[index]
+        if mode:
+            out.append(char)
+            if char == "\\" and index + 1 < len(script):
+                out.append(script[index + 1])
+                index += 2
+                continue
+            if mode == "regex" and char == "[":
+                mode = "class"
+            elif mode == "class" and char == "]":
+                mode = "regex"
+            elif char == mode or (mode == "regex" and char == "/"):
+                mode = ""
+            if not char.isspace():
+                prev = char
+            index += 1
+            continue
+        if char.isalnum() or char in "_$":
+            if word_start < 0 and not ("0" <= char <= "9"):
+                word_start = len(out)
+                # The immediately preceding emitted character, space included:
+                # ``prev`` is the last *significant* one, which for
+                # ``return true`` is the ``n`` of the keyword.
+                word_prev = out[-1] if out else ""
+        elif word_start >= 0:
+            flush_word(index)
+        if char in "'\"":
+            mode = char
+        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
+            mode = "regex"
+        elif (char == ";" and script[index + 1 : index + 2] == "}") or (
+            char == "\n" and prev == "}" and stack and stack[-1]
+        ):
+            index += 1
+            continue
+        elif char == "{":
+            tail = "".join(out[-12:])
+            stack.append(
+                prev in "){;}"
+                or not prev
+                or tail.rstrip().endswith(("else", "try", "finally", "do"))
+            )
+        elif char == "}" and stack:
+            stack.pop()
+        out.append(char)
+        if not char.isspace():
+            prev = char
+        index += 1
+    flush_word(index)
+    return "".join(out)
 
 
 #: Lazy-chunk source from ``dashboard_views.mjs``, linted like ``APP_JS``.

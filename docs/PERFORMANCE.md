@@ -2912,19 +2912,22 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 10060 bytes br-11 against 11602 gzip-9. HTML shell and `/app.js` are
+measures 10019 bytes br-11 against 11550 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3538 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2924).
+Shell HTML (zstd-19): 3532 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2915).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged; spaces after a closing quote and
 before `{=:`, the newline after a line ending in `;`, `{` or `,`, and the
 repeated keyword of an adjacent same-kind `let`/`const` declaration run
-(a tokenizer-aware join into one comma list) go with them), and the
+(a tokenizer-aware join into one comma list), the `;` before a block-closing
+`}` and the newline after it (never an object literal's), and the boolean
+literals as `!0`/`!1` (never as a property name, object key or member base,
+never inside a string or regex) go with them), and the
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; source stays
 readable and the bun harness runs the commented copy). Served body markup
@@ -2932,8 +2935,8 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11312 bytes zstd / 10060 br / 11602 gzip, excluding the lazy
-`/views.js` chunk (4316 zstd / 3789 br): the Sections/Globals/History
+totaled 11273 bytes zstd / 10019 br / 11550 gzip, excluding the lazy
+`/views.js` chunk (4305 zstd / 3779 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
 (`renderStatusReference`/`loadStatusReference`: the closed disclosure never
@@ -2954,8 +2957,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11602 of 13600 budgeted body bytes, leaving 1998 (zstd 2288, br
-3540). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11550 of 13600 budgeted body bytes, leaving 2050 (zstd 2327, br
+3581). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total about 13000 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
