@@ -68,7 +68,9 @@ class TestMeasurement:
     ) -> None:
         # Without ``resource`` only self CPU counts; silently dropping child
         # CPU under the same clock label reads off-process work as a speedup.
-        # The fallback warns (stderr; stdout JSON clean) and labels itself False.
+        # The fallback warns (stderr; stdout JSON clean), labels itself False,
+        # and must say the timings decide nothing — a bare "not counted"
+        # warning still lets a reader treat the figure as a total-work verdict.
         import builtins
 
         original = builtins.__import__
@@ -84,6 +86,15 @@ class TestMeasurement:
         assert bench._child_cpu_counted() is False
         err = capsys.readouterr().err
         assert err.count("child CPU not counted") == 1
+        assert "decide nothing" in err
+        # Import-time CLOCK must match the probe: the counted form names
+        # the split; the fallback must say it decides nothing, or a
+        # reader still treats self-only numbers as total-work verdicts.
+        if bench._CHILD_CPU_AVAILABLE:
+            assert "never summed" in bench.CLOCK
+        else:
+            assert "NOT counted" in bench.CLOCK
+            assert "decides nothing" in bench.CLOCK
 
     def test_compare_refuses_mismatched_child_accounting(self) -> None:
         # A counted baseline vs an uncounted current run (or a report
@@ -206,7 +217,11 @@ class TestMeasurement:
         # baseline on a different clock must not verdict against it.
         import platform as _platform
 
-        assert "never summed" in bench.CLOCK or "NOT counted" in bench.CLOCK
+        if bench._CHILD_CPU_AVAILABLE:
+            assert "never summed" in bench.CLOCK
+        else:
+            assert "NOT counted" in bench.CLOCK
+            assert "decides nothing" in bench.CLOCK
         self_row = {
             "cpu_seconds_median": 2.0,
             "cpu_samples": [1.9, 2.0, 2.1],

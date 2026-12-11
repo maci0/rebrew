@@ -230,14 +230,14 @@ def _run(
         assert status == 200, body[:300]
 
 
-@pytest.mark.parametrize("case", sorted(OPENS))
-def test_an_op_does_no_more_work_than_its_budget(  # type: ignore[misc]
-    world: tuple[WorkerConfig, dict[str, Any]], counted: Counter[str], case: str
-) -> None:
-    config, cases = world
-    op, request = cases[case]
-    _run(config, op, request, counted, rebrew.formats.binary_loader._load_binary_cache)
-    over = []
+def _budget_overages(case: str, counted: Counter[str]) -> list[str]:
+    """Return every counter that breaks this case's floor, list, or ceiling.
+
+    Shared by the live gate and the planted-slowdown check so a broken
+    comparison cannot pass the gate while the planted test still fails
+    on a copy of the old rule.
+    """
+    over: list[str] = []
     for counter, floor in FLOOR.items():
         count = counted[counter]
         listed = OVER_FLOOR.get((case, counter))
@@ -253,4 +253,50 @@ def test_an_op_does_no_more_work_than_its_budget(  # type: ignore[misc]
         over.append(f"connect: {counted['connect']} > ceiling {CONNECTIONS[case]}")
     if counted["bind"] > BINDINGS[case]:
         over.append(f"bind: {counted['bind']} > ceiling {BINDINGS[case]}")
+    return over
+
+
+@pytest.mark.parametrize("case", sorted(OPENS))
+def test_an_op_does_no_more_work_than_its_budget(  # type: ignore[misc]
+    world: tuple[WorkerConfig, dict[str, Any]], counted: Counter[str], case: str
+) -> None:
+    config, cases = world
+    op, request = cases[case]
+    _run(config, op, request, counted, rebrew.formats.binary_loader._load_binary_cache)
+    over = _budget_overages(case, counted)
     assert not over, f"{case}: {'; '.join(over)}"
+
+
+def test_planted_extra_work_fails_the_budget() -> None:
+    # Planted slowdown: one open past the ceiling, one fsync past the
+    # floor, and a listed sql count doubled must each fail the same
+    # comparison the live gate uses. Without this, a broken overage
+    # check passes regressions while every real op still sits under budget.
+    case = "pe_info"
+    base = Counter({"open": OPENS[case], "connect": CONNECTIONS[case], "bind": BINDINGS[case]})
+    for counter, floor in FLOOR.items():
+        base[counter] = floor
+    assert not _budget_overages(case, base)
+
+    over_open = _budget_overages(case, base + Counter({"open": 1}))
+    assert any(item.startswith("open:") for item in over_open), over_open
+
+    over_fsync = _budget_overages(case, base + Counter({"fsync": 1}))
+    assert any(item.startswith("fsync:") for item in over_fsync), over_fsync
+
+    listed_case = "coverage_report retained"
+    listed = OVER_FLOOR[(listed_case, "sql")]
+    retained = Counter(
+        {
+            "open": OPENS[listed_case],
+            "connect": CONNECTIONS[listed_case],
+            "bind": BINDINGS[listed_case],
+            "sql": listed,
+            "snapshot": FLOOR["snapshot"],
+            "parse": FLOOR["parse"],
+            "scan": FLOOR["scan"],
+        }
+    )
+    assert not _budget_overages(listed_case, retained)
+    over_sql = _budget_overages(listed_case, retained + Counter({"sql": listed}))
+    assert any(item.startswith("sql:") for item in over_sql), over_sql
