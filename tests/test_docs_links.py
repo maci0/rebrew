@@ -38,14 +38,22 @@ _HTML_TAG = re.compile(r"<[^>]+>")
 _NON_SLUG = re.compile(r"[^\w\- ]", flags=re.UNICODE)
 
 
-def _doc_files() -> list[Path]:
-    return [
+@cache
+def _doc_files() -> tuple[Path, ...]:
+    """Markdown surfaces the link gates scan; both tests re-glob the same trees."""
+    return (
         *sorted((ROOT / "docs").rglob("*.md")),
         *sorted((ROOT / ".github").rglob("*.md")),
         *(ROOT / name for name in RULE_FILES),
         *sorted((ROOT / "src" / "rebrew").rglob("*.md")),
         PROJECT_TEMPLATE,
-    ]
+    )
+
+
+@cache
+def _doc_text(path: Path) -> str:
+    """Document body; link and anchor scans both re-read every surface."""
+    return path.read_text(encoding="utf-8")
 
 
 def _strip_code_spans(line: str) -> str:
@@ -57,7 +65,7 @@ def _strip_code_spans(line: str) -> str:
 def _repository_links(path: Path) -> list[tuple[int, str, Path]]:
     base = ROOT if path == PROJECT_TEMPLATE else path.parent
     found: list[tuple[int, str, Path]] = []
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in enumerate(_doc_text(path).splitlines(), 1):
         for label, target in _LINK.findall(_strip_code_spans(line)):
             bare = target.split("#", 1)[0]
             if not bare or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
@@ -89,7 +97,7 @@ def _anchors(path: Path) -> frozenset[str]:
 
     seen: dict[str, int] = {}
     found: set[str] = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _doc_text(path).splitlines():
         match = _HEADING.match(line)
         if match:
             slug = _slug(match.group(1))
@@ -103,7 +111,7 @@ def _anchors(path: Path) -> frozenset[str]:
 def _anchored_links(path: Path) -> list[tuple[int, str, Path, str]]:
     base = ROOT if path == PROJECT_TEMPLATE else path.parent
     found: list[tuple[int, str, Path, str]] = []
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in enumerate(_doc_text(path).splitlines(), 1):
         for label, target in _LINK.findall(_strip_code_spans(line)):
             if "#" not in target:
                 continue

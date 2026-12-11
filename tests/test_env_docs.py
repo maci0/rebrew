@@ -18,6 +18,7 @@ Two directions, both over the names the code actually mentions:
 from __future__ import annotations
 
 import re
+from functools import cache
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -54,7 +55,13 @@ _NOT_ENV_VARS = frozenset(
 )
 
 
+@cache
 def _source_names() -> set[str]:
+    """REBREW_* tokens under ``src/`` and ``tools/*.py``.
+
+    Cached: ``test_every_env_var_is_documented`` and
+    ``test_env_example_has_no_phantom_vars`` both walk the same trees.
+    """
     names: set[str] = set()
     for root in ("src", "tools"):
         for path in (_REPO / root).rglob("*.py"):
@@ -62,6 +69,7 @@ def _source_names() -> set[str]:
     return names - _NOT_ENV_VARS
 
 
+@cache
 def _shell_installer_names() -> set[str]:
     """Env knobs read only by the CI host-tool installers, not the package."""
     names: set[str] = set()
@@ -70,22 +78,32 @@ def _shell_installer_names() -> set[str]:
     return names - _NOT_ENV_VARS
 
 
+@cache
+def _config_md() -> str:
+    return (_REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
+
+
+@cache
+def _env_example() -> str:
+    return (_REPO / ".env.example").read_text(encoding="utf-8")
+
+
 class TestEnvVarDocs:
     def test_every_env_var_is_documented(self) -> None:
-        doc = (_REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
-        example = (_REPO / ".env.example").read_text(encoding="utf-8")
+        doc = _config_md()
+        example = _env_example()
         undocumented = sorted(
             name for name in _source_names() if name not in doc or name not in example
         )
         assert not undocumented, f"undocumented env vars: {undocumented}"
 
     def test_shell_installer_vars_documented(self) -> None:
-        doc = (_REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
+        doc = _config_md()
         undocumented = sorted(name for name in _shell_installer_names() if name not in doc)
         assert not undocumented, f"undocumented shell installer vars: {undocumented}"
 
     def test_env_example_has_no_phantom_vars(self) -> None:
-        example = (_REPO / ".env.example").read_text(encoding="utf-8")
+        example = _env_example()
         known = _source_names() | _NOT_ENV_VARS
         phantom = sorted({name for name in _NAME_RE.findall(example) if name not in known})
         assert not phantom, f".env.example documents vars the code never reads: {phantom}"

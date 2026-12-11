@@ -47,6 +47,10 @@ _UV_IN_RECIPE_RE = re.compile(r"(?m)(?:^[ \t]*|[;&|(`]\s*|\$\(\s*)uv\s")
 _RUN_PIPE_RE = re.compile(r"^\s*run: \|$")
 _ENV_UNSET_FLAG_RE = re.compile(r"-u ([A-Z_]+)")
 _ENV_NAME_TOKEN_RE = re.compile(r"[A-Z_]{2,}")
+#: Hot helpers walk every recipe line; compile once, not per line.
+_PYTHONOPTIMIZE_ASSIGN_RE = re.compile(r"PYTHONOPTIMIZE\s*=\s*")
+_SHELL_TOKEN_SPLIT_RE = re.compile(r"[\s\x27\x22;|&]")
+_CMAKE_WORD_RE = re.compile(r"\bcmake\b")
 
 # Files whose prose tells a contributor which sibling resembl tag to clone.
 _RESEMBL_TAG_DOCS = ("README.md", "CONTRIBUTING.md", "docs/CI.md", "docs/DEVELOPMENT.md")
@@ -78,6 +82,77 @@ def _uv_env_action_text() -> str:
 
 
 @cache
+def _uv_lock_text() -> str:
+    """``uv.lock`` body; pin checks re-parse the same lock file."""
+    return UV_LOCK.read_text(encoding="utf-8")
+
+
+@cache
+def _pyproject_text() -> str:
+    return (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
+@cache
+def _python_version_text() -> str:
+    return (ROOT / ".python-version").read_text(encoding="utf-8")
+
+
+@cache
+def _ci_uv_sync_text() -> str:
+    return (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+
+
+@cache
+def _ci_apt_install_text() -> str:
+    return (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+
+
+@cache
+def _coverage_shards_text() -> str:
+    return (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+
+
+@cache
+def _static_repo_text(resolved: str) -> str:
+    """UTF-8 body of a repo-root file; multi-surface gates re-read the same trees."""
+    return Path(resolved).read_text(encoding="utf-8")
+
+
+def _repo_text(path: Path) -> str:
+    """Read *path*, caching when it lives under the repository root.
+
+    Probe files under ``tmp_path`` stay uncached so each write is visible.
+    Known pin sites reuse the dedicated readers so one load serves every check.
+    """
+    if path == MAKEFILE:
+        return _makefile_text()
+    if path == CI_YML:
+        return _ci_yml_text()
+    if path == SYNC_YML:
+        return _sync_yml_text()
+    if path == UV_ENV_ACTION:
+        return _uv_env_action_text()
+    if path == UV_LOCK:
+        return _uv_lock_text()
+    if path == ROOT / "pyproject.toml":
+        return _pyproject_text()
+    if path == ROOT / ".python-version":
+        return _python_version_text()
+    if path == ROOT / "tools" / "ci_uv_sync.sh":
+        return _ci_uv_sync_text()
+    if path == ROOT / "tools" / "ci_apt_install.sh":
+        return _ci_apt_install_text()
+    if path == ROOT / "tools" / "coverage_shards.py":
+        return _coverage_shards_text()
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(ROOT.resolve())
+    except ValueError:
+        return path.read_text(encoding="utf-8")
+    return _static_repo_text(str(resolved))
+
+
+@cache
 def _makefile_prereqs(target: str) -> set[str]:
     """Prerequisites of a Makefile target (order-independent, no recipe lines)."""
     match = re.search(rf"(?m)^{re.escape(target)}:(?P<deps>[^\n]*)$", _makefile_text())
@@ -106,7 +181,7 @@ def _pythonoptimize_mode(line: str) -> str | None:
     timed shipped code optimized unseen.
     """
     mode: str | None = None
-    for match in re.finditer(r"PYTHONOPTIMIZE\s*=\s*", line):
+    for match in _PYTHONOPTIMIZE_ASSIGN_RE.finditer(line):
         end = line.index("=", match.start()) + 1
         if end < len(line) and line[end] in " \t":
             mode = "standard"  # VAR= cmd: empty value
@@ -116,7 +191,7 @@ def _pythonoptimize_mode(line: str) -> str | None:
             close = tail.find(tail[0], 1)
             value = tail[1:] if close < 0 else tail[1:close]
         else:
-            value = re.split(r"[\s\x27\x22;|&]", tail, maxsplit=1)[0]
+            value = _SHELL_TOKEN_SPLIT_RE.split(tail, maxsplit=1)[0]
         text = value.lstrip(" \t\n\v\f\r")
         if text[:1] in ("+", "-"):
             text = text[1:]
@@ -137,15 +212,21 @@ def _cmake_bool_last(line: str, name: str) -> bool | None:
     ``:BOOL=ON`` as absent, so a timed configure enabling debug info
     priced an unshipped build unseen.
     """
-    values = re.findall(
-        r"-D\s*" + re.escape(name) + r"(?::[A-Za-z_]+)?\s*=\s*['\"]?([^\s'\"]+)", line
-    )
+    values = _cmake_define_values_re(name).findall(line)
     if not values:
         return None
     value = values[-1].strip("'\"").upper()
     if value in {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"}:
         return False
     return not value.endswith("-NOTFOUND")
+
+
+@cache
+def _cmake_define_values_re(name: str) -> re.Pattern[str]:
+    """``-D<name>`` value finder; cached so surface scans do not recompile."""
+    return re.compile(
+        r"-D\s*" + re.escape(name) + r"(?::[A-Za-z_]+)?\s*=\s*['\"]?([^\s'\"]+)"
+    )
 
 
 @cache
@@ -214,7 +295,7 @@ def _makefile_resembl_sha() -> str:
 
 
 def _lock_resembl_version() -> str:
-    text = UV_LOCK.read_text(encoding="utf-8")
+    text = _uv_lock_text()
     m = re.search(
         r'(?m)^name = "resembl"\nversion = "([^"]+)"\nsource = \{ directory = "\.\./resembl" \}',
         text,
@@ -232,7 +313,7 @@ class TestCiPins:
         # on setup/build/sbom/add-dep); it must name the same exact version.
         import tomllib
 
-        uv_cfg = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["uv"]
+        uv_cfg = tomllib.loads(_pyproject_text())["tool"]["uv"]
         assert uv_cfg["required-version"] == f"=={_makefile_uv_version()}"
         for path in (CI_YML, SYNC_YML):
             assert "UV_VERSION" not in _workflow_env(path), (
@@ -243,7 +324,7 @@ class TestCiPins:
         """A waiver for a deleted file is dead text that reads as a live exception."""
         import tomllib
 
-        ruff = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["ruff"]
+        ruff = tomllib.loads(_pyproject_text())["tool"]["ruff"]
         stale = [key for key in ruff["lint"]["per-file-ignores"] if not any(ROOT.glob(key))]
         assert stale == []
 
@@ -291,7 +372,7 @@ class TestCiPins:
         assert "export SCCACHE_DISABLE := 1" in text
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "ZERO_AR_DATE=1"' in build
-        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        helper = _ci_uv_sync_text()
         assert "export ZERO_AR_DATE=1" in helper
         assert "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in helper
 
@@ -368,7 +449,7 @@ class TestCiPins:
         them ran local `make check` on the old interpreter while CI
         built and tested on the new one — green locally, red after push.
         """
-        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        pin = _python_version_text().strip()
         assert _uv_env_defaults()["python-version"] == pin
         # Pre-commit entries carry the pin literally (eight sites), running
         # gate tools outside the Makefile's PYTHON_PIN. Bumping only
@@ -484,7 +565,7 @@ class TestCiPins:
         the exact ``.python-version`` patch. The matrix runs the same Python
         3.15 patch under the coverage gate.
         """
-        python_version = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        python_version = _python_version_text().strip()
         assert re.fullmatch(r"3\.15\.\d+", python_version), python_version
         assert _uv_env_defaults()["python-version"] == python_version
         # Only the test matrix may override it, and only with the matrix value
@@ -769,9 +850,7 @@ class TestCiPins:
         """One shared key held the first job's packages only, never the extras' builds."""
         import yaml
 
-        assert "cache-suffix: ${{ inputs.cache-suffix }}" in UV_ENV_ACTION.read_text(
-            encoding="utf-8"
-        )
+        assert "cache-suffix: ${{ inputs.cache-suffix }}" in _uv_env_action_text()
         suffixes, all_extras = {}, set()
         for name, job in yaml.safe_load(_ci_yml_text())["jobs"].items():
             for step in job["steps"]:
@@ -1033,7 +1112,7 @@ class TestCiPins:
         # point at the other, so a change to one has to be visible in the other.
         assert "for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++))" in text
         assert "sleep $((attempt * RETRY_BASE_DELAY_SECONDS))" in text
-        apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
             value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
             apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
@@ -1154,7 +1233,7 @@ class TestCiPins:
         """
         import yaml
 
-        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        shards = _coverage_shards_text()
         assert "--junitxml=" in shards
         assert "junit-{index}.xml" in shards
         # `-rs` names every skip reason; without it a shard that skipped
@@ -1275,7 +1354,7 @@ class TestCiPins:
         makefile = _makefile_text()
         assert "COVERAGE_TIMINGS_DIR ?=" in makefile
         assert "--timings-dir $(COVERAGE_TIMINGS_DIR)" in makefile
-        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        shards = _coverage_shards_text()
         assert '"--timings-dir"' in shards
         # Explicit --timings-dir with only unreadable/stale/unresolvable
         # records must refuse like an empty restore, not size-fallback
@@ -1303,7 +1382,7 @@ class TestCiPins:
         # durations balance the next local coverage run instead of byte size,
         # with no stale record reaching a later upload. (Partial test-one
         # records are excluded on purpose; see test_coverage_shards.)
-        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        shards = _coverage_shards_text()
         assert '"junit-test.xml"' in shards
         assert "_timing_records" in shards
 
@@ -1587,7 +1666,7 @@ class TestCiPins:
         assert f'VNU_SHA256="{digest.group(1)}"' in text
         # Retry policy named, not a bare literal: the apt and clone helpers
         # state the same two values and their docstrings point at each other.
-        apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
             value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
             apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
@@ -1738,7 +1817,7 @@ class TestCiPins:
         assert f'BIOME_SHA256="{digest.group(1)}"' in text
         # Retry policy named, not a bare literal: the apt and clone helpers
         # state the same two values and their docstrings point at each other.
-        apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
             value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
             apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
@@ -2462,7 +2541,7 @@ class TestCiPins:
         text = _makefile_text()
         for name in rust_vars:
             assert f"-u {name}" in text, name
-        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        helper = _ci_uv_sync_text()
         unset_lines = [line for line in helper.splitlines() if line.startswith("unset ")]
         for name in rust_vars:
             assert any(name in line.split() for line in unset_lines), name
@@ -2499,7 +2578,7 @@ class TestCiPins:
                 full = names
                 break
         assert full, "no Makefile env scrub found"
-        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        helper = _ci_uv_sync_text()
         seg = helper[helper.index("unset CARGO_ENCODED_RUSTFLAGS") : helper.index("MAX_ATTEMPTS=")]
         dropped = set(_ENV_NAME_TOKEN_RE.findall(seg))
         assert set(full) <= dropped, sorted(set(full) - dropped)
@@ -2516,7 +2595,7 @@ class TestCiPins:
         folds the helper in so a pin edit misses instead of restoring
         objects built under the old env.
         """
-        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        helper = _ci_uv_sync_text()
         for needle in (
             "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0",
             "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1",
@@ -2843,11 +2922,9 @@ class TestCiPins:
         # direct-invocation helpers set it the same way.
         assert "export UV_NO_CONFIG := 1" in text
         assert 'echo "UV_NO_CONFIG=1"' in text
-        assert "export UV_NO_CONFIG=1" in (ROOT / "tools" / "ci_uv_sync.sh").read_text(
-            encoding="utf-8"
-        )
+        assert "export UV_NO_CONFIG=1" in _ci_uv_sync_text()
         for workflow in (CI_YML, SYNC_YML):
-            assert "export UV_NO_CONFIG=1" in workflow.read_text(encoding="utf-8")
+            assert "export UV_NO_CONFIG=1" in _repo_text(workflow)
         assert (
             'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
             in _uv_env_action_text()
@@ -3380,7 +3457,7 @@ class TestCiPins:
         )
         steps = test_job.split("\n      - name: ")[1:]
         assert steps, "no steps in the test job"
-        pinned = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        pinned = _python_version_text().strip()
         for target in ("make gen-fixtures-check", "make idempotency-check"):
             step = next(block for block in steps if target in block)
             assert f"if: matrix.python-version == '{pinned}'" in step, step
@@ -4045,7 +4122,7 @@ class TestCiPins:
         """Static contract: Makefile sed pattern matches the exact pyproject pin."""
         import tomllib
 
-        requires = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        requires = tomllib.loads(_pyproject_text())[
             "build-system"
         ]["requires"]
         assert len(requires) == 1
@@ -4084,7 +4161,7 @@ class TestCiPins:
         assert 'os.environ["NO_COLOR"]' in text
         assert 'os.environ["TERM"]' in text
         assert 'os.environ["_TYPER_FORCE_DISABLE_TERMINAL"]' in text
-        ini = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        ini = tomllib.loads(_pyproject_text())
         pytest_ini = ini["tool"]["pytest"]["ini_options"]
         assert "tests" in pytest_ini["pythonpath"]
         assert pytest_ini["addopts"] == [
@@ -4109,7 +4186,7 @@ class TestCiPins:
         m = re.search(r"(?m)^COV_FLOOR\s*=\s*(\d+)\s*$", text)
         assert m is not None, "COV_FLOOR missing from Makefile"
         assert "--fail-under $(COV_FLOOR)" in text
-        ini = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        ini = tomllib.loads(_pyproject_text())
         assert int(m.group(1)) == ini["tool"]["slipcover"]["fail_under"]
 
     def test_bare_pytest_survives_force_color(self) -> None:
@@ -4257,9 +4334,7 @@ class TestCiPins:
         assert "rustup on PATH does not run" in recipe
         # The sync drops RUSTUP_HOME/CARGO_HOME (tools/ci_uv_sync.sh), so
         # advice to point them at a toolchain passes here and fails the sync.
-        assert "unset RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME" in (
-            ROOT / "tools" / "ci_uv_sync.sh"
-        ).read_text(encoding="utf-8")
+        assert "unset RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME" in _ci_uv_sync_text()
         assert "RUSTUP_HOME=" not in recipe and "CARGO_HOME=" not in recipe
         assert "with RUSTUP_HOME and CARGO_HOME unset" in recipe
 
@@ -4815,7 +4890,7 @@ class TestCiPins:
             assert (ROOT / name).is_file(), name
         assert "openssl" in install["run"]
         assert "SKIPPED-openssl:" not in install["run"]
-        helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        helper = _ci_apt_install_text()
         assert "[cmake]=" in helper
         assert "[binutils]=" in helper
         assert "[clang]=" in helper
@@ -5508,7 +5583,7 @@ unshare() {
         )
         assert "--managed-python --python $(PYTHON_PIN)" in recipe
         assert "--no-default-groups --group dev" in recipe
-        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        pin = _python_version_text().strip()
         job = yaml.safe_load(_ci_yml_text())["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
         assert f"--managed-python --python {pin}" in step["run"], step["run"]
@@ -5567,7 +5642,7 @@ unshare() {
         guard = (ROOT / "tools" / "require_extras.py").read_text(encoding="utf-8")
         assert '"rapidfuzz", "resembl"' in guard
         assert "--group similarity" in guard
-        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        pyproject = _pyproject_text()
         overrides = pyproject.split("[tool.ty.analysis]", 1)[1]
         assert '"rapidfuzz"' not in overrides, (
             "rapidfuzz ships type information; an allowed-unresolved-imports entry would "
@@ -6190,7 +6265,7 @@ unshare() {
         ``.python-version`` pin, as CONTRIBUTING's no-make platforms
         line already does.
         """
-        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        pin = _python_version_text().strip()
         for rel in (
             "docs/STYLE.md",
             "docs/DEVELOPMENT.md",
@@ -6607,7 +6682,7 @@ unshare() {
         for path in surfaces:
             if not path.is_file():
                 continue
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = _repo_text(path).splitlines()
             # Join backslash continuations: env pins sit on the first
             # physical line of a multi-line recipe.
             joined: list[tuple[int, str]] = []
@@ -7295,7 +7370,7 @@ class TestCiAptInstall:
         bash = shutil.which("bash")
         if not bash or os.name != "posix":
             pytest.skip("requires Bash and POSIX executable bits")
-        source = self.HELPER.read_text(encoding="utf-8")
+        source = _repo_text(self.HELPER)
         probe = source.split("\npackage_available() {", 1)[1].split("\n}", 1)[0]
         args = [bash, "-c", f"package_available() {{{probe}\n}}\npackage_available binutils"]
         for name in ("objdump", "nm", "strip"):
@@ -7307,7 +7382,7 @@ class TestCiAptInstall:
 
     def test_helper_retries_and_reports_the_package(self) -> None:
         assert self.HELPER.is_file()
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         assert "MAX_ATTEMPTS=3" in text
         assert "RETRY_BASE_DELAY_SECONDS=5" in text
         assert 'retry "apt-get update" run_root apt-get update -qq' in text
@@ -7330,7 +7405,7 @@ class TestCiAptInstall:
         packages at exact versions and refuse the available fast path when
         the payload row is off-pin.
         """
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         assert "[default-jdk]=2:1.21-75+exp1" in text
         assert "openjdk-21-jdk=21.0.13.1+2-1~24.04.1" in text
         assert "openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1" in text
@@ -7351,7 +7426,7 @@ class TestCiAptInstall:
         Each row must expand (APT_PINS_EXTRA) and verify
         (APT_PINS_VERIFIED) at exact versions.
         """
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         for payload in (
             "gcc-13=13.3.0-6ubuntu2~24.04.1",
             "g++-13=13.3.0-6ubuntu2~24.04.1",
@@ -7386,7 +7461,7 @@ class TestCiAptInstall:
         the Makefile's ensure-uv / ensure-nasm, and checked before the first
         `retry` call so the message is the one the reader gets.
         """
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         assert "apt-get not on PATH" in text
         assert "not root and no sudo on PATH" in text
         assert text.index("apt-get not on PATH") < text.index('retry "apt-get update"')
@@ -7397,7 +7472,7 @@ class TestCiAptInstall:
         until the job timeout, which reads as an infra outage rather than a
         misconfigured runner. -n fails it immediately instead.
         """
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         assert 'sudo -n "$@"' in text
         assert re.search(r'(?m)^\s*sudo\s+"', text) is None
 
@@ -7409,7 +7484,7 @@ class TestCiAptInstall:
         ``deb <uri>`` form prints nothing there, so the one floating build
         input has no record of which snapshot a run resolved.
         """
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         match = re.search(
             r"snapshot=\"\$\(\n\s*awk '\n(?P<body>.*?)\n\s*' ",
             text,
@@ -7503,7 +7578,7 @@ class TestCiAptInstall:
             for pkg in pkg.split()
         }
         assert installed, "no ci_apt_install.sh call found in the workflows"
-        header = self.HELPER.read_text(encoding="utf-8").split("\n\n", 1)[0]
+        header = _repo_text(self.HELPER).split("\n\n", 1)[0]
         undocumented = sorted(pkg for pkg in installed if pkg not in header)
         assert undocumented == [], f"tools/ci_apt_install.sh header omits {undocumented}"
         docs = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
@@ -7809,7 +7884,7 @@ class TestCiAptInstall:
         after apt ran it reported the requested specs without re-checking
         dpkg rows, so a payload resolving off-pin read as success.
         """
-        text = self.HELPER.read_text(encoding="utf-8")
+        text = _repo_text(self.HELPER)
         assert "version_matches_pin" in text
         assert "refusing to report success" in text
         bindir = tmp_path / "bin"
@@ -7900,7 +7975,7 @@ class TestCiUvSync:
         # Success names the attempt count: bare exit 0 left a retried
         # sync reading as a clean first try.
         assert "uv sync succeeded (attempt 3/3)" in result.stderr
-        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        pin = _python_version_text().strip()
         assert calls.read_text(encoding="utf-8").splitlines() == [
             f"uv sync --managed-python --python {pin} --locked --all-extras",
             "sleep 5",
@@ -8005,8 +8080,8 @@ class TestCiUvSync:
             text = path.read_text(encoding="utf-8")
             assert not re.search(r"(?m)^\s*(- )?run:.*\buv sync\b", text), path.name
             assert "bash tools/ci_uv_sync.sh --locked" in text, path.name
-        helper = self.HELPER.read_text(encoding="utf-8")
-        apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        helper = _repo_text(self.HELPER)
+        apt = _ci_apt_install_text()
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
             value = re.search(rf"(?m)^{name}=(\d+)$", helper)
             apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
@@ -8677,7 +8752,7 @@ class TestBenchBuildModeGate:
         joined: list[tuple[int, str]] = []
         buf = ""
         start = 1
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for lineno, line in enumerate(_repo_text(path).splitlines(), 1):
             if not buf:
                 start = lineno
             buf += line
@@ -8720,7 +8795,7 @@ class TestBenchBuildModeGate:
                         exported_mode = _exported
                 elif self._UNSET_PYOPT.search(line):
                     exported_mode = "standard"
-            if re.search(r"\bcmake\b", line):
+            if _CMAKE_WORD_RE.search(line):
                 _types_here = self._CMAKE_BUILD_TYPE.findall(line)
                 if _types_here:
                     cmake_build_type = _types_here[-1]

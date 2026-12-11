@@ -29,6 +29,15 @@ _LITERAL = re.compile(r"""["']?updated_by["']?[=:]\s*["']([a-z0-9-]+)["']""")
 
 
 @cache
+def _src_py_texts() -> tuple[tuple[str, str], ...]:
+    """``(relpath, body)`` for every package ``.py``; AST and literal scans share it."""
+    return tuple(
+        (path.relative_to(_SRC).as_posix(), path.read_text(encoding="utf-8"))
+        for path in sorted(_SRC.rglob("*.py"))
+    )
+
+
+@cache
 def _stamped_tags() -> set[str]:
     """Return every literal provenance tag the shipped writers emit.
 
@@ -36,13 +45,12 @@ def _stamped_tags() -> set[str]:
     suite does not rewrite those sources between them.
     """
     found: set[str] = set()
-    for path in sorted(_SRC.rglob("*.py")):
-        if path.relative_to(_SRC).as_posix() == "metadata/functions.py":
+    for rel, source in _src_py_texts():
+        if rel == "metadata/functions.py":
             continue  # declares the vocabulary and names tags in error text
-        source = path.read_text(encoding="utf-8")
         if "updated_by" not in source:
             continue  # neither form below can appear; parsing every file dominated the cost
-        tree = ast.parse(source, filename=str(path))
+        tree = ast.parse(source, filename=str(_SRC / rel))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 for kw in node.keywords:
@@ -84,7 +92,7 @@ class TestProvenanceVocabulary:
 
     def test_literal_scan_agrees_with_the_ast_scan(self) -> None:
         """The AST scan is the one under test; a regex backs it up cheaply."""
-        text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(_SRC.rglob("*.py")))
+        text = "\n".join(source for _, source in _src_py_texts())
         assert set(_LITERAL.findall(text)) == _stamped_tags()
 
 
