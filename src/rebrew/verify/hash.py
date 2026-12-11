@@ -64,6 +64,40 @@ def defines_fingerprint(defines: Iterable[str] | None) -> str:
     return "\x00".join(latest[name] for name in sorted(latest)) or "(none)"
 
 
+def cfg_defines_fingerprint(cfg: ProjectConfig) -> str:
+    """``defines_fingerprint`` of *cfg*'s defines, hoisted for per-entry loops.
+
+    *cfg*'s defines are a batch-constant invariant: every entry in a verify
+    batch shares them, yet :func:`entry_fingerprint`/:func:`comparison_inputs`
+    re-sorted and re-joined them per entry.  Memoize on the defines value
+    itself (tuple of the raw strings): a mutated ``cfg.defines`` list compares
+    unequal to the stored tuple and recomputes, a different cfg object with
+    equal defines misses (identity guard), and no defines short-circuits --
+    so the result is verbatim ``defines_fingerprint`` output, never stale.
+    """
+    defines = getattr(cfg, "defines", None)
+    if defines is None:
+        return "(none)"
+    try:
+        key = tuple(defines)
+    except TypeError:
+        return defines_fingerprint(defines)
+    hit = _CFG_DEFINES_MEMO.get(id(cfg))
+    if hit is not None and hit[0] is cfg and hit[1] == key:
+        return hit[2]
+    result = defines_fingerprint(key)
+    _CFG_DEFINES_MEMO[id(cfg)] = (cfg, key, result)
+    while len(_CFG_DEFINES_MEMO) > _CFG_DEFINES_MEMO_MAX:
+        _CFG_DEFINES_MEMO.pop(next(iter(_CFG_DEFINES_MEMO)))
+    return result
+
+
+#: Per-cfg defines memo (see :func:`cfg_defines_fingerprint`); the strong cfg
+#: reference is the identity guard, bounded oldest-first.
+_CFG_DEFINES_MEMO: dict[int, tuple[Any, tuple[str, ...], str]] = {}
+_CFG_DEFINES_MEMO_MAX = 16
+
+
 #: CFLAGS strings are a handful of distinct values across a batch, so the
 #: tokenization behind every entry fingerprint is memoized on the raw string.
 _FLAG_SPLIT_CACHE_MAX = 256
@@ -146,7 +180,7 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
     fingerprint = EntryFingerprint(
         toolchain=toolchain or DEFAULT_TOOLCHAIN,
         cflags=cflags,
-        defines=defines_fingerprint(getattr(cfg, "defines", None)),
+        defines=cfg_defines_fingerprint(cfg),
         size=getattr(entry, "size", 0) or 0,
         headers_fp=entry_headers_fp(
             cfg, filepath, cflags, source_bytes=source_bytes, toolchain=toolchain
@@ -1091,7 +1125,7 @@ def comparison_inputs(
             "module": module,
             "va": f"0x{va:x}",
             "context_hash": context_hash,
-            "defines": defines_fingerprint(getattr(cfg, "defines", None)),
+            "defines": cfg_defines_fingerprint(cfg),
         }
     except (OSError, AttributeError, TypeError, ValueError) as exc:
         logging.getLogger(__name__).warning("cannot retain comparison input evidence: %s", exc)
@@ -1104,8 +1138,8 @@ def comparison_inputs(
 
 def _compiler_inputs_current(cfg: Any, inputs: dict[str, str]) -> bool:
     try:
-        return compiler_config_hash(cfg) == inputs["compiler_hash"] and defines_fingerprint(
-            getattr(cfg, "defines", None)
+        return compiler_config_hash(cfg) == inputs["compiler_hash"] and cfg_defines_fingerprint(
+            cfg
         ) == inputs.get("defines")
     except OSError, AttributeError, TypeError, ValueError:
         return False
@@ -1217,7 +1251,7 @@ class _SimilarityChecker:
             with self._lock:
                 defines = self._defines
             if defines is None:
-                computed_defines = defines_fingerprint(getattr(self._cfg, "defines", None))
+                computed_defines = cfg_defines_fingerprint(self._cfg)
                 with self._lock:
                     if self._defines is None:
                         self._defines = computed_defines
