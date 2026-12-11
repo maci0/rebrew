@@ -2938,6 +2938,30 @@ class TestImportSize:
         assert not score_gap_at_least(9.99983, 4.99984, 5.0)
         assert not score_gap_at_least(9.99983, 4.99983, 5.000001)
 
+    def test_score_gate_rejects_out_of_range_bounds(self) -> None:
+        from rebrew.cross_import.matching import rank_source_candidates, score_gate_usable
+
+        assert score_gate_usable(95.0, 5.0)
+        assert score_gate_usable(0.0, 0.0)
+        assert score_gate_usable(100.0, 100.0)
+        # A min_score above 100 is the match-nothing sentinel and stays
+        # usable; below 0 admits scores the ranker cannot produce. A
+        # negative gap is met by every tied runner-up (80 >= 80 - -5),
+        # matching ambiguous pairs, so negative bounds fail closed.
+        assert score_gate_usable(150.0, 5.0)
+        assert not score_gate_usable(-50.0, 5.0)
+        assert not score_gate_usable(50.0, -5.0)
+        tied = list(
+            rank_source_candidates(
+                {1: {}},
+                {10: {}, 20: {}},
+                50.0,
+                -5.0,
+                similarity_score_fn=lambda d, s: 80.0,
+            )
+        )
+        assert tied[0][2] == "no-match"
+
     def test_score_gap_rejects_non_finite(self) -> None:
         # ``--min-gap nan`` (and a corrupt NaN/inf score) used to raise
         # ``decimal.InvalidOperation`` out of ranking; treat as no gap.
@@ -3780,6 +3804,25 @@ class TestSourceVA:
         )
         assert result.exit_code == 0, result.output
         assert cli_payload(result)["results"][0]["action"] == "skipped"
+
+    @pytest.mark.parametrize(
+        "extra",
+        [["--min-score", "-1"], ["--min-gap", "-1"]],
+    )
+    def test_out_of_range_gate_is_an_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        self._setup(tmp_path, monkeypatch)
+        result = CliRunner().invoke(
+            umbrella,
+            ["source", "import-related", "--from", "SRC", *extra, "--dry-run", "--json"],
+        )
+        assert result.exit_code == 2, result.output
+        assert "error" in result.output
 
 
 class TestSameVaPreview:

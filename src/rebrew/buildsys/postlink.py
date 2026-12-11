@@ -488,7 +488,11 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     out_of_image = 0
     for off_rel, val in meta.operands.items():
         off = text.file_offset + off_rel
-        if off + 4 > len(built):
+        # A negative off_rel (programmatically built metadata; the text
+        # loader rejects one) puts off before the buffer, where struct
+        # offsets wrap to the tail instead of raising: the old
+        # ``off + 4 > len`` check alone would patch the file's last bytes.
+        if off < 0 or off + 4 > len(built):
             out_of_image += 1
             continue
         cur = struct.unpack_from("<I", built, off)[0]
@@ -510,6 +514,8 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     for off_rel, (val, pre, suf, opcode) in meta.calls.items():
         off = text_off + off_rel
         # Old packages cannot prove whether this site was a call or a jump.
+        # ``off < 3`` also keeps a negative off_rel (programmatic metadata)
+        # from indexing built[off - 1] at a wrapped tail offset.
         if opcode is None or off < 3 or off + 6 > built_len or built[off - 1] != opcode:
             skipped += 1
             continue

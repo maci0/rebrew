@@ -425,6 +425,29 @@ class TestDataFixer:
         assert patched == ref.read_bytes()
         assert reports[0].stats["data_operands"] >= 1
 
+    def test_negative_operand_offset_does_not_wrap_to_tail(self, tmp_path: Path) -> None:
+        """A programmatically built meta with off_rel past the buffer start
+        must skip, not patch via struct's negative-offset wraparound."""
+        from rebrew.buildsys.layout_meta import extract_layout
+        from rebrew.buildsys.postlink import _fix_data
+        from rebrew.formats.binary_loader import load_binary
+
+        ref_bytes = make_full_pe(code=b"\xc3")
+        _write(tmp_path, "ref.dll", ref_bytes)
+        meta = extract_layout(ref_bytes, "ref.dll")
+        target = _DATA_VA + 0x10 + _IMAGE_BASE
+        meta.operands = {-0x100000: target}
+        built = _write(tmp_path, "built.dll", ref_bytes)
+
+        blob = bytearray(built.read_bytes())
+        before = bytes(blob)
+        report = _fix_data(blob, meta, load_binary(built))
+        assert report.stats.get("data_operands", 0) == 0
+        assert report.stats.get("data_operands_past_image") == 1
+        # Everything past the data copy is the reference itself; the operand
+        # pass must not have written the tail.
+        assert bytes(blob[-4:]) == before[-4:]
+
     def test_preserves_reference_text_padding(self, tmp_path: Path) -> None:
         """`postlink X X` must reproduce X byte-for-byte: the data fixer
         trimmed .text to the reference's VirtualSize, zeroing the reference's

@@ -180,6 +180,21 @@ def write_elf_object(
     strtab_off = symtab_off + len(symtab)
     shstrtab_off = strtab_off + len(strtab)
     shoff = _align(shstrtab_off + len(shstrtab))
+    # ELF32 stores these offsets/sizes in u32 fields, while
+    # _pack_placed_functions bounds only the .text body: a body just under
+    # the u32 cap pushes symtab_off/shoff past it and struct.pack then
+    # dies with a bare error instead of this ValueError. The body bytes
+    # are already in memory, so refusing here allocates nothing more.
+    if not is_64 and (
+        symtab_off > _MAX_PLACED_SECTION_BYTES
+        or strtab_off > _MAX_PLACED_SECTION_BYTES
+        or shstrtab_off > _MAX_PLACED_SECTION_BYTES
+        or shoff > _MAX_PLACED_SECTION_BYTES
+    ):
+        raise ValueError(
+            f"ELF32 object with a {len(body)}-byte .text body exceeds the "
+            f"{_MAX_PLACED_SECTION_BYTES}-byte ELF32 offset limit"
+        )
 
     ei_class = 2 if is_64 else 1
     ei_data = 2 if endian == "big" else 1
