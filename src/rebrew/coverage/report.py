@@ -361,6 +361,25 @@ def _require_stylesheet_covers(
         )
 
 
+@lru_cache(maxsize=1)
+def _squeezed_stylesheet() -> str:
+    """The squeezed base stylesheet every variant derives from, built once.
+
+    Each variant used to re-render the template, strip comments, and
+    re-squeeze before its own drop pass (~13 ms per variant on a cold
+    report); the five variants share this one build.
+    """
+    css = inline(
+        _render_template(
+            "report.css.j2",
+            status_text_css=status_text_css(),
+            status_forced="  .st",
+        )
+    )
+    css = _CSS_COMMENT_RE.sub("", css)
+    return squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
+
+
 @lru_cache(maxsize=16)
 def _stylesheet(
     *,
@@ -379,15 +398,7 @@ def _stylesheet(
     imports table matches; ``note_only`` additionally drops the table
     and pager rules a heading-plus-note page matches none of.
     """
-    css = inline(
-        _render_template(
-            "report.css.j2",
-            status_text_css=status_text_css(),
-            status_forced="  .st",
-        )
-    )
-    css = _CSS_COMMENT_RE.sub("", css)
-    squeezed = squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
+    squeezed = _squeezed_stylesheet()
     if note_only or plain_table or continuation:
         reduced = _reduce_css(squeezed)
         prefixes = (
