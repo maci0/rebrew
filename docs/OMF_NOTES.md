@@ -132,8 +132,8 @@ CL 1.52 with any `/O` flag (the GA sweep default and the init profile's
 | `0x98` | SEGDEF (4 segments, same shape as unoptimized) |
 | `0x9A` / `0x9C` | GRPDEF / FIXUPP |
 | `0xB0` | COMDEF: communal globals (`[len][name][type…]`) |
-| `0xCA` | parser treats as static/local name list (not verified in the shipped fixtures) `[len][name]…` (e.g. `helper`) |
-| `0x96` with no `00` prefix | LNAMES containing public names `[len][name]…` (e.g. `_f`, `_callg`) |
+| `0xCA` | parser treats as static/local name list (not verified in the shipped fixtures) `[len][name]…` (for example `helper`) |
+| `0x96` with no `00` prefix | LNAMES containing public names `[len][name]…` (for example `_f`, `_callg`) |
 | `0xC2` | COMDAT code: `[header][code…][checksum:1]`, one record per function |
 | `0x8A` | MODEND |
 
