@@ -8407,14 +8407,19 @@ class TestBenchBuildModeGate:
         exported_mode: str | None = None
         # CMake configure posture across lines (same idea as
         # PYTHONOPTIMIZE): an untimed ``cmake -B build
-        # -DCMAKE_BUILD_TYPE=Debug`` (or ``-DREBREW_DEBUG_INFO=ON``)
-        # above a timed ``cmake --build`` priced Debug/debug-info as
-        # shipped Release when the --build line named no type of its
-        # own. Last cmake assignment wins; a later Release/OFF clears
-        # it. Only lines that invoke ``cmake`` update the posture, so
-        # prose naming the variables stays inert.
+        # -DCMAKE_BUILD_TYPE=Debug`` (or ``-DREBREW_DEBUG_INFO=ON``,
+        # or ``-DCMAKE_C_FLAGS_RELEASE=-O0``) above a timed
+        # ``cmake --build`` priced Debug/debug-info/wrong-flags as
+        # shipped Release when the --build line named no type or
+        # flags of its own. Last cmake assignment wins; a later
+        # Release/OFF/shipped-flags/empty reset clears it. Only lines
+        # that invoke ``cmake`` update the posture, so prose naming
+        # the variables stays inert. CMAKE_*_FLAGS ride the CMake
+        # cache like build type, so a split flags configure then
+        # timed bare --build must fail closed too.
         cmake_build_type: str | None = None
         cmake_debug_info: bool | None = None
+        cmake_flag_values: dict[str, str] = {}
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
@@ -8432,6 +8437,8 @@ class TestBenchBuildModeGate:
                 _di_here = _cmake_bool_last(line, "REBREW_DEBUG_INFO")
                 if _di_here is not None:
                     cmake_debug_info = _di_here
+                for _fname, _fval in self._CMAKE_FLAGS.findall(line):
+                    cmake_flag_values[_fname] = _fval.strip("'\"")
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
             # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
             # an omitted build type to Release). A timed ``cl /Od``,
@@ -8469,19 +8476,19 @@ class TestBenchBuildModeGate:
                     # does: ``-DCMAKE_C_FLAGS_RELEASE=-O0`` under a
                     # Release type compiles unoptimized, and
                     # ``-DCMAKE_CXX_FLAGS=-g`` adds debug-info work
-                    # the shipped Release build never pays. Only the
-                    # last assignment per variable decides (a later
-                    # -D overrides), and an empty reset clears it;
-                    # shipped /O2 appears here as -O2 (CMake's
-                    # Release defaults), so the unix-C mode tokens
-                    # classify the value. MSVC /O2 spellings in a
-                    # flags value ride the same last-token rule via
-                    # _MSVC_OPT/_MSVC_EXTRA_MODE.
-                    _flag_values: dict[str, str] = {}
-                    for _fname, _fval in self._CMAKE_FLAGS.findall(line):
-                        _flag_values[_fname] = _fval.strip("'\"")
+                    # the shipped Release build never pays. Posture
+                    # above already folded this line's -D assignments
+                    # into cmake_flag_values (CMake cache keeps an
+                    # earlier flags configure across a bare --build).
+                    # Only the last assignment per variable decides
+                    # (a later -D overrides), and an empty reset
+                    # clears it; shipped /O2 appears here as -O2
+                    # (CMake's Release defaults), so the unix-C mode
+                    # tokens classify the value. MSVC /O2 spellings
+                    # in a flags value ride the same last-token rule
+                    # via _MSVC_OPT/_MSVC_EXTRA_MODE.
                     _cmake_flags_bad = False
-                    for _fval in _flag_values.values():
+                    for _fval in cmake_flag_values.values():
                         if not _fval:
                             continue
                         _fopts = list(self._C_ANY_MODE.finditer(_fval))
@@ -8509,6 +8516,8 @@ class TestBenchBuildModeGate:
                     # CMAKE_BUILD_TYPE / REBREW_DEBUG_INFO decide, so a
                     # split ``cmake -B … -DCMAKE_BUILD_TYPE=Debug`` then
                     # ``time cmake --build`` cannot read as Release.
+                    # Wrong-mode CMAKE_*_FLAGS always count: they change
+                    # the compile under any --config.
                     _bad_cmake = _cmake_flags_bad
                     if _config is not None:
                         _bad_cmake = _bad_cmake or _config.group(1) != "Release"
@@ -9209,10 +9218,12 @@ class TestBenchBuildModeGate:
             # release flags at ``-O0``, a typed ``:STRING=-O0``, a quoted
             # ``"-O0 -g"`` and an MSVC ``/Od`` value all compile
             # a mode nobody ships (Release defaults /O2; shipped helper is ``-O2``), while
-            # the scan named only CMAKE_BUILD_TYPE/REBREW_DEBUG_INFO. Only the last
-            # assignment per variable decides: a later shipped ``-O2``/``/O2``/empty reset
-            # clears an earlier wrong-mode one, linker flags and untimed configures stay
-            # clean.
+            # the scan named only CMAKE_BUILD_TYPE/REBREW_DEBUG_INFO. Flag values
+            # persist across lines like the CMake cache: clearing only
+            # CMAKE_C_FLAGS_RELEASE leaves an earlier CMAKE_CXX_FLAGS=-g in
+            # force, so those later timed builds stay wrong-mode until every
+            # wrong-mode flags variable is reset. A full shipped/empty reset,
+            # linker flags alone, and untimed configures stay clean.
             pytest.param(
                 "timed_cmake_flags_wrong_mode",
                 (
@@ -9228,9 +9239,10 @@ class TestBenchBuildModeGate:
                     "time cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 -DCMAKE_C_FLAGS_RELEASE= && cmake --build build\n"
                     "time cmake -B build -DCMAKE_EXE_LINKER_FLAGS=-O0 && cmake --build build\n"
                     "time cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build\n"
+                    "time cmake -B build -DCMAKE_C_FLAGS= -DCMAKE_C_FLAGS_RELEASE=-O2 -DCMAKE_CXX_FLAGS= && cmake --build build\n"
                     "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0 && cmake --build build\n"
                 ),
-                6,
+                12,
             ),
         ],
     )
@@ -9500,11 +9512,13 @@ class TestBenchBuildModeGate:
         assert len(offenders) == 5, offenders
 
     def test_offenders_catch_split_cmake_configure_wrong_mode(self, tmp_path: Path) -> None:
-        # An untimed Debug / debug-info configure on its own line above a
-        # timed bare ``cmake --build`` priced that tree as shipped Release
-        # (the --build line named no type). A later Release/OFF configure,
-        # an explicit ``--config Release`` on the timed line, an untimed
-        # Debug-only recipe, and prose stay clean.
+        # An untimed Debug / debug-info / wrong-flags configure on its own
+        # line above a timed bare ``cmake --build`` priced that tree as
+        # shipped Release (the --build line named no type or flags). A
+        # later Release/OFF/shipped-flags configure, an explicit
+        # ``--config Release`` on the timed line (build-type only; wrong
+        # flags still fail), an untimed Debug/flags-only recipe, and
+        # prose stay clean.
         probe = tmp_path / "probe.sh"
         probe.write_text(
             "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
@@ -9518,11 +9532,24 @@ class TestBenchBuildModeGate:
             "time cmake --build build --config Release\n"
             "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
             "cmake --build build\n"
-            "set CMAKE_BUILD_TYPE=Debug for local diagnosis (prose)\n",
+            "set CMAKE_BUILD_TYPE=Debug for local diagnosis (prose)\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE=-O0\n"
+            "time cmake --build build\n"
+            "hyperfine 'cmake --build build'\n"
+            "time cmake --build build --config Release\n"
+            "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O2\n"
+            "time cmake --build build\n"
+            "cmake -B build -DCMAKE_CXX_FLAGS=-g\n"
+            "perf stat -- cmake --build build\n"
+            "cmake -B build -DCMAKE_CXX_FLAGS=\n"
+            "time cmake --build build\n"
+            "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0\n"
+            "cmake --build build\n"
+            "set CMAKE_C_FLAGS_RELEASE=-O0 for local diagnosis (prose)\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 3, offenders
+        assert len(offenders) == 7, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
