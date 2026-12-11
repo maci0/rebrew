@@ -597,18 +597,6 @@ def _rows_index(
     return index
 
 
-def _function_rows(
-    entries: dict[tuple[str, int], dict[str, Any]], rel: str
-) -> list[tuple[str, int, dict[str, Any]]]:
-    return _rows_for_rel(entries, rel, functions_only=True)
-
-
-def _data_rows(
-    entries: dict[tuple[str, int], dict[str, Any]], rel: str
-) -> list[tuple[str, int, dict[str, Any]]]:
-    return _rows_for_rel(entries, rel)
-
-
 def _layout_one(
     file_path: Path,
     raw: bytes,
@@ -633,12 +621,12 @@ def _layout_one(
     file_rows = (
         list(function_index.get(rel_key, ()))
         if function_index is not None
-        else _function_rows(entries, rel)
+        else _rows_for_rel(entries, rel, functions_only=True)
     )
     file_data = (
         list(data_index.get(rel_key, ()))
         if data_index is not None
-        else _data_rows(data_entries, rel)
+        else _rows_for_rel(data_entries, rel)
     )
     # A force rerun may retain its old inputs after rows moved to the output.
     names = {span.name for span in functions}
@@ -646,7 +634,7 @@ def _layout_one(
     prior_rows = (
         function_index.get(prior_key, ())
         if function_index is not None
-        else _function_rows(entries, prior_output)
+        else _rows_for_rel(entries, prior_output, functions_only=True)
     )
     file_rows.extend(
         row for row in prior_rows if row_labels(row[2]) & names and row not in file_rows
@@ -654,7 +642,7 @@ def _layout_one(
     prior_data = (
         data_index.get(prior_key, ())
         if data_index is not None
-        else _data_rows(data_entries, prior_output)
+        else _rows_for_rel(data_entries, prior_output)
     )
     file_data.extend(
         row for row in prior_data if row_labels(row[2]) & data_names and row not in file_data

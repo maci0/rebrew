@@ -130,10 +130,6 @@ def check_reference_counts(added: int, before: int, external: int, private: int)
     return None
 
 
-def _git(*args: Any, **kwargs: Any) -> str:
-    return git_text(*args, **kwargs)
-
-
 def _build_view(
     cfg: ProjectConfig, path: Path, work: Path, rows: dict[str, dict[str, Any]]
 ) -> tuple[
@@ -357,13 +353,15 @@ def main(
     )
     root = project.root
     try:
-        if Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve() != root.resolve():
+        if Path(git_text(root, "rev-parse", "--show-toplevel").strip()).resolve() != root.resolve():
             raise ValueError("symbol rewrite checks require the project at the Git worktree root")
-        revision = _git(
+        revision = git_text(
             root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}"
         ).strip()
-        changed = set(_git(root, "diff", "--name-only", "-z", revision, "--").split("\0"))
-        changed.update(_git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))
+        changed = set(git_text(root, "diff", "--name-only", "-z", revision, "--").split("\0"))
+        changed.update(
+            git_text(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        )
         paths = sorted(
             {path.resolve().relative_to(root) for path in files}
             if files
@@ -400,7 +398,7 @@ def main(
             with tempfile.TemporaryDirectory(prefix="rewrite-", dir=scratch) as directory:
                 work = Path(directory)
                 base_root = work / "base"
-                _git(root, "worktree", "add", "--detach", "--quiet", str(base_root), revision)
+                git_text(root, "worktree", "add", "--detach", "--quiet", str(base_root), revision)
                 try:
                     for index, target_name in enumerate(targets):
                         cfg = load_config(root, target=target_name)
@@ -433,7 +431,7 @@ def main(
                                 )
                             )
                 finally:
-                    _git(root, "worktree", "remove", "--force", str(base_root))
+                    git_text(root, "worktree", "remove", "--force", str(base_root))
         items.extend(
             {
                 "file": path.as_posix(),

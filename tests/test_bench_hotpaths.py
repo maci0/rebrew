@@ -10,6 +10,21 @@ import pytest
 from tools import bench_hotpaths as bench
 
 
+def _unit_workload(**overrides: Any) -> dict[str, Any]:
+    """One fake timed row; compare tests tamper with its baseline copy."""
+    row: dict[str, Any] = {
+        "ops": 10,
+        "output_sha256": "unit-output",
+        "cpu_seconds": 2.0,
+        "wall_seconds": 4.0,
+        "cpu_samples": [1.9, 2.0, 2.1],
+        "wall_samples": [3.9, 4.0, 4.1],
+        "child_cpu_samples": [0.0, 0.0, 0.0],
+    }
+    row.update(overrides)
+    return row
+
+
 @pytest.fixture(autouse=True)
 def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin a fixed hash seed so compare tests reach their named refusal.
@@ -429,16 +444,7 @@ class TestMeasurement:
     def test_json_is_a_complete_report_and_can_be_compared(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -462,16 +468,7 @@ class TestMeasurement:
         # ``None`` carve-out) let an optimized (``-O``) run compare against
         # an unknown-mode baseline and read a mode change as a speedup.
         # The shipped mode is ``standard``; unknown is not standard.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -494,16 +491,7 @@ class TestMeasurement:
         # A baseline whose timed output differs did different work: its
         # timing must not verdict this run as a speedup, however tight
         # its samples. Refuse whole, before any verdict prints.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -525,16 +513,7 @@ class TestMeasurement:
         # must not verdict a warm run as a speedup. The shape check
         # alone (cold:/warm: prefix) accepted both labels.
         def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cache_state": "warm: unit",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+            return _unit_workload(cache_state="warm: unit")
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -554,16 +533,7 @@ class TestMeasurement:
     ) -> None:
         # A pre-proof report carries no output_sha256: accepting it compared
         # timings whose outputs were never shown equal. Refuse before timing.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -584,14 +554,9 @@ class TestMeasurement:
         # A workload with no pinned-output hash must not print a rate that
         # a later --compare would trust as proof of equal work.
         def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+            row = _unit_workload()
+            del row["output_sha256"]
+            return row
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])
@@ -604,16 +569,7 @@ class TestMeasurement:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         # A zero baseline median divides to a silent inf speedup; refuse it.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -634,16 +590,7 @@ class TestMeasurement:
     ) -> None:
         # The speedup divides by the stored median alone, so samples that
         # disagree with it verdict on a figure no sample supports.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -664,16 +611,7 @@ class TestMeasurement:
         # Wall time prints beside every speedup, so a baseline whose wall
         # samples disagree with its wall median (or carry none) must be
         # refused whole, exactly like an unrecomputable CPU median.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -694,16 +632,7 @@ class TestMeasurement:
         # The runner forces one native thread and labels the report with
         # it; a baseline claiming another count timed BLAS kernels on a
         # different budget (process CPU time sums every thread).
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -725,15 +654,7 @@ class TestMeasurement:
         # refused before any rate or speedup prints, so a saved report
         # can never become an unverifiable baseline for a later run.
         def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [2.0, 3.0, 4.0],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+            return _unit_workload(cpu_samples=[2.0, 3.0, 4.0])
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])
@@ -747,16 +668,7 @@ class TestMeasurement:
     ) -> None:
         # A baseline timed on another platform/interpreter differs in the
         # harness itself; its speedup reads the machine change as code.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -1136,16 +1048,7 @@ class TestMeasurement:
     ) -> None:
         # ``bool`` is an ``int`` subclass: ``True`` would otherwise stand
         # in for a 1-second median and sample in a baseline verdict.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         path = tmp_path / "before.json"
@@ -1169,16 +1072,7 @@ class TestMeasurement:
         # into its CPU samples by reap time; one carrying nonzero
         # child samples did off-process work the self figure cannot
         # verdict. Both must refuse before any speedup prints.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -1214,16 +1108,7 @@ class TestMeasurement:
         # ``main`` re-implemented the baseline rules inline and missed the
         # ones only ``validate_compare_baseline`` makes: a row that is not an
         # object crashed with a traceback, and an edited cache claim verdicted.
-        def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [1.9, 2.0, 2.1],
-                "wall_samples": [3.9, 4.0, 4.1],
-                "child_cpu_samples": [0.0, 0.0, 0.0],
-            }
+        workload = _unit_workload
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -1607,15 +1492,7 @@ class TestValidateCurrentRows:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         def workload() -> dict[str, Any]:
-            return {
-                "ops": 10,
-                "output_sha256": "unit-output",
-                "cpu_seconds": 2.0,
-                "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
-                "child_cpu_samples": [0.0],
-            }
+            return _unit_workload(cpu_samples=[2.0], wall_samples=[4.0], child_cpu_samples=[0.0])
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])

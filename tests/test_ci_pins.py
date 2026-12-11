@@ -4142,7 +4142,7 @@ class TestCiPins:
         assert 'check setuptools "$$RECORDED" "$$pyproject_pin"' in text, (
             "provenance gate must compare the setuptools pin unconditionally"
         )
-        assert "if [ -n \"$$pyproject_pin\" ]" not in text, (
+        assert 'if [ -n "$$pyproject_pin" ]' not in text, (
             "provenance gate must not skip the setuptools check on empty pin"
         )
         assert "python-version=" in text
