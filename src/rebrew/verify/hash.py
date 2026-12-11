@@ -82,20 +82,32 @@ def cfg_defines_fingerprint(cfg: ProjectConfig) -> str:
         key = tuple(defines)
     except TypeError:
         return defines_fingerprint(defines)
-    hit = _CFG_DEFINES_MEMO.get(id(cfg))
-    if hit is not None and hit[0] is cfg and hit[1] == key:
-        return hit[2]
+    with _CFG_DEFINES_MEMO_LOCK:
+        hit = _CFG_DEFINES_MEMO.get(id(cfg))
+        if hit is not None and hit[0] is cfg and hit[1] == key:
+            return hit[2]
     result = defines_fingerprint(key)
-    _CFG_DEFINES_MEMO[id(cfg)] = (cfg, key, result)
-    while len(_CFG_DEFINES_MEMO) > _CFG_DEFINES_MEMO_MAX:
-        _CFG_DEFINES_MEMO.pop(next(iter(_CFG_DEFINES_MEMO)))
+    with _CFG_DEFINES_MEMO_LOCK:
+        # Re-check: a peer may have published this cfg meanwhile; keep its
+        # entry rather than evicting under it twice.
+        raced = _CFG_DEFINES_MEMO.get(id(cfg))
+        if raced is not None and raced[0] is cfg and raced[1] == key:
+            return raced[2]
+        _CFG_DEFINES_MEMO[id(cfg)] = (cfg, key, result)
+        while len(_CFG_DEFINES_MEMO) > _CFG_DEFINES_MEMO_MAX:
+            _CFG_DEFINES_MEMO.pop(next(iter(_CFG_DEFINES_MEMO)))
     return result
 
 
 #: Per-cfg defines memo (see :func:`cfg_defines_fingerprint`); the strong cfg
-#: reference is the identity guard, bounded oldest-first.
+#: reference is the identity guard, bounded oldest-first. Locked:
+#: ``verify -j N`` workers and a shared ``_SimilarityChecker`` reach it
+#: concurrently, and the unlocked eviction loop raised ``RuntimeError:
+#: dictionary changed size during iteration`` (or popped a peer's fresh
+#: entry) when two misses interleaved between ``len`` and ``pop``.
 _CFG_DEFINES_MEMO: dict[int, tuple[Any, tuple[str, ...], str]] = {}
 _CFG_DEFINES_MEMO_MAX = 16
+_CFG_DEFINES_MEMO_LOCK = threading.Lock()
 
 
 #: CFLAGS strings are a handful of distinct values across a batch, so the
