@@ -165,7 +165,11 @@ lazy from rebrew.compiler.cache import (
 lazy from rebrew.compiler.context import CONTEXT_UNIT_NAME, CompileContext
 lazy from rebrew.compiler.delphi16 import Delphi16Error
 lazy from rebrew.compiler.delphi_compare import build_program, compare_ne_function, is_delphi
-lazy from rebrew.compiler.headless import XVFB_RUN_SERVER_ARGS, ensure_xvfb_session
+lazy from rebrew.compiler.headless import (
+    XVFB_RUN_SERVER_ARGS,
+    ensure_xvfb_session,
+    environ_snapshot,
+)
 lazy from rebrew.compiler.msvc_env import (
     msvc_env_from_config,
     resolve_runner_path,
@@ -329,7 +333,10 @@ def maybe_headless_wine(
         # another server.  The env copy is taken after the pair for the same
         # reason: a copy made first could carry a peer's XAUTHORITY.
         caller_cookie = env is not None and bool(env.get("XAUTHORITY"))
-        env = dict(env) if env is not None else {**os.environ}
+        # Locked copy, not ``{**os.environ}``: a peer republishing Xvfb
+        # between items tears the XAUTHORITY/display pair (and can raise
+        # on the size-changing iteration); the snapshot is one generation.
+        env = dict(env) if env is not None else environ_snapshot()
         env["DISPLAY"] = display
         if cookie:
             # The selected server's cookie outranks one already in *env*: that

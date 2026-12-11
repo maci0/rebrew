@@ -52,10 +52,13 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     runner, and REBREW_COMPILER_RUNNER set to the detected/configured runner
     (the matcher ignores it; the argv runner comes from config).
     """
+    from rebrew.compiler.headless import environ_snapshot
     from rebrew.compiler.toolchain import select_host_pe_runner
     from rebrew.config.env import pe_runner_name
 
-    env = {**os.environ}
+    # Locked copy: a peer thread publishing Xvfb between items tears the
+    # XAUTHORITY/display pair (and can raise on the size-changing iteration).
+    env = environ_snapshot()
     # Drop any ambient REBREW_COMPILER_RUNNER (shell, direnv, CI) so the
     # subprocess only carries the runner the project config names.
     env.pop("REBREW_COMPILER_RUNNER", None)
