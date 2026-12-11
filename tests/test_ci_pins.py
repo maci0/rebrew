@@ -256,6 +256,31 @@ class TestCiPins:
         helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
         assert "export ZERO_AR_DATE=1" in helper
 
+    def test_makefile_pins_python_repro_env_for_every_recipe(self) -> None:
+        """Every recipe shell must pin hash seed, bytecode, and user-site.
+
+        Artifact recipes already pass ``PYTHONHASHSEED=0`` /
+        ``PYTHONDONTWRITEBYTECODE=1`` / ``PYTHONNOUSERSITE=1`` caller-side,
+        but a forgotten gate (``c-compile-cost`` once did) inherited the
+        caller's values while buildinfo claimed the pins. Export them
+        beside ``ZERO_AR_DATE`` so every recipe carries the same posture;
+        TZ/LC_ALL stay per-recipe because ``build-repro`` varies them.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "export PYTHONHASHSEED := 0" in text
+        assert "export PYTHONDONTWRITEBYTECODE := 1" in text
+        assert "export PYTHONNOUSERSITE := 1" in text
+        # Recursive make under a varied TZ/locale must not be cancelled
+        # by a Make-level export (comments may mention the idea).
+        assert not any(
+            line.startswith("export TZ ") or line.startswith("export LC_ALL ")
+            for line in text.splitlines()
+        )
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert 'echo "PYTHONHASHSEED=0"' in build
+        assert 'echo "PYTHONDONTWRITEBYTECODE=1"' in build
+        assert 'echo "PYTHONNOUSERSITE=1"' in build
+
     def test_uv_cache_key_covers_the_rust_pin(self) -> None:
         """``python-flirt`` compiles from its sdist with cargo during sync.
 
@@ -6423,6 +6448,10 @@ unshare() {
         # -O0 gate uses, or the edit loop accepts what CI rejects.
         obj = recipe.split("cc -O0", 1)[1].split(" -c ", 1)[0]
         assert "-Walloca" in obj and "-Wstack-protector" in obj, obj
+        # Link smoke must pin -Wdate-time like the object compile and the
+        # shipped helper, or a __DATE__/__TIME__ slip compiles only there.
+        link = recipe.split("cc -O0", 2)[2].split(" src/rebrew/compiler/unshare_runner.c", 1)[0]
+        assert "-Wdate-time" in link, link
 
     def test_c_compile_cost_records_per_source_cpu(self) -> None:
         """Per-source C compile cost must be recorded, not guessed.
@@ -6442,6 +6471,16 @@ unshare() {
         assert "unset UV_PYTHON_INSTALL_DIR" in recipe
         assert "--check" in recipe
         assert "C_COMPILE_BASELINE" in recipe
+        # The recipe must neutralize ambient PYTHONPATH/GIT_*/uv knobs and
+        # pin locale/hash seed like every other generator gate: the tool
+        # strips CFLAGS for the timed cc child, but the Python process
+        # itself used to inherit the caller's shell.
+        assert "env -u CPATH" in recipe
+        assert "-u PYTHONPATH" in recipe and "-u GIT_DIR" in recipe
+        assert recipe.count(
+            "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 "
+            "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1"
+        ) == 2
         tool = (ROOT / "tools/c_compile_cost.py").read_text(encoding="utf-8")
         assert "RUSAGE_CHILDREN" in tool
         assert "def growth_report" in tool
