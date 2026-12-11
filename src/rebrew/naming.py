@@ -659,6 +659,7 @@ def load_data(
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))
+            from rebrew.config import address_comments_for_file
             from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE, parse_address_anchors
 
             anchored_unindexed: list[Path] = []
@@ -676,8 +677,6 @@ def load_data(
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
-                from rebrew.config import address_comments_for_file
-
                 cfile = Path(cfile_str)
                 try:
                     anchors = parse_address_anchors(

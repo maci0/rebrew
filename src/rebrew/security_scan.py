@@ -404,13 +404,12 @@ def _snippet(lines: Sequence[str], row: int) -> str:
     return truncate_text(lines[row].strip(), _SNIPPET_MAX_CHARS)
 
 
-def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str, Any]]:
-    """Scan one C source *text* and return findings attributed to *file*.
+def _scan_source_unsorted(text: str, *, file: str, strict: bool = False) -> list[dict[str, Any]]:
+    """Scan one C source *text*; findings are unsorted (caller sorts).
 
-    Findings are sorted by line then rule. A partially parsed source can
-    still yield findings. Empty input returns an empty list. When the parser
-    is unavailable, *strict* raises :class:`SecurityScanUnavailable`;
-    otherwise the function returns an empty list.
+    Empty input returns an empty list. When the parser is unavailable,
+    *strict* raises :class:`SecurityScanUnavailable`; otherwise the
+    function returns an empty list.
     """
     if not text.strip():
         return []
@@ -430,8 +429,9 @@ def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str,
     # ``split_source_lines``, not ``str.splitlines``: a row here is a
     # tree-sitter 0-based line number, which counts "\n" only.  A NEL in a
     # legacy source would add a line the parser never saw and shift every
-    # snippet after it onto the wrong source line.
-    lines = split_source_lines(text)
+    # snippet after it onto the wrong source line. Deferred until the first
+    # real finding so a clean file pays only for the call query.
+    lines: list[str] | None = None
     cursor = ts.QueryCursor(_get_call_query(language))
     findings: list[dict[str, Any]] = []
     for _pattern_index, captures in cursor.matches(tree.root_node):
@@ -444,13 +444,24 @@ def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str,
         entries = _RULE_INDEX.get(callee)
         if not entries:
             continue
-        args = args_node.named_children
+        # Args, enclosing-function walk, and snippet are control-plane work:
+        # skip them when every indexed rule rejects the call (e.g. literal
+        # ``printf("%s", …)``), and compute each once when the first rule hits.
+        args: Sequence[ts.Node] | None = None
         row = call.start_point[0]
-        function = _enclosing_function(call, source_bytes)
-        snippet = _snippet(lines, row)
+        function: str | None = None
+        snippet: str | None = None
         for rule, entry in entries:
-            if not _matches(rule, entry, call, args):
+            need_args = rule.check in (_CHECK_STRING_LITERAL, _CHECK_INTEGER_LITERAL)
+            if need_args and args is None:
+                args = args_node.named_children
+            if not _matches(rule, entry, call, args if args is not None else ()):
                 continue
+            if lines is None:
+                lines = split_source_lines(text)
+            if function is None:
+                function = _enclosing_function(call, source_bytes)
+                snippet = _snippet(lines, row)
             findings.append(
                 {
                     "rule": rule.rule,
@@ -464,6 +475,18 @@ def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str,
                     "message": f"{callee}(): {rule.description}",
                 }
             )
+    return findings
+
+
+def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str, Any]]:
+    """Scan one C source *text* and return findings attributed to *file*.
+
+    Findings are sorted by line then rule. A partially parsed source can
+    still yield findings. Empty input returns an empty list. When the parser
+    is unavailable, *strict* raises :class:`SecurityScanUnavailable`;
+    otherwise the function returns an empty list.
+    """
+    findings = _scan_source_unsorted(text, file=file, strict=strict)
     findings.sort(key=lambda finding: (finding["line"], finding["rule"]))
     return findings
 
@@ -493,7 +516,8 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
             # omits it reads as clean.  Name the file so the gap is visible.
             log.warning("not scanned (unreadable): %s: %s", path, exc)
             continue
-        findings.extend(scan_source(text, file=str(path), strict=strict))
+        # Sort once across all files; per-file sorts would be thrown away here.
+        findings.extend(_scan_source_unsorted(text, file=str(path), strict=strict))
     findings.sort(key=lambda finding: (finding["file"], finding["line"], finding["rule"]))
     return findings
 

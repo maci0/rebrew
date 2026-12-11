@@ -781,13 +781,14 @@ def _similarity_mean(values: list[float]) -> float:
 def _span_intervals(
     text: bytes, text_va: int, spans: list[tuple[int, int]]
 ) -> list[tuple[int, int]]:
-    """Clamp each ``(va, size)`` span to a half-open interval in *text*."""
+    """Clamp each ``(va, size)`` span to a half-open interval in *text*, sorted."""
     intervals: list[tuple[int, int]] = []
     for va, size in spans:
         lo = max(0, va - text_va)
         hi = min(len(text), va - text_va + size)
         if hi > lo:
             intervals.append((lo, hi))
+    intervals.sort()
     return intervals
 
 
@@ -807,7 +808,7 @@ def classify_text_gaps(
     intervals = _span_intervals(text, text_va, spans)
     padding = unattributed = 0
     cursor = 0
-    for lo, hi in sorted(intervals):
+    for lo, hi in intervals:
         if lo > cursor:
             padding, unattributed = _count_gap(text[cursor:lo], padding, unattributed, fill_bytes)
         cursor = max(cursor, hi)
@@ -829,7 +830,8 @@ def classify_unattributed_ranges(
     padding = 0
     ranges: list[tuple[int, int]] = []
     cursor = 0
-    for lo, hi in sorted(intervals) + [(len(text), len(text))]:
+    # Sentinel end avoids building ``intervals + [(len, len)]`` on every call.
+    for lo, hi in intervals:
         if lo > cursor:
             chunk = text[cursor:lo]
             fill, lead = _gap_fill(chunk, fill_bytes)
@@ -837,6 +839,12 @@ def classify_unattributed_ranges(
             if len(chunk) - fill > 0:
                 ranges.append((text_va + cursor + lead, len(chunk) - fill))
         cursor = max(cursor, hi)
+    if cursor < len(text):
+        chunk = text[cursor:]
+        fill, lead = _gap_fill(chunk, fill_bytes)
+        padding += fill
+        if len(chunk) - fill > 0:
+            ranges.append((text_va + cursor + lead, len(chunk) - fill))
     return padding, ranges
 
 
@@ -1445,7 +1453,7 @@ def collect_status(
     verify_missing_size = 0
     effective_matches = 0
     library_identified = 0
-    derived_starts: list[int] = []
+    derived_starts: set[int] = set()
     has_verify_statuses = bool(verify_statuses)
     has_verify_details = bool(verify_details)
     has_text_section = text_section is not None
@@ -1480,7 +1488,7 @@ def collect_status(
             library_identified += 1
             span_va, size = _span(va, info)
             if size == 0:
-                derived_starts.append(span_va)
+                derived_starts.add(span_va)
             if trusted is None:
                 matched_bytes += size
                 status_bytes["LIBRARY"] = status_bytes.get("LIBRARY", 0) + size
@@ -1624,11 +1632,13 @@ def collect_status(
     if derived_starts and text_section is not None:
         text_lo = text_section.va
         text_hi = text_section.va + text_section.size
-        known_starts = sorted(set(starts) | {min(va, text_hi) for va in derived_starts} | {text_hi})
+        # Sort once: the same unique VAs feed known_starts and the unclaimed walk.
+        derived_unique = sorted(derived_starts)
+        known_starts = sorted(set(starts) | {min(va, text_hi) for va in derived_unique} | {text_hi})
         claimed = merge_claimed([(span_va, span_va + size) for span_va, size in spans if size > 0])
 
         derived = 0
-        for va in sorted(set(derived_starts)):
+        for va in derived_unique:
             lo = max(va, text_lo)
             index = bisect.bisect_right(known_starts, va)
             hi = known_starts[index] if index < len(known_starts) else text_hi
