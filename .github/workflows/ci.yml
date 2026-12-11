@@ -947,7 +947,8 @@ jobs:
           echo "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,ty (lint job runs them; see Lint job)"
           echo "SKIPPED-check-hooks: ruff-check,ruff-format,ruff-config,ty,clang-config"
           echo "(make check adds no gate for skipped hooks; the lint job runs them)"
-          echo "SKIPPED-clang-config: lint job runs clang-format-check and clang-tidy-check (see Lint job)"
+          echo "SKIPPED-clang-config: lint job runs clang-format-check," \
+            "clang-tidy-check and c-compile-cost (see Lint job)"
           echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check"
           echo "(lint job runs each once; make all owns them)"
           make check

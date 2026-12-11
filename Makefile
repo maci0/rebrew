@@ -848,7 +848,7 @@ warn-clang-format:
 	@set -eu; \
 	case ",$(SKIP),${SKIP:-}," in \
 	*",clang-config,"*) \
-	  echo "SKIPPED-clang-config: clang-format gate not run by 'make check' (SKIP env; lint job / make all owns it)"; \
+	  echo "SKIPPED-clang-config: clang-format and c-compile-cost gates not run by 'make check' (SKIP env; lint job / make all owns them)"; \
 	  ;; \
 	*) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
@@ -872,7 +872,7 @@ warn-clang-tidy:
 	@set -eu; \
 	case ",$(SKIP),${SKIP:-}," in \
 	*",clang-config,"*) \
-	  echo "SKIPPED-clang-config: clang-tidy gate not run by 'make check' (SKIP env; lint job / make all owns it)"; \
+	  echo "SKIPPED-clang-config: clang-tidy and c-compile-cost gates not run by 'make check' (SKIP env; lint job / make all owns them)"; \
 	  ;; \
 	*) \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
@@ -2061,6 +2061,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise pytest and 'make idempotency-check' to exercise idempotency-check)"; \
 	fi; \
 	echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check (not run by 'make check'; lint job and 'make all' own them)"; \
+	echo "SKIPPED-c-compile-cost: c-compile-cost verdict (not run by 'make check' itself; the clang-config hook runs it on C/tool/baseline edits, and the lint job and 'make all' own the required verdict)"; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
 	elif ! shellcheck --version >/dev/null 2>&1; then \

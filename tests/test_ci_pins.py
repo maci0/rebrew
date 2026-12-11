@@ -6955,9 +6955,36 @@ unshare() {
         # too: the gates' own recipes live there, so a recipe-only edit
         # that loosened a flag or widened the set must re-run the gates
         # instead of passing the commit stage untouched.
-        assert hook["files"] == r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h))$", hook[
-            "files"
-        ]
+        assert hook["files"] == (
+            r"^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)"
+            r"|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.c)$"
+        ), hook["files"]
+        # The compile-cost tool and its baseline copy are inputs the
+        # format/tidy gates never read: c-compile-cost times each
+        # shipped source against that copy, so loosening MAX_GROWTH in
+        # the tool or copying a slower source into the baseline passed
+        # every local hook (nothing matched) while only CI's lint job
+        # caught it. Widening to the tool/baseline alone would re-run
+        # format/tidy, which judge neither, so the hook runs the cost
+        # gate itself; its verdict stays opt-in outside CI/`make all`,
+        # and a host without gcc/cc names SKIPPED-c-compile-cost.
+        assert "make --no-print-directory c-compile-cost" in hook["entry"]
+        tool_pat = hook["files"]
+        assert re.match(tool_pat, "tools/c_compile_cost.py")
+        assert re.match(
+            tool_pat,
+            "tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c",
+        )
+        assert re.match(tool_pat, "src/rebrew/compiler/unshare_runner.c")
+        assert not re.match(tool_pat, "src/rebrew/compiler/unshare.py")
+        check_recipe = _makefile_text().split("\ncheck:", 1)[1].split("\n#", 1)[0]
+        assert "SKIPPED-c-compile-cost:" in check_recipe
+        # The pre-commit job's named skip must say the lint job owns the
+        # cost verdict too, or a skipped hook reads as format/tidy only.
+        assert (
+            'echo "SKIPPED-clang-config: lint job runs clang-format-check,"' in _ci_yml_text()
+            and "clang-tidy-check and c-compile-cost" in _ci_yml_text()
+        )
         assert hook["pass_filenames"] is False
 
     def test_profiling_recipes_use_shipped_standard_mode(self) -> None:

@@ -478,14 +478,24 @@ repos:
       # re-judge the includers instead of triggering nothing. Makefile
       # matches too: the gates' own recipes live there, so a recipe-only
       # edit must re-run them. pass_filenames stays false: both targets
-      # re-derive the whole shipped set themselves.
+      # re-derive the whole shipped set themselves. The compile-cost
+      # tool and its baseline copy match too: c-compile-cost times each
+      # shipped source against that copy, so a tool edit loosening
+      # MAX_GROWTH or a baseline edit copying a slower source must
+      # re-judge here instead of passing every local hook while only
+      # CI's lint job (which runs c-compile-cost itself) catches it.
+      # The cost verdict stays opt-in outside CI/`make all`
+      # (C_COMPILE_REQUIRE_VERDICT unset), so a host without gcc/cc or
+      # json-c names SKIPPED-c-compile-cost instead of failing the push.
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
-          bash -c 'make --no-print-directory clang-format-check && make --no-print-directory clang-tidy-check' --
+          bash -c 'make --no-print-directory clang-format-check &&
+          make --no-print-directory clang-tidy-check &&
+          make --no-print-directory c-compile-cost' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h))$
+        files: ^(Makefile|\.(clang-format|clang-tidy)|src/.*\.(c|h)|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.c)$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
