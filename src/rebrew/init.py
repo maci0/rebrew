@@ -466,7 +466,7 @@ def _prune_stale_scaffold(
     return kept
 
 
-def _copy_agent_skills(dest: Path, target_name: str) -> None:
+def _copy_agent_skills(dest: Path, target_name: str, *, json_output: bool = False) -> None:
     """Write the packaged agent-skills into *dest*/.agents/skills (see
     :func:`agent_skill_files`)."""
     files = agent_skill_files(target_name)
@@ -521,7 +521,7 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
                 dest, {f".agents/skills/{rel}": data for rel, data in rendered.items()}
             )
 
-    if written:
+    if written and not json_output:
         console.print("[green]Created .agents/skills/[/] (workflow instructions)")
     if not written and refused:
         console.print(
@@ -637,7 +637,8 @@ def _link_toolchain(
             "into place by hand and re-run without --link-tools-from.",
             json_mode=json_output,
         )
-    console.print(f"[green]Linked toolchain/{rel} -> {source}[/]")
+    if not json_output:
+        console.print(f"[green]Linked toolchain/{rel} -> {source}[/]")
     return target
 
 
@@ -1512,10 +1513,11 @@ def main(
                 json_mode=json_output,
             )
         if guess != compiler_profile:
-            console.print(
-                f"[green]guessed compiler[/green] {guess} "
-                f"(detected {guess_tc.family} {guess_tc.version_hint or ''})"
-            )
+            if not json_output:
+                console.print(
+                    f"[green]guessed compiler[/green] {guess} "
+                    f"(detected {guess_tc.family} {guess_tc.version_hint or ''})"
+                )
             compiler_profile = guess
 
     # Look up compiler defaults for the profile (registry-merged, so every
@@ -1667,19 +1669,23 @@ def main(
         defaults=profile,
     )
     atomic_write_text(agents_path, agents_content, encoding="utf-8")
-    console.print(f"[green]Created {agents_path.name}[/] (project instructions)")
+    if not json_output:
+        console.print(f"[green]Created {agents_path.name}[/] (project instructions)")
 
     original_dir = cwd / "original"
     original_dir.mkdir(exist_ok=True)
-    console.print(f"[green]Created {original_dir.name}/[/] (Place your original binaries here)")
+    if not json_output:
+        console.print(f"[green]Created {original_dir.name}/[/] (Place your original binaries here)")
 
     src_dir = cwd / "src" / target_name
     src_dir.mkdir(parents=True, exist_ok=True)
-    console.print(f"[green]Created src/{target_name}/[/]")
+    if not json_output:
+        console.print(f"[green]Created src/{target_name}/[/]")
 
     bin_dir = cwd / "bin" / target_name
     bin_dir.mkdir(parents=True, exist_ok=True)
-    console.print(f"[green]Created bin/{target_name}/[/]")
+    if not json_output:
+        console.print(f"[green]Created bin/{target_name}/[/]")
 
     # Discovery inventory is written by intake/discover as
     # src/<target>/function_structure.json, no functions.txt scaffold.
@@ -1699,10 +1705,11 @@ def main(
         with metadata_write_lock(cwd, "rebrew-data.toml"):
             if not metadata_store(cwd / "rebrew-data.toml").exists():
                 save_data_metadata(cwd, {}, expected_hash=None)
-    console.print("[green]Created rebrew-functions.toml[/]")
-    console.print("[green]Created rebrew-data.toml[/]")
+    if not json_output:
+        console.print("[green]Created rebrew-functions.toml[/]")
+        console.print("[green]Created rebrew-data.toml[/]")
 
-    _copy_agent_skills(cwd, target_name)
+    _copy_agent_skills(cwd, target_name, json_output=json_output)
 
     principles_src = _require_packaged_asset(_PRINCIPLES_SRC)
     principles_dest = cwd / "PRINCIPLES.md"
@@ -1715,14 +1722,16 @@ def main(
             principles_src.read_bytes(),
             mode=principles_src.stat().st_mode & 0o777,
         )
-        console.print("[green]Created PRINCIPLES.md[/] (Project design principles)")
+        if not json_output:
+            console.print("[green]Created PRINCIPLES.md[/] (Project design principles)")
 
     if install_wibo:
         from rebrew.wibo import download_wibo
 
         wibo_path = cwd / "tools" / "wibo"
         tag_name = download_wibo(wibo_path)
-        console.print(f"[green]Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}[/]")
+        if not json_output:
+            console.print(f"[green]Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}[/]")
 
     linked_toolchain: Path | None = None
     if toolchain_dir is not None:
@@ -1731,8 +1740,9 @@ def main(
     completion_paths: list[Path] = []
     if write_completion_scripts:
         completion_paths = _write_completion_scripts(cwd)
-        for p in completion_paths:
-            console.print(f"[green]Created {p.relative_to(cwd)}[/] (source this for completions)")
+        if not json_output:
+            for p in completion_paths:
+                console.print(f"[green]Created {p.relative_to(cwd)}[/] (source this for completions)")
 
     # The TOML is the "already initialized" guard, so it is written after
     # every fallible step (wibo download, toolchain link, completion render),
@@ -1754,7 +1764,8 @@ def main(
         pass
 
     atomic_write_text(toml_path, toml_content, encoding="utf-8")
-    console.print(f"[green]Created {toml_path.name}[/]")
+    if not json_output:
+        console.print(f"[green]Created {toml_path.name}[/]")
 
     # Wizard-only: report the toolchain image state (present/build command)
     # right after the project is written.  Non-wizard runs stay untouched.
