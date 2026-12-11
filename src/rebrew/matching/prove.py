@@ -769,8 +769,8 @@ def _run_simulation(
         when=angr.BP_AFTER,
         action=_check_address_coverage,
     )
-    sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
-    sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
+    sm = proj.factory.simgr(state, save_unconstrained=True)
+    sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))
 
     # Step-based timeout: angr's broad except handlers swallow SIGALRM,
     # so we step manually and check the monotonic clock each iteration
@@ -1106,7 +1106,7 @@ def prove_equivalence(
         scratch registers.
         """
         convention = cc_cls(proj.arch)
-        state: angr.SimState[Any, Any] = proj.factory.call_state(  # type: ignore[no-untyped-call]
+        state: angr.SimState[Any, Any] = proj.factory.call_state(
             0,
             *call_args,
             cc=convention,
@@ -1310,7 +1310,7 @@ def prove_equivalence(
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            return self.state.solver.BVS("external_ret", 32)  # type: ignore[no-untyped-call]
+            return self.state.solver.BVS("external_ret", 32)
 
     class RefuseUnmodelledImport(angr.SimProcedure):
         """An import nothing models: what it writes or changes is unknown, so the state
@@ -1392,7 +1392,7 @@ def prove_equivalence(
     state_comp = _setup_state(proj_comp)
     for state in (state_orig, state_comp):
         for iat_addr, stub_addr in iat_stub_map_orig.items():
-            state.memory.store(iat_addr, claripy.BVV(stub_addr, 32), endness="Iend_LE")  # type: ignore[no-untyped-call]
+            state.memory.store(iat_addr, claripy.BVV(stub_addr, 32), endness="Iend_LE")
 
     # Apply user-specified argument constraints to reduce path explosion.  ONE
     # symbol table for both states: fresh per-state field symbols made the two

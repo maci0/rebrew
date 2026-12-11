@@ -62,7 +62,7 @@ lazy import os
 try:
     import fcntl
 except ImportError:
-    fcntl = None  # type: ignore[assignment]
+    fcntl = None
 import re
 import threading
 from collections import OrderedDict

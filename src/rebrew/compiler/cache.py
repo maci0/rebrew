@@ -161,7 +161,7 @@ def mib_or_zero(byte_count: int) -> float:
         return 0.0
 
 
-class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
+class NoPickleDisk(diskcache.Disk):
     """diskcache Disk that never pickle-deserializes keys or values.
 
     Upstream diskcache (≤5.6.3, GHSA-w8v5-vhqr-4h9v) calls ``pickle.load`` on
@@ -186,9 +186,9 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
         # bool is an int subclass but type() identity excludes it, matching
         # Disk.put's own branches (str/int-in-range/float/bytes only).
         if type(key) is bytes or type(key) is str or type(key) is float:
-            return super().put(key)  # type: ignore[no-any-return]
+            return super().put(key)
         if type(key) is int and -9223372036854775808 <= key <= 9223372036854775807:
-            return super().put(key)  # type: ignore[no-any-return]
+            return super().put(key)
         raise TypeError(
             f"NoPickleDisk refuses non-primitive keys ({type(key).__name__}); "
             "encode to str or bytes before caching"
@@ -203,7 +203,7 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
                 f"NoPickleDisk refuses non-primitive values ({type(value).__name__}); "
                 "encode to bytes before caching"
             )
-        return super().store(value, read, key=key)  # type: ignore[no-any-return]
+        return super().store(value, read, key=key)
 
     def fetch(self, mode: int, filename: str | None, value: object, read: bool) -> object:
         """Fetch a stored value, refusing MODE_PICKLE rows (mode 4)."""

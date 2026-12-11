@@ -1449,7 +1449,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 _invocation_json_mode = bool(ctx.params["json_output"])
         return original_invoke(ctx)
 
-    cmd.invoke = invoke  # type: ignore[method-assign]
+    cmd.invoke = invoke
     original_parse_for_output = cmd.parse_args
 
     def parse_args_for_output(ctx: TyperContext, args: list[str]) -> list[str]:
@@ -1461,7 +1461,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             args = _help_args(cmd, args, ctx)
         return original_parse_for_output(ctx, args)
 
-    cmd.parse_args = parse_args_for_output  # type: ignore[method-assign]
+    cmd.parse_args = parse_args_for_output
     if not getattr(cmd.format_help, "_rebrew_rich_help_hook", False):
         original_format_help = cmd.format_help
 
@@ -1470,7 +1470,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             original_format_help(ctx, formatter)
 
         _format_help_with_rich.__dict__["_rebrew_rich_help_hook"] = True
-        cmd.format_help = _format_help_with_rich  # type: ignore[method-assign]
+        cmd.format_help = _format_help_with_rich
     cmd.context_settings.setdefault("help_option_names", ["--help", "-h"])
     target_option = next(
         (
@@ -1554,7 +1554,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                     raise
                 _list_targets(ctx, argv[:-1])
 
-        cmd.parse_args = parse_args  # type: ignore[method-assign]
+        cmd.parse_args = parse_args
         cmd.__dict__["_rebrew_target_listing"] = True
     for key, flags in (
         ("version", ("--version",)),
@@ -1577,7 +1577,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             option.metavar = ""
         return option
 
-    cmd.get_help_option = get_help_option  # type: ignore[method-assign]
+    cmd.get_help_option = get_help_option
     for param in cmd.params:
         if isinstance(param, TyperOption) and param.metavar is None:
             if param.is_flag and not param.count:
@@ -1728,7 +1728,7 @@ def exit_130_on_interrupt(cmd: TyperBaseCommand) -> TyperBaseCommand:
             _report_interrupt()
             raise SystemExit(EXIT_INTERRUPTED) from None
 
-    cmd.invoke = invoke  # type: ignore[method-assign]
+    cmd.invoke = invoke
     return cmd
 
 
