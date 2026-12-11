@@ -29,7 +29,7 @@ vm.runInThisContext(withoutBoot, { filename: "app.js" });
 
 assert.equal(
 	globalThis.PAGE_STEP,
-	100,
+	25,
 	"PAGE_STEP published for the module chunk",
 );
 assert.equal(
@@ -92,5 +92,5 @@ const params = new URLSearchParams({
 	limit: String(globalThis.PAGE_STEP),
 	offset: "0",
 });
-assert.equal(params.get("limit"), "100");
+assert.equal(params.get("limit"), "25");
 assert.equal(globalThis.$("target").value, "t.exe");
