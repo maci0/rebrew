@@ -85,10 +85,14 @@ def _is_bumped_past(version: str, last: str) -> bool:
 
 
 def _release_segments(version: str) -> list[int]:
-    """Return the leading numeric segments of a version string."""
+    """Return the leading numeric segments of a version string.
+
+    ASCII decimal digits only: ``"١".isdigit()`` is true and ``int("١")``
+    is 1, so a non-ASCII spelling would invent a bump past the last tag.
+    """
     segments: list[int] = []
     for part in version.split("."):
-        if not part.isdigit():
+        if not part.isascii() or not part.isdigit():
             break
         segments.append(int(part))
     return segments

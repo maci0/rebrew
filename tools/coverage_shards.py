@@ -310,7 +310,7 @@ def _shard_records(out_dir: Path) -> list[Path]:
     return sorted(
         record
         for record in out_dir.glob("junit-*.xml")
-        if record.stem.removeprefix("junit-").isdigit()
+        if ((suffix := record.stem.removeprefix("junit-")).isascii() and suffix.isdigit())
     )
 
 
@@ -337,7 +337,10 @@ def _timing_records(out_dir: Path) -> list[Path]:
     return sorted(
         record
         for record in out_dir.glob("junit-*.xml")
-        if record.stem.removeprefix("junit-").isdigit() or record.name in _TIMING_RECORDS
+        if (
+            ((suffix := record.stem.removeprefix("junit-")).isascii() and suffix.isdigit())
+            or record.name in _TIMING_RECORDS
+        )
     )
 
 
@@ -517,6 +520,11 @@ def main() -> int:
     shard_env = {**os.environ, "PYTHONOPTIMIZE": "0"}
     if args.shards < 1:
         parser.error("--shards must be at least 1")
+    # ``type=float`` accepts nan/inf/-1: nan comparisons never clear a
+    # floor, negatives make any coverage "pass", and values above 100
+    # always fail. Refuse those before spawning shards.
+    if not math.isfinite(args.fail_under) or args.fail_under < 0 or args.fail_under > 100:
+        parser.error("--fail-under must be a finite percentage in 0..100")
     root = _project_root()
     out_dir = args.out_dir if args.out_dir.is_absolute() else root / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -204,11 +204,15 @@ def normalize_name(name: str) -> str:
 # Byte delta parsing
 # ---------------------------------------------------------------------------
 
-# Patterns for extracting byte delta from BLOCKER annotations
+# Patterns for extracting byte delta from BLOCKER annotations.
+# ASCII ``[0-9]`` only: ``re`` ``\d`` matches Arabic-Indic digits, and
+# ``int("٢")`` is 2, so a hand-edited ``٢B diff`` would invent a 2-byte delta.
 # Matches: "2B diff", "24B diff:", "1B diff:", "(2B diff)"
-_DELTA_PATTERN_DIFF = re.compile(r"(?<!\d)(\d++)\s*+B?\s*+(?:byte[s]?)?\s*+diff", re.IGNORECASE)
+_DELTA_PATTERN_DIFF = re.compile(
+    r"(?<![0-9])([0-9]++)\s*+B?\s*+(?:byte[s]?)?\s*+diff", re.IGNORECASE
+)
 # Matches: "XB vs YB" → delta = abs(X - Y)
-_DELTA_PATTERN_VS = re.compile(r"(?<!\d)(\d++)\s*+B\s*+vs\s*+(\d++)\s*+B", re.IGNORECASE)
+_DELTA_PATTERN_VS = re.compile(r"(?<![0-9])([0-9]++)\s*+B\s*+vs\s*+([0-9]++)\s*+B", re.IGNORECASE)
 #: No real function extent exceeds 2**63 bytes; checking digit count first
 #: keeps ``int()`` off unbounded strings (it raises past the interpreter limit
 #: on a hand-edited blocker annotation).
@@ -217,8 +221,8 @@ _MAX_DELTA_DIGITS = len(str(_MAX_DELTA))
 
 
 def _bounded_int(digits: str) -> int | None:
-    """``int(digits)`` when it fits a signed 64-bit byte count, else None."""
-    if len(digits) > _MAX_DELTA_DIGITS:
+    """``int(digits)`` when it fits a signed 64-bit ASCII byte count, else None."""
+    if not digits.isascii() or not digits.isdigit() or len(digits) > _MAX_DELTA_DIGITS:
         return None
     value = int(digits)
     return value if value <= _MAX_DELTA else None

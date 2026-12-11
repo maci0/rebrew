@@ -1556,12 +1556,14 @@ def collect_status(
         score = info_get("similarity")
         if score is not None and effective == ann_status:
             # Hand-edited non-finite/non-numeric similarity: one NaN poisons
-            # the mean and breaks JSON output (allow_nan=False).
+            # the mean and breaks JSON output (allow_nan=False). Out-of-range
+            # values (metadata field is 0..100) would invent a mean no stored
+            # verdict could produce — e.g. 500 beside 50 averages to 275.
             try:
                 score_value = float(score)
             except TypeError, ValueError, OverflowError:
                 score_value = math.nan
-            if math.isfinite(score_value):
+            if math.isfinite(score_value) and 0.0 <= score_value <= 100.0:
                 similarity_values.setdefault(effective, []).append(score_value)
 
         raw_size = info_get("size")
