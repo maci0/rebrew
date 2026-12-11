@@ -2050,8 +2050,15 @@ _BODY_SCAN_RE = re.compile(
 )
 
 
-def _blank_top_level_bodies(source: str) -> str | None:
-    """Blank top-level function bodies and large multi-element initializers, preserving line numbers."""
+def blank_top_level_bodies(source: str) -> str | None:
+    """Blank top-level function bodies and large multi-element initializers, preserving line numbers.
+
+    Tracks balanced ``#if``/``#elif``/``#else``/``#endif`` brace depths so files
+    with conditional blocks still skeletonize cleanly. Returns ``None`` if
+    braces are unbalanced (caller falls back to full source). Preserves any
+    block containing ``ADDRESS:`` or ``extern``, unbalanced conditional branches,
+    and zero-initializer candidates (initializers without commas or <= 32 chars).
+    """
     cached = recall_source_value("skeleton_memo", source)
     if cached is not None:
         return None if cached is False else cached
@@ -2160,7 +2167,7 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     if cached is not None:
         return list(cached)
     try:
-        parse_input = _blank_top_level_bodies(source) if len(source) > 512 else None
+        parse_input = blank_top_level_bodies(source) if len(source) > 512 else None
         trees = _function_trees(parse_input if parse_input is not None else source)
     except ImportError:
         return []
@@ -2780,7 +2787,7 @@ def find_extern_variables(
         return [ExternVar(*fields) for fields in cached]
     try:
         cached_skeleton = (
-            _blank_top_level_bodies(source)
+            blank_top_level_bodies(source)
             if len(source) > 1024
             else recall_source_value("skeleton_memo", source)
         )
@@ -3898,7 +3905,7 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
     by_line_all: dict[int, dict[str, str]] = {}
     # (name, line) -> first start byte, ordered as find_c_function_definitions orders its memo.
     sites: dict[tuple[str, int], int] = {}
-    parse_input = _blank_top_level_bodies(source) if len(source) > 512 else None
+    parse_input = blank_top_level_bodies(source) if len(source) > 512 else None
     trees = list(_function_trees(parse_input if parse_input is not None else source))
     if (
         parse_input is not None

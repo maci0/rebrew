@@ -582,8 +582,9 @@ class TestNoConfig:
         monkeypatch.chdir(tmp_path)  # no rebrew-project.toml here
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 2
-        assert "rebrew-project.toml" in result.output
-        assert "rebrew lint path/to/file.c" in result.output
+        flat = " ".join(result.output.split())
+        assert "rebrew-project.toml" in flat
+        assert "rebrew lint path/to/file.c" in flat
 
     def test_bare_lint_with_a_broken_config_exits_2(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -600,7 +601,8 @@ class TestNoConfig:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 2, result.output
-        assert "rebrew lint path/to/file.c" in result.output
+        flat = " ".join(result.output.split())
+        assert "rebrew lint path/to/file.c" in flat
         assert "x.c" not in result.output
 
     def test_bare_lint_without_config_json_envelope(

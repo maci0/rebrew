@@ -32,6 +32,7 @@ from rebrew.lint.metadata_rules import (
 )
 lazy import rebrew.metadata.bindings as _bindings
 lazy from rebrew.c_syntax.parser import (
+    blank_top_level_bodies,
     find_c_function_definitions,
     find_declarator_identifier,
     find_extern_variables,
@@ -608,114 +609,11 @@ def check_E023_naked_asm(
     )
 
 
-_BODY_BLANK_RE = re.compile(
-    r'(?://[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|"(?:[^"\\]++|\\.)*+"|\'(?:[^\'\\]++|\\.)*+\')'
-    r"|#[ \t]*+(?:(if|ifdef|ifndef|elif|else|endif)\b)?[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+"
-    r"|([{}])"
-)
 _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
     ("size", "SIZE"),
     ("section", "SECTION"),
     ("note", "NOTE"),
 )
-
-
-def _blank_c_bodies(source: str) -> str | None:
-    """Blank top-level function bodies and large multi-element initializers, caching in skeleton_memo."""
-    cached = _recall_source_value("skeleton_memo", source)
-    if cached is not None:
-        return None if cached is False else cached
-    if "{" not in source:
-        _store_source_value("skeleton_memo", source, source)
-        return source
-    depth = 0
-    body_start = -1
-    body_pp_depth = 0
-    body_pp_ok = True
-    is_init = False
-    out: list[str] = []
-    last = 0
-    pp_stack: list[tuple[int, list[int], bool]] = []
-    for match in _BODY_BLANK_RE.finditer(source):
-        li = match.lastindex
-        if li is None:
-            continue
-        if li == 1:
-            kw = match.group(1)
-            if kw in ("if", "ifdef", "ifndef"):
-                pp_stack.append((depth, [], False))
-            elif kw in ("elif", "else") and pp_stack:
-                entry_d, ends, _has_else = pp_stack[-1]
-                ends.append(depth)
-                if kw == "else":
-                    pp_stack[-1] = (entry_d, ends, True)
-                depth = entry_d
-                if len(pp_stack) <= body_pp_depth:
-                    body_pp_ok = False
-            elif kw == "endif" and pp_stack:
-                entry_d, ends, has_else = pp_stack.pop()
-                ends.append(depth)
-                if not has_else:
-                    ends.append(entry_d)
-                if len(set(ends)) != 1 or len(pp_stack) < body_pp_depth:
-                    body_pp_ok = False
-                depth = ends[0]
-            continue
-        if match.group(2) == "{":
-            if depth == 0:
-                idx = match.start() - 1
-                while idx >= 0 and source[idx] in " \t\r\n":
-                    idx -= 1
-                if idx >= 0 and source[idx] == ")":
-                    body_start = match.end()
-                    body_pp_depth = len(pp_stack)
-                    body_pp_ok = True
-                    is_init = False
-                elif idx >= 0 and source[idx] == "=":
-                    body_start = match.end()
-                    body_pp_depth = len(pp_stack)
-                    body_pp_ok = True
-                    is_init = True
-                else:
-                    body_start = -1
-            depth += 1
-        else:
-            if depth <= 0:
-                _store_source_value("skeleton_memo", source, False)
-                return None
-            depth -= 1
-            if depth == 0 and body_start >= 0:
-                end = match.start()
-                if not body_pp_ok or len(pp_stack) != body_pp_depth:
-                    body_start = -1
-                    continue
-                body = source[body_start:end]
-                if is_init:
-                    if len(body) <= 32 or "," not in body or "ADDRESS:" in body:
-                        body_start = -1
-                        continue
-                    out.append(source[last:body_start])
-                    nl_count = body.count("\n")
-                    out.append("1" + ("\n" * nl_count) if nl_count else "1")
-                else:
-                    if "ADDRESS:" in body or "extern" in body:
-                        body_start = -1
-                        continue
-                    out.append(source[last:body_start])
-                    nl_count = body.count("\n")
-                    out.append("\n" * nl_count if nl_count else " ")
-                last = end
-                body_start = -1
-    if depth != 0:
-        _store_source_value("skeleton_memo", source, False)
-        return None
-    if not out:
-        _store_source_value("skeleton_memo", source, source)
-        return source
-    out.append(source[last:])
-    skeleton = "".join(out)
-    _store_source_value("skeleton_memo", source, skeleton)
-    return skeleton
 
 
 def check_W020_asm_dump(
@@ -763,7 +661,7 @@ def check_W020_asm_dump(
     parsed = b""
     try:
         cached_skeleton = (
-            _blank_c_bodies(source)
+            blank_top_level_bodies(source)
             if len(source) > 1024
             else _recall_source_value("skeleton_memo", source)
         )
@@ -1200,7 +1098,7 @@ def check_W022_zero_init_bss(
             if not _needs_w022_parse(source):
                 return
             if len(source) > 1024:
-                sk = _blank_c_bodies(source)
+                sk = blank_top_level_bodies(source)
                 text = sk if isinstance(sk, str) else source
             else:
                 text = source
