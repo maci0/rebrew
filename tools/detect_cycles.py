@@ -97,7 +97,7 @@ def _unparseable_modules(root: str) -> list[str]:
     package_root = str(Path(root).parent)
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
-        for file in sorted(files):
+        for file in files:
             if not file.endswith(".py"):
                 continue
             path = Path(dirpath) / file
@@ -126,7 +126,7 @@ def detect_cycles(root: str) -> list[list[str]]:
     edges: dict[str, set[str]] = defaultdict(set)
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
-        for file in sorted(files):
+        for file in files:
             if not file.endswith(".py"):
                 continue
             path = Path(dirpath) / file
