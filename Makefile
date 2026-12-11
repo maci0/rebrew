@@ -399,7 +399,7 @@ ensure-resembl: ensure-uv
 	    if [ -z "$$common" ]; then \
 	      common=$$(git rev-parse --git-common-dir 2>/dev/null || true); \
 	      if [ -n "$$common" ] && [ "$${common#/}" = "$$common" ]; then \
-	        common=$$(CDPATH= cd -- "$$common" && pwd); \
+	        common=$$(CDPATH='' cd -- "$$common" && pwd); \
 	      fi; \
 	    fi; \
 	    case "$$common" in \
@@ -407,7 +407,7 @@ ensure-resembl: ensure-uv
 	      *) main="" ;; \
 	    esac; \
 	    if [ -n "$$main" ]; then \
-	      candidate=$$(CDPATH= cd -- "$$main/.." && pwd)/resembl; \
+	      candidate=$$(CDPATH='' cd -- "$$main/.." && pwd)/resembl; \
 	      if [ "$$candidate" != "$(RESEMBL_DIR)" ] && [ -e "$$candidate/pyproject.toml" ]; then \
 	        head_sha=$$(git -C "$$candidate" rev-parse HEAD 2>/dev/null || true); \
 	        if [ "$$head_sha" = "$(RESEMBL_SHA)" ]; then \
@@ -490,7 +490,7 @@ warn-resembl: ensure-uv
 	    if [ -z "$$common" ]; then \
 	      common=$$(git rev-parse --git-common-dir 2>/dev/null || true); \
 	      if [ -n "$$common" ] && [ "$${common#/}" = "$$common" ]; then \
-	        common=$$(CDPATH= cd -- "$$common" && pwd); \
+	        common=$$(CDPATH='' cd -- "$$common" && pwd); \
 	      fi; \
 	    fi; \
 	    case "$$common" in \
@@ -498,7 +498,7 @@ warn-resembl: ensure-uv
 	      *) main="" ;; \
 	    esac; \
 	    if [ -n "$$main" ]; then \
-	      candidate=$$(CDPATH= cd -- "$$main/.." && pwd)/resembl; \
+	      candidate=$$(CDPATH='' cd -- "$$main/.." && pwd)/resembl; \
 	      if [ "$$candidate" != "$(RESEMBL_DIR)" ] && [ -e "$$candidate/pyproject.toml" ]; then \
 	        head_sha=$$(git -C "$$candidate" rev-parse HEAD 2>/dev/null || true); \
 	        if [ "$$head_sha" = "$(RESEMBL_SHA)" ]; then \

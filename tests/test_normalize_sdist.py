@@ -234,6 +234,25 @@ class TestNormalizeWheel:
         assert again.returncode == 0, again.stderr
         assert first.read_bytes() == second.read_bytes()
 
+    def test_archive_comment_cleared(self, tmp_path: Path) -> None:
+        """EOCD ZipFile.comment must not survive normalize.
+
+        A builder-set archive comment (distinct from per-entry comments)
+        would make two otherwise-identical wheels disagree; the rewrite
+        pins it empty alongside the per-entry fields.
+        """
+        commented, plain = tmp_path / "commented.whl", tmp_path / "plain.whl"
+        with zipfile.ZipFile(commented, "w") as zf:
+            zf.comment = b"builder-host archive comment\n"
+            zf.writestr("rebrew/a.py", b"print('a')\n")
+        with zipfile.ZipFile(plain, "w") as zf:
+            zf.writestr("rebrew/a.py", b"print('a')\n")
+
+        assert _run(commented, plain).returncode == 0
+        with zipfile.ZipFile(commented) as zf:
+            assert zf.comment == b""
+        assert commented.read_bytes() == plain.read_bytes()
+
     def test_metadata_normalized_and_contents_kept(self, tmp_path: Path) -> None:
         wheel = tmp_path / "pkg.whl"
         _write_wheel(wheel, mode=0o600, date=(2020, 1, 2, 3, 4, 6), reverse=True)

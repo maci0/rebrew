@@ -1018,6 +1018,14 @@ class TestCiPins:
         assert "REUSED-resembl:" in text
         assert "primary-checkout sibling" in text
         assert text.index("REUSED-resembl:") < text.index("for ((attempt = 1;")
+        # Empty CDPATH must be CDPATH='' (shellcheck SC1007 under enable=all);
+        # CDPATH= with a trailing space fails the pre-commit shellcheck gate.
+        # Keep the Makefile sibling-suggest recipes in the same spelling.
+        assert "CDPATH=''" in text
+        assert "CDPATH= " not in text
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        assert "CDPATH=''" in makefile
+        assert "CDPATH= " not in makefile
         # The dest refusal is the stronger guard: a caller that would rm -rf
         # something that is not a resembl checkout is refused whatever the
         # host has installed, so it cannot be pre-empted by a missing binary.
@@ -5728,6 +5736,30 @@ unshare() {
         assert "shellcheck --version" in pre_commit_job, (
             "CI must probe shellcheck after installing it or the hook skips green"
         )
+
+    def test_tools_shell_scripts_pass_shellcheck_enable_all(self) -> None:
+        """Every tools/*.sh must pass shellcheck under .shellcheckrc enable=all.
+
+        CI's pre-commit job installs shellcheck and runs the hook on these
+        files; a local SC1007/SC2312 slip would turn that gate red after push.
+        Skip when shellcheck is absent (the hook itself skips the same way).
+        """
+        shellcheck = shutil.which("shellcheck")
+        if shellcheck is None:
+            pytest.skip("shellcheck not on PATH (CI installs it)")
+        scripts = sorted((ROOT / "tools").glob("*.sh"))
+        assert scripts, "expected tools/*.sh helpers"
+        result = subprocess.run(
+            [shellcheck, "-x", *map(str, scripts)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+            cwd=ROOT,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
     def test_shell_syntax_hook_covers_makefile_and_uv_env(self) -> None:
         """Recipes and workflow/action run blocks parse locally, or the defect ships.

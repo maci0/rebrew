@@ -76,7 +76,8 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
   if [[ -z "${common}" ]]; then
     common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
     if [[ -n "${common}" && "${common}" != /* ]]; then
-      common="$(CDPATH= cd -- "${common}" && pwd)"
+      # CDPATH='' (not CDPATH=): shellcheck SC1007 under enable=all.
+      common="$(CDPATH='' cd -- "${common}" && pwd)"
     fi
   fi
   main=""
@@ -85,8 +86,12 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
     *) main="" ;;
   esac
   if [[ -n "${main}" ]]; then
-    candidate="$(CDPATH= cd -- "${main}/.." && pwd)/resembl"
-    dest_abs="$(CDPATH= cd -- "$(dirname -- "${dest}")" && pwd)/$(basename -- "${dest}")"
+    candidate="$(CDPATH='' cd -- "${main}/.." && pwd)/resembl"
+    # Split dirname/basename out of the cd subshell: nested $(...) inside
+    # $(cd && pwd) trips shellcheck SC2312 under enable=all.
+    dest_dir="$(dirname -- "${dest}")"
+    dest_base="$(basename -- "${dest}")"
+    dest_abs="$(CDPATH='' cd -- "${dest_dir}" && pwd)/${dest_base}"
     if [[ "${candidate}" != "${dest_abs}" && -e "${candidate}/pyproject.toml" ]]; then
       head_sha="$(git -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
       if [[ "${head_sha}" == "${want_sha}" ]]; then

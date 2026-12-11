@@ -205,6 +205,10 @@ def normalize_wheel(path: Path, epoch: int) -> None:
             compression=zipfile.ZIP_DEFLATED,
             compresslevel=_ZIP_COMPRESS_LEVEL,
         ) as dst:
+            # Explicit empty EOCD comment: a builder-set ZipFile.comment
+            # would otherwise survive a rewrite that only resets per-entry
+            # fields, and two hosts with different comments would disagree.
+            dst.comment = b""
             for name, data, source_mode in entries:
                 is_dir = name.endswith("/")
                 info = zipfile.ZipInfo(filename=name, date_time=date_time)
