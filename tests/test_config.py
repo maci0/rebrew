@@ -1,6 +1,7 @@
 """Tests for the config loader and multi-target support."""
 
 import warnings
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,13 @@ from rebrew.errors import RebrewError
 # ---------------------------------------------------------------------------
 # Helper: create a temp rebrew-project.toml and return the root dir
 # ---------------------------------------------------------------------------
+
+
+@cache
+def _config_md_refusals() -> str:
+    """Refusal list in docs/CONFIG.md; parametrized cases re-read the same file."""
+    text = (Path(__file__).resolve().parents[1] / "docs" / "CONFIG.md").read_text(encoding="utf-8")
+    return text.split("A malformed entry fails the config load", 1)[1].split("\n\n")[0]
 
 
 NFC_NAME = "caf\u00e9"
@@ -658,10 +666,7 @@ ignored_symbols = "_bad"
         root = _make_project(tmp_path, toml)
         with pytest.raises(ConfigError, match=key):
             load_config(root)
-        config_md = (Path(__file__).resolve().parents[1] / "docs" / "CONFIG.md").read_text(
-            encoding="utf-8"
-        )
-        refusals = config_md.split("A malformed entry fails the config load", 1)[1].split("\n\n")[0]
+        refusals = _config_md_refusals()
         assert f"`{key}`" in refusals
 
     def test_wrong_mapping_type_raises(self, tmp_path: Path) -> None:

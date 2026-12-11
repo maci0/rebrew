@@ -3383,8 +3383,8 @@ class TestCiPins:
             in _uv_env_action_text()
         )
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
-            ROOT / ".pre-commit-config.yaml"
-        ).read_text(encoding="utf-8")
+            _pre_commit_config_text()
+        )
         uv_lines = [
             line.strip()
             for line in text.splitlines()
@@ -5097,9 +5097,7 @@ class TestCiPins:
             "platforms installs the pin on its Linux leg only (helper is "
             "Debian-scoped; macos/windows legs take flirt wheels)"
         )
-        sync_yml = (ROOT / ".github" / "workflows" / "toolchain-sync.yml").read_text(
-            encoding="utf-8"
-        )
+        sync_yml = _sync_yml_text()
         assert "bash tools/ci_uv_sync.sh" in sync_yml
         assert sync_yml.count("bash tools/ci_install_rust.sh") == 1, (
             "toolchain-sync must install the pinned Rust before uv sync"
@@ -7879,9 +7877,7 @@ unshare() {
         # other native compile that shares the same rule.
         assert "native_compiler_env" in shipped_src
         assert '"TZ": "UTC"' not in shipped_src
-        assert 'env["TZ"] = "UTC0"' in (ROOT / "src/rebrew/compiler/toolchain.py").read_text(
-            encoding="utf-8"
-        )
+        assert 'env["TZ"] = "UTC0"' in _repo_text(ROOT / "src/rebrew/compiler/toolchain.py")
         # The gate alone fails on warnings: a user's newer gcc or a json-c
         # header outside the system dirs must not fail the shipped build.
         assert "-Werror" in recipe

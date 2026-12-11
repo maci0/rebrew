@@ -433,7 +433,7 @@ def test_performance_doc_command_counts_match_the_sweeps() -> None:
     still named ``catalog`` after the sweep switched to the exporter then
     called ``build-db``.
     """
-    script = (ROOT / "tools" / "check_idempotency.py").read_text(encoding="utf-8")
+    script = _repo_text(ROOT / "tools" / "check_idempotency.py")
     tree = ast.parse(script)
     sweeps: dict[str, list[str]] = {}
     for node in tree.body:
@@ -445,7 +445,7 @@ def test_performance_doc_command_counts_match_the_sweeps() -> None:
         ):
             continue
         sweeps[node.targets[0].id] = [str(ast.literal_eval(e)) for e in node.value.elts]
-    prose = (ROOT / "docs" / "PERFORMANCE.md").read_text(encoding="utf-8")
+    prose = _repo_text(ROOT / "docs" / "PERFORMANCE.md")
 
     idempotency = prose.partition("## Idempotency\n")[2].split("\n## ", 1)[0]
     quoted = re.findall(r"\b(\d+|\w+) (?:mutating )?commands\b", idempotency)
@@ -534,7 +534,7 @@ def test_every_project_script_resolves() -> None:
     """
     import importlib
 
-    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    toml = _repo_text(ROOT / "pyproject.toml")
     entries = re.findall(r'^(rebrew(?:-[\w-]+)?) = "rebrew\.([\w.]+):([\w]+)"$', toml, re.M)
     assert entries, "no [project.scripts] entries found"
     for script, mod_path, attr in entries:
@@ -986,11 +986,28 @@ def test_no_module_imports_another_modules_private_name() -> None:
     )
 
 
+@cache
+def _defined_make_targets() -> frozenset[str]:
+    """Targets the Makefile defines; two doc gates re-scan the same 316KB body."""
+    return frozenset(_MAKE_TARGET_DEF_RE.findall(_makefile_text()))
+
+
+@cache
+def _simple_make_targets() -> frozenset[str]:
+    """Lowercase targets; .PHONY and help gates re-scan the same Makefile."""
+    return frozenset(_MAKE_SIMPLE_DEF_RE.findall(_makefile_text()))
+
+
+@cache
+def _help_listed_targets() -> frozenset[str]:
+    """Targets ``make help`` lists; scanned once beside the simple-def set above."""
+    return frozenset(_MAKE_HELP_LISTED_RE.findall(_makefile_text()))
+
+
 def _unknown_make_targets(docs: tuple[Path, ...]) -> tuple[list[str], int]:
     """Make targets ``docs`` name that the Makefile does not define, and how
     many target references were seen (so a stale regex cannot pass silently)."""
-    makefile = _makefile_text()
-    defined = set(_MAKE_TARGET_DEF_RE.findall(makefile))
+    defined = _defined_make_targets()
     unknown: list[str] = []
     named = 0
     for doc in docs:
@@ -1051,7 +1068,7 @@ def test_every_makefile_target_is_phony() -> None:
     block = _PHONY_BLOCK_RE.search(makefile)
     assert block is not None, "no .PHONY declaration in the Makefile"
     declared = set(block.group(1).replace("\\", " ").split())
-    defined = set(_MAKE_SIMPLE_DEF_RE.findall(makefile))
+    defined = set(_simple_make_targets())
     defined.discard("phony")
 
     missing = sorted(defined - declared)
@@ -1071,9 +1088,8 @@ def test_every_contributor_target_is_in_make_help() -> None:
 
     Check that every contributor target appears in that list.
     """
-    makefile = _makefile_text()
-    defined = set(_MAKE_SIMPLE_DEF_RE.findall(makefile))
-    listed = set(_MAKE_HELP_LISTED_RE.findall(makefile))
+    defined = _simple_make_targets()
+    listed = _help_listed_targets()
     public = {
         name
         for name in defined
