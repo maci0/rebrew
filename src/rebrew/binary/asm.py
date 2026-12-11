@@ -618,18 +618,42 @@ def disassembled_extent_window(cfg: ProjectConfig, va: int) -> tuple[list[Any], 
     try:
         kind = None
         extent: int | None = None
-        extent_kind = _binary_loader.function_extent_from_disasm(
-            cfg.target_binary, va, with_kind=True
-        )
-        if extent_kind is not None:
-            extent, kind = extent_kind
+        # One load serves extent and window slice: function_extent_from_disasm
+        # and extract_raw_bytes each re-enter load_binary for the same target.
+        # Fall back to the path seams when the loader is patched/mocked or
+        # the image cannot be parsed (tests stub those seams directly).
+        info: Any = None
+        raw: bytes = b""
+        try:
+            loaded = _binary_loader.load_binary(cfg.target_binary)
+            data = _binary_loader.extract_bytes_at_va(loaded, va, 65536, trim_padding=False)
+            if data:
+                info = loaded
+                from_bytes: Any = _binary_loader.function_extent_from_bytes(
+                    loaded, data, va, with_kind=True
+                )
+                if from_bytes is not None:
+                    extent, kind = from_bytes
+        except Exception:  # fall through to the path-based seams below
+            info = None
+            extent = None
+            kind = None
+        if info is None:
+            from_disasm: Any = _binary_loader.function_extent_from_disasm(
+                cfg.target_binary, va, with_kind=True
+            )
+            if from_disasm is not None:
+                extent, kind = from_disasm
         if (kind == "jmp" and extent is not None and extent <= 16) or (
             kind == "ret" and extent is not None
         ):
             window = extent
         else:
             window = min(max(extent or 0, 48) + 96, 256)
-        raw = _binary_loader.extract_raw_bytes(cfg.target_binary, va, window)
+        if info is not None:
+            raw = _binary_loader.extract_bytes_at_va(info, va, window, trim_padding=False) or b""
+        else:
+            raw = _binary_loader.extract_raw_bytes(cfg.target_binary, va, window)
         if not raw:
             return [], None
 
@@ -833,7 +857,13 @@ def _hex_view(
     if resolve_strings:
         string_map = _build_string_map(bin_path, info=info)
 
-    data = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, size)
+    # Slice from the already-loaded image when present; extract_raw_bytes
+    # re-enters load_binary (stat + racy-fresh hash) for the same target.
+    data = (
+        _binary_loader.extract_bytes_at_va(info, va_int, size, trim_padding=False) or b""
+        if info is not None
+        else _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, size)
+    )
     if not data:
         raise ValueError(f"No code at VA 0x{va_int:08x} — address is outside the binary image")
     truncated = size > 0 and len(data) < size
@@ -896,7 +926,17 @@ def _hex_view(
         except Exception:  # lookbehind is best-effort
             logger.debug("lookbehind window probe failed", exc_info=True)
             pre_va = va_int - 12
-    pre_data = _binary_loader.extract_raw_bytes(cfg.target_binary, pre_va, size + (va_int - pre_va))
+    if info is not None:
+        pre_data = (
+            _binary_loader.extract_bytes_at_va(
+                info, pre_va, size + (va_int - pre_va), trim_padding=False
+            )
+            or b""
+        )
+    else:
+        pre_data = _binary_loader.extract_raw_bytes(
+            cfg.target_binary, pre_va, size + (va_int - pre_va)
+        )
     insn_list = [
         _LiteInsn(addr, sz, mnem, ops, pre_data[addr - pre_va : addr - pre_va + sz])
         for addr, sz, mnem, ops in md.disasm_lite(pre_data, pre_va)
@@ -904,7 +944,7 @@ def _hex_view(
     shown_offset = next((i for i, insn in enumerate(insn_list) if insn.address >= va_int), 0)
     shown = _hex_rows(insn_list[shown_offset:], shown_offset)
     if cs_arch == CS_ARCH_X86 and cs_mode == CS_MODE_32:
-        shown = _x86_hex_rows(data, va_int, cfg.target_binary, insn_list)
+        shown = _x86_hex_rows(data, va_int, cfg.target_binary, insn_list, info=info)
     # Trim the bleed window at the next function's start so a `ret`
     # from the neighbor never decides this function's convention.
     bleed_next = next_function_va(cfg, va_int)
@@ -919,18 +959,22 @@ def _hex_view(
     )
 
 
-def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> list[_HexRow]:
+def _x86_hex_rows(
+    data: bytes, va: int, binary: Path, insn_list: list[Any], *, info: Any | None = None
+) -> list[_HexRow]:
     """32-bit x86 rows of *data*: instructions and jump-table entries
     (:func:`rebrew.binary.cfg_ged.listing_items`), without undecodable bytes."""
 
     from rebrew.binary.cfg_ged import listing_items
 
     # One BinaryInfo for every jump-table probe; fall back when tests patch
-    # extract_raw_bytes over an unparseable fixture.
-    try:
-        info = _binary_loader.load_binary(binary)
-    except OSError, KeyError, ValueError:
-        info = None
+    # extract_raw_bytes over an unparseable fixture. The caller's loaded
+    # image is reused so the hex view does not re-enter load_binary.
+    if info is None:
+        try:
+            info = _binary_loader.load_binary(binary)
+        except OSError, KeyError, ValueError:
+            info = None
     read_image: ImageReader = (
         functools.partial(_binary_loader.extract_raw_bytes, binary)
         if info is None
@@ -1218,17 +1262,23 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
     if not arch.startswith("x86"):
         raise ValueError(f"--format cfg supports x86 targets only (target arch is {arch!r})")
 
-    extent = size or _cfg_extent(cfg, va_int)
-    if extent is None:
-        return _cfg_payload(va_int, 0, None, _CFG_NO_EXTENT_NOTE)
-
-    # One BinaryInfo for the body and every out-of-extent jump-table probe.
-    # Fall back to extract_raw_bytes when the image cannot be parsed (tests
-    # patch that helper and leave a truncated fixture on disk).
+    # One BinaryInfo for extent, body and every out-of-extent jump-table
+    # probe; _cfg_extent re-entered load_binary for the same target.
+    # Fall back to the path seams when the image cannot be parsed (tests
+    # patch those helpers and leave a truncated fixture on disk).
+    info = None
     try:
         info = _binary_loader.load_binary(cfg.target_binary)
     except OSError, KeyError, ValueError:
         info = None
+    if size:
+        extent = size
+    elif info is not None:
+        extent = _cfg_extent(cfg, va_int, info=info)
+    else:
+        extent = _cfg_extent(cfg, va_int)
+    if extent is None:
+        return _cfg_payload(va_int, 0, None, _CFG_NO_EXTENT_NOTE)
     if info is None:
         code = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, extent)
         read_image: ImageReader = functools.partial(
@@ -1288,7 +1338,7 @@ def _run_cfg_mode(
     _emit_cfg(payload, json_output)
 
 
-def _cfg_extent(cfg: ProjectConfig, va_int: int) -> int | None:
+def _cfg_extent(cfg: ProjectConfig, va_int: int, *, info: Any | None = None) -> int | None:
     """The function's byte extent: the disassembly walk, else the function-list size.
 
     The walk is preferred rather than the larger of the two.  A function-list
@@ -1307,7 +1357,12 @@ def _cfg_extent(cfg: ProjectConfig, va_int: int) -> int | None:
     """
     declared = _list_size_for(cfg, va_int)
     walked: int | None = None
-    if cfg.target_binary.exists():
+    if info is not None:
+        data = _binary_loader.extract_bytes_at_va(info, va_int, 65536, trim_padding=False)
+        if data:
+            from_bytes: Any = _binary_loader.function_extent_from_bytes(info, data, va_int)
+            walked = from_bytes if isinstance(from_bytes, int) else None
+    elif cfg.target_binary.exists():
         walked = _binary_loader.function_extent_from_disasm(cfg.target_binary, va_int)
     if walked:
         return walked
