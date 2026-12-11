@@ -2437,11 +2437,12 @@ def _clear_prove_counterexample(
     try:
         from rebrew.metadata.functions import load_metadata, remove_field
 
-        existing = (
+        entries = (
             function_entries
             if function_entries is not None
             else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-        ).get((ann.module, ann.va), {})
+        )
+        existing = entries.get((ann.module, ann.va), {})
         if str(existing.get("note", "")).startswith("prove: "):
             remove_field(cfg.metadata_dir, ann.va, "note", module=ann.module)
             # Keep a caller-supplied batch snapshot coherent for later calls.
@@ -2475,11 +2476,12 @@ def _record_prove_counterexample(
     try:
         from rebrew.metadata.functions import load_metadata, update_field
 
-        existing = (
+        entries = (
             function_entries
             if function_entries is not None
             else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-        ).get((ann.module, ann.va), {})
+        )
+        existing = entries.get((ann.module, ann.va), {})
         if existing.get("note"):
             return
         update_field(
@@ -2491,7 +2493,12 @@ def _record_prove_counterexample(
             updated_by="prove",
         )
         # Keep a caller-supplied batch snapshot coherent for later calls.
+        # update_field creates the entry when absent; publish it so the
+        # next candidate's clear/record sees the note it just wrote
+        # instead of re-reading the store (or missing a foreign note).
         existing["note"] = f"prove: {message}"
+        if function_entries is not None:
+            function_entries[ann.module, ann.va] = existing
     except Exception:  # best-effort; never fail the prove flow
         # Log failed NOTE writes so the missing record can be diagnosed.
         log.warning(
