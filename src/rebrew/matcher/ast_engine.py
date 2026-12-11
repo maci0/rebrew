@@ -104,10 +104,16 @@ def decode_source(source: bytes) -> str:
 
 
 def parse_c_ast(source: bytes | str) -> ts.Tree:
+    """Parse C source into a tree-sitter tree, memoized by source bytes.
+
+    ``str`` input goes through :func:`encode_source` first, so legacy bytes
+    survive the round-trip unchanged.
+    """
     if isinstance(source, str):
         source = encode_source(source)
     return _parse_c_ast_cached(source)
 
 
 def replace_node(source: bytes, node: ts.Node, replacement: bytes) -> bytes:
+    """Return *source* with the byte span of *node* replaced by *replacement*."""
     return source[: node.start_byte] + replacement + source[node.end_byte :]

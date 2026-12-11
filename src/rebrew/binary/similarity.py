@@ -3,9 +3,13 @@
 The binary-level analog of the per-function diff metrics: instead of scoring
 ONE function against the target (``rebrew similarity function``,
 ``rebrew diagnose near``, ``rebrew diff``),
-this aggregates the per-function structural signatures across EVERY function
+this aggregates the per-function structural signatures across every function
 of two binaries — the current project target vs another binary (a different
-game version, or a DLL+EXE pair sharing code).
+game version, or a DLL+EXE pair sharing code). A function whose bytes cannot
+be read or disassembled refuses the whole comparison: the CLI raises an
+error naming the missed addresses instead of scoring a partial side as a
+complete whole-binary comparison. (:func:`aggregate_similarity` itself still
+excludes ``signature is None`` rows; only the CLI loader refuses them.)
 
 For each function in binary A, the best-matching function in binary B is
 found from the same structural signatures ``rebrew similarity function`` and
@@ -742,7 +746,8 @@ app = typer.Typer(
         "[dim]Finds each function's best structural match with the size-less "
         "60/20/20 blend (histogram cosine, call agreement, branch agreement). "
         "Reports byte-weighted similarity and the lowest-scoring matches. "
-        "Requires the same architecture.[/dim]"
+        "Requires the same architecture. A function that cannot be read or "
+        "disassembled refuses the comparison instead of scoring a partial side.[/dim]"
     ),
 )
 

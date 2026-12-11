@@ -623,11 +623,13 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew toolchain smoke --json\n\n"
-        "Compiles a fixed probe in each selected image and compares masked object hashes with recorded expectations."
+        "Compiles a fixed probe in each selected image and compares masked object hashes with recorded expectations. A bare run skips withdrawn and image-less profiles; a named withdrawn profile is refused and a named image-less profile fails. A run that decides nothing (every target skipped) fails instead of passing."
     ),
 )
 def smoke_cmd(
-    name: str | None = typer.Argument(None, help="Toolchain name; all image-backed by default"),
+    name: str | None = typer.Argument(
+        None, help="Toolchain name; omitted runs the built-in smoke recipes"
+    ),
     print_goldens: bool = typer.Option(
         False,
         "--print-goldens",
@@ -646,6 +648,8 @@ def smoke_cmd(
     Deterministic inputs: a FIXED work directory and a FIXED source mtime (the object metadata embeds both the source path and its modification time; fresh writes would break the golden hashes).
 
     --print-goldens recomputes the masked hashes WITHOUT comparing, so a maintainer who bumps a pinned toolchain source (new tarball/snapshot) can refresh the recorded expectations: run it, verify the new hashes are stable across a second run, then paste them in. --fixture selects another profile's smoke inputs for a named new or overlay profile; it is only accepted with --print-goldens and never supplies an expected hash for that profile.
+
+    A bare run skips withdrawn profiles and profiles with neither an image nor a vendored host tree; an explicit NAME for a withdrawn profile is refused, and an explicit NAME with neither an image nor a host tree fails as infrastructure. A run that decides nothing (every target skipped) fails with exit 2 instead of passing.
     """
     import os
 
