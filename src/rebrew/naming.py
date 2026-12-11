@@ -148,7 +148,10 @@ def detect_unmatchable(
     # Scan only the function's OWN bytes: `raw` is padded to `max(size, 8)` so
     # a short prologue decodes, and scanning the padding let the FOLLOWING
     # function's first instruction (e.g. `bt`) mark ordinary C unmatchable.
-    scan = raw[:size] if size else raw
+    # ``size == 0`` (unknown extent) must not fall back to the padded buffer:
+    # ``if size else raw`` re-opened the padding window and falsely flagged
+    # the next function's ``bt``/``bts`` as this one's.
+    scan = raw[:size] if size > 0 else b""
     for insn in md.disasm(scan, va):
         mnem = insn.mnemonic
         if mnem in ("bt", "bts"):
