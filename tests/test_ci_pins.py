@@ -10173,6 +10173,23 @@ class TestBenchBuildModeGate:
         r"(?:(?:\S*/)?python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\b(?:\S*/)?python3?(?:\.\d+)*)\s+"
         r"(?:(?:-X\s+\S+|-W\s+\S+|-\S+|[\w.]+=)\s+)*?-\S*O\S*(?:\s|$)"
     )
+    # Explicit ``-O`` on an untimed path/versioned-interpreter command
+    # naming no figure token: ``.venv/bin/python -O -m pytest ...`` and
+    # ``.venv/bin/python -vO tools/check.py`` ran the shipped code
+    # optimized (verified: ``sys.flags.optimize`` is 1 for adjacent,
+    # bundled (``-vO``/``-sO``) and ``-B -O``/``-X dev -O`` spellings)
+    # while the prefix scan (figure first) and the timed scan above
+    # never saw the flag. The bridge crosses flag/operand tokens only,
+    # so a script operand (``.venv/bin/python tools/check.py -O``), a
+    # ``-m`` operand's own flag (``python -m pytest -O``), and lowercase
+    # ``-o`` stay clean; bare ``python -O`` naming no figure stays out
+    # (no figure, no speed claim). The ``uv run`` arm covers a path
+    # interpreter after the prefix (``uv run .venv/bin/python -O ...``).
+    _UNTIMED_EXPLICIT_OPT = re.compile(
+        r"(?:^|[\s'\"`;(])(?:[\w.]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*"
+        r"(?:(?:\S*/python3?(?:\.\d+)*|python3\.\d+)|uv\s+run\b[^|;&]*?\b(?:\S*/python3?(?:\.\d+)*|python3\.\d+))\s+"
+        r"(?:(?:-X\s+\S+|-W\s+\S+|-\S+|[\w.]+=)\s+)*?-\S*O\S*(?:\s|$)"
+    )
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
     # excuses an ambient assignment only when it comes after it on the
     # command (shell assignments apply left to right); it never excuses
@@ -10861,6 +10878,13 @@ class TestBenchBuildModeGate:
                 # Timed ``python -O`` naming no figure token timed
                 # shipped code optimized unseen (see
                 # ``_TIMED_EXPLICIT_OPT`` above).
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            if figure is None and self._UNTIMED_EXPLICIT_OPT.search(line) is not None:
+                # Untimed path/versioned ``python -O`` naming no figure
+                # token (``.venv/bin/python -O -m pytest ...``) ran
+                # shipped code optimized unseen (see
+                # ``_UNTIMED_EXPLICIT_OPT`` above).
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
             if figure is None:
@@ -11727,6 +11751,40 @@ class TestBenchBuildModeGate:
             "time uv run pytest -O tests/\n"
             "python -O x.py\n"
             "time python -m cProfile -o out x.py\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_untimed_path_python_spellings(self, tmp_path: Path) -> None:
+        # An untimed path/versioned ``python -O`` naming no figure
+        # token ran shipped code optimized unseen: the prefix scan
+        # needs a figure token first and the timed scan needs a
+        # ``time``/``perf``/``hyperfine`` wrapper, so
+        # ``.venv/bin/python -O -m pytest ...`` (and bundled/non-adjacent
+        # flags: ``-vO``, ``-B -O``, ``-X dev -O``; verified
+        # ``sys.flags.optimize`` is 1 for each) read clean while the bare
+        # ``python -O`` timed twin failed. A script operand
+        # (``.venv/bin/python tools/check.py -O``), a ``-m`` operand's
+        # own flag (``python -m pytest -O``), lowercase ``-o``, an
+        # unoptimized path command, and bare ``python -O`` naming no
+        # figure (no speed claim) stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            ".venv/bin/python -O -m pytest tests/\n"
+            ".venv/bin/python -vO tools/check_idempotency.py\n"
+            ".venv/bin/python -B -O tools/check_idempotency.py\n"
+            ".venv/bin/python -X dev -O tools/check_idempotency.py\n"
+            ".venv/bin/python -O -m rebrew.app.main status\n"
+            "./.venv/bin/python -O x.py\n"
+            "python3.15 -O tools/check_idempotency.py\n"
+            "/usr/bin/python -O tools/check_idempotency.py\n"
+            "uv run .venv/bin/python -O tools/check_idempotency.py\n"
+            ".venv/bin/python tools/check_idempotency.py -O\n"
+            "python -m pytest tests/ -O\n"
+            ".venv/bin/python -o out.py\n"
+            ".venv/bin/python tools/check_idempotency.py\n"
+            "python -O x.py\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
