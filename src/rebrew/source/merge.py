@@ -413,7 +413,7 @@ def _collect_input_files(
                     files.append(src)
             continue
 
-        if not p.exists() or not p.is_file():
+        if not p.is_file():
             continue
         # iter_sources matches case-insensitively (FOO.C counts as .c).
         if fold_suffix(p.suffix) not in lowered_exts:
@@ -1268,7 +1268,10 @@ def _commit_definitions(
     json_output: bool,
     publisher: Callable[[Path, bytes], None] | None = None,
 ) -> None:
-    previous = output_path.read_bytes() if output_path.exists() else None
+    try:
+        previous = output_path.read_bytes()
+    except FileNotFoundError:
+        previous = None
     functions_done = False
     data_done = False
     try:

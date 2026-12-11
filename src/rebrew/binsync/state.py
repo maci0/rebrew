@@ -11,6 +11,7 @@ written by rebrew, BinSync, IDA, Ghidra, or Binary Ninja parses the same way.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 from functools import lru_cache
@@ -1012,11 +1013,12 @@ def _load_sync_baseline(
     cfg: ProjectConfig, state_dir: Path, *, binary_hash: str | None = None
 ) -> dict[str, dict[str, Any]]:
     path = sync_baseline_path(cfg, state_dir)
-    if not path.exists():
-        return {}
     # read_toml_text (utf-8-sig): tomllib.load rejects a BOM a Windows
     # editor may have added to the baseline sidecar.
-    text = read_toml_text(path)
+    try:
+        text = read_toml_text(path)
+    except FileNotFoundError:
+        return {}
     try:
         doc = rtoml.loads(text)
     except rtoml.TomlParsingError:
@@ -1199,10 +1201,12 @@ def sync_origin(state_dir: Path) -> dict[str, str]:
 
     origin = {"tool": "binsync"}
     metadata = state_dir / "metadata.toml"
-    if metadata.exists():
+    try:
         user = tomllib.loads(read_toml_text(metadata)).get("user")
-        if isinstance(user, str) and user:
-            origin["user"] = user
+    except FileNotFoundError:
+        user = None
+    if isinstance(user, str) and user:
+        origin["user"] = user
     origin.update(
         {k: v for k, v in load_manifest(state_dir).items() if k in {"commit", "binary_hash"}}
     )
@@ -1231,7 +1235,7 @@ def sync_health(
     manifest = load_manifest(state_dir)
     binary = binary_identity(cfg)
     stored_binaries = {manifest.get("binary_hash", "")}
-    if (state_dir / "binary_hash").exists():
+    with contextlib.suppress(FileNotFoundError):
         stored_binaries.add((state_dir / "binary_hash").read_text(encoding="utf-8-sig").strip())
     issues: list[str] = []
     if binary and any(stored and stored != binary for stored in stored_binaries):

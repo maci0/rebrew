@@ -2075,12 +2075,13 @@ def resolve_binary_arg(
     if binary is None:
         cfg = require_config(target=target, json_mode=json_mode)
         binary = Path(cfg.target_binary)
-        if not binary.exists():
+        if not binary.is_file():
             error_exit(
                 f"target binary missing: {binary}",
                 json_mode=json_mode,
                 code=EXIT_ERROR,
             )
+        return binary
     if not binary.exists():
         error_exit(f"binary not found: {binary}", json_mode=json_mode)
     if binary.is_dir():
@@ -2099,7 +2100,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     import contextlib
 
     p = Path(source_arg)
-    if p.exists() and p.is_file():
+    if p.is_file():
         return p
 
     # Defensive access: a config without a source tree (e.g. a minimal mock)

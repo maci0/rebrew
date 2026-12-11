@@ -344,15 +344,16 @@ def _read_verify_json(
         import msgspec
 
         payload = msgspec.json.decode(path.read_bytes())
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError, TypeError) as exc:
         # A missing sidecar is the normal cold path (no log); a present-but-
         # unreadable/corrupt one is logged so it is not mistaken for cold.
-        if path.exists():
-            logging.getLogger(__name__).warning(
-                "Ignoring unreadable verify-cache sidecar %s: %s",
-                path,
-                exc,
-            )
+        logging.getLogger(__name__).warning(
+            "Ignoring unreadable verify-cache sidecar %s: %s",
+            path,
+            exc,
+        )
         return None
     if (
         not isinstance(payload, dict)
@@ -977,7 +978,9 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
     if not patches:
         return
     cache_path = cache_path_for(cfg)
-    if not cache_path_for(cfg, for_read=True).exists():
+    try:
+        cache_path_for(cfg, for_read=True).stat()
+    except OSError:
         # Absent — nothing to patch.  (Checked before locking because taking
         # the lock would create the ``.lock`` sidecar in a possibly
         # not-yet-existing directory; a cache created after this point simply
@@ -1209,14 +1212,14 @@ def load_verify_cache(cache_path: Path, cfg: ProjectConfig) -> VerifyCache | Non
         raw = load_verify_cache_raw(cfg, isolate=False)
         if raw is None:
             return None
-    elif cache_path.exists():
+    else:
         try:
             raw = _read_cache_document(cache_path)
+        except FileNotFoundError:
+            return None
         except (OSError, ValueError) as exc:
             logger.warning("Ignoring corrupt verify cache %s: %s", cache_path, exc)
             return None
-    else:
-        return None
     try:
         data = VerifyCache.from_dict(raw)
     except (ValueError, TypeError, AttributeError) as exc:
@@ -1497,10 +1500,10 @@ def load_baseline(cfg: ProjectConfig) -> tuple[dict[str, Any] | None, str | None
     baseline is a warning + no gate, never a false green or false red.
     """
     path = baseline_path(cfg, for_read=True)
-    if not path.exists():
-        return None, f"No previous verify baseline at {path}; skipping diff"
     try:
         loaded = _decode_nulls(load_tomllib(path))
+    except FileNotFoundError:
+        return None, f"No previous verify baseline at {path}; skipping diff"
     except (OSError, tomllib.TOMLDecodeError) as exc:
         # A TOML document is always a table, so a malformed file is the only
         # way this fails; the caller gets a warning and no gate.

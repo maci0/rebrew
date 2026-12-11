@@ -905,7 +905,7 @@ def main(
                 f"from {source_path.name} → {out_path.name} (no changes)"
             )
         return
-    if not source_path.exists() or not source_path.is_file():
+    if not source_path.is_file():
         error_exit(f"Source file not found: {source_path}", json_mode=json_output, kind="usage")
 
     expected_exts = set(source_exts(cfg)) or {".c"}
