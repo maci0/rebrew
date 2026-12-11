@@ -837,6 +837,14 @@ class TestEstimateTypeSize:
         assert data_symbol_size({"type": "WPARAM"}) == 4
         assert data_symbol_size({"type": "HANDLE"}, arch="x86_64") == 0
 
+    def test_bool_array_bound_does_not_multiply_as_one(self) -> None:
+        """``True`` is an ``int`` subclass; a bool bound must not count as width 1."""
+        from rebrew.data.layout import _multiply_bounds
+
+        assert _multiply_bounds(4, [True]) == 0
+        assert _multiply_bounds(4, [2, True]) == 0
+        assert _multiply_bounds(4, [2, 3]) == 24
+
     def test_named_array_of_pointers_to_array_counts_the_pointers(self) -> None:
         """``int (*table[2])[3]`` is two pointers. The name sits in the parentheses.
 

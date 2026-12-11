@@ -441,7 +441,8 @@ def build_iat_region(cfg: ProjectConfig) -> frozenset[int]:
     if not binary:
         return frozenset()
     thunks = tuple(
-        (va & 0xFFFFFFFF) for va in (getattr(cfg, "iat_thunks", None) or []) if isinstance(va, int)
+        # type() rejects bool: isinstance(True, int) would mask VA 1 as an IAT thunk.
+        (va & 0xFFFFFFFF) for va in (getattr(cfg, "iat_thunks", None) or []) if type(va) is int
     )
     return _iat_region(str(binary), thunks, binary_fingerprint(binary))
 
@@ -549,7 +550,8 @@ def build_name_to_va(
                 continue
             for field in ("name", "link_symbol"):
                 name = entry.get(field, "")
-                if isinstance(name, str) and name and isinstance(va, int):
+                # type() rejects bool: isinstance(True, int) would map a name to VA 1.
+                if isinstance(name, str) and name and type(va) is int:
                     name_to_va[name] = va
 
         # Exported symbols + annotated function names, needed by REL32 callee
@@ -558,7 +560,7 @@ def build_name_to_va(
             {
                 name: va
                 for va, name in (getattr(cfg, "dll_exports", None) or {}).items()
-                if isinstance(name, str) and name and isinstance(va, int)
+                if isinstance(name, str) and name and type(va) is int
             }
         )
         from rebrew.function_providers import select_source_bindings

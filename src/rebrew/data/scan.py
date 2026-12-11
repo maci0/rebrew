@@ -339,7 +339,8 @@ def _bind_stored_data_rows(
         bound.module = module
         if "size" in entry:
             size = entry.get("size")
-            bound.size = size if isinstance(size, int) else None
+            # type() rejects bool: isinstance(True, int) would store size 1.
+            bound.size = size if type(size) is int else None
         bound.storage_kind = str(entry.get("storage_kind") or "object")
         bound.backing = str(entry.get("backing") or "")
         bound.link_symbol = str(entry.get("link_symbol") or "")

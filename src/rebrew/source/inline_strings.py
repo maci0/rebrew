@@ -344,7 +344,8 @@ def inline_g_literal_uses(
             continue
         _mod, va, row = scoped[0]
         size = row.get("size")
-        size_int = size if isinstance(size, int) and size > 0 else None
+        # type() rejects bool: isinstance(True, int) would bound a 1-byte read.
+        size_int = size if type(size) is int and size > 0 else None
         key = (va, size_int)
         if key not in cache:
             cache[key] = _string_at_bounded(orig, va, data_base, size_int)

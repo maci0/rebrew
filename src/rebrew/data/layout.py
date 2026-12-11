@@ -1440,7 +1440,8 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
 
 def _multiply_bounds(width: int, bounds: Sequence[Any]) -> int:
     for bound in bounds:
-        if not isinstance(bound, int) or bound <= 0:
+        # type() rejects bool: isinstance(True, int) would multiply width by 1.
+        if type(bound) is not int or bound <= 0:
             return 0
         width *= bound
         if width > _MAX_ESTIMATED_BYTES:
@@ -1926,7 +1927,8 @@ def _data_symbol_types(metadata: Path, module: str | None) -> dict[str, tuple[in
         str(val["name"]): (
             va,
             str(val.get("type", "int")),
-            size if isinstance(size := val.get("size"), int) and size > 0 else 0,
+            # type() rejects bool: isinstance(True, int) would treat size as 1.
+            size if type(size := val.get("size")) is int and size > 0 else 0,
         )
         for row_module, va, val in iter_data_symbols(db)
         if val.get("name")

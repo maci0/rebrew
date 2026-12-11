@@ -93,7 +93,11 @@ def _walk_extent(
 
     Raises ``ValueError`` for a zero-fill extent past that limit.
     """
-    size = int(sec_data["size"])
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12)
+    # and invents 1 from a bool.
+    size = try_parse_int(sec_data.get("size"))
+    if size is None or size < 0:
+        size = 0
     source = info.sections.get(sec_name) if info is not None else None
     if info is None or sec_name == ".bss" or (source is not None and source.raw_size == 0):
         if size > _MAX_ZERO_FILL_BYTES:
@@ -103,7 +107,10 @@ def _walk_extent(
             )
         return size, True
     claimed = min(size, source.raw_size) if source is not None else size
-    held = len(info.data) - int(sec_data["fileOffset"])
+    file_off = try_parse_int(sec_data.get("fileOffset"))
+    if file_off is None or file_off < 0:
+        file_off = 0
+    held = len(info.data) - file_off
     return max(0, min(claimed, held)), False
 
 
@@ -427,7 +434,9 @@ def build_coverage_data(
                 text_section is not None
                 and fields.get("section") == ".text"
                 and fields.get("storage_kind") in {"span", "literal", "object"}
-                and isinstance(extent, int)
+                # type() rejects bool: isinstance(True, int) invents a 1-byte span.
+                and type(extent) is int
+                and extent > 0
                 and text_section.va
                 <= va
                 < va + extent

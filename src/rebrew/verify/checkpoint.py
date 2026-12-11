@@ -163,7 +163,8 @@ def _findings(
         size = verdict.get("size")
         if (
             status == "STUB"
-            and isinstance(size, int)
+            # type() rejects bool: isinstance(True, int) would treat size as 1.
+            and type(size) is int
             and size > 0
             and verdict.get("obj_size") == size
         ):

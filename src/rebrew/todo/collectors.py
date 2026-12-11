@@ -160,7 +160,8 @@ def collect_active_functions(
     padded: dict[int, Any] = {}
     for va_str, entry in verify_entries.items():
         va = canonical_va_key(va_str)
-        if isinstance(va, int):
+        # type() rejects bool: isinstance(True, int) would join VA 1.
+        if type(va) is int:
             verify_vas.add(va)
             if va_str == f"0x{va:08x}":
                 padded[va] = entry

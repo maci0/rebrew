@@ -712,6 +712,14 @@ class TestSingleBinaryParse:
         build_coverage_data(entries, [], text_size=0x40, bin_path=tmp_path / "nope.dll")
         assert calls["n"] == 0
 
+    def test_walk_extent_rejects_bool_and_truncated_float_size(self) -> None:
+        """Corrupt section size must not invent a 1-byte or truncated walk."""
+        from rebrew.catalog.grid import _walk_extent
+
+        assert _walk_extent(".bss", {"size": True, "fileOffset": 0}, None) == (0, True)
+        assert _walk_extent(".bss", {"size": 12.9, "fileOffset": 0}, None) == (0, True)
+        assert _walk_extent(".bss", {"size": 64, "fileOffset": 0}, None) == (64, True)
+
 
 class TestUnannotatedBoundaries:
     """Unannotated registry functions must bound absorption.

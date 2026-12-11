@@ -696,7 +696,8 @@ def load_verify_details(
         if not isinstance(status, str) or not status:
             continue
         va = canonical_va_key(va_str)
-        if not isinstance(va, int):
+        # type() rejects bool: isinstance(True, int) would key details at VA 1.
+        if type(va) is not int:
             continue
         details[va] = (status, bool(entry_data.get("effective_match", False)))
     return details
@@ -1691,7 +1692,8 @@ def collect_status(
         ):
             extent = fields_get("size")
             end = text_section.va + min(text_section.size, text_section.raw_size)
-            if isinstance(extent, int) and text_section.va <= va < va + extent <= end:
+            # type() rejects bool: isinstance(True, int) invents a 1-byte span.
+            if type(extent) is int and extent > 0 and text_section.va <= va < va + extent <= end:
                 embedded.append((va, va + extent))
         if not fields_get("name"):
             continue

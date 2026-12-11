@@ -595,8 +595,8 @@ def _load_side(
         # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         size = try_parse_int(f.get("size", 0) or 0) or 0
         # VA 0 is a real address on 16-bit targets; only a missing or negative
-        # VA means the row is unusable.
-        if not isinstance(va, int) or va < 0 or size <= 0:
+        # VA means the row is unusable. type() rejects bool: True is VA 1.
+        if type(va) is not int or va < 0 or size <= 0:
             continue
         try:
             if image is None:

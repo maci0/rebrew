@@ -2140,7 +2140,9 @@ def decomp_dev_report(
         for name in (".data", ".rdata", ".bss"):
             sec = info.sections.get(name)
             if sec is not None:
-                data_size += int(getattr(sec, "size", 0) or 0)
+                # try_parse_int: bare int() truncates a corrupt float size
+                # (12.9 -> 12) and invents 1 from a bool.
+                data_size += try_parse_int(getattr(sec, "size", 0) or 0) or 0
     except (ImportError, OSError, KeyError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("data section size unavailable: %s", exc)
 

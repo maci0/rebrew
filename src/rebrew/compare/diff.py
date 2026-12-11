@@ -132,7 +132,8 @@ def _annotate_candidate_relocations(
     by_offset: dict[int, dict[str, Any]] = {}
     for binding in bindings:
         offset = binding.get("offset")
-        if isinstance(offset, int):
+        # type() rejects bool: isinstance(True, int) would attach at offset 1.
+        if type(offset) is int:
             by_offset[offset] = binding
     if not by_offset:
         return
