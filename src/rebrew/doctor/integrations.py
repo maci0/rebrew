@@ -252,7 +252,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
         import inspect
 
         accepts_content = "content" in inspect.signature(parse_signature_fn).parameters
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         accepts_content = False
     total = 0
     problems: list[str] = []
