@@ -998,11 +998,14 @@ def zero_fill_tail_checker(
         parsed_addr = try_parse_int(address)
         if parsed_addr is None:
             return False
-        try:
-            sec_va = int(sec.va)
-            extent = int(sec.size or sec.raw_size)
-            raw_size = int(sec.raw_size)
-        except TypeError, ValueError, OverflowError:
+        # Same gate for section geometry: int(100.7) invented extent 100 and
+        # int(True) treated a bool section as VA/size 1.
+        sec_va = try_parse_int(sec.va)
+        extent = try_parse_int(sec.size if sec.size else sec.raw_size)
+        raw_size = try_parse_int(sec.raw_size)
+        if sec_va is None or extent is None or raw_size is None:
+            return False
+        if extent < 0 or raw_size < 0:
             return False
         offset = parsed_addr - sec_va
         if offset < 0 or offset >= extent:
@@ -1120,7 +1123,13 @@ def text_layout_differs(raw_info: Any, built_info: Any) -> bool:
         section = sections.get(".text")
         if section is None:
             return None
-        return int(section.va), int(section.size)
+        # try_parse_int: bare int() truncates 0x1000.9 and reads True as 1,
+        # so a mock/corrupt section would claim a layout that never matched.
+        va = try_parse_int(section.va)
+        size = try_parse_int(section.size)
+        if va is None or size is None or size < 0:
+            return None
+        return va, size
 
     raw_span = text_span(raw_info)
     built_span = text_span(built_info)

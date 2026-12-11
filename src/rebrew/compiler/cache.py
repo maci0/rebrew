@@ -84,6 +84,7 @@ from rebrew.utils import (
     resolved_path,
     sha256_file,
     split_source_lines,
+    try_parse_int,
 )
 
 logger = logging.getLogger(__name__)
@@ -320,7 +321,15 @@ class CompileCache:
         try:
             with self._store_lock:
                 store = self._cache
-                return int(store.volume()) if store is not None else 0
+                if store is None:
+                    return 0
+                # try_parse_int: bare int() truncates 1.9 MiB-worth of floats
+                # and reads True as 1 byte; a negative volume is not a size.
+                raw_volume = store.volume()
+                parsed = try_parse_int(raw_volume)
+                if parsed is None or parsed < 0:
+                    raise ValueError(f"cache volume is not a non-negative int: {raw_volume!r}")
+                return parsed
         except Exception as exc:
             # Same once-per-process WARNING as lookup/store/clear/close: a
             # DEBUG log here left ``rebrew cache stats`` reporting an empty
