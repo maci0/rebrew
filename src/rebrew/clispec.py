@@ -476,6 +476,223 @@ def _effects(path: str) -> str:
     return "non_idempotent"
 
 
+# Unbounded collections: offset pagination plus a field selector. Each
+# entry lists the projected fields in declaration order; the two
+# placement checks paginate without projecting (empty stdout_schema).
+_PAGINATED_FIELDS: dict[str, tuple[tuple[str, Any, ...], ...]] = {
+    "binary extract list": (
+        ("va", "string"),
+        ("size", "integer"),
+        ("name", "string"),
+    ),
+    "binary functions": (
+        ("va", "string"),
+        ("size", "integer"),
+        ("name", "string"),
+    ),
+    "binary imports list": (
+        ("dll", "string"),
+        ("name", "string"),
+        ("iat_va", "string"),
+        ("ordinal", ("integer", "null")),
+        ("hint_name_rva", ("string", "null")),
+    ),
+    "binary preview-extents": (
+        ("va", "string"),
+        ("size", ("integer", "null")),
+        ("old_size", ("integer", "null")),
+        ("state", "string"),
+        ("add_missing", "boolean"),
+        ("updates", "object"),
+        ("retire", "array", {"type": "string"}),
+    ),
+    "binary strings": (
+        ("va", "integer"),
+        ("section", "string"),
+        ("kind", "string"),
+        ("size", "integer"),
+        ("text", "string"),
+        ("xrefs", "array", {"type": "object"}),
+    ),
+    "binary switches": (
+        ("va", "string"),
+        ("name", "string"),
+        ("dispatches", "integer"),
+        ("cases", "integer"),
+    ),
+    "binary xrefs": (
+        ("kind", "string"),
+        ("from_va", "integer"),
+        ("instruction", ("string", "null")),
+    ),
+    "data list": (
+        ("name", "string"),
+        ("va", "string"),
+        ("type", "string"),
+        ("section", "string"),
+    ),
+    "diagnose config": (
+        ("source", "string"),
+        ("functions", "array", {"type": "object"}),
+    ),
+    "library crt-match": (
+        ("module", "string"),
+        ("name", "string"),
+        ("file", "string"),
+        ("line", "integer"),
+        ("is_asm", "boolean"),
+    ),
+    "library identify": (
+        ("va", "string"),
+        ("name", "string"),
+        ("module", "string"),
+        ("kind", "string"),
+        ("confidence", "number"),
+        ("modules", "array"),
+        ("more_modules", "integer"),
+        ("names", "array"),
+    ),
+    "library inspect": (
+        ("member", "string"),
+        ("kind", "string"),
+        ("dll", "string"),
+        ("symbol", "string"),
+        ("type", "string"),
+        ("import_name", "string"),
+        ("ordinal", "integer"),
+        ("hint", "integer"),
+        ("defines", "array"),
+        ("sections", "array"),
+        ("defined", "array"),
+        ("common", "array"),
+        ("aliases", "array"),
+        ("undefined", "array"),
+        ("how", "string"),
+    ),
+    "library list": (
+        ("cflags", "string"),
+        ("file", "string"),
+        ("library", "string"),
+        ("presets", "array", {"type": "string"}),
+        ("toolchain", "string"),
+    ),
+    "library presence": (
+        ("symbol", "string"),
+        ("verdict", "string"),
+        ("va", ("string", "null")),
+        ("ratio", ("number", "null")),
+        ("fixed_matched", "integer"),
+        ("fixed_total", "integer"),
+    ),
+    "match solutions": (
+        ("target", "string"),
+        ("symbol", "string"),
+        ("size", "integer"),
+        ("cflags", "string"),
+        ("score", ("number", "null")),
+        ("solved_at", "string"),
+        ("va", "string"),
+        ("matched", "boolean"),
+        ("ts", "string"),
+    ),
+    "orphans list": (
+        ("module", "string"),
+        ("va", "string"),
+        ("store", "string"),
+        ("status", "string"),
+    ),
+    "recommend": (
+        ("kind", "string"),
+        ("cluster_id", "integer"),
+        ("confidence", "number"),
+        ("command", "string"),
+        ("files", "array", {"type": "string"}),
+        ("functions", "array", {"type": "object"}),
+        ("evidence", "array", {"type": "string"}),
+        ("applyable", "boolean"),
+    ),
+    "skills list": (
+        ("name", "string"),
+        ("description", "string"),
+        ("origin", "string"),
+    ),
+    "source check-symbol-rewrites": (
+        ("file", "string"),
+        ("state", "string"),
+        ("detail", "string"),
+        ("symbol", "string"),
+        ("target", "string"),
+    ),
+    "source findings": (
+        ("doc", "string"),
+        ("line", "integer"),
+        ("va", "array", {"type": "string"}),
+        ("section", "string"),
+        ("text", "string"),
+        ("context", "array", {"type": "object"}),
+    ),
+    "source security": (
+        ("rule", "string"),
+        ("cwe", "string"),
+        ("severity", "string"),
+        ("confidence", "string"),
+        ("file", "string"),
+        ("line", "integer"),
+        ("function", "string"),
+        ("snippet", "string"),
+        ("message", "string"),
+    ),
+    "source units": (
+        ("path", "string"),
+        ("string_va", "integer"),
+        ("section", "string"),
+        ("references", "array", {"type": "object"}),
+    ),
+    "todo": (
+        ("category", "string"),
+        ("roi_score", "number"),
+        ("va", "string"),
+        ("name", "string"),
+        ("size", "integer"),
+        ("filename", "string"),
+        ("description", "string"),
+        ("command", "string"),
+        ("byte_delta", "integer"),
+        ("difficulty", "integer"),
+        ("status", "string"),
+        ("match_percent", "number"),
+        ("mutations", "array", {"type": "string"}),
+        ("blocker", "string"),
+        ("impact_bytes", "integer"),
+        ("affected_functions", "integer"),
+    ),
+    "toolchain list": (
+        ("binary", "string"),
+        ("description", "string"),
+        ("docker", "boolean"),
+        ("flags_style", "string"),
+        ("host_path", ("string", "null")),
+        ("image", "string"),
+        ("name", "string"),
+        ("obj_ext", "string"),
+        ("origin", "string"),
+        ("runtime", "string"),
+        ("withdrawn", ("string", "null")),
+    ),
+}
+_PAGINATED_NO_FIELDS = frozenset(["build check-data-placement", "build check-text-placement"])
+
+
+def _output_fields(spec: tuple[tuple[str, Any, ...], ...]) -> list[dict[str, Any]]:
+    fields: list[dict[str, Any]] = []
+    for item in spec:
+        field: dict[str, Any] = {"name": item[0], "type": item[1]}
+        if len(item) > 2:
+            field["items"] = item[2]
+        fields.append(field)
+    return fields
+
+
 def _command(path: str, cmd: Any) -> dict[str, Any]:
     effects = _effects(path)
     description = _plain(str(cmd.help or cmd.short_help or path)) or path
@@ -490,350 +707,16 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
     if media_type is not None:
         entry["output_kind"] = "opaque"
         entry["media_type"] = media_type
-    elif path == "skills list":
+    elif path in _PAGINATED_FIELDS:
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "name", "type": "string"},
-            {"name": "description", "type": "string"},
-            {"name": "origin", "type": "string"},
-        ]
-    elif path == "todo":
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "category", "type": "string"},
-            {"name": "roi_score", "type": "number"},
-            {"name": "va", "type": "string"},
-            {"name": "name", "type": "string"},
-            {"name": "size", "type": "integer"},
-            {"name": "filename", "type": "string"},
-            {"name": "description", "type": "string"},
-            {"name": "command", "type": "string"},
-            {"name": "byte_delta", "type": "integer"},
-            {"name": "difficulty", "type": "integer"},
-            {"name": "status", "type": "string"},
-            {"name": "match_percent", "type": "number"},
-            {"name": "mutations", "type": "array", "items": {"type": "string"}},
-            {"name": "blocker", "type": "string"},
-            {"name": "impact_bytes", "type": "integer"},
-            {"name": "affected_functions", "type": "integer"},
-        ]
-    elif path == "binary preview-extents":
-        # Paginated extent rows: total / count stay the unpaged size while
-        # items / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "va", "type": "string"},
-            {"name": "size", "type": ["integer", "null"]},
-            {"name": "old_size", "type": ["integer", "null"]},
-            {"name": "state", "type": "string"},
-            {"name": "add_missing", "type": "boolean"},
-            {"name": "updates", "type": "object"},
-            {"name": "retire", "type": "array", "items": {"type": "string"}},
-        ]
-    elif path == "binary functions":
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "va", "type": "string"},
-            {"name": "size", "type": "integer"},
-            {"name": "name", "type": "string"},
-        ]
-    elif path == "binary strings":
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "va", "type": "integer"},
-            {"name": "section", "type": "string"},
-            {"name": "kind", "type": "string"},
-            {"name": "size", "type": "integer"},
-            {"name": "text", "type": "string"},
-            {"name": "xrefs", "type": "array", "items": {"type": "object"}},
-        ]
-    elif path == "binary extract list":
-        # Paginated candidate list: count stays the unpaged total while
-        # candidates / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "va", "type": "string"},
-            {"name": "size", "type": "integer"},
-            {"name": "name", "type": "string"},
-        ]
-    elif path == "binary imports list":
-        # Paginated import rows: count stays the unpaged total while imports /
-        # offset / limit / truncated describe the page (stubs stay full).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "dll", "type": "string"},
-            {"name": "name", "type": "string"},
-            {"name": "iat_va", "type": "string"},
-            {"name": "ordinal", "type": ["integer", "null"]},
-            {"name": "hint_name_rva", "type": ["string", "null"]},
-        ]
-    elif path == "binary xrefs":
-        # Paginated reference rows: count stays the unpaged total while refs /
-        # offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "kind", "type": "string"},
-            {"name": "from_va", "type": "integer"},
-            {"name": "instruction", "type": ["string", "null"]},
-        ]
-    elif path == "source security":
-        # Paginated findings: count / by_severity stay the unpaged filtered
-        # totals while findings / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "rule", "type": "string"},
-            {"name": "cwe", "type": "string"},
-            {"name": "severity", "type": "string"},
-            {"name": "confidence", "type": "string"},
-            {"name": "file", "type": "string"},
-            {"name": "line", "type": "integer"},
-            {"name": "function", "type": "string"},
-            {"name": "snippet", "type": "string"},
-            {"name": "message", "type": "string"},
-        ]
-    elif path == "data list":
-        # Paginated globals inventory: summary.total / count stay the unpaged
-        # size while globals / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "name", "type": "string"},
-            {"name": "va", "type": "string"},
-            {"name": "type", "type": "string"},
-            {"name": "section", "type": "string"},
-        ]
-    elif path == "orphans list":
-        # Paginated orphan rows: count stays the unpaged total while orphans /
-        # offset / limit / truncated describe the page (support_files stay full).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "module", "type": "string"},
-            {"name": "va", "type": "string"},
-            {"name": "store", "type": "string"},
-            {"name": "status", "type": "string"},
-        ]
-    elif path in {"build check-text-placement", "build check-data-placement"}:
-        # Paginated mismatch lists: the JSON payload carries offset/limit/
-        # truncated and the text list is cut by --limit, so a script paging
-        # with --offset must see the declaration.
+        entry["output_fields"] = _output_fields(_PAGINATED_FIELDS[path])
+    elif path in _PAGINATED_NO_FIELDS:
         entry["cardinality"] = "unbounded"
         entry["pagination"] = dict(_OFFSET_PAGINATION)
         entry["fields_arg"] = "--fields"
         entry["stdout_schema"] = {}
-    elif path == "toolchain list":
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "binary", "type": "string"},
-            {"name": "description", "type": "string"},
-            {"name": "docker", "type": "boolean"},
-            {"name": "flags_style", "type": "string"},
-            {"name": "host_path", "type": ["string", "null"]},
-            {"name": "image", "type": "string"},
-            {"name": "name", "type": "string"},
-            {"name": "obj_ext", "type": "string"},
-            {"name": "origin", "type": "string"},
-            {"name": "runtime", "type": "string"},
-            {"name": "withdrawn", "type": ["string", "null"]},
-        ]
-    elif path == "library list":
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "cflags", "type": "string"},
-            {"name": "file", "type": "string"},
-            {"name": "library", "type": "string"},
-            {"name": "presets", "type": "array", "items": {"type": "string"}},
-            {"name": "toolchain", "type": "string"},
-        ]
-    elif path == "library identify":
-        # Paginated candidate listing: identified / to_write / written stay the
-        # unpaged totals while candidates / offset / limit / truncated describe
-        # the page (writes still cover every hit).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "va", "type": "string"},
-            {"name": "name", "type": "string"},
-            {"name": "module", "type": "string"},
-            {"name": "kind", "type": "string"},
-            {"name": "confidence", "type": "number"},
-            {"name": "modules", "type": "array"},
-            {"name": "more_modules", "type": "integer"},
-            {"name": "names", "type": "array"},
-        ]
-    elif path == "library crt-match":
-        # Paginated --index rows: count stays the unpaged total while entries /
-        # offset / limit / truncated describe the page (match results stay full).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "module", "type": "string"},
-            {"name": "name", "type": "string"},
-            {"name": "file", "type": "string"},
-            {"name": "line", "type": "integer"},
-            {"name": "is_asm", "type": "boolean"},
-        ]
-    elif path == "library presence":
-        # Paginated symbol rows: counts stay the unpaged totals while symbols /
-        # offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "symbol", "type": "string"},
-            {"name": "verdict", "type": "string"},
-            {"name": "va", "type": ["string", "null"]},
-            {"name": "ratio", "type": ["number", "null"]},
-            {"name": "fixed_matched", "type": "integer"},
-            {"name": "fixed_total", "type": "integer"},
-        ]
-    elif path == "library inspect":
-        # Paginated archive members (or --refs/--defines hits): count stays the
-        # unpaged total while members / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "member", "type": "string"},
-            {"name": "kind", "type": "string"},
-            {"name": "dll", "type": "string"},
-            {"name": "symbol", "type": "string"},
-            {"name": "type", "type": "string"},
-            {"name": "import_name", "type": "string"},
-            {"name": "ordinal", "type": "integer"},
-            {"name": "hint", "type": "integer"},
-            {"name": "defines", "type": "array"},
-            {"name": "sections", "type": "array"},
-            {"name": "defined", "type": "array"},
-            {"name": "common", "type": "array"},
-            {"name": "aliases", "type": "array"},
-            {"name": "undefined", "type": "array"},
-            {"name": "how", "type": "string"},
-        ]
-    elif path == "match solutions":
-        # Paginated GA solution / best-run rows: count stays the unpaged total
-        # while rows / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "target", "type": "string"},
-            {"name": "symbol", "type": "string"},
-            {"name": "size", "type": "integer"},
-            {"name": "cflags", "type": "string"},
-            {"name": "score", "type": ["number", "null"]},
-            {"name": "solved_at", "type": "string"},
-            {"name": "va", "type": "string"},
-            {"name": "matched", "type": "boolean"},
-            {"name": "ts", "type": "string"},
-        ]
-    elif path == "source findings":
-        # Paginated document hits: count stays the unpaged total while hits /
-        # offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "doc", "type": "string"},
-            {"name": "line", "type": "integer"},
-            {"name": "va", "type": "array", "items": {"type": "string"}},
-            {"name": "section", "type": "string"},
-            {"name": "text", "type": "string"},
-            {"name": "context", "type": "array", "items": {"type": "object"}},
-        ]
-    elif path == "source units":
-        # Paginated path inventory: conflicts / refused / unattributed stay
-        # full while paths / offset / limit / truncated describe the page.
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "path", "type": "string"},
-            {"name": "string_va", "type": "integer"},
-            {"name": "section", "type": "string"},
-            {"name": "references", "type": "array", "items": {"type": "object"}},
-        ]
-    elif path == "source check-symbol-rewrites":
-        # Paginated findings: total / count stay the unpaged size while items /
-        # offset / limit / truncated describe the page (exit status still
-        # covers every finding).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "file", "type": "string"},
-            {"name": "state", "type": "string"},
-            {"name": "detail", "type": "string"},
-            {"name": "symbol", "type": "string"},
-            {"name": "target", "type": "string"},
-        ]
-    elif path == "recommend":
-        # Paginated advice rows: count stays the unpaged total while
-        # recommendations / offset / limit / truncated describe the page
-        # (--apply still acts on every recommendation).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "kind", "type": "string"},
-            {"name": "cluster_id", "type": "integer"},
-            {"name": "confidence", "type": "number"},
-            {"name": "command", "type": "string"},
-            {"name": "files", "type": "array", "items": {"type": "string"}},
-            {"name": "functions", "type": "array", "items": {"type": "object"}},
-            {"name": "evidence", "type": "array", "items": {"type": "string"}},
-            {"name": "applyable", "type": "boolean"},
-        ]
-    elif path == "diagnose config":
-        # Paginated source traces: count stays the unpaged source total while
-        # sources / offset / limit / truncated describe the page (a directory
-        # argument can name thousands of TUs).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "source", "type": "string"},
-            {"name": "functions", "type": "array", "items": {"type": "object"}},
-        ]
-    elif path == "binary switches":
-        # Paginated --all hit list: count stays the unpaged total while
-        # with_dispatches / offset / limit / truncated describe the page.
-        # A single-VA lookup stays a bounded switch list (no pagination).
-        entry["cardinality"] = "unbounded"
-        entry["pagination"] = dict(_OFFSET_PAGINATION)
-        entry["fields_arg"] = "--fields"
-        entry["output_fields"] = [
-            {"name": "va", "type": "string"},
-            {"name": "name", "type": "string"},
-            {"name": "dispatches", "type": "integer"},
-            {"name": "cases", "type": "integer"},
-        ]
     elif path == "cfg target list":
         entry["cardinality"] = "bounded"
         entry["output_fields"] = [
