@@ -6,6 +6,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from perf10_util import assert_measure_refuses_too_few_samples
 
 from rebrew.data.layout import estimate_type_size
 from rebrew.metadata.functions import GA_CEILING_PREFIX
@@ -45,11 +46,7 @@ def test_digests_are_full_sha256_width() -> None:
 
 
 def test_measure_refuses_too_few_samples() -> None:
-    # A sub-floor sample count timed runs no verdict can read: it read
-    # inconclusive (exit 0) over a doubled median. Refuse before timing
-    # (delegated to ``bench_hotpaths.measure``).
-    with pytest.raises(RuntimeError, match="too few timed samples"):
-        bench.measure(lambda: None, cache_state="x", repeat=2)
+    assert_measure_refuses_too_few_samples(bench)
 
 
 def test_main_refuses_current_row_with_unrecomputable_median(
