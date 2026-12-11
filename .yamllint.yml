@@ -54,3 +54,9 @@ rules:
   indentation:
     spaces: 2
     indent-sequences: consistent
+
+  # Duplicate or undefined YAML anchors are a defect class: a mistyped
+  # alias silently becomes a string under some loaders. Verified clean
+  # tree-wide under --strict (except the binary garbage fixture the
+  # hook excludes).
+  anchors: enable
