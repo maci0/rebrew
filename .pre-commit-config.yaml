@@ -293,11 +293,15 @@ repos:
       - id: shellcheckrc
         name: ShellCheck config (.shellcheckrc)
         entry: >-
-          bash -c 'directives=$(grep -vE "^[[:space:]]*(#|$)" "$@" || true);
+          bash -c 'directives=$(grep -vE "^[[:space:]]*(#|$)" .shellcheckrc || true);
           if [ "$directives" = "enable=all" ]; then exit 0; fi;
           echo "shellcheckrc: .shellcheckrc must carry exactly enable=all (pinned in tests/test_ci_pins.py)"; exit 1' --
         language: system
-        files: ^\.shellcheckrc$
+        pass_filenames: false
+        # Makefile too: warn-shellcheck's SKIPPED lines live there, so a
+        # Makefile-only edit to them must re-run this pin locally, not
+        # only in CI (entry reads the fixed .shellcheckrc, never "$@").
+        files: ^(\.shellcheckrc|Makefile)$
 
       # Makefile recipes and the workflows'/uv-env action's run: blocks
       # are shell no hook parses: types:[shell] never selects the

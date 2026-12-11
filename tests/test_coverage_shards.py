@@ -17,6 +17,7 @@ from tools.coverage_shards import (
     SHARD_TIMEOUT_S,
     discover_test_files,
     junit_problems,
+    junit_skip_counts,
     partition,
     recorded_weights,
     shard_wait_timeout,
@@ -593,6 +594,29 @@ def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
+    assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
+
+
+def test_junit_skip_counts_name_skipped_and_xfail_cases(tmp_path: Path) -> None:
+    # A file whose cases all skipped/xfailed still leaves testcase nodes,
+    # so junit_problems passes it and the floor reads green over tests
+    # that never executed. The counts name what the gate counted, by
+    # record and junit type, without changing the verdict.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
+        '<testcase classname="tests.test_alpha" name="test_xfail" time="0.1"><skipped type="pytest.xfail" message="known"/></testcase>'
+        '<testcase classname="tests.test_alpha" name="test_skip" time="0"><skipped type="pytest.skip" message="nope"/></testcase>'
+        '<testcase classname="tests.test_alpha" name="test_ok" time="0.1"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert junit_skip_counts(tmp_path) == {
+        "junit-0.xml:pytest.skip": 1,
+        "junit-0.xml:pytest.xfail": 1,
+    }
+    # Verdict unchanged: the file still proves covered (say-more only).
     assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
 
 

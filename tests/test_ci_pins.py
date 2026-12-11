@@ -6231,8 +6231,14 @@ unshare() {
         # vanish) or a dropped enable reaches the tree: the gate must
         # say it weakened, not pass quietly.
         rc_hook = text.split("- id: shellcheckrc\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^\.shellcheckrc$" in rc_hook, (
+        assert r"files: ^(\.shellcheckrc|Makefile)$" in rc_hook, (
             "shellcheckrc hook files must name .shellcheckrc (enable=all lives there)"
+            " and Makefile (warn-shellcheck's SKIPPED lines live there, so a"
+            " Makefile-only edit to them must re-run this pin locally)"
+        )
+        assert "pass_filenames: false" in rc_hook and ".shellcheckrc || true" in rc_hook, (
+            "shellcheckrc hook must read the fixed .shellcheckrc, not $@,"
+            " or a Makefile trigger would grep the Makefile as directives"
         )
         assert 'grep -qx "enable=all"' not in rc_hook, (
             "shellcheckrc hook must not pass on enable=all presence alone:"

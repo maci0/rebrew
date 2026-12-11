@@ -509,6 +509,31 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     return weights
 
 
+def junit_skip_counts(out_dir: Path) -> dict[str, int]:
+    """Count ``skipped``/``xfail`` junit records by type, keyed ``"<record>:<type>"``.
+
+    A shard exiting 0 still covers a file whose every case skipped
+    (absent tool): the file node appears, so ``junit_problems`` passes
+    it, and the coverage floor reads green over tests that never
+    executed. The counts name that skip where the gate runs; unreadable
+    records are ``junit_problems``' failure, not a silent zero here.
+    """
+    counts: dict[str, int] = {}
+    for record in _shard_records(out_dir):
+        try:
+            tree = ET.parse(record)
+        except OSError, ET.ParseError:
+            continue
+        for case in tree.iter("testcase"):
+            skipped = case.find("skipped")
+            if skipped is None:
+                continue
+            kind = skipped.get("type") or "pytest.skip"
+            key = f"{record.name}:{kind}"
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]:
     """Proof each discovered file ran once: uncovered files and duplicates.
 
@@ -828,6 +853,14 @@ def main() -> int:
         for problem in problems:
             print(f"coverage_shards.py: {problem}", file=sys.stderr)
         return 1
+    # Say what the green verdict counted: a file whose cases all
+    # skipped (absent tool) or xfailed still proved covered above.
+    for key, count in sorted(junit_skip_counts(out_dir).items()):
+        record_name, _, kind = key.partition(":")
+        print(
+            f"SKIPPED-coverage: {record_name} counted {count} {kind} testcase(s) as covered",
+            file=sys.stderr,
+        )
     merge = [
         sys.executable, "-m", "slipcover", "--merge",
         *(str(out_dir / f"shard-{index}.json") for index in range(len(shards))),
