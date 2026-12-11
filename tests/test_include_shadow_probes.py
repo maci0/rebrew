@@ -398,3 +398,58 @@ with patch.object(
         join_all(threads)
         assert errors == []
         assert all(len(seen) == 1 for seen in digests.values())
+
+    def test_shared_walk_caches_survive_copy_context_workers(self, tmp_path: Path) -> None:
+        """Workers inheriting one walk-cache ContextVar must not race its maps.
+
+        ``contextvars.copy_context().run`` (coverage report's binding shards)
+        shares the same ``_CALL_DIR_CACHE`` / ``_CALL_REALPATH_CACHE`` dicts.
+        Concurrent check-then-store into them was unlocked until
+        ``_CALL_WALK_CACHE_LOCK``.
+        """
+        import contextvars
+        import threading
+
+        from thread_util import join_all
+
+        cache.clear_include_closure_memo()
+        early = tmp_path / "early"
+        late = tmp_path / "late"
+        early.mkdir()
+        late.mkdir()
+        for i in range(8):
+            (early / f"h{i}.h").write_text(f"int v{i};\n", encoding="utf-8")
+        dirs = [str(early), str(late)]
+        errors: list[BaseException] = []
+        digests: dict[int, set[str]] = {i: set() for i in range(8)}
+        digests_lock = threading.Lock()
+        dir_token = cache._CALL_DIR_CACHE.set({})
+        rp_token = cache._CALL_REALPATH_CACHE.set({})
+        try:
+
+            def worker(index: int) -> None:
+                try:
+                    source = f"#include <h{index}.h>\n"
+                    for _ in range(16):
+                        digest = cache.header_dependency_hash(source, None, dirs)
+                        with digests_lock:
+                            digests[index].add(digest)
+                except BaseException as exc:
+                    errors.append(exc)
+
+            # One fresh copy_context per worker (same shape as coverage
+            # report's ThreadPoolExecutor submit): a single Context cannot
+            # be entered from two threads at once, but each copy still
+            # holds the same dict objects the parent bound above.
+            threads = [
+                threading.Thread(target=contextvars.copy_context().run, args=(worker, i))
+                for i in range(8)
+            ]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+        finally:
+            cache._CALL_REALPATH_CACHE.reset(rp_token)
+            cache._CALL_DIR_CACHE.reset(dir_token)
+        assert errors == []
+        assert all(len(seen) == 1 for seen in digests.values())

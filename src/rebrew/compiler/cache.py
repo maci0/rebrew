@@ -1087,7 +1087,8 @@ def _drop_dir_index(directory: str) -> None:
     global _dir_index_names
     call_cache = _CALL_DIR_CACHE.get()
     if call_cache is not None:
-        call_cache.pop(directory, None)
+        with _CALL_WALK_CACHE_LOCK:
+            call_cache.pop(directory, None)
     with _DIR_INDEX_LOCK:
         stale = _DIR_INDEX.pop(directory, None)
         if stale is not None:
@@ -1104,6 +1105,15 @@ _CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[tuple[str, int], ...]]] | 
 _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
     "_CALL_REALPATH_CACHE", default=None
 )
+#: Guards the in-scope maps :data:`_CALL_DIR_CACHE` / :data:`_CALL_REALPATH_CACHE`
+#: hold. ``contextvars.copy_context().run`` (and any worker that inherits the
+#: binding) shares the same dict objects; concurrent include walks
+#: check-then-store into them, so without this lock free-threaded builds race
+#: those dicts the same way :data:`_INCLUDE_CLOSURE_DISK` needed
+#: :data:`_INCLUDE_CLOSURE_DISK_LOCK`. Never hold this across
+#: :data:`_DIR_INDEX_LOCK` (or the reverse): :func:`_drop_dir_index` takes
+#: walk-cache then dir-index.
+_CALL_WALK_CACHE_LOCK = threading.Lock()
 
 
 def _folded_children(
@@ -1116,7 +1126,8 @@ def _folded_children(
     global _dir_index_names
     call_cache = _CALL_DIR_CACHE.get()
     if call_cache is not None:
-        hit = call_cache.get(directory)
+        with _CALL_WALK_CACHE_LOCK:
+            hit = call_cache.get(directory)
         if hit is not None:
             return hit
     if st is None:
@@ -1135,7 +1146,8 @@ def _folded_children(
     # by the closure proof above this index, not here.
     if cached is not None and cached[0] == identity and not is_racy_stat(st.st_mtime_ns):
         if call_cache is not None:
-            call_cache[directory] = cached[1]
+            with _CALL_WALK_CACHE_LOCK:
+                call_cache[directory] = cached[1]
         return cached[1]
     grouped: dict[str, list[tuple[str, int]]] = {}
     with os.scandir(directory) as children:
@@ -1154,7 +1166,8 @@ def _folded_children(
             grouped.setdefault(fold_name(child.name), []).append((child.path, kind))
     index = {name: tuple(paths) for name, paths in grouped.items()}
     if call_cache is not None:
-        call_cache[directory] = index
+        with _CALL_WALK_CACHE_LOCK:
+            call_cache[directory] = index
     if not is_racy_stat(st.st_mtime_ns):
         size = sum(len(paths) for paths in index.values())
         with _DIR_INDEX_LOCK:
@@ -1182,7 +1195,12 @@ def _walk_include_path_checked(
     call_cache = _CALL_DIR_CACHE.get()
     rp_cache = _CALL_REALPATH_CACHE.get()
     st: os.stat_result | None
-    if call_cache is not None and candidate in call_cache:
+    if call_cache is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            cached_listing = candidate in call_cache
+    else:
+        cached_listing = False
+    if cached_listing:
         st = None
     else:
         try:
@@ -1193,9 +1211,7 @@ def _walk_include_path_checked(
             return None
         st = directory_st
     if rp_cache is not None:
-        real_base = rp_cache.get(candidate)
-        if real_base is None:
-            real_base = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
+        real_base = _realpath_cached(rp_cache, candidate)
         all_canonical = real_base == candidate
     else:
         all_canonical = False
@@ -1247,9 +1263,7 @@ def _walk_include_path_checked(
     if all_canonical:
         resolved = candidate
     elif rp_cache is not None:
-        resolved = rp_cache.get(candidate)
-        if resolved is None:
-            resolved = rp_cache[candidate] = os.path.realpath(candidate, strict=True)
+        resolved = _realpath_cached(rp_cache, candidate)
     else:
         resolved = os.path.realpath(candidate, strict=True)
     if lexical is not None:
@@ -1257,6 +1271,25 @@ def _walk_include_path_checked(
             candidate = str(Path(candidate).absolute())
         lexical.append((candidate, resolved))
     return Path(resolved)
+
+
+def _realpath_cached(rp_cache: dict[str, str], candidate: str) -> str:
+    """``os.path.realpath`` of *candidate*, memoized in the shared walk cache.
+
+    Lookup and publish under :data:`_CALL_WALK_CACHE_LOCK`; the realpath I/O
+    stays outside so concurrent walkers do not serialize on disk.
+    """
+    with _CALL_WALK_CACHE_LOCK:
+        hit = rp_cache.get(candidate)
+    if hit is not None:
+        return hit
+    resolved = os.path.realpath(candidate, strict=True)
+    with _CALL_WALK_CACHE_LOCK:
+        raced = rp_cache.get(candidate)
+        if raced is not None:
+            return raced
+        rp_cache[candidate] = resolved
+    return resolved
 
 
 def _include_spelling_parent(spelling: str) -> str:
