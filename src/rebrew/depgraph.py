@@ -937,7 +937,7 @@ def render_mermaid(
             label = f"{label} [{status}]"
         lines.append(
             f'    {nid}["{_mermaid_label(label)}"]:::'
-            f'{_MERMAID_CLASS.get(status) or _MERMAID_SHARED_CLASS.get(status, "unknown")}'
+            f"{_MERMAID_CLASS.get(status) or _MERMAID_SHARED_CLASS.get(status, 'unknown')}"
         )
 
     lines.append("")

@@ -641,9 +641,7 @@ def _stale_size_note(
         if binary_info is not None:
             from rebrew.formats.binary_loader import extract_bytes_at_va
 
-            raw = extract_bytes_at_va(
-                binary_info, va, min(size, 512), trim_padding=False
-            ) or b""
+            raw = extract_bytes_at_va(binary_info, va, min(size, 512), trim_padding=False) or b""
         else:
             from rebrew.formats.binary_loader import extract_raw_bytes
 

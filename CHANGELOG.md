@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `make lint` passes on a clean clone again: reformatted `src/rebrew/depgraph.py` and `src/rebrew/skeleton.py` with the locked ruff (the drift made the documented first gate fail before any edit).
 - **Breaking:** `numpy_module` is removed from `binary.ne_compare` and `source.organization`; import it from `rebrew.utils` instead (`same_byte_count` / `file_bytes_equal` now serve those call sites). `ALLOWED_JUMP_SWAPS` in `compare.near_analysis` is now a `frozenset` (was a tuple); copy it before editing, and membership tests are unchanged.
 - **Breaking:** `clear_all_coverage_cache` is removed from `rebrew.coverage.toml`; `lint_file_deferred` and `replay_cross_file_checks` are removed from `rebrew.lint.source_rules` and its `__all__` (the dead deferred-lint path and the unused coverage-cache helper are deleted with no replacement).
 - **Fixed:** `make lint` passes on a clean clone again: reformatted `src/rebrew/binsync/state.py`, `src/rebrew/cross_import/__init__.py`, `src/rebrew/data/ownership.py`, `src/rebrew/data/placement.py`, and `tests/test_toolchain.py` with the locked ruff.
