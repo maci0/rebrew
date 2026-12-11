@@ -316,8 +316,19 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
         if dist >= length:
             out.extend(out[start : start + length])
         else:
-            for k in range(length):
-                append(out[start + k])
+            # Overlapping copy: byte-at-a-time reads must see bytes written
+            # by this copy, so it cannot become one extend of a snapshot.
+            # Period-dist repetition (the pattern * out_len extended) is
+            # exact but only pays when dist divides length evenly; else
+            # keep the scalar walk.
+            full, rem = divmod(length, dist)
+            if full:
+                pattern = bytes(out[start : start + dist])
+                out.extend(pattern * full)
+                out.extend(pattern[:rem])
+            else:
+                for k in range(length):
+                    append(out[start + k])
         out_len += length
     return bytes(out)
 

@@ -148,6 +148,12 @@ def locate_body(
         return None
     start, window = anchor
     best: dict[str, Any] | None = None
+    # The body side of every candidate XOR is invariant across anchor hits;
+    # convert its chunks once instead of per hit.
+    body_chunks = [
+        int.from_bytes(body[off : min(off + _COMPARE_CHUNK, body_len)], "little")
+        for off in range(0, body_len, _COMPARE_CHUNK)
+    ]
     pos = text.find(window)
     while pos >= 0:
         base = pos - start
@@ -160,11 +166,10 @@ def locate_body(
             # status.compare_file_bytes). Chunked so a huge body never
             # materializes one giant int.
             same_total = 0
-            for off in range(0, body_len, _COMPARE_CHUNK):
+            for chunk_index, body_chunk in enumerate(body_chunks):
+                off = chunk_index * _COMPARE_CHUNK
                 end = min(off + _COMPARE_CHUNK, body_len)
-                xor = int.from_bytes(window_ref[off:end], "little") ^ int.from_bytes(
-                    body[off:end], "little"
-                )
+                xor = int.from_bytes(window_ref[off:end], "little") ^ body_chunk
                 same_total += xor.to_bytes(end - off, "little").count(0)
             same = same_total - sum(1 for i in slots if window_ref[i] == body[i])
             if best is None or same > best["fixed_matched"]:
