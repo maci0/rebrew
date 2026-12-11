@@ -285,11 +285,15 @@ _DOC_CACHE_PAYLOAD_TYPE: Any = None
 
 def _doc_cache_payload_type() -> Any:
     global _DOC_CACHE_PAYLOAD_TYPE
-    cached = _DOC_CACHE_PAYLOAD_TYPE
-    if cached is not None:
-        return cached
-    # Built outside the lock: the class is immutable once published, and
-    # concurrent builders each publish a coherent object (last store wins).
+    # Warm and cold paths both take the lock: an unlocked warm-path load can
+    # observe the class reference before its body is visible under
+    # free-threading (same barrier rule as BinaryInfo.data). Build the class
+    # outside the lock so concurrent first callers do not hold the cache lock
+    # across msgspec.Struct construction; last coherent publish wins.
+    with _METADATA_DOC_CACHE_LOCK:
+        cached = _DOC_CACHE_PAYLOAD_TYPE
+        if cached is not None:
+            return cached
 
     class _DocCachePayload(msgspec.Struct):
         version: int
@@ -367,6 +371,11 @@ def resume_cyclic_gc() -> None:
     """Undo one :func:`pause_cyclic_gc`; re-enable GC when the nest unwinds."""
     global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
     with _GC_PAUSE_LOCK:
+        # A mismatched resume (no matching pause) must not drive depth
+        # negative: the next pause would skip ``gc.disable`` and leave a
+        # peer's decode under a false nest, re-enabling GC mid-parse.
+        if _GC_PAUSE_DEPTH <= 0:
+            return
         _GC_PAUSE_DEPTH -= 1
         if _GC_PAUSE_DEPTH == 0 and _GC_WAS_ENABLED:
             _GC_WAS_ENABLED = False
