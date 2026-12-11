@@ -81,15 +81,17 @@ def compare_objects(
         for root in (before, after):
             if not root.is_dir():
                 raise ValueError(f"build directory does not exist: {root}")
+        # Suffix first: rglob yields every build-tree entry, and is_file()
+        # stats each path before the suffix test could skip it.
         old = {
             p.relative_to(before)
             for p in before.rglob("*")
-            if p.is_file() and p.suffix.lower() == ".obj"
+            if p.suffix.lower() == ".obj" and p.is_file()
         }
         new = {
             p.relative_to(after)
             for p in after.rglob("*")
-            if p.is_file() and p.suffix.lower() == ".obj"
+            if p.suffix.lower() == ".obj" and p.is_file()
         }
         if not old or not new:
             raise ValueError("compare-objects requires at least one .obj on each side")

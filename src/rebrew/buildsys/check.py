@@ -958,6 +958,7 @@ def _check_file_api(
     drift: list[dict[str, str]] = []
     checked = 0
     build_ninja = build_dir / "build.ninja"
+    has_build_ninja = build_ninja.is_file()
     cc = parse_compile_commands(build_dir)
 
     # Cross-check generated compile rules against the authoritative File API record.
@@ -965,7 +966,7 @@ def _check_file_api(
     # ``checked = len(order)`` read the File API as agreeing with itself, so a
     # hand-edited Makefile tree passed. Refuse; ``check`` routes such trees to
     # the legacy build.make/flags.make comparison instead.
-    if build_ninja.is_file():
+    if has_build_ninja:
         checked, drift = _ninja_flag_drift(build_ninja, sources_map, root)
     elif cc is not None:
         index = _source_key_index(sources_map, root)
@@ -992,7 +993,7 @@ def _check_file_api(
     # exist but name none of the File API sources (stale or foreign tree).
     if checked == 0:
         against = (
-            str(build_ninja) if build_ninja.is_file() else str(build_dir / "compile_commands.json")
+            str(build_ninja) if has_build_ninja else str(build_dir / "compile_commands.json")
         )
         return _check_result(
             "not-configured",
@@ -1002,7 +1003,7 @@ def _check_file_api(
         )
     if drift:
         return _drift_result(checked, drift, "against CMake File API")
-    if objects and build_ninja.is_file():
+    if objects and has_build_ninja:
         stale = _check_ninja_objects(build_dir, checked)
         if stale is not None:
             return stale

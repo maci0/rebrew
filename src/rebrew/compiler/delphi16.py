@@ -161,15 +161,18 @@ def compile_ne(
         # Fold (NFC + casefold), not upper: DCC FAT-uppercases its output,
         # but an NFD host name uppercases differently from its NFC spelling.
         stem = fold_ident(Path(staged_name).stem)
+        # One listing serves both lookups: the .exe and .map searches each
+        # sorted a fresh iterdir() of the same sandbox.
+        sandbox_entries = sorted(sandbox.iterdir())
         executable = next(
-            (p for p in sorted(sandbox.iterdir()) if fold_ident(p.name) == f"{stem}.exe"), None
+            (p for p in sandbox_entries if fold_ident(p.name) == f"{stem}.exe"), None
         )
         if executable is None:
             raise Delphi16Error(f"DCC produced no executable:\n{log}")
         map_path = None
         if map_file:
             map_path = next(
-                (p for p in sorted(sandbox.iterdir()) if fold_ident(p.name) == f"{stem}.map"), None
+                (p for p in sandbox_entries if fold_ident(p.name) == f"{stem}.map"), None
             )
             if map_path is None:
                 raise Delphi16Error(f"DCC produced no requested map:\n{log}")
