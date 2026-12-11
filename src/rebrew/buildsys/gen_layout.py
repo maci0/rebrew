@@ -284,26 +284,61 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
     return set(r.stdout.split())
 
 
-def _imp_suffix(name: str, lib_symbols: set[str], ordinal_map: dict[str, int]) -> str | None:
+def _imp_by_api_name(lib_symbols: set[str]) -> dict[str, str]:
+    """Map undecorated API name → lexicographically first matching ``__imp_`` thunk.
+
+    One pass over the import library replaces a per-import ``sorted`` scan.
+    Lexicographic ``min`` matches the previous ``sorted(...); first match``
+    winner so ``PYTHONHASHSEED`` cannot change ``/include`` lines.
+    """
+    imp = "__imp_"
+    best: dict[str, str] = {}
+    for sym in lib_symbols:
+        if not sym.startswith(imp):
+            continue
+        decorated = sym[len(imp) :]
+        names: set[str] = set()
+        # Stdcall ``_Name@N`` (and ``_Name@@N``, which the head ``_Name@`` also hits).
+        if decorated.startswith("_"):
+            at = decorated.find("@", 1)
+            if at > 1:
+                names.add(decorated[1:at])
+        # Vectorcall ``Name@@N``.
+        dd = decorated.find("@@")
+        if dd > 0:
+            names.add(decorated[:dd])
+        # Fastcall ``@Name@N``.
+        if decorated.startswith("@"):
+            at = decorated.find("@", 1)
+            if at > 1:
+                names.add(decorated[1:at])
+        for api in names:
+            prev = best.get(api)
+            if prev is None or sym < prev:
+                best[api] = sym
+    return best
+
+
+def _imp_suffix(
+    name: str, lib_symbols: set[str] | dict[str, str], ordinal_map: dict[str, int]
+) -> str | None:
     """Return the ``__imp_...`` thunk ``/include`` should name.
 
-    ``sorted`` because a lib can carry more than one decorated variant of the
-    same name.  Iterating the set directly makes the winner a function of
-    ``PYTHONHASHSEED``, so two runs of ``rebrew build layout`` in different processes
-    can emit different ``/include`` decorations for the same input.
+    *lib_symbols* may be the raw import-lib set (tests / single lookups) or a
+    prebuilt :func:`_imp_by_api_name` index (batch resolve).  When several
+    decorated variants exist, the lexicographically first wins so two runs of
+    ``rebrew build layout`` rewrite the same ``/include`` line.
 
     The thunk is ``__imp_`` plus the decorated symbol.  Stdcall ``_Sleep@4``
     is ``__imp__Sleep@4``.  Vectorcall ``hook@@12`` is ``__imp_hook@@12``.
     Fastcall ``@keeps@4`` is ``__imp_@keeps@4``.
     """
-    imp = "__imp_"
-    heads = (f"_{name}@", f"{name}@@", f"@{name}@")
-    for sym in sorted(lib_symbols):
-        if not sym.startswith(imp):
-            continue
-        decorated = sym[len(imp) :]
-        if any(decorated.startswith(head) for head in heads):
-            return sym
+    if isinstance(lib_symbols, dict):
+        hit = lib_symbols.get(name)
+    else:
+        hit = _imp_by_api_name(lib_symbols).get(name)
+    if hit is not None:
+        return hit
     if name in ordinal_map:
         return f"__imp__{name}@{ordinal_map[name]}"
     return None
@@ -311,6 +346,8 @@ def _imp_suffix(name: str, lib_symbols: set[str], ordinal_map: dict[str, int]) -
 
 def _resolve_imports(imports: list[PeImport], lib_symbols: set[str]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    # Index once: each import used to re-sort the whole import-lib symbol set.
+    imp_index = _imp_by_api_name(lib_symbols)
     for imp in imports:
         name = imp.name
         if name is None and imp.ordinal is not None and imp.dll.upper() == "WS2_32.DLL":
@@ -324,7 +361,7 @@ def _resolve_imports(imports: list[PeImport], lib_symbols: set[str]) -> list[dic
             "include": None,
         }
         if name:
-            entry["include"] = _imp_suffix(name, lib_symbols, _WS2_32_ARGS)
+            entry["include"] = _imp_suffix(name, imp_index, _WS2_32_ARGS)
         out.append(entry)
     return out
 

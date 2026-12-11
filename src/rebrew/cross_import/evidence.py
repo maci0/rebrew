@@ -47,11 +47,15 @@ def _size_within_band(size: int, reference: int) -> bool:
 def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions | None:
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
+    from rebrew.cross_import.matching import range_contains_factory
+
     text_lo = image.text_va
     text_hi = text_lo + image.text_size
-    section_spans = tuple((s.va, s.va + s.size) for s in image.sections.values() if s.size > 0)
+    section_spans = [(s.va, s.va + s.size) for s in image.sections.values() if s.size > 0]
     min_va = min((lo for lo, _ in section_spans), default=0)
     max_va = max((hi for _, hi in section_spans), default=0)
+    # Per-operand probes in the disasm loop: O(log n) after one sort, not O(sections).
+    in_section = range_contains_factory(section_spans)
     mnemonics: list[str] = []
     masked: list[bytes] = []
     references: list[tuple[tuple[int, int], ...]] = []
@@ -71,11 +75,7 @@ def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions |
                 continue
             if text_lo <= value < text_hi:
                 code_refs.append((index, value))
-            if (
-                width == 4
-                and min_va <= value < max_va
-                and any(lo <= value < hi for lo, hi in section_spans)
-            ):
+            if width == 4 and min_va <= value < max_va and in_section(value):
                 if raw is None:
                     raw = bytearray(insn.bytes)
                 raw[offset : offset + 4] = b"\0\0\0\0"

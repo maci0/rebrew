@@ -61,13 +61,23 @@ app = typer.Typer(
 )
 
 
-def _warnings_for(steps: list[dict[str, Any]], effective_toolchain: str | None) -> list[str]:
+def _warnings_for(
+    steps: list[dict[str, Any]],
+    effective_toolchain: str | None,
+    *,
+    presets: dict[str, Any] | None = None,
+    known_toolchains: str | None = None,
+) -> list[str]:
     """Validate the declarations in a resolution chain.
 
     Returns human-readable warnings; an empty list means the declarations
     are consistent.  Unknown toolchain names, a library preset contradicted
     by the resolved toolchain, and a per-function toolchain whose family
-    disagrees with the enclosing library's are each reported."""
+    disagrees with the enclosing library's are each reported.
+
+    *presets* / *known_toolchains* let a multi-function walk load the registry
+    once instead of once per function.
+    """
     warnings: list[str] = []
     from rebrew.compiler.toolchain import TOOLCHAINS
     from rebrew.metadata.functions import all_library_presets
@@ -77,19 +87,19 @@ def _warnings_for(steps: list[dict[str, Any]], effective_toolchain: str | None) 
 
     func_tc = (func_step or {}).get("toolchain") or ""
     lib_tc = (lib_step or {}).get("toolchain") or ""
+    known = known_toolchains if known_toolchains is not None else ", ".join(sorted(TOOLCHAINS))
     for label, name in (("function metadata", func_tc), ("library", lib_tc)):
         if name and name not in TOOLCHAINS:
             warnings.append(
-                f"{label} declares unknown toolchain {name!r} "
-                f"(known: {', '.join(sorted(TOOLCHAINS))})"
+                f"{label} declares unknown toolchain {name!r} (known: {known})"
             )
 
     if lib_step and lib_step.get("presets"):
-        presets = all_library_presets()
+        preset_table = presets if presets is not None else all_library_presets()
         resolved = effective_toolchain or ""
         for preset_raw in lib_step["presets"]:
             preset = str(preset_raw)
-            expected = presets.get(preset, {}).get("toolchain", "")
+            expected = preset_table.get(preset, {}).get("toolchain", "")
             if expected and resolved and resolved != expected:
                 warnings.append(
                     f"library preset {preset!r} expects toolchain {expected!r} but the "
@@ -116,6 +126,8 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     A file with no annotations still reports the project-default chain."""
     from rebrew.buildsys.check import target_file_pin
     from rebrew.compiler.overrides import resolve_overrides_steps
+    from rebrew.compiler.toolchain import TOOLCHAINS
+    from rebrew.metadata.functions import all_library_presets
 
     annos = read_source_bindings(
         source, metadata_dir=cfg.metadata_dir, project_root=getattr(cfg, "root", None)
@@ -123,6 +135,9 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     # The CMake per-file pin, as `rebrew test` reads it (`verify/test.py`
     # `_cmake_pin_for`): it fills in what the metadata leaves unset.
     pin_toolchain, pin_cflags = target_file_pin(source, cfg)
+    # One registry load for every function in this source (not once per VA).
+    preset_table = all_library_presets()
+    known_toolchains = ", ".join(sorted(TOOLCHAINS))
 
     def resolved(va: int | None, module: str, fn_toolchain: str, fn_cflags: str) -> dict[str, Any]:
         toolchain, cflags, steps = resolve_overrides_steps(
@@ -145,7 +160,9 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
                 "toolchain": toolchain or getattr(cfg, "compiler_profile", ""),
                 "cflags": cflags,
             },
-            "warnings": _warnings_for(steps, toolchain),
+            "warnings": _warnings_for(
+                steps, toolchain, presets=preset_table, known_toolchains=known_toolchains
+            ),
         }
 
     functions = [
