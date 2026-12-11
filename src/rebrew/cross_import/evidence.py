@@ -61,15 +61,12 @@ def _decode(
     decoder: Any,
     content: bytes,
     va: int,
-    image: Any,
     *,
-    probe: tuple[int, int, int, int, Any] | None = None,
+    probe: tuple[int, int, int, int, Any],
 ) -> Instructions | None:
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
-    text_lo, text_hi, min_va, max_va, in_section = (
-        probe if probe is not None else _image_probe(image)
-    )
+    text_lo, text_hi, min_va, max_va, in_section = probe
     mnemonics: list[str] = []
     masked: list[bytes] = []
     references: list[tuple[tuple[int, int], ...]] = []
@@ -374,7 +371,7 @@ def collect_pairing_evidence(
         return {
             va: code
             for va, raw in rows.items()
-            if (code := _decode(decoder, raw, va, None, probe=probe)) is not None
+            if (code := _decode(decoder, raw, va, probe=probe)) is not None
         }
 
     def shared_rows(cfg: ProjectConfig) -> dict[tuple[str, str], tuple[int, int]]:
@@ -410,8 +407,8 @@ def collect_pairing_evidence(
         if left in source_raw and right in destination_raw:
             old = donors.get(left)
             if old is None or old.size != len(source_raw[left]):
-                old = _decode(decoder, source_raw[left], left, None, probe=source_probe)
-            new = _decode(decoder, destination_raw[right], right, None, probe=destination_probe)
+                old = _decode(decoder, source_raw[left], left, probe=source_probe)
+            new = _decode(decoder, destination_raw[right], right, probe=destination_probe)
             if old is not None and new is not None and old.mnemonics == new.mnemonics:
                 callers.append((old, new))
                 anchors.add((left, right))

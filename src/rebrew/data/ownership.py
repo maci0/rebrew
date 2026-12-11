@@ -335,23 +335,16 @@ def _common_definitions(
     selected: set[str],
     names: set[str],
     static_names: set[str],
-    data: bytes | None = None,
 ) -> dict[str, list[str]]:
     """Data definitions in the archive members this map demonstrably selected.
 
-    Without *data*, members are memory-mapped via ``parse_archive`` (the
-    formats layer's streaming reader) instead of pinning the whole archive
-    as ``bytes`` only to slice members back out of it. An explicit *data*
-    keeps the in-memory walk for callers that already hold the bytes.
+    Members are memory-mapped via ``parse_archive`` (the formats layer's
+    streaming reader) instead of pinning the whole archive as ``bytes``
+    only to slice members back out of it.
     """
-    if data is not None:
-        from rebrew.formats.archives import parse_archive_bytes
+    from rebrew.formats.archives import parse_archive
 
-        members_iter = parse_archive_bytes(data, str(archive))
-    else:
-        from rebrew.formats.archives import parse_archive
-
-        members_iter = parse_archive(str(archive))
+    members_iter = parse_archive(str(archive))
 
     found: dict[str, list[str]] = {}
     for member, body in members_iter:
@@ -479,7 +472,7 @@ def enrich_library_owners(
             # Streamed digest + mmap member walk: read_bytes() pinned the
             # whole archive only to hash it and slice members back out.
             archive_hash = sha256_file(archive)
-            definitions = _common_definitions(archive, members, wanted_names, explicit_names, None)
+            definitions = _common_definitions(archive, members, wanted_names, explicit_names)
         except (OSError, ValueError, RuntimeError) as exc:
             log.warning("cannot read data ownership from %s: %s", archive, exc)
             continue

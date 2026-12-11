@@ -147,7 +147,7 @@ def test_library_key_collision_keeps_last_map_spelling_for_common_owner(
     )
     monkeypatch.setattr(data_ownership, "cached_data_archives", lambda cfg: {"crt": archive})
 
-    def definitions(path, members, names, explicit, data):
+    def definitions(path, members, names, explicit):
         assert members == {"one.obj", "two.obj"}
         return {"_g": ["one.obj"]}
 
