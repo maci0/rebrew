@@ -548,6 +548,8 @@ def main(
             raise ValueError("status JSON must be an object")
         if "targets" not in report and isinstance(report.get("target"), str):
             report = {"targets": {report["target"]: report}}
+        if not isinstance(report.get("targets"), dict):
+            raise ValueError("status JSON 'targets' must be an object")
         if date is not None:
             stamp = date
         else:

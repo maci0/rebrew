@@ -2141,7 +2141,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
                 soft_wrap=not console.is_terminal,
             )
         raise SystemExit(EXIT_ERROR) from None
-    except (ValueError, OSError, KeyError, RuntimeError) as e:
+    except (ValueError, OSError, KeyError, RuntimeError, TypeError, AttributeError) as e:
         if _active_json_mode():
             _write_error("failure", str(e), "")
         else:

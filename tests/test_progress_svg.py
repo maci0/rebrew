@@ -305,6 +305,20 @@ def test_progress_svg_stdin_is_utf8_not_locale_encoding(
     assert "caf\u00e9.exe" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("targets", [[], "x", 123, None])
+def test_progress_svg_rejects_non_object_targets(
+    targets: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list/scalar ``targets`` exits 2 with error_exit, not a traceback (exit 1)."""
+    from rebrew.cli import CommandExit
+
+    raw = json.dumps({"targets": targets}).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"))
+    with pytest.raises(CommandExit) as caught:
+        main(None, "summary", "today", None)
+    assert caught.value.exit_code == 2
+
+
 def test_progress_separates_assembly_and_semantic_verdicts() -> None:
     target = {
         "functions": {"total": 10},

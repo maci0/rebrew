@@ -1265,7 +1265,9 @@ def _run_fast_callable(fn: Callable[[], None], *, json_mode: bool = False) -> No
         )
         binding_module = getattr(exc, "module", "")
         binding_va = getattr(exc, "va", 0)
-        if is_binding_conflict or isinstance(exc, (ValueError, OSError, KeyError, RuntimeError)):
+        if is_binding_conflict or isinstance(
+            exc, (ValueError, OSError, KeyError, RuntimeError, TypeError, AttributeError)
+        ):
             # Mirror run_cli: one-line failure (JSON envelope under --json),
             # exit 2 -- never a traceback with exit 1. The binding-conflict
             # kind is matched by name so the fast path need not import the
