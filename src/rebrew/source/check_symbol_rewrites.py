@@ -19,9 +19,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.c_syntax.parser import (
     find_function_name_in_node,
@@ -457,14 +457,11 @@ def main(
         )
     else:
         if truncated:
-            console.print(
-                truncated_notice(
-                    len(paged),
-                    total,
-                    offset_val,
-                    limit_val,
-                    hint="increase --limit or omit it for all",
-                )
+            print_truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
             )
         for item in paged:
             console.print(

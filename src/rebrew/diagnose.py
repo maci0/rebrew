@@ -33,10 +33,10 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
     require_source_arg,
-    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.config import ProjectConfig
@@ -295,14 +295,11 @@ def main(
         )
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     for entry in results:
         _print_trace(entry)

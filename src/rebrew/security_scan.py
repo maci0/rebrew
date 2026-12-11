@@ -37,9 +37,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import (
@@ -688,14 +688,11 @@ def main(
         console.print(f"[yellow]No security findings in {untrusted_text(directory)}.[/]")
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     by_severity = result["by_severity"]
     console.print(

@@ -2310,9 +2310,21 @@ def page_truncated(total: int, offset: int, page_len: int) -> bool:
     return total - offset - page_len > 0
 
 
-def truncated_notice(shown: int, total: int, offset: int, limit: int | None, *, hint: str) -> str:
+_DEFAULT_TRUNCATED_HINT = "increase --limit or omit it for all"
+
+
+def truncated_notice(
+    shown: int, total: int, offset: int, limit: int | None, *, hint: str = _DEFAULT_TRUNCATED_HINT
+) -> str:
     """Dim list notice naming the unshown remainder; *hint* is the remedy."""
     return f"[dim]showing {shown} of {total} (offset {offset}, limit {limit}); {hint}[/dim]"
+
+
+def print_truncated_notice(
+    shown: int, total: int, offset: int, limit: int | None, *, hint: str = _DEFAULT_TRUNCATED_HINT
+) -> None:
+    """Print :func:`truncated_notice` on the shared stderr console."""
+    console.print(truncated_notice(shown, total, offset, limit, hint=hint))
 
 
 def select_annotation(
@@ -2420,6 +2432,7 @@ __all__ = [
     "page_truncated",
     "parse_va",
     "print_report",
+    "print_truncated_notice",
     "refusal_kind",
     "refuse_reference_binary_output",
     "require_config",

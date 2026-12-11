@@ -36,9 +36,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.library.flirt import unstated_marks
@@ -1206,14 +1206,11 @@ def main(
             f"({total} identified, {total - len(fresh)} already annotated)."
         )
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     for c in paged:
         marked = (

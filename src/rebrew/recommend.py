@@ -49,9 +49,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.c_syntax.parser import function_definition_spans
 lazy from rebrew.config import ProjectConfig
@@ -1377,14 +1377,11 @@ def main(
         console.print("Nothing to recommend — layout and hygiene look clean.")
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Kind", style="cyan")

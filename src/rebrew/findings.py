@@ -14,9 +14,9 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
+    print_truncated_notice,
     require_non_negative,
     require_root,
-    truncated_notice,
 )
 
 app = typer.Typer(
@@ -177,14 +177,11 @@ def main(
         return
     console.print(f"{total} documented mention(s)", markup=False)
     if truncated:
-        console.print(
-            truncated_notice(
-                len(hits),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(hits),
+            total,
+            offset_val,
+            limit_val,
         )
     for hit in hits:
         console.print(f"{hit['doc']}:{hit['line']} [{hit['section']}]", markup=False)

@@ -32,9 +32,9 @@ lazy from rebrew.cli import (
     error_exit,
     json_print,
     page_truncated,
+    print_truncated_notice,
     require_non_negative,
     select_output_fields,
-    truncated_notice,
 )
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.utils import TerminalTable, make_stdout_console, truncate_text
@@ -292,11 +292,7 @@ def list_skills(
         return
 
     if truncated:
-        console.print(
-            truncated_notice(
-                len(page), len(skills), offset, limit, hint="increase --limit or omit it for all"
-            )
-        )
+        print_truncated_notice(len(page), len(skills), offset, limit)
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Name", style="cyan", no_wrap=True)
     table.add_column("Description")

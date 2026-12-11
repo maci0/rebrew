@@ -38,9 +38,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
 lazy from rebrew.formats.binary_loader import decode_binary_name
@@ -397,14 +397,11 @@ def main(
             )
             return
         if truncated:
-            console.print(
-                truncated_notice(
-                    len(paged),
-                    total,
-                    offset_val,
-                    limit_val,
-                    hint="increase --limit or omit it for all",
-                )
+            print_truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
             )
         for name in paged:
             _say(name)
@@ -430,14 +427,11 @@ def main(
             )
             return
         if truncated:
-            console.print(
-                truncated_notice(
-                    len(paged),
-                    total,
-                    offset_val,
-                    limit_val,
-                    hint="increase --limit or omit it for all",
-                )
+            print_truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
             )
         for hit in paged:
             _say(f"{hit['member']}  {hit['how']}")
@@ -458,14 +452,11 @@ def main(
         )
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     for row in paged:
         _print_member(row)

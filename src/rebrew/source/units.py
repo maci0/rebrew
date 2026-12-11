@@ -13,9 +13,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.binary.analysis import (
     data_references,
@@ -258,14 +258,11 @@ def main(
         )
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     for path in paged:
         console.print(f"{path['path']}  string 0x{path['string_va']:x}", markup=False)

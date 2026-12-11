@@ -36,9 +36,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.binary.jump_table import (
     BOUND_WINDOW,
@@ -547,14 +547,11 @@ def _scan_all(
         raise typer.Exit(code=EXIT_OK)
     console.print(f"[bold]{total} function(s) with jump-table dispatches:[/]")
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset,
-                limit,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset,
+            limit,
         )
     table = TerminalTable()
     for label in ("VA", "Function", "Dispatches", "Cases", "Inspect"):

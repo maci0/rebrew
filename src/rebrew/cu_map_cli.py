@@ -14,9 +14,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 from rebrew.cu_map import cluster_target, cluster_to_dict
 lazy from rebrew.catalog import cached_function_list
@@ -104,14 +104,11 @@ def report_cu_map(
         f"({clustered_count}/{total_funcs} functions in {total_clusters} clusters)\n"
     )
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total_clusters,
-                offset,
-                limit,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total_clusters,
+            offset,
+            limit,
         )
 
     table = TerminalTable(show_header=True, header_style="bold")

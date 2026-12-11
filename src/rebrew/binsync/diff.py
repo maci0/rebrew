@@ -140,15 +140,12 @@ def main(
                 skipped += 1
             continue
 
-        # Existing annotation; check name + prototype
         local_name = getattr(local, "symbol", "") or getattr(local, "name", "") or ""
         raw_proto = getattr(local, "prototype", "") or ""
         local_proto = strip_body(raw_proto) if raw_proto else ""
         # prototype divergence (whitespace-normalized; formatting-only
         # differences are not divergence)
         if bs_proto and normalize_prototype(bs_proto) != normalize_prototype(local_proto):
-            # Report local prototypes (body stripped) differing from the BinSync
-            # header type independently of name conflicts.
             _add_div(f"0x{va:08x}", "prototype", local_proto, bs_proto, "prototype_mismatch")
 
         if not bs_name or not is_meaningful(bs_name):

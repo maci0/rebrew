@@ -33,9 +33,9 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 from rebrew.naming import normalize_name
 lazy from rebrew.config import ProjectConfig
@@ -762,14 +762,11 @@ def main(
             )
         else:
             if truncated:
-                console.print(
-                    truncated_notice(
-                        len(paged),
-                        total,
-                        offset_val,
-                        limit_val,
-                        hint="increase --limit or omit it for all",
-                    )
+                print_truncated_notice(
+                    len(paged),
+                    total,
+                    offset_val,
+                    limit_val,
                 )
             _render_index_table(paged)
         return

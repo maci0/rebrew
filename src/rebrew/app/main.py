@@ -723,7 +723,6 @@ def _wrap_rich_words(text: str, width: int) -> list[str]:
                 break
             split_at = raw_line.rfind(" ", pos, pos + width + 1)
             if split_at <= pos:
-                # Word longer than width: hard-wrap at width
                 lines.append(raw_line[pos : pos + width])
                 pos += width
             else:
@@ -743,13 +742,12 @@ def _render_root_help_plain(components: list[CliComponent], width: int) -> str:
         rem = width - len(s)
         return f"{s}{' ' * rem}" if rem > 0 else s
 
-    # Usage banner with 1-cell padding
     lines.append(" " * width)
     for ln in _wrap_rich_words("Usage: rebrew [OPTIONS] COMMAND [ARGS]...", width - 2):
         lines.append(_pad_line(ln, 1))
     lines.append(" " * width)
 
-    # Help text (Padding(..., (0, 1, 1, 1)))
+    # Padding(..., (0, 1, 1, 1)))
     for ln in _wrap_rich_words(_ROOT_HELP, width - 2):
         lines.append(_pad_line(ln, 1))
     lines.append(" " * width)
@@ -765,7 +763,6 @@ def _render_root_help_plain(components: list[CliComponent], width: int) -> str:
     ]
     lines.extend(_plain_box("Options", opt_body, width))
 
-    # Global options panel
     global_specs = [
         ("--output", "-o", "<str>", f"{_ROOT_OUTPUT_HELP} [default: auto]"),
         ("--version", "-V", "", "Show version and exit."),
@@ -789,7 +786,6 @@ def _render_root_help_plain(components: list[CliComponent], width: int) -> str:
             g_body.append(f"{' ' * g_prefix_w}{cont}")
     lines.extend(_plain_box("Global options", g_body, width))
 
-    # Command panels
     panels: dict[str, list[CliComponent]] = {}
     max_cmd_len = 0
     for comp in components:
@@ -949,7 +945,6 @@ def _render_root_help_fast(argv: list[str]) -> bool:
             )
         )
 
-        # Options panel
         opt_table = Table(
             highlight=True,
             show_header=False,
@@ -975,7 +970,6 @@ def _render_root_help_fast(argv: list[str]) -> bool:
             )
         )
 
-        # Global options panel
         global_table = Table(
             highlight=True,
             show_header=False,
@@ -1035,7 +1029,6 @@ def _render_root_help_fast(argv: list[str]) -> bool:
             )
         )
 
-        # Command panels
         panels: dict[str, list[CliComponent]] = {}
         max_cmd_len = 0
         for comp in ordered_components:
@@ -1074,7 +1067,6 @@ def _render_root_help_fast(argv: list[str]) -> bool:
                     )
                 )
 
-        # Epilog
         epilog_lines = _ROOT_EPILOG.split("\n\n")
         epilog_text = "\n\n".join(line.strip() for line in epilog_lines)
         out.print(

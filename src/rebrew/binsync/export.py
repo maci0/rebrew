@@ -335,7 +335,6 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
     msg = f"rebrew binsync export: {target} @ {utc}"
     commit = run_git(state_dir, "commit", "-m", msg, timeout=15)
     if commit.returncode != 0:
-        # Empty commit (nothing changed) is not an error
         if (
             "nothing to commit" in commit.stdout.lower()
             or "nothing to commit" in commit.stderr.lower()

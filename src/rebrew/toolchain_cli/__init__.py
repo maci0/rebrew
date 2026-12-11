@@ -29,10 +29,10 @@ from rebrew.cli import (
     error_exit,
     json_print,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
     select_output_fields,
-    truncated_notice,
 )
 lazy from rebrew.compiler.toolchain import (
     ToolchainError,
@@ -140,11 +140,7 @@ def list_cmd(
         )
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(page), len(rows), offset, limit, hint="increase --limit or omit it for all"
-            )
-        )
+        print_truncated_notice(len(page), len(rows), offset, limit)
     rows = page
     table = TerminalTable(title="Toolchains", header_style="bold")
     show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)

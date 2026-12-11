@@ -31,9 +31,9 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
+    print_truncated_notice,
     require_non_negative,
     resolve_binary_arg,
-    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.binary.analysis import (
@@ -356,14 +356,11 @@ def main(
         return
 
     if truncated:
-        console.print(
-            truncated_notice(
-                len(refs),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(refs),
+            total,
+            offset_val,
+            limit_val,
         )
     console.print(f"[bold]{total}[/] references to [bold]0x{target_va:08X}[/]:")
     import_name = payload["import_name"]

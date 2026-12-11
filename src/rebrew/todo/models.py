@@ -268,7 +268,6 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
         except OverflowError, TypeError:
             match_pct = 0.0
 
-    # Invert the score: 0% match = 65 base, 100% match = 25 base
     base_score = 65.0 - (match_pct * 0.4)
 
     modifier = 0.0

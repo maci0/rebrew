@@ -30,10 +30,10 @@ from rebrew.cli import (
     page_truncated,
     parse_va,
     print_report,
+    print_truncated_notice,
     require_config,
     require_non_negative,
     select_output_fields,
-    truncated_notice,
 )
 lazy from rebrew.metadata.functions import (
     LIBRARY_METADATA_FILE,
@@ -521,11 +521,7 @@ def list_cmd(
         console.print(f"[yellow]no {LIBRARY_METADATA_FILE} found under {base}[/yellow]")
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(page), len(found), offset, limit, hint="increase --limit or omit it for all"
-            )
-        )
+        print_truncated_notice(len(page), len(found), offset, limit)
     for lib in page:
         tc = lib["toolchain"] or "(inherit)"
         cf = lib["cflags"] or "(inherit)"

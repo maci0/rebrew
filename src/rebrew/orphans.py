@@ -29,9 +29,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
@@ -560,14 +560,11 @@ def manage_orphans(
             console.print("[green]No orphaned metadata blocks.[/green]")
             return
         if truncated:
-            console.print(
-                truncated_notice(
-                    len(paged),
-                    total,
-                    offset,
-                    limit,
-                    hint="increase --limit or omit it for all",
-                )
+            print_truncated_notice(
+                len(paged),
+                total,
+                offset,
+                limit,
             )
         for o in paged:
             flag = f" [red]{o['status']}[/red]" if o["status"] in EARNED_STATUSES else ""

@@ -28,9 +28,9 @@ from rebrew.cli import (
     option_default,
     page_truncated,
     parse_va,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.binary.asm import disasm_bytes
@@ -109,14 +109,11 @@ def cmd_list(
     for i, (va, size, name) in enumerate(candidates):
         table.add_row(str(offset + i), f"0x{va:08X}", f"{size}B", untrusted_ident(name))
     if page_truncated(total_count, offset, len(candidates)):
-        console.print(
-            truncated_notice(
-                len(candidates),
-                total_count,
-                offset,
-                limit,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(candidates),
+            total_count,
+            offset,
+            limit,
         )
     console.print(table)
 

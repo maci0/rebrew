@@ -14,9 +14,9 @@ from rebrew.cli import (
     page_truncated,
     parse_va,
     print_report,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 
@@ -168,14 +168,11 @@ def preview_extents(
         )
         return
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     for item in paged:
         console.print(

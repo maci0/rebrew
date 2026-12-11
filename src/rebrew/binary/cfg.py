@@ -244,7 +244,6 @@ def _resolve_dotted_key(
                 break
 
         if not matched:
-            # Single-part key
             part = parts[i]
             if part in current:
                 resolved.append(part)

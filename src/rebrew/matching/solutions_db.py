@@ -21,9 +21,9 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    print_truncated_notice,
     require_config,
     require_non_negative,
-    truncated_notice,
 )
 lazy from rebrew.utils import TerminalTable, untrusted_text
 
@@ -235,14 +235,11 @@ def main(
             )
     console.print(table)
     if truncated:
-        console.print(
-            truncated_notice(
-                len(paged),
-                total,
-                offset_val,
-                limit_val,
-                hint="increase --limit or omit it for all",
-            )
+        print_truncated_notice(
+            len(paged),
+            total,
+            offset_val,
+            limit_val,
         )
     else:
         console.print(f"[dim]{total} entr{'y' if total == 1 else 'ies'}[/dim]")
