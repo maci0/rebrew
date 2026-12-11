@@ -544,8 +544,10 @@ def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -
             [{"histogram": query["histogram"], "calls": 0, "branches": 0}],
             [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in batch],
         )[0]
+        # Hoist the query-invariant empty test out of the per-candidate loop.
+        query_empty = _is_empty_signature(query)
         for sig, value in zip(batch, scaled, strict=True):
-            if _is_empty_signature(query) or _is_empty_signature(sig):
+            if query_empty or _is_empty_signature(sig):
                 yield 0.0
             else:
                 yield _weighted_score(query, sig, _unscale_cosine(float(value)))

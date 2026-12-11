@@ -1390,7 +1390,11 @@ def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int)
                 == np.frombuffer(right, dtype=np.uint8, count=n)
             )
         )
-    return sum(a == b for a, b in zip(left[:n], right[:n], strict=True))
+    # Scalar lane: exact count via C-speed int XOR (same idiom as
+    # ``compare.diff._write_blocker``): a zero XOR byte is an equal byte.
+    return (
+        int.from_bytes(left[:n], "little") ^ int.from_bytes(right[:n], "little")
+    ).to_bytes(n, "little").count(0)
 
 
 def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
@@ -1466,10 +1470,17 @@ def _masked_equal_count(
         target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
         return int(np.count_nonzero(reloc_mask | (obj_arr == target_arr)))
     masked: set[int] = set()
+    get_width = width_by_offset.get
     for r in valid_relocs:
         if 0 <= r < min_len:
-            masked.update(range(r, min(r + width_by_offset.get(r, 4), min_len)))
-    return sum(1 for i in range(min_len) if i in masked or obj_bytes[i] == target_bytes[i])
+            masked.update(range(r, min(r + get_width(r, 4), min_len)))
+    if not masked:
+        return _equal_byte_count(obj_bytes, target_bytes, min_len)
+    # Exact: equal bytes everywhere plus mismatches under the mask. The
+    # masked set may be empty after the window clip (all relocs out of
+    # range), which the branch above handles verbatim.
+    equal = _equal_byte_count(obj_bytes, target_bytes, min_len)
+    return equal + sum(obj_bytes[i] != target_bytes[i] for i in masked)
 
 
 def smart_reloc_compare(

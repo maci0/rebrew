@@ -569,7 +569,13 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     if text_b.size > text_m.vs:
         pad_start = text_b.file_offset + text_m.vs
         pad_end = min(text_b.file_offset + text_m.raw, text_b.file_offset + text_b.raw_size)
-        stale = sum(1 for i in range(pad_start, pad_end) if built[i]) if pad_start < pad_end else 0
+        # Exact nonzero count via C-speed bytes.count (same result as the
+        # per-byte walk it replaces).
+        stale = (
+            (pad_end - pad_start) - bytes(built[pad_start:pad_end]).count(0)
+            if pad_start < pad_end
+            else 0
+        )
         if stale:
             built[pad_start:pad_end] = b"\x00" * (pad_end - pad_start)
             report.stats["text_overshoot_zeroed"] = stale
