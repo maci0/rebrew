@@ -1169,6 +1169,10 @@ clone-resembl: ensure-bash ensure-git
 # compiled binary is the pinned source, not whatever a fresh clone carries;
 # flags mirror the shipped unshare_runner hardening in
 # src/rebrew/compiler/unshare.py (PIE, stack protector, RELRO, path maps).
+# Both trees are prefix-mapped: OBJCONV_DIR is a sibling checkout outside
+# $(CURDIR), so mapping only $(CURDIR) left its absolute path in __FILE__
+# strings, and ambient CPATH/LIBRARY_PATH-class variables reached g++
+# unscrubbed (every other native recipe unsets them).
 build-objconv: ensure-bash ensure-git
 	@set -eu; \
 	if [ ! -d "$(OBJCONV_DIR)/.git" ] && ! git -C "$(OBJCONV_DIR)" rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
@@ -1186,7 +1190,12 @@ build-objconv: ensure-bash ensure-git
 	  exit 1; \
 	fi; \
 	mkdir -p tools/objconv; \
-	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -fno-ident -Wdate-time -Wl,--build-id=none "$(OBJCONV_DIR)/src/objconv.cpp" -o tools/objconv/objconv; \
+	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	  -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	  -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	  -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	  LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=.:$(OBJCONV_DIR)=. CCACHE_DISABLE=1 SCCACHE_DISABLE=1 \
+	  g++ -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection -ffile-prefix-map=$(OBJCONV_DIR)=. -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(OBJCONV_DIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(OBJCONV_DIR)=. -fmacro-prefix-map=$(CURDIR)=. -fno-ident -Wdate-time -Wl,--build-id=none "$(OBJCONV_DIR)/src/objconv.cpp" -o tools/objconv/objconv; \
 	chmod 0755 tools/objconv/objconv; \
 	echo "built tools/objconv/objconv from $(OBJCONV_DIR)@$$head_sha"
 

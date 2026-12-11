@@ -3406,6 +3406,58 @@ class TestCiPins:
             for knob in ("TZ=UTC", "LC_ALL=C", "PYTHONHASHSEED=0", "SOURCE_DATE_EPOCH="):
                 assert knob in step["run"], (name, knob)
 
+    def test_build_objconv_maps_sibling_tree_and_scrubs_env(self) -> None:
+        """The vendored-objconv build leaked its checkout path and env.
+
+        `build-objconv` compiled `$(OBJCONV_DIR)/src/objconv.cpp` with only
+        `-ffile-prefix-map=$(CURDIR)=.`: OBJCONV_DIR is a sibling checkout
+        outside CURDIR, so its absolute path stayed in `__FILE__` strings
+        (verified: the same compile with only the CURDIR map embeds the
+        sibling path), and no `env -u` scrub reached g++ at all, unlike
+        every sibling native recipe. A builder with the checkout at a
+        different sibling path, or CPATH/LIBRARY_PATH set, produced
+        different bytes from the same pinned source.
+        """
+        text = _makefile_text()
+        recipe = text.split("\nbuild-objconv:", 1)[1].split("\n\n", 1)[0]
+        assert "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH" in recipe
+        assert "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH" in recipe
+        assert "-ffile-prefix-map=$(OBJCONV_DIR)=." in recipe
+        assert "-fdebug-prefix-map=$(OBJCONV_DIR)=." in recipe
+        assert "-fmacro-prefix-map=$(OBJCONV_DIR)=." in recipe
+        assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=.:$(OBJCONV_DIR)=." in recipe
+        assert "ZERO_AR_DATE=1" in recipe
+        assert "CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in recipe
+        for knob in (
+            "-fstack-protector-strong",
+            "-D_FORTIFY_SOURCE=2",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fcf-protection",
+            "-Wl,--build-id=none",
+        ):
+            assert knob in recipe, knob
+
+    def test_package_populate_step_is_offline_and_scrubbed(self) -> None:
+        """The cache-populate step could reach live PyPI past the lock.
+
+        `ci_uv_sync.sh` scrubs only its own process, so the bare
+        `uv pip install -r build-constraints.txt` that followed ran with
+        the caller's index/constraint/cache environment and no
+        `--offline`: an ambient UV_INDEX_URL or uv.toml, or a cache miss,
+        silently fetched from live PyPI in a step named "offline".
+        `--require-hashes` pinned the bytes but not the source.
+        """
+        job = _ci_yml()["jobs"]["package"]
+        step = next(s for s in job["steps"] if s["name"] == "Populate the offline packaging cache")
+        run = step["run"]
+        assert "uv pip install --offline --python .venv/bin/python --require-hashes" in run
+        assert "export UV_NO_CONFIG=1" in run
+        assert "unset UV_INDEX_URL" in run
+        assert "UV_BUILD_CONSTRAINT" in run
+
     def test_c_sanitizer_check_is_wired_into_ci_lint(self) -> None:
         """The shipped C helper had no sanitizer build anywhere.
 
