@@ -68,14 +68,21 @@ class TestListSkills:
         }
 
     def test_each_entry_has_name(self) -> None:
-        for s in _list_skills():
+        skills = _list_skills()
+        # Non-vacuity: an empty listing would pass both loops below checking
+        # nothing; ``test_returns_list`` pins the exact set, this pins bare
+        # non-emptiness for the per-entry invariants.
+        assert skills, "no skills listed"
+        for s in skills:
             assert "name" in s
             # Truthiness alone passes a whitespace-only name, which no
             # ``find_skill`` lookup (exact match) can ever resolve.
             assert s["name"] and s["name"].strip() == s["name"]
 
     def test_each_entry_has_description(self) -> None:
-        for s in _list_skills():
+        skills = _list_skills()
+        assert skills, "no skills listed"
+        for s in skills:
             # Key presence alone also passes an empty description that the
             # JSON list path would still publish as a blank skill blurb;
             # whitespace-only is truthy and publishes the same blank.
@@ -158,10 +165,17 @@ class TestCLISkillsList:
 
     def test_list_json_has_description(self) -> None:
         result = runner.invoke(skills_app, ["list", "--json"])
+        assert result.exit_code == 0, result.output
         data = cli_payload(result)
+        # Non-vacuity: an empty ``items`` would pass the loop checking
+        # nothing, and a missing key on the envelope would KeyError here
+        # rather than fail as an assertion.
+        assert data["total"] == len(data["items"]) > 0
         for s in data["items"]:
-            assert "description" in s
-            assert s["description"]
+            assert "description" in s, s
+            # Whitespace-only is truthy and publishes a blank blurb (see
+            # TestListSkills.test_each_entry_has_description).
+            assert s["description"] and s["description"].strip(), s
 
 
 class TestCLISkillsShow:
@@ -172,9 +186,23 @@ class TestCLISkillsShow:
 
     def test_show_unknown_skill_fails(self) -> None:
         result = runner.invoke(skills_app, ["show", "no-such-skill-xyz"])
-        assert result.exit_code != 0
+        # Exact exit: ``!= 0`` also passes any other failure (bad CLI
+        # spelling, crash rendering) when the not-found path regresses.
+        assert result.exit_code == 2, result.output
         assert "Skill 'no-such-skill-xyz' not found" in result.output
         assert "rebrew-workflow" in result.output
+
+    def test_show_unknown_skill_json_error_envelope(self) -> None:
+        """``--json`` failures are one stderr envelope line, empty stdout."""
+        result = runner.invoke(skills_app, ["show", "no-such-skill-xyz", "--json"])
+        assert result.exit_code == 2, result.output
+        assert result.stdout == ""
+        payload = cli_payload(result)
+        assert payload["error"] == (
+            "Skill 'no-such-skill-xyz' not found. Available skills: "
+            "rebrew-data-analysis, rebrew-ghidra-sync, rebrew-init, "
+            "rebrew-intake, rebrew-matching, rebrew-workflow"
+        )
 
     def test_show_json_output(self) -> None:
         result = runner.invoke(skills_app, ["show", "rebrew-workflow", "--json"])

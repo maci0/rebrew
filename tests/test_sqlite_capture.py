@@ -278,7 +278,10 @@ def test_retained_sqlite_refuses_invalid_artifacts(
                 }
             )
             payload = tomlkit.dumps(doc).encode()
-        assert config.filestore is not None
+        # Guard, not the test's assertion: the digest below is computed
+        # through the real filestore, so a missing one must fail here
+        # with the damage case named, not as a generic TypeError.
+        assert config.filestore is not None, f"sqlite_manifest has no filestore ({damage=})"
         digest, key = _store(config.filestore, payload)
         entries = [entry for entry in entries if entry.path != path]
         entries.append(

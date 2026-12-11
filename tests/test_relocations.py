@@ -71,7 +71,10 @@ class TestRelocationSpans:
         kinds = lief.PE.RelocationEntry.BASE_TYPES
         info = _image(tmp_path, kinds.HIGH if unsupported_first else kinds.HIGHLOW)
         binary = lief.PE.parse(info.path)
-        assert binary is not None
+        # Guard, not the test's assertion (the ``pytest.raises`` below is):
+        # a parse failure must fail here, not as an AttributeError masking
+        # a broken fixture builder.
+        assert binary is not None, f"LIEF could not re-parse {info.path}"
         block = next(iter(binary.relocations))
         block.add_entry(
             lief.PE.RelocationEntry(4, kinds.HIGHLOW if unsupported_first else kinds.HIGH)

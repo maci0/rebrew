@@ -45,11 +45,18 @@ class TestCompilerDefaults:
         """A present-but-empty `format` is what makes a generated project
         file unbuildable, so the value itself is asserted, over every shipped
         profile rather than a sample of four."""
+        # Non-vacuity: an emptied table would pass the loop checking
+        # nothing; pin the shipped default profile is present.
+        assert COMPILER_DEFAULTS, "COMPILER_DEFAULTS is empty"
+        assert "msvc-6.0" in COMPILER_DEFAULTS, "shipped default profile missing"
         for name, data in COMPILER_DEFAULTS.items():
             assert data["format"] in ("pe", "elf", "ne", "mz", "omf"), (
                 f"{name} format {data['format']!r}"
             )
-            assert data["arch"].startswith("x86_") or data["arch"].startswith("mips"), (
+            # Exact arch spellings the loader accepts; ``startswith("x86_")``
+            # alone passes ``x86_bogus``, which ``load_config`` then rejects
+            # as an unknown arch (see test_non_string_arch_raises).
+            assert data["arch"] in ("x86_32", "x86_64", "x86_16", "mips32", "mips64"), (
                 f"{name} arch {data['arch']!r}"
             )
 
@@ -988,7 +995,12 @@ class TestInitAgentSkills:
 
         template = _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
         table = template.split("## Agent Skills", 1)[1]
-        for skill in sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir()):
+        skills = sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir())
+        # Non-vacuity: an empty/strip-moved skills tree would pass the
+        # loop checking nothing (and ``split(...)[1]`` would IndexError
+        # if the heading vanished, but an empty dir would not).
+        assert skills, f"no packaged skills under {_AGENT_SKILLS_SRC}"
+        for skill in skills:
             assert f"`{skill}`" in table, f"{skill} ships but the AGENTS.md table omits it"
 
     def test_copies_agent_skills(self, tmp_path: Path) -> None:
