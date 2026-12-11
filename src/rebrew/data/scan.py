@@ -599,7 +599,9 @@ def _begin_json_cache(
             rec["cache_key"] = key
             rec["cache_store"] = cache_store
             rec["cache_lock"] = cache_lock
-            rec["refs"] = int(rec.get("refs", 0)) + 1
+            # try_parse_int: bare int() truncates 12.9 -> 12 and turns
+            # True into 1, inventing a refcount for a corrupt record.
+            rec["refs"] = (try_parse_int(rec.get("refs", 0)) or 0) + 1
         return rec
 
     with cache_lock:
@@ -672,7 +674,7 @@ def _begin_json_cache(
             existing["cache_key"] = key
             existing["cache_store"] = cache_store
             existing["cache_lock"] = cache_lock
-            existing["refs"] = int(existing.get("refs", 0)) + 1
+            existing["refs"] = (try_parse_int(existing.get("refs", 0)) or 0) + 1
             return existing
         if len(cache_store) >= cache_max:
             # Prefer an unreferenced entry so an in-use scan keeps filling the
@@ -680,7 +682,11 @@ def _begin_json_cache(
             # roots), fall back to the oldest entry: the orphaned scan's flush
             # refuses to write once it is no longer the store entry.
             victim_key = next(
-                (k for k, v in cache_store.items() if int(v.get("refs", 0)) <= 0),
+                (
+                    k
+                    for k, v in cache_store.items()
+                    if (try_parse_int(v.get("refs", 0)) or 0) <= 0
+                ),
                 next(iter(cache_store)),
             )
             cache_store.pop(victim_key, None)
@@ -777,7 +783,7 @@ def _release_json_cache(record: dict[str, Any]) -> None:
     if not isinstance(cache_lock, threading.Lock):
         return
     with cache_lock:
-        record["refs"] = max(0, int(record.get("refs", 0)) - 1)
+        record["refs"] = max(0, (try_parse_int(record.get("refs", 0)) or 0) - 1)
 
 
 def _flush_name_cover(cover: dict[str, Any]) -> None:

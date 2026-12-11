@@ -1177,7 +1177,13 @@ def apply_commands_via_mcp(
             if (i + 1) % 100 == 0:
                 time.sleep(0.1)
 
-        # Retry failed parse-c-structure ops (dependency ordering)
+        # Retry failed parse-c-structure ops (dependency ordering).
+        # Retry ids continue past ``total`` by cumulative retry count, not
+        # ``retry * 1000``: with >1000 struct failures, pass 1's ids
+        # (total+1001...) collide with pass 0's tail (total+1000...),
+        # and a server matching responses by JSON-RPC id can pair a
+        # retry reply with the wrong op.
+        next_cmd_id = total
         for retry in range(MCP_STRUCT_RETRY_PASSES):
             if not struct_failures:
                 break
@@ -1185,9 +1191,10 @@ def apply_commands_via_mcp(
                 f"\n  Retrying {len(struct_failures)} struct definitions (pass {retry + 2})..."
             )
             still_failing: list[dict[str, Any]] = []
-            for retry_idx, cmd in enumerate(struct_failures):
+            for cmd in struct_failures:
+                next_cmd_id += 1
                 try:
-                    ok, error_msg = _send_cmd(cmd, total + retry * 1000 + retry_idx + 1)
+                    ok, error_msg = _send_cmd(cmd, next_cmd_id)
                     if ok:
                         success += 1
                         errors -= 1

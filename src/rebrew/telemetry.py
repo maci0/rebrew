@@ -72,7 +72,10 @@ type Attribute = str | int | float | bool
 
 def latency_ms_from_ns(ns: float) -> float:
     """Convert a latency sum to milliseconds, clamping corrupt totals to a finite value."""
-    if isinstance(ns, bool):
+    # try_parse-free bare ``ns <= 0`` raised TypeError on str/None totals
+    # (corrupt metric input), crashing the metrics render instead of
+    # reading as unmeasured. Only int/float totals carry a latency.
+    if isinstance(ns, bool) or not isinstance(ns, (int, float)):
         return 0.0
     if isinstance(ns, float) and not math.isfinite(ns):
         return sys.float_info.max if ns > 0 else 0.0
