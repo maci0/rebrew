@@ -74,8 +74,16 @@ _INVENTORY_ROW_LIST_TYPE: Any = None
 def _inventory_row_list_type() -> Any:
     """Return ``list[_InventoryRow]`` lazily so ``msgspec`` stays lazy-imported."""
     global _INVENTORY_ROW_LIST_TYPE
-    if _INVENTORY_ROW_LIST_TYPE is not None:
-        return _INVENTORY_ROW_LIST_TYPE
+    # Warm and cold paths both take the lock: an unlocked warm-path load can
+    # observe the type reference before its body is visible under
+    # free-threading (same barrier rule as ``BinaryInfo.data``). Build the
+    # class outside the lock so concurrent first callers (verify pools, ops
+    # threads) do not hold it across msgspec.Struct construction; last
+    # coherent publish wins.
+    with _structure_json_cache_lock:
+        cached = _INVENTORY_ROW_LIST_TYPE
+        if cached is not None:
+            return cached
 
     class _InventoryRow(msgspec.Struct):
         va: Any = None

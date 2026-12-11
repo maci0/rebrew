@@ -10,6 +10,44 @@ import pytest
 from source_util import write_source
 
 
+class TestBinaryIdentityCache:
+    def test_concurrent_callers_share_bounded_cache(self, tmp_path: Path) -> None:
+        import hashlib
+        import threading
+
+        from rebrew.binsync import state
+
+        paths = []
+        for index in range(state._BINARY_IDENTITY_CACHE_MAX + 4):
+            path = tmp_path / f"bin{index}.exe"
+            path.write_bytes(bytes([index]) * 64)
+            paths.append(path)
+        errors: list[str] = []
+        threads = []
+        for _ in range(4):
+            local_cfg: Any = SimpleNamespace()
+
+            def run(local_cfg: Any = local_cfg) -> None:
+                try:
+                    for path in paths:
+                        local_cfg.target_binary = str(path)
+                        digest = state.binary_identity(local_cfg)
+                        assert (
+                            digest
+                            == hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
+                        )
+                except Exception as exc:
+                    errors.append(f"{type(exc).__name__}: {exc}")
+
+            threads.append(threading.Thread(target=run))
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        assert len(state._BINARY_IDENTITY_CACHE) <= state._BINARY_IDENTITY_CACHE_MAX
+
+
 class TestRemoteSyncRecords:
     def test_identity_order_exact_suffix_and_comments(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -956,6 +956,11 @@ def sync_baseline_path(cfg: ProjectConfig, state_dir: Path) -> Path:
 
 _BINARY_IDENTITY_CACHE: dict[tuple[str, int, int, int], str] = {}
 _BINARY_IDENTITY_CACHE_MAX = 8
+#: Locked: concurrent ops dispatch (and verify/GA workers) share the memo;
+#: an unlocked clear-then-store drops a peer's just-stored entry and races
+#: the dict itself on free-threaded builds (same hazard as the
+#: ``metadata_dir`` cache in ``rebrew.config.project``).
+_BINARY_IDENTITY_CACHE_LOCK = threading.Lock()
 
 
 def binary_identity(cfg: ProjectConfig) -> str:
@@ -979,14 +984,20 @@ def binary_identity(cfg: ProjectConfig) -> str:
     except OSError:
         return ""
     key = (str(path), st.st_ino, st.st_size, st.st_mtime_ns)
-    cached = _BINARY_IDENTITY_CACHE.get(key)
-    if cached is not None:
-        return cached
+    with _BINARY_IDENTITY_CACHE_LOCK:
+        cached = _BINARY_IDENTITY_CACHE.get(key)
+        if cached is not None:
+            return cached
     digest = md5_file(path)
-    if len(_BINARY_IDENTITY_CACHE) >= _BINARY_IDENTITY_CACHE_MAX:
-        _BINARY_IDENTITY_CACHE.clear()
-    _BINARY_IDENTITY_CACHE[key] = digest
-    return digest
+    with _BINARY_IDENTITY_CACHE_LOCK:
+        # Re-check: a peer may have stored this key while we hashed.
+        cached = _BINARY_IDENTITY_CACHE.get(key)
+        if cached is not None:
+            return cached
+        if len(_BINARY_IDENTITY_CACHE) >= _BINARY_IDENTITY_CACHE_MAX:
+            _BINARY_IDENTITY_CACHE.clear()
+        _BINARY_IDENTITY_CACHE[key] = digest
+        return digest
 
 
 def _dump_baseline_toml(doc: dict[str, Any]) -> str:

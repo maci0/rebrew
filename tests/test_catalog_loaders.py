@@ -16,6 +16,39 @@ from rebrew.catalog.loaders import (
 )
 
 
+class TestInventoryRowListType:
+    def test_concurrent_first_use_publishes_one_type(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threading
+
+        from rebrew.catalog import loaders
+
+        published: list[Any] = []
+        errors: list[str] = []
+
+        def run() -> None:
+            try:
+                published.append(loaders._inventory_row_list_type())
+            except Exception as exc:
+                errors.append(f"{type(exc).__name__}: {exc}")
+
+        # Reset the memo so every thread races the cold publish; restore after.
+        with loaders._structure_json_cache_lock:
+            saved = loaders._INVENTORY_ROW_LIST_TYPE
+            loaders._INVENTORY_ROW_LIST_TYPE = None
+        try:
+            threads = [threading.Thread(target=run) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            with loaders._structure_json_cache_lock:
+                loaders._INVENTORY_ROW_LIST_TYPE = saved
+        assert errors == []
+        assert published
+        assert all(item is published[0] for item in published)
+
+
 class TestLoadFunctionStructure:
     def test_missing_returns_empty(self, tmp_path: Path) -> None:
         assert load_function_structure(tmp_path / "nope.json") == []
