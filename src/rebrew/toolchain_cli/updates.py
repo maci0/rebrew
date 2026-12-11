@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import threading
 lazy import re
-lazy import time
+
+lazy import tenacity
 
 lazy from rebrew.compiler.toolchain import ToolchainError
 lazy from rebrew.toolchain_cli.vendor import HTTP_ATTEMPTS, HTTP_RETRY_BACKOFF_S
@@ -167,44 +168,49 @@ def live_commit_sha(owner: str, repo: str, branch: str) -> str:
     import httpx
 
     url = f"https://api.github.com/repos/{owner}/{repo}/commits/{branch}"
-    # No automatic redirects: an off-host Location would still receive the
-    # optional GH_TOKEN Authorization header before httpx's strip runs.
-    # The stream closes on every exit path: check-updates loops this once per
-    # source, and an unclosed response pins the connection until GC.
-    for attempt in range(HTTP_ATTEMPTS):
-        try:
-            with httpx.stream(
-                "GET",
-                url,
-                headers={**github_auth_headers(), "Accept": GITHUB_SHA_MEDIA_TYPE},
-                timeout=20,
-                follow_redirects=False,
-                trust_env=False,
-            ) as resp:
-                resp.raise_for_status()
-                raw = read_capped_body(resp, MAX_LIVE_SHA_BYTES)
-            if raw is None:
-                raise ToolchainError(
-                    f"GitHub API reply for {owner}/{repo}@{branch} exceeds "
-                    f"{MAX_LIVE_SHA_BYTES} bytes",
-                    kind="validation",
-                )
-            sha = raw.decode("ascii", errors="replace").strip()
-            if not _commit_sha_re().fullmatch(sha):
-                raise ToolchainError(
-                    f"GitHub API reply for {owner}/{repo}@{branch} is not a commit sha: "
-                    f"{sha[:SHA_REPLY_EXCERPT_CHARS]!r}",
-                    kind="validation",
-                )
-            return sha
-        except httpx.HTTPStatusError as exc:
-            if (
-                exc.response.status_code not in RETRYABLE_HTTP_STATUS
-                or attempt + 1 == HTTP_ATTEMPTS
-            ):
-                raise
-        except httpx.HTTPError:
-            if attempt + 1 == HTTP_ATTEMPTS:
-                raise
-        time.sleep(HTTP_RETRY_BACKOFF_S * 2**attempt)
-    raise ToolchainError(f"unreachable: no attempt made for {url!r}", kind="invocation")
+
+    def _is_retryable(exc: BaseException) -> bool:
+        # A non-retryable status (404, 403) is an answer, not a blip: tenacity
+        # re-raises it on the first attempt so a wrong repo reports itself.
+        # ToolchainError (oversized / non-sha reply) is a refused answer too:
+        # retrying only re-reads the same capped body.
+        if isinstance(exc, httpx.HTTPStatusError):
+            return exc.response.status_code in RETRYABLE_HTTP_STATUS
+        return isinstance(exc, httpx.HTTPError)
+
+    def _fetch() -> str:
+        # No automatic redirects: an off-host Location would still receive the
+        # optional GH_TOKEN Authorization header before httpx's strip runs.
+        # The stream closes on every exit path: check-updates loops this once
+        # per source, and an unclosed response pins the connection until GC.
+        with httpx.stream(
+            "GET",
+            url,
+            headers={**github_auth_headers(), "Accept": GITHUB_SHA_MEDIA_TYPE},
+            timeout=20,
+            follow_redirects=False,
+            trust_env=False,
+        ) as resp:
+            resp.raise_for_status()
+            raw = read_capped_body(resp, MAX_LIVE_SHA_BYTES)
+        if raw is None:
+            raise ToolchainError(
+                f"GitHub API reply for {owner}/{repo}@{branch} exceeds {MAX_LIVE_SHA_BYTES} bytes",
+                kind="validation",
+            )
+        sha = raw.decode("ascii", errors="replace").strip()
+        if not _commit_sha_re().fullmatch(sha):
+            raise ToolchainError(
+                f"GitHub API reply for {owner}/{repo}@{branch} is not a commit sha: "
+                f"{sha[:SHA_REPLY_EXCERPT_CHARS]!r}",
+                kind="validation",
+            )
+        return sha
+
+    retrying = tenacity.Retrying(
+        stop=tenacity.stop_after_attempt(HTTP_ATTEMPTS),
+        retry=tenacity.retry_if_exception(_is_retryable),
+        wait=tenacity.wait_exponential(multiplier=HTTP_RETRY_BACKOFF_S, exp_base=2),
+        reraise=True,
+    )
+    return retrying(_fetch)

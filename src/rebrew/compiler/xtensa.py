@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 lazy import shutil
-lazy from dataclasses import replace
+lazy from dataclasses import dataclass, replace
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -235,15 +235,19 @@ def link_xtensa_function(
         shutil.rmtree(directory)
 
 
+@dataclass(slots=True)
 class XtensaInstruction:
     """One core-decoded instruction, retaining the exact input bytes."""
 
-    def __init__(self, address: int, raw: bytes, mnemonic: str, operands: str) -> None:
-        self.address = address
-        self.bytes = raw
-        self.mnemonic = mnemonic
-        self.op_str = operands
-        self.size = len(raw)
+    address: int
+    bytes: bytes
+    mnemonic: str
+    op_str: str
+
+    @property
+    def size(self) -> int:
+        """Length of the retained instruction bytes."""
+        return len(self.bytes)
 
 
 def disassemble_xtensa(

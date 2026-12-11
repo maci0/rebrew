@@ -841,14 +841,6 @@ def driver_main(
     sys.exit(rc)
 
 
-def _default_warm_workers() -> int:
-    """Warm sandbox count for an unset ``--workers``: the CPUs this process
-    may run on, not the host's (see ``utils.available_cpus``). A pinned
-    process must not mint sandboxes it can never run concurrently.
-    """
-    return available_cpus()
-
-
 def warm_sessions_main(
     command: list[str] = typer.Argument(
         ..., metavar="COMMAND...", help="Build command to run (place it after --)"
@@ -876,10 +868,10 @@ def warm_sessions_main(
         # Size the default pool from the CPUs this process may run on, not
         # every CPU on the machine (``utils.available_cpus``). An explicit
         # ``--workers`` is honoured as given.
-        workers = _default_warm_workers()
+        workers = available_cpus()
 
     try:
-        rc = serve_sessions(command, workers=workers or _default_warm_workers())
+        rc = serve_sessions(command, workers=workers or available_cpus())
     except (UnshareError, OSError) as exc:
         error_exit(f"rebrew build warm-sessions: {exc}")
     # A command killed by a signal exits the way a shell reports it.
