@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -183,8 +184,11 @@ def _content_window(value: Any, target: str) -> int:
 #: and callers probe it per file throughout a command. Bounded: one pair per
 #: target in practice; a long-lived ops worker clears rather than growing
 #: past imported-snapshot pairs. A store created mid-process is picked up
-#: by the next process.
+#: by the next process. Locked: parallel probes clear-then-store as one
+#: check-then-act, so an unlocked clear can drop a peer's just-stored entry
+#: (and races the dict itself on free-threaded builds).
 _METADATA_DIR_CACHE: dict[tuple[Path, Path, str], Path] = {}
+_METADATA_DIR_CACHE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -463,14 +467,20 @@ class ProjectConfig:
         """
         # target_name joins the key: the pgsql branch validates per target.
         key = (self.root, self.reversed_dir, self.target_name)
-        cached = _METADATA_DIR_CACHE.get(key)
-        if cached is not None:
-            return cached
+        with _METADATA_DIR_CACHE_LOCK:
+            cached = _METADATA_DIR_CACHE.get(key)
+            if cached is not None:
+                return cached
         resolved = self._resolve_metadata_dir()
-        if len(_METADATA_DIR_CACHE) >= 64:
-            _METADATA_DIR_CACHE.clear()
-        _METADATA_DIR_CACHE[key] = resolved
-        return resolved
+        with _METADATA_DIR_CACHE_LOCK:
+            # Re-check: a peer may have stored this key while we walked.
+            cached = _METADATA_DIR_CACHE.get(key)
+            if cached is not None:
+                return cached
+            if len(_METADATA_DIR_CACHE) >= 64:
+                _METADATA_DIR_CACHE.clear()
+            _METADATA_DIR_CACHE[key] = resolved
+            return resolved
 
     def _resolve_metadata_dir(self) -> Path:
         parent = self.reversed_dir.parent
