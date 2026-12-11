@@ -37,6 +37,7 @@ from rebrew.config import (
     resolve_path,
     validate_target_name,
 )
+from rebrew.config.project import _METADATA_DIR_CACHE
 from rebrew.errors import RebrewError
 
 # ---------------------------------------------------------------------------
@@ -307,6 +308,30 @@ reversed_dir = "src/sub"
         write_store_fixture(root / "rebrew-functions.toml", "", encoding="utf-8")
         assert load_config(root).metadata_dir == root.resolve()
         assert load_config(root, target="nested").metadata_dir == root.resolve()
+
+    def test_metadata_dir_memoized_per_root_and_target(self, tmp_path: Path) -> None:
+        """Repeated probes reuse one walk; a new store file does not move the memoized answer."""
+        toml = """\
+[project]
+default_target = "game"
+
+[targets.game]
+binary = "game.exe"
+format = "pe"
+arch = "x86_32"
+reversed_dir = "src/sub"
+"""
+        root = _make_project(tmp_path, toml)
+        (root / "src" / "sub").mkdir(parents=True)
+        cfg = load_config(root)
+        first = cfg.metadata_dir
+        assert cfg.metadata_dir == first
+        key = (cfg.root, cfg.reversed_dir, cfg.target_name)
+        assert _METADATA_DIR_CACHE[key] == first
+        # A store appearing after the first probe is seen by a fresh process,
+        # not by re-probing this memoized pair.
+        write_store_fixture(root / "src" / "rebrew-functions.toml", "", encoding="utf-8")
+        assert cfg.metadata_dir == first
 
     def test_metadata_dir_does_not_walk_out_of_root(self, tmp_path: Path) -> None:
         """A reversed_dir outside the project must not adopt an ancestor store."""

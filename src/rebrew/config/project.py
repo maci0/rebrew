@@ -178,6 +178,15 @@ def _content_window(value: Any, target: str) -> int:
     return parsed
 
 
+#: Memoized ``ProjectConfig.metadata_dir`` walks, keyed by ``(root, reversed_dir, target)``.
+#: The walk stats every ancestor until ``root`` (measured ~0.6ms per access)
+#: and callers probe it per file throughout a command. Bounded: one pair per
+#: target in practice; a long-lived ops worker clears rather than growing
+#: past imported-snapshot pairs. A store created mid-process is picked up
+#: by the next process.
+_METADATA_DIR_CACHE: dict[tuple[Path, Path, str], Path] = {}
+
+
 @dataclass
 class ProjectConfig:
     """Parsed project configuration with computed paths."""
@@ -452,6 +461,18 @@ class ProjectConfig:
         project root for sources inside it or derive the directory from the source
         path.
         """
+        # target_name joins the key: the pgsql branch validates per target.
+        key = (self.root, self.reversed_dir, self.target_name)
+        cached = _METADATA_DIR_CACHE.get(key)
+        if cached is not None:
+            return cached
+        resolved = self._resolve_metadata_dir()
+        if len(_METADATA_DIR_CACHE) >= 64:
+            _METADATA_DIR_CACHE.clear()
+        _METADATA_DIR_CACHE[key] = resolved
+        return resolved
+
+    def _resolve_metadata_dir(self) -> Path:
         parent = self.reversed_dir.parent
         # No store above the source tree: TOMLs may be inside it or up at
         # ``root``. The outermost wins so all targets share one file.

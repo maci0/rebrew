@@ -32,7 +32,6 @@ lazy import math
 lazy import os
 lazy import re
 lazy import shutil
-lazy import tomllib
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 lazy from typing import Any, Literal
@@ -67,6 +66,7 @@ lazy from rebrew.config import find_root
 lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
     EXECUTION_BACKEND_ERROR,
+    clone_plain,
     parse_int_literal,
     preset_module_key,
 )
@@ -138,6 +138,20 @@ def _llm_budget_parser(leaf: str, parts: list[str]) -> Any | None:
 _BOOL_CONFIG_KEYS = frozenset({"recompile_emit_assembly", "tsaware", "check_known_bindings"})
 
 
+def _plain_value(obj: Any) -> Any:
+    """Plain-Python twin of a tomlkit container (no dumps+reparse round-trip)."""
+    if isinstance(obj, dict):
+        return {k: _plain_value(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_plain_value(v) for v in obj]
+    if type(obj) in (str, int, float, bool, type(None)):
+        return obj
+    # tomlkit scalars (String/Integer/...) and datetimes: unwrap to the
+    # stdlib twin; anything else keeps its type via clone_plain.
+    unwrap = getattr(obj, "unwrap", None)
+    return unwrap() if callable(unwrap) else clone_plain(obj)
+
+
 def _redact_secrets(obj: Any) -> Any:
     """Deep-copy *obj* with secret-named dict keys replaced by ``***``."""
     if isinstance(obj, dict):
@@ -147,7 +161,10 @@ def _redact_secrets(obj: Any) -> Any:
         }
     if isinstance(obj, list):
         return [_redact_secrets(v) for v in obj]
-    return obj
+    if type(obj) in (str, int, float, bool, type(None)):
+        return obj
+    unwrap = getattr(obj, "unwrap", None)
+    return unwrap() if callable(unwrap) else obj
 
 
 def _redact_secrets_value(key: str, value: Any) -> Any:
@@ -505,10 +522,9 @@ def show(
     doc, _ = load_toml(json_mode=json_output)
 
     if key is None:
-        # Redact only after a plain round-trip so credential values never
-        # leave the process via stdout (the round-trip also drops comments).
-
-        raw_doc = tomllib.loads(tomlkit.dumps(doc))
+        # Plain-copy the document first so credential values never leave
+        # the process via stdout (the copy also drops comments).
+        raw_doc = _plain_value(doc)
         if json_output:
             json_print(_redact_secrets(raw_doc))
         else:
@@ -527,13 +543,13 @@ def show(
     current = parent[final_key]
 
     if json_output:
-        raw_val = tomllib.loads(tomlkit.dumps(current)) if isinstance(current, dict) else current
+        raw_val = _plain_value(current)
         json_print(
             {"key": key, "value": _display_config_value(final_key, _redact_secrets(raw_val))}
         )
     elif isinstance(current, (dict, list)):
         if isinstance(current, dict):
-            print(tomlkit.dumps(_redact_secrets(tomllib.loads(tomlkit.dumps(current)))))
+            print(tomlkit.dumps(_redact_secrets(_plain_value(current))))
         else:
             print(str(_redact_secrets_value(final_key, current)))
     else:
@@ -656,7 +672,7 @@ def raw(
         )
     doc, _ = load_toml(json_mode=json_output)
 
-    raw_doc = _redact_secrets(tomllib.loads(tomlkit.dumps(doc)))
+    raw_doc = _redact_secrets(_plain_value(doc))
     if fmt == "toml":
         print(tomlkit.dumps(raw_doc))
     else:

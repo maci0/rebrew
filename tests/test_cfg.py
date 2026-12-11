@@ -16,6 +16,8 @@ from typer import Exit as TyperExit
 from rebrew.binary.cfg import (
     _BOOL_CONFIG_KEYS,
     _detect_format_and_arch,
+    _plain_value,
+    _redact_secrets,
     _resolve_target,
     load_toml,
     save_toml,
@@ -1005,6 +1007,20 @@ class TestCLISet:
         )
         assert refused.exit_code != 0
         assert "new-secret" not in refused.stdout
+
+    def test_plain_value_redacts_like_the_toml_round_trip(self) -> None:
+        """``_plain_value`` + ``_redact_secrets`` match the old dumps/reparse output shape."""
+        doc = tomlkit.parse(
+            '[llm]\napi_key = "sk-plain"\nmodel = "m"\n[custom]\ntokens = ["t1"]\n'
+            "n = 1\nf = 1.5\nb = true\narr = [1, 2]\nd = 2024-01-01T00:00:00Z\n"
+        )
+        plain = _redact_secrets(_plain_value(doc))
+        assert plain["llm"] == {"api_key": "***", "model": "m"}
+        assert plain["custom"]["tokens"] == "***"
+        assert plain["custom"]["n"] == 1 and type(plain["custom"]["n"]) is int
+        assert plain["custom"]["b"] is True
+        assert plain["custom"]["arr"] == [1, 2]
+        assert str(plain["custom"]["d"]).startswith("2024-01-01")
 
     @pytest.mark.parametrize(
         ("key", "bad", "message"),
