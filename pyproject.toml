@@ -869,6 +869,18 @@ unsound-yield = "error"
 # Pinning error keeps them blocking if --error-on-warning is ever dropped.
 invalid-type-arguments = "error"
 invalid-type-form = "error"
+# missing-type-argument promoted (verified tree-clean on src/+tools/ with
+# `--error <rule>`): a bare generic silently specializes to Unknown and
+# hides errors at callers. tests/ still fires (55 bare generics in
+# fixtures), so it is ignored there via the override below until tests/
+# comes clean, mirroring the tests-wide ruff waivers.
+missing-type-argument = "error"
+
+[[tool.ty.overrides]]
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]
+missing-type-argument = "ignore"
 
 [tool.ty.analysis]
 # ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not
@@ -885,6 +897,7 @@ include = [
     "src/rebrew",
     "tools",
     "tests/pytest_ansi_env.py",
+    "tests/meta_path_hook.py",
     "tests/test_json_purity.py",
     "tests/test_alignment.py",
     "tests/test_catalog_registry_build.py",

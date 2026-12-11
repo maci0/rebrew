@@ -38,7 +38,7 @@ import logging
 import re
 import threading
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, NoReturn
 lazy import bisect
 lazy import json
 lazy import shutil
@@ -92,7 +92,7 @@ lazy from rebrew.utils import (
 logger = logging.getLogger(__name__)
 
 
-def _error_exit_disasm(exc: Exception, *, json_output: bool) -> None:
+def _error_exit_disasm(exc: Exception, *, json_output: bool) -> NoReturn:
     """Map a disassembly failure to ``error_exit``: plain for named errors,
     ``capstone error:``-prefixed for anything else (``CsError`` and friends)."""
     if isinstance(exc, (OSError, KeyError, ValueError, TypeError)):

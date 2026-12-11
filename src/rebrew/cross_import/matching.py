@@ -8,7 +8,7 @@ import threading
 from decimal import Decimal
 lazy import hashlib
 lazy import heapq
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator, MutableMapping
 lazy from typing import Any
 
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_function_opener
@@ -53,7 +53,7 @@ def _cfg_walk_key(cfg: ProjectConfig) -> tuple[int, str, str, str]:
     )
 
 
-def _cache_put(cache: dict, key: object, value: object) -> None:
+def _cache_put[K, V](cache: MutableMapping[K, V], key: K, value: V) -> None:
     """Store *value*, evicting oldest-first past the bound. Caller holds the lock."""
     if key not in cache and len(cache) >= _ANNOTATION_CACHE_MAX:
         cache.pop(next(iter(cache)))
