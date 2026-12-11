@@ -54,11 +54,41 @@ def main(
     joined = " ".join(words)
     document = build_schema(root, path=joined or None)
     if joined and not document["commands"]:
+
+        def _unknown_message(candidates: set[str]) -> str:
+            import difflib
+
+            message = f"no command matches {joined!r}"
+            suggestion: str | None = None
+            if len(words) > 1:
+                # Match the last word within the known prefix first, so
+                # `test verfy` offers `test verify` (two schema paths),
+                # not the flat `verify` alone.
+                prefix = " ".join(words[:-1])
+                pool = {name for name in candidates if name.startswith(prefix + " ")}
+                last_words = {name.rsplit(" ", 1)[-1]: name for name in pool}
+                match = difflib.get_close_matches(words[-1], sorted(last_words), n=1)
+                if match:
+                    suggestion = last_words[match[0]]
+                else:
+                    flat = {name for name in candidates if " " not in name}
+                    match = difflib.get_close_matches(words[-1], sorted(flat), n=1)
+                    if match:
+                        suggestion = f"{prefix} {match[0]}"
+            else:
+                match = difflib.get_close_matches(joined, sorted(candidates), n=1)
+                if match:
+                    suggestion = match[0]
+            if suggestion:
+                message += f". Did you mean {suggestion!r}?"
+            return message
+
         # A single unmatched token cannot be several paths: skip the full
         # rebuild that existed only to feed the multi-path segmenter.
         if len(words) < 2:
+            candidates = {entry["name"] for entry in build_schema(root)["commands"]}
             error_exit(
-                f"no command matches {joined!r}",
+                _unknown_message(candidates),
                 json_mode=json_mode_active(),
                 kind="usage",
                 hint="Run rebrew schema with no path to list every command.",
@@ -72,7 +102,7 @@ def main(
             document = build_schema(root, paths=wanted)
         else:
             error_exit(
-                f"no command matches {joined!r}",
+                _unknown_message(names),
                 json_mode=json_mode_active(),
                 kind="usage",
                 hint="Run rebrew schema with no path to list every command.",

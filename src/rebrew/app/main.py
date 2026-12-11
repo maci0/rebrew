@@ -120,11 +120,21 @@ def _get_root_group_cls() -> type[Any]:
                         if route == ["help"]:
                             args = ["--help"]
                         else:
+                            import difflib
+
                             command: TyperGroup | TyperCommand | None = self
-                            for name in route:
-                                command = getattr(command, "commands", {}).get(name)
+                            for position, name in enumerate(route):
+                                siblings = getattr(command, "commands", {}) or {}
+                                command = siblings.get(name)
                                 if command is None or command.hidden:
-                                    raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
+                                    message = f"No such command {' '.join(route)!r}."
+                                    match = difflib.get_close_matches(name, sorted(siblings), n=1)
+                                    if match:
+                                        corrected = " ".join(
+                                            [*route[:position], match[0], *route[position + 1 :]]
+                                        )
+                                        message += f" Did you mean {corrected!r}?"
+                                    raise UsageError(message, ctx)
                             args = [*route, "--help"]
                 return super().parse_args(ctx, args)
 
@@ -1145,10 +1155,61 @@ def _silence_stdout_pipe() -> None:
                 os.close(devnull)
 
 
-def _run_fast_callable(fn: Callable[[], None]) -> None:
+def _fast_prepare_run() -> None:
+    """Mirror ``run_cli``'s prelude for fast dispatch, without importing Typer.
+
+    ``config_warn`` already prints each config warning to stderr, so the
+    Python-level ``ConfigWarning`` must stay out of the warning display or
+    fast commands (``status --json``) show it twice. ``FORCE_COLOR=0`` (and
+    friends) and ``NO_COLOR`` likewise disable color here: ``main`` only
+    honors them on the ``run_cli`` path, so a fast text report piped to a
+    file would otherwise gain ANSI from a cached color verdict.
+    """
+    import warnings
+
+    constants = sys.modules.get("rebrew.config.constants")
+    if constants is None:
+        try:
+            constants = _import_mod("rebrew.config.constants")
+        except Exception:
+            constants = None
+    if constants is not None:
+        warnings.simplefilter("ignore", constants.ConfigWarning)
+    force_off = os.environ.get("FORCE_COLOR", "").casefold() in {"0", "false", "no", "off"}
+    if force_off:
+        del os.environ["FORCE_COLOR"]
+    if force_off or "NO_COLOR" in os.environ:
+        utils = sys.modules.get("rebrew.utils")
+        if utils is None:
+            try:
+                utils = _import_mod("rebrew.utils")
+            except Exception:
+                utils = None
+        if utils is not None:
+            utils.console.disable_color()
+            for stdout_console in utils.snapshot_stdout_consoles():
+                stdout_console.disable_color()
+
+
+def _fast_write_error(kind: str, message: str, hint: str = "") -> None:
+    """Write one clispec error object as the next stderr line (fast path)."""
+    import json
+
+    sys.stderr.write(
+        json.dumps(
+            {"error": {"kind": kind, "message": message, "hint": hint}},
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+    sys.stderr.flush()
+
+
+def _run_fast_callable(fn: Callable[[], None], *, json_mode: bool = False) -> None:
     """Run *fn* with the same GC freeze and exit-code contract as ``run_cli``."""
     _freeze_startup_objects()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
+    _fast_prepare_run()
     try:
         try:
             fn()
@@ -1172,6 +1233,12 @@ def _run_fast_callable(fn: Callable[[], None]) -> None:
                 except ValueError as exc:
                     raise BrokenPipeError from exc
     except KeyboardInterrupt:
+        if json_mode:
+            _fast_write_error("interrupted", "Interrupted by user")
+        else:
+            utils = sys.modules.get("rebrew.utils")
+            if utils is not None:
+                utils.console.print("[red]error:[/red] Interrupted by user")
         sys.exit(130)
     except BrokenPipeError:
         _silence_stdout_pipe()
@@ -1183,6 +1250,40 @@ def _run_fast_callable(fn: Callable[[], None]) -> None:
         exit_code = getattr(exc, "exit_code", None)
         if type(exit_code) is int:
             sys.exit(exit_code)
+        is_binding_conflict = type(exc).__name__ == "BindingConflictError" and hasattr(
+            exc, "module"
+        )
+        binding_module = getattr(exc, "module", "")
+        binding_va = getattr(exc, "va", 0)
+        if is_binding_conflict or isinstance(exc, (ValueError, OSError, KeyError, RuntimeError)):
+            # Mirror run_cli: one-line failure (JSON envelope under --json),
+            # exit 2 -- never a traceback with exit 1. The binding-conflict
+            # kind is matched by name so the fast path need not import the
+            # bindings layer on success.
+            if is_binding_conflict:
+                hint = (
+                    "rebrew doctor lists such records; re-running rebrew intake "
+                    "repairs a generated stub"
+                )
+                message = (
+                    f"the function record {binding_module}.0x{binding_va:08x} names another "
+                    "function than its source's address anchor"
+                )
+            else:
+                hint = ""
+                message = str(exc)
+            if json_mode:
+                kind = "binding_conflict" if is_binding_conflict else "failure"
+                _fast_write_error(kind, message, hint)
+            else:
+                utils = sys.modules.get("rebrew.utils")
+                if utils is not None:
+                    suffix = f"\n  {hint}" if hint else ""
+                    utils.console.print(
+                        f"[red]error:[/red] {utils.untrusted_text(message)}{suffix}",
+                        soft_wrap=not utils.console.is_terminal,
+                    )
+            sys.exit(2)
         raise
 
 
@@ -1963,7 +2064,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 json_output=json_output, target=target, all_targets=all_targets
             )
 
-        _run_fast_callable(_run_status)
+        _run_fast_callable(_run_status, json_mode=json_output)
         return True
 
     if cmd == "todo":
@@ -2035,7 +2136,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 all_targets=all_targets,
             )
 
-        _run_fast_callable(_run_todo)
+        _run_fast_callable(_run_todo, json_mode=json_output)
         return True
 
     if cmd == "build" and rest and rest[0] == "cmake-flags":
@@ -2095,7 +2196,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 target=target,
             )
 
-        _run_fast_callable(_run_cmake_flags)
+        _run_fast_callable(_run_cmake_flags, json_mode=json_output)
         return True
 
     if cmd == "build" and rest and rest[0] == "cmake-sources":
@@ -2142,7 +2243,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 target=target,
             )
 
-        _run_fast_callable(_run_cmake_sources)
+        _run_fast_callable(_run_cmake_sources, json_mode=json_output)
         return True
 
     if cmd == "data" and rest and rest[0] == "status":
@@ -2173,7 +2274,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 all_targets=all_targets,
             )
 
-        _run_fast_callable(_run_data_status)
+        _run_fast_callable(_run_data_status, json_mode=json_output)
         return True
 
     if cmd == "lint":
@@ -2232,7 +2333,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 all_targets=all_targets,
             )
 
-        _run_fast_callable(_run_lint)
+        _run_fast_callable(_run_lint, json_mode=json_output)
         return True
 
     return False

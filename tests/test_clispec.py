@@ -817,6 +817,99 @@ def test_schema_multiple_paths_and_unknown_path(
     assert "no command matches 'test no-such-leaf'" in half_known.output
 
 
+def test_schema_unknown_path_suggests_close_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _invoke(["schema", "statsu"], tmp_path, monkeypatch)
+    assert result.exit_code == 2
+    assert not result.stdout
+    assert "Did you mean 'status'?" in result.stderr
+
+    nested = _invoke(["schema", "test", "verfy"], tmp_path, monkeypatch)
+    assert nested.exit_code == 2
+    assert "Did you mean 'test verify'?" in nested.stderr
+
+
+def test_help_unknown_route_suggests_close_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _invoke(["help", "statsu"], tmp_path, monkeypatch)
+    assert result.exit_code == 2
+    assert "Did you mean 'status'?" in result.stderr
+
+    nested = _invoke(["help", "binary", "functionz"], tmp_path, monkeypatch)
+    assert nested.exit_code == 2
+    assert "Did you mean 'binary function'" in nested.stderr
+
+
+def test_fast_dispatch_warnings_once_and_force_color_off(tmp_path: Path) -> None:
+    """Fast `status --json` matches run_cli: config warning once, no ANSI.
+
+    Regression: the fast path skipped ``run_cli``'s ``ConfigWarning``
+    suppression and ``FORCE_COLOR=0`` handling, duplicating the warning
+    (once as a Python warning display) and leaking ANSI into pipes.
+    """
+    import os
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "game"\n\n'
+        '[targets.game]\nbinary = "game.exe"\nmodule = "GAME"\n'
+        'reversed_dir = "src"\narch = "x86_32"\n',
+        encoding="utf-8",
+    )
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.c").write_text("int a(void) { return 1; }\n", encoding="utf-8")
+
+    def _run(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, **extra_env}
+        return subprocess.run(
+            [sys.executable, "-m", "rebrew.app.main", "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=tmp_path,
+            env=env,
+            check=False,
+        )
+
+    result = _run({})
+    assert result.returncode == 0, result.stderr
+    json.loads(result.stdout)
+    assert result.stderr.count("target binary not found") == 1, result.stderr
+    assert "ConfigWarning:" not in result.stderr
+
+    forced_off = _run({"FORCE_COLOR": "0"})
+    assert forced_off.returncode == 0, forced_off.stderr
+    assert "\x1b[" not in forced_off.stderr
+    assert "\x1b[" not in forced_off.stdout
+
+
+def test_fast_callable_generic_failure_and_interrupt_envelopes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fast failures mirror run_cli: exit 2 envelope, Ctrl+C exit 130."""
+    import rebrew.app.main as app_main
+
+    def _raise_value() -> None:
+        raise ValueError("boom")
+
+    with pytest.raises(SystemExit) as exited:
+        app_main._run_fast_callable(_raise_value, json_mode=True)
+    assert exited.value.code == 2
+    error = json.loads(capsys.readouterr().err.splitlines()[-1])["error"]
+    assert error == {"kind": "failure", "message": "boom", "hint": ""}
+
+    def _raise_interrupt() -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(SystemExit) as exited:
+        app_main._run_fast_callable(_raise_interrupt, json_mode=True)
+    assert exited.value.code == 130
+    error = json.loads(capsys.readouterr().err.splitlines()[-1])["error"]
+    assert error["kind"] == "interrupted"
+
+
 def test_plugin_leaf_names_do_not_grant_read_only_effects() -> None:
     import typer
 
