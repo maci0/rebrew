@@ -247,14 +247,19 @@ class TestCiPins:
         from the wall clock under one uv cache key while buildinfo recorded
         only the sync helper's pin. Export it beside ``UV_NO_CONFIG`` /
         ``RUSTFLAGS`` so every recipe shell carries the same clock posture,
-        and record it in ``dist/rebrew.buildinfo``.
+        and record it in ``dist/rebrew.buildinfo``. The same export block
+        forces ``CCACHE_DISABLE`` / ``SCCACHE_DISABLE`` so a cache wrapper
+        on ``PATH`` cannot serve hits after ambient scrub drops those knobs.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "export ZERO_AR_DATE := 1" in text
+        assert "export CCACHE_DISABLE := 1" in text
+        assert "export SCCACHE_DISABLE := 1" in text
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert 'echo "ZERO_AR_DATE=1"' in build
         helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
         assert "export ZERO_AR_DATE=1" in helper
+        assert "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in helper
 
     def test_makefile_pins_python_repro_env_for_every_recipe(self) -> None:
         """Every recipe shell must pin hash seed, bytecode, and user-site.
@@ -2269,12 +2274,18 @@ class TestCiPins:
             "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0",
             "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1",
             "export ZERO_AR_DATE=1",
+            "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1",
             'SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct',
             'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."',
         ):
             assert needle in helper, needle
         assert helper.index("export TZ=UTC") < helper.index("uv sync --managed-python")
         assert helper.index("export ZERO_AR_DATE=1") < helper.index("uv sync --managed-python")
+        assert helper.index("export CCACHE_DISABLE=1") < helper.index("uv sync --managed-python")
+        # Scrub then force: dropping alone would let a ccache wrapper hit.
+        assert helper.index("unset LDFLAGS CXXFLAGS CCACHE_DISABLE") < helper.index(
+            "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1"
+        )
         action = (ROOT / ".github/actions/uv-env/action.yml").read_text(encoding="utf-8")
         assert "'tools/ci_uv_sync.sh'," in action
 
@@ -6695,6 +6706,8 @@ unshare() {
         assert '-o "$$tmp/runner"' in recipe
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
+        # Scrub drops ambient CCACHE_DISABLE; re-pin so a ccache wrapper cannot hit.
+        assert "CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in recipe
         assert '[ "$$rc" -eq 125 ]' in recipe
         # Exit 125 alone is ambiguous (every helper error path exits
         # 125): the smoke must also require the usage line, so a

@@ -1425,6 +1425,10 @@ def native_compiler_env(
     ``ZERO_AR_DATE=1`` is pinned alongside: ``ar`` otherwise stamps
     members with the current time, so two runs at different seconds
     archive-test differently under the same cache key.
+    ``CCACHE_DISABLE=1`` / ``SCCACHE_DISABLE=1`` are forced on too: the
+    allow-list drops ambient cache knobs, and without the force a
+    ``cc``/``gcc`` wrapper on ``PATH`` would still serve hits under one
+    compile-cache key (same hole ``tools/c_compile_cost.py`` closes).
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
     if os.name == "nt":
@@ -1434,6 +1438,8 @@ def native_compiler_env(
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC0"
     env["ZERO_AR_DATE"] = "1"
+    env["CCACHE_DISABLE"] = "1"
+    env["SCCACHE_DISABLE"] = "1"
     if workdir is not None:
         env["BUILD_PATH_PREFIX_MAP"] = f"{Path(workdir)}=."
     epoch = source_date_epoch()

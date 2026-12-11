@@ -600,6 +600,8 @@ class TestRawCompilerCacheKey:
                 "LC_ALL": "C",
                 "TZ": "UTC0",
                 "ZERO_AR_DATE": "1",
+                "CCACHE_DISABLE": "1",
+                "SCCACHE_DISABLE": "1",
             }
             if caller_env
             else {
@@ -609,6 +611,8 @@ class TestRawCompilerCacheKey:
                 "LC_ALL": "C",
                 "TZ": "UTC0",
                 "ZERO_AR_DATE": "1",
+                "CCACHE_DISABLE": "1",
+                "SCCACHE_DISABLE": "1",
             }
         )
         # Workdir is a random temp dir: only its ``=.`` suffix is pinned.

@@ -556,6 +556,8 @@ class TestRunToolchain:
             "LC_ALL": "C",
             "TZ": "UTC0",
             "ZERO_AR_DATE": "1",
+            "CCACHE_DISABLE": "1",
+            "SCCACHE_DISABLE": "1",
             "BUILD_PATH_PREFIX_MAP": f"{tmp_path}=.",
         }
 
