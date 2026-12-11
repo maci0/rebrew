@@ -39,6 +39,12 @@ def _pkg_py_files() -> tuple[Path, ...]:
 
 
 @cache
+def _pkg_file_text(path: Path) -> str:
+    """Packaged source body; packaging scans re-read the same trees."""
+    return path.read_text(encoding="utf-8")
+
+
+@cache
 def _changelog_text() -> str:
     """CHANGELOG.md body; packaging gates re-read the same multi-megabyte file."""
     return (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -1104,7 +1110,10 @@ class TestPackagingMetadata:
         for line in install_lines:
             assert f"m2c.git@{rev}" in line, f"unpinned m2c install: {line.strip()}"
         for path in _pkg_py_files():
-            for line in path.read_text(encoding="utf-8").splitlines():
+            text = _pkg_file_text(path)
+            if "matt-kempster/m2c.git" not in text:
+                continue
+            for line in text.splitlines():
                 if "matt-kempster/m2c.git" not in line or "pip install" not in line:
                     continue
                 assert f"m2c.git@{rev}" in line, (

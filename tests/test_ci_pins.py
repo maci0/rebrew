@@ -712,7 +712,7 @@ class TestCiPins:
         recipe = recipe.split("\nensure-nasm:", 1)[0]
         assert "rev-parse HEAD" in recipe
         assert "RESEMBL_SHA" in recipe
-        assert "RESEMBL_SHA" in (ROOT / "tools" / "ci_clone_resembl.sh").read_text(encoding="utf-8")
+        assert "RESEMBL_SHA" in _repo_text(ROOT / "tools" / "ci_clone_resembl.sh")
         # RESEMBL_DIR must bridge to the pyproject-pinned sibling: uv resolves
         # ../resembl regardless, so validating without linking let `make setup
         # RESEMBL_DIR=<path>` pass ensure-resembl then fail inside uv.

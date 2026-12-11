@@ -60,6 +60,14 @@ def _package_py_files() -> tuple[Path, ...]:
     )
 
 
+@functools.cache
+def _pyproject_text() -> str:
+    """``pyproject.toml`` body; script-dispatch scan re-reads it per test."""
+    return (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
+_SCRIPT_RE = re.compile(r'^([\w-]+) = "([\w.]+):(\w+)"$', re.M)
+
 CANONICAL_MAIN_ENTRY_DOC = "Run the Typer CLI application."
 JSON_HELP = "Output results as JSON"
 DRY_RUN_HELP = "Preview changes without writing"
@@ -739,9 +747,9 @@ class TestScriptDispatch:
 
     @staticmethod
     def _targets() -> list[tuple[str, Any]]:
-        toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        toml = _pyproject_text()
         out = []
-        for script, module, attr in re.findall(r'^([\w-]+) = "([\w.]+):(\w+)"$', toml, re.M):
+        for script, module, attr in _SCRIPT_RE.findall(toml):
             out.append((script, getattr(importlib.import_module(module), attr)))
         return out
 

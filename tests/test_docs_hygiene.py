@@ -56,6 +56,7 @@ _MXCELL_VALUE_RE = re.compile(r'<mxCell\b[^>]*\bvalue="([^"]*)"')
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _SEGMENT_SPLIT_RE = re.compile(r"\n+|(?<=[.:;])\s+")
 _DIAGRAM_CLI_RE = re.compile(r"rebrew ([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*)")
+_RULE_FILE_CLI_RE = re.compile(r"rebrew ([a-z][a-z0-9-]*)((?: [a-z][a-z0-9-]*){0,2})")
 #: Makefile target definitions / ``make <target>`` / ``make help`` listings.
 _MAKE_TARGET_DEF_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_.-]*):", re.MULTILINE)
 _MAKE_SIMPLE_DEF_RE = re.compile(r"^([a-z][a-z0-9-]*):", re.MULTILINE)
@@ -98,6 +99,8 @@ def _repo_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+_LINT_CODE_RE = re.compile(r'\b\w+\.(?:warning|error)\(\s*[^,]+,\s*"([EW]\d{3})"')
+_LINT_DOC_CODE_RE = re.compile(r"^\| ([EW]\d{3}) \|", re.M)
 _PROSE_AFTER_MAKE = frozenset(
     {"a", "an", "each", "it", "sure", "target", "targets", "that", "the", "this"}
 )
@@ -130,16 +133,16 @@ _NUMBER_WORDS = (
 
 def test_every_lint_code_documented() -> None:
     lint_dir = ROOT / "src" / "rebrew" / "lint"
-    src = "\n".join(p.read_text(encoding="utf-8") for p in sorted(lint_dir.glob("*.py")))
-    codes = set(re.findall(r'\b\w+\.(?:warning|error)\(\s*[^,]+,\s*"([EW]\d{3})"', src))
+    src = "\n".join(_repo_text(p) for p in sorted(lint_dir.glob("*.py")))
+    codes = set(_LINT_CODE_RE.findall(src))
     assert codes, "no lint codes found — the regex may be stale"
-    doc = (ROOT / "docs" / "ANNOTATIONS.md").read_text(encoding="utf-8")
+    doc = _repo_text(ROOT / "docs" / "ANNOTATIONS.md")
     missing = sorted(c for c in codes if c not in doc)
     assert not missing, (
         f"lint code(s) {missing} emitted by lint.py but not documented in "
         "docs/ANNOTATIONS.md — add them to the linter reference tables"
     )
-    documented = set(re.findall(r"^\| ([EW]\d{3}) \|", doc, re.M))
+    documented = set(_LINT_DOC_CODE_RE.findall(doc))
     extra = sorted(documented - codes)
     assert not extra, (
         f"lint code(s) {extra} documented in docs/ANNOTATIONS.md but no longer "
@@ -825,6 +828,7 @@ def test_every_prd_is_listed_and_carries_status() -> None:
     assert not bad, "PRD header problems:\n  " + "\n  ".join(bad)
 
 
+@cache
 def _external_allowlist(pkg: Path) -> set[str] | None:
     """The ``rebrew.*`` modules a package's ``AGENTS.md`` permits, or None.
 
@@ -1151,7 +1155,7 @@ def test_rule_files_name_real_cli_commands() -> None:
         where = doc.relative_to(ROOT)
         text = _repo_text(doc)
         # Backticked and bare prose alike: ``rebrew`` + up to two words.
-        for match in re.finditer(r"rebrew ([a-z][a-z0-9-]*)((?: [a-z][a-z0-9-]*){0,2})", text):
+        for match in _RULE_FILE_CLI_RE.finditer(text):
             cmd = match.group(1)
             words = match.group(2).split()
             named += 1
@@ -1188,7 +1192,7 @@ class TestStatusReferenceLines:
     def test_every_summary_status_is_documented(self) -> None:
         from rebrew.status_style import STATUS_SUMMARIES
 
-        doc = (ROOT / "docs" / "MATCH_TYPES.md").read_text(encoding="utf-8")
+        doc = _repo_text(ROOT / "docs" / "MATCH_TYPES.md")
         sections = {m["title"] for m in self._SECTION_RE.finditer(doc)}
         for status in STATUS_SUMMARIES:
             assert status in sections or f"`{status}`" in doc, (
