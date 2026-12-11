@@ -166,6 +166,68 @@ class TodoItem:
 TODO_FIELDS = tuple(TodoItem.__dataclass_fields__)
 
 
+def coverage_counts(
+    status_counts: dict[str, int],
+) -> tuple[int, int, int, int, int]:
+    """Return ``(exact, reloc, proven, matching, stub)`` from *status_counts*."""
+    return (
+        status_counts.get("EXACT", 0),
+        status_counts.get("RELOC", 0),
+        status_counts.get("PROVEN", 0),
+        status_counts.get("NEAR_MATCHING", 0),
+        status_counts.get("STUB", 0),
+    )
+
+
+def coverage_json_payload(
+    *,
+    total_funcs: int,
+    covered: int,
+    exact: int,
+    reloc: int,
+    proven: int,
+    matching: int,
+    stub: int,
+    documented: int,
+    pct: int,
+    byte_coverage_pct: float | None,
+    status_counts: dict[str, int],
+    total_items: int,
+    display_items: list[TodoItem],
+    truncated: bool,
+    offset: int,
+    count: int,
+    selected_fields: list[str] | None,
+    summary_items: list[TodoItem] | None = None,
+) -> dict[str, Any]:
+    """Build the ``rebrew todo --json`` envelope shared by the CLI and the fast path."""
+    cat_summary: dict[str, int] = {}
+    for item in summary_items or display_items:
+        cat_summary[item.category] = cat_summary.get(item.category, 0) + 1
+    return {
+        "coverage": {
+            "ghidra_funcs": total_funcs,
+            "covered": covered,
+            "exact": exact,
+            "reloc": reloc,
+            "proven": proven,
+            "matching": matching,
+            "stub": stub,
+            "documented": documented,
+            "pct_matched": pct,
+            "byte_coverage_pct": byte_coverage_pct,
+            "statuses": status_counts,
+        },
+        "total_items": total_items,
+        "count": len(display_items),
+        "offset": offset,
+        "limit": count,
+        "truncated": truncated,
+        "summary": cat_summary,
+        "items": select_item_fields(display_items, selected_fields),
+    }
+
+
 def select_item_fields(items: list[TodoItem], selected: list[str] | None) -> list[dict[str, Any]]:
     """Project JSON rows without changing pagination or envelope metadata.
 
@@ -872,6 +934,8 @@ __all__ = [
     "caller_counts",
     "caller_suffix",
     "comparable_roi",
+    "coverage_counts",
+    "coverage_json_payload",
     "display_path",
     "extern_cache_dir",
     "extern_cache_remember",

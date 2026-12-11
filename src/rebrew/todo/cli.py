@@ -190,11 +190,7 @@ def main(
                 text_bytes = progress.total_text_bytes
                 accounted_bytes = progress.accounted_text_bytes
                 byte_coverage_pct = progress.byte_coverage_pct
-    exact = status_counts.get("EXACT", 0)
-    reloc = status_counts.get("RELOC", 0)
-    proven = status_counts.get("PROVEN", 0)
-    matching = status_counts.get("NEAR_MATCHING", 0)
-    stub = status_counts.get("STUB", 0)
+    exact, reloc, proven, matching, stub = _pkg.coverage_counts(status_counts)
     denominator = total_funcs
     # Function ratio. PROVEN bytes still differ from the target. This is
     # `StatusReport.matched_pct`, not the code account.
@@ -217,32 +213,27 @@ def main(
     truncated = len(page) > count
 
     if json_output:
-        cat_summary: dict[str, int] = {}
-        for item in all_items:
-            cat_summary[item.category] = cat_summary.get(item.category, 0) + 1
         _pkg.json_print(
-            {
-                "coverage": {
-                    "ghidra_funcs": total_funcs,
-                    "covered": covered,
-                    "exact": exact,
-                    "reloc": reloc,
-                    "proven": proven,
-                    "matching": matching,
-                    "stub": stub,
-                    "documented": documented,
-                    "pct_matched": pct,
-                    "byte_coverage_pct": byte_coverage_pct,
-                    "statuses": status_counts,
-                },
-                "total_items": len(all_items),
-                "count": len(display_items),
-                "offset": offset,
-                "limit": count,
-                "truncated": truncated,
-                "summary": cat_summary,
-                "items": _pkg.select_item_fields(display_items, selected_fields),
-            }
+            _pkg.coverage_json_payload(
+                total_funcs=total_funcs,
+                covered=covered,
+                exact=exact,
+                reloc=reloc,
+                proven=proven,
+                matching=matching,
+                stub=stub,
+                documented=documented,
+                pct=pct,
+                byte_coverage_pct=byte_coverage_pct,
+                status_counts=status_counts,
+                total_items=len(all_items),
+                display_items=display_items,
+                truncated=truncated,
+                offset=offset,
+                count=count,
+                selected_fields=selected_fields,
+                summary_items=all_items,
+            )
         )
         return
 

@@ -1958,11 +1958,7 @@ def _fast_todo_json(
             covered = progress.covered_functions
             if progress.total_text_bytes > 0:
                 byte_coverage_pct = progress.byte_coverage_pct
-    exact = status_counts.get("EXACT", 0)
-    reloc = status_counts.get("RELOC", 0)
-    proven = status_counts.get("PROVEN", 0)
-    matching = status_counts.get("NEAR_MATCHING", 0)
-    stub = status_counts.get("STUB", 0)
+    exact, reloc, proven, matching, stub = todo_mod.coverage_counts(status_counts)
     floor_pct = _load_cmd_main("rebrew.utils", "floor_pct")
     pct = floor_pct(exact + reloc, total_funcs)
     cat_documented = todo_mod.CAT_DOCUMENTED
@@ -1970,31 +1966,26 @@ def _fast_todo_json(
     page = all_items[offset:]
     display_items = page[:count]
     truncated = len(page) > count
-    cat_summary: dict[str, int] = {}
-    for item in all_items:
-        cat_summary[item.category] = cat_summary.get(item.category, 0) + 1
-    payload = {
-        "coverage": {
-            "ghidra_funcs": total_funcs,
-            "covered": covered,
-            "exact": exact,
-            "reloc": reloc,
-            "proven": proven,
-            "matching": matching,
-            "stub": stub,
-            "documented": documented,
-            "pct_matched": pct,
-            "byte_coverage_pct": byte_coverage_pct,
-            "statuses": status_counts,
-        },
-        "total_items": len(all_items),
-        "count": len(display_items),
-        "offset": offset,
-        "limit": count,
-        "truncated": truncated,
-        "summary": cat_summary,
-        "items": todo_mod.select_item_fields(display_items, None),
-    }
+    payload = todo_mod.coverage_json_payload(
+        total_funcs=total_funcs,
+        covered=covered,
+        exact=exact,
+        reloc=reloc,
+        proven=proven,
+        matching=matching,
+        stub=stub,
+        documented=documented,
+        pct=pct,
+        byte_coverage_pct=byte_coverage_pct,
+        status_counts=status_counts,
+        total_items=len(all_items),
+        display_items=display_items,
+        truncated=truncated,
+        offset=offset,
+        count=count,
+        selected_fields=None,
+        summary_items=all_items,
+    )
     if cache_path is not None and cache_key is not None and not verify_statuses:
         iter_source_strs = _load_cmd_main("rebrew.source.discovery", "iter_source_strs")
         matched_files = {

@@ -27,6 +27,10 @@ from rebrew.metadata.records import (
 from rebrew.metadata.records import (
     MetadataUnavailableError as MetadataUnavailableError,
 )
+from rebrew.metadata.records import (
+    check_contained_leaf,
+    resolve_contained_dir,
+)
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
@@ -35,7 +39,6 @@ lazy from rebrew.utils import (
     file_bytes_equal,
     fsync_path,
     load_tomllib,
-    resolved_path,
     unlink_readonly,
 )
 
@@ -1862,51 +1865,8 @@ class SqliteStore:
                 params = (*under, len(prefix) + 2)
             result = []
             resolved_root = self.root.resolve()
-            # Maps relative dir -> (resolved_path, exists_on_disk). A missing
-            # directory has no symlinks under it, and a non-symlink child of an
-            # already-contained directory stays contained without re-checking.
             dir_cache: dict[str, tuple[Path, bool]] = {"": (resolved_root, True)}
             is_nt = os.name == "nt"
-
-            def _resolve_dir(rel: str) -> tuple[Path, bool]:
-                cached = dir_cache.get(rel)
-                if cached is not None:
-                    return cached
-                parent_rel, sep, name = rel.rpartition("/")
-                parent, parent_exists = _resolve_dir(parent_rel) if sep else (resolved_root, True)
-                candidate = parent / name
-                if not parent_exists:
-                    entry = (candidate, False)
-                    dir_cache[rel] = entry
-                    return entry
-                try:
-                    lst = candidate.lstat()
-                except FileNotFoundError:
-                    entry = (candidate, False)
-                    dir_cache[rel] = entry
-                    return entry
-                except OSError:
-                    resolved = resolved_path(candidate)
-                    if not resolved.is_relative_to(resolved_root):
-                        raise MetadataStorageError(
-                            f"{self.location}: invalid metadata path {rel!r}"
-                        ) from None
-                    entry = (resolved, True)
-                    dir_cache[rel] = entry
-                    return entry
-                if stat_mod.S_ISLNK(lst.st_mode):
-                    resolved = resolved_path(candidate)
-                    if not resolved.is_relative_to(resolved_root):
-                        raise MetadataStorageError(
-                            f"{self.location}: invalid metadata path {rel!r}"
-                        )
-                    entry = (resolved, True)
-                    dir_cache[rel] = entry
-                    return entry
-                entry = (candidate, True)
-                dir_cache[rel] = entry
-                return entry
-
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
@@ -1923,25 +1883,23 @@ class SqliteStore:
                 ):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
                 parent_rel, sep, name = key.rpartition("/")
-                parent, parent_exists = _resolve_dir(parent_rel) if sep else (resolved_root, True)
+                parent, parent_exists = (
+                    resolve_contained_dir(
+                        resolved_root,
+                        parent_rel,
+                        dir_cache,
+                        f"{self.location}: invalid metadata path {key!r}",
+                    )
+                    if sep
+                    else (resolved_root, True)
+                )
                 if parent_exists:
-                    candidate = parent / name
-                    try:
-                        lst = candidate.lstat()
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        if not resolved_path(candidate).is_relative_to(resolved_root):
-                            raise MetadataStorageError(
-                                f"{self.location}: invalid metadata path {key!r}"
-                            ) from None
-                    else:
-                        if stat_mod.S_ISLNK(lst.st_mode) and not resolved_path(
-                            candidate
-                        ).is_relative_to(resolved_root):
-                            raise MetadataStorageError(
-                                f"{self.location}: invalid metadata path {key!r}"
-                            )
+                    check_contained_leaf(
+                        resolved_root,
+                        parent,
+                        name,
+                        f"{self.location}: invalid metadata path {key!r}",
+                    )
                 result.append(self.root / key)
             return tuple(result)
 

@@ -453,7 +453,7 @@ class LinkConfig:
         return fields
 
 
-_BUILTIN_MSVC_PROFILES = frozenset(
+BUILTIN_MSVC_PROFILES = frozenset(
     {
         "msvc-1.0",
         "msvc-1.5",
@@ -500,7 +500,7 @@ def profile_flags_style(profile: str) -> FlagsStyle | None:
     """The registered toolchain spec's ``flags_style`` for *profile*.
 
     ``None`` when *profile* is not a registry toolchain."""
-    if profile in _BUILTIN_MSVC_PROFILES:
+    if profile in BUILTIN_MSVC_PROFILES:
         return "msvc"
     from rebrew.compiler.toolchain import TOOLCHAINS
 

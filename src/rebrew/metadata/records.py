@@ -17,6 +17,76 @@ class MetadataUnavailableError(MetadataStorageError):
     """Raised when a metadata backend is transiently unavailable."""
 
 
+def resolve_contained_dir(
+    resolved_root: Path,
+    rel: str,
+    dir_cache: dict[str, tuple[Path, bool]],
+    error_message: str,
+) -> tuple[Path, bool]:
+    """Resolve a relative directory under *resolved_root*, caching per component.
+
+    Returns ``(path, exists)``; a missing directory has no symlinks under it,
+    and a non-symlink child of an already-contained directory stays contained
+    without re-checking. Raises :class:`MetadataStorageError` when a symlink
+    (or an un-stat-able path) resolves outside *resolved_root*.
+    """
+    import stat as stat_mod
+
+    from rebrew.utils import resolved_path
+
+    cached = dir_cache.get(rel)
+    if cached is not None:
+        return cached
+    parent_rel, sep, name = rel.rpartition("/")
+    parent, parent_exists = (
+        resolve_contained_dir(resolved_root, parent_rel, dir_cache, error_message)
+        if sep
+        else (resolved_root, True)
+    )
+    candidate = parent / name
+    if not parent_exists:
+        entry = (candidate, False)
+    else:
+        try:
+            lst = candidate.lstat()
+        except FileNotFoundError:
+            entry = (candidate, False)
+        except OSError:
+            resolved = resolved_path(candidate)
+            if not resolved.is_relative_to(resolved_root):
+                raise MetadataStorageError(error_message) from None
+            entry = (resolved, True)
+        else:
+            if stat_mod.S_ISLNK(lst.st_mode):
+                resolved = resolved_path(candidate)
+                if not resolved.is_relative_to(resolved_root):
+                    raise MetadataStorageError(error_message)
+                entry = (resolved, True)
+            else:
+                entry = (candidate, True)
+    dir_cache[rel] = entry
+    return entry
+
+
+def check_contained_leaf(resolved_root: Path, parent: Path, name: str, error_message: str) -> None:
+    """Raise :class:`MetadataStorageError` when *parent / name* escapes *resolved_root*."""
+    import stat as stat_mod
+
+    from rebrew.utils import resolved_path
+
+    candidate = parent / name
+    try:
+        lst = candidate.lstat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        if not resolved_path(candidate).is_relative_to(resolved_root):
+            raise MetadataStorageError(error_message) from None
+        return
+    if stat_mod.S_ISLNK(lst.st_mode) and not resolved_path(candidate).is_relative_to(resolved_root):
+        raise MetadataStorageError(error_message)
+
+
 _RECORD_DEPTHS: dict[str, dict[str, int]] = {
     "rebrew-source.toml": {"definitions": 4, "files": 3},
     "rebrew-types.toml": {"types": 3},

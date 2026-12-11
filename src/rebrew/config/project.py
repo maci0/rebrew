@@ -20,6 +20,7 @@ from rebrew.config.address_comments import (
 )
 from rebrew.config.constants import (
     ARCH_PRESETS,
+    BUILTIN_MSVC_PROFILES,
     DEFAULT_COMPILE_TIMEOUT,
     DEFAULT_CONTENT_WINDOW,
     DEFAULT_LINT_MAX_LINE_LENGTH,
@@ -108,48 +109,6 @@ lazy from rebrew.utils import (
 )
 lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
-
-_BUILTIN_IMAGE_MSVC_PROFILES = frozenset(
-    {
-        "msvc-1.0",
-        "msvc-1.5",
-        "msvc-1.52",
-        "msvc-2.0",
-        "msvc-4.0",
-        "msvc-4.1",
-        "msvc-4.2",
-        "msvc-5.0",
-        "msvc-5.0-sp1",
-        "msvc-5.0-sp2",
-        "msvc-5.0-sp3",
-        "msvc-6.0",
-        "msvc-6.0-sp1",
-        "msvc-6.0-sp2",
-        "msvc-6.0-sp3",
-        "msvc-6.0-sp4",
-        "msvc-6.0-sp5",
-        "msvc-6.0-sp5-crt",
-        "msvc-6.0-sp5-pp",
-        "msvc-6.0-sp6",
-        "msvc-6.0-win9x",
-        "msvc-7.0",
-        "msvc-7.0-rtm",
-        "msvc-7.0-sp1",
-        "msvc-7.1",
-        "msvc-7.1-sp1",
-        "msvc-8.0",
-        "msvc-8.0-portable",
-        "msvc-8.0-sp1",
-        "msvc-9.0",
-        "msvc-9.0-sp1",
-        "msvc-10.0",
-        "msvc-10.0-sp1",
-        "msvc-11.0",
-        "msvc-12.0-u4",
-        "msvc-ppc-14.00.2110",
-        "msvc-ppc-16.00.11886",
-    }
-)
 
 _as_bool = as_bool
 
@@ -675,7 +634,7 @@ class ProjectConfig:
             _check_known(self.binary_format, KNOWN_FORMATS, "format")
         if self.ghidra_backend:
             _check_known(self.ghidra_backend, ("reva", "cli"), "ghidra_backend", sort=False)
-        if self.compiler_profile and self.compiler_profile not in _BUILTIN_IMAGE_MSVC_PROFILES:
+        if self.compiler_profile and self.compiler_profile not in BUILTIN_MSVC_PROFILES:
             from rebrew.compiler.toolchain import TOOLCHAINS
 
             _check_known(self.compiler_profile, TOOLCHAINS, "profile")
@@ -1191,7 +1150,7 @@ def load_config(
     # rebrew.registry). `rebrew cfg target set-compiler` edits the TOML without
     # loading it, so a bad profile stays repairable.
     raw_profile = compiler.get("profile", "msvc-6.0")
-    if isinstance(raw_profile, str) and raw_profile.strip() in _BUILTIN_IMAGE_MSVC_PROFILES:
+    if isinstance(raw_profile, str) and raw_profile.strip() in BUILTIN_MSVC_PROFILES:
         profile_val = raw_profile.strip()
     else:
         from rebrew.compiler.toolchain import TOOLCHAINS
@@ -1234,7 +1193,7 @@ def load_config(
 
     # A registered non-MSVC profile gets no MSVC directory default: an image
     # backend bind-mounts these paths, creating them in the project.
-    if profile_val in _BUILTIN_IMAGE_MSVC_PROFILES:
+    if profile_val in BUILTIN_MSVC_PROFILES:
         msvc_dir_defaults = True
     else:
         from rebrew.compiler.toolchain import profile_family
