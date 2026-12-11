@@ -2325,6 +2325,27 @@ def collect_typedef_definitions(
     return {name: definition for name, definition in result.items() if name not in ambiguous}
 
 
+def _struct_names_in_spelling(spelling: str) -> set[str]:
+    """Candidate struct names a field spelling could resolve through ``type_size``.
+
+    Mirrors ``type_size`` normalization (whitespace, qualifiers, ``struct ``
+    prefixes, array bases) without evaluating sizes: qualifiers are stripped
+    from the front, the base token before any ``[`` is the candidate.
+    """
+    text = " ".join(spelling.strip().split())
+    while text.startswith(("const ", "volatile ")):
+        text = text.split(None, 1)[1].strip()
+    text = text.removeprefix("unsigned ").removeprefix("signed ")
+    for prefix in ("struct ", "union ", "enum "):
+        if text.startswith(prefix):
+            text = text.split(None, 1)[1].strip()
+            break
+    bracket = text.find("[")
+    if bracket >= 0:
+        text = text[:bracket].strip()
+    return {text} if text else set()
+
+
 def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
     """Native type projections shared by hashing, reconciliation and export."""
 
@@ -2345,19 +2366,40 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
         for name, (_text, _fields, size) in definitions.items()
         if size is not None and size > 0
     }
-    while True:
-        missing = {
-            name
-            for name in known
-            if any(type_size(str(field["type"]), known) is None for field in definitions[name][1])
-        }
-        if not missing:
-            break
-        for name in missing:
-            log.warning(
-                "struct %s: embedded type has no unambiguous exported layout; omitted", name
-            )
-            del known[name]
+    # Greatest fixpoint by reverse reachability: seed from structs with an
+    # unresolvable field, then walk dependents. The rescan loop took one pass
+    # per chain link (O(structs * fields * chain)) on deep embeds.
+    dependents: dict[str, set[str]] = {}
+    queue: list[str] = []
+    queued: set[str] = set()
+    for name in known:
+        for field in definitions[name][1]:
+            spelling = str(field["type"])
+            if type_size(spelling, None) is not None:
+                continue
+            # Map the spelling to the known-struct names type_size could
+            # resolve through it (type_size already normalized qualifiers,
+            # prefixes, and array bases); only those create edges. A spelling
+            # resolving to no known name stays unknown forever: seed it.
+            targets = _struct_names_in_spelling(spelling) & known.keys()
+            if targets:
+                for target in targets:
+                    dependents.setdefault(target, set()).add(name)
+            elif name not in queued:
+                queued.add(name)
+                queue.append(name)
+    while queue:
+        name = queue.pop()
+        if name not in known:
+            continue
+        del known[name]
+        log.warning(
+            "struct %s: embedded type has no unambiguous exported layout; omitted", name
+        )
+        for dependent in dependents.get(name, ()):
+            if dependent in known and dependent not in queued:
+                queued.add(dependent)
+                queue.append(dependent)
     for name, (_text, fields, total_size) in definitions.items():
         if total_size is None or total_size <= 0:
             log.warning("struct %s: incomplete or zero-size layout omitted from sync", name)
