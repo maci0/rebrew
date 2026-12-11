@@ -859,7 +859,7 @@ def _similarity_mean(values: list[float]) -> float:
             continue
         try:
             as_float = float(value)
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             continue
         # String forms (``"nan"``, ``"inf"``) survive float() as non-finite
         # and would poison fsum / JSON (allow_nan=False) the same way a

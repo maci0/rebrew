@@ -1611,17 +1611,13 @@ class TestCiPins:
         )
         # A failed CLI-contract step must not skip the skills gate (and
         # its junit); a failed sync or cancelled run stays skipped.
-        assert skills_step["if"] == (
-            "${{ !cancelled() && steps.install.outcome == 'success' }}"
-        )
+        assert skills_step["if"] == ("${{ !cancelled() && steps.install.outcome == 'success' }}")
         skills_skip = next(
             step
             for step in ci["jobs"]["cli-contract"]["steps"]
             if step["name"] == "Report skills sync skipped"
         )
-        assert skills_skip["if"] == (
-            "${{ !cancelled() && steps.install.outcome != 'success' }}"
-        )
+        assert skills_skip["if"] == ("${{ !cancelled() && steps.install.outcome != 'success' }}")
         assert "SKIPPED-skills-sync:" in skills_skip["run"]
         test_steps = ci["jobs"]["test"]["steps"]
         report = next(

@@ -789,9 +789,7 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     # type() rejects bool: isinstance(True, int) would sort VA 1 into the
     # start map and cut a neighbour at the image base.
     starts = sorted(
-        {f.va for f in funcs if type(f.va) is int}.union(
-            va for va in annotated if type(va) is int
-        )
+        {f.va for f in funcs if type(f.va) is int}.union(va for va in annotated if type(va) is int)
     )
     next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     for f in funcs:
@@ -1145,9 +1143,7 @@ def make_filename(
     # path separators or dots into the output path.
     if custom_name:
         # ASCII custom names are already NFC (same skip as sanitize_name).
-        custom = (
-            custom_name if custom_name.isascii() else unicodedata.normalize("NFC", custom_name)
-        )
+        custom = custom_name if custom_name.isascii() else unicodedata.normalize("NFC", custom_name)
         folded = ascii_fold_preserve_case(custom.replace("ß", "ss").replace("ẞ", "SS"))
         base = _SANITIZE_NON_ALNUM_RE.sub("_", folded).strip("_") or "unnamed"
     else:

@@ -832,6 +832,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "data.verify",
             "errors",
             "formats.binary_loader",
+            "formats.binary_model",
             "formats.pe_headers",
             "function_providers",
             "matcher",

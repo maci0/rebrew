@@ -207,7 +207,7 @@ def partition(
             try:
                 if math.isfinite(value) and value >= 0:
                     usable[path] = float(value)
-            except (TypeError, OverflowError):
+            except TypeError, OverflowError:
                 continue
         if not usable:
             usable = None
