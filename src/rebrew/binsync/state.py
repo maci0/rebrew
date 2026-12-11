@@ -2353,9 +2353,15 @@ def collect_typedef_definitions(
 def _struct_names_in_spelling(spelling: str) -> set[str]:
     """Candidate struct names a field spelling could resolve through ``type_size``.
 
-    Mirrors ``type_size`` normalization (whitespace, qualifiers, ``struct ``
-    prefixes, array bases) without evaluating sizes: qualifiers are stripped
-    from the front, the base token before any ``[`` is the candidate.
+    Follows ``type_size`` normalization (whitespace, leading qualifiers,
+    ``unsigned``/``signed``, ``struct `` prefixes) without evaluating
+    sizes, with one deliberate difference: the token before any ``[`` is
+    the candidate even after a ``struct `` prefix, where ``type_size``
+    looks up the whole remainder (``struct Foo [3]`` resolves to nothing
+    there). The pruning caller only reaches this helper when
+    ``type_size(spelling, None)`` is ``None``, so pointer spellings,
+    which ``type_size`` sizes directly, never arrive; the extra edge
+    only prunes a dependent when its base struct is pruned.
     """
     text = " ".join(spelling.strip().split())
     while text.startswith(("const ", "volatile ")):

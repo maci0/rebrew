@@ -790,13 +790,16 @@ def _display_name(ann: SourceBinding, src: Path) -> str:
 def _trusted_status_by_va(
     trusted: Any, root: Path, sources_by_va: dict[int, Path]
 ) -> dict[int, str]:
-    """Trusted status per VA, resolving each unique binding path once.
+    """Trusted status per VA, resolving each distinct source spelling once.
 
     :meth:`~rebrew.workspace.status.TrustedCoverage.verdict` resolves its
-    source (and root) on every call; a report asks once per function, so
-    many VAs sharing a file repeat the same ``Path.resolve``. Same
+    source with a fresh ``Path.resolve()`` on every call (a parent-symlink
+    retarget must not serve the pre-retarget spelling); its root is
+    memoized per invocation instead. A report asks once per function, so
+    many VAs sharing a file would repeat their source resolve. Same
     predicate as ``verdict`` (record found, source under root, names
-    equal), cached per distinct source path."""
+    equal), cached per distinct source spelling for one report build:
+    a retarget mid-build is not noticed here, unlike ``verdict``."""
     resolved_root = root.resolve()
     rel_by_source: dict[str, str | None] = {}
 
