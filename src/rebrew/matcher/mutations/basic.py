@@ -1793,7 +1793,6 @@ def mut_invert_loop_direction(s: str, rng: random.Random) -> str | None:
         return None
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
-    limit = b_source[caps["limit"].start_byte : caps["limit"].end_byte]
     body = b_source[caps["body"].start_byte : caps["body"].end_byte]
 
     limit = operand_bytes(b_source, caps, "limit")

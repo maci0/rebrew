@@ -2504,6 +2504,7 @@ def _library_watch_unchanged(
 _LIBRARY_DB_MEMO: OrderedDict[
     tuple[str, str], tuple[tuple[object, ...], tuple[str, MetadataDocFingerprint] | None]
 ] = OrderedDict()
+_LIBRARY_DB_MEMO_MAX = 256
 
 
 def _database_library_fingerprint(
@@ -2540,7 +2541,7 @@ def _database_library_fingerprint(
         with _LIBRARY_CACHE_LOCK:
             _LIBRARY_DB_MEMO[key] = (token, result)
             _LIBRARY_DB_MEMO.move_to_end(key)
-            while len(_LIBRARY_DB_MEMO) > _LIBRARY_FP_MEMO_MAX:
+            while len(_LIBRARY_DB_MEMO) > _LIBRARY_DB_MEMO_MAX:
                 _LIBRARY_DB_MEMO.popitem(last=False)
     return result
 

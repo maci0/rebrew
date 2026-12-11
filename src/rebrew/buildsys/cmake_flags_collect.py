@@ -105,9 +105,7 @@ def collect_str(
             if not matched_mod:
                 continue
             kind = eget("kind", "FUNCTION")
-            if kind and (
-                kind not in code_kinds if type(kind) is str else str(kind).upper() not in code_kinds
-            ):
+            if kind and ((kind if type(kind) is str else str(kind)).upper() not in code_kinds):
                 continue
             tc_raw = eget("toolchain")
             cf_raw = eget("cflags")
@@ -134,7 +132,7 @@ def collect_str(
             if not norm.isascii():
                 norm = nfc_norm("NFC", norm)
             kind = eget("kind", "FUNCTION")
-            is_lib = kind == "LIBRARY"
+            is_lib = (kind if type(kind) is str else str(kind)).upper() == "LIBRARY"
             if is_lib:
                 indexed_lib_add(norm)
             else:
@@ -146,9 +144,7 @@ def collect_str(
                 mod_matches[module] = matched_mod
             if not matched_mod:
                 continue
-            if kind and (
-                kind not in code_kinds if type(kind) is str else str(kind).upper() not in code_kinds
-            ):
+            if kind and ((kind if type(kind) is str else str(kind)).upper() not in code_kinds):
                 continue
             tc_raw = eget("toolchain")
             cf_raw = eget("cflags")

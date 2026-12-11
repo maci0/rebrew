@@ -142,24 +142,20 @@ def _blank_bodies_bytes_inplace(code_bytes: bytes) -> bytes | None:
 
 
 def _iter_definition_nodes(
-    filepath: Path, *, strict: bool = False
+    code_bytes: bytes, encoding: str | None
 ) -> Iterator[tuple[frozenset[str], str, Any, bytes]]:
-    """Yield ``(kinds, text, node, code_bytes)`` for every type block in *filepath* in AST order."""
+    """Yield ``(kinds, text, node, code_bytes)`` for type blocks in *code_bytes*.
+
+    *encoding* is the decode for block text; ``None`` detects it (UTF-8
+    fast path, else :func:`detect_source_encoding`). Caller supplies its
+    encoding when it already read the bytes (``collect_context`` path).
+    """
     if get_ts_parser() is None:
         return
-
-    try:
-        code_bytes = filepath.read_bytes()
-    except OSError as exc:
-        if strict:
-            raise
-        logger.warning("cannot read %s for type definitions: %s", filepath, exc)
-        return
-
     if b"typedef" not in code_bytes and b"struct" not in code_bytes and b"enum" not in code_bytes:
         return
-
-    encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
+    if encoding is None:
+        encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
     blanked = _blank_bodies_bytes_inplace(code_bytes) if len(code_bytes) > 512 else None
     tree, _ = parse_c_source(blanked if blanked is not None else code_bytes)
     if blanked is not None and tree.root_node.has_error:
@@ -202,6 +198,20 @@ def _iter_definition_nodes(
         yield frozenset(kinds), span.decode(encoding, errors="replace"), node, code_bytes
 
 
+def _read_definition_nodes(
+    filepath: Path, *, strict: bool = False
+) -> Iterator[tuple[frozenset[str], str, Any, bytes]]:
+    """Yield :func:`_iter_definition_nodes` over *filepath*'s bytes."""
+    try:
+        code_bytes = filepath.read_bytes()
+    except OSError as exc:
+        if strict:
+            raise
+        logger.warning("cannot read %s for type definitions: %s", filepath, exc)
+        return
+    yield from _iter_definition_nodes(code_bytes, None)
+
+
 def _definition_blocks(
     filepath: Path, *, strict: bool = False
 ) -> Iterator[tuple[frozenset[str], str]]:
@@ -213,57 +223,16 @@ def _definition_blocks(
     :func:`extract_enums_from_file`.  One walk classifies every block, so a
     caller that needs all three views does not traverse the tree three times.
     """
-    for kinds, text, _node, _code_bytes in _iter_definition_nodes(filepath, strict=strict):
+    for kinds, text, _node, _code_bytes in _read_definition_nodes(filepath, strict=strict):
         yield kinds, text
 
 
 def definition_blocks_from_bytes(
     code_bytes: bytes, encoding: str
 ) -> Iterator[tuple[frozenset[str], str]]:
-    """Type blocks from already-read *code_bytes* (``collect_context`` path).
-
-    Same blanking/fallback and per-block filters as
-    :func:`_iter_definition_nodes`, minus the second read.
-    """
-    if b"typedef" not in code_bytes and b"struct" not in code_bytes and b"enum" not in code_bytes:
-        return
-    blanked = _blank_bodies_bytes_inplace(code_bytes) if len(code_bytes) > 512 else None
-    tree, _ = parse_c_source(blanked if blanked is not None else code_bytes)
-    if blanked is not None and tree.root_node.has_error:
-        tree, _ = parse_c_source(code_bytes)
-    nodes = _sorted_type_def_nodes(tree.root_node)
-    prev_end = -1
-    for node in nodes:
-        if node.start_byte < prev_end:
-            continue
-        prev_end = node.end_byte
-        if node.has_error:
-            continue
-        ntype = node.type
-        if ntype == "type_definition":
-            span = code_bytes[node.start_byte : node.end_byte]
-            has_body = b"{" in span
-            if b"\x00" in span or (has_body and span.count(b"{") != span.count(b"}")):
-                continue
-            kinds = {"typedef"}
-            if has_body and b"struct" in span:
-                kinds.add("struct")
-            if has_body and b"enum" in span:
-                kinds.add("enum")
-        else:
-            if not (node.parent and node.parent.type != "type_definition"):
-                continue
-            if b"{" not in code_bytes[node.start_byte : node.end_byte]:
-                continue
-            end_byte = node.end_byte
-            next_sibling = node.next_sibling
-            if next_sibling and next_sibling.type == ";":
-                end_byte = next_sibling.end_byte
-            span = code_bytes[node.start_byte : end_byte]
-            if b"\x00" in span or span.count(b"{") != span.count(b"}"):
-                continue
-            kinds = {"struct", "typedef"} if ntype == "struct_specifier" else {"enum"}
-        yield frozenset(kinds), span.decode(encoding, errors="replace")
+    """Type blocks from already-read *code_bytes* (``collect_context`` path)."""
+    for kinds, text, _node, _code_bytes in _iter_definition_nodes(code_bytes, encoding):
+        yield kinds, text
 
 
 def extract_named_structs_from_file(filepath: Path, *, strict: bool = False) -> dict[str, str]:
@@ -271,7 +240,7 @@ def extract_named_structs_from_file(filepath: Path, *, strict: bool = False) -> 
     from rebrew.c_syntax.parser import node_text
 
     out: dict[str, str] = {}
-    for kinds, definition, node, code_bytes in _iter_definition_nodes(filepath, strict=strict):
+    for kinds, definition, node, code_bytes in _read_definition_nodes(filepath, strict=strict):
         if "struct" not in kinds or node.type != "type_definition":
             continue
         specifier = node.child_by_field_name("type")
