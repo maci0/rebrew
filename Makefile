@@ -4,7 +4,7 @@
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	ensure-test-one-t ensure-flags-value \
 	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
-	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects \
+	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects build-objconv \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -308,7 +308,7 @@ help:
 		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync; reuses a matching dest or links a matching primary-checkout sibling on linked worktrees)' \
-		'  make build-objconv      # build vendored objconv from an existing checkout at OBJCONV_SHA (OBJCONV_DIR=<checkout>)' \
+		'  make build-objconv      # build vendored objconv from an existing checkout at OBJCONV_DIR (verifies HEAD pin OBJCONV_SHA; OMF-to-COFF tests)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \

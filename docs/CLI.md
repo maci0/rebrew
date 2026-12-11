@@ -1890,7 +1890,7 @@ Generate a function dependency graph from reversed `.c` files.
 | `--include-dispatch` | flag | `False` | Augment the call graph with dispatch-table edges detected in the binary. Adds a virtual dispatch_0x<VA> node per table connected to all its function-pointer targets. Edges appear as dashed lines in mermaid/dot |
 | `--min-table-len` | int | `3` | Minimum entries to qualify as a dispatch table (--include-dispatch) |
 | `--max-pointer-stride` | int | `4` | Maximum byte stride between pointer slots when scanning tables (--include-dispatch) |
-| `--from-binary` | flag | `False` | Build call edges from the target binary's xrefs instead of the reversed C sources. 16-bit NE support is included. The source graph is empty for stub-only projects |
+| `--from-binary` | flag | `False` | Add call edges from the target binary's xrefs to the source graph. 16-bit NE support is included. The source graph is empty for stub-only projects |
 | `--output` / `-o` | path | none | Output file (default: stdout); excludes --cu-map |
 | `--limit` | int | none | Maximum `--cu-map` clusters to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many `--cu-map` clusters before listing |
@@ -2133,7 +2133,7 @@ half-importing.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `CONFIG` | path | required | Path to the splat YAML config |
-| `--force` | flag | `False` | Replace metadata entries that conflict with the splat config |
+| `--force` | flag | `False` | Replace overridable conflicts; a VA claimed by another file stays bound |
 | `--apply` | flag | `False` | Apply the plan (default: dry run, nothing is written) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
@@ -6776,7 +6776,7 @@ target (project `flirt_sigs/`, then the recondb checkout), so
 | --- | --- | --- | --- |
 | `--module` | str | none | Default module for names no backend classified (default: first configured library_modules, else MSVCRT) |
 | `--build-sigs` | flag | `False` | Generate flirt_sigs/*.pat from the toolchain's .lib files first, then identify with them |
-| `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
+| `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: search project tools/ first, then the shared toolchain checkout) |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
 | `--imports-only` | flag | `False` | Only identify PE import thunks (skip FLIRT and CRT heuristics) |
 | `--limit` | int | none | Maximum candidates to list (`0` = none; omitted = unlimited) |
