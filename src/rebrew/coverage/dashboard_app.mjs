@@ -552,7 +552,7 @@ function renderSummary(s) {
   // corrupt NaN/Infinity (or a string) through: NaN prints "NaN%", a string
   // throws on .toFixed and blanks the cards. Read only a finite number,
   // else the same 0.0 the server reports for a missing .text.
-  const coverageText = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0).toFixed(1) + "%";
+  const coverageText = (v) => (Number.isFinite(v) ? v : 0).toFixed(1) + "%";
   const cards = [
     ["Functions", s.function_stats.total, null,
       "Functions — total for this target (cards below filter the Functions view)"],
