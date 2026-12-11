@@ -202,7 +202,9 @@ def data_rows_for_path(
         return _data_index_rows(directory, rel)
     seen: set[tuple[str, int]] = set()
     rows: list[tuple[str, int, dict[str, Any]]] = []
-    candidate = unicodedata.normalize("NFC", rel)
+    # Same ASCII fast path as ``_data_index_rows``: whole-tree scans pass a
+    # shared index and hit this once per source; ASCII paths are already NFC.
+    candidate = rel if rel.isascii() else unicodedata.normalize("NFC", rel)
     for module, va, entry in index.get(candidate, ()):
         identity = (module, va)
         if identity in seen:

@@ -378,7 +378,8 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(f"the archive has more than {ARCHIVE_MAX_ENTRIES} entries")
         if refusal:
             raise ProjectArchiveError(f"archive member {shown!r} {refusal}")
-        parts = portable_path_parts(unicodedata.normalize("NFC", name))
+        # ASCII archive names are already NFC; skip normalize per member.
+        parts = portable_path_parts(name if name.isascii() else unicodedata.normalize("NFC", name))
         # portable_path_parts already refuses "", ".", ".." parts; the raw
         # leading-slash check covers "/abs", while a backslash drive or
         # UNC head ("C:\..", "\\srv\..") loses its separators to the split
@@ -387,19 +388,27 @@ def _unpack(archive: Path, into: Path) -> int:
             raise ProjectArchiveError(
                 f"archive member {shown!r} is not a relative path inside the project"
             )
+        joined = "/".join(parts)
         if (
             max(len(part.encode(errors="surrogateescape")) for part in parts)
             > ARCHIVE_MAX_NAME_PART_BYTES
-            or len("/".join(parts).encode(errors="surrogateescape")) > ARCHIVE_MAX_NAME_BYTES
+            or len(joined.encode(errors="surrogateescape")) > ARCHIVE_MAX_NAME_BYTES
         ):
             raise ProjectArchiveError(
                 f"archive member {shown!r} is longer than {ARCHIVE_MAX_NAME_BYTES} bytes"
                 f" or has a part longer than {ARCHIVE_MAX_NAME_PART_BYTES}"
             )
-        folded = "/".join(parts).casefold()
+        # Folded prefixes once: parent-is-file and dirs.update both walked the
+        # same join/casefold per depth (O(depth^2) string rebuilds).
+        folded_prefixes: list[str] = []
+        acc = ""
+        for part in parts:
+            acc = f"{acc}/{part}" if acc else part
+            folded_prefixes.append(acc.casefold())
+        folded = folded_prefixes[-1]
         if folded in seen:
             raise ProjectArchiveError(f"archive member {shown!r} repeats an earlier name")
-        if any("/".join(parts[:depth]).casefold() in files for depth in range(1, len(parts))):
+        if any(prefix in files for prefix in folded_prefixes[:-1]):
             raise ProjectArchiveError(f"archive member {shown!r} lies under a file")
         seen.add(folded)
         if ENGINE_STATE_DIRS.intersection(parts):
@@ -415,7 +424,7 @@ def _unpack(archive: Path, into: Path) -> int:
             continue
         if not is_dir and folded in dirs:
             raise ProjectArchiveError(f"archive member {shown!r} is also a directory")
-        dirs.update("/".join(parts[:depth]).casefold() for depth in range(1, len(parts) + is_dir))
+        dirs.update(folded_prefixes if is_dir else folded_prefixes[:-1])
         target = into.joinpath(*parts)
         # Declared size is the member's uncompressed claim. Negatives must not
         # skip this gate (``-1 > bound`` is false) and invent a free pass.

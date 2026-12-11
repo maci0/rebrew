@@ -1213,9 +1213,14 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
 
 def stored_file_matches(stored: str, rel: str) -> bool:
     """True when two metadata-root-relative source identities are equal."""
-    return bool(stored) and unicodedata.normalize(
-        "NFC", stored.replace("\\", "/")
-    ) == unicodedata.normalize("NFC", rel.replace("\\", "/"))
+    if not stored:
+        return False
+    left = stored.replace("\\", "/") if "\\" in stored else stored
+    right = rel.replace("\\", "/") if "\\" in rel else rel
+    # ASCII paths are already NFC; skip normalize on the common identity probe.
+    if left.isascii() and right.isascii():
+        return left == right
+    return unicodedata.normalize("NFC", left) == unicodedata.normalize("NFC", right)
 
 
 def record_function_identity(

@@ -278,7 +278,8 @@ def pull_data(
         return ""
 
     def _normalize_name(raw_name: str, fallback_addr: str) -> str:
-        if raw_name:
+        if raw_name and not raw_name.isascii():
+            # ASCII labels are already NFC; skip normalize per pulled symbol.
             raw_name = unicodedata.normalize("NFC", raw_name)
         fallback = f"g_{fallback_addr.lower().replace('0x', '')}"
         candidate = raw_name or fallback

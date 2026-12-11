@@ -1081,7 +1081,9 @@ def file_backed_by_metadata(
     # target, as for function rows and iter_source_bindings.
     from rebrew.metadata.data import data_file_index
 
-    rel = unicodedata.normalize("NFC", os.path.relpath(filepath, metadata_dir).replace(os.sep, "/"))
+    # ``_relative_posix`` matches ``function_rows_for_file`` above: ASCII skip
+    # and the in-tree ``posix_child`` slice, not a fresh ``relpath``+NFC.
+    rel = _relative_posix(filepath, metadata_dir)
     return bool(data_file_index(metadata_dir, copy=False, data_entries=data_entries).get(rel))
 
 
