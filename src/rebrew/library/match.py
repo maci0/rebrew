@@ -159,6 +159,37 @@ def _enough_fixed_bytes(fixed_count: int, total: int, fraction: float) -> bool:
     return fixed_count * ratio.denominator >= ratio.numerator * total
 
 
+def _ratio_cut(fraction: float) -> tuple[int, int] | None:
+    """(numerator, denominator) cut for fraction, None when invalid.
+
+    Validation mirrors ``_enough_fixed_bytes`` verbatim (bool, non-number,
+    non-finite, negative, past-float-range refuse; zero cuts nothing, so
+    (0, 1) passes every non-negative fixed count). Scan loops compute
+    it once and cross-multiply ints per candidate instead of re-locking
+    the ratio memo per entry.
+    """
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+        return None
+    try:
+        if not math.isfinite(fraction) or fraction < 0.0:
+            return None
+    except OverflowError:
+        return None
+    value = float(fraction)
+    ratio = _fraction_ratio(value)
+    return (ratio.numerator, ratio.denominator)
+
+
+def _meets_cut(fixed_count: int, total: int, cut: tuple[int, int] | None) -> bool:
+    """``_enough_fixed_bytes`` against a precomputed cut."""
+    if total <= 0 or cut is None:
+        return False
+    numerator, denominator = cut
+    if numerator == 0:
+        return True
+    return fixed_count * denominator >= numerator * total
+
+
 _FO_OUTPUT_RE = re.compile(r'[/\\]Fo(?::\s*)?(?:"([^"]+)"|([^\s"]+))')
 
 _EPILOG = (
@@ -238,13 +269,21 @@ def _record_match(
 
 
 def _matches_fixed(
-    body: bytes, relocs: set[int], data: bytes, d0: int, d1: int, fraction: float
+    body: bytes,
+    relocs: set[int],
+    data: bytes,
+    d0: int,
+    d1: int,
+    fraction: float,
+    cut: tuple[int, int] | None = None,
 ) -> bool:
     """True when *data* equals *body* under *relocs* with enough fixed bytes.
 
     Only reloc offsets inside the compared window mask a byte here; relocs
     past ``len(data)`` (a longer library body) must not make the
     mostly-relocation guard stricter than the comparison itself.
+    *cut* is the caller's precomputed ``_ratio_cut(fraction)``; when
+    absent it is computed here (same verdict).
     """
     if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
         d1 >= 0 and body[1] != d1 and 1 not in relocs
@@ -257,7 +296,10 @@ def _matches_fixed(
     n_data = len(data)
     fixed_count = n_data - sum(1 for i in relocs if 0 <= i < n_data)
     # A mostly-relocation table trivially matches anything.
-    if not _enough_fixed_bytes(fixed_count, n_data, fraction):
+    if cut is None:
+        if not _enough_fixed_bytes(fixed_count, n_data, fraction):
+            return False
+    elif not _meets_cut(fixed_count, n_data, cut):
         return False
     return _equal_under_mask(data, body, relocs)
 
@@ -281,6 +323,7 @@ def match_bytes(
         return matches
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
+    cut = _ratio_cut(min_fixed_fraction)
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
             if len(body) < n_data:
@@ -291,13 +334,20 @@ def match_bytes(
                 if body.startswith(data):
                     _record_match(matches, seen, (sym, obj_name))
                 continue
-            if _matches_fixed(body, relocs, data, d0, d1, min_fixed_fraction):
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed_fraction, cut):
                 _record_match(matches, seen, (sym, obj_name))
     return matches
 
 
 def _body_matches_complete(
-    body: bytes, relocs: set[int], data: bytes, n_data: int, d0: int, d1: int, fraction: float
+    body: bytes,
+    relocs: set[int],
+    data: bytes,
+    n_data: int,
+    d0: int,
+    d1: int,
+    fraction: float,
+    cut: tuple[int, int] | None = None,
 ) -> bool:
     """True when *body* matches *data* up to trailing 0x90/0xCC padding and reloc mask."""
     if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
@@ -306,7 +356,7 @@ def _body_matches_complete(
         return False
     if not relocs:
         return body.startswith(data)
-    return _matches_fixed(body, relocs, data, d0, d1, fraction)
+    return _matches_fixed(body, relocs, data, d0, d1, fraction, cut)
 
 
 def match_complete_body(
@@ -324,11 +374,12 @@ def match_complete_body(
     seen: set[tuple[str, str]] = set()
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
+    cut = _ratio_cut(min_fixed_fraction)
     for sym, entries in index.items():
         for obj, body, relocs in entries:
             if not (n_data <= len(body) <= n_data + 15):
                 continue
-            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed_fraction):
+            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed_fraction, cut):
                 _record_match(matches, seen, (sym, obj))
     return matches
 
@@ -362,6 +413,7 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
     n_data = len(data)
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
+    cut = _ratio_cut(MIN_FIXED_FRACTION)
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
             n = len(body)
@@ -376,7 +428,7 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
                 # reads only *relocs* and ``n``, so it decides before the
                 # per-byte walk rather than after it.
                 fixed = n - sum(1 for i in relocs if 0 <= i < n)
-                if not _enough_fixed_bytes(fixed, n, MIN_FIXED_FRACTION):
+                if not _meets_cut(fixed, n, cut):
                     continue
                 matched = _equal_under_mask(data, body, relocs)
             else:
@@ -446,6 +498,7 @@ def resolve_native_callees(
     # re-enters the binary cache per call, and a wrapper can have dozens of
     # call sites each with multiple eligible callees.
     binary_info = load_binary(binary)
+    cut = _ratio_cut(MIN_FIXED_FRACTION)
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
@@ -493,10 +546,10 @@ def resolve_native_callees(
                     for obj, code, masks in index.get(callee, [])
                     if len(code) >= MIN_BYTES
                     and " -> " not in obj
-                    and _enough_fixed_bytes(
+                    and _meets_cut(
                         len(code) - sum(1 for i in masks if 0 <= i < len(code)),
                         len(code),
-                        MIN_FIXED_FRACTION,
+                        cut,
                     )
                 ]
                 if eligible and destination != va and callee != symbol:
@@ -593,6 +646,7 @@ def _findings(
             by_len.setdefault(len(body), []).append((sym, obj, body, relocs))
     binary_info = None
     binary_error: Exception | None = None
+    cut = _ratio_cut(MIN_FIXED_FRACTION)
     try:
         binary_info = load_binary(cfg.target_binary)
     except Exception as exc:
@@ -641,7 +695,7 @@ def _findings(
                     continue
                 for sym, obj, body, relocs in bucket:
                     if _body_matches_complete(
-                        body, relocs, data, n_data, d0, d1, MIN_FIXED_FRACTION
+                        body, relocs, data, n_data, d0, d1, MIN_FIXED_FRACTION, cut
                     ):
                         _record_match(hit, seen_hits, (sym, obj))
         if hit:

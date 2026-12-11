@@ -2231,6 +2231,18 @@ def decomp_dev_report(
     matched_statuses = set(MATCHED_STATUSES)
     units: list[dict[str, Any]] = []
     fuzzy_code_frac = Fraction(0)
+    # Exact ratio per distinct fuzzy value (0.0/100.0 dominate the rows):
+    # ``Fraction(str(fuzzy))`` re-parses and reduces the same decimal
+    # string for every function sharing it.
+    fuzzy_fracs: dict[float, Fraction] = {0.0: Fraction(0), 100.0: Fraction(1)}
+
+    def _fuzzy_frac(fuzzy: float) -> Fraction:
+        hit = fuzzy_fracs.get(fuzzy)
+        if hit is None:
+            hit = Fraction(str(fuzzy)) / 100
+            fuzzy_fracs[fuzzy] = hit
+        return hit
+
     for file_rel, annos in annos_by_file:
         items: list[dict[str, Any]] = []
         unit_code = 0
@@ -2259,7 +2271,7 @@ def decomp_dev_report(
             unit_code += size
             # Fraction: float ``size * fuzzy`` overflows on a huge-int size
             # (corrupt metadata), and inf read as 0.0%.
-            unit_fuzzy_frac += Fraction(size) * Fraction(str(fuzzy)) / 100
+            unit_fuzzy_frac += Fraction(size) * _fuzzy_frac(fuzzy)
             unit_fns += 1
             if a.status in matched_statuses:
                 unit_matched += size
