@@ -134,7 +134,16 @@ class TestRunDiff:
             run_diff(False, False, False, True, True, params)
         assert exc.value.exit_code == EXIT_MISMATCH
         report = json.loads(capsys.readouterr().out)
-        assert report["summary"]["structural"] > 0
+        # add eax,1 vs sub eax,1: one structural row beside the shared ret.
+        # ``structural > 0`` also passes counting both rows as structural.
+        assert report["summary"] == {
+            "exact": 1,
+            "reloc": 0,
+            "reg": 0,
+            "structural": 1,
+            "invalid": 0,
+            "total": 2,
+        }
         assert report["blocker"]["cleared"] is False
         assert get_entry(tmp_path, 0x1000, "GAME")["blocker"] == "hand-written: needs inline asm"
 
@@ -524,8 +533,11 @@ class TestRunDiff:
         _patch_matcher(monkeypatch, summary=summary, obj=b"\x90\x8b\xec\x5d\xc3")
         run_diff(False, False, False, True, False, p)
         entry = get_entry(meta_dir, 0x1000, "SERVER")
-        assert "register allocation" in entry.get("blocker", "")
-        assert entry.get("blocker_delta", 0) > 0
+        assert entry.get("blocker") == "register allocation"
+        # Default target ``55 8b ec 5d c3`` vs obj ``90 8b ec 5d c3``: one
+        # leading-byte mismatch. ``blocker_delta > 0`` also passes a delta
+        # that counted the whole five-byte body.
+        assert entry.get("blocker_delta") == 1
 
     def test_fix_blocker_clears_when_no_blockers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

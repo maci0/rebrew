@@ -14,11 +14,15 @@ from rebrew.c_syntax.pseudo_c import sanitize_tokens
 class TestSanitizeTokens:
     def test_pseudo_types(self) -> None:
         out, changes = sanitize_tokens("undefined4 a;\nundefined1 b;\nbyte c;\nqword d;\n")
-        assert "int a;" in out
-        assert "char b;" in out
-        assert "unsigned char c;" in out
-        assert "unsigned long long d;" in out
-        assert len(changes) == 4
+        # Substring / count checks also pass a partial rewrite that left one
+        # pseudo-type intact while still recording four change strings.
+        assert out == "int a;\nchar b;\nunsigned char c;\nunsigned long long d;\n"
+        assert changes == [
+            "pseudo-type 'undefined4' -> 'int'",
+            "pseudo-type 'undefined1' -> 'char'",
+            "pseudo-type 'byte' -> 'unsigned char'",
+            "pseudo-type 'qword' -> 'unsigned long long'",
+        ]
 
     def test_pseudo_type_in_cast(self) -> None:
         out, _ = sanitize_tokens("x = *(undefined4 *)ptr;")
@@ -168,9 +172,11 @@ class TestFixupCli:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["changed"] is True
-        assert any("undefined4" in c for c in data["changes"])
+        # Presence of ``undefined4`` in some change string also passes a
+        # no-op that only logged the input type without rewriting it.
+        assert data["changes"] == ["pseudo-type 'undefined4' -> 'int'"]
         assert set(data) == {"changed", "changes", "iterations", "file", "compile_check", "wrote"}
-        assert "wrote" in data
+        assert data["wrote"] == str(tmp_path / "out.c.fixed.c")
 
     def test_legacy_encoding_is_decoded_not_replaced(self, tmp_path: Path) -> None:
         """A non-UTF-8 source must round-trip in its own encoding.

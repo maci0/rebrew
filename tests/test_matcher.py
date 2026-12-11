@@ -250,11 +250,16 @@ def test_diff_functions_identical() -> None:
     result = diff_functions(code, code, as_dict=True)
     assert isinstance(result, dict)
     assert result["target_size"] == len(code)
-    # All instructions should match exactly
-    assert result["summary"]["structural"] == 0
-    assert result["summary"]["reloc"] == 0
-    assert result["summary"]["exact"] == result["summary"]["total"]
-    assert result["summary"]["total"] > 0
+    # push/mov/xor/pop/ret: five exact rows. ``exact == total > 0`` also
+    # passes a truncated decode that still reported every surviving row exact.
+    assert result["summary"] == {
+        "exact": 5,
+        "reloc": 0,
+        "reg": 0,
+        "structural": 0,
+        "invalid": 0,
+        "total": 5,
+    }
     assert all(insn["match"] == "==" for insn in result["instructions"])
 
 
@@ -264,8 +269,23 @@ def test_diff_functions_different() -> None:
     cand = b"\x55\x8b\xec\x8b\xc1\x5d\xc3"
     result = diff_functions(target, cand, as_dict=True)
     assert isinstance(result, dict)
-    assert result["summary"]["structural"] > 0
-    assert "**" in {insn["match"] for insn in result["instructions"]}
+    # xor eax,eax vs mov eax,ecx is the only structural row; ``structural > 0``
+    # / a bare ``**`` membership check also pass mis-classifying a neighbour.
+    assert [insn["match"] for insn in result["instructions"]] == [
+        "==",
+        "==",
+        "**",
+        "==",
+        "==",
+    ]
+    assert result["summary"] == {
+        "exact": 4,
+        "reloc": 0,
+        "reg": 0,
+        "structural": 1,
+        "invalid": 0,
+        "total": 5,
+    }
 
 
 def test_diff_functions_summary_only_implies_as_dict(capsys: pytest.CaptureFixture[str]) -> None:
@@ -273,7 +293,14 @@ def test_diff_functions_summary_only_implies_as_dict(capsys: pytest.CaptureFixtu
     code = b"\x55\x8b\xec\x33\xc0\x5d\xc3"
     result = diff_functions(code, code, summary_only=True)
     assert isinstance(result, dict)
-    assert result["summary"]["exact"] == result["summary"]["total"] > 0
+    assert result["summary"] == {
+        "exact": 5,
+        "reloc": 0,
+        "reg": 0,
+        "structural": 0,
+        "invalid": 0,
+        "total": 5,
+    }
     assert "mnemonics" in result
     assert "instructions" not in result
     assert capsys.readouterr().out == ""
@@ -323,7 +350,10 @@ def test_score_empty_candidate() -> None:
     """Test scoring with empty candidate gives high total."""
     sc = score_candidate(b"\xc3", b"")
     assert sc.length_diff == 1
-    assert sc.total > 0
+    # Empty candidate: 1 missing byte + full mnemonic miss. ``total > 0``
+    # also passes a scorer that only charged the length term.
+    assert (sc.byte_score, sc.mnemonic_score, sc.reloc_score) == (1.0, 100.0, 0.0)
+    assert sc.total == 21003.0
 
 
 class TestDiffFunctionsEdges:

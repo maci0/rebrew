@@ -216,9 +216,12 @@ class TestNormalizeReloc:
         b = struct.pack(">I", 0x0C002000) + struct.pack(">I", 0x03E00008)
         score = score_candidate(a, b, cs_arch=capstone.CS_ARCH_MIPS, cs_mode=mips_be)
         assert score.reloc_score == 0.0
-        # A non-target diff (jr $ra encoding) still counts.
+        # A non-target diff (jr $ra encoding) still counts. ``reloc_score > 0``
+        # also passes a scorer that only marked the jal while ignoring the jr
+        # byte lane; pin both lanes the 4-byte jr encoding yields.
         c = struct.pack(">I", 0x0C001000) + struct.pack(">I", 0x03E00009)
-        assert score_candidate(a, c, cs_arch=capstone.CS_ARCH_MIPS, cs_mode=mips_be).reloc_score > 0
+        broken = score_candidate(a, c, cs_arch=capstone.CS_ARCH_MIPS, cs_mode=mips_be)
+        assert (broken.byte_score, broken.reloc_score) == (3.0, 1.0)
 
     def test_ppc_bl_target_is_reloc_but_link_bit_kept(self) -> None:
         """PPC b/bl LI is relocatable; the LK bit (b vs bl) is opcode, kept."""
@@ -232,7 +235,10 @@ class TestNormalizeReloc:
         kw = {"cs_arch": capstone.CS_ARCH_PPC, "cs_mode": ppc_be}
         pair = lambda w: struct.pack(">I", w) + tail  # noqa: E731
         assert score_candidate(pair(bl1), pair(bl2), **kw).reloc_score == 0.0
-        assert score_candidate(pair(bl1), pair(b1), **kw).reloc_score > 0
+        # LK flip must hit both the raw byte lane and the reloc residual;
+        # ``reloc_score > 0`` alone also passes an LI-only false positive.
+        flipped = score_candidate(pair(bl1), pair(b1), **kw)
+        assert (flipped.byte_score, flipped.reloc_score) == (3.0, 1.0)
 
     def test_sh_bra_target_is_reloc(self) -> None:
         """SH bra/bsr disp12 is relocatable; the bra/bsr nibble is kept."""
@@ -244,7 +250,10 @@ class TestNormalizeReloc:
         b = struct.pack(">H", 0xA020) + struct.pack(">H", 0x000B)
         c = struct.pack(">H", 0xB010) + struct.pack(">H", 0x000B)
         assert score_candidate(a, b, **kw).reloc_score == 0.0
-        assert score_candidate(a, c, **kw).byte_score > 0
+        # bra→bsr keeps the disp but changes the opcode nibble; ``byte_score
+        # > 0`` also passes a 1-byte under-count of the 16-bit insn.
+        flipped = score_candidate(a, c, **kw)
+        assert (flipped.byte_score, flipped.reloc_score) == (3.0, 1.0)
 
 
 # -------------------------------------------------------------------------
@@ -552,10 +561,15 @@ class TestDiffFunctions:
             assert line["match"] == "==", (
                 f"Expected exact match for identical code, got {line['match']}"
             )
-        assert result["summary"]["structural"] == 0
-        assert result["summary"]["reloc"] == 0
-        assert result["summary"]["exact"] == result["summary"]["total"]
-        assert result["summary"]["total"] > 0
+        # push ebp; mov ebp, esp; ret — three exact rows.
+        assert result["summary"] == {
+            "exact": 3,
+            "reloc": 0,
+            "reg": 0,
+            "structural": 0,
+            "invalid": 0,
+            "total": 3,
+        }
 
     def test_different_code(self) -> None:
         # sub esp, 0x10 vs sub esp, 0x20: structural, not relocation
@@ -651,17 +665,18 @@ class TestStructuralSimilarity:
         monkeypatch.setattr(difflib.SequenceMatcher, "get_matching_blocks", unexpected_alignment)
         sim = structural_similarity(target, cand)
         assert sim.mnemonic_match_ratio == 1.0
-        assert sim.structural > 0
-        assert sim.structural_ratio > 0.0
-        assert sim.total_insns >= 4  # push, mov, sub, ret
+        # One ``sub`` imm differs; ``structural > 0`` / ``total_insns >= 4``
+        # also pass a double-count or a dropped ret that still left a mismatch.
+        assert (sim.exact, sim.structural, sim.total_insns) == (3, 1, 4)
+        assert sim.structural_ratio == 0.25
 
     def test_reloc_only_not_structural(self) -> None:
         # call near with different displacement, reloc only
         target = b"\x55\x8b\xec\xe8\x01\x02\x03\x04\xc3"
         cand = b"\x55\x8b\xec\xe8\xff\xfe\xfd\xfc\xc3"
         sim = structural_similarity(target, cand)
-        assert sim.reloc_only > 0
-        assert sim.structural == 0
+        # ``reloc_only > 0`` also passes classifying the call as structural.
+        assert (sim.exact, sim.reloc_only, sim.structural, sim.total_insns) == (3, 1, 0, 4)
         assert sim.flag_sensitive is False
 
     def test_register_diff_not_structural(self) -> None:
@@ -669,8 +684,9 @@ class TestStructuralSimilarity:
         target = b"\x50\x58"
         cand = b"\x53\x5b"
         sim = structural_similarity(target, cand)
-        assert sim.register_only > 0
-        assert sim.structural == 0
+        # Both insns differ only in register; ``register_only > 0`` also
+        # passes counting one of them as structural.
+        assert (sim.register_only, sim.structural, sim.total_insns) == (2, 0, 2)
         assert sim.flag_sensitive is False
 
     def test_empty_inputs(self) -> None:
@@ -748,9 +764,11 @@ class TestStructuralSimilarity:
         sim = structural_similarity(target, cand)
         assert sim.mnemonic_match_ratio == 0.7
         assert sim.flag_sensitive is False
-        assert sim.exact >= 7
-        assert sim.structural > 0
-        assert sim.total_insns > 0
+        # Seven nops match; three inc/dec pairs are structural. ``exact >= 7``
+        # / ``structural > 0`` also pass dropping one nop into the structural
+        # bucket or under-counting the total.
+        assert (sim.exact, sim.structural, sim.total_insns) == (7, 3, 10)
+        assert sim.structural_ratio == 0.3
 
 
 # -------------------------------------------------------------------------

@@ -478,8 +478,9 @@ class TestGenerateDataJsonGrid:
         # Cells stay within one row's column budget; spans never exceed 64.
         assert all(c["span"] <= 64 for c in cells)
         # The padding tail alone is > 4096 bytes → spans 65+ columns total.
+        # ``> 64*64`` also passes a half-sized padding sum that still wraps.
         padding_cells = [c for c in cells if c["state"] == "padding"]
-        assert sum(c["end"] - c["start"] for c in padding_cells) > 64 * 64
+        assert sum(c["end"] - c["start"] for c in padding_cells) == 11792
 
     def test_bss_data_sections(self, monkeypatch, tmp_path: Path) -> None:
         data = self._run(monkeypatch, tmp_path)
@@ -489,8 +490,14 @@ class TestGenerateDataJsonGrid:
         assert d["unitBytes"] == 16
         # The global at 0x5000 produced a cell in .data; without a
         # rebrew-data.toml verdict its state is UNCHECKED (not EXACT).
-        data_cells = d["cells"]
-        assert any(c["state"] == "unchecked" for c in data_cells)
+        # Presence-only also passes a second unchecked cell or a renamed global.
+        assert d["cells"] == [
+            {"start": 0, "end": 4, "span": 1, "state": "unchecked", "functions": ["g_x"]},
+            {"start": 4, "end": 20, "span": 1, "state": "none", "functions": []},
+            {"start": 20, "end": 36, "span": 1, "state": "none", "functions": []},
+            {"start": 36, "end": 52, "span": 1, "state": "none", "functions": []},
+            {"start": 52, "end": 64, "span": 1, "state": "none", "functions": []},
+        ]
 
     def test_original_dll_path(self, monkeypatch, tmp_path: Path) -> None:
         data = self._run(monkeypatch, tmp_path)

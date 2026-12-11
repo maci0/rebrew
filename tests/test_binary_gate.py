@@ -278,7 +278,10 @@ class TestLayoutFreshness:
         binary = tmp_path / "ref.dll"
         binary.write_bytes(data)
         fingerprint = layout_fingerprint(binary)
-        assert fingerprint
+        # Hex digest length is the contract; a truthy empty-ish string or a
+        # truncated hash would still pass ``assert fingerprint``.
+        assert len(fingerprint) == 64
+        assert int(fingerprint, 16) >= 0
         (tmp_path / "layout.fingerprint").write_text(fingerprint + "\n", encoding="utf-8")
         data[offsets[part]] ^= 1
         binary.write_bytes(data)
