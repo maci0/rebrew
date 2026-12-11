@@ -135,7 +135,10 @@ class TestShowCandidateSizeOverride:
 
         def _fake_extract(binary_info: Any, v: int, sz: int) -> bytes:
             extracted.append((v, sz))
-            return b"\x55\x8b\xec" * (sz // 3 or 1)
+            # Exactly *sz* bytes: ``(sz // 3 or 1)`` copies returned 3 bytes
+            # for sz in 1..5, masking a size-override that sliced wrong.
+            pattern = b"\x55\x8b\xec"
+            return (pattern * (sz // len(pattern) + 1))[:sz]
 
         monkeypatch.setattr(ex, "_setup_candidates", _fake_setup)
         monkeypatch.setattr(ex, "load_binary", lambda *_a: MagicMock())

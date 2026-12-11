@@ -557,8 +557,11 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     assert fills <= allowed, fills - allowed
     # Every step comes from the shared type scale (rem x 16), no near-miss
     # literals between the caption and heading steps.
+    # Mirror production _px(): Decimal half-up, not float round() (banker's).
+    from decimal import ROUND_HALF_UP, Decimal
+
     scale = {
-        round(float(TOKENS[key][:-3]) * 16)
+        int((Decimal(TOKENS[key][:-3]) * 16).quantize(Decimal(1), rounding=ROUND_HALF_UP))
         for key in (
             "size-title",
             "size-value",

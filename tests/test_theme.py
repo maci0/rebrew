@@ -102,14 +102,24 @@ class TestTokenContrast:
         match = re.fullmatch(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", TOKENS["veil"])
         assert match is not None, TOKENS["veil"]
         veil = tuple(int(match[i]) for i in (1, 2, 3))
-        alpha = float(match[4])
+        # Exact decimal compositing: binary float made 42*.65+247*.35 read
+        # 113.74999999999999 (exact 113.75); a .5 channel then banker's-rounds
+        # the wrong way (round(2.5)==2), flattering the contrast ratio.
+        from decimal import ROUND_HALF_UP, Decimal
+
+        alpha = Decimal(match[4])
         for ground in ("surface", "sunken", "hover", "pressed"):
             digits = TOKENS[ground].lstrip("#")
             if len(digits) == 3:
                 digits = "".join(d * 2 for d in digits)
             behind = tuple(int(digits[i : i + 2], 16) for i in (0, 2, 4))
             composite = tuple(
-                round(f * alpha + b * (1 - alpha)) for f, b in zip(veil, behind, strict=True)
+                int(
+                    (Decimal(f) * alpha + Decimal(b) * (1 - alpha)).quantize(
+                        Decimal(1), rounding=ROUND_HALF_UP
+                    )
+                )
+                for f, b in zip(veil, behind, strict=True)
             )
             lum = (
                 0.2126 * _channel(composite[0])

@@ -1226,8 +1226,14 @@ def make_mz(
     paragraphs, the table inside it.
     """
     header_paragraphs = max(4, (0x1C + 4 * len(relocations) + 15) // 16)
+    # MZ page fields are 16-bit: pages >65535 (size > ~32 MiB) cannot be
+    # represented; fail loudly instead of struct.error mid-pack or wrapping.
+    if header_paragraphs > 0xFFFF or len(relocations) > 0xFFFF:
+        raise ValueError("make_mz: header/relocation count exceeds 16-bit MZ field")
     header = bytearray(header_paragraphs * 16)
     size = len(header) + len(image)
+    if (size + 511) // 512 > 0xFFFF:
+        raise ValueError("make_mz: image too large for 16-bit MZ page count")
     struct.pack_into(
         "<2sHHHHHHHHHHHH",
         header,
