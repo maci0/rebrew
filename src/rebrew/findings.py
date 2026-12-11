@@ -71,7 +71,7 @@ def find_documented_addresses(
             if match := _HEADING.match(line):
                 heading = match.group(1).strip()
             found = sorted(
-                {int(m[1], 16) for m in _ADDRESS.finditer(line) if lo <= int(m[1], 16) <= hi}
+                {va for m in _ADDRESS.finditer(line) if lo <= (va := int(m[1], 16)) <= hi}
             )
             if not found:
                 continue

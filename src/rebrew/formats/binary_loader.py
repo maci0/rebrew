@@ -1531,6 +1531,8 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
 
     """
     _THRESHOLD = 3  # minimum matching symbols to avoid false positives
+    _GO_SECTIONS = frozenset({".gopclntab", ".gosymtab"})
+    _OBJC_SECTIONS = frozenset({"__objc_methnames", "__objc_classlist", "__objc_selrefs"})
 
     binary_path = Path(binary_path)
     if not binary_path.exists():
@@ -1546,68 +1548,65 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
     if parsed is None:
         return ("C", ".c")
 
-    section_names: list[str] = []
     try:
         for sec in parsed.sections:
             if not hasattr(sec, "name"):
                 continue
             name = decode_binary_name(sec.name).rstrip("\x00")
-            if name:
-                section_names.append(name)
+            if name in _GO_SECTIONS:
+                return ("Go", ".go")
+            if name in _OBJC_SECTIONS:
+                return ("Objective-C", ".m")
     except (AttributeError, TypeError) as exc:
         log.debug("section table of %s truncated while guessing language: %s", binary_path, exc)
 
-    for name in section_names:
-        if name in (".gopclntab", ".gosymtab"):
-            return ("Go", ".go")
-        if name in ("__objc_methnames", "__objc_classlist", "__objc_selrefs"):
-            return ("Objective-C", ".m")
-
-    symbols: list[str] = []
-    try:
-        if hasattr(parsed, "symbols"):
-            for sym in parsed.symbols:
-                if sym.name:
-                    symbols.append(decode_binary_name(sym.name))
-    except (AttributeError, TypeError) as exc:
-        log.debug("symbol table of %s unreadable while guessing language: %s", binary_path, exc)
-    try:
-        exports = getattr(parsed, "exported_functions", None)
-        if exports is not None:
-            for func in exports:
-                if hasattr(func, "name") and func.name:
-                    symbols.append(decode_binary_name(func.name))
-    except (AttributeError, TypeError) as exc:
-        log.debug("export table of %s unreadable while guessing language: %s", binary_path, exc)
-
+    # Stream symbols instead of materializing every decoded name. Early-exit
+    # only for Go (highest priority): a lower-priority hit must not win before
+    # later Go symbols are counted.
     go_count = 0
     rust_count = 0
     d_count = 0
     cpp_msvc_count = 0
     cpp_itanium_count = 0
 
-    for sym_name in symbols:
+    def _observe(sym_name: str) -> bool:
+        """Accumulate mangling hits; return True once Go clears the threshold."""
+        nonlocal go_count, rust_count, d_count, cpp_msvc_count, cpp_itanium_count
         if sym_name.startswith(("go.", "go:")):
             go_count += 1
+            return go_count >= _THRESHOLD
         if sym_name.startswith("_R") and len(sym_name) > 2 and sym_name[2:3].isalpha():
             rust_count += 1
-        if sym_name.startswith("_D") and len(sym_name) > 2 and sym_name[2:3].isdigit():
+        elif sym_name.startswith("_D") and len(sym_name) > 2 and sym_name[2:3].isdigit():
             d_count += 1
-        if sym_name.startswith("?"):
+        elif sym_name.startswith("?"):
             cpp_msvc_count += 1
-        if sym_name.startswith("_Z"):
+        elif sym_name.startswith("_Z"):
             cpp_itanium_count += 1
+        return False
 
-    # Most specific language whose mangling/section hits exceed the threshold.
-    if go_count >= _THRESHOLD:
-        return ("Go", ".go")
+    try:
+        if hasattr(parsed, "symbols"):
+            for sym in parsed.symbols:
+                if sym.name and _observe(decode_binary_name(sym.name)):
+                    return ("Go", ".go")
+    except (AttributeError, TypeError) as exc:
+        log.debug("symbol table of %s unreadable while guessing language: %s", binary_path, exc)
+    try:
+        exports = getattr(parsed, "exported_functions", None)
+        if exports is not None:
+            for func in exports:
+                if hasattr(func, "name") and func.name and _observe(decode_binary_name(func.name)):
+                    return ("Go", ".go")
+    except (AttributeError, TypeError) as exc:
+        log.debug("export table of %s unreadable while guessing language: %s", binary_path, exc)
+
     if rust_count >= _THRESHOLD:
         return ("Rust", ".rs")
     if d_count >= _THRESHOLD:
         return ("D", ".d")
     if cpp_msvc_count >= _THRESHOLD or cpp_itanium_count >= _THRESHOLD:
         return ("C++", ".cpp")
-
     return ("C", ".c")
 
 

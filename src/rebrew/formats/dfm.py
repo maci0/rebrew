@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, override
+lazy import bisect
 lazy import struct
 lazy from collections.abc import Iterator
 
@@ -314,18 +315,44 @@ def parse_form(data: bytes, offset: int = 0) -> tuple[Component, int]:
     return root, reader.pos
 
 
+def _outside_merged_ranges(starts: tuple[int, ...], ends: tuple[int, ...], offset: int) -> bool:
+    """True when *offset* lies outside every merged ``[start, end)`` file range."""
+    if not starts:
+        return True
+    index = bisect.bisect_right(starts, offset) - 1
+    return index < 0 or offset >= ends[index]
+
+
 def form_offsets(data: bytes) -> list[int]:
     """TPF0 candidates outside NE segment bytes, or in a standalone stream/container."""
-    ranges: list[tuple[int, int]] = []
+    starts: tuple[int, ...] = ()
+    ends: tuple[int, ...] = ()
     if data[:2] == b"MZ":
         try:
             ranges = segment_file_ranges(data)
         except ValueError:
             ranges = []
+        if ranges:
+            # Merge overlapping / abutting segment ranges once; each TPF0 hit
+            # then probes with bisect instead of scanning every segment.
+            ordered = sorted(ranges)
+            merged_starts: list[int] = []
+            merged_ends: list[int] = []
+            cur_start, cur_end = ordered[0]
+            for lo, hi in ordered[1:]:
+                if lo <= cur_end:
+                    cur_end = max(cur_end, hi)
+                    continue
+                merged_starts.append(cur_start)
+                merged_ends.append(cur_end)
+                cur_start, cur_end = lo, hi
+            merged_starts.append(cur_start)
+            merged_ends.append(cur_end)
+            starts, ends = tuple(merged_starts), tuple(merged_ends)
     offsets = []
     start = 0
     while (offset := data.find(b"TPF0", start)) >= 0:
-        if not any(lo <= offset < hi for lo, hi in ranges):
+        if _outside_merged_ranges(starts, ends, offset):
             offsets.append(offset)
         start = offset + 4
     return offsets

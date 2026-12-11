@@ -38,6 +38,9 @@ _FIELDS = frozenset(
 )
 _ENTRY_FIELDS = frozenset({"path", "present", "origin", "digest", "size"})
 
+#: Qualified byte-verdict statuses a retained verification record may carry.
+_QUALIFIED_STATUSES = frozenset({"EXACT", "RELOC", "SIZE_MISMATCH", "NEAR_MATCHING", "STUB"})
+
 
 class CoverageInputError(RebrewError, ValueError):
     """The declared coverage input is malformed or differs from its readset."""
@@ -103,7 +106,7 @@ def _path(value: Any) -> str:
 
 def canonical_coverage_input(value: Any) -> bytes:
     """Validate and encode v1 as sorted compact UTF-8 JSON, without a newline."""
-    if type(value) is not dict or set(value) != _FIELDS:
+    if type(value) is not dict or value.keys() != _FIELDS:
         raise CoverageInputError("invalid coverage input fields")
     if type(value["version"]) is not int or value["version"] != 1:
         raise CoverageInputError("unsupported coverage input version")
@@ -127,7 +130,7 @@ def canonical_coverage_input(value: Any) -> bytes:
         raise CoverageInputError("invalid coverage readset")
     previous = b""
     for entry in entries:
-        if type(entry) is not dict or set(entry) != _ENTRY_FIELDS:
+        if type(entry) is not dict or entry.keys() != _ENTRY_FIELDS:
             raise CoverageInputError("invalid coverage readset entry")
         name = _path(entry["path"]).encode("utf-8")
         if name <= previous:
@@ -186,7 +189,7 @@ def verify_coverage_readset(root: Path, value: Any, required_paths: set[str]) ->
     canonical_coverage_input(value)
     root = root.resolve(strict=True)
     entries = {entry["path"]: entry for entry in value["readset"]}
-    if set(entries) != required_paths:
+    if entries.keys() != required_paths:
         raise CoverageInputError("coverage readset does not match reader inputs")
     for name, entry in entries.items():
         info = _lstat_confined(root, name)
@@ -319,7 +322,7 @@ def canonical_verification_records(records: Any) -> bytes:
     seen_va: set[int] = set()
     canonical: list[dict[str, Any]] = []
     for row in records:
-        if type(row) is not dict or set(row) != _RECORD_FIELDS:
+        if type(row) is not dict or row.keys() != _RECORD_FIELDS:
             raise CoverageInputError("invalid verification record fields")
         source = _path(row["source"])
         ident = row["verification_id"]
@@ -345,13 +348,7 @@ def canonical_verification_records(records: Any) -> bytes:
 
         status = canonical_status(status)
         row = {**row, "status": status}
-        if status not in (
-            "EXACT",
-            "RELOC",
-            "SIZE_MISMATCH",
-            "NEAR_MATCHING",
-            "STUB",
-        ):
+        if status not in _QUALIFIED_STATUSES:
             raise CoverageInputError("verification status is not yet qualified")
         if type(row["reloc_count"]) is not int or not 0 <= row["reloc_count"] <= (1 << 63) - 1:
             raise CoverageInputError("invalid verification reloc count")

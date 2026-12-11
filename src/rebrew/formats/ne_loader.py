@@ -104,6 +104,15 @@ class NeSegment:
 #: startup segment begins with a chain of far calls (0x9A).
 _CODE_ANCHORS = frozenset({0x55, 0xC8, 0x9A, 0xE8, 0xEB, 0xE9})
 
+#: Capstone mnemonics the near probe treats as control flow.
+_CONTROL_FLOW_MNEMS = frozenset({"call", "jmp", "ret", "retf", "loop", "jcxz", "int"})
+
+#: Capstone mnemonics that prove a deep-pass candidate reached a return.
+_RET_MNEMS = frozenset({"ret", "retf"})
+
+#: Capstone mnemonics that end a function body in the linear sweep.
+_EPILOG_MNEMS = frozenset({"ret", "retf", "retn", "jmp"})
+
 #: Bounds the whole-segment search a near-window miss triggers: candidate
 #: count, each decoding at most PROBE_DECODE_INSTRUCTIONS instructions.
 PROBE_MAX_CANDIDATES = 512
@@ -167,10 +176,7 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
             decoded = list(md.disasm_lite(window[i:], 0))
-            if len(decoded) >= 5 and any(
-                mnem in ("call", "jmp", "ret", "retf", "loop", "jcxz", "int")
-                for _, _, mnem, _ in decoded
-            ):
+            if len(decoded) >= 5 and any(mnem in _CONTROL_FLOW_MNEMS for _, _, mnem, _ in decoded):
                 return True
             break
 
@@ -198,13 +204,13 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
             )
             if len(decoded_deep) < 8:
                 continue
-            if any(mnem in ("ret", "retf") for _, _, mnem, _ in decoded_deep):
+            if any(mnem in _RET_MNEMS for _, _, mnem, _ in decoded_deep):
                 return True
         else:
             instructions = list(md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS))
             if len(instructions) < 8:
                 continue
-            if any(i.mnemonic in ("ret", "retf") for i in instructions):
+            if any(i.mnemonic in _RET_MNEMS for i in instructions):
                 return True
     return False
 
@@ -262,7 +268,7 @@ def _is_epilog(mnemonic: str) -> bool:
     runs through the next function to a distant ret (the 12KB merged spans
     seen on holiday.exe).
     """
-    return mnemonic in ("ret", "retf", "retn", "jmp")
+    return mnemonic in _EPILOG_MNEMS
 
 
 #: Entry-table bundle segment indicators: 0 = unused slots, 0xFF = movable entries (6 bytes), 0xFE = constants.
@@ -426,7 +432,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 last_mnem = ""
                 for _, _, mnem, _ in md.disasm_lite(body, prev.va):
                     last_mnem = mnem
-                if last_mnem in ("ret", "retf", "retn", "jmp"):
+                if last_mnem in _EPILOG_MNEMS:
                     prev.size = new_size
                     deduped.append(f)
                     continue
