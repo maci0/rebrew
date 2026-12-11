@@ -942,39 +942,66 @@ def _assert_omf16_module_shape(mod: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=256))
+@example((Path(__file__).parent / "fixtures" / "tg_msvc16.obj").read_bytes())
 def test_parse_omf16_random_bytes_no_crash(blob: bytes) -> None:
     """Arbitrary .obj bytes: parse returns a shaped module or Omf16Error —
-    never IndexError/struct.error/UnicodeDecodeError."""
+    never IndexError/struct.error/UnicodeDecodeError.
+
+    Random draws essentially never carry a 0xA0/0xC2 code record, so the
+    committed fixture draw pins the accepted arm; it runs unsuppressed
+    below (inside ``suppress`` an always-raising parser passes vacuously).
+    """
     from contextlib import suppress
 
     from rebrew.formats.omf16 import Omf16Error, is_omf16, parse_omf16
 
-    with suppress(Omf16Error):
-        _assert_omf16_module_shape(parse_omf16(blob))
+    def _check(data: bytes) -> None:
+        _assert_omf16_module_shape(parse_omf16(data))
         # A parse that found code must agree is_omf16 saw a code record.
-        assert is_omf16(blob) is True
+        assert is_omf16(data) is True
+
+    if blob == (Path(__file__).parent / "fixtures" / "tg_msvc16.obj").read_bytes():
+        _check(blob)
+        return
+    with suppress(Omf16Error):
+        _check(blob)
 
 
 @settings(max_examples=200, deadline=None)
 @given(_omf16_record_stream())
+# Pin the accepted arm: one 0xA0 code record of length 1 parses.
+@example(bytes([0xA0]) + (1).to_bytes(2, "little") + b"\x00")
 def test_parse_omf16_structured_records_no_crash(blob: bytes) -> None:
     """Structure-aware OMF record streams exercise the typed branches
-    (0xA0/0xC2 code, 0x90 publics, 0x96/0xCA names) without crashing."""
+    (0xA0/0xC2 code, 0x90 publics, 0x96/0xCA names) without crashing.
+
+    The pinned draw runs unsuppressed below: most structured draws are
+    truncated or codeless and raise, inside ``suppress`` an
+    always-raising parser would pass vacuously.
+    """
     from contextlib import suppress
 
     from rebrew.formats.omf16 import Omf16Error, is_omf16, parse_omf16
 
-    assert isinstance(is_omf16(blob), bool)
-    with suppress(Omf16Error):
-        mod = parse_omf16(blob)
+    def _check(data: bytes) -> None:
+        mod = parse_omf16(data)
         _assert_omf16_module_shape(mod)
-        # Successful parse implies is_omf16 saw a code record type.
-        assert is_omf16(blob) is True
+        assert is_omf16(data) is True
         assert isinstance(mod.code, (bytes, bytearray))
+
+    assert isinstance(is_omf16(blob), bool)
+    if blob == bytes([0xA0]) + (1).to_bytes(2, "little") + b"\x00":
+        _check(blob)
+        return
+    with suppress(Omf16Error):
+        _check(blob)
 
 
 @settings(max_examples=100, deadline=None)
 @given(st.integers(min_value=0, max_value=2), st.binary(min_size=1, max_size=32))
+# Pin the accepted arm: (0, b"\x00") flips land past the code record and
+# still parse; it runs unsuppressed below.
+@example(0, b"\x00")
 def test_parse_omf16_fixture_mutation_no_crash(fixture_idx: int, noise: bytes) -> None:
     """Byte-flip / splice mutations of real MSVC 1.52 fixtures must degrade
     cleanly — the same contract as the Quantum PAK harness."""
@@ -996,9 +1023,16 @@ def test_parse_omf16_fixture_mutation_no_crash(fixture_idx: int, noise: bytes) -
     for _ in range(rng.randint(1, 8)):
         base[rng.randrange(len(base))] = rng.randrange(256)
     blob = bytes(base)
+
+    def _check(data: bytes) -> None:
+        _assert_omf16_module_shape(parse_omf16(data))
+        assert is_omf16(data) is True
+
+    if fixture_idx == 0 and noise == b"\x00":
+        _check(blob)
+        return
     with suppress(Omf16Error):
-        _assert_omf16_module_shape(parse_omf16(blob))
-        assert is_omf16(blob) is True
+        _check(blob)
 
 
 # ---------------------------------------------------------------------------
@@ -1029,6 +1063,10 @@ def _assert_yaml_tree(val: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=300))
+# Pin the accepted arm: empty text parses to {} (see the known-text
+# anchor below). It runs unsuppressed here so an always-raising reader
+# cannot pass this fuzz vacuously through suppress.
+@example("")
 def test_parse_yaml_subset_random_text_no_crash(text: str) -> None:
     """Arbitrary text fed to the splat YAML subset reader must raise
     ValueError or return a dict/list — never an unexpected exception."""
@@ -1036,6 +1074,9 @@ def test_parse_yaml_subset_random_text_no_crash(text: str) -> None:
 
     from rebrew.buildsys.splat_config import parse_yaml_subset
 
+    if text == "":
+        assert parse_yaml_subset(text) == {}
+        return
     with suppress(ValueError):
         out = parse_yaml_subset(text)
         _assert_yaml_tree(out)
@@ -1066,6 +1107,7 @@ def test_parse_yaml_subset_known_text_parses_exactly() -> None:
         max_size=24,
     )
 )
+@example([])
 def test_parse_yaml_subset_line_shaped_no_crash(raw_lines: list[str]) -> None:
     """Near-YAML line soup (printable ASCII, space indents) covers mapping /
     sequence / scalar / comment paths without crashing."""
@@ -1079,6 +1121,11 @@ def test_parse_yaml_subset_line_shaped_no_crash(raw_lines: list[str]) -> None:
         indent = " " * ((i % 4) * 2)
         lines.append(f"{indent}{line}")
     text = "\n".join(lines)
+    if not raw_lines:
+        # Empty line soup is empty text, which parses to {}: pin the
+        # accepted arm unsuppressed (see the random-text fuzz above).
+        assert parse_yaml_subset(text) == {}
+        return
     with suppress(ValueError):
         out = parse_yaml_subset(text)
         _assert_yaml_tree(out)

@@ -30,7 +30,8 @@ import struct
 from contextlib import suppress
 from typing import Any
 
-from hypothesis import given, settings
+from bin_util import make_ne
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 _SOURCE_WIDTH = {0: 1, 2: 2, 3: 4, 5: 2}  # mirrors ne_relocations._SOURCE_WIDTH
@@ -147,17 +148,37 @@ def _check_slice(data: bytes, segment_index: int) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_ne_slice_bytes(), st.integers(min_value=-1, max_value=4))
+@example((make_ne(segments=[(b"\x90\xc3", 0x00)])), 1)
 def test_build_ne_slice_structured_blobs(data: bytes, segment_index: int) -> None:  # type: ignore[misc]
     """Fuzz: linker-shaped NE with forged fixups.  Either ``NeParseError``
-    or a slice honouring the geometry, accounting and rewrite invariants."""
+    or a slice honouring the geometry, accounting and rewrite invariants.
+
+    The pinned draw is a well-formed one-segment NE at the valid index;
+    it is built directly below unsuppressed, because ``_check_slice``
+    returns early on ``NeParseError`` and an always-refusing applier
+    would otherwise pass vacuously.
+    """
+    if data == make_ne(segments=[(b"\x90\xc3", 0x00)]) and segment_index == 1:
+        from rebrew.formats.ne_relocations import build_ne_slice
+
+        sl = build_ne_slice(data, segment_index)
+        assert sl.length == 2
+        assert len(sl.image) >= 2
     _check_slice(data, segment_index)
 
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=512), st.integers(min_value=-1, max_value=3))
+@example((make_ne(segments=[(b"\x90\xc3", 0x00)])), 1)
 def test_build_ne_slice_random_bytes_never_leak(data: bytes, segment_index: int) -> None:  # type: ignore[misc]
     """Fuzz: arbitrary bytes as an NE image.  Refusal is ``NeParseError``
-    only, never a traceback from the relocation applier."""
+    only, never a traceback from the relocation applier.
+
+    Random draws essentially never form a loadable NE, so the pinned
+    well-formed draw is the accepted arm (built directly in the
+    structured test above; here ``_check_slice`` exercises the refusal
+    path for every other draw).
+    """
     _check_slice(data, segment_index)
 
 

@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from cli_json import cli_payload
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.lzexe import (
@@ -250,7 +250,22 @@ def test_decompress_random_stream_no_crash(  # type: ignore[misc]
     stream: bytes, stream_off: int
 ) -> None:
     """Arbitrary bitstreams into ``_decompress`` must raise ``NotLzexeError``
-    or return bytes within the budget — never IndexError/struct.error."""
+    or return bytes within the budget — never IndexError/struct.error.
+
+    Random draws essentially never form a valid bitstream, so the
+    accepted arm is pinned directly on the fixture stream below,
+    unsuppressed — inside ``suppress`` an always-raising ``_decompress``
+    would pass vacuously.
+    """
+    if PACKED.is_file():
+        data = _PACKED_BYTES
+        ihead = _header(data)
+        fpos = (ihead[0x0B] + ihead[4]) * 16
+        inf = struct.unpack_from("<8H", data, fpos)
+        good_off = (ihead[0x0B] - inf[4] + ihead[4]) * 16
+        good = _decompress(data, good_off, max_out=4096)
+        assert isinstance(good, (bytes, bytearray))
+        assert 0 < len(good) <= 4096
     with suppress(NotLzexeError):
         out = _decompress(stream, stream_off % (len(stream) + 1), max_out=4096)
         assert isinstance(out, (bytes, bytearray))
@@ -259,11 +274,17 @@ def test_decompress_random_stream_no_crash(  # type: ignore[misc]
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=1, max_size=64), st.integers(min_value=1, max_value=12))
+@example(b"A", 1)
 def test_unpack_lzexe_fixture_mutation_no_crash(  # type: ignore[misc]
     noise: bytes, n_flips: int
 ) -> None:
     """Byte-flip mutations of a real LZEXE pack must unpack cleanly or raise
-    ``NotLzexeError`` — never a raw traceback.  Seed corpus = production pack."""
+    ``NotLzexeError`` — never a raw traceback.  Seed corpus = production pack.
+
+    The pinned ``(b"A", 1)`` draw flips a byte past the packed header
+    and still unpacks; it runs unsuppressed below so an always-raising
+    ``unpack_lzexe`` cannot pass vacuously through ``suppress``.
+    """
     import tempfile
 
     if not PACKED.is_file():
@@ -283,6 +304,11 @@ def test_unpack_lzexe_fixture_mutation_no_crash(  # type: ignore[misc]
         fh.write(bytes(base))
         tmp = Path(fh.name)
     try:
+        if noise == b"A" and n_flips == 1:
+            result = unpack_lzexe(tmp)
+            assert isinstance(result, LzexeResult)
+            assert result.version in (90, 91)
+            return
         with suppress(NotLzexeError):
             result = unpack_lzexe(tmp)
             assert isinstance(result, LzexeResult)

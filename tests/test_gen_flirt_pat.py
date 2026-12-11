@@ -241,18 +241,28 @@ class TestParseArchiveFuzz:
         IndexError/struct.error/UnicodeDecodeError."""
         from contextlib import suppress
 
-        from hypothesis import given, settings
+        from hypothesis import example, given, settings
         from hypothesis import strategies as st
 
+        accepted = 0
+
         @given(st.binary(min_size=0, max_size=512))
+        # Pin the accepted arm: random draws essentially never start with
+        # the archive magic, so an always-raising parser would otherwise
+        # pass vacuously through suppress. A header-only archive parses
+        # to zero members.
+        @example(b"!<arch>\n")
         @settings(max_examples=200, deadline=None)
         def _check(blob: bytes) -> None:
+            nonlocal accepted
             p = tmp_path / f"fuzz_{len(blob)}.lib"
             p.write_bytes(blob)
             with suppress(ValueError):
                 _consume_archive(p)
+                accepted += 1
 
         _check()
+        assert accepted > 0, "random-bytes fuzz never accepted a draw; parser may be dead"
 
     def test_structured_ar_stream_no_crash(self, tmp_path: Path) -> None:
         """Structure-aware ar member streams exercise the size/pad/skip paths."""

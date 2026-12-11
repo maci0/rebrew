@@ -461,22 +461,39 @@ def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[m
 
     Random blobs essentially never carry both ``MZ`` and a PE signature,
     so the draws all take the ``ValueError`` arm; the ``@example`` pins
-    the accepted arm (an always-raising ``pe_header`` would otherwise
-    pass vacuously).
+    the accepted arm. It must run unsuppressed: inside ``suppress`` an
+    always-raising ``pe_header`` would swallow the pin draw too and
+    pass vacuously.
     """
-    with suppress(ValueError):
-        out = pe_header(blob)
+
+    def _check(data: bytes) -> None:
+        out = pe_header(data)
         assert len(out) == 5
         e, nsec, optsz, opt, image_base = out
         assert e >= 0 and nsec >= 0 and optsz >= 0 and opt >= 0
         assert image_base >= 0
 
+    if blob == _make_pe([b".text\x00\x00\x00"]):
+        _check(blob)
+        return
+    with suppress(ValueError):
+        _check(blob)
+
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=0, max_size=768))
+# Pin the accepted arm: random draws essentially never carry a valid PE
+# with the sections extract_layout requires (.text/.data/.rdata).
+@example(_make_pe(_SECTIONS))
 def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary PE-ish bytes: extract_layout succeeds with a shaped
     LayoutMetadata or raises ValueError, never an unexpected crash."""
+    _accepted = _make_pe(_SECTIONS)
+    if blob == _accepted:
+        # Unsuppressed: inside suppress an always-raising
+        # extract_layout would swallow this pin and pass vacuously.
+        _assert_layout_shape(extract_layout(blob, "fuzz.dll"))
+        return
     with suppress(ValueError):
         _assert_layout_shape(extract_layout(blob, "fuzz.dll"))
 
@@ -488,9 +505,11 @@ def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:  # type
     """Byte-flip / splice mutations of a minimal valid PE must degrade
     cleanly (ValueError or shaped metadata).
 
-    The empty-noise ``@example`` splices nothing and flips only via the
-    seeded loop below; mutations that corrupt the MZ/PE stub take the
-    ``ValueError`` arm, the rest must still decode with intact shape —
+    Mutations that corrupt the MZ/PE stub take the ``ValueError`` arm,
+    the rest must still decode with intact shape. Acceptance is the
+    common case here (most flips land past the headers), so the
+    empty-noise ``@example`` draw — whose seeded flips land past the
+    headers and decode — runs unsuppressed below: inside ``suppress``
     an always-raising ``extract_layout`` would pass vacuously.
     """
     base = bytearray(_make_pe(_SECTIONS))
@@ -500,6 +519,9 @@ def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:  # type
     base[at:end] = noise[: end - at]
     for _ in range(rng.randint(1, 8)):
         base[rng.randrange(len(base))] = rng.randrange(256)
+    if noise == b"":
+        _assert_layout_shape(extract_layout(bytes(base), "mut.dll"))
+        return
     with suppress(ValueError):
         _assert_layout_shape(extract_layout(bytes(base), "mut.dll"))
 

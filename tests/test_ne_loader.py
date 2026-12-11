@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from bin_util import make_ne
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.ne_loader import (
@@ -397,10 +397,29 @@ class TestSegmentSectorZero:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=512), st.integers(min_value=0, max_value=400))
+# Pin the accepted arm: the drawn blob is a well-formed NE at offset
+# 0x100 whose MZ/NE pokes below are no-ops, so it must load unsuppressed.
+# Random draws essentially never form a loadable NE; inside suppress an
+# always-raising loader would pass vacuously.
+@example(make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)]), 0x100)
 def test_parse_ne_tables_random_bytes_no_crash(blob: bytes, ne_off: int) -> None:
     """Random bytes with an ``NE`` magic poke must load or raise
     ``NeParseError``/``ValueError`` — never IndexError/struct.error."""
     from rebrew.formats.ne_loader import load_ne_binary
+
+    def _check(data: bytes) -> None:
+        with tempfile.NamedTemporaryFile(suffix=".ne", delete=False) as fh:
+            fh.write(data)
+            tmp = Path(fh.name)
+        try:
+            info = load_ne_binary(tmp)
+            assert info.format == "ne"
+            assert isinstance(info.sections, dict)
+            assert len(info.ne_segments) >= 0
+            for sec in info.sections.values():
+                assert sec.raw_size >= 0
+        finally:
+            tmp.unlink(missing_ok=True)
 
     data = bytearray(blob)
     if len(data) < 0x40:
@@ -412,22 +431,23 @@ def test_parse_ne_tables_random_bytes_no_crash(blob: bytes, ne_off: int) -> None
     data[0x3C:0x40] = off.to_bytes(4, "little")
     data[off : off + 2] = b"NE"
 
-    with tempfile.NamedTemporaryFile(suffix=".ne", delete=False) as fh:
-        fh.write(bytes(data))
-        tmp = Path(fh.name)
-    try:
-        with suppress(NeParseError, ValueError):
-            info = load_ne_binary(tmp)
-            assert info.format == "ne"
-            assert isinstance(info.sections, dict)
-            for sec in info.sections.values():
-                assert sec.raw_size >= 0
-    finally:
-        tmp.unlink(missing_ok=True)
+    # The pinned draw's pokes are no-ops on the well-formed NE. Other
+    # draws may also land on a loadable (possibly empty) NE; they run
+    # suppressed either way, which is fine — the pin is what proves the
+    # accepted arm executes.
+    if bytes(data) == make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)]):
+        _check(bytes(data))
+        return
+    with suppress(NeParseError, ValueError):
+        _check(bytes(data))
 
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=1, max_size=48))
+# Pin the accepted arm: b"A" flips one segment-table byte and still
+# loads; it runs unsuppressed below so an always-raising loader cannot
+# pass vacuously through suppress.
+@example(b"A")
 def test_ne_fixture_mutation_no_crash(noise: bytes) -> None:
     """Mutations of a well-formed synthetic NE must load or raise cleanly."""
     from rebrew.formats.binary_loader import load_binary
@@ -436,17 +456,23 @@ def test_ne_fixture_mutation_no_crash(noise: bytes) -> None:
     for i, b in enumerate(noise):
         base[(b + i * 13) % len(base)] ^= b or 1
 
-    with tempfile.NamedTemporaryFile(suffix=".ne", delete=False) as fh:
-        fh.write(bytes(base))
-        tmp = Path(fh.name)
-    try:
-        with suppress(NeParseError, ValueError):
+    def _check() -> None:
+        with tempfile.NamedTemporaryFile(suffix=".ne", delete=False) as fh:
+            fh.write(bytes(base))
+            tmp = Path(fh.name)
+        try:
             info = load_binary(tmp)
             assert info.format in ("ne", "mz")
             for sec in info.sections.values():
                 assert sec.raw_size >= 0
-    finally:
-        tmp.unlink(missing_ok=True)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    if noise == b"A":
+        _check()
+        return
+    with suppress(NeParseError, ValueError):
+        _check()
 
 
 _PROLOG_HEAVY = st.lists(
