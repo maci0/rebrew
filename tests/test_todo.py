@@ -1777,6 +1777,10 @@ class TestNumericEdges:
         )
         ranked = rank_by_impact([nan_item, good])
         assert ranked[0] is good
+        # A huge-int row displays 0.0 (unmeasured); it must not outrank a
+        # real 50.0 row either (comparable_roi saturating to 1e308 did).
+        ranked = rank_by_impact([huge, good])
+        assert ranked[0] is good
 
     def test_same_va_dedup_prefers_finite_roi_over_nan(self) -> None:
         from rebrew.todo import TodoItem

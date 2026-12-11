@@ -295,11 +295,9 @@ def comparable_roi(score: Any) -> float:
     if type(score) is bool:
         return 0.0
     if type(score) is int:
-        return (
-            float(score)
-            if -(10**308) < score < 10**308
-            else (1e308 if score > 0 else -1e308 if score < 0 else 0.0)
-        )
+        # Past float range reads as unmeasured (0.0), like to_dict: saturating
+        # to 1e308 would rank a corrupt huge-int row first while it displays 0.0.
+        return float(score) if -(10**308) < score < 10**308 else 0.0
     try:
         return float(score) if math.isfinite(score) else 0.0
     except OverflowError, TypeError:
