@@ -83,6 +83,7 @@ lazy from rebrew.utils import (
     fold_ident,
     is_safe_c_ident,
     preset_module_key,
+    resolved_path,
     strip_body,
     try_parse_int,
 )
@@ -321,16 +322,19 @@ def _inside_project(fp: Path, cfg: Any) -> bool:
     Both roots are eligible for source edits during pull.
     """
     try:
-        resolved = fp.resolve()
-    except OSError, ValueError:
+        resolved = resolved_path(fp)
+    except OSError, RuntimeError, ValueError:
         return False
     for root in (getattr(cfg, "reversed_dir", None), getattr(cfg, "shared_dir", None)):
         if root is None:
             continue
         try:
-            if resolved.is_relative_to(Path(root).resolve()):
+            # resolved_path is memoized on the root's lstat identity; the
+            # per-row Path(root).resolve() it replaces re-walked the whole
+            # path chain for every imported row.
+            if resolved.is_relative_to(resolved_path(Path(root))):
                 return True
-        except OSError, ValueError:
+        except OSError, RuntimeError, ValueError:
             continue
     return False
 

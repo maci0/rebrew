@@ -59,6 +59,7 @@ lazy from rebrew.utils import (
     floor_places,
     interruptible_pool,
     read_compile_source,
+    resolved_path,
     truncate_text,
     try_parse_int,
     untrusted_ident,
@@ -1400,7 +1401,7 @@ def run_all(
                     # project, so its recorded source_file is foreign text:
                     # only a path that stays inside this project's root may
                     # be seeded from.
-                    sol_path = (cfg.root / sol.source_file).resolve()
+                    sol_path = resolved_path(cfg.root / sol.source_file)
                     if sol_path.is_relative_to(resolved_root) and sol_path.exists():
                         extra_ga_paths.append(str(sol_path))
                         if not json_output:

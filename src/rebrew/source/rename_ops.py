@@ -505,6 +505,7 @@ class _Project:
         self._data_modules_by_file: dict[str, set[str]] | None = None
         self._modules: dict[Path, frozenset[str] | None] = {}
         self._paths_by_stored: dict[str, Path] | None = None
+        self._stored_files: dict[Path, str] = {}
         # Token → sources that mention it. Built once: containing() used to
         # regex-scan every file for each name a rename plan asks about.
         self._token_paths: dict[bytes, list[Path]] | None = None
@@ -617,9 +618,16 @@ class _Project:
             return dict(self._function_rows)
 
     def stored_file(self, path: Path) -> str:
-        from rebrew.metadata.functions import identity_file
+        # Memoized: identity_file resolves and relativizes per call, and
+        # plan loops ask for the same paths once per row.
+        with self._lock:
+            hit = self._stored_files.get(path)
+            if hit is None:
+                from rebrew.metadata.functions import identity_file
 
-        return identity_file(path, self._metadata_dir)
+                hit = identity_file(path, self._metadata_dir)
+                self._stored_files[path] = hit
+            return hit
 
     def path_for_stored(self, stored: str) -> Path | None:
         """The project path a row's ``file`` names, when it is one of ours."""
@@ -1485,14 +1493,14 @@ def plan_symbol_rename(
     if additional_rows:
         from rebrew.metadata.functions import stored_file_matches
 
+        # Stored spellings once per change, not once per row.
+        change_files = [(change, project.stored_file(change.path)) for change in plan.files]
         for (module, va), row in additional_rows:
             stored = str(row.get("file") or "")
             if not stored:
                 continue
             backing_changes = [
-                change
-                for change in plan.files
-                if stored_file_matches(stored, project.stored_file(change.path))
+                change for change, rel in change_files if stored_file_matches(stored, rel)
             ]
             if len(backing_changes) != 1:
                 raise RenameError(
