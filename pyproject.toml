@@ -819,6 +819,38 @@ redundant-final-classvar = "error"
 single-overload = "error"
 suspicious-type-is-narrowing = "error"
 useless-overload-body = "error"
+# Remaining warn/ignore rules verified tree-clean with `--error <rule>`
+# on the ty-checked scope (src/, tools/, checked tests/): a default-off
+# naming mismatch is the same lie as the TypeVar rows above, an
+# ambiguous protocol member or ineffective final is dead contract
+# surface, and a possibly-missing import must not merge unseen.
+# missing-override-decorator, possibly-missing-attribute,
+# possibly-unresolved-reference, missing-type-argument and the unsound-*
+# rules still fire and stay off.
+ambiguous-protocol-member = "error"
+dynamic-function-decorator-return = "error"
+experimental-syntax = "error"
+ineffective-final = "error"
+invalid-enum-member-annotation = "error"
+invalid-legacy-positional-parameter = "error"
+invalid-named-tuple-override = "error"
+mismatched-enum-name = "error"
+mismatched-namedtuple-name = "error"
+mismatched-sentinel-name = "error"
+mismatched-type-alias-name = "error"
+mismatched-typeddict-name = "error"
+possibly-missing-implicit-call = "error"
+possibly-missing-import = "error"
+pydantic-discarded-extra-argument = "error"
+subclass-of-dataclass-with-order = "error"
+truthiness-test-of-callable = "error"
+truthiness-test-of-iterable = "error"
+undefined-reveal = "error"
+unresolved-global = "error"
+unsupported-base = "error"
+unsupported-dynamic-base = "error"
+unused-awaitable = "error"
+unused-type-ignore-comment = "error"
 
 [tool.ty.analysis]
 # ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not
