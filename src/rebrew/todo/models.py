@@ -487,12 +487,19 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
         # and the holder's later flush can lose to that empty republish.
         # Record lock nests under EXTERN_CACHE_LOCK (flush/remember take only
         # the record lock), so this cannot invert with those paths.
+        # Drop under the record lock after a clean flush: releasing first
+        # lets a concurrent remember dirty the victim again, and the
+        # delete would then discard those names. If the flush fails (disk
+        # full, permissions), keep the dirty victim rather than dropping
+        # remembers that never reached the file.
         while len(EXTERN_CACHE) >= EXTERN_CACHE_MAX:
             victim_key = next(iter(EXTERN_CACHE))
             victim = EXTERN_CACHE[victim_key]
             with victim["lock"]:
                 _flush_extern_cache_locked(victim)
-            del EXTERN_CACHE[victim_key]
+                if victim.get("dirty"):
+                    break
+                del EXTERN_CACHE[victim_key]
         EXTERN_CACHE[key] = record
     return record
 

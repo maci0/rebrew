@@ -70,6 +70,16 @@ class ImageHeaders:
             if hit is not None:
                 return Path(hit["root"])
         entry = self._extract(profile, backend)
+        try:
+            # Verify before publish: the hit path returns a cached tree
+            # without re-checking, and a raised verify after insert used to
+            # leave the bad entry in ``trees`` forever. Concurrent getters
+            # could also observe an unverified tree between insert and
+            # verify.
+            self._verify_tree(backend, entry)
+        except BaseException:
+            _remove_tree_quietly(entry["root"])
+            raise
         with self._lock:
             existing = self.trees.get(tree_key)
             if existing is not None:
@@ -77,7 +87,6 @@ class ImageHeaders:
                 _remove_tree_quietly(entry["root"])
                 return Path(existing["root"])
             self.trees[tree_key] = entry
-        self.verify()
         return Path(entry["root"])
 
     def _extract(self, profile: str, backend: str) -> dict[str, Any]:
@@ -194,29 +203,33 @@ class ImageHeaders:
             for (backend, profile), tree in items
         }
 
+    def _verify_tree(self, backend: str, tree: dict[str, Any]) -> None:
+        """Reject a changed image tag or mutated extraction for one tree."""
+        if self._image_id(tree["image"], backend) != tree["id"]:
+            raise ValueError("compiler image changed during header review")
+        root = tree["root"]
+        actual = {}
+        directories = set()
+        for path in root.rglob("*"):
+            if path.is_symlink():
+                raise ValueError("image header extraction changed")
+            if path.is_file():
+                actual[path.relative_to(root).as_posix()] = hashlib.sha256(
+                    path.read_bytes()
+                ).hexdigest()
+            elif path.is_dir():
+                directories.add(path.relative_to(root).as_posix())
+            else:
+                raise ValueError("image header extraction changed")
+        if actual != tree["manifest"] or directories != tree["directories"]:
+            raise ValueError("image header extraction changed")
+
     def verify(self) -> None:
         """Reject changed image tags, extracted files, symlinks or discovery sets."""
         with self._lock:
             items = list(self.trees.items())
         for (backend, _profile), tree in items:
-            if self._image_id(tree["image"], backend) != tree["id"]:
-                raise ValueError("compiler image changed during header review")
-            root = tree["root"]
-            actual = {}
-            directories = set()
-            for path in root.rglob("*"):
-                if path.is_symlink():
-                    raise ValueError("image header extraction changed")
-                if path.is_file():
-                    actual[path.relative_to(root).as_posix()] = hashlib.sha256(
-                        path.read_bytes()
-                    ).hexdigest()
-                elif path.is_dir():
-                    directories.add(path.relative_to(root).as_posix())
-                else:
-                    raise ValueError("image header extraction changed")
-            if actual != tree["manifest"] or directories != tree["directories"]:
-                raise ValueError("image header extraction changed")
+            self._verify_tree(backend, tree)
 
     def normalize(self, value: Any) -> Any:
         """Replace temporary paths with stable image identities in a report."""
