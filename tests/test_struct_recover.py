@@ -396,36 +396,11 @@ class TestExistingStructs:
 
 class TestCli:
     def test_recover_via_mocked_decompiler(self, tmp_path, monkeypatch) -> None:
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
-
         import rebrew.app.main as main_mod
 
-        src = tmp_path / "src" / "SERVER"
-        src.mkdir(parents=True)
-        write_source(
-            src / "f.c",
-            "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-        cfg = SimpleNamespace(
-            target_name="SERVER",
-            target_binary=tmp_path / "x.exe",
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-            root=tmp_path,
-        )
+        cfg = _project_cfg(tmp_path)
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
-
-        def _fake_fetch(backend, binary, va, root, **_kw: object):
-            return "PlayerInfo *p;\np->field_0 = 1;\np->field_8 = 2;\n", backend
-
-        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
+        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _player_decompiler)
         result = CliRunner().invoke(
             main_mod.app, ["types", "recover", "--functions", "0x401000", "--json"]
         )
@@ -436,30 +411,9 @@ class TestCli:
         assert "typedef struct PlayerInfo_s {" in data["structs"][0]["definition"]
 
     def test_anonymous_in_json_output(self, tmp_path, monkeypatch) -> None:
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
-
         import rebrew.app.main as main_mod
 
-        src = tmp_path / "src" / "SERVER"
-        src.mkdir(parents=True)
-        write_source(
-            src / "f.c",
-            "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-        cfg = SimpleNamespace(
-            target_name="SERVER",
-            target_binary=tmp_path / "x.exe",
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-            root=tmp_path,
-        )
+        cfg = _project_cfg(tmp_path)
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
 
         def _fake_fetch(backend, binary, va, root, **_kw: object):
@@ -496,31 +450,10 @@ class TestTypeWidthSharedModel:
 class TestFailureEnvelope:
     def test_no_decompilation_json_has_code(self, tmp_path, monkeypatch) -> None:
         """No decompilation exits with an error and reports it in JSON on stderr."""
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
-
         import rebrew.app.main as main_mod
         from rebrew.cli import EXIT_ERROR
 
-        src = tmp_path / "src" / "SERVER"
-        src.mkdir(parents=True)
-        write_source(
-            src / "f.c",
-            "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-        cfg = SimpleNamespace(
-            target_name="SERVER",
-            target_binary=tmp_path / "x.exe",
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-            root=tmp_path,
-        )
+        cfg = _project_cfg(tmp_path)
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
 
         def _fake_fetch(backend, binary, va, root, **_kw: object):

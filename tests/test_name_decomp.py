@@ -1,6 +1,7 @@
 """Tests for rebrew.c_syntax.name_decomp: applying known struct names to decompiler output."""
 
 import json
+from types import SimpleNamespace
 from typing import ClassVar
 lazy from pathlib import Path
 
@@ -8,12 +9,59 @@ import pytest
 from cli_json import cli_payload
 from decompiler_engine import offer_decompilers
 from source_util import write_source
+from typer.testing import CliRunner
 
 from rebrew.c_syntax.name_decomp import (
     apply_known_names,
     struct_definitions_to_layouts,
     struct_field_layout,
 )
+
+_RAW_DECOMP = "int a0;\n*(char *)(a0 + 0x10) = 1;\n"
+_NAMED_DECOMP = "int a0;\n*(char *)(a0 + 0x10) = 1;\n*(int *)(a0 + 0x14) = 2;\n"
+_COMMAND_SRC = (
+    "\ntypedef struct command_s {\n\tchar gap_0000[0x10];\n\tchar field_10;\n"
+    "\tchar gap_0011[0x3];\n\tint field_14;\n} command_s;\n"
+    "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n"
+)
+_PLAIN_SRC = "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n"
+
+
+def _project_cfg(tmp_path: Path, *, source: str = _PLAIN_SRC) -> SimpleNamespace:
+    """Minimal on-disk project for the decompile CLI tests."""
+    src = tmp_path / "src" / "SERVER"
+    src.mkdir(parents=True)
+    write_source(
+        src / "f.c",
+        source,
+        encoding="utf-8",
+        metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
+        metadata_dir=tmp_path,
+    )
+    return SimpleNamespace(
+        target_name="SERVER",
+        target_binary=tmp_path / "x.exe",
+        reversed_dir=src,
+        metadata_dir=tmp_path,
+        module="SERVER",
+        source_ext=".c",
+        root=tmp_path,
+    )
+
+
+def _stub_decompiler(text: str):
+    """Return a ``fetch_decompilation`` stub that always yields *text*."""
+
+    def _fetch(backend, binary, va, root, **_kw: object):
+        return text, backend
+
+    return _fetch
+
+
+def _patch_decompile_cli(monkeypatch, cfg: SimpleNamespace, text: str) -> None:
+    monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
+    monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _stub_decompiler(text))
+    offer_decompilers(monkeypatch, "kuna")
 
 
 class TestFieldLayout:
@@ -335,37 +383,9 @@ class TestApplyKnownNames:
 
 class TestCli:
     def test_decompile_named_via_mocked_backend(self, tmp_path, monkeypatch) -> None:
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
-
         import rebrew.app.main as main_mod
 
-        src = tmp_path / "src" / "SERVER"
-        src.mkdir(parents=True)
-        write_source(
-            src / "f.c",
-            "\ntypedef struct command_s {\n\tchar gap_0000[0x10];\n\tchar field_10;\n\tchar gap_0011[0x3];\n\tint field_14;\n} command_s;\n/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-        cfg = SimpleNamespace(
-            target_name="SERVER",
-            target_binary=tmp_path / "x.exe",
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-            root=tmp_path,
-        )
-        monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
-
-        def _fake_fetch(backend, binary, va, root, **_kw: object):
-            return "int a0;\n*(char *)(a0 + 0x10) = 1;\n*(int *)(a0 + 0x14) = 2;\n", backend
-
-        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
-        offer_decompilers(monkeypatch, "kuna")
+        _patch_decompile_cli(monkeypatch, _project_cfg(tmp_path, source=_COMMAND_SRC), _NAMED_DECOMP)
         result = CliRunner().invoke(main_mod.app, ["decompile", "0x401000", "--named", "--json"])
         assert result.exit_code == 0, result.output
         data = cli_payload(result)
@@ -377,76 +397,20 @@ class TestCli:
         assert data["applied"][0]["struct"] == "command_s"
 
     def test_decompile_output_writes_file_not_stdout(self, tmp_path, monkeypatch) -> None:
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
-
         import rebrew.app.main as main_mod
 
-        src = tmp_path / "src" / "SERVER"
-        src.mkdir(parents=True)
-        write_source(
-            src / "f.c",
-            "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-        cfg = SimpleNamespace(
-            target_name="SERVER",
-            target_binary=tmp_path / "x.exe",
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-            root=tmp_path,
-        )
-        monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
-
-        def _fake_fetch(backend, binary, va, root, **_kw: object):
-            return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", backend
-
-        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
-        offer_decompilers(monkeypatch, "kuna")
+        _patch_decompile_cli(monkeypatch, _project_cfg(tmp_path), _RAW_DECOMP)
         out = tmp_path / "decomp.c"
         result = CliRunner().invoke(main_mod.app, ["decompile", "0x401000", "--output", str(out)])
         assert result.exit_code == 0, result.output
-        assert out.read_text(encoding="utf-8") == "int a0;\n*(char *)(a0 + 0x10) = 1;\n"
+        assert out.read_text(encoding="utf-8") == _RAW_DECOMP
         assert "*(char *)(a0 + 0x10) = 1;" not in result.output
         assert "wrote" in result.output
 
     def test_decompile_raw_without_named(self, tmp_path, monkeypatch) -> None:
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
-
         import rebrew.app.main as main_mod
 
-        src = tmp_path / "src" / "SERVER"
-        src.mkdir(parents=True)
-        write_source(
-            src / "f.c",
-            "/* ADDRESS: SERVER 0x401000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x401000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-        cfg = SimpleNamespace(
-            target_name="SERVER",
-            target_binary=tmp_path / "x.exe",
-            reversed_dir=src,
-            metadata_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-            root=tmp_path,
-        )
-        monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
-
-        def _fake_fetch(backend, binary, va, root, **_kw: object):
-            return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", backend
-
-        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
-        offer_decompilers(monkeypatch, "kuna")
+        _patch_decompile_cli(monkeypatch, _project_cfg(tmp_path), _RAW_DECOMP)
         result = CliRunner().invoke(main_mod.app, ["decompile", "0x401000", "--json"])
         assert result.exit_code == 0, result.output
         data = cli_payload(result)
@@ -470,9 +434,6 @@ class TestCliDecompilerNotAvailable:
         """The CLI reads the same states as ``rebrew.vocabulary`` and ``rebrew doctor``."""
         import shutil
         import socket
-        from types import SimpleNamespace
-
-        from typer.testing import CliRunner
 
         import rebrew.app.main as main_mod
         from rebrew import decompiler as dc

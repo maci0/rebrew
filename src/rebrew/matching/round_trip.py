@@ -661,7 +661,7 @@ def _run_round_trip(
     fix_headers: bool = False,
     allow_naked: bool = False,
 ) -> int:
-    """Top-level orchestration. Returns the process exit code."""
+    """Splice proven/exact function bytes into a copy of the target binary."""
     target_fmt = _target_binary_format(cfg)
     if cfg.image_base == 0 and target_fmt != "elf":
         error_exit(

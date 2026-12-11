@@ -905,13 +905,9 @@ class TestProveEquivalenceCheckEdxMocked:
 class TestPrepareProveInputsDir32:
     """The early-match gate must use the same DIR32 validation as test/verify."""
 
-    def test_early_match_receives_name_to_va(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from types import SimpleNamespace
-
-        import rebrew.matching.prove as pm
-
+    @staticmethod
+    def _x86_fixture(tmp_path: Path) -> tuple[Any, Any, Path]:
+        """One-function x86 fixture shared by the early-match DIR32 cases."""
         ann = SimpleNamespace(
             va=0x1000,
             size=16,
@@ -939,7 +935,24 @@ class TestPrepareProveInputsDir32:
             metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
             metadata_dir=tmp_path,
         )
+        return ann, cfg, src
 
+    @staticmethod
+    def _stub_compile_path(pm: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(pm, "extract_raw_bytes", lambda b, va, size: b"\x00" * 16)
+        monkeypatch.setattr(
+            pm, "compile_to_obj", lambda cfg, src, cflags, wd, **kw: ("obj.obj", "")
+        )
+        monkeypatch.setattr(pm, "parse_obj_symbol_bytes", lambda obj, sym: (b"\x00" * 16, {}))
+        monkeypatch.setattr(pm, "_resolve_watched_dir32", lambda obj, sym, cfg, ws, nv=None: {})
+        monkeypatch.setattr(pm, "resolve_symbol", lambda ann, src: "_f")
+
+    def test_early_match_receives_name_to_va(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.matching.prove as pm
+
+        ann, cfg, src = self._x86_fixture(tmp_path)
         captured: dict[str, object] = {}
 
         def fake_smart_reloc_compare(
@@ -958,13 +971,7 @@ class TestPrepareProveInputsDir32:
         monkeypatch.setattr(pm, "smart_reloc_compare", fake_smart_reloc_compare)
         monkeypatch.setattr(pm, "build_name_to_va", lambda cfg, **kw: {"g_counter": 0x2000})
         monkeypatch.setattr(pm, "build_iat_region", lambda cfg: {0x24178})
-        monkeypatch.setattr(pm, "extract_raw_bytes", lambda b, va, size: b"\x00" * 16)
-        monkeypatch.setattr(
-            pm, "compile_to_obj", lambda cfg, src, cflags, wd, **kw: ("obj.obj", "")
-        )
-        monkeypatch.setattr(pm, "parse_obj_symbol_bytes", lambda obj, sym: (b"\x00" * 16, {}))
-        monkeypatch.setattr(pm, "_resolve_watched_dir32", lambda obj, sym, cfg, ws, nv=None: {})
-        monkeypatch.setattr(pm, "resolve_symbol", lambda ann, src: "_f")
+        self._stub_compile_path(pm, monkeypatch)
 
         inputs = pm._prepare_prove_inputs(cfg, src, ann, None)
         assert captured["name_to_va"] == {"g_counter": 0x2000}
@@ -977,40 +984,9 @@ class TestPrepareProveInputsDir32:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A genuinely matching function still raises _AlreadyMatched."""
-        from types import SimpleNamespace
-
-        import pytest
-
         import rebrew.matching.prove as pm
 
-        ann = SimpleNamespace(
-            va=0x1000,
-            size=16,
-            cflags="/O2",
-            symbol="_f",
-            name="f",
-            module="SERVER",
-            status="NEAR_MATCHING",
-            prototype="",
-            prove_constraints=None,
-        )
-        cfg = SimpleNamespace(
-            target_binary=tmp_path / "x.dll",
-            metadata_dir=tmp_path,
-            reversed_dir=tmp_path,
-            module="SERVER",
-            source_ext=".c",
-        )
-        (tmp_path / "x.dll").write_bytes(b"\x00" * 64)
-        src = tmp_path / "f.c"
-        write_source(
-            src,
-            "/* ADDRESS: SERVER 0x1000 */\nint f(void) { return 0; }\n",
-            encoding="utf-8",
-            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
-            metadata_dir=tmp_path,
-        )
-
+        ann, cfg, src = self._x86_fixture(tmp_path)
         monkeypatch.setattr(
             pm,
             "smart_reloc_compare",
@@ -1023,13 +999,7 @@ class TestPrepareProveInputsDir32:
             ),
         )
         monkeypatch.setattr(pm, "build_name_to_va", lambda cfg, **kw: {})
-        monkeypatch.setattr(pm, "extract_raw_bytes", lambda b, va, size: b"\x00" * 16)
-        monkeypatch.setattr(
-            pm, "compile_to_obj", lambda cfg, src, cflags, wd, **kw: ("obj.obj", "")
-        )
-        monkeypatch.setattr(pm, "parse_obj_symbol_bytes", lambda obj, sym: (b"\x00" * 16, {}))
-        monkeypatch.setattr(pm, "_resolve_watched_dir32", lambda obj, sym, cfg, ws, nv=None: {})
-        monkeypatch.setattr(pm, "resolve_symbol", lambda ann, src: "_f")
+        self._stub_compile_path(pm, monkeypatch)
 
         with pytest.raises(pm._AlreadyMatched) as excinfo:
             pm._prepare_prove_inputs(cfg, src, ann, None)
