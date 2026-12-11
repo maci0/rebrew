@@ -208,15 +208,15 @@ __STATUS_FORCED__
 <p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
-<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots, then Reload.</span> <span><button type="button" id="empty-r-targets" class="link-button">Reload</button>.</span></div>
+<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots, then Reload.</span> <span><button id="empty-r-targets" class="link-button">Reload</button>.</span></div>
 <div id="views" class="views" hidden role="tablist" aria-label="Coverage views">
-<button type="button" role="tab" id="tab-functions" data-view="functions"
+<button role="tab" id="tab-functions" data-view="functions"
   aria-controls="view-functions" class="btn active" aria-selected="true" tabindex="0">Functions</button>
-<button type="button" class="btn" role="tab" id="tab-sections" data-view="sections"
+<button class="btn" role="tab" id="tab-sections" data-view="sections"
   aria-controls="view-sections" aria-selected="false" tabindex="-1">Sections</button>
-<button type="button" class="btn" role="tab" id="tab-globals" data-view="globals"
+<button class="btn" role="tab" id="tab-globals" data-view="globals"
   aria-controls="view-globals" aria-selected="false" tabindex="-1">Globals</button>
-<button type="button" class="btn" role="tab" id="tab-history" data-view="history"
+<button class="btn" role="tab" id="tab-history" data-view="history"
   aria-controls="view-history" aria-selected="false" tabindex="-1">History</button>
 </div>
 <div id="controls" class="filters" hidden role="group" aria-label="Coverage filters">
@@ -246,7 +246,7 @@ __STATUS_FORCED__
 </div>
 </div>
 <div id="filter-actions" hidden>
-<button type="button" class="btn" id="clear-filters">Clear filters</button>
+<button class="btn" id="clear-filters">Clear filters</button>
 </div>
 <section id="summary" aria-labelledby="summary-heading" aria-busy="false" hidden>
 <h2 id="summary-heading">Function coverage</h2>
@@ -256,10 +256,10 @@ __STATUS_FORCED__
 <p class="visually-hidden" id="results-status" role="status" aria-live="polite"></p>
 <p id="dashboard-error" role="alert" hidden></p>
 <div id="retry-bar" role="group" aria-label="Reload and retry">
-<button type="button" class="btn" id="reload" hidden>Reload</button>
-<button type="button" class="btn" id="retry-summary" hidden>Retry summary</button>
-<button type="button" class="btn" id="retry-functions" hidden>Retry functions</button>
-<button type="button" class="btn" id="retry-view" hidden>Retry</button>
+<button class="btn" id="reload" hidden>Reload</button>
+<button class="btn" id="retry-summary" hidden>Retry summary</button>
+<button class="btn" id="retry-functions" hidden>Retry functions</button>
+<button class="btn" id="retry-view" hidden>Retry</button>
 </div>
 <div id="view-functions" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
 <h2 class="visually-hidden">Functions</h2>
@@ -274,7 +274,7 @@ __STATUS_FORCED__
 </tr></thead><tbody></tbody></table>
 </div>
 <div id="show-more-wrap" hidden>
-<button type="button" class="btn" id="show-more">Show more functions</button>
+<button class="btn" id="show-more">Show more functions</button>
 </div>
 </div>
 <div id="view-sections" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden></div>
@@ -350,6 +350,90 @@ def _squeeze_script_spaces(source: str) -> str:
     return "".join(out)
 
 
+def _merge_adjacent_decls(source: str) -> str:
+    """Join ``let a=1;let b=2`` / ``const a=1;const b=2`` into one declaration.
+
+    Adjacent same-kind declarations are one statement with a comma list:
+    initializers still run left to right and no binding escapes the join, so
+    semantics are unchanged (a later declarator may read an earlier one in the
+    same list, exactly as across the two statements). The scan is
+    tokenizer-aware like ``_squeeze_script_spaces``: a ``;`` inside a string
+    or regex literal never merges, and the previous statement must itself
+    start with the same keyword (``x=1;let y`` and mixed kinds stay split).
+    A ``for (let i=0;...;...)`` header never matches: its ``;`` is not
+    followed by the keyword. Fixed point: a joined list's trailing ``;`` is
+    followed by the next statement, whose start the walk-back re-reads.
+    """
+    prev = ""
+    mode = ""
+    index = 0
+    # Keyword of the statement in flight, read at its first token (the char
+    # after ``;``, ``{``, ``}`` or the start). ``{``/``}`` inside a statement
+    # (blocks, object literals, destructuring) clear it only at that first
+    # token: an opening brace mid-statement is not a statement start.
+    stmt_keyword = ""
+    at_start = True
+    decl_at: dict[int, str] = {}
+    while index < len(source):
+        char = source[index]
+        if mode:
+            if char == "\\" and index + 1 < len(source):
+                index += 2
+                continue
+            if mode == "regex" and char == "[":
+                mode = "class"
+            elif mode == "class" and char == "]":
+                mode = "regex"
+            elif char == mode or (mode == "regex" and char == "/"):
+                mode = ""
+                prev = char
+            index += 1
+            continue
+        if at_start and not char.isspace():
+            at_start = False
+            for keyword in ("let ", "const ", "const{", "const["):
+                if source.startswith(keyword, index):
+                    stmt_keyword = keyword.rstrip("{[ ")
+                    break
+        if char in "'\"":
+            mode = char
+        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
+            mode = "regex"
+        elif char == ";":
+            for keyword in ("let", "const"):
+                if source.startswith(keyword + " ", index + 1) and stmt_keyword == keyword:
+                    decl_at[index] = keyword
+                    break
+            at_start = True
+            stmt_keyword = ""
+        elif char == "}":
+            # ``}`` ends a block, an object literal or a destructuring
+            # pattern alike; only a block end (``}`` after ``;``, ``{`` or
+            # ``}``) starts the next statement. Inside a declaration the
+            # pattern/object close leaves the statement in flight.
+            if prev in ";{}":
+                at_start = True
+                stmt_keyword = ""
+        elif char == "{" and prev in "){;}":
+            # A block opener starts a statement; a brace inside one
+            # (destructuring ``const{...}``, an object literal) does not.
+            at_start = True
+            stmt_keyword = ""
+        if not char.isspace():
+            prev = char
+        index += 1
+    if not decl_at:
+        return source
+    parts: list[str] = []
+    last = 0
+    for semi, keyword in sorted(decl_at.items()):
+        parts.append(source[last:semi])
+        parts.append(",")
+        last = semi + 1 + len(keyword) + 1
+    parts.append(source[last:])
+    return "".join(parts)
+
+
 def script_for_wire(source: str) -> str:
     """Drop comments and leading whitespace from a script every cold load downloads.
 
@@ -359,7 +443,9 @@ def script_for_wire(source: str) -> str:
     lines are dedented, safe only without template literals, so a backtick
     raises instead of changing a string's bytes. Spaces next to punctuation go
     (``_squeeze_script_spaces``), as does the newline after a line ending in
-    ``;``, ``{`` or ``,`` (ASI never needs it). Other newlines stay.
+    ``;``, ``{`` or ``,`` (ASI never needs it). Other newlines stay. Adjacent
+    same-kind ``let``/``const`` statements join into one comma list
+    (``_merge_adjacent_decls``).
     """
     kept: list[str] = []
     for line in source.splitlines():
@@ -383,6 +469,7 @@ def script_for_wire(source: str) -> str:
             parts.append(line)
             prev = line
         wire = "".join(parts)
+    wire = _merge_adjacent_decls(wire)
     if source.endswith("\n"):
         return wire + "\n"
     return wire

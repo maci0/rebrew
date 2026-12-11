@@ -3039,13 +3039,48 @@ class TestEncodingNegotiation:
         assert "if (ok){" in wire
         assert script_for_wire(wire) == wire
 
+    def test_script_for_wire_merges_adjacent_declarations(self) -> None:
+        """Adjacent same-kind declarations join; everything else stays split.
+
+        ``let a=1;let b=2`` and ``const a=1;const b=2`` (destructuring and
+        object-literal initializers included) become one comma list, the
+        cold-flight wire form. A ``;let`` inside a string or regex literal,
+        a non-declaration predecessor and a ``for`` header never merge,
+        and the result is a fixed point.
+        """
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        source = (
+            "let a = 1;\n"
+            "let b = a + 1;\n"
+            "const { signal } = opts;\n"
+            "const o = { x: 1 };\n"
+            "const p = 2;\n"
+            'let s = "y;let b";\n'
+            "let t = 2;\n"
+            "const r = /a;let b/;\n"
+            "const q = 1;\n"
+            "x = 1;\n"
+            "let y = 2;\n"
+            "let z = 3;\n"
+            "for (let i = 0; i < 3; i++) tick(i);\n"
+        )
+        wire = script_for_wire(source)
+        assert "let a=1,b=a+1;" in wire
+        assert "const{signal}=opts,o={x:1},p=2;" in wire
+        assert '"y;let b",t=2;' in wire
+        assert "/a;let b/,q=1;" in wire
+        assert "x=1;let y=2,z=3;" in wire
+        assert "for (let i=0;i<3;i++)" in wire
+        assert script_for_wire(wire) == wire
+
     # ids name only the encoding: the default "<accept>-<expected_body>" form
     # renames the nodeid per asset edit, stranding the old id in lastfailed
     # (never pruned by a partial run) and sending `make test-failed` down its
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11301), ("br", 10089), ("gzip", None)],
+        [("zstd", 11285), ("br", 10067), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3105,8 +3140,8 @@ class TestEncodingNegotiation:
         # PAGE_STEP is published on globalThis so the lazy /views.js module
         # import can read the same binding (classic const alone is invisible).
         assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
-        assert "const PAGE_STEP=25;" in APP_JS_WIRE
-        assert "const PAGE_LIMIT=100;" in APP_JS_WIRE
+        assert "PAGE_STEP=25," in APP_JS_WIRE
+        assert "PAGE_LIMIT=100," in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
         assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
         assert "existingCount>=400" in APP_JS_WIRE
