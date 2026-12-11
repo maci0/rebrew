@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import re
+lazy import bisect
 lazy import csv
 lazy import logging
 lazy import sys
@@ -163,6 +164,11 @@ def _annotate_candidate_relocations(
             by_offset[offset] = binding
     if not by_offset:
         return
+    # Sorted offsets + bisect: rows are walked once in buffer order, so a
+    # row's hits are the binding offsets inside its byte span, found by two
+    # bisects instead of probing every byte of the span (relocs are sparse:
+    # a handful per function against thousands of instruction bytes).
+    sorted_offsets = sorted(by_offset)
     offset = 0
     for row in summary.get("instructions", []):
         candidate = row.get("candidate") or {}
@@ -175,17 +181,17 @@ def _annotate_candidate_relocations(
         if len(raw_hex) % 2:
             raise ValueError(f"candidate instruction bytes are not whole bytes: {raw_hex!r}")
         byte_count = len(raw_hex) // 2
-        hits = [
-            {
-                "offset": rel_offset,
-                "symbol": by_offset[rel_offset].get("symbol"),
-                "status": by_offset[rel_offset].get("status"),
-            }
-            for rel_offset in range(offset, offset + byte_count)
-            if rel_offset in by_offset
-        ]
-        if hits:
-            candidate["relocations"] = hits
+        lo = bisect.bisect_left(sorted_offsets, offset)
+        if lo < len(sorted_offsets) and sorted_offsets[lo] < offset + byte_count:
+            hi = bisect.bisect_left(sorted_offsets, offset + byte_count, lo=lo)
+            candidate["relocations"] = [
+                {
+                    "offset": rel_offset,
+                    "symbol": by_offset[rel_offset].get("symbol"),
+                    "status": by_offset[rel_offset].get("status"),
+                }
+                for rel_offset in sorted_offsets[lo:hi]
+            ]
         offset += byte_count
 
 

@@ -158,6 +158,9 @@ def instruction_diff(
     relocs = {o + i for o in reloc_offsets for i in range(RELOC_FIELD_BYTES)}
     invalid = {o + i for o in invalid_reloc_offsets for i in range(RELOC_FIELD_BYTES)}
     has_invalid = bool(invalid)
+    # Sorted byte offsets: the per-instruction overlap test below is one
+    # bisect instead of probing every byte of the instruction.
+    sorted_invalid = sorted(invalid)
     has_resolved = resolved is not None
     has_relocs = bool(relocs)
 
@@ -196,7 +199,11 @@ def instruction_diff(
                 rows_append({"op": "equal", "left": i, "right": j})
                 continue
             start = b.va - va
-            valid = not has_invalid or not any(o in invalid for o in range(start, start + b.size))
+            if not has_invalid:
+                valid = True
+            else:
+                _idx = bisect.bisect_left(sorted_invalid, start)
+                valid = _idx >= len(sorted_invalid) or sorted_invalid[_idx] >= start + b.size
             if (
                 has_resolved
                 and valid

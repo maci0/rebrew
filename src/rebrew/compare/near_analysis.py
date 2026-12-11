@@ -24,6 +24,8 @@ itself all import it.  ``rebrew.compare.near_diag`` owns the CLI.
 from __future__ import annotations
 
 import logging
+lazy import bisect
+lazy from collections.abc import Sequence
 lazy from typing import Any
 
 lazy import capstone  # module-level: per-call `import capstone` was ~half of analyze() time
@@ -143,12 +145,17 @@ def classify_pair(target: Insn, compiled: Insn) -> str:
     return "structural"
 
 
-def _insn_reloc_bytes(insn: Insn, base: int, reloc_offsets: set[int]) -> bool:
-    """True if any byte of *insn* (offset relative to *base*) is a reloc site."""
-    if not reloc_offsets:
+def _insn_reloc_bytes(insn: Insn, base: int, sorted_reloc_offsets: Sequence[int]) -> bool:
+    """True if any byte of *insn* (offset relative to *base*) is a reloc site.
+
+    *sorted_reloc_offsets* is the caller's sorted reloc offsets, so the test
+    is one bisect instead of probing every byte of the instruction.
+    """
+    if not sorted_reloc_offsets:
         return False
     off = insn.va - base
-    return any(o in reloc_offsets for o in range(off, off + insn.size))
+    idx = bisect.bisect_left(sorted_reloc_offsets, off)
+    return idx < len(sorted_reloc_offsets) and sorted_reloc_offsets[idx] < off + insn.size
 
 
 def _monotonic_pins(pins: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -248,13 +255,14 @@ def align_and_classify(
                     mismatch_sites["compiled"] = compiled.va
 
     has_relocs = bool(reloc_offsets)
+    sorted_reloc_offsets = sorted(reloc_offsets)
     for op in matcher.get_opcodes():
         a0, a1, b0, b1 = op.a_start, op.a_end, op.b_start, op.b_end
         comp_span = compiled_insns[a0:a1]
         tgt_span = target_insns[b0:b1]
         if len(tgt_span) == len(comp_span) and tgt_span:
             for t, c in zip(tgt_span, comp_span, strict=True):
-                if has_relocs and _insn_reloc_bytes(c, base, reloc_offsets):
+                if has_relocs and _insn_reloc_bytes(c, base, sorted_reloc_offsets):
                     byte_counts["reloc"] += t.size
                 else:
                     cat = classify_pair(t, c)
