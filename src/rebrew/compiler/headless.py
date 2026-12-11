@@ -611,7 +611,10 @@ def _ensure_xvfb_locked() -> str | None:
     current_server = _server_display(current)
     if current_server and current_server in displays and _adopt(current, displays[current_server]):
         return current
-    for candidate in sorted(displays, key=lambda d: int(d[1:])):
+    # Numeric order without ``int()``: a ``/proc`` cmdline can carry a
+    # >4300-digit display suffix, where ``int()`` raises ``ValueError``.
+    # For digit strings, (length, lex) is numeric order.
+    for candidate in sorted(displays, key=lambda d: (len(d), d)):
         if _adopt(candidate, displays[candidate]):
             return candidate
 

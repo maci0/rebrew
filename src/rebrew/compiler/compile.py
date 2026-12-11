@@ -1203,10 +1203,17 @@ def _ledger_totals(text: str) -> dict[str, int]:
             begun.add(begin[1])
         elif end := _END_LINE.fullmatch(line):
             mark, waited, call = end.groups()
+            # Bound the digit string before ``int()``: a corrupt ledger line
+            # with >4300 digits raises ``ValueError`` (Python's int-string
+            # conversion limit) out of ``close()``, losing every other call's
+            # totals. A wait that long is unmeasured, so it reads as 0 while
+            # the call still counts by its mark.
+            digits = waited.lstrip("0") or "0"
+            waited_ms = int(digits) if len(digits) <= 19 else 0
             # First end wins: a duplicated end line (a replayed finally, a
             # retry after a partial write) describes the same call, so it
             # must not double-count the call or its wait.
-            ended.setdefault(call, (mark, int(waited)))
+            ended.setdefault(call, (mark, waited_ms))
         elif line.startswith("+"):
             totals["unsettled"] += 1
     for mark, waited in ended.values():
@@ -2738,7 +2745,11 @@ def preprocess_source(
         found_source = False
         for line in split_source_lines(text, keepends=True):
             if match := _LINE_MARKER.match(line):
-                source_line = int(match[1])
+                # Bound before ``int()``: a marker with >4300 digits raises
+                # ``ValueError`` out of the preprocess; line numbers past
+                # int range clamp to 0 (no true line), keeping the scan.
+                line_digits = match[1].lstrip("0") or "0"
+                source_line = int(line_digits) if len(line_digits) <= 19 else 0
                 spelling = match[2].replace("\\\\", "\\").replace("\\", "/").removeprefix("./")
                 if spelling[:2].casefold() == "z:":
                     spelling = spelling[2:]
