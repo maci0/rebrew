@@ -26,9 +26,11 @@ from rebrew.cli import (
     error_exit,
     json_print,
     option_default,
+    page_truncated,
     parse_va,
     require_config,
     require_non_negative,
+    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.binary.asm import disasm_bytes
@@ -86,15 +88,36 @@ def load_functions(cfg: ProjectConfig) -> list[dict[str, int | str]]:
 # ---------------------------------------------------------------------------
 
 
-def cmd_list(candidates: list[tuple[int, int, str]]) -> None:
-    """List candidate functions."""
-    table = TerminalTable(title=f"Candidates ({len(candidates)}, sorted by size)")
+def cmd_list(
+    candidates: list[tuple[int, int, str]],
+    *,
+    total: int | None = None,
+    offset: int = 0,
+    limit: int | None = None,
+) -> None:
+    """List candidate functions.
+
+    *candidates* is the page to render. *total* is the unpaged count (defaults
+    to ``len(candidates)``); with a short page, print the truncated notice.
+    """
+    total_count = len(candidates) if total is None else total
+    table = TerminalTable(title=f"Candidates ({total_count}, sorted by size)")
     table.add_column("#", justify="right", style="bold")
     table.add_column("VA", style="cyan")
     table.add_column("Size", justify="right")
     table.add_column("Name", style="magenta")
     for i, (va, size, name) in enumerate(candidates):
-        table.add_row(str(i), f"0x{va:08X}", f"{size}B", untrusted_ident(name))
+        table.add_row(str(offset + i), f"0x{va:08X}", f"{size}B", untrusted_ident(name))
+    if page_truncated(total_count, offset, len(candidates)):
+        console.print(
+            truncated_notice(
+                len(candidates),
+                total_count,
+                offset,
+                limit,
+                hint="increase --limit or omit it for all",
+            )
+        )
     console.print(table)
 
 
@@ -338,7 +361,11 @@ def main() -> None:
 
 @app.command(
     "list",
-    epilog=("[bold]Examples:[/bold]\n\n  rebrew binary extract list --json\n\n"),
+    epilog=(
+        "[bold]Examples:[/bold]\n\n"
+        "  rebrew binary extract list --json\n\n"
+        "  rebrew binary extract list --offset 20 --limit 10 --json\n\n"
+    ),
 )
 def list_candidates(
     binary: Path | None = typer.Option(
@@ -346,16 +373,39 @@ def list_candidates(
     ),
     min_size: int = typer.Option(8, "--min-size", help="Minimum function size", min=0),
     max_size: int = typer.Option(50000, "--max-size", help="Maximum function size", min=0),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum candidates to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many candidates before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List un-reversed candidates."""
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
     _cfg, candidates, _exe_path = _setup_candidates(target, json_output, binary, min_size, max_size)
+    total = len(candidates)
+    paged = candidates[offset_val:]
+    if limit_val is not None:
+        paged = paged[:limit_val]
+    truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
-        items = [{"va": f"0x{va:08x}", "size": sz, "name": nm} for va, sz, nm in candidates]
-        json_print({"count": len(candidates), "candidates": items})
+        items = [{"va": f"0x{va:08x}", "size": sz, "name": nm} for va, sz, nm in paged]
+        json_print(
+            {
+                "count": total,
+                "offset": offset_val,
+                "limit": limit_val,
+                "truncated": truncated,
+                "candidates": items,
+            }
+        )
         return
-    cmd_list(candidates)
+    cmd_list(paged, total=total, offset=offset_val, limit=limit_val)
 
 
 @app.command(

@@ -326,14 +326,15 @@ def recommend_lint_fixable(
 
     *warnings* are ``(file, code)`` pairs aggregated over the batch.
     """
-    fixable = sorted({f"{f}: {c}" for f, c in warnings if c in FIXABLE_LINT})
-    if not fixable:
+    fixable_rows = [(f, c) for f, c in warnings if c in FIXABLE_LINT]
+    if not fixable_rows:
         return None
+    fixable = sorted({f"{f}: {c}" for f, c in fixable_rows})
     return _rec(
         "lint-fixable",
         [f"{len(fixable)} fixable findings ({sorted(FIXABLE_LINT)})"],
         "rebrew lint --fix",
-        files=sorted({f for f, _ in warnings if any(h.startswith(f + ":") for h in fixable)}),
+        files=sorted({f for f, _ in fixable_rows}),
         applyable=True,
     )
 

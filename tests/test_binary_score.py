@@ -93,7 +93,7 @@ def test_count_window_mixed_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_count_window_vector_path_matches_scalar(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The NumPy and plain-loop paths return identical counts on the same bytes."""
+    """The NumPy and word-XOR paths return identical counts on the same bytes."""
     import rebrew.binary.score as bs
 
     reference = bytes((i * 37 + 11) & 0xFF for i in range(4096))

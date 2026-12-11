@@ -36,7 +36,24 @@ class TestExtractCli:
         assert r.exit_code == 0
         payload = cli_payload(r)
         assert payload["count"] == 1
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
         assert payload["candidates"][0]["va"] == "0x00001000"
+
+    def test_list_json_paginates(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _patch(
+            monkeypatch,
+            [(0x1000, 16, "a"), (0x2000, 32, "b"), (0x3000, 48, "c")],
+        )
+        r = runner.invoke(extract_mod.app, ["list", "--json", "--offset", "1", "--limit", "1"])
+        assert r.exit_code == 0
+        payload = cli_payload(r)
+        assert payload["count"] == 3
+        assert payload["offset"] == 1
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
+        assert payload["candidates"] == [{"va": "0x00002000", "size": 32, "name": "b"}]
 
     def test_show_size_override_injects_candidate(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(monkeypatch, [(0x2000, 32, "existing")])

@@ -200,6 +200,10 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
         "text": "string",
         "xrefs": "array",
     }
+    extract_list = _commands(schema_document)["binary extract list"]
+    assert extract_list["cardinality"] == "unbounded"
+    assert extract_list["pagination"] == command["pagination"]
+    assert {field["name"] for field in extract_list["output_fields"]} == {"va", "size", "name"}
 
 
 def test_schema_filters_a_command_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

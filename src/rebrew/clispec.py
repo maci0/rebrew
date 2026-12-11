@@ -518,6 +518,16 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "text", "type": "string"},
             {"name": "xrefs", "type": "array", "items": {"type": "object"}},
         ]
+    elif path == "binary extract list":
+        # Paginated candidate list: count stays the unpaged total while
+        # candidates / offset / limit / truncated describe the page.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "va", "type": "string"},
+            {"name": "size", "type": "integer"},
+            {"name": "name", "type": "string"},
+        ]
     elif path in {"build check-text-placement", "build check-data-placement"}:
         # Paginated mismatch lists: the JSON payload carries offset/limit/
         # truncated and the text list is cut by --limit, so a script paging

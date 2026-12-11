@@ -3665,7 +3665,12 @@ List un-reversed candidates.
 | `--binary` | path | none | Path to DLL/EXE (default: from config) |
 | `--min-size` | int | `8` | Minimum function size |
 | `--max-size` | int | `50000` | Maximum function size |
+| `--limit` | int | unlimited | Maximum candidates to list (`0` = none) |
+| `--offset` | int | `0` | Skip this many candidates before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
+`truncated` for the page in `candidates`.
 
 ### `rebrew binary extract show`
 

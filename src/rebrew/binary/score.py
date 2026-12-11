@@ -45,13 +45,40 @@ app = typer.Typer(
 
 _COMPARED = (".text", ".rdata", ".data", ".data1", ".rsrc")
 
-#: Windows at least this wide compare with NumPy; smaller ones stay on the
-#: plain loop, since importing NumPy costs more than it saves below ~1 MiB.
+#: Windows at least this wide compare with NumPy; smaller ones use word-XOR
+#: counts (same trick as ``status.collect.compare_file_bytes``). Importing
+#: NumPy costs more than it saves below ~1 MiB.
 _VECTOR_COMPARE_MIN_BYTES = 1 << 20
 
-#: One vectorized span. Keeps the two boolean temporaries bounded per worker
-#: while a whole-image pass still amortizes the array setup.
+#: One vectorized or XOR span. Keeps boolean temporaries and big-int XOR
+#: copies bounded per pass while a whole-image still amortizes setup.
 _COMPARE_CHUNK_BYTES = 1 << 20
+
+
+def _count_window_xor(
+    reference: bytes, built: bytes, start: int, stop: int
+) -> tuple[int, int, int]:
+    """Same-offset counts over ``[start, stop)`` via chunked word-XOR / OR.
+
+    ``same`` is the zero-count of ``ref XOR built``. Both-zero positions are
+    the zero-count of ``ref OR built``, so informative matches are
+    ``same - both_zero`` and informative compared bytes are the nonzero
+    reference count. Chunking keeps the temporary ints bounded.
+    """
+    same = 0
+    both_zero = 0
+    informative_compared = 0
+    for base in range(start, stop, _COMPARE_CHUNK_BYTES):
+        chunk_end = min(base + _COMPARE_CHUNK_BYTES, stop)
+        width = chunk_end - base
+        ref_b = reference[base:chunk_end]
+        bul_b = built[base:chunk_end]
+        ref_i = int.from_bytes(ref_b, "little")
+        bul_i = int.from_bytes(bul_b, "little")
+        same += (ref_i ^ bul_i).to_bytes(width, "little").count(0)
+        both_zero += (ref_i | bul_i).to_bytes(width, "little").count(0)
+        informative_compared += width - ref_b.count(0)
+    return same, same - both_zero, informative_compared
 
 
 def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple[int, int, int]:
@@ -68,18 +95,7 @@ def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple
     if stop <= start:
         return 0, 0, 0
     if stop - start < _VECTOR_COMPARE_MIN_BYTES:
-        same = 0
-        informative_same = 0
-        informative_compared = 0
-        for i in range(start, stop):
-            if reference[i]:
-                informative_compared += 1
-                if reference[i] == built[i]:
-                    informative_same += 1
-                    same += 1
-            elif built[i] == 0:
-                same += 1
-        return same, informative_same, informative_compared
+        return _count_window_xor(reference, built, start, stop)
 
     import numpy as np  # deferred: only the score command pays this import
 
