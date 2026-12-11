@@ -640,7 +640,7 @@ def _read_previous(path: Path) -> dict[str, Any]:
         return {}
 
 
-#: Per-target thread locks complement the file lock in _coverage_write_lock.
+#: Per flock-path thread locks complement the file lock in _coverage_write_lock.
 #: Refcounts discard entries when the final writer releases them.
 @dataclass(slots=True)
 class _WriteLock:
@@ -663,21 +663,25 @@ def _coverage_write_lock(root_dir: Path, target_name: str) -> Generator[None]:
     output, rewritten whole from the catalog, and shares no file with
     ``rebrew-functions.toml`` or ``rebrew-data.toml``.
     """
+    # Key on the flock path: a multi-root process (dashboard, batch) must not
+    # share one thread lock across unrelated projects that reuse a target name.
+    flock_path = root_dir / ".rebrew" / f"coverage-{target_name}.toml.lock"
+    lock_key = str(flock_path)
     with _COVERAGE_WRITE_LOCKS_LOCK:
-        entry = _COVERAGE_WRITE_LOCKS.get(target_name)
+        entry = _COVERAGE_WRITE_LOCKS.get(lock_key)
         if entry is None:
             entry = _WriteLock(threading.Lock())
-            _COVERAGE_WRITE_LOCKS[target_name] = entry
+            _COVERAGE_WRITE_LOCKS[lock_key] = entry
         entry.count += 1
         lock = entry.lock
     try:
-        with lock, file_lock(root_dir / ".rebrew" / f"coverage-{target_name}.toml.lock"):
+        with lock, file_lock(flock_path):
             yield
     finally:
         with _COVERAGE_WRITE_LOCKS_LOCK:
             entry.count -= 1
             if entry.count == 0:
-                del _COVERAGE_WRITE_LOCKS[target_name]
+                del _COVERAGE_WRITE_LOCKS[lock_key]
 
 
 # ---------------------------------------------------------------------------

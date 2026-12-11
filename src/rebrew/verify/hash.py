@@ -678,10 +678,13 @@ def headers_hash(cfg: ProjectConfig) -> str:
             _HEADERS_HASH_CACHE[stat_fp] = digest
         return digest
     finally:
+        # Set the event before releasing the lock so a timed-out waiter
+        # cannot claim leadership while this leader still holds the
+        # critical section (same order as coverage.toml's ``_ALL_INFLIGHT``).
         with _HEADERS_HASH_CACHE_LOCK:
             if _HEADERS_HASH_INFLIGHT.get(stat_fp) is event:
                 del _HEADERS_HASH_INFLIGHT[stat_fp]
-        event.set()
+            event.set()
 
 
 def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:

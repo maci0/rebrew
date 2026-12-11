@@ -754,15 +754,22 @@ def _close_unreported_failure(code: Any) -> None:
 
     A command that prints its report and raises ``typer.Exit(EXIT_ERROR)``
     would otherwise exit 2 with no error object on stderr.
+
+    Claim and write under one lock hold: releasing after only setting
+    ``_error_written`` let a concurrent :func:`_write_error` (worker
+    ``error_exit``, ops server) emit a second envelope on stderr.
     """
     global _error_written
     if code != EXIT_ERROR or not _active_json_mode():
         return
+    payload = {"error": {"kind": "failure", "message": _UNREPORTED_FAILURE, "hint": ""}}
+    line = json.dumps(payload, separators=(",", ":")) + "\n"
     with _invocation_lock:
         if _error_written:
             return
+        sys.stderr.write(line)
+        sys.stderr.flush()
         _error_written = True
-    _write_error("failure", _UNREPORTED_FAILURE, "")
 
 
 _rich_color_disabled = False

@@ -137,7 +137,10 @@ _PLUGIN_LOADERS: list[tuple[str, Any]] = _discover_binary_loaders()
 def _plugin_loaders() -> list[tuple[str, Any]]:
     """The current loader snapshot, frozen for the whole of one load."""
     with _PLUGIN_LOADERS_LOCK:
-        return _PLUGIN_LOADERS
+        # Copy: the published list is shared across ``load_binary`` workers;
+        # handing out the live object lets one caller mutate the snapshot
+        # another worker is still walking after a refresh rebind.
+        return list(_PLUGIN_LOADERS)
 
 
 def refresh_loaders() -> list[tuple[str, Any]]:
