@@ -30,7 +30,8 @@ class TestAlignment:
             "target_instructions": 3,
             "candidate_instructions": 4,
             "hunks": 1,
-            "similarity": 6 / 7,
+            # Floored unit-interval (6dp), not the raw float quotient.
+            "similarity": 0.857142,
         }
 
     def test_full_object_tail_and_json_preserve_byte_verdict(self) -> None:
@@ -52,7 +53,9 @@ class TestAlignment:
         assert CompareResult.from_dict(cmp.to_dict()).alignment == cmp.alignment
         assert result["aligned_pairs"] == 3
         assert result["candidate_instructions"] == 4
-        assert result["similarity"] == 6 / 7
+        # JSON similarity is the percent-scale CompareResult value, not the
+        # unit-interval alignment field (verify/metadata use 0-100).
+        assert result["similarity"] == 85.714285
         assert result["status"] == "SIZE_MISMATCH"
         # Floored to 6dp in integers (85.714285), never the raw float
         # product: a just-below-100 share must not store as 100.0.

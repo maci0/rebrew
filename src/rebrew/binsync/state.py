@@ -145,10 +145,11 @@ def load_binsync_state(
                 entry["size"] = str(func.size)
             stack_vars: dict[str, dict[str, Any]] = {}
             for offset, var in (func.stack_vars or {}).items():
+                # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
                 stack_vars[str(offset)] = {
                     "name": var.name or "",
                     "type": var.type or "",
-                    "size": int(var.size or 0),
+                    "size": try_parse_int(var.size or 0) or 0,
                 }
             if stack_vars:
                 entry["stack_vars"] = stack_vars
@@ -262,17 +263,19 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
                 log.warning("skipping struct %s member at offset %s: bad name", name, offset)
                 continue
             member_type = member.type or "int"
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             fields[member.name] = {
                 "type": member_type,
                 "offset": offset,
-                "size": int(member.size or 0),
+                "size": try_parse_int(member.size or 0) or 0,
             }
             lines.append(f"\t{member_type} {member.name};")
         definition = f"typedef struct {name} {{\n" + "\n".join(lines) + f"\n}} {name};"
         structs[name.strip()] = {
             "definition": definition,
             "fields": fields,
-            "size": int(struct.size or 0),
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            "size": try_parse_int(struct.size or 0) or 0,
         }
     return structs
 

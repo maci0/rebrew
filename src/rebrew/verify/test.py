@@ -786,7 +786,14 @@ def build_result_dict_from_compare(
         remote_compile=cmp.remote_compile,
     )
     if cmp.alignment is not None:
+        # Flatten counts/hunks, then restore the percent-scale similarity
+        # ``CompareResult.similarity`` / verify rows / metadata use. Alignment's
+        # own ``similarity`` is unit-interval; leaving it would make test JSON
+        # report 0.857 where verify reports 85.7 and ``floor_pct(sim, 100)``
+        # would print "0.8%" for an 85.7% match.
         result.update(cmp.alignment)
+    if cmp.similarity is not None:
+        result["similarity"] = cmp.similarity
     if cmp.relocation_bindings is not None:
         result["relocation_bindings"] = cmp.relocation_bindings
     if include_object_evidence and cmp.obj_bytes is not None:

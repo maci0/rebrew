@@ -96,6 +96,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     rel_display_path,
     truncate_text,
+    try_parse_int,
 )
 
 # ---------------------------------------------------------------------------
@@ -2037,7 +2038,8 @@ def decomp_dev_report(
         for a in annos:
             if a.is_data:
                 continue
-            size = int(a.size or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(a.size or 0) or 0
             if size <= 0:
                 continue
             va = int(a.va)

@@ -86,6 +86,7 @@ lazy from rebrew.utils import (
     retry_log_detail,
     split_source_lines,
     truncate_text,
+    try_parse_int,
     untrusted_text,
 )
 
@@ -957,7 +958,8 @@ def _resolve_annotation(
                 break
         else:
             raise ValueError(f"no annotation for VA 0x{va:08x} in {source.name}")
-    size = size_override or int(ann.size or 0)
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+    size = size_override or try_parse_int(ann.size or 0) or 0
     if size <= 0:
         raise ValueError(
             f"function 0x{ann.va:08x} has no size — add a SIZE annotation or pass --size"

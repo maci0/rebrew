@@ -280,7 +280,10 @@ class TestRunDiff:
         assert report["candidate_instructions"] == candidate_size
         assert report["target_instructions"] == 8
         assert report["aligned_pairs"] == min(8, candidate_size)
-        assert report["similarity"] == 2 * min(8, candidate_size) / (8 + candidate_size)
+        pairs = min(8, candidate_size)
+        total = 8 + candidate_size
+        # Floored unit-interval (6dp), matching align_texts.
+        assert report["similarity"] == (2_000_000 * pairs // total) / 1_000_000
 
     def test_human_report_uses_unclipped_candidate_size(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture

@@ -800,7 +800,8 @@ def import_state(
                 log.warning("Cannot read stub %s for VA 0x%x: %s", out_path, va, exc)
                 unfinished = False
             if unfinished and not _stored_entry(mod, va).get("status"):
-                size_hint = int(getattr(local, "size", 0) or 0)
+                # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+                size_hint = try_parse_int(getattr(local, "size", 0) or 0) or 0
                 if size_hint <= 0:
                     size_hint = _inventory_size(cfg, va)
                 _record_stub(out_path, mod, va, bs_name, bs_proto, size_hint)
@@ -1431,7 +1432,10 @@ def _route_comments(
 
     from rebrew.binsync.state import containing_va
 
-    ranges = [(va, int(getattr(ann, "size", 0) or 0)) for va, ann in local_by_va.items()]
+    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+    ranges = [
+        (va, try_parse_int(getattr(ann, "size", 0) or 0) or 0) for va, ann in local_by_va.items()
+    ]
     non_empty = sorted((va, va + size) for va, size in ranges if size > 0)
     disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
     starts = [va for va, _end in non_empty] if disjoint else []

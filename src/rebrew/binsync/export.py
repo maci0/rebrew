@@ -441,10 +441,11 @@ def export_state(
         # spans too: heuristic discovery emits switch arms (`case.0x1000ad61.*`)
         # and split bodies there, which `sync pull` would read back and propose
         # as new functions inside EXACT/RELOC code.
+        # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
         annotated_spans = sorted(
-            (e.va, e.va + int(getattr(e, "size", 0) or 0))
+            (e.va, e.va + size)
             for e in func_entries
-            if int(getattr(e, "size", 0) or 0) > 0
+            if (size := try_parse_int(getattr(e, "size", 0) or 0) or 0) > 0
         )
         _inside_annotated = span_contains_factory(annotated_spans)
 

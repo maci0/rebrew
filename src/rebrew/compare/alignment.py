@@ -128,12 +128,16 @@ def align_texts(target: list[str], candidate: list[str]) -> dict[str, int | floa
     aligner = AlignedMatcher(a=candidate, b=target, autojunk=False)
     pairs = sum(block.size for block in aligner.get_matching_blocks())
     total = len(target) + len(candidate)
+    # Unit-interval ratio floored to 6dp in integers (like ``record_alignment``'s
+    # percent): ``2 * pairs / total`` as a float can round a just-below-1 share
+    # (19999/20000) up to 1.0 while an instruction still differs.
+    similarity = (2_000_000 * pairs // total) / 1_000_000 if total else 0.0
     return {
         "aligned_pairs": pairs,
         "target_instructions": len(target),
         "candidate_instructions": len(candidate),
         "hunks": sum(op[0] != "equal" for op in aligner.get_opcodes()),
-        "similarity": 2 * pairs / total if total else 0.0,
+        "similarity": similarity,
     }
 
 

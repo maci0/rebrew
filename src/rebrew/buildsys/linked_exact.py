@@ -25,7 +25,13 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.source.discovery import contained_path
-lazy from rebrew.utils import is_racy_stat, last_change_ns, portable_path_parts, sha256_file
+lazy from rebrew.utils import (
+    is_racy_stat,
+    last_change_ns,
+    portable_path_parts,
+    sha256_file,
+    try_parse_int,
+)
 
 __all__ = [
     "LINKED_MESSAGE",
@@ -233,7 +239,8 @@ def promote_linked_exact(
             if last_change_ns(source.stat()) > built_mtime:
                 _keep(row, "source newer than the built image")
                 continue
-            size = int(getattr(entry, "size", 0) or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(getattr(entry, "size", 0) or 0) or 0
             if size > 0:
                 if not infos_loaded:
                     infos_loaded = True

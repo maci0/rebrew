@@ -38,6 +38,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
     safe_shlex_split,
+    try_parse_int,
     untrusted_ident,
 )
 
@@ -351,7 +352,8 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
             if a.is_data:
                 continue
             va = int(a.va)
-            size = int(a.size or 0)
+            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
+            size = try_parse_int(a.size or 0) or 0
             if size <= 0:
                 continue
             try:
