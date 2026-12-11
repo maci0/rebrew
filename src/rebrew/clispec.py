@@ -528,6 +528,18 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "size", "type": "integer"},
             {"name": "name", "type": "string"},
         ]
+    elif path == "binary imports list":
+        # Paginated import rows: count stays the unpaged total while imports /
+        # offset / limit / truncated describe the page (stubs stay full).
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = dict(_OFFSET_PAGINATION)
+        entry["output_fields"] = [
+            {"name": "dll", "type": "string"},
+            {"name": "name", "type": "string"},
+            {"name": "iat_va", "type": "string"},
+            {"name": "ordinal", "type": ["integer", "null"]},
+            {"name": "hint_name_rva", "type": ["string", "null"]},
+        ]
     elif path == "data list":
         # Paginated globals inventory: summary.total / count stay the unpaged
         # size while globals / offset / limit / truncated describe the page.

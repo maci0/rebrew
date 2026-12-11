@@ -2259,6 +2259,7 @@ class TestScanOps:
     def test_imports(self, world: tuple[WorkerConfig, Path]) -> None:
         config, _project = world
         reply = _call(config, "rebrew.imports", _binary_file())
+        assert reply["count"] == 1
         assert [(i["dll"], i["name"]) for i in reply["imports"]] == [
             ("KERNEL32.dll", "GetTickCount")
         ]

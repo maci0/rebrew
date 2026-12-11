@@ -8,7 +8,7 @@ releases being paired. A backend checkout can predate local contract changes.
 
 The original backend revision was 80314a46a1ae26d9ef3d56d90e1d454c561f5928.
 The fixture digest is SHA-256
-c058fbe914a3c2247b5af118cfd30c8d7aea97bdfb35605c88cc4e7ff379fdc2.
+7280e968281704b3aeb56db9f986312b1529b0bb7fd0192cc9f84ee893318e9f.
 tests/test_ops.py checks requests, replies, the captured analysis report
 and the timeout_seconds and interruptible settings in rebrew.ops.OPS.
 

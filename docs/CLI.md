@@ -3618,9 +3618,21 @@ An empty `imports` list means the table was read and lists nothing. A file
 whose import table cannot be read (truncated, malformed, or not an executable)
 exits 2 with `cannot read the import table of <binary>`.
 
+`--offset` and `--limit` page the import rows (sorted by IAT VA); JSON keeps
+`count` as the unpaged total and adds `offset`, `limit`, and `truncated`.
+Detected stubs stay unpaged beside the page.
+
+
+```bash
+rebrew binary imports list --json
+rebrew binary imports list --offset 20 --limit 10 --json
+```
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |
+| `--limit` | int | unlimited | Maximum imports to list (`0` = none) |
+| `--offset` | int | `0` | Skip this many imports before listing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary imports mark`

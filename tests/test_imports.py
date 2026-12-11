@@ -288,6 +288,30 @@ class TestImportsCli:
         # VAs are hex strings, consistent with every other rebrew JSON.
         assert all(s["va"].startswith("0x") for s in payload["stubs"])
         assert all(str(i["iat_va"]).startswith("0x") for i in payload["imports"])
+        assert payload["count"] == len(payload["imports"])
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
+
+    def test_json_paginates_imports(self, pe_path: Path) -> None:
+        from rebrew.binary.imports import app
+
+        full = CliRunner().invoke(app, ["list", "--json", str(pe_path)])
+        assert full.exit_code == 0, full.output
+        all_imports = cli_payload(full)["imports"]
+        assert len(all_imports) >= 2
+        result = CliRunner().invoke(
+            app, ["list", "--json", "--offset", "0", "--limit", "1", str(pe_path)]
+        )
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["count"] == len(all_imports)
+        assert payload["offset"] == 0
+        assert payload["limit"] == 1
+        assert payload["truncated"] is True
+        assert payload["imports"] == all_imports[:1]
+        # Stubs stay unpaged beside the page.
+        assert payload["stubs"] == cli_payload(full)["stubs"]
 
     def test_a_tail_jump_through_a_slot_is_not_a_stub(self, tmp_path: Path) -> None:
         """MSVC's getSystemCP ends two branches with ``jmp [GetOEMCP]`` and
@@ -995,7 +1019,12 @@ class TestImportsMark:
         payload = imports_payload(pe_path)
         result = CliRunner().invoke(app, ["list", "--json", str(pe_path)])
         assert result.exit_code == 0
-        assert payload == cli_payload(result)
+        cli = cli_payload(result)
+        # imports_payload is the unpaged payload; the CLI adds pagination fields.
+        assert {k: cli[k] for k in payload} == payload
+        assert cli["offset"] == 0
+        assert cli["limit"] is None
+        assert cli["truncated"] is False
         assert any(i["name"] == "MessageBoxA" for i in payload["imports"])
         assert all(s["va"].startswith("0x") for s in payload["stubs"])
         assert all(str(i["iat_va"]).startswith("0x") for i in payload["imports"])
@@ -1004,10 +1033,24 @@ class TestImportsMark:
         stubs = find_import_stubs(pe_path)
         assert imports_payload(pe_path, stubs)["stubs"] == imports_payload(pe_path)["stubs"]
 
+    def test_paging_limits_import_rows(self, pe_path: Path) -> None:
+        """Offset/limit page imports; count stays total; stubs stay full."""
+        full = imports_payload(pe_path)
+        assert full["count"] >= 2
+        paged = imports_payload(pe_path, offset=0, limit=1)
+        assert paged["count"] == full["count"]
+        assert paged["imports"] == full["imports"][:1]
+        assert paged["stubs"] == full["stubs"]
+
     def test_non_pe_yields_empty_lists(self, tmp_path: Path) -> None:
         path = tmp_path / "not_a_pe.bin"
         path.write_bytes(b"\x00" * 64)
-        assert imports_payload(path) == {"binary": str(path), "imports": [], "stubs": []}
+        assert imports_payload(path) == {
+            "binary": str(path),
+            "count": 0,
+            "imports": [],
+            "stubs": [],
+        }
 
 
 # ---------------------------------------------------------------------------

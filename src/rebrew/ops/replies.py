@@ -830,6 +830,8 @@ class ImportStub(TypedDict):
 
 
 class ImportsReply(TypedDict):
+    # Unpaged import total; the CLI may page ``imports`` while this stays full.
+    count: int
     imports: list[ImportEntry]
     stubs: list[ImportStub]
 

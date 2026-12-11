@@ -22,8 +22,12 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
+    page_truncated,
     require_config,
+    require_non_negative,
     resolve_binary_arg,
+    truncated_notice,
 )
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.import_table import find_import_stubs, parse_imports, read_imports
@@ -34,21 +38,34 @@ lazy from rebrew.utils import pe_name_token, read_source_text, untrusted_ident, 
 def imports_payload(
     binary_path: Path,
     stubs: dict[int, str] | None = None,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Build the ``--json`` payload for ``rebrew binary imports list``.
 
     Combines :func:`parse_imports` with the ``jmp dword ptr [iat]`` stub map
     *stubs* (computed via :func:`find_import_stubs` when omitted) into the
-    exact object ``rebrew binary imports list --json`` prints: one record per imported API
-    with a hex ``iat_va`` string and an ``ordinal`` (null when the import is by
-    name), a nullable hex ``hint_name_rva`` for PE named imports, and one stub
-    record per detected import thunk with a hex ``va`` string.  An unrecognized or unparseable binary
-    yields empty ``imports`` / ``stubs`` lists, never an exception.
+    importable object behind ``rebrew binary imports list --json``: one record
+    per imported API with a hex ``iat_va`` string and an ``ordinal`` (null when
+    the import is by name), a nullable hex ``hint_name_rva`` for PE named
+    imports, and one stub record per detected import thunk with a hex ``va``
+    string.  *offset* / *limit* page the import rows (sorted by ``iat_va``, as
+    the text list); ``count`` stays the unpaged total while stubs stay full.
+    The CLI adds ``offset`` / ``limit`` / ``truncated`` around this payload.
+    An unrecognized or unparseable binary yields empty ``imports`` / ``stubs``
+    lists, never an exception.
     """
     if stubs is None:
         stubs = find_import_stubs(binary_path)
+    ordered = sorted(parse_imports(binary_path), key=lambda i: i["iat_va"])
+    total = len(ordered)
+    paged = ordered[offset:]
+    if limit is not None:
+        paged = paged[:limit]
     return {
         "binary": str(binary_path),
+        "count": total,
         "imports": [
             {
                 "dll": i["dll"],
@@ -59,7 +76,7 @@ def imports_payload(
                     f"0x{i['hint_name_rva']:08x}" if i.get("hint_name_rva") is not None else None
                 ),
             }
-            for i in parse_imports(binary_path)
+            for i in paged
         ],
         # Stub VAs as hex strings (matching every other rebrew JSON)
         # instead of decimal stringified dict keys.
@@ -236,6 +253,9 @@ def inspect_imports(
     json_output: bool = False,
     target: str | None = None,
     rebind_retired: bool = False,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> None:
     """Scan a binary's import table and report its imported APIs."""
     cfg: Any = None
@@ -271,7 +291,20 @@ def inspect_imports(
         )
 
     if json_output:
-        json_print(imports_payload(binary, stubs))
+        payload = imports_payload(binary, stubs, offset=offset, limit=limit)
+        paged = payload["imports"]
+        truncated = page_truncated(payload["count"], offset, len(paged))
+        json_print(
+            {
+                "binary": payload["binary"],
+                "count": payload["count"],
+                "offset": offset,
+                "limit": limit,
+                "truncated": truncated,
+                "imports": paged,
+                "stubs": payload["stubs"],
+            }
+        )
         return
 
     if dry_run:
@@ -282,8 +315,23 @@ def inspect_imports(
     if not imports:
         console.print(f"[yellow]No import table found in {binary}.[/]")
         return
-    console.print(f"[bold]{len(imports)}[/] imported APIs from [bold]{untrusted_ident(binary)}[/]:")
-    for rec in sorted(imports, key=lambda r: r["iat_va"]):
+    ordered = sorted(imports, key=lambda r: r["iat_va"])
+    total = len(ordered)
+    paged_imports = ordered[offset:]
+    if limit is not None:
+        paged_imports = paged_imports[:limit]
+    if page_truncated(total, offset, len(paged_imports)):
+        console.print(
+            truncated_notice(
+                len(paged_imports),
+                total,
+                offset,
+                limit,
+                hint="increase --limit or omit it for all",
+            )
+        )
+    console.print(f"[bold]{total}[/] imported APIs from [bold]{untrusted_ident(binary)}[/]:")
+    for rec in paged_imports:
         if rec["name"]:
             console.print(
                 f"  0x{rec['iat_va']:08x}  {untrusted_text(rec['name']):30s}  "
@@ -303,15 +351,35 @@ def inspect_imports(
 
 @app.command(
     "list",
-    epilog=("[bold]Examples:[/bold]\n\n  rebrew binary imports list --json\n\n"),
+    epilog=(
+        "[bold]Examples:[/bold]\n\n"
+        "  rebrew binary imports list --json\n\n"
+        "  rebrew binary imports list --offset 20 --limit 10 --json\n\n"
+    ),
 )
 def list_imports(
     binary: Path | None = typer.Argument(None, help="Binary path (default: project target)"),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Maximum imports to list (0 = none; omitted = unlimited)"
+    ),
+    offset: int = typer.Option(0, "--offset", help="Skip this many imports before listing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """List imported APIs and detected forwarding stubs."""
-    inspect_imports(binary=binary, json_output=json_output, target=target)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
+    limit_val = (
+        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
+        if limit is not None
+        else None
+    )
+    inspect_imports(
+        binary=binary,
+        json_output=json_output,
+        target=target,
+        offset=offset_val,
+        limit=limit_val,
+    )
 
 
 @app.command(

@@ -204,6 +204,16 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
     assert extract_list["cardinality"] == "unbounded"
     assert extract_list["pagination"] == command["pagination"]
     assert {field["name"] for field in extract_list["output_fields"]} == {"va", "size", "name"}
+    imports_list = _commands(schema_document)["binary imports list"]
+    assert imports_list["cardinality"] == "unbounded"
+    assert imports_list["pagination"] == command["pagination"]
+    assert {field["name"] for field in imports_list["output_fields"]} == {
+        "dll",
+        "name",
+        "iat_va",
+        "ordinal",
+        "hint_name_rva",
+    }
     data_list = _commands(schema_document)["data list"]
     assert data_list["cardinality"] == "unbounded"
     assert data_list["pagination"] == command["pagination"]
