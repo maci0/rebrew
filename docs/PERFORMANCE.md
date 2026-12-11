@@ -580,7 +580,7 @@ imports). All 51 output files, compressed sidecars included, matched byte
 for byte. Across 21 alternating pairs of fresh processes regenerating
 the same site after three warm-ups on CPU 11, elapsed p50 / p95 rose from
 1.676 / 2.417 s to 1.765 / 2.696 s. Median child CPU rose from 1.111 to
-1.138 s. A separate `perf stat -e instructions:u,task-clock` run on CPU 12
+1.138 s. A separate `PYTHONOPTIMIZE=0 perf stat -e instructions:u,task-clock` run on CPU 12
 counted 8.677 billion user instructions before and 8.426 billion after
 (seven paired regenerations after one warm-up).
 
@@ -644,7 +644,7 @@ unchanged.
 
 Baseline `3e0839ed`; Linux 7.3.6, Ryzen 9 9950X, CPython 3.15.2, pytest
 9.2.0, xdist 3.8.0. Focused results are medians of five runs after one
-warm-up. `getrusage` recorded child CPU and peak RSS; `perf stat -e
+warm-up. `getrusage` recorded child CPU and peak RSS; `PYTHONOPTIMIZE=0 perf stat -e
 instructions:u` counted retired instructions for the layering command on
 CPU 13. Candidate tests ran on CPU 12 with local fixtures, real loopback
 HTTP and external networking disabled.
@@ -1311,7 +1311,7 @@ taskset -c 0-7 .venv/bin/python -m pytest -q -n 8 --dist worksteal \
 
 The command needs `phaseprobe.py`, the out-of-tree phase recorder from the
 original sample directory, on the import path; the gates above use only
-checked-in tests. CPU counts use `perf stat -e task-clock:u,instructions:u`.
+checked-in tests. CPU counts use `PYTHONOPTIMIZE=0 perf stat -e task-clock:u,instructions:u`.
 Per-test percentiles include setup and teardown and are medians of run
 percentiles. Phase durations sum across workers; collection is the longest
 worker.
@@ -1407,7 +1407,7 @@ Eight xdist workers work-stole on CPUs 0–15. A pytest hook recorded each
 item's setup, call and teardown and per-worker collection. Per-test
 percentiles include all three phases; phase totals sum across workers;
 collection is the longest worker. Wall covers process start to exit. CPU
-is `getrusage(RUSAGE_CHILDREN)`, instructions `perf stat -e
+is `getrusage(RUSAGE_CHILDREN)`, instructions `PYTHONOPTIMIZE=0 perf stat -e
 instructions:u`; Docker daemon work is outside both. Medians of three runs
 after warm-up, with other builds and rendering on the host, so the work
 counts below give the attributable savings. To reproduce the runner and
@@ -1724,7 +1724,7 @@ Profiles used Python 3.15.2, pytest 9.2.0 and xdist 3.8.0 on a Ryzen 9
 9950X. Each side ran once to warm caches, then three times with
 `taskset -c 0-15 .venv/bin/pytest -q -n 8 --dist worksteal`. A pytest
 probe recorded collection and the setup, call and teardown reports.
-`perf stat -e instructions:u` counted retired user instructions, and
+`PYTHONOPTIMIZE=0 perf stat -e instructions:u` counted retired user instructions, and
 `getrusage(RUSAGE_CHILDREN)` counted CPU time for the runner and its children.
 Work done by the Docker daemon is outside those counters. Each full run
 reported 16,745 passes and 47 skips.

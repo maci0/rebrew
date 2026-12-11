@@ -97,7 +97,12 @@ _PROFILING_OPTIMIZED_RECIPE_RE = re.compile(
     r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
 )
 _PROFILING_TIMED_RE = re.compile(
-    r"perf\s+(?:stat|record)\b[^`]*?"
+    # A bare ``perf stat``/``record`` or ``hyperfine`` invocation fragment
+    # naming no timed command still prescribes the tool: copied with its
+    # flags it inherits an ambient ``PYTHONOPTIMIZE=1`` with no bench
+    # refusal in between, so the fragment line itself must pin standard.
+    r"\bperf\s+(?:stat|record)\b|\bhyperfine\b(?!\s+\d)"
+    r"|perf\s+(?:stat|record)\b[^`]*?"
     r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
     r"(?:\S*/(?:python3?(?:\.\d+)*|pytest|rebrew)\b|rebrew\b|python3?(?:\.\d+)*\b|uv\b))"
     r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
@@ -7478,13 +7483,16 @@ unshare() {
         and need no pin; the bare slipcover spelling and the
         pyproject comment now pin standard mode on the line.
         Bench and pytest runners refuse ``-O`` fail-closed, so their
-        lines need no pin; prose ``perf stat`` naming no command and no
-        timed table (``counted retired instructions``) is not a recipe,
-        and prose about holding time is not a ``time`` recipe (only
-        command-position ``time`` counts). A fragment naming its timed
+        lines need no pin; prose about holding time is not a ``time``
+        recipe (only command-position ``time`` counts). A ``perf stat``
+        or ``hyperfine`` fragment naming no timed command (``counted
+        retired instructions``) is still an invocation a reader copies
+        with its flags, inheriting an ambient ``PYTHONOPTIMIZE=1`` with
+        no refusal in between, so it needs the pin on the fragment line
+        too; a version listing (``hyperfine 2.0.0``) names no invocation
+        and stays clean. A fragment naming its timed
         command (``on `rebrew status```) or a timed table (``-r 15``
-        beside ``same host:``) is a recipe and needs the pin on the
-        fragment line. An
+        beside ``same host:``) likewise needs the pin. An
         ``export ... PYTHONOPTIMIZE=0`` above a loop counts for the
         loop body only until a later ``export ... PYTHONOPTIMIZE=[12]``
         assignment replaces it. Packaged skills join the scanned
@@ -11465,6 +11473,13 @@ class TestBenchBuildModeGate:
             "time -o out -v python x.py\n"
             "time -o out python -m pytest tests/\n"
             "PYTHONOPTIMIZE=0 time -o out python x.py\n"
+            # Bare tool fragments naming no timed command are invocations
+            # a reader copies with flags; they need the pin too. A
+            # version listing names no invocation and stays clean.
+            "`perf stat -e instructions:u` counted retired instructions\n"
+            "hyperfine --runs 3 '.venv/bin/rebrew status'\n"
+            "`PYTHONOPTIMIZE=0 perf stat -e instructions:u` counted\n"
+            "hyperfine 2.0.0 installed\n"
             "command -v time rebrew status\n"
             "time is a shell keyword\n",
             encoding="utf-8",
@@ -11472,7 +11487,7 @@ class TestBenchBuildModeGate:
         offenders = [
             line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
         ]
-        assert len(offenders) == 20, offenders
+        assert len(offenders) == 22, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
