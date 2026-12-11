@@ -176,18 +176,25 @@ def _is_call_target(binary: Path, va: int) -> bool:
             continue
         data = info.data[section.file_offset : section.file_offset + sec_len]
         if np is not None:
-            if sec_len < 5:
-                continue
-            arr = np.frombuffer(data, dtype=np.uint8)
-            e8_pos = np.flatnonzero(arr[:-4] == 0xE8)
-            if e8_pos.size == 0:
-                continue
-            # Compute rel32 target for every 0xE8 byte in C/NumPy.
-            rel_bytes = np.lib.stride_tricks.sliding_window_view(arr, 4)[e8_pos + 1]
-            rels = rel_bytes.copy().view("<i4").ravel().astype(np.int64)
-            targets = (section.va + e8_pos.astype(np.int64) + 5 + rels) & addr_mask
-            if not np.any(targets == va_masked):
-                continue
+            # Skip hint only: a 64-bit all-ones Python mask overflows
+            # ``int64 & mask``, and a VA outside int64 must not abort the scan.
+            try:
+                if sec_len < 5:
+                    continue
+                arr = np.frombuffer(data, dtype=np.uint8)
+                e8_pos = np.flatnonzero(arr[:-4] == 0xE8)
+                if e8_pos.size == 0:
+                    continue
+                # rel32 targets for every 0xE8; mask in uint64 so x86-64 works.
+                rel_bytes = np.lib.stride_tricks.sliding_window_view(arr, 4)[e8_pos + 1]
+                rels = rel_bytes.copy().view("<i4").ravel().astype(np.int64)
+                targets = (section.va + e8_pos.astype(np.int64) + 5 + rels).astype(
+                    np.uint64
+                ) & np.uint64(addr_mask)
+                if not np.any(targets == np.uint64(va_masked)):
+                    continue
+            except (OverflowError, ValueError, TypeError):
+                pass
         # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
         # An undecodable byte ends the section's scan, as one md.disasm pass
         # would: past it no instruction boundary is known (a false-negative limit).
