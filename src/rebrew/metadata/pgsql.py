@@ -576,12 +576,17 @@ class PgsqlStore:
                     pooled = None
                 if pooled is None:
                     pooled = driver.connect(self.dsn, connect_timeout=30, autocommit=True)
+                    # statement_timeout bounds one statement; idle_in_transaction
+                    # bounds a writer stuck on an advisory lock (which
+                    # statement_timeout cannot: no statement runs while waiting).
                     pooled.execute("SET statement_timeout = '30s'")
+                    pooled.execute("SET idle_in_transaction_session_timeout = '30s'")
                     readers[self.identity] = pooled
                 yield cast("Connection[tuple[str | int, ...]]", pooled)
                 return
             with driver.connect(self.dsn, connect_timeout=30, autocommit=True) as connection:
                 connection.execute("SET statement_timeout = '30s'")
+                connection.execute("SET idle_in_transaction_session_timeout = '30s'")
                 yield cast("Connection[tuple[str | int, ...]]", connection)
         except driver.OperationalError as exc:
             # Chain the exception type, not its message (may hold DSN/password

@@ -518,7 +518,10 @@ def test_dead_pooled_connection_is_dropped_and_reconnected(
     # and replaced once, while a live handle is reused untouched.
     with pgsql.reading():
         with store._connection() as live:
-            assert live.executed == ["SET statement_timeout = '30s'"]
+            assert live.executed == [
+                "SET statement_timeout = '30s'",
+                "SET idle_in_transaction_session_timeout = '30s'",
+            ]
         with store._connection() as pooled:
             assert pooled is live
             pooled.closed = True
