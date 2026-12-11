@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `make c-fast`'s -O0 object compile carries `-Walloca` and `-Wstack-protector` again, matching `c-unoptimized-check`, and the shipped helper build plus `tools/c_compile_cost.py` carry `-Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object` with the Makefile C gates, so the edit loop and compile-cost check cannot pass a cheaper warning set than CI.
+
 ## [6.144.0] - 2026-12-10
 
 - **Changed:** the concurrent `rebrew toolchain vendor` test releases the first run only once the install lock has refused the second (or, with no lock, once the second reaches the extract), and checks both runs take the per-host file lock. It still passed 3 runs in 10 with both locks as no-ops: it released the first run when the second merely reached a lock, so the first could finish before the second checked the tree. (D-engines16-608)

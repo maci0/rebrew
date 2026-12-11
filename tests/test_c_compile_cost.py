@@ -51,7 +51,9 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     # Measure what the gates and shipped helper pay: every -W flag in
     # compiler/unshare.py (except linker -Wl, spellings; this tool compiles -c)
     # plus -Werror/-U_FORTIFY_SOURCE, so warning-pass cost cannot hide behind
-    # a -Wall-only measurement.
+    # a -Wall-only measurement. The Makefile -O0 gate and c-fast compile
+    # recipe must stay in the same set, or the edit loop / cost check
+    # prices a cheaper pass than CI and the helper build.
     unshare = (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
     shipped = {
         token.strip('",')
@@ -63,6 +65,27 @@ def test_measured_flags_match_shipped_warning_set() -> None:
     measured |= {token.strip('",') for token in tool.split() if token.strip('",').startswith("-W")}
     assert shipped <= measured
     assert "-U_FORTIFY_SOURCE" in tool
+    makefile = MAKEFILE.read_text(encoding="utf-8")
+    unopt_recipe = makefile.split("\nc-unoptimized-check:", 1)[1].split(
+        "\nc-optimized-check:", 1
+    )[0]
+    gate_warnings = {
+        token
+        for token in unopt_recipe.replace("\\\n", " ").split()
+        if token.startswith("-W") and not token.startswith("-Wl,")
+    }
+    assert gate_warnings <= measured
+    fast_compile = makefile.split("\nc-fast:", 1)[1].split(
+        "\n# Per-source compile cost", 1
+    )[0]
+    # First cc -O0 -c line only (the object compile), not the thinner link smoke.
+    fast_obj = fast_compile.split("cc -O0", 1)[1].split(" -c ", 1)[0]
+    fast_warnings = {
+        token
+        for token in fast_obj.replace("\\\n", " ").split()
+        if token.startswith("-W") and not token.startswith("-Wl,")
+    }
+    assert gate_warnings <= fast_warnings
 
 
 def _padding(count: int) -> str:

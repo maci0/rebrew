@@ -6362,6 +6362,10 @@ unshare() {
         assert " -O1" not in recipe and " -O2" not in recipe, recipe
         assert "cp " not in recipe and "install " not in recipe, recipe
         assert "compiler/cache" not in recipe
+        # Object compile must carry the same -Walloca/-Wstack-protector the
+        # -O0 gate uses, or the edit loop accepts what CI rejects.
+        obj = recipe.split("cc -O0", 1)[1].split(" -c ", 1)[0]
+        assert "-Walloca" in obj and "-Wstack-protector" in obj, obj
 
     def test_c_compile_cost_records_per_source_cpu(self) -> None:
         """Per-source C compile cost must be recorded, not guessed.
