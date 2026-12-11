@@ -385,9 +385,17 @@ class TestRenderers:
                 "symbol": "FuncA",
             }
         }
-        for result in (render_mermaid(nodes, []), render_dot(nodes, [])):
+        mermaid, dot = render_mermaid(nodes, []), render_dot(nodes, [])
+        # Each renderer has its own escape, and the other renderer's escape
+        # in the wrong output would still close the label there: a Mermaid
+        # label carrying \" ends the quoted string and the javascript: URL
+        # becomes a live attribute again (and vice versa for DOT).
+        for result in (mermaid, dot):
             assert 'URL="javascript' not in result
-            assert "&quot;" in result or '\\"' in result
+        # Pin the escaped label text itself, not the whole document: the
+        # Mermaid header legitimately carries \" in its theme JSON.
+        assert "EXACT&quot;, URL=&quot;javascript:alert(1)" in mermaid
+        assert 'EXACT\\", URL=\\"javascript:alert(1)' in dot
 
     def test_carriage_return_is_folded_out_of_a_dot_label(self) -> None:
         """A CR is a line break to some renderers; DOT folds both."""
@@ -582,8 +590,12 @@ class TestRenderers:
 
 class TestEdgeCases:
     def test_sanitize_id_empty_fallback(self) -> None:
-        node_id = _sanitize_id("!!!")
-        assert node_id.startswith("n_node_")
+        # Exact: a fallback prefix alone also passes "n_node_<anything>",
+        # including a constant suffix that collides every all-punctuation
+        # name onto one graph node.
+        assert _sanitize_id("!!!") == "n_node_000000c6"
+        assert _sanitize_id("") == "n_node_00000000"
+        assert _sanitize_id("!!!") != _sanitize_id("???")
 
     def test_extract_callees_unreadable(self, tmp_path) -> None:
         missing = tmp_path / "missing.c"
@@ -593,7 +605,10 @@ class TestEdgeCases:
         res1 = _sanitize_id("func_a")
         res2 = _sanitize_id("func_a")
         assert res1 == res2
-        assert res1.startswith("n_func_a_")
+        # Exact hash suffix: a prefix check passes any (or a constant)
+        # suffix, letting "func_a" and "func_b" collapse onto one node.
+        assert res1 == "n_func_a_00000847"
+        assert _sanitize_id("func_b") != res1
 
 
 class TestBinaryCallEdges:

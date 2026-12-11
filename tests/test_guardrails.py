@@ -146,12 +146,14 @@ class TestSafeWriteBack:
         entry = get_entry(tmp_path, 0x10008880, module="SERVER")
         assert entry["status"] == "RELOC"
 
-    def test_backup_created(self, tmp_path: Path) -> None:
-        _write_c(tmp_path, "func.c", VALID_HEADER)
+    def test_no_backup_file_created(self, tmp_path: Path) -> None:
+        # Name matches its assertion: this pins the *absence* of a .bak
+        # file. "test_backup_created" with `assert not bak.exists()` also
+        # passed a build that created the backup under any other name.
+        before = _write_c(tmp_path, "func.c", VALID_HEADER).read_bytes()
         update_source_status(tmp_path, "RELOC", "SERVER", 0x10008880)
-        # No .bak file created; status lives in metadata, not file
-        bak = tmp_path / "func.c.bak"
-        assert not bak.exists()
+        assert not (tmp_path / "func.c.bak").exists()
+        assert (tmp_path / "func.c").read_bytes() == before
 
     def test_reparseable_after_update(self, tmp_path: Path) -> None:
         p = _write_c(tmp_path, "func.c", VALID_HEADER)

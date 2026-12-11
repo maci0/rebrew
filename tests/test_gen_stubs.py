@@ -2195,6 +2195,7 @@ def test_concurrent_run_builds_do_not_corrupt_cmake_and_exclude(tmp_path: Path) 
         thread.start()
     for thread in threads:
         thread.join(timeout=30)
+        assert not thread.is_alive(), "a build thread did not finish within 30s"
     assert not errors, errors
     assert cmake.read_text(encoding="utf-8") == 'set(LINK_STUBS "link_stubs.c")\n'
     assert stub.read_text(encoding="utf-8") == "int something = 1;\n"

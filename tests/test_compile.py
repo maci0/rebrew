@@ -2971,9 +2971,11 @@ class TestPrecompileBatchParallel:
                 bytes_by_jobs[jobs] = got
             finally:
                 cleanup_batch_obj_dirs(only=reported)
-        assert seen_by_jobs[2] == seen_by_jobs[1] or sorted(seen_by_jobs[2]) == sorted(
-            seen_by_jobs[1]
-        )
+        # Serial (jobs=1) staging order is deterministic; the banded run
+        # may complete groups in either order, but both must stage the
+        # same groups. Byte equality (below) is order-independent.
+        assert seen_by_jobs[1] == [("a.c", "shared.c"), ("b.c", "shared.c")]
+        assert sorted(seen_by_jobs[2]) == sorted(seen_by_jobs[1])
         assert bytes_by_jobs[2] == bytes_by_jobs[1]
 
 

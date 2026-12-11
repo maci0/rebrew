@@ -741,10 +741,13 @@ class TestSplitCliErrors:
             app, ["--va", "0x10001000", "--json", "--force", str(tmp_path / "multi.c")]
         )
         assert first.exit_code == 0
-        assert (
-            not (tmp_path / "multi.c").is_file()
-            or "_func_a" not in (tmp_path / "multi.c").read_text()
-        )
+        # The other function stays: the source survives with exactly the
+        # remainder. An `or` here also passes a split that left the source
+        # untouched (func_a still present) or deleted it outright, losing
+        # func_b -- both break the rerun-convergence premise below.
+        remainder = (tmp_path / "multi.c").read_text(encoding="utf-8")
+        assert "_func_a" not in remainder
+        assert "func_b" in remainder
         out_before = (tmp_path / "multi_c" / "func_a.c").read_bytes()
 
         rerun = runner.invoke(
