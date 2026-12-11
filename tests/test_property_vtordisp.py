@@ -146,6 +146,10 @@ def _code_with_cut(draw: st.DrawFn) -> tuple[bytes, int]:
 
 @settings(max_examples=100, deadline=None)
 @given(_code_with_cut(), st.integers(min_value=0, max_value=0x10000))
+# Pin a full thunk inside the cut: drawn code usually plants nothing (or the
+# cut lands before it), so without this example the loop below can pass over
+# an empty truncated scan and never exercise the EOF-drop boundary.
+@example((b"\x90" * 4 + b"\x2b\x49\xf0\xe9\x00\x01\x00\x00", 12), 0)
 def test_truncation_never_invents_a_thunk(drawn: tuple[bytes, int], base: int) -> None:  # type: ignore[misc]
     """A shape cut short by EOF is dropped, not decoded from a short buffer.
 

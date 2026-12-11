@@ -370,7 +370,9 @@ class TestSecurityChecklist:
         ]
 
     def test_each_item_carries_enabled_and_flag(self) -> None:
-        for item in _security(_fake_pe()).values():
+        checklist = _security(_fake_pe())
+        assert checklist, "_security returned no items; per-item shape check would be vacuous"
+        for item in checklist.values():
             assert set(item) == {"enabled", "flag", "flag_name"}
 
     def test_dllc_bits_map_to_items(self) -> None:

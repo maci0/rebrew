@@ -11,7 +11,7 @@ list must be sorted, and no name may be reported twice.
 from __future__ import annotations
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.binary.crypto_scan import (
@@ -110,12 +110,19 @@ def test_name_findings_report_each_name_once(  # type: ignore[misc]
 
 @given(st.text(max_size=32), st.text(max_size=32))
 @settings(max_examples=200, deadline=None)
+# Pin a name-shaped draw: arbitrary hostile text almost never matches a
+# pattern (0/300 seeded draws), so without this example the loop below
+# asserts nothing and a matcher that dropped every finding would pass.
+@example("CryptEncrypt", "f")
+@example("x", "EVP_aes_256_cbc")
 def test_name_findings_survive_hostile_names(import_name: str, function_name: str) -> None:  # type: ignore[misc]
     """Control characters, markup, and regex metacharacters in a symbol name are
     either matched as a plain substring or ignored — never interpreted."""
     findings = name_findings([{"name": import_name}], [function_name])
     for finding in findings:
         assert finding["name"] in (import_name, function_name)
+    if import_name.startswith("Crypt") or function_name.startswith("EVP_"):
+        assert findings, f"plain crypto name not reported: {(import_name, function_name)!r}"
 
 
 def test_empty_sections_yield_nothing() -> None:

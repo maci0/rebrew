@@ -29,7 +29,7 @@ import re
 import struct
 from typing import Any
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.data.layout import c_type_size, estimate_type_size, hex_list, typed_array_literal
@@ -369,6 +369,10 @@ def test_dispatch_tables_clamp_a_section_that_runs_past_eof(  # type: ignore[mis
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=512))
+# Pin a blob that actually yields a table: pure random bytes almost never
+# contain a run of in-range slots (0/300 seeded draws), so without this
+# example the loop below asserts nothing over the reported tables.
+@example(struct.pack("<I", 0x1000) * 8)
 def test_dispatch_tables_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes against a plausible section map raise nothing."""
     sections = {
