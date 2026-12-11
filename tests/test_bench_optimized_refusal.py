@@ -1,6 +1,7 @@
 """Every benchmark runner refuses an optimized (``-O``) interpreter."""
 
 import sys
+from pathlib import Path
 lazy from types import ModuleType
 
 import pytest
@@ -24,6 +25,20 @@ _RUNNERS: list[tuple[ModuleType, bool, list[str]]] = [
     (bench_perf10_workflow, True, []),
     (bench_source_scans, False, ["struct_scan"]),
 ]
+
+
+def test_every_bench_runner_is_pinned() -> None:
+    # ``_RUNNERS`` is a hand-kept list: a new ``tools/bench_*.py`` runner
+    # would time shipped code with no ``-O`` refusal pin, and a dropped
+    # entry loses its pin silently. Disk decides: every bench runner
+    # file under ``tools/`` must appear in ``_RUNNERS`` by module name.
+    root = Path(__file__).resolve().parents[1]
+    on_disk = {p.stem for p in (root / "tools").glob("bench_*.py")}
+    pinned = {module.__name__.rsplit(".", 1)[-1] for module, _takes, _argv in _RUNNERS}
+    assert on_disk == pinned, (
+        f"bench runners on disk {sorted(on_disk)} != pinned {sorted(pinned)}; "
+        "add the new runner to _RUNNERS (its argv shape decides takes_argv)"
+    )
 
 
 @pytest.mark.parametrize(

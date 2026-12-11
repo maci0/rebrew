@@ -9314,14 +9314,21 @@ class TestBenchBuildModeGate:
     _C_INSTRUMENTED = re.compile(
         r"-fsanitize(?:=|\s|$)|--coverage\b|-fprofile\b|-ftest-coverage\b|-fcoverage-mapping\b|-flto(?:=|\s|$)|-finstrument-functions\b|(?:^|[\s\"'])-pg(?=[\s\"']|$)|(?:^|[\s\"'])-g[A-Za-z0-9-]*(?=[\s'\"]|$)"
     )
-    # A command taking a figure: shell ``time``, ``perf``, ``hyperfine``
-    # or the compiler's own ``-ftime-*`` report. Shared by the unix-C
-    # scan below and the MSVC/CMake timed-compile scan.
+    # A command taking a figure: shell ``time``, ``perf``, ``hyperfine``,
+    # the compiler's own ``-ftime-*`` report, or a ``timeout``/``nice``/
+    # ``taskset`` wrapper ahead of a unix-cc driver (``timeout 60 cc -O0
+    # foo.c`` prices that compile the way ``time cc …`` does, but named no
+    # ``time``/``perf``/``hyperfine`` token and read clean). The wrapper
+    # arm requires the driver within four tokens, so prose naming the
+    # wrappers and untimed ``sudo cc`` stay clean; classification below
+    # (last ``-O`` token, hardening set) still decides shipped vs wrong.
+    # Shared by the unix-C scan below and the MSVC/CMake timed-compile scan.
     _TIMED = re.compile(
         # ``sh -c 'time cc …'`` runs the timed command inside a nested
         # shell: a quote before the keyword opens that nested command.
         r"(?:^|[\s`;(]|command\s+|['\"])(?:\\?time(?:\s+-p)?\s+|/usr/bin/time(?:\s+-p)?\s+)"
         r"|\bperf\s+(?:stat|record)\b|\bhyperfine\b|-ftime-(?:report|trace)"
+        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cc|gcc|clang)(?:\+\+)?\b"
     )
     _EXPORT_PYOPT = re.compile(
         r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
@@ -9671,7 +9678,12 @@ class TestBenchBuildModeGate:
             # untimed recipes and prose stay clean.
             _cl = None
             _is_timed = (
-                "time" in line or "perf" in line or "hyperfine" in line
+                "time" in line
+                or "perf" in line
+                or "hyperfine" in line
+                or "timeout" in line
+                or "nice" in line
+                or "taskset" in line
             ) and self._TIMED.search(line) is not None
             if _is_timed:
                 _cl = self._CL_DRIVER.search(line)
@@ -10762,6 +10774,42 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 13, offenders
+
+    def test_offenders_catch_timeout_nice_taskset_timed_cc_wrong_mode(self, tmp_path: Path) -> None:
+        # A bare ``timeout``/``nice``/``taskset`` wrapper ahead of a
+        # unix-cc driver prices that compile the way ``time cc …`` does
+        # (``timeout 60 cc -O0 foo.c``) without naming any
+        # ``time``/``perf``/``hyperfine`` token, so it read clean while
+        # its cost could stand in for shipped-mode compile cost. The
+        # wrapper arm requires the driver nearby; shipped ``-O2``, a
+        # full-hardening shipped-helper compile, a standard bench
+        # runner, an untimed compile, wrapper prose, and
+        # ``timeout-minutes:`` stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "timeout 60 cc -O0 -c foo.c\n"
+            "timeout -k 5 60 cc -O0 -c foo.c\n"
+            "timeout --signal=KILL 60 cc -O0 -c foo.c\n"
+            "nice cc -O0 -c foo.c\n"
+            "nice -n 10 cc -O0 -c foo.c\n"
+            "nice --adjustment=10 cc -O0 -c foo.c\n"
+            "taskset -c 0 cc -O0 -c foo.c\n"
+            "taskset -c 0-3 cc -O0 -c foo.c\n"
+            "taskset --cpu-list 0 cc -O0 -c foo.c\n"
+            "timeout 60 cc -O2 -c src/rebrew/compiler/unshare_runner.c\n"
+            "timeout 60 cc -O2 -c foo.c\n"
+            "timeout 60 cc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE"
+            " -fcf-protection -c src/rebrew/compiler/unshare_runner.c\n"
+            "nice -n 10 cc -O2 -c foo.c\n"
+            "timeout 60 python tools/bench_hotpaths.py --json\n"
+            "cc -O0 -c foo.c\n"
+            "sudo cc -O0 -c foo.c\n"
+            "It takes timeout or nice to compile foo.c at -O0.\n"
+            "timeout-minutes: 60\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 10, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
