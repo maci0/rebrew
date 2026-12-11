@@ -76,5 +76,9 @@ class SequenceMatcherWithPins:
                     self._opcodes.append(DiffOpcode("equal", a0 + ai, a0 + i, b0 + bj, b0 + j))
 
     def get_opcodes(self) -> list[DiffOpcode]:
-        """The pin-partitioned opcodes (difflib-compatible shape)."""
-        return self._opcodes
+        """The pin-partitioned opcodes (difflib-compatible shape).
+
+        A copy: callers must not mutate the matcher's cached list, which
+        other workers reading this shared matcher would then see torn.
+        """
+        return list(self._opcodes)
