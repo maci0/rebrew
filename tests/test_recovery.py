@@ -1262,7 +1262,7 @@ def test_backup_and_restore_accept_relative_paths(
 
 def _downgrade_to_v7(database: Path) -> None:
     """Rewrite *database* in the schema-v7 layout an earlier release's backup carries."""
-    from rebrew.metadata.sqlite import _INDEX_DDLS, _ROOT_INDEX_DDL, _V6_DDL
+    from rebrew.metadata.sqlite import _ROOT_INDEX_DDL, _V6_DDL, _V10_TAIL_DDLS
 
     database.chmod(0o644)
     with closing(sqlite3.connect(database, isolation_level=None)) as connection:
@@ -1273,7 +1273,7 @@ def _downgrade_to_v7(database: Path) -> None:
             "SELECT id, path, revision, content FROM v8"
         )
         connection.execute("DROP TABLE v8")
-        for ddl in (*_INDEX_DDLS, _ROOT_INDEX_DDL):
+        for ddl in (*_V10_TAIL_DDLS, _ROOT_INDEX_DDL):
             connection.execute(ddl)
         connection.execute("PRAGMA user_version = 7")
     database.chmod(0o444)
@@ -1311,7 +1311,7 @@ def test_schema_v7_backup_verifies_and_restores(
     assert result.exit_code == 0, result.output
     database = restored / DATABASE_FILENAME
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
     store = metadata_store(restored / "rebrew-functions.toml", backend="sqlite", root=restored)
     assert store.read("test")["GAME.0x1000"]["size"] == 4
 

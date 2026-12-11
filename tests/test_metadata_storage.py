@@ -229,7 +229,7 @@ class TestBackendContract:
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which stores only ``user_version`` and the table DDL; the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -248,7 +248,7 @@ class TestBackendContract:
         assert "typeof(path) = 'text'" in " ".join(ddl.split())
 
     def test_v3_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        from rebrew.metadata.sqlite import _INDEX_DDLS, _V3_DDL, _is_upgradable_v3
+        from rebrew.metadata.sqlite import _V3_DDL, _V10_TAIL_DDLS, _is_upgradable_v3
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -258,7 +258,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 3")
             connection.execute(_V3_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
@@ -272,7 +272,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 row the current CHECK forbids fails closed: the rebuild's copy
@@ -302,7 +302,7 @@ class TestBackendContract:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
 
     def test_v4_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        from rebrew.metadata.sqlite import _INDEX_DDLS, _V4_DDL, _is_upgradable_v4
+        from rebrew.metadata.sqlite import _V4_DDL, _V10_TAIL_DDLS, _is_upgradable_v4
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -312,7 +312,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 4")
             connection.execute(_V4_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
@@ -326,7 +326,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -335,7 +335,7 @@ class TestBackendContract:
         # ``documents()`` rejects that segment: the v5 rebuild's copy INSERT
         # violates the strengthened CHECK, the transaction rolls back, and
         # the v4 rows survive untouched.
-        from rebrew.metadata.sqlite import _INDEX_DDLS, _V4_DDL
+        from rebrew.metadata.sqlite import _V4_DDL, _V10_TAIL_DDLS
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -345,7 +345,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 4")
             connection.execute(_V4_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
@@ -362,7 +362,7 @@ class TestBackendContract:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
 
     def test_v5_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        from rebrew.metadata.sqlite import _INDEX_DDLS, _V5_DDL, _is_upgradable_v5
+        from rebrew.metadata.sqlite import _V5_DDL, _V10_TAIL_DDLS, _is_upgradable_v5
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -372,7 +372,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 5")
             connection.execute(_V5_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
@@ -386,7 +386,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
             ddl = " ".join(
                 connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -398,7 +398,7 @@ class TestBackendContract:
         assert "typeof(revision) = 'integer'" in ddl
 
     def test_v6_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        from rebrew.metadata.sqlite import _INDEX_DDLS, _V6_DDL, _is_upgradable_v6
+        from rebrew.metadata.sqlite import _V6_DDL, _V10_TAIL_DDLS, _is_upgradable_v6
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -408,7 +408,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 6")
             connection.execute(_V6_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
@@ -422,7 +422,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -436,9 +436,9 @@ class TestBackendContract:
         import hashlib
 
         from rebrew.metadata.sqlite import (
-            _INDEX_DDLS,
             _ROOT_INDEX_DDL,
             _V6_DDL,
+            _V10_TAIL_DDLS,
             _is_upgradable_v7,
         )
 
@@ -450,7 +450,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 7")
             connection.execute(_V6_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.execute(_ROOT_INDEX_DDL)
             connection.executemany(
@@ -465,7 +465,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
             shas = dict(
                 connection.execute("SELECT path, content_sha256 FROM metadata_documents").fetchall()
             )
@@ -539,6 +539,28 @@ class TestBackendContract:
         assert named == (
             ("rebrew-functions.toml", hashlib.sha256(b"format = 3\n# tampered\n").hexdigest()),
         )
+        # Cache-hit trap: warm the parsed-doc cache under the genuine
+        # content's digest, then pair other content with that digest in two
+        # statements (one UPDATE of both fires no trigger: NEW.sha <> OLD.sha
+        # after the first statement). read() must verify before serving the
+        # cached parse, or the decoy key keeps serving the stale parse.
+        genuine = "format = 3\n"
+        store.write_text(genuine)
+        assert store.read("test") == {"format": 3}
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content_sha256 = ? "
+                "WHERE path = 'rebrew-functions.toml'",
+                ("0" * 64,),
+            )
+            connection.execute(
+                "UPDATE metadata_documents SET content = ?, content_sha256 = ? "
+                "WHERE path = 'rebrew-functions.toml'",
+                ("format = 4\n", hashlib.sha256(genuine.encode()).hexdigest()),
+            )
+        path.chmod(0o444)
+        assert store.read("test") == {"format": 4}
         store.write_text("format = 3\n# reviewed\n")
         assert store.text() == "format = 3\n# reviewed\n"
         assert store.digest() == decoy
@@ -546,9 +568,9 @@ class TestBackendContract:
     def test_v9_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import (
             _EXPECTED_DDL,
-            _INDEX_DDLS,
             _ROOT_INDEX_DDL,
             _SHA256_TRIGGER_DDL,
+            _V10_TAIL_DDLS,
             _is_upgradable_v9,
         )
 
@@ -560,7 +582,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 9")
             connection.execute(_EXPECTED_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.execute(_ROOT_INDEX_DDL)
             connection.execute(_SHA256_TRIGGER_DDL)
@@ -576,7 +598,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
             plan = " ".join(
                 row[-1]
                 for row in connection.execute(
@@ -586,14 +608,60 @@ class TestBackendContract:
             )
         assert "metadata_documents_sha256_null" in plan
 
+    def test_v10_schema_upgrades_to_covering_tail_indexes(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import (
+            _EXPECTED_DDL,
+            _NULL_SHA_INDEX_DDL,
+            _ROOT_INDEX_DDL,
+            _SHA256_TRIGGER_DDL,
+            _V10_TAIL_DDLS,
+            _is_upgradable_v10,
+        )
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 10")
+            connection.execute(_EXPECTED_DDL)
+            for ddl in _V10_TAIL_DDLS:
+                connection.execute(ddl)
+            connection.execute(_ROOT_INDEX_DDL)
+            connection.execute(_NULL_SHA_INDEX_DDL)
+            connection.execute(_SHA256_TRIGGER_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v10(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.read("test") == {"format": 3}
+        assert store.provisioned_documents_named("rebrew-libraries.toml") == ()
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+            plan = " ".join(
+                row[-1]
+                for row in connection.execute(
+                    "EXPLAIN QUERY PLAN SELECT path, content_sha256 FROM metadata_documents "
+                    "WHERE substr(path, -22) = '/rebrew-functions.toml'"
+                )
+            )
+        assert "COVERING INDEX metadata_documents_path_tail22" in plan
+
     def test_v8_schema_upgrades_in_place_and_rejects_non_hex_digest(self, tmp_path: Path) -> None:
         import hashlib
 
         from rebrew.metadata.sqlite import (
-            _INDEX_DDLS,
             _ROOT_INDEX_DDL,
             _SHA256_TRIGGER_DDL,
             _V8_DDL,
+            _V10_TAIL_DDLS,
             _is_upgradable_v8,
         )
 
@@ -611,7 +679,7 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 8")
             connection.execute(_V8_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.execute(_ROOT_INDEX_DDL)
             connection.execute(_SHA256_TRIGGER_DDL)
@@ -624,7 +692,7 @@ class TestBackendContract:
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         assert store.digest() == good
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
             kept = connection.execute(
                 "SELECT path, revision, content_sha256, content FROM metadata_documents "
                 "ORDER BY path"
@@ -637,7 +705,7 @@ class TestBackendContract:
         with sqlite3.connect(bad) as connection:
             connection.execute("PRAGMA user_version = 8")
             connection.execute(_V8_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.execute(_ROOT_INDEX_DDL)
             connection.execute(_SHA256_TRIGGER_DDL)
@@ -674,14 +742,14 @@ class TestBackendContract:
         # SQLite affinity admits a hand-inserted BLOB/TEXT/REAL into a typed
         # column: the v6 rebuild's copy INSERT violates the typeof CHECK,
         # rolls back, v5 rows survive untouched (reject, never drop or coerce).
-        from rebrew.metadata.sqlite import _INDEX_DDLS, _V5_DDL
+        from rebrew.metadata.sqlite import _V5_DDL, _V10_TAIL_DDLS
 
         path = tmp_path / DATABASE_FILENAME
         rows = (("rebrew-functions.toml", 3, "format = 3\n"), row)
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 5")
             connection.execute(_V5_DDL)
-            for ddl in _INDEX_DDLS:
+            for ddl in _V10_TAIL_DDLS:
                 connection.execute(ddl)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
