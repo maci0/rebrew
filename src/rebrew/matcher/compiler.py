@@ -48,6 +48,7 @@ lazy from rebrew.utils import (
     read_source_text,
     run_process_group,
     safe_shlex_split,
+    try_parse_int,
 )
 
 lazy from .core import EXACT_SCORE_THRESHOLD, BuildResult
@@ -67,8 +68,11 @@ def _sweep_scoring_params(cfg: Any) -> tuple[int, int, int]:
     from rebrew.formats.binary_loader import capstone_target_config
 
     cs_arch, cs_mode = capstone_target_config(cfg)
-    pointer_size = getattr(cfg, "pointer_size", 4) or 4
-    return cs_arch, cs_mode, int(pointer_size)
+    # try_parse_int: bare int() truncates 8.5 to 8 and reads True as 1,
+    # which would mask the wrong reloc width while scoring the sweep.
+    parsed_ptr = try_parse_int(getattr(cfg, "pointer_size", 4))
+    pointer_size = parsed_ptr if parsed_ptr is not None and parsed_ptr > 0 else 4
+    return cs_arch, cs_mode, pointer_size
 
 
 def _filter_wine_stderr(text: str) -> str:

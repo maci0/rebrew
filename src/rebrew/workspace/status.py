@@ -16,6 +16,8 @@ lazy from collections.abc import Mapping, Sequence
 lazy from types import MappingProxyType
 lazy from typing import Any
 
+lazy from rebrew.utils import parse_int_literal
+
 
 @dataclass(frozen=True, slots=True)
 class TrustedVerification:
@@ -346,8 +348,12 @@ def comparison_verdict_valid(result: Mapping[str, Any], source: str, va: int, si
     counts = [_count(result, key) for key in ("match_count", "total", "obj_size", "reloc_count")]
     mismatches = result.get("mismatches")
     raw_va = result.get("va")
+    # parse_int_literal (hex): bare int(raw, 0) accepts underscores
+    # ("0x401_000" -> 0x401000) and non-ASCII digits ("١٢" -> 12), so a
+    # corrupt or hand-edited comparison row could validate against the
+    # wrong address spelling. Comparison JSON always emits 0x-hex VAs.
     try:
-        address = int(raw_va, 0) if isinstance(raw_va, str) else None
+        address = parse_int_literal(raw_va, base=16) if isinstance(raw_va, str) else None
     except ValueError:
         address = None
     if (
