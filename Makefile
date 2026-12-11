@@ -366,7 +366,7 @@ help:
 		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
 		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA); linked worktrees reuse a matching primary-checkout sibling instead of a second clone' \
-		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run work without ../resembl (default groups only) — use make setup for the full gate' \
+		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run --frozen work without ../resembl (no default groups) — use make setup for the full gate' \
 		'  Before a PR: make pr-check  # full local CI mirror (all + check + platforms + package gates)'
 
 # Every recipe below shells out to ``uv run``; without this preflight a

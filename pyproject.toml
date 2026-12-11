@@ -728,6 +728,14 @@ ignore = ["E501", "B008"]
 
 [tool.uv]
 package = true
+# No default groups: bare `uv run`/`uv sync`/`uv lock` on a fresh clone has
+# no sibling resembl checkout yet, and resolving the `dev` group still
+# builds the path dep's metadata (fails `Distribution not found at:
+# ../resembl` before `make doctor` can explain it). Emptying the default
+# set lets the documented pre-setup bare loop (`uv sync --frozen`, seen in
+# AGENTS.md/CONTRIBUTING.md) succeed; every gate that needs pytest passes
+# `--group dev` explicitly via the Makefile/pre-commit entries.
+default-groups = []
 # Exact uv pin (Makefile UV_VERSION / .github/actions/uv-env): bare
 # `uv sync`/`uv run`/`uv lock` refuse a drifted uv before resolving, so a
 # shell outside `make` cannot silently re-resolve the lock differently.

@@ -546,8 +546,8 @@ def global_name_and_type(
         # across many entries. The old fallback re-walked the whole tree
         # (iter_sources scandir) on every call whose filepath did not
         # resolve, even though the per-file bindings were already cached —
-        # O(entries x tree). Cache the discovered list itself under a
-        # sentinel key no Path can equal, so repeat misses reuse one walk.
+        # O(entries x tree). Cache the discovered list itself on the cache,
+        # so repeat misses reuse one walk.
         if cache.source_paths is None:
             cache.source_paths = iter_sources(Path(directory), cfg)
         paths = cache.source_paths
