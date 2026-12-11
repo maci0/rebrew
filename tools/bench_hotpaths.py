@@ -23,6 +23,7 @@ cache state.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 lazy import argparse
 lazy import gc
@@ -554,27 +555,37 @@ def check_timed_medians(
 # claiming the same clock, so the fallback warns once (to stderr, keeping
 # stdout JSON clean) and every report labels ``child_cpu_counted`` False.
 _child_cpu_counted_cache: bool | None = None
+#: Guards the probe: an unlocked check-then-act races a concurrent first
+#: probe under free-threaded Python, and two workers would both print the
+#: unavailable warning.
+_child_cpu_counted_lock = threading.Lock()
 
 
 def _child_cpu_counted() -> bool:
-    """Whether ``RUSAGE_CHILDREN`` is readable here (probed once, warned once)."""
-    global _child_cpu_counted_cache
-    if _child_cpu_counted_cache is not None:
-        return _child_cpu_counted_cache
-    try:
-        import resource
+    """Whether ``RUSAGE_CHILDREN`` is readable here (probed once, warned once).
 
-        resource.getrusage(resource.RUSAGE_CHILDREN)
-    except ImportError, OSError, ValueError, AttributeError:
-        _child_cpu_counted_cache = False
-        print(
-            "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
-            " timings decide nothing about work handed to subprocesses",
-            file=sys.stderr,
-        )
-        return False
-    _child_cpu_counted_cache = True
-    return True
+    Every access takes :data:`_child_cpu_counted_lock`: an unlocked fast-path
+    read races a concurrent first probe under free-threaded Python (3.15 can
+    run with the GIL disabled), and the lock is uncontended after init.
+    """
+    global _child_cpu_counted_cache
+    with _child_cpu_counted_lock:
+        if _child_cpu_counted_cache is not None:
+            return _child_cpu_counted_cache
+        try:
+            import resource
+
+            resource.getrusage(resource.RUSAGE_CHILDREN)
+        except ImportError, OSError, ValueError, AttributeError:
+            _child_cpu_counted_cache = False
+            print(
+                "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"
+                " timings decide nothing about work handed to subprocesses",
+                file=sys.stderr,
+            )
+            return False
+        _child_cpu_counted_cache = True
+        return True
 
 
 _CHILD_CPU_AVAILABLE = _child_cpu_counted()

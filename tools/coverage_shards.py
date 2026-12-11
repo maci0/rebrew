@@ -225,7 +225,7 @@ def _resolve_classname(
     root: Path,
     classname: str,
     *,
-    known_files: set[Path] | None = None,
+    known_files: frozenset[Path] | set[Path] | None = None,
 ) -> Path | None:
     """Map a junit classname to the test file it ran in, or None.
 
@@ -266,28 +266,36 @@ def _resolve_classname(
 #: before shards (balancing) and after (proof), against the same ``tests/``
 #: tree. A full ``@cache`` would retain every tmp_path from the unit suite.
 #: The lock keeps a concurrent fill from publishing a torn ``(root, set)``
-#: pair or returning a set still being built.
-_known_files_slot: tuple[Path, set[Path]] | None = None
+#: pair or returning a set still being built. The walk itself runs outside
+#: the lock: holding it across ``os.walk`` serialized every other root's
+#: cache hit on one filesystem wait. The slot stores a ``frozenset`` so a
+#: caller that mutates a returned collection cannot corrupt the shared cache.
+_known_files_slot: tuple[Path, frozenset[Path]] | None = None
 _known_files_slot_lock = threading.Lock()
 
 
-def _known_test_files(root: Path) -> set[Path]:
+def _known_test_files(root: Path) -> frozenset[Path]:
     """Existing ``.py`` paths under *root*/tests for classname resolution."""
     global _known_files_slot
     with _known_files_slot_lock:
         if _known_files_slot is not None and _known_files_slot[0] == root:
             return _known_files_slot[1]
-        tests = root / "tests"
-        if not tests.is_dir():
-            known: set[Path] = set()
-            _known_files_slot = (root, known)
-            return known
-        known = set()
+    tests = root / "tests"
+    if not tests.is_dir():
+        known: frozenset[Path] = frozenset()
+    else:
+        found: set[Path] = set()
         for dirpath, dirs, files in os.walk(tests):
             dirs[:] = [d for d in dirs if d != "__pycache__"]
             for name in files:
                 if name.endswith(".py"):
-                    known.add(Path(dirpath) / name)
+                    found.add(Path(dirpath) / name)
+        known = frozenset(found)
+    with _known_files_slot_lock:
+        # A peer may have published the same root while we walked; prefer
+        # that finished set over ours so we never return a duplicate.
+        if _known_files_slot is not None and _known_files_slot[0] == root:
+            return _known_files_slot[1]
         _known_files_slot = (root, known)
         return known
 
