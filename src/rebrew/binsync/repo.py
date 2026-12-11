@@ -21,6 +21,7 @@ import logging
 import threading
 from contextlib import contextmanager
 lazy import hashlib
+lazy import os
 lazy import subprocess
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -42,6 +43,7 @@ log = logging.getLogger(__name__)
 #: still calls :func:`checkout_user_branch`.
 _REPO_GIT_THREAD_LOCKS: dict[str, threading.RLock] = {}
 _REPO_GIT_THREAD_LOCKS_GUARD = threading.Lock()
+_REPO_GIT_HELD = threading.local()
 
 
 def _repo_git_thread_lock(state_dir: Path) -> threading.RLock:
@@ -75,9 +77,25 @@ def repo_git_locked(state_dir: Path) -> Generator[None]:
     Export must keep this across checkout, artifact writes, and ``git commit``:
     releasing after checkout alone let a concurrent export or
     :func:`peer_snapshot` interleave mid-write and tear the working tree.
+    Same-thread reentry on this state directory shares the outer sidecar lock.
     """
-    with _repo_git_thread_lock(state_dir), file_lock(_repo_git_lock_path(state_dir)):
-        yield
+    lock = _repo_git_thread_lock(state_dir)
+    held: dict[threading.RLock, int] | None = getattr(_REPO_GIT_HELD, "locks", None)
+    if held is None:
+        held = {}
+        _REPO_GIT_HELD.locks = held
+    pid = os.getpid()
+    with lock:
+        if held.get(lock) == pid:
+            # A second file descriptor would block on this thread's own flock.
+            yield
+            return
+        with file_lock(_repo_git_lock_path(state_dir)):
+            held[lock] = pid
+            try:
+                yield
+            finally:
+                del held[lock]
 
 
 #: The BinSync root branch (upstream resolves the state root from it).
@@ -184,7 +202,7 @@ def checkout_user_branch(state_dir: Path, user: str) -> None:
     with :func:`peer_snapshot` and export writes via :func:`repo_git_locked`
     so a concurrent pull cannot remove a worktree or switch the main tree
     while an export holds the lock (checkout through commit). Safe to call
-    while already holding :func:`repo_git_locked` (reentrant thread lock).
+    while already holding :func:`repo_git_locked`.
 
     Raises:
         ValueError: the tree is dirty on another branch, or git failed.
