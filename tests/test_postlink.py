@@ -407,6 +407,105 @@ class TestImportsFixer:
         assert struct.unpack_from("<I", blob, last)[0] == slot_get
         assert report.stats["slot_operands_rewritten"] >= 3
 
+    def test_large_text_numpy_lane_matches_scalar_oracle_every_byte(self, tmp_path: Path) -> None:
+        """Large-text numpy candidates equal a byte-by-byte scalar oracle.
+
+        The 4096-byte lane finds candidates with aligned-word scans and
+        then rewrites/skips them in the shared loop; the scalar lane is
+        unreachable at that size (the branch imports numpy
+        unconditionally), so the test above -- planted sites only, a
+        ``>= 3`` rewrite floor, no skipped count -- cannot catch a lane
+        that drops an unaligned hit, invents one from a range-edge word,
+        or miscounts decoys on random text.  This oracle scans every
+        offset in the impl's window over random code with planted
+        rewrites in both remap directions, mov-imm decoys, and operands
+        at both scan edges, and requires every .text byte plus both
+        stats to match exactly.  Output is exact bytes, so any lane
+        differs or this fails.
+        """
+        import dataclasses
+        import random
+
+        from rebrew.buildsys.layout_meta import extract_layout
+        from rebrew.buildsys.postlink import _fix_imports
+        from rebrew.formats.binary_loader import load_binary
+
+        imports = [("KERNEL32.dll", ["GetLocalTime", "WriteFile"])]
+        text_raw_size = 0x5000
+        ref = make_full_pe(imports=imports, text_raw_size=text_raw_size)
+        meta = extract_layout(ref, "ref.dll")
+        swapped = dataclasses.replace(
+            meta,
+            imports=[
+                dataclasses.replace(meta.imports[0], iat_va=meta.imports[1].iat_va),
+                dataclasses.replace(meta.imports[1], iat_va=meta.imports[0].iat_va),
+            ],
+        )
+        remap = {
+            meta.imports[1].iat_va: meta.imports[0].iat_va,
+            meta.imports[0].iat_va: meta.imports[1].iat_va,
+        }
+        slot_get = meta.imports[0].iat_va + _IMAGE_BASE
+        slot_wri = meta.imports[1].iat_va + _IMAGE_BASE
+        base = _HEADERS
+        for seed in (9, 1234):
+            rng = random.Random(seed)
+            code = bytearray(rng.randrange(256) for _ in range(text_raw_size))
+
+            def plant(code: bytearray, off: int, opcode: bytes, value: int) -> None:
+                rel = off - base
+                code[rel - 2 : rel] = opcode
+                struct.pack_into("<I", code, rel, value)
+
+            plant(code, base + 2, b"\xff\x25", slot_wri)
+            plant(code, base + 0x111, b"\xff\x15", slot_get)
+            plant(code, base + 0x500, b"\xb8\x00", slot_wri)
+            plant(code, base + 0x777, b"\xff\x15", slot_get)
+            plant(code, base + 0x2000, b"\xb8\x00", slot_get)
+            plant(code, base + 0x3001, b"\xff\x15", slot_wri)
+            plant(code, base + text_raw_size - 4, b"\xff\x25", slot_wri)
+            blob0 = make_full_pe(code=bytes(code), imports=imports, text_raw_size=text_raw_size)
+
+            # Scalar oracle: every offset in the impl's scan window, in
+            # order, reading the live buffer exactly as the shared loop
+            # does (a rewrite can create or destroy a later hit).
+            oracle = bytearray(blob0)
+            moved = skipped = 0
+            for off in range(base + 2, base + text_raw_size - 3):
+                slot = struct.unpack_from("<I", oracle, off)[0] - _IMAGE_BASE
+                if slot not in remap:
+                    continue
+                if oracle[off - 2] != 0xFF or oracle[off - 1] not in (0x15, 0x25):
+                    skipped += 1
+                    continue
+                struct.pack_into("<I", oracle, off, remap[slot] + _IMAGE_BASE)
+                moved += 1
+            assert moved >= 5 and skipped >= 2, (moved, skipped)
+
+            built = _write(tmp_path, f"built-{seed}.dll", blob0)
+            blob = bytearray(blob0)
+            report = _fix_imports(blob, swapped, load_binary(built))
+            # Every .text byte (impl also copies IAT/bookkeeping outside
+            # .text, which the oracle does not model) and both tallies.
+            assert bytes(blob[base : base + text_raw_size]) == bytes(
+                oracle[base : base + text_raw_size]
+            ), seed
+            assert report.stats["slot_operands_rewritten"] == moved, seed
+            assert report.stats["slot_operands_skipped"] == skipped, seed
+            # Planted fault: dropping one rewrite must fail the compare.
+            fault = bytearray(oracle)
+            first = next(
+                off
+                for off in range(base + 2, base + text_raw_size - 3)
+                if struct.unpack_from("<I", blob0, off)[0] - _IMAGE_BASE in remap
+                and blob0[off - 2] == 0xFF
+                and blob0[off - 1] in (0x15, 0x25)
+            )
+            fault[first] ^= 0xFF
+            assert bytes(blob[base : base + text_raw_size]) != bytes(
+                fault[base : base + text_raw_size]
+            )
+
 
 class TestDataFixer:
     IMPORTS: ClassVar[list[tuple[str, list[str]]]] = []
