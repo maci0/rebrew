@@ -393,12 +393,29 @@ class _Exporter:
             # trust_env=False: ambient `*_proxy` / `SSL_CERT_FILE` must not
             # reroute the POST. Lazy so instances built without __init__
             # (tests) still export.
+            # After join times out, close() nulls the pooled client under
+            # ``_client_lock``. A late batch must not open a replacement that
+            # nothing joins or closes (orphan connections until process exit).
+            # Count the loss after releasing ``_client_lock`` so this path
+            # never nests ``_lock`` under it (close takes them the other way
+            # around across the join). getattr: unit tests use ``__new__``.
+            late_after_close = False
+            resp: Any = None
             with self._client_lock:
-                client = getattr(self, "_client", None)
-                if client is None:
-                    client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
-                    self._client = client
-                resp = client.post(self._url, json=payload)
+                closed = getattr(self, "_closed", None)
+                if closed is not None and closed.is_set():
+                    late_after_close = True
+                else:
+                    client = getattr(self, "_client", None)
+                    if client is None:
+                        client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
+                        self._client = client
+                    resp = client.post(self._url, json=payload)
+            if late_after_close:
+                with self._lock:
+                    self._export_failed += len(batch)
+                    self._losing = True
+                return
             try:
                 raise_for_status = getattr(resp, "raise_for_status", None)
                 if raise_for_status is not None:

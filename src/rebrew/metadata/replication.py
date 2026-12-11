@@ -242,17 +242,30 @@ class _Record:
     def content_sha256(self) -> str:
         with self._hash_lock:
             cached = self.__dict__.get("content_sha256")
+            if cached is not None:
+                return cached
+        computed = _content_sha256(self.content)
+        with self._hash_lock:
+            cached = self.__dict__.get("content_sha256")
             if cached is None:
-                cached = _content_sha256(self.content)
+                cached = computed
                 self.__dict__["content_sha256"] = cached
             return cached
 
     @property
     def digest(self) -> str:
+        # Hash work stays outside the lock: ``_hash_lock`` is not reentrant,
+        # and ``_digest`` can take the process digest lock / parse large
+        # stores. Same discipline as :meth:`clock`.
+        with self._hash_lock:
+            cached = self.__dict__.get("digest")
+            if cached is not None:
+                return cached
+        computed = _digest(self.content, self.deleted)
         with self._hash_lock:
             cached = self.__dict__.get("digest")
             if cached is None:
-                cached = _digest(self.content, self.deleted)
+                cached = computed
                 self.__dict__["digest"] = cached
             return cached
 
