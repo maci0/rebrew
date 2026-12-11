@@ -901,6 +901,26 @@ class TestCiPins:
             f"third-party Actions must be commit-SHA pinned (got floating refs: {unpinned})"
         )
 
+    def test_upload_artifacts_store_uncompressed(self) -> None:
+        """Every upload-artifact step stores bytes, never re-compresses them.
+
+        The package upload pins ``compression-level: 0`` so the uploaded
+        zip carries no second compressor pass; without the pin on the
+        junit uploads the same artifact bytes depended on the runner
+        compressor version, and a missing pin read as the package pin.
+        """
+        import yaml
+
+        for path in (CI_YML, SYNC_YML):
+            doc = yaml.safe_load(_repo_text(path))
+            for job in doc["jobs"].values():
+                for step in job.get("steps") or []:
+                    if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                        assert step["with"]["compression-level"] == 0, (
+                            path.name,
+                            step.get("name"),
+                        )
+
     def test_runners_pin_ubuntu_lts(self) -> None:
         """Float on ubuntu-latest silently switches major images; pin the LTS."""
         for path in (CI_YML, SYNC_YML):
