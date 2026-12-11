@@ -6,12 +6,26 @@
 # (msvc-6.0 is the default) and rejects it with D8003, so gate on the
 # stamped CMAKE_C_COMPILER_VERSION like run_toolchain does. All five
 # configs, for C and CXX: an explicit MinSizeRel/RelWithDebInfo build
-# otherwise lost the remap Debug/Release kept.
+# otherwise lost the remap Debug/Release kept. Pre-19.26 gets the
+# Borland rules' equivalent instead: /Z7 embeds debug info in the
+# object (no PDB path) and /INCREMENTAL:NO drops the timestamped
+# incremental link, in the two configs CMake defaults them on.
 if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26")
   foreach(_rebrew_lang C CXX)
     set(CMAKE_${_rebrew_lang}_FLAGS_INIT "/Brepro")
     foreach(_rebrew_config DEBUG RELEASE MINSIZEREL RELWITHDEBINFO)
       set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")
+    endforeach()
+  endforeach()
+else()
+  foreach(_rebrew_config DEBUG RELWITHDEBINFO)
+    foreach(_rebrew_lang C CXX)
+      string(REPLACE " /Zi" " /Z7" CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT}")
+    endforeach()
+    foreach(_rebrew_linker EXE SHARED MODULE)
+      string(REPLACE ":YES" ":NO" CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT}")
+      string(REGEX REPLACE " /INCREMENTAL " " /INCREMENTAL:NO " CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT}")
+      string(REGEX REPLACE " /INCREMENTAL$" " /INCREMENTAL:NO" CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT}")
     endforeach()
   endforeach()
 endif()

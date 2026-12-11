@@ -487,6 +487,12 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     assert "MINSIZEREL" in rules and "RELWITHDEBINFO" in rules
     assert 'set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")' in rules
     assert 'set(CMAKE_C_FLAGS_INIT "/Brepro")' not in rules
+    # Pre-19.26 (every shipped profile): /Zi -> /Z7 and incremental
+    # linking off in the configs CMake defaults them on, so a Debug
+    # build from another directory keeps the same bytes.
+    assert 'string(REPLACE " /Zi" " /Z7"' in rules
+    assert '" /INCREMENTAL:NO"' in rules
+    assert "else()" in rules
 
 
 def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:
