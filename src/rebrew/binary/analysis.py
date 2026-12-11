@@ -1020,7 +1020,7 @@ def reachable_code(
                     if win_end < raw_len and off + _X86_MAX_INSN_BYTES > win_end:
                         break
                     raise ValueError(f"cannot decode reachable instruction at 0x{addr:x}")
-                if any(covered[off : off + insn_size]):
+                if 1 in covered[off : off + insn_size]:
                     raise ValueError(f"instruction at 0x{addr:x} overlaps another instruction")
                 covered[off : off + insn_size] = b"\x01" * insn_size
                 raw_insn = raw[off : off + insn_size]

@@ -1668,9 +1668,7 @@ def diff_functions(
             norm_cand = normalize_with_reloc_offsets(
                 candidate_bytes, reloc_offsets, pointer_size, reloc_widths
             )
-            if norm_target == norm_cand and [(a, s) for a, s, _ in t_summary] != [
-                (a, s) for a, s, _ in c_summary
-            ]:
+            if norm_target == norm_cand and _insn_addr_size_streams_differ(t_summary, c_summary):
                 md = get_cs(cs_arch, cs_mode)
                 c_summary = []
                 for addr, size, _ in t_summary:
@@ -1803,6 +1801,7 @@ def diff_functions(
     invalid_mask = _build_invalid_reloc_mask(
         target_bytes, invalid_relocs, pointer_size, reloc_widths
     )
+    has_invalid = bool(invalid_mask)
 
     # Both human and machine reports use the same instruction records.
     insn_data: list[dict[str, Any]] = []
@@ -1813,12 +1812,17 @@ def diff_functions(
     invalid_reloc_count = 0
     reg_count = 0
     mismatch_count = 0
-    max_insns = max(len(target_insns), len(cand_insns))
+    n_t_insns = len(target_insns)
+    n_c_insns = len(cand_insns)
+    max_insns = max(n_t_insns, n_c_insns)
     for i in range(max_insns):
         t_bytes_hex = ""
         t_disasm = ""
-        if i < len(target_insns):
-            _, _, t_m, t_o, t_b = target_insns[i]
+        t_a = t_s = 0
+        t_b: bytes = b""
+        has_t = i < n_t_insns
+        if has_t:
+            t_a, t_s, t_m, t_o, t_b = target_insns[i]
             target_mnems.append(t_m)
             if not summary_only:
                 t_bytes_hex = t_b.hex()
@@ -1827,24 +1831,24 @@ def diff_functions(
         c_bytes_hex = ""
         c_disasm = ""
         match_char = "  "
-        if i < len(cand_insns):
+        has_c = i < n_c_insns
+        if has_c:
             c_a, c_s, c_m, c_o, c_b = cand_insns[i]
             cand_mnems.append(c_m)
             if not summary_only:
                 c_bytes_hex = c_b.hex()
                 c_disasm = f"{c_m} {c_o}".strip()
 
-            if i < len(target_insns):
-                t_a, t_s, _, _, t_b = target_insns[i]
+            if has_t:
                 if t_b == c_b:
-                    is_invalid = bool(invalid_mask) and any(invalid_mask[t_a : t_a + t_s])
+                    is_invalid = has_invalid and any(invalid_mask[t_a : t_a + t_s])
                     match_char = "XX" if is_invalid else "=="
                 else:
                     t_norm = norm_target[t_a : t_a + t_s]
                     c_norm = norm_cand[c_a : c_a + c_s]
                     if t_norm == c_norm and t_norm:
                         # O(1) via the precomputed invalid-reloc mask.
-                        is_invalid = bool(invalid_mask) and any(invalid_mask[t_a : t_a + t_s])
+                        is_invalid = has_invalid and any(invalid_mask[t_a : t_a + t_s])
                         match_char = "XX" if is_invalid else "~~"
                     elif use_reg_mask and t_s == c_s and t_norm and c_norm:
                         t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
@@ -1854,7 +1858,7 @@ def diff_functions(
                         match_char = "**"
 
         # Classify unpaired instructions (one side exhausted) as structural diffs
-        if match_char == "  " and (i < len(target_insns) or i < len(cand_insns)):
+        if match_char == "  " and (has_t or has_c):
             match_char = "**"
 
         if match_char == "==":
