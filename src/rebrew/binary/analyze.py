@@ -104,16 +104,28 @@ def _collect_toolchain(binary: Path) -> dict[str, Any] | None:
 
 
 def _collect_strings(
-    info: Any, min_len: int, top_n: int, all_refs: list[Any] | None = None
+    info: Any,
+    min_len: int,
+    top_n: int,
+    all_refs: list[Any] | None = None,
+    *,
+    strings: list[Any] | None = None,
+    inventory_out: list[Any] | None = None,
 ) -> dict[str, Any]:
     """String census: count + the most-referenced strings.
 
     *all_refs* is the dossier's already-computed ``scan_references`` result;
     passing it keeps this section from re-disassembling every code section.
+    *strings* reuses a caller's inventory; *inventory_out*, when given,
+    receives the scanned inventory so a later consumer (the per-function
+    drill) does not rescan the data sections.
     """
     from rebrew.binary.analysis import iter_strings, string_refs
 
-    strings = iter_strings(info, min_len=min_len)
+    if strings is None:
+        strings = iter_strings(info, min_len=min_len)
+    if inventory_out is not None:
+        inventory_out.extend(strings)
     if not strings:
         return {"count": 0, "top": []}
     refs = string_refs(info, strings, all_refs)
@@ -572,6 +584,7 @@ def build_dossier(
     strict_dispatch: bool = False,
     include_unknown_architecture: bool = False,
     info: Any | None = None,
+    shared: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the full intelligence dossier for *binary*.
 
@@ -600,7 +613,12 @@ def build_dossier(
 
     # One full code-section disassembly feeds both the string census and the
     # reference profile; scanned twice, it doubled the dossier's slowest step.
+    # *shared*, when given, publishes that scan and the string inventory so
+    # a per-function drill appended below reuses them instead of rescanning.
+    inventory: list[Any] = []
     all_refs: list[Any] | None = read("references", lambda: scan_references(info))
+    if shared is not None:
+        shared["all_refs"] = all_refs
     dispatch = (
         _collect_dispatch(info, cfg, strict=True)
         if strict_dispatch
@@ -610,7 +628,16 @@ def build_dossier(
         "binary": str(binary),
         "meta": _collect_binary_meta(info),
         "toolchain": read("toolchain", lambda: _collect_toolchain(binary)),
-        "strings": read("strings", lambda: _collect_strings(info, min_len, top_n, all_refs)),
+        "strings": read(
+            "strings",
+            lambda: _collect_strings(
+                info,
+                min_len,
+                top_n,
+                all_refs,
+                inventory_out=inventory if shared is not None else None,
+            ),
+        ),
         "imports": read("imports", lambda: _collect_imports(binary, info)),
         "references": None if all_refs is None else _collect_references(all_refs),
         "far_calls": read("far_calls", lambda: _collect_far_calls(binary, info)),
@@ -633,6 +660,10 @@ def build_dossier(
                 cfg, include_unknown_architecture=include_unknown_architecture
             ),
         )
+    # Only a completed census is reusable: a failed/empty read leaves the
+    # drill to scan (its .text fallback differs from the census).
+    if shared is not None and dossier["strings"] is not None and dossier["strings"].get("count"):
+        shared["strings"] = inventory
     dossier["unread"] = unread
     if strict_dispatch:
         dossier["dispatch_name_context"] = "unavailable"
@@ -891,6 +922,9 @@ def main(
             from rebrew.formats.binary_loader import load_binary
 
             shared_info = load_binary(binary)
+        # The drill below reuses this dossier's reference scan and string
+        # census instead of disassembling .text and rescanning sections.
+        shared_scans: dict[str, Any] = {}
         dossier = build_dossier(
             cfg,
             binary,
@@ -898,6 +932,7 @@ def main(
             top_n=top_strings,
             include_unknown_architecture=include_unknown_architecture,
             info=shared_info,
+            shared=shared_scans if function_va is not None else None,
         )
         if function_va is not None:
             from rebrew.binary.describe import build_dossier as build_function_dossier
@@ -907,7 +942,13 @@ def main(
             # function_va is not None here, so the load above already ran and
             # shared_info holds its BinaryInfo; assert narrows None for ty.
             assert shared_info is not None
-            fn_dossier = build_function_dossier(cfg, shared_info, va)
+            fn_dossier = build_function_dossier(
+                cfg,
+                shared_info,
+                va,
+                all_refs=shared_scans.get("all_refs"),
+                strings=shared_scans.get("strings"),
+            )
     except (OSError, KeyError, ValueError) as e:
         from rebrew.cli import error_exit
 

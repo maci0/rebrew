@@ -412,15 +412,22 @@ def _compute_callees(
 
 
 def _compute_strings(
-    info: BinaryInfo, start: int, end: int, all_refs: list[Xref] | None = None
+    info: BinaryInfo,
+    start: int,
+    end: int,
+    all_refs: list[Xref] | None = None,
+    *,
+    strings: list[StringEntry] | None = None,
 ) -> list[dict[str, Any]]:
     """Strings referenced from inside the function range.
 
     *all_refs* is the dossier's already-computed ``scan_references`` result;
     when provided, string-target refs are filtered from it instead of running
-    a second full ``.text`` disassembly.
+    a second full ``.text`` disassembly. *strings* is the caller's already
+    extracted inventory (the whole-binary analyze dossier); ``None`` scans.
     """
-    strings = _dossier_strings(info)
+    if strings is None:
+        strings = _dossier_strings(info)
     # _dossier_strings returns VA-sorted entries (iter_strings order), so
     # filtering in place keeps the output sorted without a re-sort.
     if all_refs is not None:
@@ -477,8 +484,20 @@ def _compute_imports(
     return out
 
 
-def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, Any]:
+def build_dossier(
+    cfg: ProjectConfig,
+    info: BinaryInfo,
+    va: int,
+    *,
+    all_refs: list[Xref] | None = None,
+    strings: list[StringEntry] | None = None,
+) -> dict[str, Any]:
     """Compute the recon dossier for the function at *va*.
+
+    *all_refs* / *strings* reuse a caller's already-computed whole-image
+    ``scan_references`` / string inventory (the analyze dossier's drill),
+    so the combined command disassembles and scans each image once;
+    ``None`` computes them here.
 
     Returns the dossier dict: the JSON contract keys plus terminal-only
     ``blocker``/``note`` entries (``JSON_KEYS`` names the JSON subset).
@@ -535,12 +554,12 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
             unread.append({"section": section, "reason": SCAN_FAILED})
             return None
 
-    all_refs: list[Xref] | None
-    try:
-        all_refs = scan_references(info)
-    except Exception:  # the sections built on it are named in ``unread``
-        logger.debug("reference scan failed for 0x%08x", va, exc_info=True)
-        all_refs = None
+    if all_refs is None:
+        try:
+            all_refs = scan_references(info)
+        except Exception:  # the sections built on it are named in ``unread``
+            logger.debug("reference scan failed for 0x%08x", va, exc_info=True)
+            all_refs = None
     import_table = _import_table(cfg)
 
     def from_refs(
@@ -594,7 +613,9 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
             "callees",
             lambda refs: _compute_callees(refs, start, end, names, import_table or {}, range_index),
         ),
-        "strings": read("strings", lambda: _compute_strings(info, start, end, all_refs)),
+        "strings": read(
+            "strings", lambda: _compute_strings(info, start, end, all_refs, strings=strings)
+        ),
         "globals": from_refs("globals", lambda refs: _compute_globals(info, refs, start, end)),
         "imports": from_imports(lambda refs, table: _compute_imports(refs, start, end, table)),
     }

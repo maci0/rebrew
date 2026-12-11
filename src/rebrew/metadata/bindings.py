@@ -1280,9 +1280,10 @@ class _DefinitionPrototypes:
             text = ""
         self._lines = split_source_lines(text)
         self._found = function_signatures(text) if text else {}
-        # Joined once, lazily: ``_line_signature`` used to re-join the whole
-        # file per missing name (O(names x bytes)).
+        # Joined/indexed once, lazily: ``_line_signature`` used to re-join
+        # and rescan the whole file per missing name (O(names x lines)).
         self._joined: str | None = None
+        self._by_name: dict[str, list[int]] | None = None
 
     def get(self, name: str) -> str:
         """The signature of *name*'s definition, or ``""``."""
@@ -1301,7 +1302,20 @@ class _DefinitionPrototypes:
         text = self._joined
         if f"{name}(" not in text and f"{name} (" not in text:
             return ""
-        for index, line in enumerate(lines):
+        # Candidate lines are indexed once per file below (see _by_name), so
+        # only lines whose pre-paren tokens include *name* are visited.
+        if self._by_name is None:
+            by_name: dict[str, list[int]] = {}
+            for pos, raw_line in enumerate(lines):
+                stripped_line = raw_line.strip()
+                if stripped_line.endswith(";"):
+                    continue
+                head = stripped_line.split("(", 1)[0]
+                for token in head.replace("*", " ").split():
+                    by_name.setdefault(token, []).append(pos)
+            self._by_name = by_name
+        for index in self._by_name.get(name, ()):
+            line = lines[index]
             stripped = line.strip()
             if f"{name}(" not in stripped.replace(" (", "(") or stripped.endswith(";"):
                 continue
