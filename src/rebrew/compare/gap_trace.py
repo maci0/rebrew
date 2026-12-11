@@ -148,17 +148,18 @@ def _insn_row(raw: bytes, mnemonic: str, op: str) -> dict[str, Any]:
     return {"mnemonic": mnemonic, "op_str": op, "size": len(raw)}
 
 
+def _unrelocated_key(off: int, key: bytes, relocated: Collection[int]) -> bytes:
+    if not relocated:
+        return key
+    return bytes(0 if off + at in relocated else byte for at, byte in enumerate(key))
+
+
 def _first_fault_via_maps(
     ref_insns: list[tuple[int, bytes, str, str]],
     obj_insns: list[tuple[int, bytes, str, str]],
     relocated: Collection[int],
 ) -> dict[str, Any] | None:
     """Dict+sort reference: last insn wins on a duplicate offset; unsorted OK."""
-
-    def unrelocated(off: int, key: bytes) -> bytes:
-        if not relocated:
-            return key
-        return bytes(0 if off + at in relocated else byte for at, byte in enumerate(key))
 
     ref_at = {off: (raw, mnemonic, op) for off, raw, mnemonic, op in ref_insns}
     obj_at = {off: (raw, mnemonic, op) for off, raw, mnemonic, op in obj_insns}
@@ -172,7 +173,9 @@ def _first_fault_via_maps(
                 "reference": None if ref is None else _insn_row(*ref),
                 "object": None if obj is None else _insn_row(*obj),
             }
-        if ref[0] != obj[0] and unrelocated(off, ref[0]) != unrelocated(off, obj[0]):
+        if ref[0] != obj[0] and _unrelocated_key(off, ref[0], relocated) != _unrelocated_key(
+            off, obj[0], relocated
+        ):
             return {
                 "ref_off": off,
                 "obj_off": off,
@@ -192,11 +195,6 @@ def _first_fault_merge(
     Returns ``(fault, True)`` when both streams stayed unique-ascending, or
     ``(None, False)`` when a duplicate/descending offset forces the maps path.
     """
-
-    def unrelocated(off: int, key: bytes) -> bytes:
-        if not relocated:
-            return key
-        return bytes(0 if off + at in relocated else byte for at, byte in enumerate(key))
 
     i = j = 0
     n_ref = len(ref_insns)
@@ -245,7 +243,9 @@ def _first_fault_merge(
                 },
                 True,
             )
-        if rraw != oraw and unrelocated(roff, rraw) != unrelocated(roff, oraw):
+        if rraw != oraw and _unrelocated_key(roff, rraw, relocated) != _unrelocated_key(
+            roff, oraw, relocated
+        ):
             return (
                 {
                     "ref_off": roff,

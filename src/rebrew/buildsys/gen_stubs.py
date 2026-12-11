@@ -1858,11 +1858,10 @@ def generate_stubs(
             # stub gets a ``_`` and never resolves the reference. The arity is unknown.
             stdcall_list.append(name)
             decorated_arity_by_name[name] = 0
-        elif any(key in called_set for key in _variants(name)):
-            # Called somewhere in the sources => a function, whatever the
-            # declaration scan and the name heuristic say.
-            functions_list.append(name)
-        elif _guess_function(name):
+        elif any(key in called_set for key in _variants(name)) or _guess_function(name):
+            # Called somewhere in the sources, or the name heuristic says
+            # function: either way a function stub, whatever the
+            # declaration scan says.
             functions_list.append(name)
         else:
             globals_list.append(name)

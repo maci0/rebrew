@@ -2962,12 +2962,9 @@ def fold_host(value: str) -> str:
     # ASCII digits only: ``"١٢٣".isdigit()`` is true, and IDNA-encoding the
     # whole ``host:port`` string would mangle a Unicode-digit port into a
     # punycode label instead of leaving the bad host unmatched.  The port
-    # is split off before encoding, so only the host part is IDNA-encoded.
-    if sep and port.isascii() and port.isdigit():
-        host_part, suffix = host.rstrip("."), sep + port
-    elif sep:
-        # Not an ASCII port: keep the port verbatim (it will not match an
-        # allowed ``host:port``) and IDNA-encode only the host part.
+    # is split off before encoding, so only the host part is IDNA-encoded
+    # (whether it is an ASCII port or kept verbatim below).
+    if sep:
         host_part, suffix = host.rstrip("."), sep + port
     else:
         host_part, suffix = folded.rstrip("."), ""

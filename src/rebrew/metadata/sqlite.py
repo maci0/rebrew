@@ -2786,6 +2786,8 @@ def metadata_paths(path: Path) -> tuple[Path, ...]:
     """Main TOML plus its ``.d/*.toml`` drop-ins, when present.
 
     Uses the same collection membership as ``rebrew.metadata.files.metadata_paths``.
+    Kept local: ``sqlite`` is a storage backend and must not import the TOML
+    file backend (``test_domain_consumers_do_not_import_the_file_backend``).
     """
     try:
         path.stat()
