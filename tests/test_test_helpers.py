@@ -2000,6 +2000,81 @@ class TestSizeMismatchMatchPercentNone:
         assert "[  5]" not in out
         assert "[200]" not in out
 
+    def test_diff_listing_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Forced NumPy and no-numpy diff listings are byte-identical.
+
+        ``_print_compare_result`` takes the ``np.flatnonzero`` lane at
+        >=4096 bytes and the scalar walk below it; the large test above
+        runs whichever lane the process selected and never sets invalid
+        relocs, so an inv-reloc leg dropped (or order/mask drift) in the
+        unused lane stays silent.  Seeding the probe forces each form on
+        short and long batches: a byte equal at an inv-reloc site, a
+        reloc byte also in inv (reloc wins), mismatches inside/outside
+        reloc spans, out-of-range relocs, and past the 20-line cap.
+        Order must match exactly; dropping one listed site is a planted
+        fault the compare must reject.
+        """
+        import random
+
+        import rebrew.utils as utils
+        from rebrew.compiler.compile import CompareResult
+        from rebrew.verify.test import _expand_reloc_offsets, _print_compare_result
+
+        def _listing(n: int) -> list[str]:
+            rng = random.Random(n)
+            target = bytearray(rng.randbytes(n))
+            obj = bytearray(target)
+            # Mismatches at the cap boundary and past it, plus an equal
+            # inv-reloc site (index 7) and a reloc/inv overlap (index 20).
+            for i in (0, 3, 20, 21, 22, 30, n - 1):
+                if 0 <= i < n:
+                    obj[i] ^= 0xFF
+            for i in range(min(25, n)):
+                if i % 3 == 0:
+                    obj[i] ^= 0x5A
+            cmp = CompareResult(
+                matched=False,
+                status="SIZE_MISMATCH",
+                match_percent=0.0,
+                delta=0,
+                obj_bytes=bytes(obj),
+                reloc_offsets=[20, 1000, -4, n - 2],
+                inv_reloc_offsets=[7, 8, 20, 1001, n - 1],
+                full_obj_size=n,
+            )
+            _print_compare_result(cmp, bytes(target))
+            out = capsys.readouterr().err
+            lines = [line for line in out.splitlines() if line.startswith("  [")]
+            reloc_set = _expand_reloc_offsets(list(cmp.reloc_offsets or []), n)
+            inv_set = _expand_reloc_offsets(list(cmp.inv_reloc_offsets or []), n)
+            want = [
+                f"  [{i:3d}] target={target[i]:02x} got={obj[i]:02x}"
+                for i in range(n)
+                if (target[i] != obj[i] or i in inv_set) and i not in reloc_set
+            ][:20]
+            return lines, want
+
+        # Scalar lane: probe empty (also below the 4096 gate).
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+        for n in (64, 4095, 4096, 5000):
+            lines, want = _listing(n)
+            assert lines == want, n
+            if want:
+                assert lines != want[:-1], n
+
+        # Vector lane: probe live; long batches take np.flatnonzero.
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+        for n in (4096, 5000, 8192):
+            lines, want = _listing(n)
+            assert lines == want, n
+            # Planted fault: dropping the first listed site must fail.
+            if len(want) > 1:
+                assert lines != want[1:], n
+
     def test_size_mismatch_with_approximate_100_percent_shows_hint(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
