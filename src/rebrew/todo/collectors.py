@@ -211,6 +211,9 @@ def collect_active_functions(
                 size = int(raw_size) or size_by_va_get(va) or 0
             else:
                 size = try_parse_int(raw_size) or size_by_va_get(va) or 0
+            # Negative SIZE is truthy through the ``or`` chain; clamp to
+            # unknown (0) like the prove lane and status/coverage collectors.
+            size = max(size, 0)
             items_append(
                 TodoItem(
                     category=CAT_EXACT_ONLY,
@@ -254,6 +257,9 @@ def collect_active_functions(
             size = int(raw_size) or size_by_va_get(va) or 0
         else:
             size = try_parse_int(raw_size) or size_by_va_get(va) or 0
+        # Negative SIZE is truthy through the ``or`` chain; clamp to
+        # unknown (0) like the prove lane and status/coverage collectors.
+        size = max(size, 0)
         name = (
             (info.get("symbol") if info is not None else None)
             or name_by_va_get(va)
@@ -988,10 +994,20 @@ def zero_fill_tail_checker(
         address = fields.get("va") if va is None else va
         if address is None:
             return False
-        offset = int(address) - int(sec.va)
-        if offset < 0 or offset >= int(sec.size or sec.raw_size):
+        # try_parse_int: bare int() truncates 0x1000.9 and raises on inf.
+        parsed_addr = try_parse_int(address)
+        if parsed_addr is None:
             return False
-        return offset + sym_size > int(sec.raw_size)
+        try:
+            sec_va = int(sec.va)
+            extent = int(sec.size or sec.raw_size)
+            raw_size = int(sec.raw_size)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        offset = parsed_addr - sec_va
+        if offset < 0 or offset >= extent:
+            return False
+        return offset + sym_size > raw_size
 
     return in_tail
 
@@ -1197,6 +1213,9 @@ def collect_postlink_rewritten(
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
         size = try_parse_int(info.get("size")) or size_by_va.get(va) or 0
+        # Negative SIZE is truthy through the ``or`` chain; clamp to
+        # unknown (0) like the prove lane and status/coverage collectors.
+        size = max(size, 0)
         if not rewritten(va, size):
             continue
         items.append(
@@ -1276,7 +1295,8 @@ def collect_missing_bindings(
                 roi_score=150.0,
                 va=va,
                 name=str(row.get("symbol") or row.get("name") or f"FUN_{va:08x}"),
-                size=try_parse_int(row.get("size")) or 0,
+                # Negative SIZE is truthy through ``or 0``; clamp to unknown.
+                size=max(try_parse_int(row.get("size")) or 0, 0),
                 filename=rel_display_path(path, cfg.reversed_dir),
                 description=f"Managed source {'definition' if is_file else 'file'} missing: {stored}",
                 command=f"rebrew test 0x{va:08x}",

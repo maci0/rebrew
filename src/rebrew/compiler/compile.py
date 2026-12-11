@@ -1944,13 +1944,19 @@ def _compile_via_recompile(
                 # Guard before round(): round(inf) raises OverflowError and
                 # round(nan) ValueError inside this finally, masking the
                 # compile outcome; a backwards clock would write a negative
-                # wait the ledger reader drops. Unmeasured reads as 0.
+                # wait the ledger reader drops. A finite but huge elapsed
+                # (mocked clock jump past ~1e16 ms) can still OverflowError
+                # on some platforms — catch that too. Unmeasured reads as 0.
                 waited_ms = (time.monotonic() - waited_from) * 1000.0
-                remote.record(
-                    call,
-                    outcome=outcome,
-                    wait_ms=round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0,
-                )
+                try:
+                    wait_ms = (
+                        round(waited_ms)
+                        if math.isfinite(waited_ms) and waited_ms >= 0
+                        else 0
+                    )
+                except (OverflowError, ValueError):
+                    wait_ms = 0
+                remote.record(call, outcome=outcome, wait_ms=wait_ms)
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}
     if bundle is not None:
         record["source_dir"] = bundle.source_dir

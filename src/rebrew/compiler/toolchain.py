@@ -333,22 +333,33 @@ def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> Toolch
             name=name,
             origin=source,
         ) from None
-    return ToolchainSpec(
-        name=name,
-        image=table.get("image"),
-        binary=str(table.get("binary") or ""),
-        image_entrypoint=table.get("image_entrypoint"),
-        runtime=runtime,
-        flags_style=flags_style,
-        arg_style=arg_style,
-        obj_ext=str(table.get("obj_ext") or ".obj"),
-        host_path=Path(host_path) if host_path else None,
-        host_bin=str(table.get("host_bin") or "Bin"),
-        tool_root=table.get("tool_root"),
-        bits=int(bits_raw) if bits_raw else None,
-        description=str(table.get("description") or ""),
-        withdrawn=str(table.get("withdrawn") or ""),
-    )
+    # ``bits = 0`` is falsy: ``if bits_raw else None`` used to drop it to
+    # unspecified and skip ``ToolchainSpec``'s 8/16/32/64 gate, so an overlay
+    # typo read as "unknown width" instead of a declaration error.
+    try:
+        return ToolchainSpec(
+            name=name,
+            image=table.get("image"),
+            binary=str(table.get("binary") or ""),
+            image_entrypoint=table.get("image_entrypoint"),
+            runtime=runtime,
+            flags_style=flags_style,
+            arg_style=arg_style,
+            obj_ext=str(table.get("obj_ext") or ".obj"),
+            host_path=Path(host_path) if host_path else None,
+            host_bin=str(table.get("host_bin") or "Bin"),
+            tool_root=table.get("tool_root"),
+            bits=None if bits_raw is None else int(bits_raw),
+            description=str(table.get("description") or ""),
+            withdrawn=str(table.get("withdrawn") or ""),
+        )
+    except ValueError as exc:
+        raise RegistryError(
+            f"bad toolchain {name!r} in {source}: {exc}",
+            group="rebrew.toolchains",
+            name=name,
+            origin=source,
+        ) from None
 
 
 def _merge_entry_point_toolchains(

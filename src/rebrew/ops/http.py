@@ -109,12 +109,16 @@ _MAX_LATENCY_MS = 1e302
 
 
 def _finite_count(value: Any) -> int:
-    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises."""
+    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises.
+
+    Negatives read as 0: a torn or hand-edited per-op map must not export a
+    negative Prometheus counter (monotonic counters only increase).
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value.is_integer() else 0
-    return value
+        return int(value) if math.isfinite(value) and value.is_integer() and value >= 0 else 0
+    return max(value, 0)
 
 
 #: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
