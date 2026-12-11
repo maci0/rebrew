@@ -6493,6 +6493,12 @@ unshare() {
         assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe
         assert "-ffile-prefix-map=$(CURDIR)=." in recipe
         assert "-fdebug-prefix-map=$(CURDIR)=." in recipe
+        assert "-fmacro-prefix-map=$(CURDIR)=." in recipe
+        # Strip the compiler ident comment: without -fno-ident the .o
+        # embeds the toolchain version string, so a host clang/gcc bump
+        # changes object bytes under one SOURCE_DATE_EPOCH.
+        assert "-fno-ident" in recipe
+        assert "-Wdate-time" in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
         shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
         assert shipped, "no shipped C source under src/"
@@ -6581,9 +6587,12 @@ unshare() {
         assert "-o dist/" not in recipe and "-o src/" not in recipe
         assert "-o build/" not in recipe
         # Object compile must carry the same -Walloca/-Wstack-protector the
-        # -O0 gate uses, or the edit loop accepts what CI rejects.
+        # -O0 gate uses, or the edit loop accepts what CI rejects. It must
+        # also strip the compiler ident like c-unoptimized-check, or the
+        # edit-loop .o embeds a host toolchain string the gate does not.
         obj = recipe.split("cc -O0", 1)[1].split(" -c ", 1)[0]
         assert "-Walloca" in obj and "-Wstack-protector" in obj, obj
+        assert "-fno-ident" in obj and "-Wdate-time" in obj, obj
         # Link smoke must pin -Wdate-time like the object compile and the
         # shipped helper, or a __DATE__/__TIME__ slip compiles only there.
         link = recipe.split("cc -O0", 2)[2].split(" src/rebrew/compiler/unshare_runner.c", 1)[0]
@@ -6721,6 +6730,14 @@ unshare() {
         # would otherwise pass on -O2/fortify alone while no longer
         # exercising the shipped mode.
         shipped_src = (ROOT / "src/rebrew/compiler/unshare.py").read_text(encoding="utf-8")
+        # native_compiler_env pins TZ=UTC0; the helper must not reassign
+        # TZ=UTC after that call or the shipped binary diverges from every
+        # other native compile that shares the same rule.
+        assert "native_compiler_env" in shipped_src
+        assert '"TZ": "UTC"' not in shipped_src
+        assert 'env["TZ"] = "UTC0"' in (
+            ROOT / "src/rebrew/compiler/toolchain.py"
+        ).read_text(encoding="utf-8")
         # The gate alone fails on warnings: a user's newer gcc or a json-c
         # header outside the system dirs must not fail the shipped build.
         assert "-Werror" in recipe

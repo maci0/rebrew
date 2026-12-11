@@ -345,13 +345,12 @@ def _helper(root: Path) -> Path:
         from rebrew.compiler.toolchain import native_compiler_env
 
         build_env = native_compiler_env(os.environ, workdir=Path.cwd())
-        build_env.update(
-            {
-                "SOURCE_DATE_EPOCH": epoch,
-                "TZ": "UTC",
-                "LC_ALL": "C",
-            }
-        )
+        # native_compiler_env already pins TZ=UTC0 and LC_ALL=C; only the
+        # validated epoch must replace whatever the caller exported (or the
+        # empty case when none was set). Overwriting TZ with UTC here used
+        # to diverge the helper from every other native compile that shares
+        # this rule.
+        build_env["SOURCE_DATE_EPOCH"] = epoch
         # ``-D_FORTIFY_SOURCE=2`` needs ``-O``: without optimization glibc
         # warns and drops fortify (features.h), so keep the two coupled
         # (measured: 0.21 s at -O2 here).

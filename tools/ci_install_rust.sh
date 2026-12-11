@@ -17,6 +17,10 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 RUST_VERSION="1.99.1"
+# Keep in step with Makefile RUSTUP_VERSION; tests/test_ci_pins.py pins both.
+# rustup itself floats with the runner image — this pin only names the
+# expected binary so drift warns instead of reading as the same install.
+RUSTUP_VERSION=1.29.3
 
 # Pin rustup selection for this script: an ambient RUSTUP_TOOLCHAIN
 # outranks `rustup default`, so the install
@@ -62,9 +66,9 @@ rustup_out="$(rustup --version 2>/dev/null | head -n 1 || true)"
 rustup_ver="${rustup_out#rustup }"
 rustup_ver="${rustup_ver%% *}"
 case "${rustup_ver}" in
-  1.29.3) ;;
+  "${RUSTUP_VERSION}") ;;
   "") ;;
-  *) echo "WARNING: rustup ${rustup_ver} differs from pin RUSTUP_VERSION=1.29.3 (Makefile RUSTUP_VERSION); toolchain install usually still works; upgrade when you can." >&2 ;;
+  *) echo "WARNING: rustup ${rustup_ver} differs from pin RUSTUP_VERSION=${RUSTUP_VERSION} (Makefile RUSTUP_VERSION); toolchain install usually still works; upgrade when you can." >&2 ;;
 esac
 
 attempt=0
