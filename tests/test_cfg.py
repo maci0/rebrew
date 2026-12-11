@@ -456,9 +456,9 @@ class TestDetectFormatAndArch:
 # CLI-level tests (end-to-end via CliRunner)
 # ---------------------------------------------------------------------------
 
-from typer.testing import CliRunner  # ruff: ignore[module-import-not-at-top-of-file]
+from typer.testing import CliRunner  # ruff: ignore[module-import-not-at-top-of-file] -- section-local import after helpers defined above
 
-from rebrew.binary.cfg import app as cfg_app  # ruff: ignore[module-import-not-at-top-of-file]
+from rebrew.binary.cfg import app as cfg_app  # ruff: ignore[module-import-not-at-top-of-file] -- section-local import after helpers defined above
 
 runner = CliRunner()
 
@@ -1193,7 +1193,7 @@ class TestCLISetCflags:
 # _resolve_dotted_key unit tests
 # ---------------------------------------------------------------------------
 
-from rebrew.binary.cfg import _resolve_dotted_key  # ruff: ignore[module-import-not-at-top-of-file]
+from rebrew.binary.cfg import _resolve_dotted_key  # ruff: ignore[module-import-not-at-top-of-file] -- section-local import after helpers defined above
 
 
 class TestResolveDottedKey:
@@ -1333,7 +1333,7 @@ class TestCLISetDottedTarget:
 # ---------------------------------------------------------------------------
 
 
-from rebrew.config import detect_crt_sources  # ruff: ignore[module-import-not-at-top-of-file]
+from rebrew.config import detect_crt_sources  # ruff: ignore[module-import-not-at-top-of-file] -- section-local import after helpers defined above
 
 
 class TestDetectCrtSources:

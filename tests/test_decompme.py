@@ -1073,7 +1073,7 @@ class TestUploadLedger:
         entry = decompme.recorded_upload(tmp_path, digest, "https://decomp.me")
         assert entry is not None
         assert entry["slug"] == "abc"
-        assert entry["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string] - fixture token, not a credential
+        assert entry["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string] -- fixture token, not a credential
 
     def test_ledger_is_owner_only(self, tmp_path: Path) -> None:
         """The ledger stores claim tokens, so it must not be group/world readable."""
@@ -1183,7 +1183,7 @@ class TestUploadLedger:
         # digest's entry (or a fabricated one) passed the old check.
         assert entry is not None
         assert entry["slug"] == "abc"
-        assert entry["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string] - fixture token, not a credential
+        assert entry["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string] -- fixture token, not a credential
         assert entry["api"] == "https://decomp.me"
         assert entry["at"] == str(recorded)
 

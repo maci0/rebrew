@@ -148,7 +148,7 @@ def attach_server_log_handler() -> Callable[[], None]:
 # ---------------------------------------------------------------------------
 
 #: Environment variable holding the bearer token ``serve`` requires.
-TOKEN_ENV = "REBREW_OPS_TOKEN"  # ruff: ignore[hardcoded-password-string] # a variable name, not a credential
+TOKEN_ENV = "REBREW_OPS_TOKEN"  # ruff: ignore[hardcoded-password-string] -- a variable name, not a credential
 
 #: Largest request body on either transport. The biggest request,
 #: ``disassemble_bytes`` with base64 code, fits a 1 MiB function many times.

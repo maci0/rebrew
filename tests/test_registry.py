@@ -1891,7 +1891,7 @@ class TestToolchainRegistryConcurrency:
         import rebrew.compiler.toolchain as toolchain
 
         with pytest.raises(TypeError):
-            toolchain.TOOLCHAINS["injected"] = None  # type: ignore[index]
+            toolchain.TOOLCHAINS["injected"] = None  # ty: ignore[invalid-assignment] -- MappingProxyType/mapping item write is the TypeError under test
         with pytest.raises(TypeError):
             del toolchain.TOOLCHAINS["msvc-6.0"]
 

@@ -448,7 +448,7 @@ def test_mut_ast_reorder_declarations() -> None:
     assert res == "int main() { int b; int a; }", res
 
 
-from rebrew.matcher.ast_engine import parse_c_ast, replace_node  # ruff: ignore[module-import-not-at-top-of-file]
+from rebrew.matcher.ast_engine import parse_c_ast, replace_node  # ruff: ignore[module-import-not-at-top-of-file] -- import after fixtures; keeps AST helpers local to this case
 
 
 def test_parse_c_ast() -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
-from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import] -- tests keep eager Path import
 from types import SimpleNamespace
 from typing import Any
 

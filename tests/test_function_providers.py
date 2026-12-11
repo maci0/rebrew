@@ -1108,12 +1108,12 @@ def test_library_header_rows_are_immutable(tmp_path: Path) -> None:
     rows = _library_header_rows(cfg)
     assert isinstance(rows, MappingProxyType)
     with pytest.raises(TypeError):
-        rows[0xDEAD] = {"kind": "LIBRARY", "module": "", "name": "x", "symbol": "_x"}  # type: ignore[index]
+        rows[0xDEAD] = {"kind": "LIBRARY", "module": "", "name": "x", "symbol": "_x"}  # ty: ignore[invalid-assignment] -- MappingProxyType has no __setitem__; TypeError is the assertion
     if rows:
         first = next(iter(rows.values()))
         assert isinstance(first, MappingProxyType)
         with pytest.raises(TypeError):
-            first["kind"] = "FUNCTION"  # type: ignore[index]
+            first["kind"] = "FUNCTION"  # ty: ignore[invalid-assignment] -- MappingProxyType has no __setitem__; TypeError is the assertion
     assert _library_header_rows(cfg) is rows
 
 

@@ -1526,7 +1526,7 @@ class TestReSessionReuse:
         monkeypatch.setattr(
             dc.tempfile,
             "mkdtemp",
-            lambda prefix="", dir=None, suffix="": str(unsafe / f"{prefix}x"),  # ruff: ignore[builtin-lambda-argument-shadowing]
+            lambda prefix="", dir=None, suffix="": str(unsafe / f"{prefix}x"),  # ruff: ignore[builtin-lambda-argument-shadowing] -- mkdtemp signature uses dir=; lambda must match
         )
         try:
             with pytest.warns(UserWarning, match="rz skipped project reuse"):

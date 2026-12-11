@@ -110,7 +110,7 @@ def check_optional_tools(
     previous_level = angr_logger.level
     angr_logger.setLevel(logging.CRITICAL)  # optional unicorn import logs an irrelevant error
     try:
-        from angr import claripy  # ruff: ignore[unused-import] # presence probe; name unused
+        from angr import claripy  # ruff: ignore[unused-import] -- presence probe; name unused
 
         claripy_available = True
     except ImportError:
@@ -227,7 +227,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
         )
 
     try:
-        import flirt  # ruff: ignore[unused-import] # presence probe; the parse goes through rebrew.library.flirt
+        import flirt  # ruff: ignore[unused-import] -- presence probe; the parse goes through rebrew.library.flirt
     except ImportError:
         return CheckResult(
             name="FLIRT signatures",

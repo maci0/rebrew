@@ -568,7 +568,7 @@ class TestCachedFunctionList:
         assert first is second
         assert second[0]["name"] == "orig"
         with pytest.raises(TypeError):
-            second[0]["name"] = "poisoned"  # type: ignore[index]
+            second[0]["name"] = "poisoned"  # ty: ignore[invalid-assignment] -- MappingProxyType/mapping item write is the TypeError under test
         assert loaders_mod.cached_function_list(cfg)[0]["name"] == "orig"
         own = dict(second[0])
         own["name"] = "local"
@@ -594,7 +594,7 @@ class TestCachedFunctionList:
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))
         first = loaders_mod.cached_function_by_va(cfg)
         with pytest.raises(TypeError):
-            first[0xDEAD] = {"va": 0xDEAD}  # type: ignore[index]
+            first[0xDEAD] = {"va": 0xDEAD}  # ty: ignore[invalid-assignment] -- MappingProxyType/mapping item write is the TypeError under test
         with pytest.raises(AttributeError):
             first.pop(0x1000)  # type: ignore[attr-defined]
         second = loaders_mod.cached_function_by_va(cfg)
@@ -603,7 +603,7 @@ class TestCachedFunctionList:
         # The rows inside the copy are frozen too: writing one in place
         # must not reach the shared list cache either.
         with pytest.raises(TypeError):
-            second[0x1000]["name"] = "poisoned"  # type: ignore[index]
+            second[0x1000]["name"] = "poisoned"  # ty: ignore[invalid-assignment] -- MappingProxyType/mapping item write is the TypeError under test
         assert loaders_mod.cached_function_list(cfg)[0]["name"] == "a"
 
     def test_same_mtime_size_change_invalidates(
