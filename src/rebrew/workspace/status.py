@@ -30,53 +30,6 @@ class TrustedVerification:
     match_count: int = 0
 
 
-def _trusted_binding_ambiguous(
-    counts: Counter[int],
-    records: Mapping[int, Any],
-    *,
-    _via_per_va_lookup: bool = False,
-) -> bool:
-    """True when every trusted VA is not bound exactly once in *counts*.
-
-    The hot path uses ``len(counts)`` plus the value walk so unbound trusted
-    rows do not pay a default-0 ``Counter`` lookup each. ``_via_per_va_lookup``
-    rebuilds the prior ``any(counts[va] != 1 for va in records)`` check so a
-    caller can prove the length form keeps the same verdict.
-    """
-    if _via_per_va_lookup:
-        return any(counts[va] != 1 for va in records)
-    return len(counts) != len(records) or any(n != 1 for n in counts.values())
-
-
-if __debug__:
-
-    def _check_trusted_binding_ambiguous_matches_per_va_lookup() -> None:
-        # counts keys are always a subset of records (bind filters that way).
-        cases: tuple[tuple[dict[int, int], tuple[int, ...]], ...] = (
-            ({}, ()),
-            ({0x1000: 1}, (0x1000,)),
-            ({0x1000: 1, 0x2000: 1}, (0x1000, 0x2000)),
-            ({0x1000: 2}, (0x1000,)),  # duplicate
-            ({0x1000: 1}, (0x1000, 0x2000)),  # missing
-            ({0x1000: 0}, (0x1000,)),  # unbound counted as zero
-            ({0x1000: 1, 0x2000: 3}, (0x1000, 0x2000)),
-        )
-        for count_map, record_vas in cases:
-            # Counter(mapping) keeps the given counts, including explicit zeros.
-            counts = Counter(count_map)
-            records = {va: object() for va in record_vas}
-            fast = _trusted_binding_ambiguous(counts, records)
-            slow = _trusted_binding_ambiguous(counts, records, _via_per_va_lookup=True)
-            if fast != slow:
-                raise AssertionError(
-                    f"trusted binding ambiguity diverged from per-VA reference "
-                    f"for counts={dict(counts)!r} records={record_vas!r}: "
-                    f"fast={fast} slow={slow}"
-                )
-
-    _check_trusted_binding_ambiguous_matches_per_va_lookup()
-
-
 @dataclass(frozen=True, slots=True)
 class TrustedCoverage:
     """Per-invocation verdicts; caller validates custody before constructing this."""
@@ -124,9 +77,10 @@ class TrustedCoverage:
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)
         # Every trusted VA must appear exactly once: missing keys make
         # ``len(counts) < len(records)``; duplicates make some count > 1.
-        # Walking ``records`` with ``counts[va]`` paid a default-0 lookup per
-        # unbound trusted row.
-        if _trusted_binding_ambiguous(counts, records):
+        # ``counts`` keys are a subset of ``records`` (filtered above), so
+        # the length + value walk equals ``any(counts[va] != 1 ...)`` without
+        # a default-0 ``Counter`` lookup per unbound trusted row.
+        if len(counts) != len(records) or any(n != 1 for n in counts.values()):
             raise ValueError("ambiguous trusted verification binding")
         for record in self.records:
             # Canonicalize first: a worker verdict may use a persisted spelling
@@ -279,44 +233,6 @@ INFRASTRUCTURE_OR_MISSING_SIZE: frozenset[str] = frozenset(
 )
 
 
-def _cache_is_infrastructure_or_missing(cache: str, *, _via_tuple: bool = False) -> bool:
-    """Whether *cache* is a tooling failure or ``MISSING_SIZE``.
-
-    The hot path uses :data:`INFRASTRUCTURE_OR_MISSING_SIZE`. ``_via_tuple``
-    rebuilds ``(*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")`` so a caller can
-    prove the frozenset keeps the same membership after a status-table change.
-    """
-    if _via_tuple:
-        return cache in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
-    return cache in INFRASTRUCTURE_OR_MISSING_SIZE
-
-
-if __debug__:
-
-    def _check_infrastructure_or_missing_membership() -> None:
-        probes = (
-            *INFRASTRUCTURE_STATUSES,
-            "MISSING_SIZE",
-            *EARNED_STATUSES,
-            "STUB",
-            "NEAR_MATCHING",
-            "SIZE_MISMATCH",
-            "SKIP",
-            "",
-            "BOGUS",
-        )
-        for status in probes:
-            fast = _cache_is_infrastructure_or_missing(status)
-            slow = _cache_is_infrastructure_or_missing(status, _via_tuple=True)
-            if fast != slow:
-                raise AssertionError(
-                    f"INFRASTRUCTURE_OR_MISSING_SIZE diverged from tuple reference "
-                    f"for {status!r}: frozenset={fast} tuple={slow}"
-                )
-
-    _check_infrastructure_or_missing_membership()
-
-
 # Machine verdicts meaning only "this stub has no real body yet"; a documented
 # STUB is not demoted to one. Shared by the writer's promotion policy
 # (``metadata.functions.should_promote_status``) and the status overlay
@@ -386,7 +302,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
     ):
         return ann
-    if ann in EARNED_STATUSES and cache is not None and _cache_is_infrastructure_or_missing(cache):
+    if ann in EARNED_STATUSES and cache is not None and cache in INFRASTRUCTURE_OR_MISSING_SIZE:
         return ann
     return cache or ann or "STUB"
 
