@@ -234,6 +234,7 @@ def format_csv(rows: list[SymbolRow], references: dict[int, list[str]]) -> str:
         )
     return buffer.getvalue()
 
+
 # ---------------------------------------------------------------------------
 # Symbol sources
 # ---------------------------------------------------------------------------
@@ -378,6 +379,7 @@ def _site_resolver(rows: list[SymbolRow]) -> Callable[[int], str]:
         return f"fcn_{va:08x}"
 
     return resolve
+
 
 # ---------------------------------------------------------------------------
 # CLI

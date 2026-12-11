@@ -549,9 +549,7 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
                 if offset > max_off:
                     break
                 if offset in wanted_offs:
-                    for instruction in detail.disasm(
-                        mv[offset : offset + size], addr, count=1
-                    ):
+                    for instruction in detail.disasm(mv[offset : offset + size], addr, count=1):
                         valid.update(
                             (offset, index)
                             for index in range(len(instruction.operands))

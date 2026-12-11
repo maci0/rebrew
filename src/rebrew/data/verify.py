@@ -71,9 +71,7 @@ def verify_data_bytes(
     # Placement indexing shares this walk: a second iter_data_symbols re-parsed
     # (and used to re-clone) the whole document for by_name / link-symbol maps.
     need_placement = built_symbols is not None or image_identical
-    placement_symbols: dict[str, int] | None = (
-        (built_symbols or {}) if need_placement else None
-    )
+    placement_symbols: dict[str, int] | None = (built_symbols or {}) if need_placement else None
     resolved: dict[tuple[str, int], tuple[int, str]] = {}
     by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
     for module, va, fields in iter_data_symbols(db, section=None):

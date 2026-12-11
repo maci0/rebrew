@@ -112,9 +112,7 @@ class Span:
     _start_mono_ns: int = 0
     # Guards attributes/error/end_ns against a caller that keeps the yielded
     # Span and mutates it while the exporter thread wires a queued copy.
-    _attr_lock: threading.Lock = field(
-        default_factory=threading.Lock, repr=False, compare=False
-    )
+    _attr_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def set(self, key: str, value: Attribute) -> None:
         """Record one attribute."""

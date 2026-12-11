@@ -1229,9 +1229,7 @@ if __debug__:
                     with utils_mod._NUMPY_PROBE_LOCK:
                         utils_mod._NUMPY_CHECKED = True
                         utils_mod._NUMPY_MOD = np_mod
-                    numpy_score = score_candidate(
-                        target, bytes(cand), offsets, reloc_widths=widths
-                    )
+                    numpy_score = score_candidate(target, bytes(cand), offsets, reloc_widths=widths)
                     with utils_mod._NUMPY_PROBE_LOCK:
                         utils_mod._NUMPY_MOD = None
                     scalar_score = score_candidate(

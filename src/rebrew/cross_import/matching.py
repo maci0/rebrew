@@ -252,7 +252,7 @@ def disasm_sizes(cfg: ProjectConfig, vas: list[int]) -> tuple[dict[int, int], li
     branch-merge ``jmp``) feed the match bytes; unsizable VAs surface the
     ``sizeless, use --va`` guidance instead of a silent drop.
     """
-    from rebrew.formats import binary_loader as bl
+    import rebrew.formats.binary_loader as bl
 
     sizes: dict[int, int] = {}
     refused: list[int] = []

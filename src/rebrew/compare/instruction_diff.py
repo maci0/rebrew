@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import re
 lazy import bisect
+lazy import contextlib
 lazy from collections.abc import Iterable, Mapping
 lazy from typing import Any
 
@@ -87,10 +88,8 @@ def _tokenize_op_str(
             # parse_int_literal: Capstone prints decimal and 0x-hex; bare
             # int(text, 0) raises on a leading-zero decimal ("08") and accepts
             # underscores ("1_0") that no disassembly emits.
-            try:
+            with contextlib.suppress(ValueError):
                 append((match.start(), match.end(), "immediate", parse_int_literal(text)))
-            except ValueError:
-                pass
         else:
             lowered = (text.lstrip("$%") if c0 in "$%" else text).lower()
             if lowered in registers:

@@ -138,9 +138,13 @@ def test_collector_clear_and_scan_survive_concurrent_posts(collector: _Collector
     def _post() -> None:
         try:
             while not stop.is_set():
-                conn = http.client.HTTPConnection("127.0.0.1", collector.server.server_port, timeout=2)
+                conn = http.client.HTTPConnection(
+                    "127.0.0.1", collector.server.server_port, timeout=2
+                )
                 try:
-                    conn.request("POST", "/v1/traces", payload, {"Content-Type": "application/json"})
+                    conn.request(
+                        "POST", "/v1/traces", payload, {"Content-Type": "application/json"}
+                    )
                     assert conn.getresponse().status == 200
                 finally:
                     conn.close()
