@@ -65,7 +65,8 @@
 # sprintf fails the gate. insecureAPI.decodeValueOfObjCType
 # (Objective-C only, never fires on this C file) is enabled so the family
 # stays complete apart from those two justified-off checks.
-# misc-* (except include-cleaner, which fires on json-c umbrella headers),
+# misc-* (misc-include-cleaner stays off alone: it fires on the json-c
+# umbrella header),
 # google-*, llvm-*, android-*, abseil-*, fuchsia-* and mpi-*/objc-*/openmp-*
 # verified zero-finding (2026-12): the misc tail and otherwise-unlisted
 # families are now on so a future defect there fails the gate.

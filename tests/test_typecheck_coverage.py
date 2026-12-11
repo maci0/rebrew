@@ -428,6 +428,8 @@ class TestTyScope:
             "experimental-syntax": "error",
             "ineffective-final": "error",
             "invalid-enum-member-annotation": "error",
+            "invalid-type-arguments": "error",
+            "invalid-type-form": "error",
             "invalid-ignore-comment": "error",
             "invalid-legacy-positional-parameter": "error",
             "invalid-named-tuple-override": "error",

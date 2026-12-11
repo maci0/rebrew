@@ -863,6 +863,12 @@ unused-type-ignore-comment = "error"
 # yield fails instead of passing silently. The unsound-assignment/
 # return family stays off (200+ findings at `Any`-typed seams).
 unsound-yield = "error"
+# invalid-type-form/-arguments promoted (verified tree-clean with
+# `--error <rule>` on the ty-checked scope): a malformed type form or
+# wrong type-argument count is a defect, not a warning to scroll past.
+# Pinning error keeps them blocking if --error-on-warning is ever dropped.
+invalid-type-arguments = "error"
+invalid-type-form = "error"
 
 [tool.ty.analysis]
 # ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not
