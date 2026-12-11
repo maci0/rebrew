@@ -37,7 +37,7 @@ from rebrew.compare.instruction_clones import (
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
+lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int, untrusted_ident
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
 MIN_CLUSTER_SIZE = 2
@@ -555,7 +555,14 @@ def find_similar(
     entry = registry.get(query_va)
     if entry is None:
         raise ValueError(f"No function found at VA 0x{query_va:08x}")
-    query_size = size or entry["canonical_size"]
+    # try_parse_int: bare use of a float inventory size (12.9) would reach
+    # extract_bytes_at_va and either TypeError on the slice or truncate.
+    raw_query_size = size if size is not None else entry.get("canonical_size", 0)
+    query_size = (
+        raw_query_size if type(raw_query_size) is int else (try_parse_int(raw_query_size) or 0)
+    )
+    if query_size < 0:
+        raise ValueError("Requested size must be non-negative")
     if not query_size:
         return []
     image = None
@@ -578,17 +585,31 @@ def find_similar(
     # at most 80.0 (see ``_weighted_score``: 50 hist + 15 calls + 15 branches);
     # when min_score > 80.0, candidates outside the feasible size
     # ratio band cannot possibly qualify and skip Capstone disassembly entirely.
-    min_size_ratio = (min_score - 80.0) / 20.0 if min_score > 80.0 and query_size > 0 else 0.0
+    # Cross-multiply in Decimal (20*lo >= need*hi): a float ``lo/hi`` plus an
+    # absolute 1e-9 either rejected a just-at-cut int ratio by one ulp or kept
+    # a below-cut pair the scorer would still fail.
+    from decimal import Decimal
+
+    size_need: Decimal | None = None
+    if query_size > 0 and isinstance(min_score, (int, float)) and not isinstance(min_score, bool):
+        try:
+            if math.isfinite(min_score) and min_score > 80.0:
+                need = Decimal(repr(float(min_score))) - Decimal(80)
+                if need > 0:
+                    size_need = need
+        except OverflowError, ValueError:
+            size_need = None
     for va, cand in registry.items():
         if va == query_va:
             continue
-        cand_size = cand["canonical_size"]
-        if not cand_size:
+        cand_size = try_parse_int(cand.get("canonical_size", 0)) or 0
+        if cand_size <= 0:
             continue
-        if min_size_ratio > 0.0:
+        if size_need is not None:
             lo = min(cand_size, query_size)
             hi = max(query_size, cand_size)
-            if lo / hi + 1e-9 < min_size_ratio:
+            # 20 * lo/hi >= need  ⇔  20 * lo >= need * hi
+            if Decimal(20) * lo < size_need * hi:
                 continue
         sig = signature(va, cand_size)
         if sig is None:

@@ -42,6 +42,7 @@ lazy from rebrew.utils import (
     is_racy_stat,
     parse_int_literal,
     replace_lone_surrogates,
+    try_parse_int,
 )
 
 log = logging.getLogger(__name__)
@@ -776,9 +777,10 @@ def record_ga_run(
         # Floor, not round: a persisted 0.0999999 rounded to 0.1 would
         # read back as not-exact in history/skip-recent consumers.
         record["score"] = floor_places(float(score), 2) if finite else None
-    if generations:
-        with contextlib.suppress(OverflowError, TypeError, ValueError):
-            record["generations"] = int(generations)
+    # try_parse_int: bare int() truncates 12.9 to 12 and reads True as 1.
+    parsed_generations = try_parse_int(generations)
+    if parsed_generations is not None and parsed_generations > 0:
+        record["generations"] = parsed_generations
     if rng_seed is not None:
         record["rng_seed"] = rng_seed
     if matched:
