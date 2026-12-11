@@ -130,6 +130,9 @@ class TestPeChecksum:
         for extra in range(8):
             data = _fixture() + rng.randbytes(extra)
             assert _pe_checksum(data) == scalar(data), f"extra={extra} len={len(data)}"
+        # Planted fault: flipping the length term by one must fail the exact compare.
+        odd = _fixture() + b"\x5a"
+        assert _pe_checksum(odd) != scalar(odd) + 1
 
     def test_checksum_matches_scalar_sum_at_odd_lfanew(self) -> None:
         """A checksum field at an odd offset zeroes lane-for-lane.

@@ -276,6 +276,18 @@ class TestClassifyCompareResult:
             assert result.match_percent == want_percent, (target, obj, relocs, size_delta)
             assert result.delta == want_delta, (target, obj, relocs, size_delta)
             assert result.match_count == want_count, (target, obj, relocs, size_delta)
+        # Planted fault: under-counting matches by one must fail the exact compare.
+        last = cases[-1]
+        last_result = classify_compare_result(
+            False, "diff", last[0], last[1], last[2], size_delta=last[3]
+        )
+        want_percent, want_delta, want_count = _scalar(last[0], last[1], last[2], last[3])
+        planted_count = want_count - 1 if want_count else 1
+        assert (last_result.match_percent, last_result.delta, last_result.match_count) != (
+            want_percent,
+            want_delta,
+            planted_count,
+        )
 
     def test_reloc_slots_masked_in_percent(self) -> None:
         # Masking the differing byte at relocation offset 1 leaves a zero delta.

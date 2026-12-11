@@ -313,6 +313,10 @@ class TestSparseMapBounds:
         want_operands, want_calls = scalar_maps(bytes(text))
         assert meta.operands == want_operands
         assert meta.calls == want_calls
+        # Planted fault: dropping the first operand key must fail the lane compare.
+        if want_operands:
+            first = next(iter(want_operands))
+            assert meta.operands != {k: v for k, v in want_operands.items() if k != first}
 
 
 class TestExportNameOffsets:
