@@ -25,10 +25,14 @@ import typer
 
 from rebrew.cli import TargetOption, console, require_config
 from rebrew.compiler.context import CONTEXT_UNIT_NAME
-lazy from rebrew.c_syntax.signature_parser import extract_all_signatures
-lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
+lazy from rebrew.c_syntax.signature_parser import (
+    parse_source_from_bytes,
+    prototypes_from_parsed,
+    signatures_from_parsed,
+)
+lazy from rebrew.c_syntax.struct_parser import definition_blocks_from_bytes
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import atomic_write_text
+lazy from rebrew.utils import atomic_write_text, detect_source_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +98,28 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
     blocks: list[str] = []
     for path in files:
         try:
-            structs, typedefs, enums = extract_type_blocks(path)
-            definitions, prototypes = extract_all_signatures(path)
+            # One read per file for both views (was two reads + two body-blank
+            # scans + two parses per file). Each view keeps its own
+            # blanking/fallback tree choice, so blocks are unchanged.
+            code_bytes = path.read_bytes()
+            encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
+            structs: list[str] = []
+            typedefs: list[str] = []
+            enums: list[str] = []
+            for kinds, text in definition_blocks_from_bytes(code_bytes, encoding):
+                if "struct" in kinds:
+                    structs.append(text)
+                if "typedef" in kinds:
+                    typedefs.append(text)
+                if "enum" in kinds:
+                    enums.append(text)
+            parsed = parse_source_from_bytes(code_bytes)
+            if parsed is None:
+                definitions: list[tuple[str, str]] = []
+                prototypes: list[str] = []
+            else:
+                definitions = list(signatures_from_parsed(parsed))
+                prototypes = list(prototypes_from_parsed(parsed))
             candidates = (
                 structs
                 + typedefs

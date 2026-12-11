@@ -213,22 +213,13 @@ def _blank_bodies_for_signatures(source: str) -> str | None:
     return "".join(out)
 
 
-def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
-    """Read and parse *filepath* into ``(code_bytes, encoding, root_node)``.
-
-    Returns None when tree-sitter is unavailable or the file cannot be read,
-    so every extractor fails the same way instead of one silently yielding.
-    """
+def parse_source_from_bytes(
+    code_bytes: bytes,
+) -> tuple[bytes, str, Any] | None:
+    """Parse already-read *code_bytes* into ``(code_bytes, encoding, root)``."""
     from rebrew.c_syntax.parser import mask_msvc_syntax
 
     if get_ts_parser() is None:
-        return None
-    try:
-        code_bytes = filepath.read_bytes()
-    except OSError as exc:
-        # Callers read None as "no signatures"; warn so an unreadable file
-        # does not vanish silently.
-        log.warning("could not read %s for signature extraction: %s", filepath, exc)
         return None
     encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
     raw_str = code_bytes.decode("utf-8", errors="surrogateescape")
@@ -251,7 +242,25 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
     return code_bytes, encoding, tree.root_node
 
 
-def _signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str, str]]:
+def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
+    """Read and parse *filepath* into ``(code_bytes, encoding, root_node)``.
+
+    Returns None when tree-sitter is unavailable or the file cannot be read,
+    so every extractor fails the same way instead of one silently yielding.
+    """
+    if get_ts_parser() is None:
+        return None
+    try:
+        code_bytes = filepath.read_bytes()
+    except OSError as exc:
+        # Callers read None as "no signatures"; warn so an unreadable file
+        # does not vanish silently.
+        log.warning("could not read %s for signature extraction: %s", filepath, exc)
+        return None
+    return parse_source_from_bytes(code_bytes)
+
+
+def signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str, str]]:
     """Yield function-definition signatures from one ``_parse_source`` result."""
 
     code_bytes, encoding, root = parsed
@@ -317,10 +326,10 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
     parsed = _parse_source(filepath)
     if parsed is None:
         return
-    yield from _signatures_from_parsed(parsed)
+    yield from signatures_from_parsed(parsed)
 
 
-def _prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
+def prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
     """Yield prototype signatures from one ``_parse_source`` result."""
 
     code_bytes, encoding, root = parsed
@@ -386,7 +395,7 @@ def extract_function_prototypes(filepath: Path) -> Iterator[str]:
     parsed = _parse_source(filepath)
     if parsed is None:
         return
-    yield from _prototypes_from_parsed(parsed)
+    yield from prototypes_from_parsed(parsed)
 
 
 def extract_all_signatures(filepath: Path) -> tuple[list[tuple[str, str]], list[str]]:
@@ -398,4 +407,4 @@ def extract_all_signatures(filepath: Path) -> tuple[list[tuple[str, str]], list[
     parsed = _parse_source(filepath)
     if parsed is None:
         return [], []
-    return list(_signatures_from_parsed(parsed)), list(_prototypes_from_parsed(parsed))
+    return list(signatures_from_parsed(parsed)), list(prototypes_from_parsed(parsed))
