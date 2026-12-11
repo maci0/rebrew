@@ -628,11 +628,13 @@ def import_state(
     wanted_module = preset_module_key(module) if module else None
     module_selected = module_predicate(wanted_module)
 
-    funcs_by_va, globals_by_va = load_binsync_state(state_dir)
+    # comments.toml once: provenance fold in load_binsync_state and the
+    # comment import path share the same map (no second disk read).
+    comments_by_addr = load_binsync_comments(state_dir)
+    funcs_by_va, globals_by_va = load_binsync_state(state_dir, comments=comments_by_addr)
     structs_by_name = load_binsync_structs(state_dir)
     enums_by_name = load_binsync_enums(state_dir)
     typedefs_by_name = load_binsync_typedefs(state_dir)
-    comments_by_addr = load_binsync_comments(state_dir)
 
     if (
         not funcs_by_va
@@ -1297,11 +1299,13 @@ def import_state(
             ):
                 fields["prototype"] = incoming_sync[key]["prototype"]
         acknowledge_sync(cfg, state_dir, after_sync, incoming_sync)
+        # Import never writes the BinSync state dir: reuse the remote map
+        # already built above instead of re-reading every artifact.
         health = sync_health(
             cfg,
             state_dir,
             after_sync,
-            remote_sync_records(cfg, state_dir, local=after_sync),
+            incoming_sync,
             peer=peer,
         )
 

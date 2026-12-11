@@ -102,8 +102,48 @@ def containing_va(candidates: list[tuple[int, int]], addr: int) -> int | None:
     return None
 
 
+def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
+    """Load ``comments.toml`` as ``{addr: {"comment", "func_addr"}}``."""
+    from rebrew.binsync import serial
+
+    out: dict[int, dict[str, Any]] = {}
+    for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
+        if comment.addr is None:
+            continue
+        out[int(comment.addr)] = {
+            "comment": comment.comment or "",
+            "func_addr": int(comment.func_addr) if comment.func_addr is not None else None,
+        }
+    return out
+
+
+def _fold_provenance_comments(
+    funcs: dict[int, dict[str, Any]], comments: Mapping[int, Mapping[str, Any]]
+) -> None:
+    """Fold ``[rebrew:note]`` / ``[rebrew:ghidra]`` comments into *funcs* in place.
+
+    Provenance travels as prefixed comments at ``va+1`` (note) / ``va+2``
+    (ghidra), tagged with the owning function's addr. Callers that already
+    loaded ``comments.toml`` pass that map so the file is not read again.
+    """
+    for addr, comment in comments.items():
+        text = str(comment.get("comment") or "")
+        func_addr = comment.get("func_addr")
+        if func_addr is None:
+            func_addr = int(addr) - 1
+        func_entry = funcs.get(int(func_addr))
+        if func_entry is None:
+            continue
+        if text.startswith(_NOTE_PREFIX):
+            func_entry["note"] = text[len(_NOTE_PREFIX) :].strip()
+        elif text.startswith(_GHIDRA_PREFIX):
+            func_entry["ghidra"] = text[len(_GHIDRA_PREFIX) :].strip()
+
+
 def load_binsync_state(
     state_dir: Path,
+    *,
+    comments: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     """Load a declib-backed BinSync state directory.
 
@@ -112,6 +152,10 @@ def load_binsync_state(
     provenance comments (kept at ``va+1``/``va+2`` in ``comments.toml``) are
     folded back in as ``note``/``ghidra``.  Foreign declib state dirs load the
     same way.
+
+    Pass *comments* when the caller already loaded ``comments.toml`` (for
+    example via :func:`load_binsync_comments`) so that file is not read twice
+    on the import/diff path that also needs the full comment map.
     """
     from rebrew.binsync import serial
 
@@ -170,39 +214,10 @@ def load_binsync_state(
             record["size"] = str(gvar.size)
         globals_map[int(addr)] = record
 
-    # rebrew provenance travels as prefixed comments at va+1 (note) / va+2
-    # (ghidra), tagged with the owning function's addr.
-    for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
-        text = comment.comment or ""
-        func_addr = comment.func_addr
-        if func_addr is None:
-            if comment.addr is None:
-                continue
-            func_addr = comment.addr - 1
-        func_entry = funcs.get(int(func_addr))
-        if func_entry is None:
-            continue
-        if text.startswith(_NOTE_PREFIX):
-            func_entry["note"] = text[len(_NOTE_PREFIX) :].strip()
-        elif text.startswith(_GHIDRA_PREFIX):
-            func_entry["ghidra"] = text[len(_GHIDRA_PREFIX) :].strip()
-
+    _fold_provenance_comments(
+        funcs, comments if comments is not None else load_binsync_comments(state_dir)
+    )
     return funcs, globals_map
-
-
-def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
-    """Load ``comments.toml`` as ``{addr: {"comment", "func_addr"}}``."""
-    from rebrew.binsync import serial
-
-    out: dict[int, dict[str, Any]] = {}
-    for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
-        if comment.addr is None:
-            continue
-        out[int(comment.addr)] = {
-            "comment": comment.comment or "",
-            "func_addr": int(comment.func_addr) if comment.func_addr is not None else None,
-        }
-    return out
 
 
 def load_manifest(state_dir: Path) -> dict[str, str]:
@@ -787,8 +802,12 @@ def remote_sync_records(
     """Read native records under their local module identity; ignore private fields."""
     from rebrew.config import target_module
 
+    # One comments.toml read when this call also has to load the function map:
+    # load_binsync_state folds provenance from the same map.
     if funcs is None or globals_ is None:
-        funcs, globals_ = load_binsync_state(state_dir)
+        if comments is None:
+            comments = load_binsync_comments(state_dir)
+        funcs, globals_ = load_binsync_state(state_dir, comments=comments)
     local = local or {}
     local_keys: dict[tuple[str, str], str] = {}
     for key in local:
