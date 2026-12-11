@@ -91,7 +91,9 @@ def _in_process_rebrew(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
-SHA256 = hashlib.sha256(BINARY.read_bytes()).hexdigest()
+#: ``mini_pe.exe`` bytes, read once; archive-member sweeps compare against it.
+BINARY_BYTES = BINARY.read_bytes()
+SHA256 = hashlib.sha256(BINARY_BYTES).hexdigest()
 KEY = f"binaries/{SHA256}"
 ENTRY_VA = 0x401000
 ENTRY_SIZE = 11
@@ -8811,7 +8813,7 @@ class TestImportArchive:
     ) -> None:
         config, filestore, project = analysed_project
         members = [
-            (name, b"MZ not the stored binary" if data == BINARY.read_bytes() else data, kind)
+            (name, b"MZ not the stored binary" if data == BINARY_BYTES else data, kind)
             for name, data, kind in _project_members(project)
         ]
         status, reply = _import(config, filestore, _tar_bytes(members))

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import struct
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -103,8 +104,12 @@ def _section_header(
     )
 
 
+@cache
 def _build_pe() -> bytes:
-    """A minimal PE32 with .text/.data/.bss at the VAs the fixture config claims."""
+    """A minimal PE32 with .text/.data/.bss at the VAs the fixture config claims.
+
+    Built once per process; staging and byte-equality checks reuse it.
+    """
     dos = bytearray(0x80)
     dos[0:2] = b"MZ"
     struct.pack_into("<I", dos, 0x3C, 0x80)

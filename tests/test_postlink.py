@@ -15,6 +15,7 @@ wrong ``.data`` raw size + operand, stamped headers), then asserts that
 from __future__ import annotations
 
 import struct
+from functools import cache
 from typing import TYPE_CHECKING, Any, ClassVar
 lazy from pathlib import Path
 
@@ -1054,7 +1055,9 @@ FORGED_HEADER_CASES: list[tuple[str, list[tuple[int, int]], list[tuple[int, int]
 ]
 
 
+@cache
 def _forge_seed() -> bytes:
+    """Built once per process; parametrize cases re-forge from the same bytes."""
     return make_full_pe(
         imports=[("KERNEL32.dll", ["GetLocalTime", "WriteFile"]), ("USER32.dll", ["MessageBoxA"])],
         timestamp=0x60000000,
@@ -1141,8 +1144,12 @@ _CALL_OFFSET = 12 * 5 + 1
 PackageEdit = tuple[str, Any, Any]
 
 
+@cache
 def operand_seed() -> bytes:
-    """A reference whose layout package carries operand and call map rows."""
+    """A reference whose layout package carries operand and call map rows.
+
+    Built once per process; the package tests re-read the same bytes.
+    """
     return make_full_pe(
         imports=[("KERNEL32.dll", ["GetLocalTime", "WriteFile"])], code=_OPERAND_CODE
     )

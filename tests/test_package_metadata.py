@@ -557,11 +557,9 @@ class TestDevTreeDependencies:
             for name in _imported_modules(tree, scanned):
                 imported.add(_IMPORT_NAME_TO_DISTRIBUTION.get(name, name))
         unused = sorted(
-            _requirement_name(spec)
-            for group in groups.values()
-            for spec in group
-            if _requirement_name(spec) not in imported
-            and _requirement_name(spec) not in _GROUP_TOOL_ONLY
+            name
+            for name in {_requirement_name(spec) for group in groups.values() for spec in group}
+            if name not in imported and name not in _GROUP_TOOL_ONLY
         )
         assert not unused, (
             f"declared in a dependency group but imported by nothing: {unused} "
