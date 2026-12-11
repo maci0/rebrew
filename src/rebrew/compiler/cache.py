@@ -242,6 +242,10 @@ class CompileCache:
         """
         self.hits: int = 0
         self.misses: int = 0
+        # Configured cap even when open fails: stats must not report a 0 MiB
+        # limit for a disabled store (that reads as "no budget" rather than
+        # "store dead"; entries/volume/session still decide nothing then).
+        self._size_limit = size_limit
         # ``flag_sweep`` and ``BinaryMatchingGA`` share instances across
         # threads; diskcache is thread-safe but ``hits``/``misses`` ``+= 1``
         # is not atomic, so lock the increments to avoid undercounting.
@@ -377,6 +381,12 @@ class CompileCache:
         Includes in-process hit/miss counters under ``session_hits``,
         ``session_misses``, and ``session_hit_rate_pct``.  These reset
         when the process exits; they reflect only the current session.
+
+        When the store failed to open (``is_open()`` is false), ``entries``
+        and ``volume_*`` are zero and every ``get`` counted as a miss: the
+        session rate then measures lookup attempts against a dead store,
+        not disk-cache work. Callers that surface these figures
+        (``rebrew cache stats``) must say they decide nothing in that case.
         """
         with self._counter_lock:
             hits = self.hits
@@ -387,7 +397,13 @@ class CompileCache:
         hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
         with self._store_lock:
             store = self._cache
-            size_limit = getattr(store, "size_limit", 0) if store is not None else 0
+            # Prefer the live store's cap when open; fall back to the
+            # constructor argument when the store never opened or was closed,
+            # so a disabled handle still reports the configured budget.
+            if store is not None:
+                size_limit = getattr(store, "size_limit", self._size_limit)
+            else:
+                size_limit = self._size_limit
         volume = self.volume
         return {
             "entries": self.count,
