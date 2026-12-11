@@ -220,6 +220,8 @@ def _text_symbol_offsets(
     from the LIEF parse ``audit_object`` already paid for so the presence
     path does not reopen and re-parse the same bytes.
     """
+    from rebrew.utils import try_parse_int
+
     coff, symbols, names = loaded
     text_size = 0
     text_indices: set[int] = set()
@@ -227,7 +229,13 @@ def _text_symbol_offsets(
         name = str(sec.name).rstrip("\x00")
         if name != ".text":
             continue
-        text_size += max(int(sec.sizeof_raw_data), int(sec.virtual_size))
+        # try_parse_int, not int(): a non-integral LIEF size (12.9)
+        # truncating to 12 invents an extent nobody wrote.
+        raw_size = try_parse_int(getattr(sec, "sizeof_raw_data", None))
+        vsize = try_parse_int(getattr(sec, "virtual_size", None))
+        if raw_size is None or vsize is None:
+            continue
+        text_size += max(raw_size, vsize)
         text_indices.add(idx)
     offsets: dict[str, int] = {}
     if not text_indices:
@@ -239,7 +247,9 @@ def _text_symbol_offsets(
         if not bare or bare.startswith((".", "@")):
             continue
         if sym.section_idx - 1 in text_indices:
-            offsets[c_name_from_symbol(sym_name)] = int(sym.value)
+            value = try_parse_int(getattr(sym, "value", None))
+            if value is not None:
+                offsets[c_name_from_symbol(sym_name)] = value
     return text_size, offsets
 
 

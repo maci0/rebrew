@@ -59,7 +59,16 @@ def literal_size(name: str) -> int:
     if name.startswith(("??_C@_0", "??_C@_1")):
         number = name[7:]
         if number and number[0].isdigit() and number[0].isascii():
-            return int(number[0]) + 1
+            # Modern (LLVM) mangling terminates the number with ``@`` and
+            # encodes the extent including the NUL: ``??_C@_04@...`` is a
+            # 4-byte literal, like hex ``BC`` = 18 bytes. MSVC6 instead
+            # appends its hash directly and encodes characters excluding
+            # the NUL (``??_C@_02JBAA@`` = ``"%f"`` + NUL), so its extent
+            # is digit + 1 narrow, (digit + 1) * 2 wide.
+            if len(number) > 1 and number[1] == "@":
+                return int(number[0])
+            units = int(number[0]) + 1
+            return units * 2 if name[6] == "1" else units
         digits, separator, _ = number.partition("@")
         if separator and digits and len(digits) <= 8 and all("A" <= c <= "P" for c in digits):
             return int("".join(f"{ord(c) - ord('A'):x}" for c in digits), 16)
