@@ -864,10 +864,26 @@ _LIBRARY_BANNER = "/* Library function identities live in rebrew-functions.toml.
 
 
 def prepare_library_header(header: Path) -> None:
-    """Create an inventory placeholder; library identities live only in metadata."""
-    if not header.is_file():
-        header.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(header, _LIBRARY_BANNER, encoding="utf-8")
+    """Create an inventory placeholder; library identities live only in metadata.
+
+    Exclusive-create via a staged temp + ``os.link``: a check-then-
+    ``atomic_write_text`` let a peer that created authored declarations
+    between the check and the replace lose them to the banner.
+    """
+    import contextlib
+    import os
+    import uuid
+
+    if header.is_file():
+        return
+    header.parent.mkdir(parents=True, exist_ok=True)
+    tmp = header.with_name(f".{header.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        atomic_write_text(tmp, _LIBRARY_BANNER, encoding="utf-8")
+        with contextlib.suppress(FileExistsError):
+            os.link(tmp, header)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _library_candidate_row(

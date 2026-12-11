@@ -1685,11 +1685,19 @@ def main(
 
     from rebrew.metadata.data import save_data_metadata
     from rebrew.metadata.functions import save_metadata
+    from rebrew.metadata.storage import metadata_write_lock
 
+    # Create-only under each store's write lock, re-checked inside it:
+    # an unlocked exists check let a peer's populated store be wiped by
+    # save_*({}) when it landed between the check and the save.
     if not metadata_store(cwd / "rebrew-functions.toml").exists():
-        save_metadata(cwd, {})
+        with metadata_write_lock(cwd, "rebrew-functions.toml"):
+            if not metadata_store(cwd / "rebrew-functions.toml").exists():
+                save_metadata(cwd, {})
     if not metadata_store(cwd / "rebrew-data.toml").exists():
-        save_data_metadata(cwd, {}, expected_hash=None)
+        with metadata_write_lock(cwd, "rebrew-data.toml"):
+            if not metadata_store(cwd / "rebrew-data.toml").exists():
+                save_data_metadata(cwd, {}, expected_hash=None)
     console.print("[green]Created rebrew-functions.toml[/]")
     console.print("[green]Created rebrew-data.toml[/]")
 

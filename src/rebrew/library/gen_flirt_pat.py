@@ -17,6 +17,7 @@ import logging
 from typing import NamedTuple
 lazy import bisect
 lazy import struct
+lazy import threading
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 lazy from typing import Any
@@ -27,9 +28,14 @@ lazy import lief
 lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.formats.archives import parse_archive as parse_archive
 lazy from rebrew.formats.coff import load_coff
-lazy from rebrew.utils import atomic_write_text, fold_ident, try_parse_int
+lazy from rebrew.utils import atomic_write_text, file_lock, fold_ident, try_parse_int
 
 logger = logging.getLogger(__name__)
+
+#: Per-destination publish locks for :func:`generate_pat` (write vs
+#: empty-unlink), created once per distinct ``out_path``.
+_PAT_PUBLISH_LOCKS: dict[Path, threading.Lock] = {}
+_PAT_PUBLISH_LOCKS_GUARD = threading.Lock()
 
 app = typer.Typer(
     help="Generate FLIRT .pat files from COFF .lib and ELF .a archives.",
@@ -833,12 +839,19 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
             skipped += 1
             logger.warning("skipped unparsable archive member %s", member_name, exc_info=True)
 
-    if pat_lines:
-        atomic_write_text(
-            out_path, "".join(line + "\n" for line in pat_lines) + "---\n", encoding="utf-8"
-        )
-    elif out_path.exists():
-        out_path.unlink()
+    # Publish and empty-unlink are one unit per destination: without the
+    # lock an empty run could unlink a peer's fresh patterns (or a writing
+    # run could resurrect the file an empty peer just removed). Thread lock
+    # pairs with a per-destination file_lock for cross-process runs.
+    with _PAT_PUBLISH_LOCKS_GUARD:
+        lock = _PAT_PUBLISH_LOCKS.setdefault(out_path, threading.Lock())
+    with lock, file_lock(out_path.with_suffix(out_path.suffix + ".lock")):
+        if pat_lines:
+            atomic_write_text(
+                out_path, "".join(line + "\n" for line in pat_lines) + "---\n", encoding="utf-8"
+            )
+        elif out_path.exists():
+            out_path.unlink()
     return {
         "signatures": len(pat_lines),
         "skipped_members": skipped,
