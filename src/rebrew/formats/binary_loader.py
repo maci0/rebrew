@@ -1121,11 +1121,6 @@ def section_dict(info: BinaryInfo) -> dict[str, dict[str, int]]:
     }
 
 
-def section_extent(section: SectionInfo) -> int:
-    """Mapped extent of *section* (virtual size; raw size when virtual is 0)."""
-    return section.size or section.raw_size
-
-
 def extract_bytes_at_va(
     info: BinaryInfo,
     va: int,

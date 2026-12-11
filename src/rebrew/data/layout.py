@@ -775,28 +775,6 @@ def _iter_file_scope_vars(
                 yield decl_node, child, analyzed, raw
 
 
-def _find_matching_decl_span(
-    text: str, name: str, *, is_array: bool, extern: bool
-) -> tuple[int, int] | None:
-    """Find ``(start_char, end_char)`` of a file-scope non-initialized decl of *name*."""
-    if name not in text:
-        return None
-    converter: _ByteCharMap | None = None
-    for decl_node, _child, (var_name, is_ptr_to_arr, own_brackets, _), raw in _iter_file_scope_vars(
-        text, single=True, init=False
-    ):
-        if var_name != name or _decl_has_extern(decl_node, raw) != extern:
-            continue
-        if (bool(own_brackets) or is_ptr_to_arr) != is_array:
-            continue
-        if converter is None:
-            converter = _ByteCharMap(text, raw)
-        start = _line_indent_start(text, converter.char(int(decl_node.start_byte)))
-        end = converter.char(int(decl_node.end_byte))
-        return start, end
-    return None
-
-
 def _insertion_spans(
     text: str,
 ) -> tuple[
@@ -806,10 +784,8 @@ def _insertion_spans(
 ]:
     """One parse serving :func:`insert_definition`'s three span lookups.
 
-    Returns ``(extern_spans, definitions, plain_spans)`` keyed as the
-    separate ``_find_matching_decl_span`` / ``_definitions_in_text`` scans
-    keyed them (first declaration wins).  Replaces up to three tree-sitter
-    parses of the same TU per inserted definition.
+    Returns ``(extern_spans, definitions, plain_spans)`` (first declaration wins).
+    One parse serves all three span lookups per inserted definition.
     """
     extern_spans: dict[tuple[str, bool], tuple[int, int]] = {}
     plain_spans: dict[tuple[str, bool], tuple[int, int]] = {}

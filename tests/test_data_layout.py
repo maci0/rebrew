@@ -154,7 +154,7 @@ def test_dry_run_absent_name_reads_file_without_compiling_patterns(
     f = tmp_path / "owner.c"
     f.write_text("int other;\n")
     monkeypatch.setattr(
-        data_layout, "_find_matching_decl_span", lambda *args, **kwargs: pytest.fail("parse")
+        data_layout, "_insertion_spans", lambda *args, **kwargs: pytest.fail("parse")
     )
     assert insert_definition(f, "unusual.$name", "int", 4, "{0}", dry_run=True)
     assert f.read_text() == "int other;\n"

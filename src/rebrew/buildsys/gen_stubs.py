@@ -662,10 +662,10 @@ def clear_stripped_source_memo() -> None:
 def _stripped_source(path_str: str, mtime_ns: int, size: int, ino: int, text: str) -> str:
     """``strip_comment_blocks`` of a source, memoized on its stat identity.
 
-    :func:`collect_extern_info` and :func:`collect_called_symbols` both walk
-    the whole source tree, and stripping the comment blocks rewrites every
-    line of every file, so the second walk re-did the first one's work.  The
-    stat identity and the text are both in the key, so an edit re-strips.
+    Multiple collection passes walk the whole source tree, and stripping the
+    comment blocks rewrites every line of every file, so a second walk would
+    re-do the first one's work.  The stat identity and the text are both in
+    the key, so an edit re-strips.
     """
     key = (path_str, mtime_ns, size, ino)
     with _STRIPPED_SOURCE_LOCK:
@@ -860,20 +860,6 @@ def _called_identifiers_in_source(text: str) -> set[str]:
             if fn is not None and fn.type == "identifier":
                 called.add(node_text(fn, data))
         stack.extend(node.named_children)
-    return called
-
-
-def collect_called_symbols(src_dir: Path) -> set[str]:
-    """Identifiers invoked as functions anywhere in *src_dir*'s sources.
-
-    A symbol that is called is a function by definition, so a stub for it must
-    be a function body: emitting a data stub leaves the call unresolved
-    (LNK2001).  This is the fallback signal for symbols with no visible
-    declaration at all.
-    """
-    called: set[str] = set()
-    for _src_file, text in _stripped_sources(src_dir):
-        called.update(_called_identifiers_in_source(text))
     return called
 
 
@@ -1211,9 +1197,8 @@ def collect_source_facts(
     """Collect extern info, called symbols, conditional aliases, and written symbols in one pass.
 
     Returns ``(extern_info, called, conditional_aliases, written_symbols)``.
-    Matches calling :func:`collect_extern_info`, :func:`collect_called_symbols`,
-    :func:`collect_conditional_callable_aliases`, and :func:`collect_written_symbols`
-    separately, but walks and parses each ``.c`` and ``.h`` source only once.
+    Walks and parses each ``.c`` and ``.h`` source only once, instead of once
+    per collector.
     """
     from tree_sitter import QueryCursor
 

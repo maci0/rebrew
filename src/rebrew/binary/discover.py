@@ -756,7 +756,7 @@ def _code_limit_index(
 
     Mirrors ``section_at_va`` selection (sorted starts, prefix-max extent
     ends, first containing section walking back) so precomputing the index
-    once per discovery matches ``_code_limit`` exactly, overlaps included.
+    once per discovery matches the ``_code_limit_for`` scan exactly, overlaps included.
     """
     sections = getattr(info, "sections", None) or {}
     values = sections.values() if hasattr(sections, "values") else sections
@@ -774,7 +774,7 @@ def _code_limit_for(
     index: tuple[tuple[int, ...], tuple[int, ...], tuple[Any, ...], list[int], tuple[Any, ...]],
     va: int,
 ) -> int | None:
-    """``_code_limit`` via a precomputed index; see :func:`_code_limit_index`."""
+    """Code limit for *va* via a precomputed index; see :func:`_code_limit_index`."""
     starts, prefix_max, ordered, dir_starts, mapping_order = index
     section: Any = None
     at = bisect.bisect_right(starts, va) - 1
@@ -787,7 +787,7 @@ def _code_limit_for(
             break
         at -= 1
     candidates = [section] if section is not None else []
-    # Fallback scan in mapping order, as in _code_limit, when the selected
+    # Fallback scan in mapping order when the selected
     # section does not hold *va* by its min(size, raw_size) end (or none did).
     candidates.extend(s for s in mapping_order if s is not section)
     for s in candidates:
@@ -798,41 +798,6 @@ def _code_limit_for(
             if at_dir < len(dir_starts) and dir_starts[at_dir] < end:
                 return min(end, dir_starts[at_dir])
             return end
-    return None
-
-
-def _code_limit(info: Any, va: int) -> int | None:
-    """Where the code that holds a function starting at *va* ends, or None when unknown.
-
-    The end of its section's file bytes, or the start of the first PE data
-    directory the header declares after *va* in that section (Win2k notepad's
-    import directory follows its last import thunk inside ``.text``),
-    whichever comes first.  None when no section holds *va*.
-    """
-    from rebrew.formats.binary_model import section_at_va
-
-    sections = getattr(info, "sections", None)
-    if not sections:
-        return None
-    section = section_at_va(info, va)
-    if section is not None:
-        sizes = [size for size in (section.size, section.raw_size) if size > 0]
-        end: int = section.va + min(sizes) if sizes else section.va
-        if section.va <= va < end:
-            dirs = getattr(info, "data_directories", ())
-            if not dirs:
-                return end
-            starts: list[int] = [d.va for d in dirs if va < d.va < end]
-            return min([end, *starts])
-    for section in sections.values():
-        sizes = [size for size in (section.size, section.raw_size) if size > 0]
-        end = section.va + min(sizes) if sizes else section.va
-        if section.va <= va < end:
-            dirs = getattr(info, "data_directories", ())
-            if not dirs:
-                return end
-            starts = [d.va for d in dirs if va < d.va < end]
-            return min([end, *starts])
     return None
 
 
@@ -857,7 +822,7 @@ def _validate_and_refine(
     candidate is a false positive (a call target inside the previous
     function).  Sizes are the gap to the next validated start, minus trailing
     padding — the size a compiler actually emits.  No extent runs past
-    :func:`_code_limit`, and no candidate inside a declared PE data directory
+    the code limit (:func:`_code_limit_for`), and no candidate inside a declared PE data directory
     is a function; a function with no successor before that limit ends at its
     first ``ret``, and has size 0 (unknown) without one.
     """

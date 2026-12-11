@@ -1485,10 +1485,9 @@ def _route_comments(
     starts = [va for va, _end in non_empty] if disjoint else []
     # Overlapping fallback index: ranges sorted by VA with a prefix-max end,
     # so the backward walk stops once no earlier range can reach *addr*.
-    # ``containing_va`` semantics are first-in-list-order, so the walk keeps
-    # the containing range with the smallest original index. Without the
-    # prune one overlap disabled the bisect path and every comment paid a
-    # full O(functions) scan.
+    # Winner is first-in-list-order, so the walk keeps the containing range
+    # with the smallest original index. Without the prune one overlap
+    # disabled the bisect path and every comment paid a full O(functions) scan.
     overlap_index: list[tuple[int, int, int]] = []
     overlap_starts: list[int] = []
     overlap_prefix_max_end: list[int] = []
@@ -1511,8 +1510,8 @@ def _route_comments(
             idx = bisect_right(starts, addr) - 1
             owner = non_empty[idx][0] if idx >= 0 and addr < non_empty[idx][1] else None
         else:
-            # Pruned walk over the sorted index; same first-in-list-order
-            # winner as ``containing_va`` (smallest original index).
+            # Pruned walk over the sorted index; first-in-list-order winner
+            # (smallest original index).
             owner = None
             _best_order: int | None = None
             idx = bisect_right(overlap_starts, addr) - 1

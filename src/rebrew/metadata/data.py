@@ -347,7 +347,6 @@ __all__ = [
     "set_data_fields_batch",
     "target_scope",
     "validate_data_field",
-    "visible_modules_in_scope",
 ]
 
 
@@ -503,7 +502,7 @@ def module_visible_in_scope(module: str, scope: tuple[str, frozenset[str]]) -> b
 
     A whole-tree pass holds one scope for every row instead of rebuilding
     the memo key and lock per row; the caller recomputes it if ``cfg``
-    mutates mid-pass.  :func:`visible_modules_in_scope` is the batch form.
+    mutates mid-pass.
     """
 
     active, others = scope
@@ -527,11 +526,6 @@ def target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
     if cfg is None:
         return "", frozenset()
     return _target_scope(cfg)
-
-
-def visible_modules_in_scope(modules: Any, scope: tuple[str, frozenset[str]]) -> frozenset[str]:
-    """Keys of *modules* visible under *scope*, folded once per distinct key."""
-    return frozenset(m for m in modules if module_visible_in_scope(m, scope))
 
 
 def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> list[dict[str, Any]]:

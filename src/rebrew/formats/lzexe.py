@@ -99,11 +99,6 @@ class LzexeResult:
     relocs: list[tuple[int, int]] = field(default_factory=list)
 
     @property
-    def crlc(self) -> int:
-        """Relocation count (header word 3)."""
-        return self.header_words[3]
-
-    @property
     def cparhdr(self) -> int:
         """Header size in paragraphs (header word 4)."""
         return self.header_words[4]

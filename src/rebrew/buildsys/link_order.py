@@ -307,10 +307,9 @@ def _parse_block(
     else:
         label = f"{cmd}(...)"
 
-    def _is_source(raw: str) -> bool:
-        return bool(raw.strip('"')) and Path(raw.strip('"')).suffix.lower() in wanted
-
-    managed_spans = [s for s in spans if _is_source(s[2])]
+    managed_spans = [
+        s for s in spans if s[2].strip('"') and Path(s[2].strip('"')).suffix.lower() in wanted
+    ]
     if cmd.lower() != "set" and not managed_spans:
         return None
     managed = [raw.strip('"').replace("\\", "/") for _, _, raw in managed_spans]

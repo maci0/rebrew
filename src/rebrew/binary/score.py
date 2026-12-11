@@ -131,23 +131,6 @@ def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple
     return same, informative_same, informative_compared
 
 
-def _reference_window(
-    reference: bytes, built: bytes, start: int, end: int
-) -> tuple[int, int, int, int]:
-    """``(same, informative same, informative compared, compared)`` over the reference's bytes.
-
-    The denominator is the reference's bytes in ``[start, end)``: a byte a
-    shorter build lacks is unmatched, so truncating a build never raises its
-    ratio.
-    """
-    stop = min(end, len(reference))
-    same, informative_same, informative_compared = _count_window(reference, built, start, stop)
-    missing_from = max(start, len(built), 0)
-    if missing_from < stop:
-        informative_compared += _count_window(reference, reference, missing_from, stop)[2]
-    return same, informative_same, informative_compared, max(0, stop - max(start, 0))
-
-
 def _ratio(same: int, compared: int) -> float:
     """``same / compared`` floored to 6dp, never up to 1.0 while imperfect.
 
@@ -193,7 +176,7 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
         windows.append((name, section.file_offset, section.file_offset + section.raw_size))
     # Split points partition [0, len(reference)) at every clipped window edge
     # (and at len(built), where matched bytes stop and only missing-byte
-    # informative counts accrue -- see _reference_window).
+    # informative counts accrue).
     file_stop = len(reference)
     built_len = len(built)
     edges = {0, file_stop}
@@ -216,7 +199,7 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
             same, info_same, info_comp = _count_window(reference, built, a, b)
             # _count_window clips stop to len(built); the missing tail of
             # this interval (beyond built, below reference) still counts as
-            # informative-compared, matching _reference_window.
+            # informative-compared.
             tail_from = max(a, built_len)
             if tail_from < b:
                 info_comp += (b - tail_from) - reference[tail_from:b].count(0)

@@ -116,14 +116,6 @@ def _sync_metadata_entry(
     return entries.get(metadata_key, {})
 
 
-def containing_va(candidates: list[tuple[int, int]], addr: int) -> int | None:
-    """VA of the first ``(va, size)`` candidate whose range contains *addr*."""
-    for va, size in candidates:
-        if size and va <= addr < va + size:
-            return va
-    return None
-
-
 def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
     """Load ``comments.toml`` as ``{addr: {"comment", "func_addr"}}``."""
     from rebrew.binsync import serial

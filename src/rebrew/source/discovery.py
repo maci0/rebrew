@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 lazy import os
 lazy import unicodedata
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import cast
 
@@ -67,7 +67,7 @@ def source_glob(cfg: ProjectConfig | None) -> str:
     return f"*.{{{','.join(e.lstrip('.') for e in exts)}}}"
 
 
-#: Directories the source walk must not descend into (see :func:`_files_matching`).
+#: Directories the source walk must not descend into (see :func:`scan_files`).
 #: Matched case-insensitively: on a case-insensitive filesystem (Windows,
 #: default macOS) ``BUILD``/``Build`` are the same excluded dir as ``build``.
 EXCLUDE_DIRS = {
@@ -219,21 +219,6 @@ def scan_files(directory: Path | str) -> list[Path]:
     if os.name == "posix":
         return _sort_posix_paths(files)
     return sorted(Path(s) for s in files)
-
-
-def _files_matching(
-    directory: Path | str,
-    predicate: Callable[[Path], bool],
-    *,
-    scanned: Sequence[Path] | None = None,
-) -> list[Path]:
-    """Sorted non-symlink files under *directory* matching *predicate*, skipping :data:`EXCLUDE_DIRS`.
-
-    *scanned* is a :func:`scan_files` result for the same *directory*; pass
-    it to filter an existing traversal instead of repeating it.
-    """
-    files = list(scanned) if scanned is not None else scan_files(directory)
-    return [p for p in files if predicate(p)]
 
 
 def _library_headers_under(

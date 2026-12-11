@@ -662,13 +662,11 @@ def _project_endpoint_allowed(endpoint: str) -> bool:
     """
     if parse_env_bool(_TRUST_ENV_VAR, os.environ.get(_TRUST_ENV_VAR, ""), default=False):
         return True
-    return urlparse(endpoint).hostname == "localhost" or _is_loopback_host(endpoint)
-
-
-def _is_loopback_host(endpoint: str) -> bool:
-    """True when *endpoint*'s host is a loopback IP literal."""
+    host = urlparse(endpoint).hostname or ""
+    if host == "localhost":
+        return True
     try:
-        return ipaddress.ip_address(urlparse(endpoint).hostname or "").is_loopback
+        return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
 

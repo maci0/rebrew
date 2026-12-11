@@ -91,10 +91,6 @@ _LEXICAL_TOKEN_RE = re.compile(
 )
 
 
-def _blank_match(match: re.Match[bytes]) -> bytes:
-    return match.group(0).translate(_MASK)
-
-
 def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
     """Blank comments, literals and directive lines in *raw*.
 
@@ -110,7 +106,7 @@ def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int,
     if cached is not None and cached[0] == raw:
         return cached[1], cached[2]
     if _LEXICAL_SCAN_RE.search(raw) is not None:
-        lexical = bytearray(_LEXICAL_TOKEN_RE.sub(_blank_match, raw))
+        lexical = bytearray(_LEXICAL_TOKEN_RE.sub(lambda m: m.group(0).translate(_MASK), raw))
     else:
         lexical = bytearray(raw)
 

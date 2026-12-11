@@ -7,6 +7,7 @@ lazy from rich.panel import Panel
 
 from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.present import ratio_bar
+lazy from rebrew.status.collect import code_account_headline as _default_code_account_headline
 lazy from rebrew.utils import TerminalTable, floor_pct, untrusted_ident
 lazy from rebrew.utils import console as default_console
 
@@ -60,10 +61,6 @@ LETTER_STATUSES = (
 
 _LETTER_STATUS_NAMES = frozenset(name for name, _letter, _color in LETTER_STATUSES)
 _DEFAULT_CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
-
-
-def _default_code_account_headline(pct: float, accounted: int, total: int) -> str:
-    return f"Code account  {pct}% of virtual .text    {accounted:,}B / {total:,}B"
 
 
 def coverage_status_markup(status_counts: dict[str, int]) -> str:

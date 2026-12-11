@@ -319,9 +319,6 @@ def _read_table(
     # section for every entry (up to MAX_TABLE_ENTRIES entries per table).
     extents = [(s.va, s.va + (s.size or s.raw_size)) for s in info.sections.values()]
 
-    def _in_image(va: int) -> bool:
-        return any(lo <= va < hi for lo, hi in extents)
-
     entries: list[tuple[int, int]] = []
     for i in range(count):
         off = i * entry_width
@@ -330,7 +327,7 @@ def _read_table(
         target = unpack_entry(raw, off)[0]
         # A bounded table can contain an unused slot, as in the MSVC byte-tail
         # dispatch whose slot 0 overlaps the preceding jump.
-        if not _in_image(target):
+        if not any(lo <= target < hi for lo, hi in extents):
             if bounds is not None:
                 continue
             break

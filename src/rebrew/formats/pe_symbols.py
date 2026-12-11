@@ -232,7 +232,7 @@ class _Image:
         self.image_base = image_base
         self.thunk_size = thunk_size
         # File-content spans for pointer resolution span raw bytes too;
-        # distinct from the mapped extent (binary_loader.section_extent).
+        # distinct from the mapped extent (``size or raw_size``).
         # Merged once: every delay-import slot and CFG/SafeSEH VA probes these.
         self.span_starts, self.span_ends = _merged_span_ends(
             [
