@@ -16,12 +16,20 @@ CACHE_DIRNAME = ".rebrew"
 
 
 def project_files(root: Path) -> list[Path]:
-    """Every file under *root* outside the runtime cache directory, sorted."""
-    return [
-        path
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and CACHE_DIRNAME not in path.relative_to(root).parts
-    ]
+    """Every file under *root* outside the runtime cache directory, sorted.
+
+    Prunes ``.rebrew`` during the walk instead of filtering it out of a
+    fully sorted ``rglob`` with a per-path ``relative_to``. Broken symlinks
+    are excluded via ``is_file()``, matching the old filter: ``os.walk``
+    lists them under *files*.
+    """
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != CACHE_DIRNAME]
+        base = Path(dirpath)
+        found.extend(p for name in files if (p := base / name).is_file())
+    found.sort()
+    return found
 
 
 def snapshot(root: Path) -> dict[Path, bytes]:
@@ -30,8 +38,16 @@ def snapshot(root: Path) -> dict[Path, bytes]:
 
 
 def snapshot_with_stat(root: Path) -> dict[Path, tuple[bytes, os.stat_result]]:
-    """Map project files outside ``.rebrew`` to bytes and stat for no-touch checks."""
-    return {path: (path.read_bytes(), path.stat()) for path in project_files(root)}
+    """Map project files outside ``.rebrew`` to bytes and stat for no-touch checks.
+
+    Opens each file once and fstats the open fd, instead of a separate
+    ``read_bytes()`` + ``stat()`` pair (two path lookups per file).
+    """
+    result: dict[Path, tuple[bytes, os.stat_result]] = {}
+    for path in project_files(root):
+        with path.open("rb") as fh:
+            result[path] = (fh.read(), os.fstat(fh.fileno()))
+    return result
 
 
 def top_level_snapshot(root: Path) -> dict[Path, bytes]:

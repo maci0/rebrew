@@ -216,6 +216,11 @@ def _static_repo_text(resolved: str) -> str:
     return Path(resolved).read_text(encoding="utf-8")
 
 
+@cache
+def _root_resolved() -> Path:
+    return ROOT.resolve()
+
+
 def _repo_text(path: Path) -> str:
     """Read *path*, caching when it lives under the repository root.
 
@@ -244,12 +249,19 @@ def _repo_text(path: Path) -> str:
         return _ci_apt_install_text()
     if path == ROOT / "tools" / "coverage_shards.py":
         return _coverage_shards_text()
-    resolved = path.resolve()
+    # ROOT is already resolve()d at import (Path(__file__).resolve()), so a
+    # path under it needs no second resolve() syscall; only the fallthrough
+    # (tmp_path probes, usually with symlinks) resolves.
     try:
-        resolved.relative_to(ROOT.resolve())
+        path.relative_to(ROOT)
     except ValueError:
-        return path.read_text(encoding="utf-8")
-    return _static_repo_text(str(resolved))
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(_root_resolved())
+        except ValueError:
+            return path.read_text(encoding="utf-8")
+        return _static_repo_text(str(resolved))
+    return _static_repo_text(str(path))
 
 
 @cache

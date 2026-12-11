@@ -310,10 +310,14 @@ class TestMissingExtrasWarning:
         from tools.coverage_shards import discover_test_files
 
         expected: dict[str, set[str]] = {module: set() for module in modules}
+        # Read each test file once and reuse the bytes for the ast.parse
+        # whole-module-gate scan below, instead of two full directory reads.
+        file_texts: dict[Path, str] = {}
         for path in discover_test_files(_ROOT / "tests"):
             if path.name == Path(__file__).name:
                 continue
             text = path.read_text(encoding="utf-8")
+            file_texts[path] = text
             for module, pattern in probes.items():
                 if pattern.search(text):
                     expected[module].add(path.stem)
@@ -339,10 +343,8 @@ class TestMissingExtrasWarning:
 
         unlisted: set[str] = set()
         listed = set(modules)
-        for path in discover_test_files(_ROOT / "tests"):
-            if path.name == Path(__file__).name:
-                continue
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for path, text in file_texts.items():
+            tree = ast.parse(text, filename=str(path))
             for node in tree.body:
                 value: ast.expr | None = None
                 if isinstance(node, ast.Expr | ast.Assign | ast.AnnAssign):

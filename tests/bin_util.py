@@ -357,13 +357,19 @@ def make_ppc_obj(path: Path, words: list[int], relocs: list[tuple[int, int, str]
     """
     text = b"".join(word.to_bytes(4, "big") for word in words)
     names = list(dict.fromkeys(symbol for _offset, _type, symbol in relocs))
-    strtab = b"\x00f\x00" + b"".join(name.encode() + b"\x00" for name in names)
-    name_at = {name: strtab.index(b"\x00" + name.encode() + b"\x00") + 1 for name in names}
+    # Build the string table while recording offsets, instead of re-scanning
+    # it with strtab.index() per name and names.index() per relocation.
+    strtab = bytearray(b"\x00f\x00")
+    name_at: dict[str, int] = {}
+    for name in names:
+        name_at[name] = len(strtab)
+        strtab += name.encode() + b"\x00"
+    symbol_index = {name: i + 3 for i, name in enumerate(names)}
     symtab = bytes(16) + struct.pack(">IIIBBH", 0, 0, 0, 3, 0, 1)  # .text section symbol
     symtab += struct.pack(">IIIBBH", 1, 0, len(text), 0x12, 0, 1)  # global function f
     symtab += b"".join(struct.pack(">IIIBBH", name_at[name], 0, 0, 0x10, 0, 0) for name in names)
     rela = b"".join(
-        struct.pack(">IIi", offset, ((names.index(symbol) + 3) << 8) | rtype, 0)
+        struct.pack(">IIi", offset, (symbol_index[symbol] << 8) | rtype, 0)
         for offset, rtype, symbol in relocs
     )
     shstrtab = b"\x00.text\x00.rela.text\x00.symtab\x00.strtab\x00.shstrtab\x00"
@@ -400,11 +406,15 @@ def make_macho_ppc_obj(
     names = list(
         dict.fromkeys(target for *_rest, target, _length in relocs if isinstance(target, str))
     )
-    strtab = b"\x00_f\x00" + b"".join(name.encode() + b"\x00" for name in names)
+    strtab = bytearray(b"\x00_f\x00")
+    name_at: dict[str, int] = {}
+    for name in names:
+        name_at[name] = len(strtab)
+        strtab += name.encode() + b"\x00"
+    symbol_index = {name: i + 1 for i, name in enumerate(names)}
     symtab = struct.pack(">IBBhI", 1, 0x0F, 1, 0, 0)  # _f: N_SECT | N_EXT in section 1
     symtab += b"".join(
-        struct.pack(">IBBhI", strtab.index(name.encode() + b"\x00"), 0x01, 0, 0, 0)
-        for name in names
+        struct.pack(">IBBhI", name_at[name], 0x01, 0, 0, 0) for name in names
     )
     entries = b""
     for address, rtype, target, length in relocs:
@@ -412,7 +422,7 @@ def make_macho_ppc_obj(
             first = 0x80000000 | length << 28 | rtype << 24 | address
             entries += struct.pack(">II", first, target)
         else:
-            symbolnum, extern = (names.index(target) + 1, 1) if target is not None else (0, 0)
+            symbolnum, extern = (symbol_index[target], 1) if target is not None else (0, 0)
             entries += struct.pack(
                 ">iI", address, symbolnum << 8 | length << 5 | extern << 4 | rtype
             )

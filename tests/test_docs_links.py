@@ -39,6 +39,12 @@ _NON_SLUG = re.compile(r"[^\w\- ]", flags=re.UNICODE)
 
 
 @cache
+def _resolved_link(base: Path, bare: str) -> Path:
+    """``(base / bare).resolve()`` memoised: the same target is linked from many docs."""
+    return (base / bare).resolve()
+
+
+@cache
 def _doc_files() -> tuple[Path, ...]:
     """Markdown surfaces the link gates scan; both tests re-glob the same trees."""
     return (
@@ -70,7 +76,7 @@ def _repository_links(path: Path) -> list[tuple[int, str, Path]]:
             bare = target.split("#", 1)[0]
             if not bare or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
                 continue
-            resolved = (base / bare).resolve()
+            resolved = _resolved_link(base, bare)
             if ROOT not in resolved.parents:
                 continue
             found.append((lineno, label or bare, resolved))
@@ -118,7 +124,7 @@ def _anchored_links(path: Path) -> list[tuple[int, str, Path, str]]:
             bare, fragment = target.split("#", 1)
             if not fragment or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
                 continue
-            resolved = (base / bare).resolve() if bare else path.resolve()
+            resolved = _resolved_link(base, bare) if bare else _resolved_link(path.parent, path.name)
             if resolved.suffix != ".md" or resolved.name in _EXCLUDED:
                 continue
             try:
