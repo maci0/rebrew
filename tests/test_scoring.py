@@ -233,7 +233,7 @@ class TestNormalizeReloc:
         b1 = (18 << 26) | 0x100
         tail = struct.pack(">I", 0x4E800020)
         kw = {"cs_arch": capstone.CS_ARCH_PPC, "cs_mode": ppc_be}
-        pair = lambda w: struct.pack(">I", w) + tail  # noqa: E731
+        pair = lambda w: struct.pack(">I", w) + tail  # ruff: ignore[lambda-assignment]
         assert score_candidate(pair(bl1), pair(bl2), **kw).reloc_score == 0.0
         # LK flip must hit both the raw byte lane and the reloc residual;
         # ``reloc_score > 0`` alone also passes an LI-only false positive.

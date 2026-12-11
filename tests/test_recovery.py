@@ -1843,7 +1843,7 @@ class TestTomlBackup:
         staged = _StagedBackup(tmp_path / "bundle")
         # Manual __enter__: the test drives _cleanup directly; a `with`
         # block would publish the (manifest-less) staging tree on exit.
-        stage, _ = staged.__enter__()  # noqa: PLC2801
+        stage, _ = staged.__enter__()  # ruff: ignore[unnecessary-dunder-call]
         assert stage.is_dir()
         guard = staged._guard
         assert guard is not None
@@ -2018,7 +2018,7 @@ class TestTomlBackup:
         assert (bundle / ".rebrew" / "ga_runs.jsonl").read_text() == ('{"ts":"r","matched":true}\n')
         assert (bundle / ".rebrew" / "sync" / "baseline.toml").is_file()
         uploads = bundle / ".rebrew" / "decompme-uploads.json"
-        assert json.loads(uploads.read_text())["digest1"]["claim_token"] == "tok"  # noqa: S105
+        assert json.loads(uploads.read_text())["digest1"]["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string]
         assert uploads.stat().st_mode & 0o777 == 0o600
 
     def test_restore_roundtrips_ga_log_and_baselines(self, tmp_path: Path) -> None:
@@ -2037,7 +2037,7 @@ class TestTomlBackup:
             "format = 1\nrecords = {}\n"
         )
         uploads = tmp_path / ".rebrew" / "decompme-uploads.json"
-        assert json.loads(uploads.read_text())["digest1"]["claim_token"] == "tok"  # noqa: S105
+        assert json.loads(uploads.read_text())["digest1"]["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string]
         assert uploads.stat().st_mode & 0o777 == 0o600
 
     def test_restore_roundtrips_uploads_ledger_owner_only(self, tmp_path: Path) -> None:
@@ -2114,7 +2114,7 @@ class TestTomlBackup:
             json.loads((tmp_path / ".rebrew" / "decompme-uploads.json").read_text())["digest1"][
                 "claim_token"
             ]
-            == "tok"  # noqa: S105
+            == "tok"  # ruff: ignore[hardcoded-password-string]
         )
 
     def test_sqlite_backup_roundtrips_uploads(self, tmp_path: Path) -> None:
@@ -2127,7 +2127,7 @@ class TestTomlBackup:
         uploads.unlink()
         restore_metadata_database(dest, tmp_path)
         ledger = json.loads(uploads.read_text())
-        assert ledger["digest1"]["claim_token"] == "tok"  # noqa: S105
+        assert ledger["digest1"]["claim_token"] == "tok"  # ruff: ignore[hardcoded-password-string]
         assert uploads.stat().st_mode & 0o777 == 0o600
 
     def test_sqlite_backup_carries_target_binary(self, tmp_path: Path) -> None:

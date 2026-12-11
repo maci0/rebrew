@@ -2448,7 +2448,7 @@ def main() -> int:
             "run without --bench to verdict the whole table"
         )
     fingerprint = _runner_fingerprint()
-    extract = lambda row: (  # noqa: E731 -- bench timing keeps a lambda, not a def
+    extract = lambda row: (  # ruff: ignore[lambda-assignment] -- bench timing keeps a lambda, not a def
         row.get("cpu_seconds"),
         row.get("cpu_samples"),
         row.get("wall_seconds"),

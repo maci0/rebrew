@@ -864,7 +864,7 @@ class TomlStore:
             else:
                 atomic_write_locked(self.path, content)
 
-    def provisioned(self) -> bool:  # noqa: PLR6301 -- instance method required by the storage protocol
+    def provisioned(self) -> bool:  # ruff: ignore[no-self-use] -- instance method required by the storage protocol
         """Return true for the TOML backend, even when this collection is absent."""
         return True
 

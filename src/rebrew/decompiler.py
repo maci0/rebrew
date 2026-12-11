@@ -1166,7 +1166,7 @@ def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     return None
 
 
-def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:  # noqa: ARG001 -- kwargs kept for decompiler backend call shape
+def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:  # ruff: ignore[unused-function-argument] -- kwargs kept for decompiler backend call shape
     """Decompile a recovered function at its linked VA with the optional [prove] extra."""
     from rebrew.angr_analysis import AngrImage
 

@@ -213,8 +213,10 @@ preview = false
 [tool.ruff.lint]
 # The selection is a ratchet: a code joins `select` only once the tree passes
 # it, so a new finding is a regression rather than pre-existing debt. RUF100
-# keeps a `noqa` honest: a stale or wrong-code suppression fails lint. Family
-# entries below are the zero-finding subset; codes that still fire stay off.
+# keeps a suppression honest: a stale or wrong-code ignore fails lint. RUF105
+# requires `ruff: ignore` / `ruff: file-ignore` (not `# noqa`); RUF106 requires
+# rule names in those comments. Family entries below are the zero-finding
+# subset; codes that still fire stay off.
 # Zero-finding tail codes joined this pass (verified tree-clean):
 # DOC102/DOC202/DOC403, NPY002/NPY003 (bare `B` and `NPY` already cover
 # B027 and any future NPY codes; PGH003/PGH004/PGH005 ride bare `PGH`),
@@ -267,7 +269,7 @@ select = [
     "RUF048", "RUF049", "RUF051", "RUF053", "RUF057", "RUF058", "RUF060",
     "RUF061", "RUF063", "RUF064", "RUF068", "RUF071", "RUF101", "RUF102",
     "RUF103", "RUF104", "RUF200", "RUF010", "RUF023", "RUF046", "RUF038", "RUF045", "RUF047",
-    "RUF050", "RUF054", "RUF055", "RUF072", "RUF073", "RUF074", "RUF077", "RUF106", "RUF202", "RUF039",
+    "RUF050", "RUF054", "RUF055", "RUF072", "RUF073", "RUF074", "RUF077", "RUF105", "RUF106", "RUF202", "RUF039",
     "S102", "S103", "S104", "S105", "S106", "S107", "S110", "S112", "S113", "S201", "S202", "S301",
     "S302", "S303", "S304", "S305", "S306", "S307", "S308", "S310", "S312",
     "S313", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323", "S311",

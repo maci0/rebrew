@@ -2342,7 +2342,7 @@ def _library_stat_id(path: str, *, follow: bool) -> _LibraryStat | None:
     function, and building a ``Path`` for it was the walk's cost.
     """
     try:
-        st = os.stat(path, follow_symlinks=follow)  # noqa: PTH116 -- metadata walk hot path, no Path per stat
+        st = os.stat(path, follow_symlinks=follow)  # ruff: ignore[os-stat] -- metadata walk hot path, no Path per stat
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -2501,7 +2501,7 @@ def library_override_fingerprint(
                 _LIBRARY_FP_MEMO.move_to_end(key)
         return cached[2]
     if toml_routed:
-        store_for = getattr(store, "store")  # noqa: B009 -- attribute name is dynamic across store backends
+        store_for = getattr(store, "store")  # ruff: ignore[get-attr-with-constant] -- attribute name is dynamic across store backends
         cur = resolved_path(directory)
         root_p = store.root
         walk = cur

@@ -15,7 +15,7 @@ class LanguageFlagSet:
     # `id` is the real attribute name on declib's flag set, and the format
     # assertions below pin its repr: a renamed parameter would stop this
     # stand-in from standing in.
-    def __init__(self, id: str, flags: dict[str, str]) -> None:  # noqa: A002
+    def __init__(self, id: str, flags: dict[str, str]) -> None:  # ruff: ignore[builtin-argument-shadowing]
         self.id = id
         self.flags = flags
 
@@ -223,4 +223,4 @@ class TestCloneRef:
 
         monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
         with pytest.raises(TypeError):
-            getattr(sdf, "clone_decomp_me")(str(tmp_path))  # noqa: B009
+            getattr(sdf, "clone_decomp_me")(str(tmp_path))  # ruff: ignore[get-attr-with-constant]

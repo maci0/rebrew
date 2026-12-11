@@ -210,7 +210,7 @@ def _config_identity(
 ) -> _ConfigIdentity | None:
     """Stat identity for routing, including rewrites that preserve mtime."""
     try:
-        st = os.stat(path)  # noqa: PTH116 -- cached marker paths are strings
+        st = os.stat(path)  # ruff: ignore[os-stat] -- cached marker paths are strings
     except missing:
         return None
     return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino, st.st_dev)
@@ -221,11 +221,11 @@ def _nearer_markers(directory: str, project: str) -> tuple[_MarkerProbe, ...] | 
     markers: list[_MarkerProbe] = []
     current = directory
     while current != project:
-        marker = os.path.join(current, CONFIG_NAME)  # noqa: PTH118 -- the marker cache uses strings
+        marker = os.path.join(current, CONFIG_NAME)  # ruff: ignore[os-path-join] -- the marker cache uses strings
         parent = str(Path(current).parent)
         if (
             parent == current
-            or os.path.islink(current)  # noqa: PTH114 -- the marker cache uses strings
+            or os.path.islink(current)  # ruff: ignore[os-path-islink] -- the marker cache uses strings
             or _config_identity(marker, OSError) is not None
         ):
             return None
@@ -242,7 +242,7 @@ def _project_root(directory: Path) -> _ProjectRoute:
     if (
         cached is not None
         and all(
-            not os.path.islink(directory)  # noqa: PTH114 -- the marker cache uses strings
+            not os.path.islink(directory)  # ruff: ignore[os-path-islink] -- the marker cache uses strings
             and _config_identity(marker, OSError) is None
             for directory, marker in cached[2]
         )

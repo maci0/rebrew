@@ -580,7 +580,7 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
         parsed = float(value) if "_" not in value else float("nan")
     except ValueError as exc:
         raise ConfigError(f"{name}={value!r} must be a finite Unix time") from exc
-    if parsed != parsed or abs(parsed) == float("inf"):  # noqa: PLR0124 - NaN check
+    if parsed != parsed or abs(parsed) == float("inf"):  # ruff: ignore[comparison-with-itself] - NaN check
         raise ConfigError(f"{name}={value!r} must be a finite Unix time")
     # Negative values (or pre-1970 times) are malformed: writers clamp the
     # remaining budget at 0, which is the expired spelling.

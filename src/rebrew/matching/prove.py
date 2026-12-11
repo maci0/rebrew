@@ -129,7 +129,7 @@ _ANGR_MISSING_MSG = (
 def _require_angr() -> None:
     """Raise a clear error if angr cannot be imported."""
     try:
-        import angr  # noqa: F401  # real import: proves the install works
+        import angr  # ruff: ignore[unused-import] # real import: proves the install works
     except ImportError as exc:
         raise ImportError(_ANGR_MISSING_MSG) from exc
 

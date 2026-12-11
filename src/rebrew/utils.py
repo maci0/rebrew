@@ -1443,7 +1443,7 @@ def path_identity(path: Path) -> dict[str, Any]:
             continue
         candidate = current / part
         if candidate.is_symlink():
-            target_text = os.readlink(candidate)  # noqa: PTH115 -- symlink walk stays on os.path, not Path
+            target_text = os.readlink(candidate)  # ruff: ignore[os-readlink] -- symlink walk stays on os.path, not Path
             target = Path(target_text)
             links.append((str(candidate), target_text))
             if len(links) > 40:
@@ -1567,7 +1567,7 @@ def join_under(root: str, text: str) -> str:
         return os.path.normpath(root.rstrip("/\\") + os.sep + text.lstrip("/\\"))
     # Path(root) / text keeps a foreign separator as a literal name, which is
     # the bug this helper replaces; os.path.join folds the host separator.
-    return os.path.normpath(os.path.join(root, text))  # noqa: PTH118 -- keep os.path join for symlink-safe roots
+    return os.path.normpath(os.path.join(root, text))  # ruff: ignore[os-path-join] -- keep os.path join for symlink-safe roots
 
 
 def _host_absolute(text: str) -> bool:

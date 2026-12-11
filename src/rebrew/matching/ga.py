@@ -568,7 +568,7 @@ class BinaryMatchingGA:
         # candidate dominated --collect-pairs overhead.
         self._target_hex: str | None = None
 
-        self.rng = random.Random(self.rng_seed)  # noqa: S311 -- seeded GA, replayable by design
+        self.rng = random.Random(self.rng_seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] -- seeded GA, replayable by design
         self.mutation_weights = mutation_weights or {}
         # One-shot flag: _save_checkpoint warns once per run on failure
         # (per-generation repetition would flood a long batch's log).

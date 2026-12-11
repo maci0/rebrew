@@ -1097,7 +1097,7 @@ def _folded_children(
         if hit is not None:
             return hit
     if st is None:
-        st = os.stat(directory)  # noqa: PTH116 -- include-walk hot path, no Path per stat
+        st = os.stat(directory)  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
     identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
     key = directory
     # Read under the lock: writers pop/insert/evict under it, and an
@@ -1163,7 +1163,7 @@ def _walk_include_path_checked(
         st = None
     else:
         try:
-            directory_st = os.stat(candidate)  # noqa: PTH116 -- include-walk hot path
+            directory_st = os.stat(candidate)  # ruff: ignore[os-stat] -- include-walk hot path
         except FileNotFoundError, NotADirectoryError:
             return None
         if not stat.S_ISDIR(directory_st.st_mode):
@@ -1179,7 +1179,7 @@ def _walk_include_path_checked(
     last = len(parts) - 1
     for index, part in enumerate(parts):
         if part == "..":
-            candidate = os.path.join(candidate, part)  # noqa: PTH118 -- include-walk hot path
+            candidate = os.path.join(candidate, part)  # ruff: ignore[os-path-join] -- include-walk hot path
             st = None
             all_canonical = False
             continue
@@ -1201,7 +1201,7 @@ def _walk_include_path_checked(
         if kind != _CHILD_DIR:
             all_canonical = False
         try:
-            st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
+            st = os.stat(child)  # ruff: ignore[os-stat] -- include-walk hot path
         except FileNotFoundError, NotADirectoryError:
             # The folded-children index is stale (a rename since it was
             # built): drop it and retry this component against a fresh
@@ -1214,7 +1214,7 @@ def _walk_include_path_checked(
             if retry_kind == _CHILD_OTHER:
                 all_canonical = False
             try:
-                st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
+                st = os.stat(child)  # ruff: ignore[os-stat] -- include-walk hot path
             except FileNotFoundError, NotADirectoryError:
                 return None
         mode = st.st_mode
@@ -1230,7 +1230,7 @@ def _walk_include_path_checked(
     else:
         resolved = os.path.realpath(candidate, strict=True)
     if lexical is not None:
-        if not os.path.isabs(candidate):  # noqa: PTH117 -- include-walk hot path
+        if not os.path.isabs(candidate):  # ruff: ignore[os-path-isabs] -- include-walk hot path
             candidate = str(Path(candidate).absolute())
         lexical.append((candidate, resolved))
     return Path(resolved)
@@ -1238,7 +1238,7 @@ def _walk_include_path_checked(
 
 def _include_spelling_parent(spelling: str) -> str:
     """Resolve an alias's parent, which can change without changing the header target."""
-    return os.path.realpath(os.path.dirname(spelling))  # noqa: PTH120 -- include-walk hot path
+    return os.path.realpath(os.path.dirname(spelling))  # ruff: ignore[os-path-dirname] -- include-walk hot path
 
 
 # Shadow probe for the include-closure memo.  ``_find_in_dirs`` resolves one
@@ -1493,7 +1493,7 @@ def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) ->
         hit = seen.get(d)
         if hit is None:
             try:
-                hit = os.stat(d).st_mtime_ns  # noqa: PTH116 -- include-walk hot path, no Path per stat
+                hit = os.stat(d).st_mtime_ns  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
             except OSError:
                 hit = 0
             if hit and is_racy_stat(hit):
@@ -1802,7 +1802,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             out.append(hit)
             continue
         try:
-            st = os.stat(p)  # noqa: PTH116 -- header-stat hot path, avoids Path per stat
+            st = os.stat(p)  # ruff: ignore[os-stat] -- header-stat hot path, avoids Path per stat
         except OSError:
             out.append((-1, -1, -1, -1, "unreadable"))
             continue
@@ -1822,7 +1822,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
                 continue
         try:
             digest = sha256_file(Path(p))
-            after = os.stat(p)  # noqa: PTH116 -- header-stat hot path
+            after = os.stat(p)  # ruff: ignore[os-stat] -- header-stat hot path
         except OSError:
             out.append((-1, -1, -1, -1, "unreadable"))
             continue
@@ -2437,7 +2437,7 @@ def _path_stat_id(path: str) -> tuple[int, int, int, int]:
     digest even when the old directory it named is untouched.
     """
     try:
-        st = os.stat(path, follow_symlinks=False)  # noqa: PTH116 -- include-walk hot path, no Path per stat
+        st = os.stat(path, follow_symlinks=False)  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
     except OSError:
         return (-1, -1, -1, -1)
     return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)

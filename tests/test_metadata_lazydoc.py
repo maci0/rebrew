@@ -3,7 +3,7 @@
 import functools
 import tomllib
 from collections import OrderedDict
-from collections.abc import Callable  # noqa: TC003 - tests keep eager imports
+from collections.abc import Callable  # ruff: ignore[typing-only-standard-library-import] - tests keep eager imports
 from typing import Any
 
 import pytest

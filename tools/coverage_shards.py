@@ -38,7 +38,7 @@ Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
        [--timings-dir DIR]
 """
 
-# ruff: noqa: S314, S405 -- the only XML read is this gate's own junit output.
+# ruff: file-ignore[suspicious-xml-element-tree-usage, suspicious-xml-etree-import] -- the only XML read is this gate's own junit output.
 from __future__ import annotations
 
 import argparse

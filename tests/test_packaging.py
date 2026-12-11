@@ -2506,7 +2506,7 @@ class TestInstalledWheelAssetRuntime:
 
         site_dir = tmp_path / "wheel_site"
         with zipfile.ZipFile(wheel) as zf:
-            zf.extractall(site_dir)  # noqa: S202
+            zf.extractall(site_dir)  # ruff: ignore[tarfile-unsafe-members]
 
         sub_env = os.environ.copy()
         sub_env["PYTHONPATH"] = str(site_dir)

@@ -223,7 +223,7 @@ def _peek_parsed_coff(path_str: str) -> _ParsedCoff | None:
     if entry is None:
         return None
     try:
-        st = os.stat(path_str)  # noqa: PTH116 -- hot-path stat without Path churn
+        st = os.stat(path_str)  # ruff: ignore[os-stat] -- hot-path stat without Path churn
     except OSError:
         return None
     stat_key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
@@ -399,7 +399,7 @@ def _parse_coff(
         if cached is not None:
             return _extract_from_parsed_coff(cached, symbol)
         try:
-            st = os.stat(path_str)  # noqa: PTH116 -- hot-path stat without Path churn
+            st = os.stat(path_str)  # ruff: ignore[os-stat] -- hot-path stat without Path churn
             stat_key: tuple[int, int, int, int] | None = (
                 st.st_mtime_ns,
                 st.st_ctime_ns,

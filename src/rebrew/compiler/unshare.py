@@ -1015,7 +1015,7 @@ def _memfd_file(name: str) -> Generator[Any]:  # type: ignore[misc]
     """A writable memfd as a file object; a failed ``open`` still closes the fd."""
     fd = os.memfd_create(name, os.MFD_CLOEXEC)
     try:
-        stream = open(fd, "w+b")  # noqa: SIM115 -- closed on the failure path below
+        stream = open(fd, "w+b")  # ruff: ignore[open-file-with-context-handler] -- closed on the failure path below
     except BaseException:
         os.close(fd)
         raise

@@ -708,7 +708,7 @@ class TestChangedAtStamp:
             {0x401000: 16},
             reason="native body",
             dry_run=True,
-            now=datetime(2025, 11, 2, 1, 30),  # noqa: DTZ001
+            now=datetime(2025, 11, 2, 1, 30),  # ruff: ignore[call-datetime-without-tzinfo]
         )
         assert preview["repairs"][0]["changed_at"] == "2025-11-02T01:30:00+00:00"
 

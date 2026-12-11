@@ -1397,7 +1397,7 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
         for index, token in prefix:
             if token in options:
                 next(prefix, None)
-            elif token == "help" and ctx.parent is None:  # noqa: S105 -- argv word, not a credential
+            elif token == "help" and ctx.parent is None:  # ruff: ignore[hardcoded-password-string] -- argv word, not a credential
                 # The root group owns the ``help <command>`` route and
                 # rewrites it to ``<command> --help`` (validating the
                 # route); this wrapper runs first, so hand the tokens
@@ -1523,7 +1523,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             eager = {"--help", "-h", "--version", "-V"}
             tokens = iter(enumerate(argv))
             for index, token in tokens:
-                if token == "--":  # noqa: S105 -- argv terminator, not a credential
+                if token == "--":  # ruff: ignore[hardcoded-password-string] -- argv terminator, not a credential
                     return None
                 if token in value_options:
                     if token in target_option.opts:

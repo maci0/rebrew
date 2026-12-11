@@ -486,11 +486,11 @@ def _rebuild_metadata_schema(
     connection.execute(f"ALTER TABLE metadata_documents RENAME TO {backup_table}")
     connection.execute(to_ddl)
     connection.execute(
-        "INSERT INTO metadata_documents(id, path, revision, content) "  # noqa: S608 -- static SQL, no user input
+        "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
         f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
     )
     drifted = connection.execute(
-        f"SELECT path FROM {backup_table} AS source "  # noqa: S608 -- table name from internal constant, not user input
+        f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
         "WHERE NOT EXISTS ("
         "SELECT 1 FROM metadata_documents AS copied "
         "WHERE copied.id = source.id AND copied.path = source.path "
@@ -1063,7 +1063,7 @@ class SqliteStore:
                     {
                         str(p): c
                         for p, c in connection.execute(
-                            "SELECT path, content FROM metadata_documents "  # noqa: S608 -- static SQL, no user input
+                            "SELECT path, content FROM metadata_documents "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
                             f"WHERE path IN ({placeholders})",
                             chunk,
                         )
@@ -3668,7 +3668,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                                 {
                                     str(p): c
                                     for p, c in connection.execute(
-                                        "SELECT path, content FROM metadata_documents "  # noqa: S608 -- static SQL, no user input
+                                        "SELECT path, content FROM metadata_documents "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
                                         f"WHERE path IN ({placeholders})",
                                         chunk,
                                     )

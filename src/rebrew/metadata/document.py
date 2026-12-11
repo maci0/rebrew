@@ -55,11 +55,11 @@ def resolve_metadata_dir(directory: Path | str | Any) -> Path:
         # probing two attributes and rebuilding the Path cost more than the rest.
         p = directory
     elif hasattr(directory, "metadata_dir"):
-        return Path(getattr(directory, "metadata_dir"))  # noqa: B009 -- duck-typed directory protocol, name is a string
+        return Path(getattr(directory, "metadata_dir"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
     elif hasattr(directory, "reversed_dir"):
         if hasattr(directory, "root") and directory.root is not None:
-            return Path(getattr(directory, "root"))  # noqa: B009 -- duck-typed directory protocol, name is a string
-        rev = Path(getattr(directory, "reversed_dir"))  # noqa: B009 -- duck-typed directory protocol, name is a string
+            return Path(getattr(directory, "root"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
+        rev = Path(getattr(directory, "reversed_dir"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
         return rev.parent.parent if rev.parent.name == "src" else rev.parent
     else:
         p = Path(directory)
@@ -88,7 +88,7 @@ def resolved_store_path(directory: Path | str, filename: str) -> Path:
     """
     # abspath normalizes dot segments without following symlinks; resolve()
     # would pin the current target.
-    return Path(os.path.abspath(directory)) / filename  # noqa: PTH100 -- abspath before Path keeps symlink roots stable
+    return Path(os.path.abspath(directory)) / filename  # ruff: ignore[os-path-abspath] -- abspath before Path keeps symlink roots stable
 
 
 def stamp_format(doc: Any, *, version: int | None = None) -> None:

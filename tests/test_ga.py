@@ -2280,9 +2280,9 @@ class TestSkipRecent:
             encoding="utf-8",
         )
         # A zone-less value is the input under test, not an oversight.
-        naive_now = datetime(2026, 1, 1, 12, 30, 0)  # noqa: DTZ001
+        naive_now = datetime(2026, 1, 1, 12, 30, 0)  # ruff: ignore[call-datetime-without-tzinfo]
         assert _filter_recently_run(stubs, cfg, hours=2, json_output=True, now=naive_now) == []
-        stale_now = datetime(2026, 1, 2, 12, 30, 0)  # noqa: DTZ001
+        stale_now = datetime(2026, 1, 2, 12, 30, 0)  # ruff: ignore[call-datetime-without-tzinfo]
         assert _filter_recently_run(stubs, cfg, hours=2, json_output=True, now=stale_now) == stubs
 
     def test_no_records_keeps_all(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

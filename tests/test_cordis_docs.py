@@ -37,7 +37,7 @@ class TestCordisTutorial:
         transcripts = _blocks(path, "text")
         assert examples and len(examples) == len(transcripts)
         for example, transcript in zip(examples, transcripts, strict=True):
-            exec(compile(example, str(path), "exec"), {"__name__": "__main__"})  # noqa: S102
+            exec(compile(example, str(path), "exec"), {"__name__": "__main__"})  # ruff: ignore[exec-builtin]
             captured = capsys.readouterr()
             assert captured.out == transcript
             assert captured.err == ""
@@ -45,7 +45,7 @@ class TestCordisTutorial:
     def test_cli_recipe_mounts_and_unmounts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         path = Path(__file__).resolve().parents[1] / "docs" / "CORDIS.md"
         module = ModuleType("rebrew_hello")
-        exec(compile(_blocks(path, "python")[0], str(path), "exec"), module.__dict__)  # noqa: S102
+        exec(compile(_blocks(path, "python")[0], str(path), "exec"), module.__dict__)  # ruff: ignore[exec-builtin]
         monkeypatch.setitem(sys.modules, module.__name__, module)
         app = typer.Typer()
 
@@ -72,7 +72,7 @@ class TestCordisTutorial:
     def test_resource_recipe_withdraws_binding_and_removes_directory(self) -> None:
         path = Path(__file__).resolve().parents[1] / "docs" / "CORDIS.md"
         namespace: dict[str, Any] = {"__name__": "__main__"}
-        exec(compile(_blocks(path, "python")[1], str(path), "exec"), namespace)  # noqa: S102
+        exec(compile(_blocks(path, "python")[1], str(path), "exec"), namespace)  # ruff: ignore[exec-builtin]
         directory = namespace["path"]
         host = namespace["host"]
         assert isinstance(directory, Path) and not directory.exists()

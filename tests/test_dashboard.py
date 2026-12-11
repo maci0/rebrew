@@ -420,7 +420,7 @@ class TestQueryLayer:
             },
             "t",
         )
-        object.__setattr__(  # noqa: PLC2801 -- frozen snapshot; bypass its __setattr__
+        object.__setattr__(  # ruff: ignore[unnecessary-dunder-call] -- frozen snapshot; bypass its __setattr__
             snapshot, "ordered_globals", CountedGlobals(snapshot.ordered_globals)
         )
         dashboard = Dashboard(tmp_path, load=lambda _: {"t": snapshot})
@@ -4756,7 +4756,7 @@ class TestLifecycleLines:
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            marker = "{port}"  # noqa: RUF027 -- placeholder compared verbatim, not an f-string
+            marker = "{port}"  # ruff: ignore[missing-f-string-syntax] -- placeholder compared verbatim, not an f-string
             result = CliRunner().invoke(app, [str(port) if a == marker else a for a in args])
             taken = "already in use" in str(result.output)
             if not taken or attempt == attempts - 1:

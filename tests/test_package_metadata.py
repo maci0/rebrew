@@ -810,7 +810,7 @@ class TestTopLevelExports:
         import rebrew
 
         namespace: dict[str, object] = {}
-        exec("from rebrew import *", namespace)  # noqa: S102
+        exec("from rebrew import *", namespace)  # ruff: ignore[exec-builtin]
         missing = [name for name in self.PUBLIC_NAMES if name not in namespace]
         assert not missing, f"`from rebrew import *` bound none of {missing}"
         assert namespace["__version__"] == rebrew.__version__

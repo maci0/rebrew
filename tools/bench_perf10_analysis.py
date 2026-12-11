@@ -346,7 +346,7 @@ def main() -> int:
     )
 
     fingerprint = runner_fingerprint(Path(__file__))
-    extract = lambda row: (  # noqa: E731 -- bench timing keeps a lambda, not a def
+    extract = lambda row: (  # ruff: ignore[lambda-assignment] -- bench timing keeps a lambda, not a def
         row.get("cpu_median_seconds"),
         row.get("cpu_samples"),
         row.get("wall_median_seconds"),
