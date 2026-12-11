@@ -467,12 +467,35 @@ class NoFunctionsFound(RebrewError):
     """The intake child's discoverers found no function in the binary."""
 
 
+def _clamped_ops_retry_after(retry_after: Any) -> int | None:
+    """Ceil and cap a ``Retry-After`` wait, or ``None`` when unset/hostile.
+
+    Becomes a ``Retry-After`` header via ``str()``. A non-finite or negative
+    wait (hostile or broken child reply, or a ``from_dict`` replay) would
+    raise or emit an invalid header. Compare in the input type first:
+    ``math.ceil(10**400)`` is exact but unbounded, and a 1e308 float wait
+    ceils to a 309-digit int.
+    """
+    if (
+        isinstance(retry_after, bool)
+        or not isinstance(retry_after, (int, float))
+        or (isinstance(retry_after, float) and not math.isfinite(retry_after))
+    ):
+        return None
+    try:
+        if retry_after > RETRY_AFTER_MAX_SECONDS:
+            return RETRY_AFTER_MAX_SECONDS
+        seconds = math.ceil(retry_after)
+        return seconds if seconds > 0 else None
+    except TypeError, OverflowError:
+        return None
+
+
 class OpsError(RebrewError):
     """A refusal: a detail safe to show, a stable code, and an HTTP status."""
 
     code: str = ENGINE_ERROR
     status: int = 500
-    retry_after: int | None = None
     #: A compiling op's refusal carries ``count``, ``billed_undelivered``,
     #: ``unsettled`` and ``wait_ms``.
     remote_compile: dict[str, int] | None = None
@@ -490,6 +513,17 @@ class OpsError(RebrewError):
         "file",
         "line",
     )
+
+    @property
+    def retry_after(self) -> int | None:
+        """Seconds named for ``Retry-After``, or ``None`` when unset or hostile."""
+        return getattr(self, "_retry_after", None)
+
+    @retry_after.setter
+    def retry_after(self, value: float | None) -> None:
+        # Property so ``RebrewError.from_dict`` setattr cannot emit a
+        # 309-digit header or a non-finite wait from a replayed payload.
+        self._retry_after = _clamped_ops_retry_after(value)
 
     def __init__(
         self,
@@ -515,22 +549,7 @@ class OpsError(RebrewError):
             self.file = file
         if self.file is not None and line is not None and line >= 1:
             self.line = line
-        # Becomes a Retry-After header via ``str()``. Ceil float waits here so
-        # no producer needs a guard; a non-finite or negative wait (hostile or
-        # broken child reply) would raise or emit an invalid header.
-        if (
-            isinstance(retry_after, bool)
-            or not isinstance(retry_after, (int, float))
-            or (isinstance(retry_after, float) and not math.isfinite(retry_after))
-        ):
-            self.retry_after = None
-        # Compare in the input type first: math.ceil(10**400) is exact
-        # but unbounded, and a 1e308 float wait ceils to a 309-digit int.
-        elif retry_after > RETRY_AFTER_MAX_SECONDS:
-            self.retry_after = RETRY_AFTER_MAX_SECONDS
-        else:
-            seconds = math.ceil(retry_after)
-            self.retry_after = seconds if seconds > 0 else None
+        self.retry_after = retry_after
 
 
 def invalid_request(detail: str) -> OpsError:

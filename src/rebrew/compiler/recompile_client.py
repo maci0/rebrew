@@ -632,6 +632,18 @@ class RecompileError(RebrewError, RuntimeError):
 
     STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "error_code", "retry_after", "cost")
 
+    @property
+    def retry_after(self) -> float | None:
+        """Seconds to wait before retrying, or ``None`` when unset or hostile."""
+        return getattr(self, "_retry_after", None)
+
+    @retry_after.setter
+    def retry_after(self, value: float | None) -> None:
+        # Property so ``RebrewError.from_dict`` setattr cannot park the gate:
+        # a replayed 1e308 would sleep until monotonic overflow, and NaN
+        # breaks allow_nan=False JSON plus every comparison on the delay.
+        self._retry_after = _clamped_retry_after(value)
+
     def __init__(
         self,
         message: str,
@@ -651,22 +663,30 @@ class RecompileError(RebrewError, RuntimeError):
         self.status_code = status_code
         self.retryable = retryable
         self.error_code = error_code
-        # Cap/clamp here, not only in _retry_after: a direct constructor
-        # (a hostile structured field) carrying 1e308 or NaN would park the
-        # retry gate or break allow_nan=False JSON. ``from_dict`` sets the
-        # attribute without this constructor, so a replay is not clamped.
-        # Compare before float() so a huge int caps instead of overflowing.
-        if (
-            retry_after is None
-            or isinstance(retry_after, bool)
-            or (isinstance(retry_after, float) and not math.isfinite(retry_after))
-            or retry_after < 0
-        ):
-            self.retry_after = None
-        elif retry_after > MAX_RETRY_AFTER_SECONDS:
-            self.retry_after = float(MAX_RETRY_AFTER_SECONDS)
-        else:
-            self.retry_after = float(retry_after)
+        self.retry_after = retry_after
+
+
+def _clamped_retry_after(retry_after: Any) -> float | None:
+    """Cap or drop a ``retry_after`` value so a replay cannot park the gate.
+
+    Compare before ``float()`` so a huge int caps instead of overflowing.
+    Non-numeric, non-finite, bool, and negative values read as unset.
+    """
+    if (
+        retry_after is None
+        or isinstance(retry_after, bool)
+        or not isinstance(retry_after, (int, float))
+        or (isinstance(retry_after, float) and not math.isfinite(retry_after))
+    ):
+        return None
+    try:
+        if retry_after < 0:
+            return None
+        if retry_after > MAX_RETRY_AFTER_SECONDS:
+            return float(MAX_RETRY_AFTER_SECONDS)
+        return float(retry_after)
+    except TypeError, OverflowError:
+        return None
 
 
 #: One failed probe's fields, replayed as a fresh error per follower: raising
