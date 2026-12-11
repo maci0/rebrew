@@ -35,8 +35,9 @@ built: a CLI process composes once and has no module to swap.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol, override, runtime_checkable
 lazy import inspect
 lazy from functools import partial
@@ -179,17 +180,24 @@ class _Effect:
     that key (Definition 20: ``set(k, v)`` has inverse ``σ ↦ σ ∖ k``).
     ``armed`` is the once-guard: ``revert`` fires the inverse at most once, so
     overlapping teardown paths (context dispose and scope close) cannot run it
-    twice.
+    twice.  The gate serializes the check-and-clear: without it, concurrent
+    dispose/close (or free-threaded overlapping teardown) can both observe
+    ``armed`` and run the inverse twice.
     """
 
     dispose: Disposer
     key: str | None = None
     armed: bool = True
+    _gate: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def revert(self) -> None:
-        if not self.armed:
-            return
-        self.armed = False
+        with self._gate:
+            if not self.armed:
+                return
+            self.armed = False
+        # Inverse runs outside the gate so a disposer that closes another
+        # scope (and re-enters revert on a different effect) cannot deadlock
+        # on this lock; each effect has its own gate.
         _invoke_sync(self.dispose, operation="effect disposer")
 
 

@@ -184,6 +184,17 @@ def _parse_structure_rows(
     parsed = (tuple(rows), tuple(dropped.items()))
     cost = len(payload)
     with _structure_json_cache_lock:
+        # A peer may have published this revision while we decoded.
+        cached = _structure_json_cache.get(key)
+        if cached is not None and cached[0] == fp:
+            return cached[2]
+        # Fingerprint-then-read: a rewrite between the opening stat and the
+        # decode leaves payload that does not belong under *fp*.  Storing that
+        # pair poisons the slot until eviction (a later restore to the same
+        # identity would hit the wrong rows).  Match include-closure / derived
+        # VA caches: serve this call's decode, never memoize the mismatch.
+        if _inventory_fingerprint(key) != fp:
+            return parsed
         stale = _structure_json_cache.pop(key, None)
         if stale is not None:
             _structure_json_chars -= stale[1]
@@ -432,6 +443,14 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
                 # mtime/size would otherwise pin () until the file is rewritten.
                 return ()
     with _function_list_cache_lock:
+        cached = _function_list_cache.get(path)
+        if cached is not None and cached[0] == fp:
+            return cached[1]
+        # Same fingerprint-then-read rule as ``_parse_structure_rows``: a
+        # rewrite between ``_inventory_key`` and the decode must not publish
+        # (stale_fp, new_rows).  Derived VA slots share that gate.
+        if _inventory_fingerprint(path) != fp:
+            return funcs
         if (
             len(_function_list_cache) >= _FUNCTION_LIST_CACHE_MAX
             and path not in _function_list_cache
