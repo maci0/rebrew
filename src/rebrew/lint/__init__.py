@@ -718,6 +718,12 @@ def main(
 
     w031_pool: Any = None
     w031_future: Any = None
+    # Private copies for the helper, merged back after the join: handing the
+    # live ``raw_docs``/``store_lint_cache`` dicts across would let a
+    # free-threaded build race a main-thread reader of the same dicts
+    # (``check_W034_identity_paths`` reads both below).
+    w031_raw_docs: dict[Path, tuple[Any, Exception | None]] | None = None
+    w031_store_lint_cache: dict[Path, tuple[list[str], list[str]]] | None = None
     # Overlap W031 with a full file walk. ``not cached_files`` is true for both
     # ``None`` (cache path closed) and ``{}`` (cold miss still scanning every
     # source); warm hits leave a non-empty dict and keep the helper off.
@@ -727,11 +733,13 @@ def main(
         # Overlap Rust TOML deserialization (releases GIL) in W031 with the
         # sequential file loop without paying 8-thread Python GIL contention.
         w031_pool = ThreadPoolExecutor(max_workers=1)
+        w031_raw_docs = dict(raw_docs)
+        w031_store_lint_cache = dict(store_lint_cache)
         w031_future = w031_pool.submit(
             check_W031_metadata_store,
             cfg,
-            raw_docs=raw_docs,
-            store_lint_cache=store_lint_cache,
+            raw_docs=w031_raw_docs,
+            store_lint_cache=w031_store_lint_cache,
         )
     misses = 0
     os_stat = os.stat
@@ -889,6 +897,12 @@ def main(
             _record_result(result)
         if w031_future is not None:
             w031_store_results = w031_future.result()
+            # The helper filled only its private copies; fold them back after
+            # the join so W034 reads the same docs the inline path would.
+            if w031_raw_docs is not None:
+                raw_docs.update(w031_raw_docs)
+            if w031_store_lint_cache is not None:
+                store_lint_cache.update(w031_store_lint_cache)
     finally:
         if w031_pool is not None:
             w031_pool.shutdown(wait=True)
