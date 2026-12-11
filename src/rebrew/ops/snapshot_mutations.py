@@ -142,6 +142,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                 ops.remote_header_refusal(cfg, [source])
             registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req, va)
             if req.operation == "variants":
+                variant_dir = Path(tempfile.mkdtemp(prefix="variant-output-", dir=root))
                 arguments = [
                     "match",
                     "run",
@@ -149,6 +150,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     f"--generations={req.generations}",
                     f"--pop-size={req.population}",
                     f"--seed={req.seed}",
+                    f"--output={variant_dir}",
                     f"--va=0x{va:x}",
                     f"--size={req.size}",
                     *(["--count"] if req.count_only else []),
@@ -190,15 +192,21 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             ):
                 raise invalid("candidate changed during execution")
             if req.operation == "variants" and "best_source_path" in result:
+                from rebrew.utils import filename_component
+
                 raw_path = result.pop("best_source_path")
                 if not isinstance(raw_path, str):
                     raise invalid("variant result has an invalid source path")
                 best = Path(raw_path)
                 if not best.is_absolute():
                     best = root / best
+                allowed = {variant_dir / "best.c"}
+                symbol = result.get("symbol")
+                if isinstance(symbol, str):
+                    allowed.add(variant_dir / f"{filename_component(symbol)}.best.c")
                 if (
-                    best.is_symlink()
-                    or best.resolve() != root / "output/ga_runs/best.c"
+                    best not in allowed
+                    or best.resolve() != best
                     or not best.is_file()
                     or best.stat().st_size > 2_000_000
                 ):

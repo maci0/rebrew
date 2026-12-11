@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 lazy import argparse
 lazy import json
+lazy import tempfile
 lazy import tomllib
 lazy from collections.abc import Mapping
 lazy from datetime import UTC, datetime
@@ -542,9 +543,19 @@ def main(argv: list[str] | None = None) -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         # Atomic replace + mode on the new inode: an in-place write_text left a
         # torn SBOM on crash and kept a prior 0600 mode across umask 022 runs.
-        from rebrew.utils import atomic_write_text
-
-        atomic_write_text(args.output, payload, encoding="utf-8", mode=0o644)
+        with tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            try:
+                handle.write(payload.encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+                handle.close()
+                temporary.chmod(0o644)
+                temporary.replace(args.output)
+            except BaseException:
+                handle.close()
+                temporary.unlink(missing_ok=True)
+                raise
         print(f"wrote {args.output} ({len(bom['components'])} components)", file=sys.stderr)
     return 0
 

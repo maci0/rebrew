@@ -451,6 +451,16 @@ class TestBreakClassification:
         removed, changed, added = diff_surfaces(old, new)
         assert (removed, changed, added) == ({}, {}, {})
 
+    def test_union_input_can_add_members_but_cannot_drop_them(self) -> None:
+        plain = {"utils": {"f": ("def f", "!a: bytes", "-> int")}}
+        union = {"utils": {"f": ("def f", "!a: bytes | memoryview", "-> int")}}
+        assert diff_surfaces(plain, union) == ({}, {}, {})
+        assert diff_surfaces(union, plain) == (
+            {},
+            {"utils": {"f": (union["utils"]["f"], plain["utils"]["f"])}},
+            {},
+        )
+
     def test_widened_return_annotation_is_a_break(self) -> None:
         """A caller reading the result gets a value it did not get before."""
         old = {"utils": {"f": ("def f", "a: int", "-> int")}}
