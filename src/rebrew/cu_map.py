@@ -201,11 +201,6 @@ def scan_call_targets(
 
     Returns ``{caller_va: {callee_vas}}`` for callees present in the registry.
     """
-    import importlib.util
-
-    if importlib.util.find_spec("capstone") is None:
-        return {}
-
     if cfg is not None:
         arch = cfg.capstone_arch
         mode = cfg.capstone_mode
@@ -213,7 +208,10 @@ def scan_call_targets(
         arch, mode = capstone_config_for(info)
     from rebrew.binary.analysis import capstone_handle
 
-    md = capstone_handle(arch, mode, detail=False)
+    try:
+        md = capstone_handle(arch, mode, detail=False)
+    except ImportError:
+        return {}
     disasm_lite = getattr(md, "disasm_lite", None)
 
     registry_vas = set(registry.keys())

@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import sys
 lazy import hashlib
 lazy import importlib
 lazy import importlib.util
@@ -515,6 +516,13 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
     return _section_entropies_from_loader(p)
 
 
+#: Probe results for :func:`_optional_backend`, keyed by module name.
+#: Bounded by the two callers shipped here; a plugin caller naming many
+#: modules would grow it per distinct name only.
+_OPTIONAL_BACKEND_CACHE: dict[str, Any] = {}
+_OPTIONAL_BACKEND_MISSING: Any = object()
+
+
 def _optional_backend(module: str) -> Any | None:
     """Import *module* when it is installed, else ``None``.
 
@@ -522,12 +530,24 @@ def _optional_backend(module: str) -> Any | None:
     of the fingerprint bundle instead of failing the run.  The distributions
     are ``tlsh`` and ``ppdeep`` on PyPI, both imported under their own names.
     """
+    # Cache the probe: find_spec walks sys.meta_path per bundle, and the
+    # ops fingerprints handler calls this per request. Keyed on the live
+    # sys.modules entry so a later import (or a test stub) replaces it.
+    loaded = sys.modules.get(module, _OPTIONAL_BACKEND_MISSING)
+    if loaded is not _OPTIONAL_BACKEND_MISSING:
+        return loaded if loaded is not None else None
+    cached = _OPTIONAL_BACKEND_CACHE.get(module, _OPTIONAL_BACKEND_MISSING)
+    if cached is not _OPTIONAL_BACKEND_MISSING:
+        return cached
     try:
         if importlib.util.find_spec(module) is None:
-            return None
-        return importlib.import_module(module)
+            resolved = None
+        else:
+            resolved = importlib.import_module(module)
     except ImportError, ValueError:
-        return None
+        resolved = None
+    _OPTIONAL_BACKEND_CACHE[module] = resolved
+    return resolved
 
 
 def _fuzzy_hashes(path: Path) -> dict[str, str | None]:

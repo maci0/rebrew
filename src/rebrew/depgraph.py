@@ -806,33 +806,33 @@ def _focus_graph(
     # symbol stored NFD ("café") and typed NFC must resolve, and
     # "STRASSE" must match "straße".
     focus_folded = fold_ident(focus.strip())
-    focus_name = None
-    for name, info in nodes.items():
-        candidates = {fold_ident(name), fold_ident(info.get("symbol", "") or "")}
-        if focus_folded in candidates:
-            focus_name = name
-            break
     va_int: int | None = None
-    if not focus_name and focus_folded.startswith("0x"):
+    if focus_folded.startswith("0x"):
         with contextlib.suppress(ValueError):
             va_int = int(focus_folded, 16)
-        if va_int is not None:
-            for name, info in nodes.items():
-                if info["va"] == va_int:
-                    focus_name = name
-                    break
-    if not focus_name:
-        # The substring pass must not shadow a VA lookup with a placeholder:
-        # when the focus looks like a VA and no real node matched it, skip
-        # placeholder names such as `fn_0x<hex>` (their hex is a fragment, not
-        # the function the user asked about).
-        for name, info in nodes.items():
-            haystacks = (fold_ident(name), fold_ident(info.get("symbol", "") or ""))
-            if any(focus_folded in h for h in haystacks):
-                if va_int is not None and is_placeholder_name(name):
-                    continue
-                focus_name = name
-                break
+    # One pass: record exact/VA/substring first hits in dict order; every
+    # fold happens once. Priority stays exact > VA > substring, but a
+    # substring hit recorded before an exact later hit is discarded, and
+    # placeholder hits are dropped whenever a VA focus was parsed.
+    focus_name = None
+    va_name = None
+    substr_name = None
+    for name, info in nodes.items():
+        folded_name = fold_ident(name)
+        folded_symbol = fold_ident(info.get("symbol", "") or "")
+        if focus_folded in (folded_name, folded_symbol):
+            focus_name = name
+            break
+        if va_name is None and va_int is not None and info["va"] == va_int:
+            va_name = name
+        if (
+            substr_name is None
+            and (focus_folded in folded_name or focus_folded in folded_symbol)
+            and (va_int is None or not is_placeholder_name(name))
+        ):
+            substr_name = name
+    if focus_name is None:
+        focus_name = va_name if va_name is not None else substr_name
     if not focus_name:
         return {}, [], []
 
