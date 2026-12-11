@@ -13,11 +13,11 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     atomic_write_text,
+    files_equal,
     fold_ident,
     preset_module_key,
     read_source_text,
     rel_display_path,
-    sha256_file,
     split_source_lines,
 )
 
@@ -306,7 +306,9 @@ def promote_to_shared(
                 interrupted_copy = (
                     src_path.is_file()
                     and dst_path.is_file()
-                    and sha256_file(src_path) == sha256_file(dst_path)
+                    # Chunked equality: size shortcut + first-difference exit,
+                    # instead of hashing both whole files to guess equality.
+                    and files_equal(src_path, dst_path)
                 )
             except OSError:
                 interrupted_copy = False
