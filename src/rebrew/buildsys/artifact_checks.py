@@ -91,6 +91,8 @@ def compare_objects(
             for p in after.rglob("*")
             if p.is_file() and p.suffix.lower() == ".obj"
         }
+        if not old or not new:
+            raise ValueError("compare-objects requires at least one .obj on each side")
         items = []
         for path in sorted(old | new):
             if path not in old:

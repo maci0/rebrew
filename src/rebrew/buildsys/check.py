@@ -898,6 +898,13 @@ def _check_file_api(
     else:
         checked = len(order)
 
+    if checked == 0 and build_ninja.is_file():
+        return _check_result(
+            "not-configured",
+            0,
+            f"no source in {build_ninja} matches the CMake File API codemodel in {build_dir}"
+            " -- re-run the configure step",
+        )
     if drift:
         return _drift_result(checked, drift, "against CMake File API")
     if objects and build_ninja.is_file():
@@ -943,17 +950,23 @@ def _check_compile_commands(
     if build_ninja.is_file():
         by_file = {e["file"]: set(e["tokens"]) for e in entries}
         checked, drift = _ninja_flag_drift(build_ninja, by_file, root)
+        if checked == 0:
+            return _check_result(
+                "not-configured",
+                0,
+                f"no source in {build_ninja} matches {build_dir / 'compile_commands.json'}"
+                " -- re-run the configure step",
+            )
         if drift:
             return _drift_result(checked, drift, "in build.ninja")
         if objects:
             stale = _check_ninja_objects(build_dir, checked)
             if stale is not None:
                 return stale
-        count = checked or len(entries)
         return _check_result(
             "ok",
-            count,
-            f"build.ninja agrees with compile_commands.json ({count} object(s) checked)",
+            checked,
+            f"build.ninja agrees with compile_commands.json ({checked} object(s) checked)",
         )
 
     return _check_result(
@@ -1134,7 +1147,14 @@ def check(
                     drift.append({"obj": obj, "flag": token})
 
     all_lines = [obj for _, _, compile_lines in targets for obj, _ in compile_lines]
-    if checked == 0 and all_lines and not drift:
+    if checked == 0 and not drift:
+        if not all_lines:
+            # No compile rule at all (empty or listing-only build.make):
+            # nothing was compared, so "ok (0 checked)" is a silent pass.
+            where0 = target_dirs[0] / "build.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
+            return _check_result(
+                "not-configured", 0, f"no compile lines in {where0} -- re-run the configure step"
+            )
         # Every object lost its Custom comment (a CMake format change, a
         # hand-edited flags.make), so nothing was compared.  Reporting "ok"
         # here is the silent pass this command exists to prevent.
