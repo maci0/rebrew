@@ -184,6 +184,9 @@ PYEOF
     fi
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    # Name the cold install like REUSED-bun: CACHE-MISS alone left a fresh
+    # download reading as an unnamed success in the step log.
+    echo "INSTALLED-bun: ${BUN_VERSION} at ${dest} (version+sha256 verified)" >&2
     echo "${bin_dir}"
     exit 0
   fi

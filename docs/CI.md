@@ -44,9 +44,10 @@ The test job installs Bun (dashboard interactions) and W3C Nu (HTML
 validation). `make test` requires Bun; bare pytest skips dashboard scripts
 without Bun and HTML validation without Nu. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
-The pre-commit job installs `shellcheck`, `yamllint`, `clang-format`,
-`clang-tidy`, and Biome, and skips the Ruff and ty hooks, which lint runs
-directly.
+The pre-commit job installs `shellcheck`, `yamllint`, and Biome, and skips
+the Ruff, ty, and clang-config hooks (and the shipped-C compile modes), which
+the lint job runs directly. It does not install `clang-format` or
+`clang-tidy`: those binaries are only needed by the lint job's C gates.
 
 ### Test and package gates
 
@@ -61,11 +62,12 @@ directly.
 - Lint also runs `make clang-format-check`, `make clang-tidy-check`,
   `make c-unoptimized-check` (-O0 compile of every shipped C source to a temp object),
   `make c-optimized-check` (shipped `-O2` compile of every shipped C source,
-  link+usage run of the unshare helper), and `make c-sanitizer-check`
-  (ASan/UBSan compile of every shipped C source, usage run of the helper).
-  `make all` owns the three compile modes; `make check` runs only
-  format/tidy, so a push compiles shipped C once per mode (lint job), not
-  again in pre-commit.
+  link+usage run of the unshare helper), `make c-sanitizer-check`
+  (ASan/UBSan compile of every shipped C source, usage run of the helper),
+  and `make c-compile-cost` (blocks >25% CPU growth of each shipped C source
+  over its same-run baseline copy). `make all` owns the three compile modes
+  and the cost gate; `make check` runs only format/tidy, so a push compiles
+  shipped C once per mode (lint job), not again in pre-commit.
 - Help and shell-output assertions use fixed terminal settings:
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin does the same for `uv run --frozen pytest`.
@@ -103,7 +105,7 @@ contexts: `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos
 
 | Job | Gate |
 |-----|------|
-| `lint` | ruff, ruff format, C format check, ty, `uv audit` |
+| `lint` | ruff, ruff format, C format/tidy, unoptimized/optimized/sanitizer C checks, C compile-cost, ty, `uv audit` |
 | `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |

@@ -1525,6 +1525,9 @@ class TestCiPins:
         # version, or a replaced jar under a correct launcher runs unchecked.
         assert "Already installed and matching both pins" in text
         assert 'echo "REUSED-vnu:' in text
+        # Cold install must name itself too: CACHE-MISS alone left a fresh
+        # download reading as an unnamed success beside the REUSED path.
+        assert 'echo "INSTALLED-vnu:' in text
         assert ".vnu-jar.sha256" in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
@@ -1673,6 +1676,7 @@ class TestCiPins:
         # the pin with different bytes.
         assert "Already installed and matching both pins" in text
         assert 'echo "REUSED-biome:' in text
+        assert 'echo "INSTALLED-biome:' in text
         assert 'have_sha="$(sha256_of' in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
@@ -4127,6 +4131,10 @@ class TestCiPins:
         assert re.search(r"(?m)^BUN_BINARY_SHA256=\"[0-9a-f]{64}\"$", helper), (
             "tools/ci_install_bun.sh must pin the extracted bun binary sha256"
         )
+        # Warm and cold paths both name their verdict (same posture as
+        # biome/vnu): a never-hit cache must not read as a silent no-op.
+        assert 'echo "REUSED-bun:' in helper
+        assert 'echo "INSTALLED-bun:' in helper
 
     def test_m2c_end_to_end_runs_in_ci_test_job(self) -> None:
         """``test_m2c_end_to_end`` skipif-gates on the m2c group; CI must install it.
@@ -6041,6 +6049,18 @@ unshare() {
         assert "bash tools/ci_apt_install.sh build-essential clang-format clang-tidy" in lint_job
         assert "make clang-format-check" in lint_job
         assert "make clang-tidy-check" in lint_job
+        assert "make c-compile-cost" in lint_job
+        # docs/CI.md must not promise clang tools in the pre-commit job
+        # (it installs neither) and must name the lint job's C gates,
+        # including compile-cost, so a reader cannot treat that job as
+        # format-only.
+        docs = (ROOT / "docs" / "CI.md").read_text(encoding="utf-8")
+        pre_commit_docs = docs.split("The pre-commit job installs", 1)[1].split("\n\n", 1)[0]
+        assert "shellcheck" in pre_commit_docs and "yamllint" in pre_commit_docs
+        assert "Biome" in pre_commit_docs
+        assert "does not install `clang-format`" in pre_commit_docs
+        assert "clang-tidy" in pre_commit_docs  # named only in the "does not install" sentence
+        assert "c-compile-cost" in docs
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
         hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
         hook = hooks["clang-config"]

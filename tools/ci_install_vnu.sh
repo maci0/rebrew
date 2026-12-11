@@ -144,6 +144,9 @@ LAUNCHER
       echo "re-check VNU_VERSION before trusting this gate." >&2
       exit 1
     fi
+    # Name the cold install like REUSED-vnu: CACHE-MISS alone left a fresh
+    # download reading as an unnamed success in the step log.
+    echo "INSTALLED-vnu: ${VNU_VERSION} at ${dest} (version+jar sha256 verified)" >&2
     echo "${bin_dir}"
     exit 0
   fi
