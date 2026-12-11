@@ -405,7 +405,7 @@ const rowHtml = (r) => {
 // completion semantics via a microtask.
 const APPEND_CHUNK = 25;
 async function yieldForPaint() {
-  const scheduler = globalThis.scheduler;
+  const { scheduler } = globalThis;
   if (
     scheduler &&
     typeof scheduler.yield === "function" &&

@@ -67,5 +67,7 @@ def install_import_hook(
         wrap(loaded)
         return
     with lock:
-        if not any(isinstance(f, _OneShotFinder) and f._fullname == fullname for f in sys.meta_path):
+        if not any(
+            isinstance(f, _OneShotFinder) and f._fullname == fullname for f in sys.meta_path
+        ):
             sys.meta_path.insert(0, _OneShotFinder(fullname, wrap))

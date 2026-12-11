@@ -1091,9 +1091,7 @@ def _is_upgradable_v11(location: Path) -> bool:
         11,
         _V12_DDL,
         allowed=_allowed_v11_objects(),
-        expected_indexes=_expected_indexes(
-            with_root=True, with_null_sha=True, with_covering=True
-        ),
+        expected_indexes=_expected_indexes(with_root=True, with_null_sha=True, with_covering=True),
     )
 
 

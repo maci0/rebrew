@@ -213,7 +213,9 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         col = 24
         cy = top
         for _, state in sorted(items):
-            paths[state].append(f"M{col} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else ""))
+            paths[state].append(
+                f"M{col} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else "")
+            )
             col += 5
             if col >= 24 + 133 * 5:
                 col = 24

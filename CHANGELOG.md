@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `make lint` / `make biome-check` / `make check` pass on a clean clone again: three Python files reformatted with the locked ruff (drift broke the documented first gate), and the dashboard's `yieldForPaint` scheduler read switched to destructuring (`style/useDestructuring` in the pinned Biome config blocked the JS gate); the entry-flight checkpoint refreshed to the measured 11282 B zstd / 10057 B br / 11583 B gzip in `tests/test_dashboard.py` and `docs/PERFORMANCE.md`.
+
 - **Fixed:** `make lint` / `make check` pass on a clean clone again: four bench-refusal tests imported `time` unused (the child program embeds its own), failing F401 on the documented first gate before any edit.
 
 - **Fixed:** the profiling-recipes gate now fails a bare timed command carrying its env assignment after ``time`` (``time PYTHONOPTIMIZE=1 python …``, ``time PYTHONOPTIMIZE=1 rebrew status``, ``time PYTHONOPTIMIZE=1 pytest …``), which read clean while ``PYTHONOPTIMIZE=1 time …`` failed, so an optimized-mode figure could not slip past the standard-mode pin by moving the assignment after the timer; a standard ``time PYTHONOPTIMIZE=0 …`` stays clean. Pinned in `tests/test_ci_pins.py::TestBenchBuildModeGate::test_profiling_gate_catches_wrapper_wrapped_shell_time`.
