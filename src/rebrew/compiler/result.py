@@ -305,9 +305,16 @@ def matched_byte_count(
         return 0
     if isinstance(match_percent, float) and not math.isfinite(match_percent):
         return 0
-    if isinstance(match_percent, int) and match_percent >= 100:
-        return compared_len
-    if isinstance(match_percent, int) and match_percent <= 0:
+    # Compare in the input type: a float past 100 (corrupt cache) used to
+    # skip the int-only gates, and ``percent / 100 * compared_len`` then
+    # overflowed to inf (``1e308`` of ``10**10`` bytes) so ``math.floor``
+    # raised. Same gate for int and float.
+    try:
+        if match_percent >= 100:
+            return compared_len
+        if match_percent <= 0:
+            return 0
+    except TypeError:
         return 0
     # ``match_percent`` came from ``count / total * 100`` in float, or from
     # ``floored_match_percent``, which sits up to one six-decimal step below
@@ -317,9 +324,24 @@ def matched_byte_count(
     # absorbed: uncapped, at >= 1e12 compared bytes the relative term alone
     # exceeds one byte and floors a just-below-100% share up to a phantom
     # full-length match. A true fraction (94.5% of 10) still floors.
-    exact = match_percent / 100.0 * compared_len
-    step = compared_len * _FLOORED_PERCENT_STEP / 100.0
-    exact += min(0.25, step + max(1e-9, abs(exact) * 1e-12))
+    try:
+        exact = match_percent / 100.0 * compared_len
+        step = compared_len * _FLOORED_PERCENT_STEP / 100.0
+        exact += min(0.25, step + max(1e-9, abs(exact) * 1e-12))
+    except OverflowError:
+        # ``compared_len`` past float range (``50%`` of ``10**400``): scale
+        # in six-decimal percent units so a report never crashes.
+        try:
+            units = math.floor(float(match_percent) * 1_000_000)
+        except OverflowError:
+            return compared_len
+        if units <= 0:
+            return 0
+        if units >= 100_000_000:
+            return compared_len
+        return max(0, min(compared_len, (compared_len * units) // 100_000_000))
+    if not math.isfinite(exact):
+        return compared_len
     return max(0, min(compared_len, math.floor(exact)))
 
 

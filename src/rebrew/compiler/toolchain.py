@@ -31,6 +31,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal, cast, get_args
 lazy import json
 lazy import logging
+lazy import math
 lazy import os
 lazy import shutil
 lazy import subprocess
@@ -56,6 +57,7 @@ lazy from rebrew.compiler.toolchain_spec import (
     toolchain_runtime_from_str,
 )
 lazy from rebrew.config import (
+    MAX_COMPILE_TIMEOUT,
     PE_RUNNERS,
     SHA256_HEX_RE,
     TOOLCHAIN_OVERLAY_ENV,
@@ -75,6 +77,34 @@ lazy from rebrew.utils import (
 )
 
 _RUN_TIMEOUT = 300
+
+
+def finite_compile_timeout(timeout: Any, *, default: int = _RUN_TIMEOUT) -> int:
+    """Seconds for a local compile subprocess: finite int in ``1..MAX_COMPILE_TIMEOUT``.
+
+    A hand-mutated or overlay ``compile_timeout`` of NaN/inf is truthy, so
+    ``timeout or default`` used to pass it straight to ``subprocess``: inf
+    never expires, and NaN raises ``ValueError`` mid-run. Bool is refused
+    (``True is 1``). Non-integral floats floor into the allowed range.
+    """
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
+        fallback = _RUN_TIMEOUT
+    else:
+        fallback = min(default, MAX_COMPILE_TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        return fallback
+    if isinstance(timeout, float) and not math.isfinite(timeout):
+        return fallback
+    try:
+        if timeout < 1:
+            return fallback
+        if timeout > MAX_COMPILE_TIMEOUT:
+            return MAX_COMPILE_TIMEOUT
+        seconds = int(timeout) if isinstance(timeout, int) else math.floor(timeout)
+    except OverflowError:
+        return MAX_COMPILE_TIMEOUT
+    return seconds if seconds >= 1 else fallback
+
 
 # Guards the docker presence / digest memos below.  ``rebrew verify --jobs N``,
 # flag sweeps, and the GA compile workers all call ``cached_image_digest`` /
@@ -1649,6 +1679,7 @@ def _container_compile(
     container_id = ""
     image_id = ""
     log = logging.getLogger(__name__)
+    timeout = finite_compile_timeout(timeout)
     try:
         r = run_process_group(
             cmd,
@@ -2142,6 +2173,7 @@ def run_toolchain(
         raise ToolchainError("project_cwd requires unshare", kind="validation", name=spec.name)
     if session is not None and project_cwd is None:
         raise ToolchainError("session requires project_cwd", kind="validation", name=spec.name)
+    timeout = finite_compile_timeout(timeout)
     run = _ToolchainRun(
         spec=spec,
         args=args,

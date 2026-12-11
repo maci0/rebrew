@@ -48,6 +48,7 @@ from rebrew.ops.core import (
     PROGRESS_MEDIA_TYPE,
     PROGRESS_VAR,
     REPLY_HEADERS_VAR,
+    RETRY_AFTER_MAX_SECONDS,
     SLOW_REQUEST_MS,
     SOCKET_TIMEOUT_SECONDS,
     TIMEOUT_HEADER,
@@ -768,7 +769,18 @@ class ProgressStream:
         """Write the last line: the call's status, its ``Retry-After`` seconds when named, and its reply."""
         head: dict[str, Any] = {"status": status}
         if (retry := headers.get("Retry-After")) is not None:
-            head["retry_after"] = int(retry)
+            # Writers emit digit strings, but a corrupt or float spelling
+            # (``"1.5"``, ``""``) must not raise before the reply is written:
+            # ``int(retry)`` would abort finish and leave the idempotency
+            # entry unset after the op already answered. Cap like every
+            # other Retry-After path so a 20-digit wait cannot park a client.
+            text = retry.strip() if isinstance(retry, str) else ""
+            if text.isascii() and text.isdecimal():
+                significant = text.lstrip("0") or "0"
+                if len(significant) <= 20:
+                    seconds = int(significant)
+                    if seconds > 0:
+                        head["retry_after"] = min(seconds, RETRY_AFTER_MAX_SECONDS)
         last = msgspec.json.encode(head)[:-1] + b', "reply": ' + reply + b"}\n"
         with self._lock:
             self._handler._complete_idempotency(status, reply, headers)
