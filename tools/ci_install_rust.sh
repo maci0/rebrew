@@ -70,11 +70,21 @@ fi
 # section; a peer that waited re-checks nothing it must redo (install of a
 # present pin is a no-op).
 rustup_home="${RUSTUP_HOME:-${HOME}/.rustup}"
-if ! mkdir -p -- "${rustup_home}" 2>/dev/null; then
+if ! mkdir -p -- "${rustup_home}" 2>/dev/null || [[ ! -w "${rustup_home}" ]]; then
   echo "ERROR: RUSTUP_HOME ${rustup_home} is not writable, so rustup cannot install there" >&2
+  echo "Point RUSTUP_HOME at a writable directory (e.g. export RUSTUP_HOME=\"\${HOME}/.rustup\" and re-run, or unset it to use the default), or make ${rustup_home} writable." >&2
+  echo "Note: 'make setup' builds python-flirt with RUSTUP_HOME unset, so the toolchain must also be reachable under the default ~/.rustup (see CONTRIBUTING.md)." >&2
   exit 1
 fi
-exec 9>"${rustup_home}/.install.lock"
+# -w can lie (mode bits writable but the filesystem refuses creates,
+# e.g. a system rustup home in a container image layer), so probe the
+# lock file itself instead of dying on the exec redirect below.
+if ! { exec 9>"${rustup_home}/.install.lock"; } 2>/dev/null; then
+  echo "ERROR: cannot create ${rustup_home}/.install.lock, so rustup cannot install under RUSTUP_HOME ${rustup_home}" >&2
+  echo "Point RUSTUP_HOME at a writable directory (e.g. export RUSTUP_HOME=\"\${HOME}/.rustup\" and re-run, or unset it to use the default), or make ${rustup_home} writable." >&2
+  echo "Note: 'make setup' builds python-flirt with RUSTUP_HOME unset, so the toolchain must also be reachable under the default ~/.rustup (see CONTRIBUTING.md)." >&2
+  exit 1
+fi
 flock 9
 
 # rustup floats with the runner image, the last unpinned link: a bump can

@@ -4893,6 +4893,12 @@ class TestCiPins:
         # that just fetched the pin also reads "present". The verdict is
         # keyed on the attempt count (a retry means attempt 1 failed)
         # and spelled REUSED-rust like the other helpers' fast paths.
+        # An unwritable RUSTUP_HOME (system rustup in a container image:
+        # mode bits writable, filesystem refuses creates, so `-w` lies)
+        # must name the fix instead of dying on the lock redirect.
+        assert "cannot create" in helper
+        assert ".install.lock" in helper
+        assert "Point RUSTUP_HOME at a writable directory" in helper
         assert 'echo "REUSED-rust:' in helper
         assert 'echo "already present:' not in helper
         # Cold install uses the same INSTALLED-* token as bun/biome/vnu:
@@ -8591,6 +8597,12 @@ class TestCiUvSync:
         ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
         assert "ensure-bash" in _makefile_prereqs("setup")
+        # Hooks install is skipped (not a bare failure after a successful
+        # sync) outside a git work tree: a downloaded archive checkout
+        # has no hooks dir, and `pre-commit install` there died with a
+        # bare FatalError that read as a broken sync.
+        assert any("SKIPPED-pre-commit-hooks" in line for line in commands), commands
+        assert any("is-inside-work-tree" in line for line in commands), commands
 
     def test_no_uv_call_resolves_or_syncs_outside_the_helper(self) -> None:
         """Only the helper syncs; every `uv run` and `uv export` reads uv.lock as it is.
