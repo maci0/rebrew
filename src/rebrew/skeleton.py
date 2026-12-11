@@ -626,6 +626,7 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
         return None
     from rebrew.formats.binary_loader import function_extent_from_disasm
 
+    raw: bytes = b""
     # Merged-region check: an entry spanning several functions (a bad
     # inventory boundary) has multiple ret-terminated epilogues within
     # its declared size: the user should split it, not treat it as one.
@@ -662,7 +663,21 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
         logger.debug("merged-region check failed at 0x%08x", va, exc_info=True)
 
     try:
-        extent = function_extent_from_disasm(cfg.target_binary, va)
+        # Reuse the merged-region window for the extent walk when it covers
+        # the declared size; otherwise the walker needs its wider window.
+        # Patched ``function_extent_from_disasm`` stubs in tests bypass this.
+        extent: int | None = None
+        if raw and len(raw) >= min(size, 512):
+            from rebrew.formats.binary_loader import (
+                function_extent_from_bytes as _extent_from_bytes,
+            )
+            from rebrew.formats.binary_loader import load_binary as _load_binary
+
+            if getattr(_extent_from_bytes, "__module__", "") == "rebrew.formats.binary_loader":
+                result = _extent_from_bytes(_load_binary(cfg.target_binary), raw, va)
+                extent = int(result) if isinstance(result, int) else None
+        if extent is None:
+            extent = function_extent_from_disasm(cfg.target_binary, va)
     except Exception:  # best-effort advisory
         logger.debug("extent disassembly failed at 0x%08x", va, exc_info=True)
         return None
@@ -1091,6 +1106,10 @@ def _run_batch_mode(
     batch_func_lookup: FuncLookup = build_function_lookup(cfg)
     # Distinct names can sanitize to one file; --force must not overwrite a file this batch wrote.
     batch_files: dict[Path, int] = {}
+    # One project lock + one metadata rewrite for the batch: per-file locks
+    # re-parsed and re-serialized the whole functions store every file.
+    pending: list[tuple[Path, str, tuple[int, int, str, str, str, str | None]]] = []
+
     for va_val, size_val, name_val in uncovered[:count]:
         filename = make_filename(name_val, cfg=cfg)
         filepath = src_dir / filename
@@ -1125,34 +1144,29 @@ def _run_batch_mode(
             decomp_body=decomp_body,
             func_lookup=batch_func_lookup,
         )
-        overwrite_backup: Path | None = None
-        if dry_run:
-            console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({size_val}B)")
-        else:
-            with _project_source_lock(cfg):
-                # Re-check under the lock: the pre-generate exists() is only a
-                # fast skip; a concurrent creator can land before we write.
-                if filepath.exists() and not force:
-                    console.print(f"[yellow]SKIP[/] {untrusted_ident(rel_path)} (already exists)")
-                    continue
-                overwrite_backup = _preserve_overwrite(cfg, filepath)
-                atomic_write_text(filepath, content, encoding="utf-8")
-                _write_skeleton_metadata(cfg, filepath, va_val, size_val, cfg.module, name_val)
-
         symbol_val = "_" + sanitize_name(name_val)
         test_cmd = generate_test_command(rel_path, symbol_val, va_val, size_val)
         size_warning = _stale_size_note(cfg, va_val, size_val)
 
-        if not dry_run:
-            console.print(f"[bold green]CREATED[/] {untrusted_ident(rel_path)} ({size_val}B)")
-            if overwrite_backup is not None:
-                console.print(
-                    f"  [dim]replaced source kept at: "
-                    f"{untrusted_ident(str(overwrite_backup))}[/dim]"
-                )
-        console.print(f"  [dim]TEST:[/] {untrusted_ident(test_cmd)}")
-        if size_warning:
-            console.print(f"  [yellow]warning:[/yellow] {size_warning}")
+        if dry_run:
+            console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({size_val}B)")
+            record: dict[str, Any] = {
+                "file": str(rel_path),
+                "va": f"0x{va_val:08x}",
+                "size": size_val,
+                "size_warning": size_warning,
+                "symbol": symbol_val,
+                "test_command": test_cmd,
+                "replaced_backup": None,
+            }
+            created.append(record)
+            console.print(f"  [dim]TEST:[/] {untrusted_ident(test_cmd)}")
+            if size_warning:
+                console.print(f"  [yellow]warning:[/yellow] {size_warning}")
+            continue
+        pending.append(
+            (filepath, content, (va_val, size_val, name_val, symbol_val, test_cmd, size_warning))
+        )
         created.append(
             {
                 "file": str(rel_path),
@@ -1161,9 +1175,59 @@ def _run_batch_mode(
                 "size_warning": size_warning,
                 "symbol": symbol_val,
                 "test_command": test_cmd,
-                "replaced_backup": str(overwrite_backup) if overwrite_backup else None,
+                "replaced_backup": None,
             }
         )
+
+    if pending:
+        rows: list[dict[str, Any]] = []
+        backups: dict[tuple[str, int], str] = {}
+        with _project_source_lock(cfg):
+            for filepath, content, (
+                va_val,
+                size_val,
+                name_val,
+                _symbol_val,
+                _test_cmd,
+                _size_warning,
+            ) in pending:
+                # Re-check under the lock: a concurrent creator can land before we write.
+                if filepath.exists() and not force:
+                    console.print(
+                        f"[yellow]SKIP[/] {untrusted_ident(rel_display_path(filepath, root))} (already exists)"
+                    )
+                    continue
+                backup = _preserve_overwrite(cfg, filepath)
+                atomic_write_text(filepath, content, encoding="utf-8")
+                rows.append(
+                    _skeleton_metadata_row(
+                        cfg,
+                        filepath,
+                        va_val,
+                        size_val,
+                        cfg.module,
+                        name_val,
+                        text=content,
+                    )
+                )
+                if backup is not None:
+                    backups[(cfg.module, va_val)] = str(backup)
+            _write_skeleton_metadata_batch(cfg, rows)
+        # Drop records the locked re-check skipped (concurrent creator).
+        written = {(row["module"], row["va"]) for row in rows}
+        created = [item for item in created if (cfg.module, int(item["va"], 16)) in written]
+        for item in created:
+            backup = backups.get((cfg.module, int(item["va"], 16)))
+            if backup:
+                item["replaced_backup"] = backup
+            console.print(
+                f"[bold green]CREATED[/] {untrusted_ident(item['file'])} ({item['size']}B)"
+            )
+            if backup:
+                console.print(f"  [dim]replaced source kept at: {untrusted_ident(backup)}[/dim]")
+            console.print(f"  [dim]TEST:[/] {untrusted_ident(item['test_command'])}")
+            if item["size_warning"]:
+                console.print(f"  [yellow]warning:[/yellow] {item['size_warning']}")
 
     if json_output:
         key = "would_create" if dry_run else "created"
@@ -1178,6 +1242,49 @@ def _run_batch_mode(
     else:
         label = "Dry run:" if dry_run else "Created"
         console.print(f"\n[bold]{label} {len(created)} skeleton files.[/]")
+
+
+def _skeleton_metadata_row(
+    cfg: ProjectConfig,
+    filepath: Path,
+    va_int: int,
+    size: int,
+    module_val: str,
+    func_name: str,
+    *,
+    kind_module: str = "",
+    existing: dict[str, Any] | None = None,
+    text: str | None = None,
+) -> dict[str, Any]:
+    """One ``record_function_rows`` row for a skeleton file (see ``_write_skeleton_metadata``)."""
+    from rebrew.metadata.bindings import derive_c_symbol
+    from rebrew.metadata.functions import identity_file
+
+    name = sanitize_name(func_name)
+    from rebrew.c_syntax.parser import function_signatures
+
+    source_text = text
+    if source_text is None and filepath.is_file():
+        source_text = read_source_text(filepath)[0]
+    prototype = function_signatures(source_text).get(name, "") if source_text is not None else ""
+    fields: dict[str, Any] = {}
+    if size and not (existing is not None and "size" in existing):
+        fields["size"] = size
+    return {
+        "module": module_val,
+        "va": va_int,
+        "identity": {
+            "file": identity_file(filepath, cfg.metadata_dir),
+            "kind": kind_for_module(
+                kind_module or module_val,
+                "RELOC",
+                set(getattr(cfg, "library_modules", None) or ()),
+            ),
+            "name": name,
+            "symbol": derive_c_symbol(name, prototype),
+        },
+        "fields": fields,
+    }
 
 
 def _write_skeleton_metadata(
@@ -1199,33 +1306,41 @@ def _write_skeleton_metadata(
     An existing row keeps its name unless *overwrite_name* (an explicit
     ``--name``), which otherwise would disagree with the rewritten symbol.
     """
-    from rebrew.metadata.bindings import derive_c_symbol
-    from rebrew.metadata.functions import get_entry, identity_file, record_function_identity
+    from rebrew.metadata.functions import get_entry, record_function_rows
 
-    existing = get_entry(cfg.metadata_dir, va_int, module_val)
-    name = sanitize_name(func_name)
-    from rebrew.c_syntax.parser import function_signatures
-
-    prototype = (
-        function_signatures(read_source_text(filepath)[0]).get(name, "")
-        if filepath.is_file()
-        else ""
+    row = _skeleton_metadata_row(
+        cfg,
+        filepath,
+        va_int,
+        size,
+        module_val,
+        func_name,
+        kind_module=kind_module,
+        existing=get_entry(cfg.metadata_dir, va_int, module_val),
     )
-    record_function_identity(
-        cfg.metadata_dir,
-        module=module_val,
-        va=va_int,
-        file=identity_file(filepath, cfg.metadata_dir),
-        kind=kind_for_module(
-            kind_module or module_val,
-            "RELOC",
-            set(getattr(cfg, "library_modules", None) or ()),
-        ),
-        name=name,
-        symbol=derive_c_symbol(name, prototype),
-        size=size if "size" not in existing and size else 0,
-        updated_by="skeleton",
-        overwrite_name=overwrite_name,
+    record_function_rows(
+        cfg.metadata_dir, [row], overwrite_name=overwrite_name, updated_by="skeleton"
+    )
+
+
+def _write_skeleton_metadata_batch(
+    cfg: ProjectConfig, rows: list[dict[str, Any]], *, overwrite_name: bool = False
+) -> None:
+    """``_write_skeleton_metadata`` for a whole batch: one store rewrite, not one per file."""
+    if not rows:
+        return
+    from rebrew.metadata.document import nfc_module
+    from rebrew.metadata.functions import load_metadata, record_function_rows
+
+    entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    for row in rows:
+        existing = entries.get((nfc_module(str(row["module"])), int(row["va"])))
+        if existing is not None and "size" in existing:
+            row["fields"] = {k: v for k, v in row["fields"].items() if k != "size"}
+            if not row["fields"]:
+                row["fields"] = {}
+    record_function_rows(
+        cfg.metadata_dir, rows, overwrite_name=overwrite_name, updated_by="skeleton"
     )
 
 
