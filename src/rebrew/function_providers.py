@@ -39,21 +39,33 @@ def select_source_bindings(
     Both compile selection and operand catalogs must use this same decision.
     """
     metadata_dir = getattr(cfg, "metadata_dir", None)
+    # Module keys and roots once: rank() used to re-fold the same module and
+    # re-walk source_roots for every duplicate VA on a large binding set.
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str) -> str:
+        key = mod_key_cache.get(module)
+        if key is None:
+            key = mod_key_cache[module] = preset_module_key(module)
+        return key
+
     managed = {
-        (preset_module_key(module), va): row
+        (_mod_key(module), va): row
         for (module, va), row in (
             load_metadata(metadata_dir, deepcopy=False) if metadata_dir else {}
         ).items()
     }
     counts = Counter(entry.va for entry in entries if entry.kind not in DATA_KINDS)
+    default_module = target_module(cfg)
+    roots = source_roots(cfg)
 
     def rank(entry: SourceBinding) -> tuple[int, bool, bool, bool, bool]:
         """Resolve source paths only when a duplicate needs disambiguation."""
         filepath = getattr(entry, "filepath", "")
         if entry.kind in DATA_KINDS or counts[entry.va] < 2:
             return entry.va, False, False, False, Path(filepath).suffix.casefold() == ".h"
-        row = managed.get((preset_module_key(entry.module or target_module(cfg)), entry.va), {})
-        path = contained_path(source_roots(cfg), filepath)
+        row = managed.get((_mod_key(entry.module or default_module), entry.va), {})
+        path = contained_path(roots, filepath)
         bound = bool(
             metadata_dir
             and path
@@ -286,11 +298,15 @@ def compiled_source_annotations(
         cfg
     )
     filepath_cache: dict[tuple[bool, str], str] = {}
+    mod_key_cache: dict[str, str] = {}
     results: list[SourceBinding] = []
     for (module, va), entry in metadata.items():
         if skip_vas is not None and va in skip_vas:
             continue
-        if preset_module_key(module) != target_module_name:
+        mod_key = mod_key_cache.get(module)
+        if mod_key is None:
+            mod_key = mod_key_cache[module] = preset_module_key(module)
+        if mod_key != target_module_name:
             continue
         kind = entry.get("kind")
         if kind not in {"FUNCTION", "LIBRARY"}:

@@ -87,14 +87,22 @@ def materialize_anchors(
         _check_bindings(text, path, preloaded_data, syntax)
         definitions = find_c_function_definitions(text)
         rows = function_rows_for_file(path, metadata_dir, entries, project_root=cfg.root)
+        # Fold each module spelling once per file: active, anchors, and the
+        # write pass used to re-key the same rows three times.
+        mod_key_cache: dict[str, str] = {}
+
+        def _mod_key(module: str, *, _cache: dict[str, str] = mod_key_cache) -> str:
+            key = _cache.get(module)
+            if key is None:
+                key = _cache[module] = preset_module_key(module)
+            return key
+
         active = {
-            (preset_module_key(module), va): row
-            for module, va, row in rows
-            if not retired_binding(row)
+            (_mod_key(module), va): row for module, va, row in rows if not retired_binding(row)
         }
         seen = set()
         for anchor in parse_address_anchors(text, syntax=syntax):
-            key = (preset_module_key(anchor.module), anchor.va)
+            key = (_mod_key(anchor.module), anchor.va)
             if key in seen:
                 raise ValueError(
                     f"{path}: duplicate ADDRESS anchor for {anchor.module}.{anchor.va:#x}"
@@ -106,14 +114,17 @@ def materialize_anchors(
                 raise ValueError(f"{path}: existing anchor has no active canonical binding")
         updated = text
         edits = []
+        definitions_by_name: dict[str, list[int]] = {}
+        for candidate, line in definitions:
+            definitions_by_name.setdefault(candidate, []).append(line)
         for module, va, row in sorted(rows, key=lambda item: (item[0], item[1])):
             if retired_binding(row):
                 continue
             name = str(row.get("name") or "")
-            lines = [line for candidate, line in definitions if candidate == name]
+            lines = definitions_by_name.get(name, ())
             if len(lines) != 1:
                 raise ValueError(f"{path}: {module}.{va:#x} requires one definition of {name!r}")
-            if (preset_module_key(module), va) not in seen:
+            if (_mod_key(module), va) not in seen:
                 updated = add_address_anchor(updated, module, va, name, syntax=syntax)
             bindings.append({"file": str(path), "module": module, "va": va, "name": name})
             edits.append(SourceEdit(lines[0], 1, "address anchor"))

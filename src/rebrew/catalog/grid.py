@@ -126,6 +126,9 @@ _STATUS_PRIORITY = (
     ("STUB",),
 )
 _STATUS_COUNTERS = {status: group[0] for group in _STATUS_PRIORITY for status in group}
+#: Lower rank wins when several bindings share a VA; unknown statuses sort last.
+_STATUS_RANK = {status: index for index, group in enumerate(_STATUS_PRIORITY) for status in group}
+_STATUS_RANK_UNKNOWN = len(_STATUS_PRIORITY)
 
 
 def count_statuses(by_va: dict[int, list[SourceBinding]]) -> dict[str, int]:
@@ -525,16 +528,21 @@ def build_coverage_data(
         if len(elist) == 1:
             e = elist[0]
         else:
+            # One pass over the VA's bindings: nested group×entry scans used to
+            # re-read every status for each priority bucket.
             e = elist[0]
-            found_pri = False
-            for group in _STATUS_PRIORITY:
-                for entry in elist:
-                    if (entry["status"] if type(entry) is dict else entry.status) in group:
-                        e = entry
-                        found_pri = True
-                        break
-                if found_pri:
-                    break
+            best_rank = _STATUS_RANK.get(
+                e["status"] if type(e) is dict else e.status, _STATUS_RANK_UNKNOWN
+            )
+            status_rank_get = _STATUS_RANK.get
+            for entry in elist[1:]:
+                rank = status_rank_get(
+                    entry["status"] if type(entry) is dict else entry.status,
+                    _STATUS_RANK_UNKNOWN,
+                )
+                if rank < best_rank:
+                    e = entry
+                    best_rank = rank
 
         sec_name = ".text"
         file_off = 0

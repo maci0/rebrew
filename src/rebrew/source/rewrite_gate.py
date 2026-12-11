@@ -71,6 +71,7 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
         )
         if result.returncode not in (0, 1):
             raise ValueError(f"{source}: native verification failed (exit {result.returncode})")
+        saw_comparison = False
         try:
             targets = json.loads(result.stdout)["targets"]
             if not isinstance(targets, dict):
@@ -106,11 +107,14 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                             "object_evidence",
                         )
                     } | {"relocation_bindings": row.get("relocation_bindings")}
+                    saw_comparison = True
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(
                 f"{source}: invalid or incomplete native verification receipt"
             ) from exc
-        if not any(path == source for path, _, _ in measurements):
+        # Track while ingesting: rescanning every prior source's measurements
+        # after each unit was O(sources × functions).
+        if not saw_comparison:
             raise ValueError(f"{source}: native verification returned no function comparisons")
     return measurements
 

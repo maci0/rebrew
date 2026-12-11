@@ -182,11 +182,12 @@ def review_organization(
     # every header 3x per target.
     header_parse_cache: dict[str, tuple[bool, list[tuple[str, str, int]]]] = {}
     paths_strs = {str(p) for p in paths}
+    paths_set = set(paths)
     for cfg in cfgs:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
         sources, _foreign = collect_target_sources(cfg, target)
-        active = set(sources) & set(paths)
+        active = set(sources) & paths_set
         participating = bool(active)
         compiled = {identifier for path in active for identifier in by_file[path]}
         leaks = sorted(all_ids - compiled) if participating else []
