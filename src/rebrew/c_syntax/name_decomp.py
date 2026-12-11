@@ -63,10 +63,10 @@ lazy from rebrew.c_syntax.struct_recover import (
 lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.utils import (
     atomic_write_text,
-    join_source_lines,  # noqa: F401
-    parse_c_integer_literal,  # noqa: F401
+    join_source_lines,  # noqa: F401 -- re-exported for callers
+    parse_c_integer_literal,  # noqa: F401 -- re-exported for callers
     parse_int_literal,
-    split_source_lines,  # noqa: F401
+    split_source_lines,  # noqa: F401 -- re-exported for callers
 )
 
 # ---------------------------------------------------------------------------

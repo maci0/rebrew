@@ -134,7 +134,7 @@ def _meta_inputs_scope() -> Generator[None]:
 def _stat_identity_str(path_str: str) -> tuple[int, int, int, int]:
     """``(mtime_ns, ctime_ns, size, ino)`` for *path_str*, all 0 when unreadable."""
     try:
-        st = os.stat(path_str)  # noqa: PTH116
+        st = os.stat(path_str)  # noqa: PTH116 -- coverage walk hot path, no Path per stat
     except OSError:
         return (0, 0, 0, 0)
     return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)

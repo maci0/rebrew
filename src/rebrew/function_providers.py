@@ -193,8 +193,8 @@ def _bind_compiled_row(
     source_text = _join_under(base_text, norm)
     if (
         not inside
-        or os.path.islink(source_text)  # noqa: PTH114
-        or not _parent_is_real(os.path.dirname(source_text), real_parents)  # noqa: PTH120
+        or os.path.islink(source_text)  # noqa: PTH114 -- string-path walk stays on os.path
+        or not _parent_is_real(os.path.dirname(source_text), real_parents)  # noqa: PTH120 -- string-path walk stays on os.path
     ):
         return bind_compiled_source(cfg, entry, metadata)
     if prefix is not None and norm.startswith(prefix) and _plain_relative(norm):
@@ -228,8 +228,8 @@ def resolve_compiled_source_location(
     source_text = _join_under(base_text, norm)
     if (
         not inside
-        or os.path.islink(source_text)  # noqa: PTH114
-        or not _parent_is_real(os.path.dirname(source_text), real_parents)  # noqa: PTH120
+        or os.path.islink(source_text)  # noqa: PTH114 -- string-path walk stays on os.path
+        or not _parent_is_real(os.path.dirname(source_text), real_parents)  # noqa: PTH120 -- string-path walk stays on os.path
     ):
         source = (base / norm).resolve()
         if not source.is_relative_to(root):

@@ -68,7 +68,7 @@ lazy from rebrew.utils import (
     read_source_text,
     run_process_group,
     safe_shlex_split,
-    split_source_lines,  # noqa: F401
+    split_source_lines,  # noqa: F401 -- re-exported for callers
     strip_comment_blocks,
 )
 

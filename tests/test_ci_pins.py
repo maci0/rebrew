@@ -5665,9 +5665,11 @@ unshare() {
         # doctor/setup run warn-yamllint, not the make check recipe: both
         # hooks skip without yamllint, so the warn must name yaml-config
         # too or a green doctor log never says the rule set went unchecked.
-        warn_yaml = MAKEFILE.read_text(encoding="utf-8").split(
-            "\nwarn-yamllint:\n", 1
-        )[1].split("\n\n", 1)[0]
+        warn_yaml = (
+            MAKEFILE.read_text(encoding="utf-8")
+            .split("\nwarn-yamllint:\n", 1)[1]
+            .split("\n\n", 1)[0]
+        )
         assert "SKIPPED-yaml-config: yamllint not on PATH" in warn_yaml, (
             "warn-yamllint must name the yamllint-config skip, not only SKIPPED-yaml"
         )

@@ -910,14 +910,14 @@ class RoutedStore:
             ):
                 return False
         root_str = os.fspath(self.root)
-        if os.path.lexists(os.path.join(root_str, JOURNAL_PATH)):  # noqa: PTH118
+        if os.path.lexists(os.path.join(root_str, JOURNAL_PATH)):  # noqa: PTH118 -- string-path probe, no Path per check
             return False
-        if os.path.lexists(os.path.join(root_str, STATE_PATH)):  # noqa: PTH118
+        if os.path.lexists(os.path.join(root_str, STATE_PATH)):  # noqa: PTH118 -- string-path probe, no Path per check
             return False
         return not (
             "sqlite" in self.read_backends
             and os.path.lexists(
-                os.path.join(root_str, DATABASE_FILENAME)  # noqa: PTH118
+                os.path.join(root_str, DATABASE_FILENAME)  # noqa: PTH118 -- string-path probe, no Path per check
             )
         )
 

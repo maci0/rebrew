@@ -1493,7 +1493,7 @@ def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) ->
         hit = seen.get(d)
         if hit is None:
             try:
-                hit = os.stat(d).st_mtime_ns  # noqa: PTH116
+                hit = os.stat(d).st_mtime_ns  # noqa: PTH116 -- include-walk hot path, no Path per stat
             except OSError:
                 hit = 0
             if hit and is_racy_stat(hit):
@@ -2437,7 +2437,7 @@ def _path_stat_id(path: str) -> tuple[int, int, int, int]:
     digest even when the old directory it named is untouched.
     """
     try:
-        st = os.stat(path, follow_symlinks=False)  # noqa: PTH116
+        st = os.stat(path, follow_symlinks=False)  # noqa: PTH116 -- include-walk hot path, no Path per stat
     except OSError:
         return (-1, -1, -1, -1)
     return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)

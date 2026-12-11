@@ -996,7 +996,7 @@ def _child_main(
     except ValueError:
         # The worker validated the endpoint at serve; a direct dispatch
         # caller may not have.  Export nothing rather than lose the reply.
-        stop_telemetry = lambda: None  # noqa: E731
+        stop_telemetry = lambda: None  # noqa: E731 -- no-op stand-in must stay a lambda for assignability
     inbound = os.environ.get(telemetry.TRACEPARENT_ENV)
     outcome: tuple[Any, ...] | None = None
     try:
