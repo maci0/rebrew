@@ -423,11 +423,12 @@ def export_state(
     error, programmatic callers decide.
 
     *user* (resolved by :func:`rebrew.binsync.repo.resolve_user`) is written
-    as the ``metadata.toml`` user.  When *outdir* is a BinSync repo, a real
-    export holds :func:`rebrew.binsync.repo.repo_git_locked` from checkout
-    through artifact writes and the optional git commit, so it never writes
-    into another user's branch and a concurrent pull/export cannot tear the
-    tree mid-write.
+    as the ``metadata.toml`` user.  A real (non-dry-run) export holds
+    :func:`rebrew.binsync.repo.repo_git_locked` across the remote/baseline
+    snapshot, checkout (BinSync repos), artifact writes, and the optional git
+    commit, so it never writes into another user's branch, never merges against
+    a stale pre-lock tree, and a concurrent pull/export cannot tear the tree
+    mid-write.
 
     Raises:
         ValueError: the user is not a valid BinSync user, the repo cannot be
@@ -525,22 +526,34 @@ def export_state(
     local_records = local_sync_records(cfg, [*all_func_entries, *global_entries])
     from rebrew.binsync.state import load_binsync_comments
 
-    existing_comments = load_binsync_comments(outdir) if outdir.exists() else {}
-    remote_records = (
-        remote_sync_records(cfg, outdir, local=local_records, comments=existing_comments)
-        if outdir.exists()
-        else {}
-    )
-    health = sync_health(cfg, outdir, local_records, remote_records)
-    if health["blocked"]:
-        raise ValueError(f"sync refused: {', '.join(health['issues'])}")
-    baseline = load_sync_baseline(cfg, outdir)
-    # Checkout + writes + commit share one lock: releasing after checkout
-    # alone let a concurrent export or peer_snapshot interleave mid-write.
+    def _remote_snapshot() -> tuple[
+        dict[str, dict[str, Any]],
+        dict[str, Any],
+        dict[str, dict[str, Any]],
+        dict[int, dict[str, Any]],
+    ]:
+        """Remote records, health, baseline, and comments for the current working tree."""
+        comments = load_binsync_comments(outdir) if outdir.exists() else {}
+        remote = (
+            remote_sync_records(cfg, outdir, local=local_records, comments=comments)
+            if outdir.exists()
+            else {}
+        )
+        health_doc = sync_health(cfg, outdir, local_records, remote)
+        return remote, health_doc, load_sync_baseline(cfg, outdir), comments
+
+    # Checkout + remote snapshot + writes + commit share one lock: a snapshot
+    # taken before the lock (or before checkout) merged against another user's
+    # branch or a concurrent export's pre-ack baseline, and releasing after
+    # checkout alone let a concurrent export or peer_snapshot tear the tree.
     with ExitStack() as write_stack:
-        if not dry_run and is_binsync_repo(outdir):
+        if not dry_run:
             write_stack.enter_context(repo_git_locked(outdir))
-            checkout_user_branch(outdir, user)
+            if is_binsync_repo(outdir):
+                checkout_user_branch(outdir, user)
+        remote_records, health, baseline, existing_comments = _remote_snapshot()
+        if health["blocked"]:
+            raise ValueError(f"sync refused: {', '.join(health['issues'])}")
         if not dry_run:
             funcs_dir = outdir / "functions"
             funcs_dir.mkdir(parents=True, exist_ok=True)

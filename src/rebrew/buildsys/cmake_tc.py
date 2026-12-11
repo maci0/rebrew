@@ -11,8 +11,9 @@ identity and reads ``[compiler].execution_backend`` from the top-level config.
   ``rebrew-project.toml``) is same-path mounted, so absolute paths in the
   arguments resolve identically inside the container;
 - Wine maps absolute POSIX paths through its ``Z:`` drive;
-- Docker/Podman use a shared per-toolchain wineprefix, flock-initialized and the runs are
-  serialized on it (concurrent wineservers on one prefix corrupt it —
+- Docker/Podman use a shared per-toolchain wineprefix, flock-initialized
+  (``.init.lock``) with runs holding that init lock plus ``.run.lock``
+  (concurrent wineservers or a wineboot against a live prefix corrupt it —
   MSVC6 dies with C1900/C1083 otherwise); unshare uses a private image overlay;
 - ``INCLUDE``/``LIB`` point at the image's own toolchain tree, so the image
   is self-contained.
@@ -688,9 +689,13 @@ def _docker_run(
         cmd.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
         # Thread lock first: on Windows the sidecar flock alone raises when
         # another thread of this process already holds it (parallel driver
-        # threads / make -j through one long-lived process).
+        # threads / make -j through one long-lived process). Hold ``.init.lock``
+        # before ``.run.lock`` (same order as :func:`_ensure_wineprefix`) so a
+        # cross-process wineboot cannot start against a prefix this compile is
+        # already using — the two flocks alone did not exclude each other.
         with (
             _wineprefix_thread_lock(prefix) if prefix is not None else nullcontext(),
+            file_lock(prefix / ".init.lock") if prefix is not None else nullcontext(),
             file_lock(prefix / ".run.lock") if prefix is not None else nullcontext(),
         ):
             try:

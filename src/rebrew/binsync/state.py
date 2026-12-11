@@ -1020,12 +1020,28 @@ def sync_action(
     return "conflict"
 
 
-#: Serializes baseline read-modify-write in this process before the sidecar
-#: ``flock``. On Windows ``msvcrt.locking`` raises after a short retry instead
-#: of waiting for another thread of this process, so :func:`file_lock`'s
-#: contract requires a companion thread lock (same pairing as
-#: :func:`rebrew.metadata.locking.file_transaction`).
-_SYNC_BASELINE_THREAD_LOCK = threading.Lock()
+#: Per-baseline-path thread locks paired with the sidecar ``flock``. On Windows
+#: ``msvcrt.locking`` raises after a short retry instead of waiting for another
+#: thread of this process, so :func:`file_lock`'s contract requires a companion
+#: thread lock (same pairing as :func:`rebrew.metadata.locking.file_transaction`
+#: and BinSync repo git locks). Keyed by resolved baseline path so unrelated
+#: peer baselines still acknowledge in parallel.
+_SYNC_BASELINE_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_SYNC_BASELINE_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _sync_baseline_thread_lock(path: Path) -> threading.Lock:
+    """Return the in-process lock that pairs with *path*'s baseline flock."""
+    try:
+        key = str(path.resolve())
+    except OSError:
+        key = str(path)
+    with _SYNC_BASELINE_THREAD_LOCKS_GUARD:
+        lock = _SYNC_BASELINE_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _SYNC_BASELINE_THREAD_LOCKS[key] = lock
+        return lock
 
 
 def acknowledge_sync(
@@ -1039,7 +1055,7 @@ def acknowledge_sync(
     path = sync_baseline_path(cfg, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     binary = binary_identity(cfg)
-    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
+    with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
         changed = False
         for key in local.keys() & remote.keys():
@@ -1084,7 +1100,7 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     present = remote_sync_records(cfg, peer_dir).keys()
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
+    with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, peer_dir, binary_hash=binary)
         changed = False
         for key in present & own.keys():
