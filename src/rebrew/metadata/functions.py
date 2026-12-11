@@ -632,7 +632,7 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
     if key == "status":
         if not isinstance(value, str):
             raise ValueError(f"status must be str, got {type(value).__name__}")
-        if value == "" or value in KNOWN_STATUSES:
+        if not value or value in KNOWN_STATUSES:
             return value
         # Persisted STATUS is upper-case, alias-folded and in KNOWN_STATUSES
         # (the gate update_statuses_batch and validate_data_field apply), so

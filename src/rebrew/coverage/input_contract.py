@@ -150,7 +150,7 @@ def canonical_coverage_input(value: Any) -> bytes:
         if entry["present"]:
             if type(entry["digest"]) is not str or not _SHA.fullmatch(entry["digest"]):
                 raise CoverageInputError("invalid coverage input digest")
-        elif entry["digest"] != "" or entry["size"] != 0:
+        elif entry["digest"] or entry["size"] != 0:
             raise CoverageInputError("absent input must have empty digest and zero size")
     try:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(

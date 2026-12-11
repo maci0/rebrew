@@ -1117,7 +1117,7 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
     # Secrets on argv land in process listings / shell history.  Refuse any
     # non-empty credential write via CLI; empty clears a committed TOML key
     # without putting a secret on argv.  Prefer REBREW_LLM_API_KEY (etc.).
-    if _is_secret_key(final_key) and value != "":
+    if _is_secret_key(final_key) and value:
         error_exit(
             f"refusing to set {key} via CLI (secret would appear in argv/history) — "
             "set REBREW_LLM_API_KEY in the environment, or clear with "
@@ -1164,7 +1164,7 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
             error_exit(str(exc), code=EXIT_ERROR, json_mode=json_mode)
 
     llm_budget_parser = _llm_budget_parser(final_key, parts)
-    if llm_budget_parser is not None and parsed_value != "":
+    if llm_budget_parser is not None and parsed_value:
         try:
             llm_budget_parser(str(parsed_value))
         except ValueError as exc:

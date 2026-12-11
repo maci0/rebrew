@@ -339,7 +339,7 @@ def _pgsql_dsn_params(dsn: str) -> dict[str, str]:
 
 def _pgsql_host_is_local(host: str | None, *, has_hostaddr: bool) -> bool:
     """True for loopback, Unix-domain sockets, or the default local socket."""
-    if host is None or host == "":
+    if not host:
         # No host and no hostaddr → libpq's default Unix socket / localhost.
         return not has_hostaddr
     if host.startswith("/"):

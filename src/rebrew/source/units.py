@@ -99,7 +99,7 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
         # likewise present-but-corrupt: letting it fall through to the ``size <= 0``
         # branch below would invent ``next_va - va`` from it.
         raw_size = function.get("size")
-        if raw_size is None or raw_size == "":
+        if not raw_size:
             size = 0
         else:
             parsed_size = try_parse_int(raw_size)

@@ -113,7 +113,7 @@ def safe_skill_name(name: str) -> str:
     (``.evil``) is a valid in-directory component and is kept.
     """
     safe = _SAFE_SKILL_NAME_RE.sub("-", unicodedata.normalize("NFC", name)).strip("-")
-    if not safe or safe.strip(".") == "":
+    if not safe or not safe.strip("."):
         return ""
     return safe
 

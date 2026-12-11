@@ -161,7 +161,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
             if not isinstance(command, dict):
                 raise ValueError(f"{commands}: compile command must be an object")
             output = command.get("output")
-            if output is None or output == "":
+            if not output:
                 continue
             if not isinstance(output, str):
                 raise ValueError(f"{commands}: compile command output must be a path string")

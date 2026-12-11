@@ -870,7 +870,7 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     use_color = False
     if no_color or force_color_env == "0":
         use_color = False
-    elif force_color_env is not None and force_color_env != "":
+    elif force_color_env:
         use_color = True
     else:
         try:
@@ -941,7 +941,7 @@ def _render_root_help_fast(argv: list[str]) -> bool:
         color_system = None
     elif force_color_env == "0":
         force_terminal = False
-    elif force_color_env is not None and force_color_env != "":
+    elif force_color_env:
         force_terminal = True
 
     out = Console(

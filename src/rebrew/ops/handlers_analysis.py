@@ -1703,7 +1703,7 @@ def _import_settings_refusal(raw: dict[str, Any]) -> None:
         if not isinstance(table, dict):
             continue
         for key in _IMPORT_FORBIDDEN_COMPILER:
-            if table.get(key, "") != "":
+            if table.get(key, ""):
                 raise import_refused(
                     f"rebrew-project.toml sets [{where}] {key}; an imported project compiles"
                     " only through the hosted compile service, so remove it"

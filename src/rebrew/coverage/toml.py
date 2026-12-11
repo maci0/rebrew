@@ -586,7 +586,7 @@ def _measurement(value: Any) -> Any:
     ``None``. They must compare equal or every rebuild restamps unchanged
     verdicts. No measurement is a real empty string.
     """
-    return None if value == "" else value
+    return value if value else None
 
 
 def previous_measurements(previous: dict[str, Any]) -> dict[int, tuple[Any, ...]]:
@@ -1199,7 +1199,7 @@ def _normalize_verify_result(row: dict[str, Any]) -> dict[str, Any]:
     that sorts and displays as if it were 8550%. Absent / refused → ``""``.
     """
     raw = row.get("similarity", "")
-    if raw == "":
+    if not raw:
         return row
     scored = strict_unit_interval(raw)
     if scored == raw:
