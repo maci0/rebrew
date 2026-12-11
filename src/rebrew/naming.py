@@ -748,8 +748,18 @@ def load_data(
             # starts and treat a corrupt entry as a padding candidate there.
             starts = {f.va for f in ghidra_funcs if type(f.va) is int} | existing.keys()
             protected = existing.keys() | set(getattr(cfg, "dll_exports", {}) or {})
-            text_va = try_parse_int(info.text_va) or 0
-            text_size = try_parse_int(info.text_size) or 0
+            # try_parse_int: bare text_va/text_size can be a corrupt
+            # bool/float; True would invent a 1-byte .text window.
+            # ``try_parse_int(-5) or 0`` keeps -5 (truthy); a negative VA
+            # with a positive size would admit padding candidates outside
+            # the real image, and ``(va + size) % 16`` is non-negative in
+            # Python even when va + size is negative.
+            parsed_text_va = try_parse_int(info.text_va)
+            parsed_text_size = try_parse_int(info.text_size)
+            text_va = parsed_text_va if parsed_text_va is not None and parsed_text_va >= 0 else 0
+            text_size = (
+                parsed_text_size if parsed_text_size is not None and parsed_text_size >= 0 else 0
+            )
             text_hi = text_va + text_size
             filtered = []
             for func in ghidra_funcs:

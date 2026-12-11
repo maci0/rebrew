@@ -38,6 +38,19 @@ log = logging.getLogger(__name__)
 #: RSS, 162 MiB for the whole op call.  Win16 NE executables are rarely over 1 MiB.
 NE_CONTENT_MAX_IMAGE_BYTES = 2 << 20
 
+
+def _nonneg_int(value: Any) -> int | None:
+    """``try_parse_int`` when the result is >= 0; else ``None``.
+
+    File offsets, VAs, and extents cannot be negative. ``try_parse_int(-5)
+    or 0`` keeps -5 (truthy), a negative ``file_offset`` used as a slice
+    index reads from the end of the image, and a negative IAT VA with a
+    large size carves legitimate ``.data`` out of postlink accounting.
+    """
+    parsed = try_parse_int(value)
+    return parsed if parsed is not None and parsed >= 0 else None
+
+
 __all__ = [
     "CODE_ACCOUNT_CAPTION",
     "DATA_SECTION_ORDER",
@@ -593,11 +606,16 @@ def attach_file_similarity(
     if info is not None:
         # Section windows via memoryview: ``bytes[lo:hi]`` would allocate a
         # full copy of each raw section for the XOR/NumPy count.
+        # _nonneg_int: bare file_offset/raw_size can be a corrupt
+        # bool/float/negative on a hand-built BinaryInfo; True would invent a
+        # 1-byte window and shift every later section's cursor, and a
+        # negative offset clipped to 0 would score the image head as that
+        # section.
         ref_view, produced_view = memoryview(reference), memoryview(produced)
         windows: list[tuple[int, int, str]] = []
         for sec in info.sections.values():
-            off = try_parse_int(sec.file_offset)
-            raw = try_parse_int(sec.raw_size)
+            off = _nonneg_int(sec.file_offset)
+            raw = _nonneg_int(sec.raw_size)
             if off is None or raw is None or raw <= 0:
                 continue
             windows.append((off, raw, sec.name))
@@ -974,10 +992,13 @@ def _text_gap_ranges(
     padding = 0
     ranges: list[tuple[int, int]] = []
     for sec in code:
-        off = try_parse_int(sec.file_offset)
-        size = try_parse_int(sec.size) or 0
-        raw = try_parse_int(sec.raw_size) or 0
-        va = try_parse_int(sec.va) or 0
+        # _nonneg_int: a corrupt bool/float/negative offset or size must not
+        # invent a 1-byte code window (True), truncate a float (12.9 -> 12),
+        # or slice from the end of the image (file_offset=-5, large extent).
+        off = _nonneg_int(sec.file_offset)
+        size = _nonneg_int(sec.size) or 0
+        raw = _nonneg_int(sec.raw_size) or 0
+        va = _nonneg_int(sec.va) or 0
         extent = min(size, raw)
         if off is None or extent <= 0:
             continue
@@ -1024,9 +1045,11 @@ def _matching_embedded_bytes(
     section = built.sections.get(".text")
     if section is None:
         return 0
-    sec_va = try_parse_int(section.va) or 0
-    size = try_parse_int(section.size) or 0
-    raw = try_parse_int(section.raw_size) or 0
+    # _nonneg_int: a corrupt bool/float/negative .text bound must not invent a
+    # 1-byte window that credits embedded data outside the real section.
+    sec_va = _nonneg_int(section.va) or 0
+    size = _nonneg_int(section.size) or 0
+    raw = _nonneg_int(section.raw_size) or 0
     end = sec_va + min(size, raw)
 
     def reproduced(lo: int, hi: int) -> bool:
@@ -1069,10 +1092,13 @@ def _split_tail_fill(
     except (OSError, KeyError, ValueError) as exc:
         log.warning("cannot load %s for tail fill split: %s", cfg.target_binary, exc)
         return 0, list(ranges)
-    off = try_parse_int(sec.file_offset)
-    size = try_parse_int(sec.size) or 0
-    raw = try_parse_int(sec.raw_size) or 0
-    va = try_parse_int(sec.va) or 0
+    # _nonneg_int: a corrupt bool/float/negative .text window must not invent a
+    # 1-byte slice that reclassifies every native tail as non-fill, or read
+    # the image tail via a negative file_offset slice.
+    off = _nonneg_int(sec.file_offset)
+    size = _nonneg_int(sec.size) or 0
+    raw = _nonneg_int(sec.raw_size) or 0
+    va = _nonneg_int(sec.va) or 0
     extent = min(size, raw)
     if off is None or extent <= 0:
         return 0, list(ranges)
@@ -1241,8 +1267,13 @@ def pe_data_directory(info: BinaryInfo, kind: str) -> tuple[int, int]:
     """
     for directory in info.data_directories:
         if directory.kind == kind:
-            va = try_parse_int(directory.va) or 0
-            size = try_parse_int(directory.size) or 0
+            # _nonneg_int: a corrupt bool/float/negative directory entry must
+            # not invent a 1-byte cut (True) at VA 1, or a negative VA with a
+            # large size that carves .data out of postlink accounting.
+            va = _nonneg_int(directory.va)
+            size = _nonneg_int(directory.size)
+            if va is None or size is None:
+                return 0, 0
             return va, size
     return 0, 0
 
@@ -1305,11 +1336,13 @@ def initialized_data_ranges(
         sec = info.sections.get(name)
         if sec is None:
             continue
-        size = try_parse_int(sec.size) or 0
-        raw_size = try_parse_int(sec.raw_size) or 0
+        # _nonneg_int: bare int() truncates a float size (12.9 -> 12) and
+        # invents 1 from bool True; a negative VA would cut the wrong window.
+        size = _nonneg_int(sec.size) or 0
+        raw_size = _nonneg_int(sec.raw_size) or 0
         extent = min(size, raw_size)
         if extent > 0:
-            start = try_parse_int(sec.va) or 0
+            start = _nonneg_int(sec.va) or 0
             ranges.append((start, start + extent))
     for cut_start, cut_end in postlink_copied_ranges(cfg, info=info):
         ranges = cut_range(ranges, cut_start, cut_end)
@@ -1333,17 +1366,20 @@ def postlink_copied_ranges(
     rdata = info.sections.get(".rdata")
     rdata_end = 0
     if rdata is not None:
-        size = try_parse_int(rdata.size) or 0
-        raw_size = try_parse_int(rdata.raw_size) or 0
+        size = _nonneg_int(rdata.size) or 0
+        raw_size = _nonneg_int(rdata.raw_size) or 0
         extent = min(size, raw_size)
         if extent > 0:
-            rdata_end = (try_parse_int(rdata.va) or 0) + extent
+            rdata_end = (_nonneg_int(rdata.va) or 0) + extent
     copied: list[tuple[int, int]] = []
     iat_va, iat_size = pe_data_directory(info, "IAT")
     imp_va, _imp_size = pe_data_directory(info, "IMPORT_TABLE")
-    iat_va = try_parse_int(iat_va) or 0
-    iat_size = try_parse_int(iat_size) or 0
-    imp_va = try_parse_int(imp_va) or 0
+    # _nonneg_int: a monkeypatched or corrupt bool/float/negative directory
+    # size must not invent a 1-byte cut (True), truncate a float (12.9 -> 12),
+    # or carve .data with a negative VA.
+    iat_va = _nonneg_int(iat_va) or 0
+    iat_size = _nonneg_int(iat_size) or 0
+    imp_va = _nonneg_int(imp_va) or 0
     if iat_size > 0:
         copied.append((iat_va, iat_va + iat_size))
     if imp_va and rdata_end > imp_va:
@@ -1544,9 +1580,11 @@ def collect_status(
     next_start_map = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     inventory_starts = sorted(size_by_va) if text_section is not None else []
 
+    # _nonneg_int: bare section.size can be a corrupt float/bool/negative on a
+    # hand-built BinaryInfo; .data/.rdata already sanitize the same way.
     if text_section is not None:
-        text_lo = try_parse_int(text_section.va) or 0
-        _text_size = try_parse_int(text_section.size) or 0
+        text_lo = _nonneg_int(text_section.va) or 0
+        _text_size = _nonneg_int(text_section.size) or 0
         text_hi = text_lo + _text_size
     else:
         text_lo = 0
@@ -1563,17 +1601,16 @@ def collect_status(
         so retain the larger extent, bounded by the next function and .text.
         """
         # Bare int() truncates a hand-edited float size (12.9 -> 12) and
-        # invents 1 from a bool; try_parse_int rejects both and OverflowError
-        # on inf, so a corrupt size reads as unknown instead of moving bytes.
+        # invents 1 from a bool; _nonneg_int rejects those and negatives
+        # (``try_parse_int(-5) or 0`` keeps -5), so a corrupt size reads as
+        # unknown instead of moving matched_bytes the wrong way.
         raw_size = info.get("size")
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
             annotated = int(raw_size)
         else:
-            annotated = try_parse_int(raw_size or 0) or 0
+            annotated = _nonneg_int(raw_size) or 0
         inventory = size_by_va.get(va, 0)
         size = max(inventory, annotated) if va in library_vas else (annotated or inventory)
-        # A negative SIZE is truthy, so it would win the selection above and
-        # then move matched_bytes the wrong way.
         size = max(0, size)
         nxt = next_start_map.get(va)
         if nxt is not None and va + size > nxt:
@@ -1696,7 +1733,7 @@ def collect_status(
         if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
             annotated = int(raw_size)
         else:
-            annotated = try_parse_int(raw_size or 0) or 0
+            annotated = _nonneg_int(raw_size) or 0
         inventory_size = size_by_va_get(va, 0)
         size = annotated or inventory_size
         size = max(size, 0)
@@ -1849,8 +1886,8 @@ def collect_status(
         ):
             extent = fields_get("size")
             # Prefer the sanitized .text bounds; raw_size still needs a
-            # try_parse_int gate so a corrupt float cannot widen the window.
-            raw_size = try_parse_int(text_section.raw_size) or 0
+            # _nonneg_int gate so a corrupt float/negative cannot widen the window.
+            raw_size = _nonneg_int(text_section.raw_size) or 0
             end = text_lo + min(_text_size, raw_size)
             # type() rejects bool: isinstance(True, int) invents a 1-byte span.
             if type(extent) is int and extent > 0 and text_lo <= va < va + extent <= end:
