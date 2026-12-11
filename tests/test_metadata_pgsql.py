@@ -445,6 +445,92 @@ class TestPgsqlConfig:
         assert store.read("test", clone=False)["functions"]["M!0x401000"]["status"] == "STUB"
 
 
+def test_dead_pooled_connection_is_dropped_and_reconnected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pooled reader whose server side died must not wedge the block.
+
+    ``reading()`` reuses one connection per identity; without eviction a
+    server restart/failover (``closed``) or a mid-transaction error
+    (``INERROR``) fails every later read in the block forever. The dead
+    handle is closed and replaced once; a live handle is reused as before.
+    """
+    from typing import override
+
+    from rebrew.metadata import pgsql
+
+    class _TransactionStatus:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        @override
+        def __str__(self) -> str:
+            return f"TransactionStatus.{self.name}"
+
+    class _FakeConnection:
+        def __init__(self, label: str, *, closed: bool = False, status: str = "IDLE") -> None:
+            self.label = label
+            self.closed = closed
+            self.status = _TransactionStatus(status)
+            self.executed: list[str] = []
+            self.close_calls = 0
+
+        def execute(self, sql: str, params: Any = None) -> Any:
+            self.executed.append(sql)
+            return SimpleNamespace(fetchone=lambda: None, fetchall=list)
+
+        def close(self) -> None:
+            self.close_calls += 1
+            self.closed = True
+
+    class _FakeDriver:
+        class OperationalError(Exception):
+            pass
+
+        class Error(Exception):
+            pass
+
+        def __init__(self) -> None:
+            self.made: list[str] = []
+
+        def connect(self, dsn: str, *, connect_timeout: int, autocommit: bool) -> Any:
+            label = f"conn-{len(self.made)}"
+            self.made.append(label)
+            return _FakeConnection(label)
+
+    driver = _FakeDriver()
+    monkeypatch.setattr(pgsql, "_driver", lambda: driver)
+    store = PgsqlStore.__new__(PgsqlStore)
+    store.path = tmp_path / "rebrew-functions.toml"
+    store.root = tmp_path
+    store.project = "proj"
+    store.key = "rebrew-functions.toml"
+    store.dsn = "fake-dsn"
+    store.identity = ("fake-dsn", "proj")
+    # ``reading()`` pools one connection per identity for the block's
+    # lifetime and closes it at the outermost exit, so a server-side death
+    # only wedges reads *inside* a block: the dead handle must be dropped
+    # and replaced once, while a live handle is reused untouched.
+    with pgsql.reading():
+        with store._connection() as live:
+            assert live.executed == ["SET statement_timeout = '30s'"]
+        with store._connection() as pooled:
+            assert pooled is live
+            pooled.closed = True
+        with store._connection() as conn:
+            assert conn is not pooled
+        assert pooled.close_calls == 1
+        # The replacement is live: reused, not reconnected again.
+        with store._connection() as again:
+            assert again is conn
+        # INERROR (mid-transaction server error) is likewise dead.
+        again.status = _TransactionStatus("INERROR")
+        with store._connection() as conn2:
+            assert conn2 is not again
+        assert again.close_calls == 1
+    assert driver.made == ["conn-0", "conn-1", "conn-2"]
+
+
 _TABLE_NAME = "public.rebrew_metadata_documents"
 _REVISION_CHECK = "rebrew_metadata_documents_revision_check"
 
@@ -552,7 +638,7 @@ class _FakeCatalog:
             return _Rows([(c,) for c in table["pk"]] if table["pk_valid"] else [])
         if sql == pgsql._VALID_CHECKS_SQL:
             return _Rows(
-                sorted((f"CHECK ({_deparse(e)})",) for e, ok in table["checks"].values() if ok)
+                sorted((f"CHECK {_deparse(e)}",) for e, ok in table["checks"].values() if ok)
             )
         if sql == pgsql._NAMED_CHECKS_SQL:
             return _Rows([(name, _deparse(e)) for name, (e, _valid) in table["checks"].items()])
@@ -643,7 +729,7 @@ class TestPgsqlSchemaCatalog:
 
         catalog = _current_catalog()
         deparsed = catalog.execute(pgsql._VALID_CHECKS_SQL, (_TABLE_NAME,)).fetchall()
-        assert ("CHECK (revision > 0)",) not in deparsed
+        assert ("CHECK (revision > 0)",) in deparsed
         assert _catalog_store(tmp_path, catalog)._present(catalog) is True
 
     @pytest.mark.parametrize(("drift", "repaired"), _DRIFTS)
@@ -707,6 +793,26 @@ class TestPgsqlSchemaCatalog:
             "public.rebrew_metadata_documents_path_tail18",
         ]
         assert _catalog_store(tmp_path, catalog)._present(catalog) is True
+
+    def test_writer_does_not_revalidate_an_already_validated_check(self, tmp_path: Path) -> None:
+        # ``_upgrade_schema`` runs under the DDL lock on a writer whose
+        # ``_present`` rejected the table for another drift (here: no
+        # revision default). CHECKs already validated need no re-scan;
+        # only a present-but-unvalidated one (crashed ``NOT VALID`` add:
+        # ``unvalidated-check`` drift above) is validated.
+
+        catalog = _current_catalog()
+        catalog.public()["defaults"].pop("revision")
+        store = _catalog_store(tmp_path, catalog)
+        with store.transaction():
+            pass
+        assert catalog.public() == _current_catalog().public()
+        statements = [sql for sql, _params in _public_ddl(catalog)]
+        assert not [sql for sql in statements if "VALIDATE CONSTRAINT" in sql]
+        assert [sql for sql in statements if "SET DEFAULT" in sql] == [
+            f"ALTER TABLE {_TABLE_NAME} ALTER COLUMN revision SET DEFAULT 1",
+            f"ALTER TABLE {_TABLE_NAME} ALTER COLUMN schema_version SET DEFAULT 1",
+        ]
 
     def test_writer_upgrades_pre_nul_path_and_missing_project_check(self, tmp_path: Path) -> None:
         # Trailing-segment path CHECK without the NUL guard, and no project

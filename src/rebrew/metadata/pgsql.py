@@ -302,6 +302,23 @@ def _stale_indexes(connection: Any, reference: _Reference) -> list[tuple[str, st
     return [(name, ddl) for name, ddl in _INDEXES if shapes.get(name) != reference.indexes[name]]
 
 
+def _connection_dead(connection: Any) -> bool:
+    """Whether a pooled connection is known closed/broken and must not be reused.
+
+    psycopg marks a connection ``closed`` once its socket is gone or it was
+    closed locally; a connection mid-transaction reports an ``INERROR``
+    transaction status after a server error. A merely idle connection is
+    neither, so live pooled readers are untouched. Duck-typed with
+    ``getattr`` defaults: test doubles need no attribute.
+    """
+    if getattr(connection, "closed", False):
+        return True
+    # ``INERROR`` is psycopg's enum member name; compare by name so this
+    # module needs no import of the enum (the driver loads lazily).
+    status = getattr(connection, "status", None)
+    return status is not None and str(status).endswith(".INERROR")
+
+
 def _clear_present_cache(connection: Any) -> None:
     cache = getattr(connection, "_rebrew_present_cache", None)
     if isinstance(cache, dict):
@@ -511,12 +528,21 @@ class PgsqlStore:
         active = _connections().get(self.identity)
         driver = _driver()
         try:
-            if active is not None:
+            if active is not None and not _connection_dead(active):
                 yield cast("Connection[tuple[str | int, ...]]", active)
                 return
             readers: dict[tuple[str, str], Any] | None = getattr(_CONNECTIONS, "readers", None)
             if readers is not None:
                 pooled = readers.get(self.identity)
+                if pooled is not None and _connection_dead(pooled):
+                    # A pooled reader whose server side died (restart,
+                    # failover, idle timeout) would fail every later read
+                    # in this thread/``reading()`` block with the same
+                    # wedged handle; drop it so the block reconnects once.
+                    readers.pop(self.identity, None)
+                    with contextlib.suppress(Exception):
+                        pooled.close()
+                    pooled = None
                 if pooled is None:
                     pooled = driver.connect(self.dsn, connect_timeout=30, autocommit=True)
                     pooled.execute("SET statement_timeout = '30s'")
@@ -595,6 +621,13 @@ class PgsqlStore:
             for column in ("revision", "schema_version"):
                 connection.execute(f"ALTER TABLE {_TABLE} ALTER COLUMN {column} SET DEFAULT 1")
             present = dict(connection.execute(_NAMED_CHECKS_SQL, (_TABLE,)).fetchall())
+            # ``pg_get_constraintdef`` spells each validated CHECK as
+            # ``CHECK <expression>``; keep that form for the comparison
+            # below (``reference.checks`` holds the bare expression form).
+            validated = {
+                str(definition).removeprefix("CHECK ")
+                for (definition,) in connection.execute(_VALID_CHECKS_SQL, (_TABLE,)).fetchall()
+            }
             for name, source in _CHECKS.items():
                 found = present.get(name)
                 if found is not None and found != reference.checks[name]:
@@ -606,7 +639,12 @@ class PgsqlStore:
                     connection.execute(
                         f"ALTER TABLE {_TABLE} ADD CONSTRAINT {name} {source} NOT VALID"
                     )
-                connection.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {name}")
+                    connection.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {name}")
+                elif reference.checks[name] not in validated:
+                    # Present but never validated (added ``NOT VALID`` by an
+                    # earlier crashed writer): validate now. An already
+                    # validated CHECK needs no re-scan of every row.
+                    connection.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {name}")
         except MetadataStorageError:
             raise
         except Exception as exc:
