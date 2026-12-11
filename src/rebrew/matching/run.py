@@ -1201,10 +1201,15 @@ def run_all(
     reversed_dir = cfg.reversed_dir
     ignored = set(cfg.ignored_symbols or [])
 
+    # One scandir for the status-set collection below (share with other
+    # lanes per repo rule: scan_files once, pass scanned= through).
+    from rebrew.source.discovery import scan_files
+
     find_kw: dict[str, Any] = {
         "ignored": ignored,
         "cfg": cfg,
         "warn_duplicates": not json_output,
+        "scanned": scan_files(reversed_dir),
         "min_size": min_size,
     }
     if flag_sweep or improve:

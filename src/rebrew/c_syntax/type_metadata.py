@@ -241,11 +241,25 @@ def _inputs(
     *,
     binary_hash: str | None = None,
 ) -> dict[str, str]:
-    source, _ = read_source_text(file)
+    source, encoding = read_source_text(file)
     if symbol not in struct_definition_names(source):
         raise ValueError(f"{symbol!r} has no unique parseable struct definition in {file}")
+    # Hash the bytes just decoded instead of re-reading the file: the caller
+    # already holds the whole text, so a second open+read per type row (the
+    # migrate/check loops call this once per record) is pure I/O.  Safe only
+    # when the decode was lossless: read_source_text decodes with
+    # errors="replace", so an unmappable byte became U+FFFD and would hash
+    # differently — those files keep hashing the bytes on disk.
+    source_hash: str | None = None
+    if "\ufffd" not in source:
+        try:
+            source_hash = hashlib.sha256(source.encode(encoding, errors="strict")).hexdigest()
+        except (UnicodeEncodeError, LookupError):
+            source_hash = None
+    if source_hash is None:
+        source_hash = sha256_file(file)
     return {
-        "source_hash": sha256_file(file),
+        "source_hash": source_hash,
         "headers_hash": entry_headers_fp(cfg, file, cflags),
         "context_hash": _context_digest(cfg, cflags, portable=True),
         "binary_hash": binary_hash or sha256_file(cfg.target_binary),

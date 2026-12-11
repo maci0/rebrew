@@ -1691,7 +1691,7 @@ def check_W031_source_provenance(
                     path = resolved_path(metadata_dir / record.file)
                     path.relative_to(metadata_root)
                     source, _ = read_source_text(path)
-                    from rebrew.c_syntax.parser import recall_source_value
+                    from rebrew.c_syntax.parser import recall_source_value, store_source_value
 
                     cached_hashes = recall_source_value("provenance_hashes_memo", source)
                     computed = (
@@ -1699,6 +1699,12 @@ def check_W031_source_provenance(
                         if isinstance(cached_hashes, dict)
                         else function_definition_hashes(source)
                     )
+                    if not isinstance(cached_hashes, dict):
+                        # Publish to the per-thread memo the per-file W020
+                        # lane already fills: this collector only recalled
+                        # from it, so a batch lint re-parsed and re-hashed
+                        # every provenance file a second time.
+                        store_source_value("provenance_hashes_memo", source, computed)
                     hashes[record.file] = computed
                     if provenance_hashes_cache is not None:
                         provenance_hashes_cache[record.file] = computed

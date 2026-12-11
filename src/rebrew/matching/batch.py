@@ -13,7 +13,7 @@ from dataclasses import dataclass
 lazy import contextlib
 lazy import shutil
 lazy import tempfile
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Sequence
 lazy from datetime import datetime
 lazy from operator import attrgetter
 lazy from pathlib import Path
@@ -160,8 +160,15 @@ def _collect_with_dedup(
     parser_fn: Callable[[Path], list[StubInfo]],
     sort_key: Callable[[StubInfo], Any],
     warn_duplicates: bool = True,
+    *,
+    scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
-    """Collect StubInfo entries from source files, deduplicating by module and VA."""
+    """Collect StubInfo entries from source files, deduplicating by module and VA.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; a caller that already walked it (``match run`` collecting
+    several status sets) passes it so discovery does not re-scandir per set.
+    """
     results: list[StubInfo] = []
     seen: dict[tuple[str, str], str] = {}
     dup_warnings: list[str] = []
@@ -169,7 +176,7 @@ def _collect_with_dedup(
     if not reversed_dir.exists():
         return results
 
-    for cfile in iter_sources(reversed_dir, cfg):
+    for cfile in iter_sources(reversed_dir, cfg, scanned=scanned):
         infos = parser_fn(cfile)
         rel_name = rel_display_path(cfile, reversed_dir)
         for info in infos:
@@ -200,6 +207,7 @@ def _find_by_status(
     warn_duplicates: bool = True,
     min_size: int = 0,
     max_delta: int | None = None,
+    scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
     """Collect every source in *reversed_dir* whose status is in *status_filter*."""
     md = cfg.metadata_dir if cfg is not None else None
@@ -231,7 +239,12 @@ def _find_by_status(
         )
 
     return _collect_with_dedup(
-        reversed_dir, cfg, parse, sort_key=sort_key, warn_duplicates=warn_duplicates
+        reversed_dir,
+        cfg,
+        parse,
+        sort_key=sort_key,
+        warn_duplicates=warn_duplicates,
+        scanned=scanned,
     )
 
 
@@ -241,6 +254,7 @@ def find_all_stubs(
     cfg: ProjectConfig | None = None,
     warn_duplicates: bool = True,
     min_size: int = 0,
+    scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
     """Find all STUB files in reversed/ and return sorted by size."""
     return _find_by_status(
@@ -251,6 +265,7 @@ def find_all_stubs(
         cfg=cfg,
         warn_duplicates=warn_duplicates,
         min_size=min_size,
+        scanned=scanned,
     )
 
 
@@ -261,6 +276,7 @@ def find_near_miss(
     cfg: ProjectConfig | None = None,
     warn_duplicates: bool = True,
     min_size: int = 0,
+    scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
     """Find NEAR_MATCHING functions with small byte deltas, sorted by delta ascending."""
     return find_all_matching(
@@ -270,6 +286,7 @@ def find_near_miss(
         warn_duplicates=warn_duplicates,
         min_size=min_size,
         max_delta=max_delta,
+        scanned=scanned,
     )
 
 
@@ -280,6 +297,7 @@ def find_all_matching(
     warn_duplicates: bool = True,
     min_size: int = 0,
     max_delta: int | None = None,
+    scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
     """Find all NEAR_MATCHING functions, sorted by byte delta then size."""
     return _find_by_status(
@@ -291,6 +309,7 @@ def find_all_matching(
         warn_duplicates=warn_duplicates,
         min_size=min_size,
         max_delta=max_delta,
+        scanned=scanned,
     )
 
 
@@ -300,6 +319,7 @@ def find_size_mismatch(
     cfg: ProjectConfig | None = None,
     warn_duplicates: bool = True,
     min_size: int = 0,
+    scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
     """Find all SIZE_MISMATCH functions (bytes differ in length, not just
     content), sorted by size.  ``--all`` matches STUBs and
@@ -313,6 +333,7 @@ def find_size_mismatch(
         cfg=cfg,
         warn_duplicates=warn_duplicates,
         min_size=min_size,
+        scanned=scanned,
     )
 
 
