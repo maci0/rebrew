@@ -1057,9 +1057,7 @@ class TestRunToolchain:
         host fallback."""
         spec = ToolchainSpec(name="t", image="rebrew/t:latest", binary="cl")
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
-        monkeypatch.setattr(
-            "rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: ""
-        )
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: "")
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
         with pytest.raises(ToolchainError, match="not built") as ei:
             run_toolchain(spec, ["/c", "t.c"], workdir=tmp_path)

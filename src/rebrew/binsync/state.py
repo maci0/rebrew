@@ -2424,9 +2424,7 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
         if name not in known:
             continue
         del known[name]
-        log.warning(
-            "struct %s: embedded type has no unambiguous exported layout; omitted", name
-        )
+        log.warning("struct %s: embedded type has no unambiguous exported layout; omitted", name)
         for dependent in dependents.get(name, ()):
             if dependent in known and dependent not in queued:
                 queued.add(dependent)
