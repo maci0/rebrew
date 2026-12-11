@@ -126,8 +126,11 @@ def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple
         equal = ref == bul
         informative = ref != 0
         same += int(np.count_nonzero(equal))
-        informative_same += int(np.count_nonzero(equal & informative))
-        informative_compared += int(np.count_nonzero(informative))
+        # Reuse the `informative` buffer for the conjunction instead of
+        # allocating a third full-width temporary per chunk.
+        informative &= equal
+        informative_same += int(np.count_nonzero(informative))
+        informative_compared += int(np.count_nonzero(ref))
     return same, informative_same, informative_compared
 
 
