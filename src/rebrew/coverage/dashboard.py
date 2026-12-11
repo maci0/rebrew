@@ -909,22 +909,24 @@ class Dashboard:
             page_append = page_rows.append
             total = 0
             mod_cache: dict[str, bool] | None = {} if module is not None else None
-            mod_cache_get = mod_cache.get if mod_cache is not None else None
+
+            def _module_ok(m: str) -> bool:
+                if mod_cache is None:
+                    return True
+                hit = mod_cache.get(m)
+                if hit is None:
+                    hit = preset_module_key(m) == module
+                    mod_cache[m] = hit
+                return hit
+
             if q:
                 needle = _fold(q)
                 wanted_va = _va_query(q)
-                folds = _folded_functions(snapshot)
-                for fn, (f_name, f_sym) in zip(rows, folds, strict=True):
+                for fn, (f_name, f_sym) in zip(rows, _folded_functions(snapshot), strict=True):
                     if wanted_status is not None and fn.status != wanted_status:
                         continue
-                    if mod_cache is not None and mod_cache_get is not None:
-                        m = fn.module
-                        hit = mod_cache_get(m)
-                        if hit is None:
-                            hit = preset_module_key(m) == module
-                            mod_cache[m] = hit
-                        if not hit:
-                            continue
+                    if not _module_ok(fn.module):
+                        continue
                     if not (fn.va == wanted_va or needle in f_name or needle in f_sym):
                         continue
                     if offset <= total < end_offset:
@@ -934,14 +936,8 @@ class Dashboard:
                 for fn in rows:
                     if wanted_status is not None and fn.status != wanted_status:
                         continue
-                    if mod_cache is not None and mod_cache_get is not None:
-                        m = fn.module
-                        hit = mod_cache_get(m)
-                        if hit is None:
-                            hit = preset_module_key(m) == module
-                            mod_cache[m] = hit
-                        if not hit:
-                            continue
+                    if not _module_ok(fn.module):
+                        continue
                     if offset <= total < end_offset:
                         page_append(fn)
                     total += 1
@@ -1012,20 +1008,22 @@ class Dashboard:
             page_append = page_rows.append
             total = 0
             mod_cache: dict[str, bool] | None = {} if module is not None else None
-            mod_cache_get = mod_cache.get if mod_cache is not None else None
+
+            def _module_ok(m: str) -> bool:
+                if mod_cache is None:
+                    return True
+                hit = mod_cache.get(m)
+                if hit is None:
+                    hit = preset_module_key(m) == module
+                    mod_cache[m] = hit
+                return hit
+
             if q:
                 needle = _fold(q)
                 wanted_va = _va_query(q)
-                folds = _folded_globals(snapshot)
-                for item, f_name in zip(rows, folds, strict=True):
-                    if mod_cache is not None and mod_cache_get is not None:
-                        m = item.module
-                        hit = mod_cache_get(m)
-                        if hit is None:
-                            hit = preset_module_key(m) == module
-                            mod_cache[m] = hit
-                        if not hit:
-                            continue
+                for item, f_name in zip(rows, _folded_globals(snapshot), strict=True):
+                    if not _module_ok(item.module):
+                        continue
                     if not (item.va == wanted_va or needle in f_name):
                         continue
                     if offset <= total < end_offset:
@@ -1033,14 +1031,8 @@ class Dashboard:
                     total += 1
             else:
                 for item in rows:
-                    if mod_cache is not None and mod_cache_get is not None:
-                        m = item.module
-                        hit = mod_cache_get(m)
-                        if hit is None:
-                            hit = preset_module_key(m) == module
-                            mod_cache[m] = hit
-                        if not hit:
-                            continue
+                    if not _module_ok(item.module):
+                        continue
                     if offset <= total < end_offset:
                         page_append(item)
                     total += 1

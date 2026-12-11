@@ -287,8 +287,6 @@ def collect_str(
     unindexed: list[tuple[str, str, str]] = []
     os_fspath = os.fspath
     dir_cache_get = dir_cache.get
-    override_cache_get = override_cache.get
-    flag_strip_cache_get = flag_strip_cache.get
     with batch_override_scope():
         # iter_source_strs (not a bare reversed_dir rglob): shared sources serve every
         # target and need CMake flags too, and the glob honours source_ext
@@ -338,35 +336,12 @@ def collect_str(
                     code_rows = meta_code or lib_code
             if not code_rows:
                 continue
-            if len(code_rows) == 1:
-                module, _va, _symbol, tc_in, cflags_in = code_rows[0]
-                okey = (parent_str, tc_in, cflags_in, module)
-                flags = override_cache_get(okey)
-                if flags is None:
-                    tc, flags = resolve_compile_overrides_cached(
-                        cfg, Path(parent_str), tc_in, cflags_in, module
-                    )
-                    if tc:
-                        flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
-                    override_cache[okey] = flags
-                cached_strip = flag_strip_cache_get(flags)
-                if cached_strip is None:
-                    cached_strip = (
-                        extract_defines(flags),
-                        " ".join(t for t in flags.split() if not t.startswith(("/D", "-D"))),
-                    )
-                    flag_strip_cache[flags] = cached_strip
-                if cached_strip[0]:
-                    notes.append(
-                        f"{Path(src_str).relative_to(cfg.root)}: define(s) "
-                        f"{' '.join(sorted(cached_strip[0]))} not emitted (the shipped "
-                        f"build does not define them)"
-                    )
-                files[res_src_str] = cached_strip[1]
-            else:
-                _record_file(
-                    src_str, parent_str, res_src_str, sorted(code_rows, key=lambda r: r[1])
-                )
+            _record_file(
+                src_str,
+                parent_str,
+                res_src_str,
+                code_rows if len(code_rows) == 1 else sorted(code_rows, key=lambda r: r[1]),
+            )
 
         if unindexed:
             if unindexed_out is not None:

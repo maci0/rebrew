@@ -1181,6 +1181,7 @@ def check_W034_identity_paths(
     results: list[LintResult] = []
     for filename in ("rebrew-functions.toml", DATA_METADATA_FILENAME):
         path = (Path(cfg.metadata_dir) / filename).resolve()
+        problems: list[str] | None = None
         if store_lint_cache is not None and path in store_lint_cache:
             problems = store_lint_cache[path][1]
         elif raw_docs is None or path not in raw_docs:
@@ -1192,26 +1193,7 @@ def check_W034_identity_paths(
                 if store_lint_cache is not None:
                     store_lint_cache[path] = cached_pair
                 problems = cached_pair[1]
-            else:
-                doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
-                if exc is not None:
-                    # An unreadable store hides every W034 finding in it, which reads
-                    # as a clean run over identities this check never saw.
-                    res = LintResult(path)
-                    res.warning(
-                        1, "W034", f"store could not be parsed, identities unchecked: {exc}"
-                    )
-                    results.append(res)
-                    continue
-                if doc is None:
-                    continue
-                if not isinstance(doc, dict):
-                    res = LintResult(path)
-                    res.warning(1, "W034", "store is not a TOML table, identities unchecked")
-                    results.append(res)
-                    continue
-                problems = _w034_problems_for_doc(doc)
-        else:
+        if problems is None:
             doc, exc = _read_store_doc(path, "metadata identity lint", raw_docs)
             if exc is not None:
                 # An unreadable store hides every W034 finding in it, which reads
