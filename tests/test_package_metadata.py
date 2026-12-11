@@ -910,6 +910,32 @@ class TestCollectedTestFiles:
             f"tests pytest never collects (file matches neither test_*.py nor *_test.py): {stray}"
         )
 
+    def test_every_dashboard_script_is_driven_by_a_collected_test(self) -> None:
+        """Every ``dashboard_*.mjs`` interaction script runs under a collected test.
+
+        Pytest collects the Python driver, not the JS: each script runs
+        only when ``test_dashboard.py`` names it in a ``_run_script(...)``
+        call. A new script nobody names (or a deleted call) rots green,
+        exactly as an uncollected ``test_*.py`` would. ``dashboard_dom.mjs``
+        is the shared stub-DOM helper the scripts import, never a driver.
+        """
+        tests_dir = ROOT / "tests"
+        scripts = {
+            path.name
+            for path in tests_dir.glob("dashboard_*.mjs")
+            if path.name != "dashboard_dom.mjs"
+        }
+        assert scripts, "no dashboard interaction scripts found"
+        driver = (tests_dir / "test_dashboard.py").read_text(encoding="utf-8")
+        driven = {
+            name for name in re.findall(r"_run_script\(\s*[\"'](dashboard_\w+\.mjs)[\"']", driver)
+        }
+        assert scripts == driven, (
+            "dashboard interaction scripts differ from the _run_script calls in "
+            f"test_dashboard.py (undriven scripts: {sorted(scripts - driven)}; "
+            f"calls naming no script: {sorted(driven - scripts)})"
+        )
+
     def test_every_fuzz_harness_is_driven_by_a_collected_test(self) -> None:
         """Every ``fuzz_*.py`` harness body runs under a collected test.
 
