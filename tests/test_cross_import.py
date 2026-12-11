@@ -2973,6 +2973,47 @@ class TestImportSize:
         assert not score_gap_at_least(float("inf"), 1.0, 5.0)
         assert not score_gap_at_least(100.0, 95.0, True)
 
+    def test_rank_sanitizes_non_finite_scores(self) -> None:
+        # A corrupt NaN/inf score feeding the heap made nlargest ordering
+        # input-order noise: [(nan, 20), (80.0, 10)] read as no-match while
+        # the finite 80.0 cleared the gate, and inf/NaN reached JSON output.
+        # Non-finite scores read as 0.0 before ranking.
+        import math
+
+        from rebrew.cross_import.matching import rank_source_candidates
+
+        def located(scores: tuple[float, float]) -> tuple[list[tuple[float, int]], str]:
+            it = iter(scores)
+            out = list(
+                rank_source_candidates(
+                    {1: {}},
+                    {10: {}, 20: {}},
+                    50.0,
+                    5.0,
+                    similarity_scores_fn=lambda d, c: iter([next(it), next(it)]),
+                )
+            )
+            return out[0][1], out[0][2]
+
+        ranked, verdict = located((50.0, float("nan")))
+        assert ranked[0] == (50.0, 10)
+        assert verdict == "matched"
+        ranked, verdict = located((float("inf"), 80.0))
+        assert ranked[0] == (80.0, 20)
+        assert verdict == "matched"
+        ranked, _verdict = located((float("nan"), float("-inf")))
+        assert all(math.isfinite(score) for score, _va in ranked)
+
+    def test_import_size_negative_is_sizeless(self) -> None:
+        # A corrupt negative registry size survived as the claimed size
+        # when no source bytes were at hand.
+        from rebrew.cross_import.matching import import_size
+
+        assert import_size(-8, None) == 0
+        assert import_size(-8, b"") == 0
+        assert import_size(-8, b"ab") == 2
+        assert import_size(4, b"ab") == 4
+
 
 #: MSVC inline asm tree-sitter cannot parse: no ``function_definition`` node,
 #: so no name from the syntax tree.

@@ -145,7 +145,18 @@ def rank_source_candidates(
         else:
             assert similarity_score_fn is not None
             scores = (similarity_score_fn(d_sig, sig) for sig in candidates)
-        ranked = heapq.nlargest(2, zip(scores, src_sigs, strict=True))
+        # A corrupt non-finite score must not enter the heap: NaN compares
+        # false against everything, so nlargest ordering (and the verdict
+        # below) becomes input-order noise, and inf/NaN would reach JSON
+        # consumers that cannot represent them. Read it as 0.0 (no
+        # similarity), the same fail-closed value similarity_score uses.
+        ranked = heapq.nlargest(
+            2,
+            (
+                (score if _finite_number(score) else 0.0, va)
+                for score, va in zip(scores, src_sigs, strict=True)
+            ),
+        )
         verdict = "no-match"
         if ranked and gate_usable and ranked[0][0] >= min_score:
             second = ranked[1][0] if len(ranked) > 1 else -1.0
@@ -341,7 +352,10 @@ def sizeless_dest_vas(
         va
         for va, reg in entries.items()
         if (only_va is None or va == only_va)
-        and not (try_parse_int(reg.get("canonical_size") or 0) or 0)
+        # A negative size is sizeless too: positive-only keeps it out of ``not size``.
+        and not (
+            (parsed := try_parse_int(reg.get("canonical_size") or 0)) is not None and parsed > 0
+        )
         and eligible(va)
     ]
     return disasm_sizes(cfg, sizeless)
@@ -369,11 +383,21 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
     )
     module = (target_module(cfg_src) or "") if metadata else ""
     # A corrupt float size falls back to the registry size, not truncation (12.9 -> 12).
+    # A negative size is likewise sizeless: ``or`` chaining would keep -8
+    # and hand target_bytes_by_va a negative extent.
     sizes = {
         va: (
-            try_parse_int(metadata.get((module, va), {}).get("size") or 0)
-            or try_parse_int(reg.get("canonical_size") or 0)
-            or 0
+            next(
+                (
+                    v
+                    for v in (
+                        try_parse_int(metadata.get((module, va), {}).get("size") or 0),
+                        try_parse_int(reg.get("canonical_size") or 0),
+                    )
+                    if v is not None and v > 0
+                ),
+                0,
+            )
         )
         for va, reg in entries.items()
     }
@@ -400,6 +424,9 @@ def import_size(dst_size: int, src_code: bytes | None) -> int:
     0x00449d80 claimed 23 bytes of a 25-byte body, from the superseded stub).
     A copy failing verification is reported as ``imported-unverified``.
     """
+    # A negative registry size is sizeless, not a claim: it must not
+    # survive as the claimed size when no source bytes are at hand.
+    dst_size = max(0, dst_size)
     if src_code and len(src_code) > dst_size:
         return len(src_code)
     return dst_size

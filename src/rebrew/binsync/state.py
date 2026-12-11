@@ -205,14 +205,20 @@ def load_binsync_state(
             prototype = func.type
             if isinstance(prototype, str) and prototype.strip():
                 entry["prototype"] = prototype.strip()
-            if func.size:
-                entry["size"] = str(func.size)
+            # A negative size is sizeless, not an extent: ``or 0`` keeps
+            # -3, which downstream size arithmetic reads as a real extent.
+            parsed_func_size = try_parse_int(func.size or 0)
+            if parsed_func_size is not None and parsed_func_size > 0:
+                entry["size"] = str(parsed_func_size)
             stack_vars: dict[str, dict[str, Any]] = {}
             for offset, var in (func.stack_vars or {}).items():
+                parsed_var_size = try_parse_int(var.size or 0)
                 stack_vars[str(offset)] = {
                     "name": var.name or "",
                     "type": var.type or "",
-                    "size": try_parse_int(var.size or 0) or 0,
+                    "size": parsed_var_size
+                    if parsed_var_size is not None and parsed_var_size >= 0
+                    else 0,
                 }
             if stack_vars:
                 entry["stack_vars"] = stack_vars
@@ -231,8 +237,9 @@ def load_binsync_state(
             record["name"] = gvar.name
         if isinstance(gvar.type, str) and gvar.type.strip():
             record["type"] = gvar.type.strip()
-        if gvar.size is not None:
-            record["size"] = str(gvar.size)
+        parsed_global_size = try_parse_int(gvar.size) if gvar.size is not None else None
+        if parsed_global_size is not None and parsed_global_size >= 0:
+            record["size"] = str(parsed_global_size)
         globals_map[parsed_addr] = record
 
     _fold_provenance_comments(
@@ -300,17 +307,24 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
                 log.warning("skipping struct %s member at offset %s: bad name", name, offset)
                 continue
             member_type = member.type or "int"
+            parsed_member_size = try_parse_int(member.size or 0)
             fields[member.name] = {
                 "type": member_type,
                 "offset": offset,
-                "size": try_parse_int(member.size or 0) or 0,
+                # A negative member size walks layout arithmetic backwards.
+                "size": parsed_member_size
+                if parsed_member_size is not None and parsed_member_size >= 0
+                else 0,
             }
             lines.append(f"\t{member_type} {member.name};")
         definition = f"typedef struct {name} {{\n" + "\n".join(lines) + f"\n}} {name};"
+        parsed_struct_size = try_parse_int(struct.size or 0)
         structs[name.strip()] = {
             "definition": definition,
             "fields": fields,
-            "size": try_parse_int(struct.size or 0) or 0,
+            "size": parsed_struct_size
+            if parsed_struct_size is not None and parsed_struct_size >= 0
+            else 0,
         }
     return structs
 

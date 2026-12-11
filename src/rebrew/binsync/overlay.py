@@ -392,8 +392,10 @@ def _apply_global_entry(
     fields: dict[str, Any] = {"name": bs_name, "section": section}
     if entry.get("type"):
         fields["type"] = str(entry["type"]).strip()
-    parsed_size = try_parse_int(entry.get("size") or 0) or 0
-    if parsed_size:
+    # A negative size is sizeless: ``or 0`` keeps it and ``if parsed_size``
+    # would store the negative extent in data metadata.
+    parsed_size = try_parse_int(entry.get("size") or 0)
+    if parsed_size is not None and parsed_size > 0:
         fields["size"] = parsed_size
     set_data_fields_batch(
         cfg.metadata_dir,

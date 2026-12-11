@@ -141,7 +141,8 @@ def _text_functions(registry: dict[int, RegistryEntry], info: BinaryInfo) -> lis
         entry = registry[va]
         if entry.get("is_thunk"):
             continue
-        out.append((va, try_parse_int(entry.get("canonical_size", 0)) or 0))
+        parsed_size = try_parse_int(entry.get("canonical_size", 0))
+        out.append((va, parsed_size if parsed_size is not None and parsed_size > 0 else 0))
     return out
 
 

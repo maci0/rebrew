@@ -680,11 +680,10 @@ def main(
         src_va, score = matches[dst_va]
         src_status, src_file = statuses_src.get(src_va, ("", ""))
         dst_status, dst_file = statuses.get(dst_va, ("", ""))
-        dst_size = (
-            (try_parse_int(entries[dst_va].get("canonical_size") or 0) or 0)
-            if dst_va in entries
-            else 0
+        _parsed_dst_size = (
+            try_parse_int(entries[dst_va].get("canonical_size") or 0) if dst_va in entries else None
         )
+        dst_size = _parsed_dst_size if _parsed_dst_size is not None and _parsed_dst_size > 0 else 0
         disasm_size: int | None = None
         if dst_va in disasm_sized:
             dst_size = len(dest_bytes[dst_va])

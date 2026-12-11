@@ -482,7 +482,47 @@ class TestNormalizeSyncValueSizes:
         assert out["-4"]["size"] == 0
 
 
+class TestNegativeSizesReadAsSizeless:
+    """Ingestion clamps corrupt negative sizes to sizeless/zero."""
+
+    def test_load_binsync_state_negative_sizes(self, tmp_path: Path) -> None:
+        pytest.importorskip("declib")
+        from rebrew.binsync import serial
+        from rebrew.binsync.state import load_binsync_state
+
+        state_dir = tmp_path / "state"
+        (state_dir / serial.FUNCTIONS_DIR).mkdir(parents=True)
+        func = serial.new_function(0x1000, -3, name="f")
+        serial.add_stack_variable(func, offset=-4, name="x", type_="int", size=-8, addr=0x1000)
+        serial.dump_artifact(state_dir / serial.FUNCTIONS_DIR / "00001000.toml", func)
+        serial.dump_many(
+            state_dir / serial.GLOBAL_VARS_FILE,
+            "global_variable",
+            [serial.new_global_variable(0x2000, "g", "int", -4)],
+        )
+        funcs, globals_map = load_binsync_state(state_dir, comments={})
+        assert "size" not in funcs[0x1000]
+        assert funcs[0x1000]["stack_vars"]["-4"]["size"] == 0
+        assert "size" not in globals_map[0x2000]
+
+    def test_load_binsync_structs_negative_sizes(self, tmp_path: Path) -> None:
+        pytest.importorskip("declib")
+        from rebrew.binsync import serial
+        from rebrew.binsync.state import load_binsync_structs
+
+        state_dir = tmp_path / "state"
+        (state_dir / serial.STRUCTS_DIR).mkdir(parents=True)
+        serial.dump_artifact(
+            state_dir / serial.STRUCTS_DIR / "S.toml",
+            serial.new_struct("S", -16, {0: ("a", "int", -4)}),
+        )
+        structs = load_binsync_structs(state_dir)
+        assert structs["S"]["size"] == 0
+        assert structs["S"]["fields"]["a"]["size"] == 0
+
+
 class TestNormalizeStackVars:
+    # Negative/truncating stack-var sizes read as zero (see class above).
     def test_negative_and_truncating_sizes_become_zero(self) -> None:
         from rebrew.binsync.importer import normalize_stack_vars
 

@@ -501,7 +501,8 @@ def _inventory_size(cfg: Any, va: int) -> int:
         return 0
     if entry is None:
         return 0
-    return try_parse_int(entry.get("size") or 0) or 0
+    parsed = try_parse_int(entry.get("size") or 0)
+    return parsed if parsed is not None and parsed > 0 else 0
 
 
 def _queue_stub(
@@ -539,7 +540,8 @@ def _queue_stub(
         {"module": module, "va": va, "new_status": "STUB", "updated_by": "binsync-import"}
     )
     fields: dict[str, Any] = {"note": f"imported from BinSync as {bs_name}"}
-    if size_hint:
+    # A negative hint (corrupt catalog size) is sizeless, not a SIZE claim.
+    if size_hint > 0:
         fields["size"] = size_hint
     field_updates.append({"module": module, "va": va, "fields": fields})
 
@@ -812,7 +814,8 @@ def import_state(
                 log.warning("Cannot read stub %s for VA 0x%x: %s", out_path, va, exc)
                 unfinished = False
             if unfinished and not _stored_entry(mod, va).get("status"):
-                size_hint = try_parse_int(getattr(local, "size", 0) or 0) or 0
+                parsed_hint = try_parse_int(getattr(local, "size", 0) or 0)
+                size_hint = parsed_hint if parsed_hint is not None and parsed_hint > 0 else 0
                 if size_hint <= 0:
                     size_hint = _inventory_size(cfg, va)
                 _record_stub(out_path, mod, va, bs_name, bs_proto, size_hint)
@@ -1468,7 +1471,16 @@ def _route_comments(
     from rebrew.binsync.state import containing_va
 
     ranges = [
-        (va, try_parse_int(getattr(ann, "size", 0) or 0) or 0) for va, ann in local_by_va.items()
+        (
+            va,
+            (
+                parsed
+                if (parsed := try_parse_int(getattr(ann, "size", 0) or 0)) is not None
+                and parsed > 0
+                else 0
+            ),
+        )
+        for va, ann in local_by_va.items()
     ]
     non_empty = sorted((va, va + size) for va, size in ranges if size > 0)
     disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
