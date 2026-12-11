@@ -624,9 +624,10 @@ def execute_data(
 
     sections: dict[str, dict[str, Any]] = {}
     # ``unread`` reason for the sections, None when they were read
-    sections_unread: str | None = None if bin_path.exists() else MISSING
+    bin_exists = bin_path.exists()
+    sections_unread: str | None = None if bin_exists else MISSING
     bin_info: Any = None  # single lazy binary parse, shared with data dispatch
-    if bin_path.exists():
+    if bin_exists:
         try:
             from rebrew.binary.sections import sections_from_info
             from rebrew.formats.binary_loader import load_binary
@@ -703,7 +704,7 @@ def execute_data(
         return
 
     if dispatch:
-        if not bin_path.exists():
+        if not bin_exists:
             error_exit("target binary not found (needed for data dispatch)", json_mode=json_output)
 
         if bin_info is None:

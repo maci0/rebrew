@@ -2645,7 +2645,11 @@ def compile_to_obj(
                 obj_file,
             )
         printed = tr.stdout + "\n" + tr.stderr
-        if not obj_file.exists():
+        # One stat decides every branch below: three exists() calls on the
+        # same path within a few lines of each other re-stat'd a file the
+        # compiler just wrote (and could disagree if it moved in between).
+        obj_exists = obj_file.exists()
+        if not obj_exists:
             wrapper = next(
                 (
                     line.strip()
@@ -2667,13 +2671,13 @@ def compile_to_obj(
                     name=active,
                     retryable=True,
                 )
-        if tr.returncode == 0 and not obj_file.exists():
+        if tr.returncode == 0 and not obj_exists:
             # Success without the object is a naming problem, not a diagnostic to excerpt.
             found = ", ".join(
                 sorted(p.name for p in workdir.iterdir() if p.suffix.lower() == ".obj")
             )
             return None, f"compiler exited 0 but wrote no {obj_name} (found: {found or 'nothing'})"
-        if tr.returncode != 0 or not obj_file.exists():
+        if tr.returncode != 0 or not obj_exists:
             err = compiler_error_excerpt(printed, limit=4000)
             if not err:
                 err = f"compiler produced no object ({obj_name}) and no diagnostic"
@@ -3397,7 +3401,10 @@ def precompile_batch(
             flags = (
                 safe_shlex_split(group_flags) if isinstance(group_flags, str) else list(group_flags)
             )
-            flags += [f for f in dict.fromkeys(member_includes) if f not in flags]
+            # Set membership: ``f not in flags`` rescanned the flag list per
+            # include token (O(includes x flags)); the set is built once.
+            _flag_set = set(flags)
+            flags += [f for f in dict.fromkeys(member_includes) if f not in _flag_set]
             # Single-file parity: every member sits directly in reversed_dir
             # (the grouping above), so its flags are the single-file ones
             # for that directory: base_cflags first (project-wide /I like
