@@ -167,6 +167,8 @@ def report_skipped_records() -> Generator[None]:
     """Around a CLI command: write the records its reads skipped to :data:`SKIPPED_RECORDS_ENV`."""
     import json
 
+    from rebrew.utils import atomic_write_text
+
     target = os.environ.get(SKIPPED_RECORDS_ENV)
     if not target:
         yield
@@ -175,8 +177,13 @@ def report_skipped_records() -> Generator[None]:
         try:
             yield
         finally:
-            Path(target).write_text(
-                json.dumps(sorted([m, va] for m, va in skipped)), encoding="utf-8", newline=""
+            # Temp+rename: a child killed mid-write must not leave a truncated
+            # JSON file the parent then parses (or fails to) as skipped keys.
+            atomic_write_text(
+                Path(target),
+                json.dumps(sorted([m, va] for m, va in skipped)),
+                encoding="utf-8",
+                durable=False,
             )
 
 
@@ -828,13 +835,17 @@ _METADATA_FILE_INDEX_LOCK = threading.Lock()
 
 def clear_metadata_indexes() -> None:
     """Drop the file/module indexes; next lookups re-index the cached stores."""
-    global _LAST_FILE_INDEX
+    global _LAST_FILE_INDEX, _BH_CACHE_OWNER_ID, _BH_CACHE_OWNER_REF
     with _METADATA_FILE_INDEX_LOCK:
         _METADATA_FILE_INDEX.clear()
         _METADATA_FILE_INDEX_OWNER.clear()
         _METADATA_MODULE_INDEX.clear()
         _METADATA_MODULE_INDEX_OWNER.clear()
         _LAST_FILE_INDEX = (None, {})
+    with _BH_CACHE_LOCK:
+        _BH_CACHE_ROWS.clear()
+        _BH_CACHE_OWNER_ID = 0
+        _BH_CACHE_OWNER_REF = None
 
 
 def _module_index_copy(
@@ -1964,7 +1975,13 @@ def _fast_binding_history_for_anchor(
     functions: dict[tuple[str, int], dict[str, Any]] | None,
     validated_history_fn: Any,
 ) -> list[dict[str, Any]]:
-    """Read-only validated binding_history for *stored*, cached per *functions* snapshot."""
+    """Read-only validated binding_history for *stored*, cached per *functions* snapshot.
+
+    Returns a fresh list each call: ``verify --jobs N`` workers share one
+    ``deepcopy=False`` store snapshot, and aliasing the row's live
+    ``binding_history`` (or a single cached list) would let one worker's
+    mutation poison peers or the memo.
+    """
     global _BH_CACHE_OWNER_ID, _BH_CACHE_OWNER_REF
     row_id = id(stored)
     if functions is not None:
@@ -1973,12 +1990,12 @@ def _fast_binding_history_for_anchor(
             if fn_id == _BH_CACHE_OWNER_ID and _BH_CACHE_OWNER_REF is functions:
                 cached = _BH_CACHE_ROWS.get(row_id)
                 if cached is not None:
-                    return cached
+                    return list(cached)
     raw_hist = stored.get("binding_history")
     if isinstance(raw_hist, list) and _bh_fast_valid(raw_hist):
-        result: list[dict[str, Any]] = raw_hist
+        result: list[dict[str, Any]] = list(raw_hist)
     else:
-        result = validated_history_fn(stored)
+        result = list(validated_history_fn(stored))
     if functions is not None:
         fn_id = id(functions)
         with _BH_CACHE_LOCK:
@@ -1987,7 +2004,7 @@ def _fast_binding_history_for_anchor(
                 _BH_CACHE_OWNER_ID = fn_id
                 _BH_CACHE_OWNER_REF = functions
             _BH_CACHE_ROWS[row_id] = result
-    return result
+    return list(result)
 
 
 def source_bindings(

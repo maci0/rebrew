@@ -285,6 +285,11 @@ class _Exporter:
         # Check-and-enqueue under ``_lock``: ``close`` sets ``_closed`` under
         # it before its sentinel, so no span lands behind the sentinel unread
         # and uncounted.
+        # Count under ``_lock``, then log outside it: a logging handler that
+        # opens a span (or otherwise re-enters submit) must not deadlock on
+        # the same non-reentrant lock. ``_post`` already logs export failures
+        # after releasing ``_lock`` for the same reason.
+        first_drop = False
         with self._lock:
             if self._closed.is_set():
                 return
@@ -293,10 +298,11 @@ class _Exporter:
             except queue.Full:
                 self._dropped += 1
                 self._losing = True
-                if self._dropped == 1:
-                    logger.warning(
-                        "trace queue full (%d); spans dropped until it drains", QUEUE_SIZE
-                    )
+                first_drop = self._dropped == 1
+        if first_drop:
+            logger.warning(
+                "trace queue full (%d); spans dropped until it drains", QUEUE_SIZE
+            )
 
     @property
     def queued_spans(self) -> int:
@@ -604,27 +610,32 @@ def attach_server_log_handler(
     own_swapped = False
     package_swapped = False
     disposed = False
+    # Serialize dispose: concurrent restore (reconfigure racing atexit /
+    # explicit shutdown) would both pass ``disposed`` and double-remove
+    # handlers from the shared logger lists.
+    dispose_lock = threading.Lock()
 
     def restore() -> None:
         from rebrew.utils import remove_identity
 
         nonlocal disposed, own_swapped, package_swapped
-        if disposed:
-            return
-        disposed = True
-        if own_swapped:
-            remove_identity(log.handlers, handler)
-            for existing in replaced:
-                log.addHandler(existing)
-            log.setLevel(previous_level)
-            log.propagate = previous_propagate
-            own_swapped = False
-        if package_swapped:
-            remove_identity(package_log.handlers, package_handler)
-            for existing in package_replaced:
-                package_log.addHandler(existing)
-            package_log.propagate = package_previous_propagate
-            package_swapped = False
+        with dispose_lock:
+            if disposed:
+                return
+            disposed = True
+            if own_swapped:
+                remove_identity(log.handlers, handler)
+                for existing in replaced:
+                    log.addHandler(existing)
+                log.setLevel(previous_level)
+                log.propagate = previous_propagate
+                own_swapped = False
+            if package_swapped:
+                remove_identity(package_log.handlers, package_handler)
+                for existing in package_replaced:
+                    package_log.addHandler(existing)
+                package_log.propagate = package_previous_propagate
+                package_swapped = False
 
     try:
         for existing in replaced:

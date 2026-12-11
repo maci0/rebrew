@@ -12,7 +12,6 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
-lazy import gc
 lazy import os
 lazy import stat as stat_mod
 lazy import struct
@@ -547,9 +546,11 @@ def _begin_json_cache(
             log.warning("Ignoring unreadable %s %s: %s", label, cache_path, exc)
     payload: Any = None
     if raw_bytes is not None:
-        gc_was_enabled = gc.isenabled()
-        if gc_was_enabled:
-            gc.disable()
+        # Nested with metadata-doc sidecar decodes: an unlocked disable/enable
+        # raced a peer's pause and re-enabled GC mid-decode (or left it off).
+        from rebrew.metadata.document import pause_cyclic_gc, resume_cyclic_gc
+
+        pause_cyclic_gc()
         try:
             try:
                 payload = msgspec.json.decode(raw_bytes)
@@ -569,8 +570,7 @@ def _begin_json_cache(
                     if isinstance(path_key, str) and parsed is not None:
                         files[path_key] = parsed
         finally:
-            if gc_was_enabled:
-                gc.enable()
+            resume_cyclic_gc()
     # One lock per record: concurrent scans of one metadata root share this
     # object, and its file map is mutated by a scan while its flush serializes
     # it.  The outer dict lock only guards the bounded insert and the

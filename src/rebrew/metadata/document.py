@@ -342,13 +342,20 @@ def _sidecar_identity(path: Path) -> tuple[int, int, int, int] | None:
     return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
 
+#: Nested pause of cyclic GC while decoding large JSON sidecars. Own lock:
+#: must not share :data:`_METADATA_DOC_CACHE_LOCK`, or a data-scan decode
+#: that reuses these helpers would contend with every doc-cache lookup, and
+#: an unlocked disable/enable pair races a peer's nest count (one worker
+#: re-enables GC while another is still inside a pause).
+_GC_PAUSE_LOCK = threading.Lock()
 _GC_PAUSE_DEPTH = 0
 _GC_WAS_ENABLED = False
 
 
-def _gc_pause_enter() -> None:
+def pause_cyclic_gc() -> None:
+    """Disable cyclic GC for a nested critical section (process-wide)."""
     global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
-    with _METADATA_DOC_CACHE_LOCK:
+    with _GC_PAUSE_LOCK:
         if _GC_PAUSE_DEPTH == 0:
             _GC_WAS_ENABLED = gc.isenabled()
             if _GC_WAS_ENABLED:
@@ -356,13 +363,22 @@ def _gc_pause_enter() -> None:
         _GC_PAUSE_DEPTH += 1
 
 
-def _gc_pause_exit() -> None:
+def resume_cyclic_gc() -> None:
+    """Undo one :func:`pause_cyclic_gc`; re-enable GC when the nest unwinds."""
     global _GC_PAUSE_DEPTH, _GC_WAS_ENABLED
-    with _METADATA_DOC_CACHE_LOCK:
+    with _GC_PAUSE_LOCK:
         _GC_PAUSE_DEPTH -= 1
         if _GC_PAUSE_DEPTH == 0 and _GC_WAS_ENABLED:
             _GC_WAS_ENABLED = False
             gc.enable()
+
+
+def _gc_pause_enter() -> None:
+    pause_cyclic_gc()
+
+
+def _gc_pause_exit() -> None:
+    resume_cyclic_gc()
 
 
 def _read_doc_cache(
