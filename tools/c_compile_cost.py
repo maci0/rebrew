@@ -16,7 +16,10 @@ object flags (fortify, stack protector, PIE, CET) from
 ``--max-growth`` (default 25%) over its baseline copy's; sources without a
 copy, copies without a source, and a row set that omits any paired
 source×mode are refused (a short or unpaired table cannot read as
-within budget). ``--refresh DIR`` copies the shipped sources into DIR.
+within budget). Timed compiles force ``CCACHE_DISABLE``/``SCCACHE_DISABLE``
+and scrub ambient ``PKG_CONFIG_*`` so a cache hit or foreign cflags
+cannot stand in for the compile. ``--refresh DIR`` copies the shipped
+sources into DIR.
 """
 
 from __future__ import annotations
@@ -132,6 +135,7 @@ _ENV_STRIP = (
     "LDFLAGS",
     "CXXFLAGS",
     "CCACHE_DISABLE",
+    "SCCACHE_DISABLE",
     "CC",
     "CXX",
     "CPP",
@@ -206,15 +210,15 @@ _SHIPPED_O2_OBJECT_FLAGS = (
 def measure(source: Path, mode: str, tmp: Path) -> float:
     """Child CPU seconds of one compile of *source* at *mode*, the object written into *tmp*."""
     cc = pinned_cc()
-    pkg = subprocess.run(
-        ["pkg-config", "--cflags", "json-c"], capture_output=True, text=True, check=False
-    )
-    if pkg.returncode != 0:
-        raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
     env = {k: v for k, v in os.environ.items() if k not in _ENV_STRIP}
     # Same reproducibility pins as the Makefile C gates: without them the
     # temp object embeds the checkout path and the wall-clock date, so its
     # size/compile path differs per machine even when the timings do not.
+    # Force compiler caches off after stripping ambient values: the Makefile
+    # and this strip list drop ``CCACHE_DISABLE``, so a ccache/sccache wrapper
+    # on PATH would otherwise serve hits and the deciding min would time a
+    # cache lookup instead of the compile. ``pkg-config`` runs under the same
+    # scrub so ambient ``PKG_CONFIG_*`` cannot change the flags timed below.
     env.update(
         {
             "LC_ALL": "C",
@@ -222,16 +226,24 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
             "ZERO_AR_DATE": "1",
             "SOURCE_DATE_EPOCH": "0",
             "BUILD_PATH_PREFIX_MAP": f"{_ROOT}=.",
+            "CCACHE_DISABLE": "1",
+            "SCCACHE_DISABLE": "1",
         }
     )
+    pkg = subprocess.run(
+        ["pkg-config", "--cflags", "json-c"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    if pkg.returncode != 0:
+        raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
     obj = tmp / f"{source.stem}{mode}.o"
     # ``-O2`` matches the shipped helper's object flags; ``-O0`` keeps
     # ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs
     # ``-O``, and distro specs may still inject it).
-    if mode == "-O2":
-        mode_flags = list(_SHIPPED_O2_OBJECT_FLAGS)
-    else:
-        mode_flags = ["-U_FORTIFY_SOURCE"]
+    mode_flags = list(_SHIPPED_O2_OBJECT_FLAGS) if mode == "-O2" else ["-U_FORTIFY_SOURCE"]
     cmd = [
         cc,
         mode,
@@ -349,10 +361,7 @@ def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str
         not isinstance(samples, list)
         or len(samples) != _ROUNDS
         or any(
-            not isinstance(s, int | float)
-            or isinstance(s, bool)
-            or not math.isfinite(s)
-            or s <= 0
+            not isinstance(s, int | float) or isinstance(s, bool) or not math.isfinite(s) or s <= 0
             for s in samples
         )
     ):

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -46,6 +47,43 @@ def test_pinned_cc_prefers_gcc_over_cc_symlink(monkeypatch: pytest.MonkeyPatch) 
     tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
     assert 'shutil.which("gcc") or shutil.which("cc")' in tool
     assert '= shutil.which("cc")' not in tool
+
+
+def test_measure_forces_compiler_caches_off_and_scrubs_pkg_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ambient CCACHE_DISABLE was stripped without being reset to 1, and
+    # pkg-config ran under the caller's PKG_CONFIG_PATH, so a ccache hit
+    # or foreign cflags could decide the child-CPU min. Force both off
+    # and scrub pkg-config into the same env as the timed compile.
+    source = tmp_path / "x.c"
+    source.write_text("int x;\n", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        env = kwargs.get("env") or {}
+        captured["env"] = env
+        captured["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setenv("CCACHE_DISABLE", "0")
+    monkeypatch.setenv("SCCACHE_DISABLE", "0")
+    monkeypatch.setenv("PKG_CONFIG_PATH", "/foreign/pkgconfig")
+    monkeypatch.setenv("PKG_CONFIG_LIBDIR", "/foreign/libdir")
+    monkeypatch.setattr(c_compile_cost, "pinned_cc", lambda: "/usr/bin/gcc")
+    cpus = iter([1.0, 1.25])
+    monkeypatch.setattr(c_compile_cost, "child_cpu_s", lambda: next(cpus))
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    assert c_compile_cost.measure(source, "-O0", tmp_path) == pytest.approx(0.25)
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env.get("CCACHE_DISABLE") == "1"
+    assert env.get("SCCACHE_DISABLE") == "1"
+    assert "PKG_CONFIG_PATH" not in env
+    assert "PKG_CONFIG_LIBDIR" not in env
+    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    assert '"CCACHE_DISABLE": "1"' in tool
+    assert '"SCCACHE_DISABLE": "1"' in tool
 
 
 def test_measured_flags_match_shipped_warning_set() -> None:

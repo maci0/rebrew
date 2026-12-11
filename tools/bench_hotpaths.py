@@ -2009,25 +2009,22 @@ def validate_current_rows(
     ``ValueError`` when a figure is present but does not recompute its
     median: ``compare_verdict`` reads such a row as inconclusive, so a CPU
     regression hid behind exit 0 and the saved report poisoned later
-    baselines. Timing fields absent entirely are left alone (test doubles
-    in this repo once did, but a timing-free row decides nothing and
-    read as a pass through ``compare_exit_code([None])``); a present
-    field must be clean, carry at least ``MIN_COMPARE_SAMPLES`` samples,
-    and pair CPU/wall counts equal — the same refusals
-    ``validate_compare_baseline`` makes of a saved baseline, mirrored
-    here so a short or unpaired current row cannot verdict
-    ``inconclusive`` (exit 0) over a real regression nor become a
-    baseline a later ``--compare`` refuses whole. A present CPU figure
-    without its wall pair likewise decides nothing (the wall veto
+    baselines. Timing fields absent entirely are refused (a timing-free
+    row decides nothing and read as a pass through
+    ``compare_exit_code([None])``); a present field must be clean, carry
+    at least ``MIN_COMPARE_SAMPLES`` samples, and pair CPU/wall counts
+    equal — the same refusals ``validate_compare_baseline`` makes of a
+    saved baseline, mirrored here so a short or unpaired current row
+    cannot verdict ``inconclusive`` (exit 0) over a real regression nor
+    become a baseline a later ``--compare`` refuses whole. A present CPU
+    figure without its wall pair likewise decides nothing (the wall veto
     cannot run), so it is refused rather than left to read inconclusive.
     *outputs*, when given, maps each name to its pinned ``output_sha256``
     and is the case list: measured names must equal those keys, or a
     dropped/renamed scenario emits a short report a gate reads as a
-    pass. *require_timing* additionally refuses a row carrying no timing
-    figures at all: real runners pass it so a workload whose timing
-    silently vanished (an emptied ``measure`` result) fails instead
-    of reporting a rate-free row a gate reads as a pass. Default off
-    keeps fingerprint test doubles (timing-free rows) validatable.
+    pass. *require_timing* names the refusal as "no timing samples"
+    (runners pass it so an emptied ``measure`` result fails closed);
+    without it the same absence still refuses as "no timing figures".
 
     A timed row must also carry usable reaped-child samples under one of
     the runner key spellings (``child_cpu_samples``,
@@ -2037,8 +2034,8 @@ def validate_current_rows(
     here. Without it the candidate side could move work off-process
     (a subprocess/compiler driver) unread: self CPU falls, wall stays
     flat or falls with the smaller self figure, and ``compare_verdict``
-    credited a speedup over work no deciding clock saw. Timing-free
-    doubles (no cpu/wall figures) are exempt, as above.
+    credited a speedup over work no deciding clock saw. Rows without
+    timing figures are refused before this child check applies.
 
     An empty *results* is refused: a run that measured no workload
     carries no verdict, and ``compare_exit_code([])`` reads 0, so an
@@ -2068,19 +2065,18 @@ def validate_current_rows(
         # pass ``outputs=`` also pin the digest; runners that pass
         # ``outputs=None`` still owe the field here), so a workload
         # that stopped proving its output on both sides still verdicted.
-        # Timing-free fingerprint doubles carry no timing figures but do
-        # carry the field in this repo's tests; require it regardless,
-        # as ``validate_compare_baseline`` does of saved rows.
+        # Require the field regardless, as ``validate_compare_baseline``
+        # does of saved rows.
         _check_workload_labels(name, row)
         # Mirror ``validate_compare_baseline``'s child refusal on the
         # current side: a candidate that hands work to children (and
         # waits, or does not) drops self CPU while the child samples
         # beside it carry the moved work, so crediting its self median
         # reads off-process work as a speedup. Every real runner's row
-        # carries a child field; timing-free test doubles carry none
-        # and stay validatable. A present field must be usable and all
+        # carries a child field. A present field must be usable and all
         # zero, as a baseline's must be, or the row cannot verdict nor
-        # become a baseline.
+        # become a baseline; absence is refused after the timing checks
+        # below.
         _child_samples = None
         for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
             if _key in row:
@@ -2161,7 +2157,7 @@ def validate_current_rows(
         # Child work beside self CPU, as on the baseline side: a timed
         # row with no usable child samples cannot show its work stayed
         # in-process, and nonzero child samples are off-process work the
-        # self figure cannot verdict. Timing-free doubles never reach
+        # self figure cannot verdict. Rows without timing never reach
         # here (refused above); timed rows from every runner carry one
         # of these spellings (see the perf10 timing loops).
         _child_samples = None

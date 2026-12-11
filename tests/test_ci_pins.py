@@ -6547,7 +6547,9 @@ unshare() {
         assert '"-O0"' in tool and '"-O2"' in tool
         # The measured compile carries the same reproducibility pins as
         # the Makefile C gates, and strips the same ambient knobs, so a
-        # caller env cannot change the timings it records.
+        # caller env cannot change the timings it records. Cache wrappers
+        # must stay forced off after that strip, or the deciding min times
+        # a hit instead of the compile.
         assert "-ffile-prefix-map=" in tool
         assert "-fdebug-prefix-map=" in tool
         assert "-fmacro-prefix-map=" in tool
@@ -6556,6 +6558,8 @@ unshare() {
         assert "SOURCE_DATE_EPOCH" in tool
         assert "BUILD_PATH_PREFIX_MAP" in tool
         assert "ZERO_AR_DATE" in tool
+        assert '"CCACHE_DISABLE": "1"' in tool
+        assert '"SCCACHE_DISABLE": "1"' in tool
         lint_job = (
             CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         )
