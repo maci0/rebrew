@@ -59,9 +59,10 @@ def timeout_deadline(timeout_min: int, now: Callable[[], float] | None = None) -
     instead of raising ``OverflowError`` on ``int * 60`` float conversion.
     ``inf`` minutes likewise reads as unbounded-far; NaN reads as
     unbounded (``nan > 0`` is false), matching the ``timeout_min > 0``
-    guard the call sites already used.
+    guard the call sites already used. Bool is not a minute count
+    (``True * 60`` would silently become a one-minute budget).
     """
-    if not (timeout_min > 0):
+    if isinstance(timeout_min, bool) or not (timeout_min > 0):
         return None
     clock = now if now is not None else time.monotonic
     try:
