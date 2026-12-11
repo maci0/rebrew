@@ -165,7 +165,7 @@ occur in another family.
 **Service-pack verdicts** (probe5+7+8+9+10 sweeps; first probe of the SP1
 images): **VC 7.0 SP1 is the only SP with codegen differences in these early
 sweeps: SEVENTEEN probe functions.** Later corpus results are summarized
-[below](#machine-readable-corpus-codegen-corpus-json). (a) 4 structural: the
+[below](#machine-readable-corpus-codegen_corpusjson). (a) 4 structural: the
 `==`/`!=` FP family (`fcmp2`/`fc5`/`fc8`/`fc9`) switches from two-load
 `fucompp` (`da e9`) to `fcomp [mem]` (`dc 5c 24 0c`, 2 bytes shorter).
 (b) 2 marshalling: `fl`/`cl` (floor/ceil) pass the FP libcall argument via an
@@ -180,7 +180,7 @@ codegen-identical to their RTMs (probes 1–10). For VC 9.0 SP1, the initial
 10.0 RTM and SP1, and 11.0) did not ship `sched.dll`; staging it let the
 compiler start and exposed that the archived SP1 compiler targets Itanium. The
 packaged x86 corpus cannot substantiate the earlier `/Od` identity claim. See
-the [retraction](msvc/msvc-9.md#probe15-function-boundaries-and-the-withdrawn-9-0-sp1-workaround).
+the [retraction](msvc/msvc-9.md#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
 VC 6.0 SP1–SP6: codegen-identical to RTM at `/O1` and `/O2` (probes 1–10).
 VC 5.0 SP1–SP3 ship the same CL.EXE (no distinct builds to compare).
 
@@ -212,7 +212,7 @@ set (no contraction opportunities); VC 8.0–10.0 under `/arch:SSE2` produce the
 markers carry the flag caveat (see the table). VC 6.0 SP1–SP6 are
 codegen-identical for every probe3 function; only the Rich-header C1 build
 separates them. VC 4.1 and VC 2.0 matched in the early probe, but
-[Probe29](msvc/msvc-4.md#probe29-round-29-era-markers-4-1) distinguishes
+[Probe29](msvc/msvc-4.md#probe29-round-29-era-markers-41) distinguishes
 bitfield extraction and argument loading. VC 4.0 and 4.2 have no corpus rows.
 **MSVC 1.0/1.5/1.52 are codegen-identical for probe4.** MSVC uses helpers for
 the probed 64-bit division. In Probe14, VC 5.0/6.0 use shift helpers and VC
@@ -339,7 +339,7 @@ probes, 64-bit compares, floor/ceil/fmod, strchr/memchr), Pascal probes
 through Delphi 1.0's `DCC.EXE`, and flag-matrix passes (/G5-/G7,
 /arch:SSE2/IA32, /fp:fast), with objects disassembled across the probed
 toolchains. Not every compiler accepts every probe; the
-[corpus](#machine-readable-corpus-codegen-corpus-json) records available
+[corpus](#machine-readable-corpus-codegen_corpusjson) records available
 outputs and extraction gaps, and an absent row does not establish equivalent
 codegen. Probe3 used a pre-resolved, directive-free source variant for Turbo
 C 2.0:

@@ -175,4 +175,4 @@ make all    # lint+coverage floor (full test suite under slipcover)+cli-contract
 
 The `score_candidate` profile, target precomputation contract
 (`TestPrecomputedTarget`) and rejected vectorization experiment:
-[PERFORMANCE.md](PERFORMANCE.md#ga-scoring-hot-loop-score-candidate).
+[PERFORMANCE.md](PERFORMANCE.md#ga-scoring-hot-loop-score_candidate).

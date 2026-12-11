@@ -144,4 +144,4 @@ rebrew verify
 `verify` checks eligible source bindings and separately reports the discovery
 inventory's function count. `--no-cache` bypasses saved verdicts but allows
 compiled-object reuse. `--compare` checks for regressions against the saved
-baseline. See [CI examples](CI.md#project-workspace-ci).
+baseline. See [CI examples](CI.md#project--workspace-ci).

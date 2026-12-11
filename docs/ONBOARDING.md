@@ -52,7 +52,7 @@ pass, continue to the [first match walkthrough](GETTING_STARTED.md#4-review-proj
 | Missing compiler image | Pull the profile image or build it from the toolchain source checkout. See [compile backends](TOOLCHAIN.md#compile-backends). |
 | `Toolchain alignment` fails | Check which compiler built the binary. Preview a target preset with `rebrew cfg target set-compiler <target> <profile> --dry-run`. To change the project default, set `compiler.profile` and review existing flags, include paths, and library paths. See [compiler overrides](CONFIG.md#per-target-compiler-overrides). |
 | Host include or library path is absent | For an image-backed profile, check paths inside the image. A host compiler plugin uses host paths. |
-| Binary fails to load | Check the binary path, file integrity, and configured [target format](CONFIG.md#rebrew-project-toml-project-root). |
+| Binary fails to load | Check the binary path, file integrity, and configured [target format](CONFIG.md#rebrew-projecttoml-project-root). |
 | `Cannot extract DLL bytes` during verification | Check the reported address or range against the current binary and its inventory. Repeat discovery or repair the source binding if the binary changed. |
 | Project already exists | Use `intake` for discovery on a configured target, or `cfg target add` to add one. |
 
@@ -62,7 +62,7 @@ pass, continue to the [first match walkthrough](GETTING_STARTED.md#4-review-proj
 16-bit profile. For Delphi 1.0, `verify` builds the whole program locally and
 compares each function's span of the NE. With a recompile service configured it
 answers NOT_RUN: the recompile client returns an object, not a linked program.
-`rebrew build delphi` and `rebrew binary ne-compare` cover whole-file builds. See [Delphi whole-program builds](TOOLCHAIN.md#delphi-1-0-16-bit-ne-whole-program-builds).
+`rebrew build delphi` and `rebrew binary ne-compare` cover whole-file builds. See [Delphi whole-program builds](TOOLCHAIN.md#delphi-10-16-bit-ne-whole-program-builds).
 
 ## Manual discovery
 

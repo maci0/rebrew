@@ -3336,7 +3336,7 @@ That regression failed before the admission repair (one cached invocation
 instead of two uncached). The driver adapter now bypasses non-leaf literal
 spellings: directory separators, absolute/drive and traversal paths. The shared
 resolver repair is under
-[nested include casing](#nested-include-casing-tracked-the-wrong-search-root-fixed-2026-10-19);
+[nested include casing](#nested-include-casing-tracked-the-wrong-search-root--fixed-2026-10-19);
 its broader path support does not widen the driver's deliberately limited
 admission policy.
 
@@ -4966,7 +4966,7 @@ Shipped in 6.93.2: `rebrew test` and `rebrew verify` accept
 
 **Shipped in 6.78.0.** Multi-function `rebrew test` batches STATUS writes
 per source and publishes verify-cache updates for accepted rows. See the
-[release note](../CHANGELOG.md#6-78-0-2026-11-25).
+[release note](../CHANGELOG.md#6780---2026-11-25).
 
 The 2026-11-12 Guild compiler-flag audit found `test.py` rewrote a roughly
 21 MB function store per promoted verdict; the `references/minizip/unzip.c`
