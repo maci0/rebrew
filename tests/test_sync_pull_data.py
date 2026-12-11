@@ -6,6 +6,8 @@ import sys
 from types import SimpleNamespace, TracebackType
 from typing import Any, Self, cast
 
+import pytest
+
 from rebrew.ghidra.commands import pull_data
 lazy from rebrew.config import ProjectConfig
 
@@ -254,78 +256,41 @@ class TestPullDataGlobalsHeader:
         _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
         assert out.read_text(encoding="utf-8") == first
 
-    def test_type_mapping_int(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_value", "address": "0x00403010", "isFunction": False}]
+    @pytest.mark.parametrize(
+        ("name", "address", "data_type", "length", "expected"),
+        [
+            ("g_value", "0x00403010", "int", 4, "extern int g_value;"),
+            ("g_ptr", "0x00403010", "pointer32", 4, "extern void* g_ptr;"),
+            # Ghidra arrays of undefined bytes must map to unsigned char like the
+            # scalar case, not leak `extern undefined g_blob[16];`.
+            ("g_blob", "0x00403010", "undefined4", 4, "extern unsigned char g_blob[4];"),
+            ("g_blob", "0x00405000", "undefined[16]", 16, "extern unsigned char g_blob[16];"),
+            ("g_name", "0x00405000", "char[32]", 32, "extern char g_name[32];"),
+        ],
+    )
+    def test_type_mapping(
+        self,
+        tmp_path: Any,
+        monkeypatch: Any,
+        name: str,
+        address: str,
+        data_type: str,
+        length: int,
+        expected: str,
+    ) -> None:
+        symbols = [{"name": name, "address": address, "isFunction": False}]
         data_by_addr = {
-            "0x00403010": {
-                "address": "0x00403010",
-                "dataType": "int",
-                "length": 4,
-                "symbolName": "g_value",
+            address: {
+                "address": address,
+                "dataType": data_type,
+                "length": length,
+                "symbolName": name,
             }
         }
         _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
         header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern int g_value;" in header
-
-    def test_type_mapping_pointer(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_ptr", "address": "0x00403010", "isFunction": False}]
-        data_by_addr = {
-            "0x00403010": {
-                "address": "0x00403010",
-                "dataType": "pointer32",
-                "length": 4,
-                "symbolName": "g_ptr",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern void* g_ptr;" in header
-
-    def test_type_mapping_undefined(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_blob", "address": "0x00403010", "isFunction": False}]
-        data_by_addr = {
-            "0x00403010": {
-                "address": "0x00403010",
-                "dataType": "undefined4",
-                "length": 4,
-                "symbolName": "g_blob",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern unsigned char g_blob[4];" in header
-
-    def test_type_mapping_undefined_array(self, tmp_path: Any, monkeypatch: Any) -> None:
-        # Ghidra arrays of undefined bytes must map to unsigned char like the
-        # scalar case, not leak `extern undefined g_blob[16];`.
-        symbols = [{"name": "g_blob", "address": "0x00405000", "isFunction": False}]
-        data_by_addr = {
-            "0x00405000": {
-                "address": "0x00405000",
-                "dataType": "undefined[16]",
-                "length": 16,
-                "symbolName": "g_blob",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern unsigned char g_blob[16];" in header
+        assert expected in header
         assert "extern undefined" not in header
-
-    def test_type_mapping_array(self, tmp_path: Any, monkeypatch: Any) -> None:
-        symbols = [{"name": "g_name", "address": "0x00405000", "isFunction": False}]
-        data_by_addr = {
-            "0x00405000": {
-                "address": "0x00405000",
-                "dataType": "char[32]",
-                "length": 32,
-                "symbolName": "g_name",
-            }
-        }
-        _runpull_data(monkeypatch, tmp_path, symbols, data_by_addr)
-        header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
-        assert "extern char g_name[32];" in header
 
     def test_type_mapping_float(self, tmp_path: Any, monkeypatch: Any) -> None:
         symbols = [

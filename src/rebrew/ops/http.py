@@ -978,9 +978,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             # The span route (_route) names /health and /metrics apart;
             # folding them into /unknown here would lump the probes into the
             # unknown-op bucket and hide a slow or failing probe in it.
-            server.record_request(
-                code, float("nan") if unmeasured else elapsed_ms, self._route()
-            )
+            server.record_request(code, float("nan") if unmeasured else elapsed_ms, self._route())
         self.log_request(code, getattr(self, "_response_size", "-"))
         opened = telemetry.current()
         if opened is not None and opened.kind == telemetry.KIND_SERVER:
