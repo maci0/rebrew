@@ -233,19 +233,11 @@ def _first_fault_merge(
             return None, False
         prev_ref = roff
         prev_obj = ooff
-        if rm != om:
-            return (
-                {
-                    "ref_off": roff,
-                    "obj_off": roff,
-                    "reference": _insn_row(rraw, rm, rop),
-                    "object": _insn_row(oraw, om, oop),
-                },
-                True,
-            )
-        if rraw != oraw and _unrelocated_key(roff, rraw, relocated) != _unrelocated_key(
-            roff, oraw, relocated
-        ):
+        fault = rm != om or (
+            rraw != oraw
+            and _unrelocated_key(roff, rraw, relocated) != _unrelocated_key(roff, oraw, relocated)
+        )
+        if fault:
             return (
                 {
                     "ref_off": roff,

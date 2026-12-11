@@ -403,19 +403,21 @@ def main(
             paged = paged[:limit_val]
         return paged, total, page_truncated(total, offset_val, len(paged))
 
-    if refs is not None:
-        hits = [r["member"] for r in rows if r["kind"] == "coff" and refs in r["undefined"]]
-        paged, total, truncated = _page(hits)
+    def _emit(
+        items: list[Any],
+        *,
+        extra: dict[str, Any],
+        members: Any,
+        render: Any,
+        summary: str | None,
+    ) -> None:
+        paged, total, truncated = _page(items)
         if json_output:
             json_print(
                 {
                     "archive": str(path),
-                    "refs": refs,
-                    "members": (
-                        [{"member": hit} for hit in paged]
-                        if selected and ("member" in selected or "symbol" in selected)
-                        else paged
-                    ),
+                    **extra,
+                    "members": members(paged),
                     "count": total,
                     "offset": offset_val,
                     "limit": limit_val,
@@ -424,59 +426,50 @@ def main(
             )
             return
         print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
-        for name in paged:
-            _say(name)
-        _say(f"{total} member(s) reference {refs}")
+        for item in paged:
+            render(item)
+        if summary is not None:
+            _say(summary.format(total=total))
+
+    def _ref_members(paged: list[Any]) -> Any:
+        return (
+            [{"member": hit} for hit in paged]
+            if selected and ("member" in selected or "symbol" in selected)
+            else paged
+        )
+
+    def _row_members(paged: list[Any]) -> Any:
+        return (
+            [{key: row[key] for key in selected if key in row} for row in paged]
+            if selected
+            else paged
+        )
+
+    if refs is not None:
+        hits = [r["member"] for r in rows if r["kind"] == "coff" and refs in r["undefined"]]
+        _emit(
+            hits,
+            extra={"refs": refs},
+            members=_ref_members,
+            render=_say,
+            summary="{total} member(s) reference " + refs,
+        )
         return
 
     if defines is not None:
         found = [
             {"member": r["member"], "how": how} for r in rows for how in definitions_of(r, defines)
         ]
-        paged, total, truncated = _page(found)
-        if json_output:
-            json_print(
-                {
-                    "archive": str(path),
-                    "defines": defines,
-                    "members": (
-                        [{key: row[key] for key in selected if key in row} for row in paged]
-                        if selected
-                        else paged
-                    ),
-                    "count": total,
-                    "offset": offset_val,
-                    "limit": limit_val,
-                    "truncated": truncated,
-                }
-            )
-            return
-        print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
-        for hit in paged:
-            _say(f"{hit['member']}  {hit['how']}")
-        _say(f"{total} definition(s) of {defines}")
-        return
-
-    paged, total, truncated = _page(rows)
-    if json_output:
-        json_print(
-            {
-                "archive": str(path),
-                "members": (
-                    [{key: row[key] for key in selected if key in row} for row in paged]
-                    if selected
-                    else paged
-                ),
-                "count": total,
-                "offset": offset_val,
-                "limit": limit_val,
-                "truncated": truncated,
-            }
+        _emit(
+            found,
+            extra={"defines": defines},
+            members=_row_members,
+            render=lambda hit: _say(f"{hit['member']}  {hit['how']}"),
+            summary="{total} definition(s) of " + defines,
         )
         return
-    print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
-    for row in paged:
-        _print_member(row)
+
+    _emit(rows, extra={}, members=_row_members, render=_print_member, summary=None)
 
 
 def main_entry() -> None:

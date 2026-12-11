@@ -258,34 +258,21 @@ def _extract_from_parsed_coff(
         if sec.relocs_sorted:
             lo = bisect.bisect_left(sec.reloc_addrs, func_start)
             hi = bisect.bisect_left(sec.reloc_addrs, func_end, lo=lo)
-            for idx in range(lo, hi):
-                rva, name, rtype, sym_val = reloc_items[idx]
-                rel_off = rva - func_start
-                offsets[rel_off] = name
-                records.append(
-                    CoffRelocRecord(
-                        offset=rel_off,
-                        type=rtype,
-                        symbol=name,
-                        format=fmt,
-                        local_offset=None if sym_val is None else sym_val - func_start,
-                    )
-                )
+            window: Any = (reloc_items[idx] for idx in range(lo, hi))
         else:
-            for rva, name, rtype, sym_val in reloc_items:
-                if not func_start <= rva < func_end:
-                    continue
-                rel_off = rva - func_start
-                offsets[rel_off] = name
-                records.append(
-                    CoffRelocRecord(
-                        offset=rel_off,
-                        type=rtype,
-                        symbol=name,
-                        format=fmt,
-                        local_offset=None if sym_val is None else sym_val - func_start,
-                    )
+            window = (item for item in reloc_items if func_start <= item[0] < func_end)
+        for rva, name, rtype, sym_val in window:
+            rel_off = rva - func_start
+            offsets[rel_off] = name
+            records.append(
+                CoffRelocRecord(
+                    offset=rel_off,
+                    type=rtype,
+                    symbol=name,
+                    format=fmt,
+                    local_offset=None if sym_val is None else sym_val - func_start,
                 )
+            )
     return code, offsets, records
 
 

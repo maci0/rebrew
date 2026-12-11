@@ -420,6 +420,22 @@ def build_graph(
         if cached_externs is None or cached_externs:
             parse_indices.append(idx)
 
+    def _add_unindexed(files: list[Path]) -> None:
+        for cfile, annos in iter_source_bindings(
+            files,
+            target=target,
+            metadata_dir=metadata_dir,
+            project_root=project_root,
+            inventory_only=True,
+            function_entries=function_entries,
+            include_evidence=False,
+        ):
+            fn_rows: list[_FnRow] = [
+                (e.va, e.symbol, e.name, e.status, e.size) for e in annos if not e.is_data
+            ]
+            if fn_rows:
+                _add_file_record(cfile, os.fspath(cfile), fn_rows)
+
     lib_file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     same_roots = True
     dir_cache: dict[str, str] = {}
@@ -532,35 +548,9 @@ def build_graph(
                         continue
                 anchored_unindexed.append(cfile)
             if anchored_unindexed:
-                for cfile, annos in iter_source_bindings(
-                    anchored_unindexed,
-                    target=target,
-                    metadata_dir=metadata_dir,
-                    project_root=project_root,
-                    inventory_only=True,
-                    function_entries=function_entries,
-                    include_evidence=False,
-                ):
-                    fn_rows: list[_FnRow] = [
-                        (e.va, e.symbol, e.name, e.status, e.size) for e in annos if not e.is_data
-                    ]
-                    if fn_rows:
-                        _add_file_record(cfile, os.fspath(cfile), fn_rows)
+                _add_unindexed(anchored_unindexed)
     else:
-        for cfile, annos in iter_source_bindings(
-            sources,
-            target=target,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            inventory_only=True,
-            function_entries=function_entries,
-            include_evidence=False,
-        ):
-            fn_rows_fb: list[_FnRow] = [
-                (e.va, e.symbol, e.name, e.status, e.size) for e in annos if not e.is_data
-            ]
-            if fn_rows_fb:
-                _add_file_record(cfile, os.fspath(cfile), fn_rows_fb)
+        _add_unindexed(sources)
 
     def _parse_one(
         rec_idx: int,

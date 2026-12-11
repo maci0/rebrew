@@ -295,16 +295,19 @@ def instruction_diff(
                 if rt:
                     right_spans[j] = _spans_plain(rt)
 
-    rebuilt_listing: list[dict[str, Any]] = [
-        {
-            "offset": insn.va - va,
-            "bytes": insn.raw.hex(),
-            "mnemonic": insn.mnemonic,
-            "operands": insn.op_str,
-            "spans": insn_spans,
-        }
-        for insn, insn_spans in zip(right, right_spans, strict=True)
-    ]
+    def _listing(side: Any, spans: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "offset": insn.va - va,
+                "bytes": insn.raw.hex(),
+                "mnemonic": insn.mnemonic,
+                "operands": insn.op_str,
+                "spans": insn_spans,
+            }
+            for insn, insn_spans in zip(side, spans, strict=True)
+        ]
+
+    rebuilt_listing = _listing(right, right_spans)
     if reloc_symbols:
         named = sorted((offset, name) for offset, name in reloc_symbols.items() if name)
         if named:
@@ -319,16 +322,7 @@ def instruction_diff(
     return {
         "max_bytes": MAX_BYTES,
         "truncated": truncated,
-        "original": [
-            {
-                "offset": insn.va - va,
-                "bytes": insn.raw.hex(),
-                "mnemonic": insn.mnemonic,
-                "operands": insn.op_str,
-                "spans": insn_spans,
-            }
-            for insn, insn_spans in zip(left, left_spans, strict=True)
-        ],
+        "original": _listing(left, left_spans),
         "rebuilt": rebuilt_listing,
         "rows": rows,
     }

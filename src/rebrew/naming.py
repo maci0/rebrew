@@ -483,6 +483,15 @@ def load_data(
     lib_index_get = lib_file_index.get
     nfc_norm = unicodedata.normalize
 
+    def _bucket(
+        index: dict[str, list[tuple[str, int, dict[str, Any]]]], norm: str, row: Any
+    ) -> None:
+        bucket = index.get(norm)
+        if bucket is None:
+            index[norm] = [row]
+        else:
+            bucket.append(row)
+
     if same_roots:
         for (module, va), entry in metadata.items():
             eget = entry.get
@@ -496,25 +505,13 @@ def load_data(
             if eget("kind") == "LIBRARY":
                 mkey = preset_module_key(module) if module else ""
                 if not module_name or mkey in own_modules:
-                    lbucket = lib_index_get(norm)
-                    if lbucket is None:
-                        lib_file_index[norm] = [(module, va, entry)]
-                    else:
-                        lbucket.append((module, va, entry))
+                    _bucket(lib_file_index, norm, (module, va, entry))
             if not target_key or not module or module == module_name:
-                bucket = file_index_get(norm)
-                if bucket is None:
-                    file_index[norm] = [(module, va, entry)]
-                else:
-                    bucket.append((module, va, entry))
+                _bucket(file_index, norm, (module, va, entry))
             else:
                 mkey = preset_module_key(module)
                 if mkey == target_key:
-                    bucket = file_index_get(norm)
-                    if bucket is None:
-                        file_index[norm] = [(module, va, entry)]
-                    else:
-                        bucket.append((module, va, entry))
+                    _bucket(file_index, norm, (module, va, entry))
     else:
         for (module, va), entry in metadata.items():
             raw_file = entry.get("file")
@@ -528,11 +525,7 @@ def load_data(
                 indexed_lib_add(norm)
                 mkey = preset_module_key(module) if module else ""
                 if not module_name or mkey in own_modules:
-                    lbucket = lib_index_get(norm)
-                    if lbucket is None:
-                        lib_file_index[norm] = [(module, va, entry)]
-                    else:
-                        lbucket.append((module, va, entry))
+                    _bucket(lib_file_index, norm, (module, va, entry))
             else:
                 indexed_add(norm)
                 if (
@@ -541,11 +534,7 @@ def load_data(
                     or module == module_name
                     or preset_module_key(module) == target_key
                 ):
-                    bucket = file_index_get(norm)
-                    if bucket is None:
-                        file_index[norm] = [(module, va, entry)]
-                    else:
-                        bucket.append((module, va, entry))
+                    _bucket(file_index, norm, (module, va, entry))
 
     if source_bindings is not None:
         for cfile, entries in source_bindings:

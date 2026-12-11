@@ -491,20 +491,24 @@ def execute_data(
                         )
                     )
             return
-        if fill_data:
+
+        def _layout_call(fn: Any, *extra: Any, **kw: Any) -> Any:
             try:
-                result = fill_data_layout(
+                return fn(
                     cfg.root,
                     metadata,
                     bin_path,
                     src_dir,
-                    dry_run=dry_run,
-                    bss_only=bss_only,
+                    *extra,
                     target=getattr(cfg, "target_name", None),
                     shared_dir=getattr(cfg, "shared_dir", None),
+                    **kw,
                 )
             except OSError as exc:
                 error_exit(str(exc), json_mode=json_output)
+
+        if fill_data:
+            result = _layout_call(fill_data_layout, dry_run=dry_run, bss_only=bss_only)
             if json_output:
                 json_print(result)
             else:
@@ -517,19 +521,7 @@ def execute_data(
             stub = stub_file if stub_file is not None else cfg.root / "src" / "link_stubs.c"
             if not stub.exists():
                 error_exit(f"stub file not found: {stub} (--stub-file)", json_mode=json_output)
-            try:
-                own_result = own_data_globals(
-                    cfg.root,
-                    metadata,
-                    bin_path,
-                    src_dir,
-                    stub,
-                    dry_run=dry_run,
-                    target=getattr(cfg, "target_name", None),
-                    shared_dir=getattr(cfg, "shared_dir", None),
-                )
-            except OSError as exc:
-                error_exit(str(exc), json_mode=json_output)
+            own_result = _layout_call(own_data_globals, stub, dry_run=dry_run)
             if json_output:
                 json_print(own_result)
             else:
@@ -544,18 +536,7 @@ def execute_data(
                     )
             return
         if fix_ownership:
-            try:
-                fix_result = fix_data_ownership(
-                    cfg.root,
-                    metadata,
-                    bin_path,
-                    src_dir,
-                    dry_run=dry_run,
-                    target=getattr(cfg, "target_name", None),
-                    shared_dir=getattr(cfg, "shared_dir", None),
-                )
-            except OSError as exc:
-                error_exit(str(exc), json_mode=json_output)
+            fix_result = _layout_call(fix_data_ownership, dry_run=dry_run)
             if json_output:
                 json_print(fix_result)
             else:

@@ -224,6 +224,22 @@ def clear_project_caches() -> None:
         PROJECT_LAYOUT.clear()
 
 
+_Stamp = tuple[int, int, int, int, str | None]
+
+
+def _file_stamp(path: Path, st: stat_result) -> _Stamp:
+    # ctime too: a same-length rewrite can keep mtime, size and inode. Inside
+    # the racily-clean window the stamp adds a content hash
+    # (metadata_fingerprint rule).
+    return (
+        st.st_mtime_ns,
+        st.st_size,
+        st.st_ino,
+        st.st_ctime_ns,
+        sha256_file_or_none(path) if is_racy_stat(st.st_mtime_ns) else None,
+    )
+
+
 def _touch_project_cache[S, T](cache: dict[Path, tuple[S, T]], path: Path, stamp: S) -> T | None:
     """Value for *path* when its stamp still matches, moved to the tail."""
     with _PROJECT_CACHE_LOCK:
@@ -248,16 +264,7 @@ def project_toml(path: Path) -> dict[str, Any]:
     clones for the same reason.
     """
     st = path.stat()
-    # ctime too: a same-length rewrite can keep mtime, size and inode. Inside
-    # the racily-clean window the stamp adds a content hash
-    # (``metadata_fingerprint`` rule).
-    stamp: tuple[int, int, int, int, str | None] = (
-        st.st_mtime_ns,
-        st.st_size,
-        st.st_ino,
-        st.st_ctime_ns,
-        sha256_file_or_none(path) if is_racy_stat(st.st_mtime_ns) else None,
-    )
+    stamp = _file_stamp(path, st)
     raw = _touch_project_cache(PROJECT_TOML, path, stamp)
     if raw is not None:
         isolated: dict[str, Any] = clone_plain(raw)
@@ -273,13 +280,7 @@ def project_toml(path: Path) -> dict[str, Any]:
         st_now = path.stat()
     except OSError:
         return raw
-    live: tuple[int, int, int, int, str | None] = (
-        st_now.st_mtime_ns,
-        st_now.st_size,
-        st_now.st_ino,
-        st_now.st_ctime_ns,
-        sha256_file_or_none(path) if is_racy_stat(st_now.st_mtime_ns) else None,
-    )
+    live = _file_stamp(path, st_now)
     if live == stamp:
         remember_project_cache(PROJECT_TOML, path, (stamp, retained))
     return raw
@@ -321,13 +322,7 @@ def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLay
 
 def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
     # Same stamp rule as ``project_toml``: content hash inside the window.
-    stamp: tuple[int, int, int, int, str | None] = (
-        st.st_mtime_ns,
-        st.st_size,
-        st.st_ino,
-        st.st_ctime_ns,
-        sha256_file_or_none(path) if is_racy_stat(st.st_mtime_ns) else None,
-    )
+    stamp = _file_stamp(path, st)
     layout = _touch_project_cache(PROJECT_LAYOUT, path, stamp)
     if layout is not None:
         return layout
@@ -338,13 +333,7 @@ def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
         st_now = path.stat()
     except OSError:
         return layout
-    live: tuple[int, int, int, int, str | None] = (
-        st_now.st_mtime_ns,
-        st_now.st_size,
-        st_now.st_ino,
-        st_now.st_ctime_ns,
-        sha256_file_or_none(path) if is_racy_stat(st_now.st_mtime_ns) else None,
-    )
+    live = _file_stamp(path, st_now)
     if live == stamp:
         remember_project_cache(PROJECT_LAYOUT, path, (stamp, layout))
     return layout

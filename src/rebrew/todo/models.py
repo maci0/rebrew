@@ -765,19 +765,21 @@ def caller_counts(
     is_posix = os.sep == "/"
     os_stat = os.stat
     counts_get = counts.get
+
+    def _rel(path_str: str) -> str:
+        return (
+            path_str[base_prefix_len:]
+            if (base_prefix and path_str.startswith(base_prefix) and "\\" not in path_str)
+            else display_path(Path(path_str), base, base_root)
+        )
+
     for path_str in file_strs:
         key = (
             path_str if (is_posix and path_str.startswith("/")) else extern_path_key(Path(path_str))
         )
         entry = snapshot_get(key)
-        if matched_files and entry is not None:
-            rel = (
-                path_str[base_prefix_len:]
-                if (base_prefix and path_str.startswith(base_prefix) and "\\" not in path_str)
-                else display_path(Path(path_str), base, base_root)
-            )
-            if rel in matched_files:
-                continue
+        if matched_files and entry is not None and _rel(path_str) in matched_files:
+            continue
         try:
             st = os_stat(path_str)
             stamp: list[int] | None = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
@@ -813,14 +815,8 @@ def caller_counts(
                 extern_cache_remember(cache, path, stamp, names)
         if not names:
             continue
-        if matched_files and entry is None:
-            rel = (
-                path_str[base_prefix_len:]
-                if (base_prefix and path_str.startswith(base_prefix) and "\\" not in path_str)
-                else display_path(Path(path_str), base, base_root)
-            )
-            if rel in matched_files:
-                continue
+        if matched_files and entry is None and _rel(path_str) in matched_files:
+            continue
         for callee in names:
             counts[callee] = counts_get(callee, 0) + 1
     flush_extern_cache(cache)

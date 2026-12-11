@@ -1195,17 +1195,17 @@ def _run_batch_mode(
                     batch_binary_info = None
         size_warning = _stale_size_note(cfg, va_val, size_val, binary_info=batch_binary_info)
 
+        record: dict[str, Any] = {
+            "file": str(rel_path),
+            "va": f"0x{va_val:08x}",
+            "size": size_val,
+            "size_warning": size_warning,
+            "symbol": symbol_val,
+            "test_command": test_cmd,
+            "replaced_backup": None,
+        }
         if dry_run:
             console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({size_val}B)")
-            record: dict[str, Any] = {
-                "file": str(rel_path),
-                "va": f"0x{va_val:08x}",
-                "size": size_val,
-                "size_warning": size_warning,
-                "symbol": symbol_val,
-                "test_command": test_cmd,
-                "replaced_backup": None,
-            }
             created.append(record)
             console.print(f"  [dim]TEST:[/] {untrusted_ident(test_cmd)}")
             if size_warning:
@@ -1214,17 +1214,7 @@ def _run_batch_mode(
         pending.append(
             (filepath, content, (va_val, size_val, name_val, symbol_val, test_cmd, size_warning))
         )
-        created.append(
-            {
-                "file": str(rel_path),
-                "va": f"0x{va_val:08x}",
-                "size": size_val,
-                "size_warning": size_warning,
-                "symbol": symbol_val,
-                "test_command": test_cmd,
-                "replaced_backup": None,
-            }
-        )
+        created.append(record)
 
     if pending:
         rows: list[dict[str, Any]] = []
