@@ -353,9 +353,12 @@ class TestImportsCli:
     def test_missing_binary_errors(self, tmp_path: Path) -> None:
         from rebrew.binary.imports import app
 
-        result = CliRunner().invoke(app, ["list", str(tmp_path / "nope.exe")])
-        assert result.exit_code != 0
-        assert "not found" in result.output
+        missing = tmp_path / "nope.exe"
+        result = CliRunner().invoke(app, ["list", str(missing)])
+        assert result.exit_code == 2, result.output
+        # ``"not found"`` alone also passes for a wrong-path / wrong-file
+        # error; pin the missing path the user must fix.
+        assert f"binary not found: {missing}" in result.output, result.output
 
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])
     def test_an_unread_import_table_is_an_error_not_an_empty_list(self, name: str) -> None:

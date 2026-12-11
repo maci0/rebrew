@@ -534,8 +534,10 @@ class TestRecoverProjectStructs:
             main_mod.app,
             ["types", "recover", "--functions", "0x401000", "--output", str(target), "--json"],
         )
-        assert result.exit_code != 0
-        assert "cannot read struct source" in result.output
+        assert result.exit_code == 2, result.output
+        # Pin the unreadable path: the generic phrase also passes if the
+        # readable ``f.c`` is the one named as unreadable.
+        assert f"cannot read struct source {missing}" in result.output, result.output
         assert "Traceback" not in result.output
         assert not target.exists()
 
@@ -555,7 +557,7 @@ class TestRecoverProjectStructs:
             main_mod.app,
             ["types", "recover", "--functions", "0x401000", "--output", str(target), "--json"],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2, result.output
         assert "overlapping field evidence" in result.output
         assert not target.exists()
 

@@ -719,7 +719,17 @@ class TestFixBlocker:
     def testblocker_text_short(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
 
-        assert len(blocker_text({"verdict": "STRUCTURAL", "suggestion": "x" * 500})) <= 200
+        # Exact: a 500-char single-sentence suggestion has no ``.`` head
+        # within budget, so only the verdict line survives. ``<= 200``
+        # alone also passes if the suggestion is dropped entirely or the
+        # verdict is truncated to any short string.
+        assert blocker_text({"verdict": "STRUCTURAL", "suggestion": "x" * 500}) == (
+            "NEAR_MATCHING — STRUCTURAL"
+        )
+        # A first sentence that fits is kept verbatim after the verdict.
+        assert blocker_text(
+            {"verdict": "STRUCTURAL", "suggestion": "First sentence here. " + "x" * 500}
+        ) == "NEAR_MATCHING — STRUCTURAL: First sentence here."
 
     def testblocker_text_includes_mutations(self) -> None:
         from rebrew.compare.near_analysis import blocker_text

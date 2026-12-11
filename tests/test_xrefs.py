@@ -239,8 +239,18 @@ class TestXrefsCli:
     def test_bad_va_exits_error(self, tmp_path: Path) -> None:
         path, _ = make_xref_probe(tmp_path)
         result = CliRunner().invoke(app, [str(path), "not-an-address"])
-        assert result.exit_code != 0
-        assert "Invalid hex VA" in result.output
+        assert result.exit_code == 2, result.output
+        # Pin the offending token: ``"Invalid hex VA"`` alone also passes
+        # when the first positional (the binary path) is mis-bound as the VA
+        # (va=/tmp/.../probe.exe, binary=not-an-address) and fails on the path.
+        assert "Invalid hex VA: 'not-an-address'" in result.output, result.output
+        assert f"Invalid hex VA: '{path}'" not in result.output, result.output
+
+    def test_bad_va_with_0x_prefix_names_the_bad_token(self, tmp_path: Path) -> None:
+        path, _ = make_xref_probe(tmp_path)
+        result = CliRunner().invoke(app, [str(path), "0xZZZ"])
+        assert result.exit_code == 2, result.output
+        assert "Invalid hex VA: '0xZZZ'" in result.output, result.output
 
 
 class TestVaFirstPositional:

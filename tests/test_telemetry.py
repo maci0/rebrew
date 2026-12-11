@@ -515,7 +515,7 @@ def test_serve_refuses_an_invalid_endpoint_at_start(
             str(workspace),
         ],
     )
-    assert result.exit_code != 0
+    assert result.exit_code == 2, result.output
     assert "REBREW_OTLP_ENDPOINT must be an http(s) URL" in result.output
 
 

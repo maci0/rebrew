@@ -306,6 +306,11 @@ def main(
     # swapped.
     if not _looks_like_va(va) and binary is not None and _looks_like_va(str(binary)):
         va, binary = str(binary), Path(va)
+    elif not _looks_like_va(va) and binary is not None and not _looks_like_va(str(binary)):
+        # Neither positional reads as a VA. ``binary-first`` was intended
+        # (the binary path bound to ``va``), so the bad token is ``binary``;
+        # naming the path would send the user to fix a valid path.
+        parse_va(str(binary), json_mode=json_output)
     target_va = parse_va(va, json_mode=json_output)
 
     selected = select_output_fields(
