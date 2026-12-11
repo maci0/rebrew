@@ -66,13 +66,18 @@ fi
 # flags, e.g. --cfg), RUSTC_WRAPPER / RUSTC_WORKSPACE_WRAPPER (a different
 # compiler shim), CARGO_BUILD_TARGET (a different target triple),
 # CARGO_TARGET_DIR (a stale target tree), CARGO_INCREMENTAL (incremental
-# object reuse keyed to a prior build), and RUSTC / RUSTDOC / CARGO_HOME /
-# RUSTUP_HOME (a different compiler binary or a toolchain/registry tree
-# outside the pin above). Callers' Makefile scrub already drops them, but
-# CI steps invoke this helper directly, so the helper owns the cut like
-# the RUSTUP_TOOLCHAIN pin above. RUSTUP_TOOLCHAIN is pinned, not dropped:
-# it selects the recorded channel, so it stays.
+# object reuse keyed to a prior build), CARGO_PROFILE_RELEASE_*
+# (per-profile opt-level/debug/lto overrides, a mode family: enumerated
+# ``unset`` can miss a key, so the loop below drops the whole prefix),
+# and RUSTC / RUSTDOC / CARGO_HOME / RUSTUP_HOME (a different compiler
+# binary or a toolchain/registry tree outside the pin above). Callers'
+# Makefile scrub already drops them, but CI steps invoke this helper
+# directly, so the helper owns the cut like the RUSTUP_TOOLCHAIN pin
+# above. RUSTUP_TOOLCHAIN is pinned, not dropped: it selects the
+# recorded channel, so it stays.
 unset CARGO_ENCODED_RUSTFLAGS
+unset CARGO_PROFILE_RELEASE_OPT_LEVEL CARGO_PROFILE_RELEASE_DEBUG CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS CARGO_PROFILE_RELEASE_PANIC CARGO_PROFILE_RELEASE_INCREMENTAL CARGO_PROFILE_RELEASE_RUSTFLAGS
+for _v in "${!CARGO_PROFILE_@}"; do unset "${_v}"; done
 # Pin the wrappers empty and RUSTFLAGS to a constant remap, not dropped:
 # unset would let $HOME/.cargo/config.toml ([build] rustflags /
 # rustc-wrapper) back in through the CARGO_HOME fallback; set-but-empty
