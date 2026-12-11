@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 lazy import os
+lazy import re
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
@@ -132,7 +133,7 @@ def link_providers(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Report providers named in an MSVC link map."""
-    from fnmatch import fnmatchcase
+    from fnmatch import translate as fnmatch_translate
 
     try:
         rows = parse_link_map(decode_link_map(link_map.read_bytes()))
@@ -142,16 +143,31 @@ def link_providers(
         error_exit(str(exc), json_mode=json_output)
     scaffold_names = set(scaffold or ())
     selectors = symbols or []
+    # Compile each selector once; fnmatchcase re-translates the pattern (and
+    # clears its cache on first miss) for every match attempt, so the
+    # rows x selectors loop below is quadratic in regex translation.
+    selector_res = [re.compile(fnmatch_translate(pattern)) for pattern in selectors]
     items = []
+    matched_selectors: set[int] = set()
     for row in rows:
         origin = row.object or (f"{row.library}:{row.member}" if row.library else "<common>")
         basename = row.object.replace("\\", "/").rsplit("/", 1)[-1]
         is_scaffold = basename in scaffold_names
-        if (
-            is_scaffold
-            or not selectors
-            or any(fnmatchcase(row.name, pattern) for pattern in selectors)
-        ):
+        selected = False
+        if is_scaffold or not selectors:
+            selected = True
+            if selectors:
+                # A scaffold row still satisfies a selector it also matches.
+                for idx, pattern_re in enumerate(selector_res):
+                    if pattern_re.match(row.name):
+                        matched_selectors.add(idx)
+        else:
+            for idx, pattern_re in enumerate(selector_res):
+                if pattern_re.match(row.name):
+                    matched_selectors.add(idx)
+                    selected = True
+                    break
+        if selected:
             items.append(
                 {
                     "symbol": row.name,
@@ -161,7 +177,7 @@ def link_providers(
                 }
             )
     missing = [
-        pattern for pattern in selectors if not any(fnmatchcase(row.name, pattern) for row in rows)
+        pattern for idx, pattern in enumerate(selectors) if idx not in matched_selectors
     ]
     report = {
         "items": items,
@@ -250,18 +266,17 @@ def wine_load(
             )
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         error_exit(str(exc), json_mode=json_output)
+    lines = run.stdout.splitlines()
     resolved = {
         line.removeprefix("resolved ")
-        for line in run.stdout.splitlines()
+        for line in lines
         if line.startswith("resolved ")
     }
     missing = [name for name in exports if name not in resolved]
     if json_output:
         json_print(
             {
-                "loaded": bool(
-                    resolved or any(line.startswith("missing ") for line in run.stdout.splitlines())
-                ),
+                "loaded": bool(resolved or any(line.startswith("missing ") for line in lines)),
                 "resolved": [name for name in exports if name in resolved],
                 "missing": missing,
                 "detail": run.stdout.strip(),

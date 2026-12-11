@@ -202,6 +202,15 @@ _GROUPS_INDEX_CACHE: dict[
     tuple[str, str], tuple[tuple[tuple[str, int, int, int], ...], _SourceKeyIndex]
 ] = {}
 _GROUPS_INDEX_CACHE_LOCK = threading.Lock()
+_LEGACY_PIN_CACHE: dict[
+    str, tuple[tuple[int, int, int, int], dict[str, tuple[str | None, str]]]
+] = {}
+_LEGACY_PIN_CACHE_LOCK = threading.Lock()
+_CC_PIN_CACHE: dict[
+    str,
+    tuple[tuple[int, int, int, int], dict[str, tuple[str | None, str]], _SourceKeyIndex],
+] = {}
+_CC_PIN_CACHE_LOCK = threading.Lock()
 
 
 def _copy_groups_model(
@@ -611,6 +620,41 @@ def _lookup_source_key(index: _SourceKeyIndex, source_path: Path) -> str | None:
     return index[2].get(source_path.name)
 
 
+def _cc_pin_index(
+    build_dir: Path, cc: list[dict[str, Any]]
+) -> tuple[dict[str, tuple[str | None, str]], _SourceKeyIndex]:
+    """Per-file pins + source-key index for *cc*, memoized on the cc file's stat.
+
+    ``per_file_pin`` runs per function; rebuilding ``_source_key_index``
+    (one ``resolve()`` per entry) per call is O(functions * entries).
+    The stat identity mirrors :func:`parse_compile_commands`' own cache,
+    including its racy-stat refusal to publish.
+    """
+    cc_path = build_dir / "compile_commands.json"
+    try:
+        st = cc_path.stat()
+    except OSError:
+        return {}, ({}, {}, {})
+    identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
+    key = str(cc_path)
+    if not racy:
+        with _CC_PIN_CACHE_LOCK:
+            hit = _CC_PIN_CACHE.get(key)
+        if hit is not None and hit[0] == identity:
+            return hit[1], _copy_source_key_index(hit[2])
+    pins: dict[str, tuple[str | None, str]] = {}
+    for entry in cc:
+        pins[entry["file"]] = _extract_pin(_codegen_flags(entry["tokens"]))
+    index = _source_key_index(pins, build_dir.parent)
+    if not racy:
+        with _CC_PIN_CACHE_LOCK:
+            if key not in _CC_PIN_CACHE and len(_CC_PIN_CACHE) >= _GROUPS_CACHE_MAX:
+                _CC_PIN_CACHE.pop(next(iter(_CC_PIN_CACHE)))
+            _CC_PIN_CACHE[key] = (identity, pins, _copy_source_key_index(index))
+    return pins, index
+
+
 def _ninja_flag_drift(
     build_ninja: Path,
     known_by_source: Mapping[str, Iterable[str]],
@@ -791,11 +835,10 @@ def per_file_pin(
 
     cc = parse_compile_commands(build_dir)
     if cc is not None:
-        by_file = {entry["file"]: entry["tokens"] for entry in cc}
-        index = _source_key_index(by_file, build_dir.parent)
+        pins_by_source, index = _cc_pin_index(build_dir, cc)
         key = _exact_in_index(index, source_path)
         if key is not None:
-            return _extract_pin(_codegen_flags(by_file[key]))
+            return pins_by_source[key]
         return None, ""
 
     flags_make: Path | None = None
@@ -810,15 +853,47 @@ def per_file_pin(
             break
     if flags_make is None:
         return None, ""
-    recorded = _recorded_in_order(flags_make.read_text(encoding="utf-8", errors="replace"))
-    # Keys embed relative source paths, e.g. ``CMakeFiles/dir/src/a/one.c.obj``
-    # for ``src/a/one.c``. Match by basename, retaining the source extension.
-    want = source_path.name + ".obj"
-    for obj, tokens in recorded.items():
-        if Path(obj).name != want:
-            continue
-        return _extract_pin(tokens)
-    return None, ""
+    # Memoize the parsed legacy pins by flags.make stat identity: this path
+    # runs per function (see _cmake_source_groups), and rescanning the
+    # CMakeFiles dir + re-reading/re-parsing flags.make on every call is
+    # O(functions * build tree).
+    try:
+        st = flags_make.stat()
+    except OSError:
+        return None, ""
+    identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
+    key = str(flags_make)
+    pins: dict[str, tuple[str | None, str]] | None = None
+    if not racy:
+        with _LEGACY_PIN_CACHE_LOCK:
+            hit = _LEGACY_PIN_CACHE.get(key)
+        if hit is not None and hit[0] == identity:
+            pins = hit[1]
+    if pins is None:
+        recorded = _recorded_in_order(flags_make.read_text(encoding="utf-8", errors="replace"))
+        # Keys embed relative source paths, e.g. ``CMakeFiles/dir/src/a/one.c.obj``
+        # for ``src/a/one.c``. Match by basename, retaining the source extension.
+        pins = {}
+        for obj, tokens in recorded.items():
+            pins.setdefault(Path(obj).name, _extract_pin(tokens))
+        try:
+            st_after = flags_make.stat()
+        except OSError:
+            st_after = None
+        if (
+            st_after is not None
+            and (st_after.st_mtime_ns, st_after.st_size, st_after.st_ino, st_after.st_dev)
+            == identity
+            and not racy
+            and not is_racy_stat(st_after.st_mtime_ns)
+            and not is_racy_stat(st_after.st_ctime_ns)
+        ):
+            with _LEGACY_PIN_CACHE_LOCK:
+                if key not in _LEGACY_PIN_CACHE and len(_LEGACY_PIN_CACHE) >= _GROUPS_CACHE_MAX:
+                    _LEGACY_PIN_CACHE.pop(next(iter(_LEGACY_PIN_CACHE)))
+                _LEGACY_PIN_CACHE[key] = (identity, pins)
+    return pins.get(source_path.name + ".obj", (None, ""))
 
 
 def parse_sources(build_text: str) -> list[str]:
