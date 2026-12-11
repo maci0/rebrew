@@ -1086,6 +1086,15 @@ def main(
     ):
         _save_file_lint_cache(file_cache_path, file_cache_env, cached_files, cached_batch)
 
+    if total == 0 and not all_results:
+        # Bare lint over an empty/mispointed reversed_dir checked nothing
+        # (no source results and no artifact results) and exited 0, passing
+        # a gate that did no work. Artifact-only runs still report above.
+        error_exit(
+            f"no source files to check under {reversed_dir}: refusing an empty lint verdict",
+            json_mode=json_output,
+        )
+
     if json_output:
         # --quiet keeps the counts but lists only failing files, without
         # their warnings (docs: "Suppress warnings, show errors only").
