@@ -102,7 +102,10 @@ def verify_data_bytes(
         digest = hashlib.sha256(definition_hash.encode())
         for label, data in (("reference", expected.get(va)), ("built", actual.get(va))):
             digest.update(label.encode())
-            digest.update(b"missing" if data is None else hashlib.sha256(data[:size]).digest())
+            # memoryview slice: hashing data[:size] copied the span first.
+            digest.update(
+                b"missing" if data is None else hashlib.sha256(memoryview(data)[:size]).digest()
+            )
         row["input_hash"] = digest.hexdigest()
         results.append(row)
         row_meta.append((name, va, fields))

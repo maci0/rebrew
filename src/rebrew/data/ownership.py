@@ -362,17 +362,23 @@ def _common_definitions(
     return found
 
 
-def project_build_file(cfg: ProjectConfig, path: Path) -> Path | None:
+def project_build_file(
+    cfg: ProjectConfig, path: Path, *, resolved_root: Path | None = None
+) -> Path | None:
     """*path*, named by the project's ``compile_commands.json``, when it is a regular file
     inside the project root; else None, with a warning.
 
     The compile database is a project file like any other: an entry naming another
     project's source, a host file or a FIFO must not be opened on its say-so.
+
+    *resolved_root* lets a compile-database loop resolve the root once
+    instead of per entry (~24 us each); omitted, it is resolved here.
     """
     from rebrew.utils import path_is_relative_to
 
+    root = resolved_root if resolved_root is not None else Path(cfg.root).resolve()
     resolved = path.resolve()
-    if path_is_relative_to(resolved, Path(cfg.root).resolve()) and resolved.is_file():
+    if path_is_relative_to(resolved, root) and resolved.is_file():
         return resolved
     log.warning("compile_commands.json names %s, which is not a file in the project", path)
     return None
@@ -474,11 +480,12 @@ def enrich_library_owners(
     if compilation_db.is_file():
         try:
             commands = msgspec.json.decode(read_json_text(compilation_db))
+            resolved_root = Path(cfg.root).resolve()
             for command in commands:
                 source = Path(command["file"])
                 if not source.is_absolute():
                     source = Path(command["directory"]) / source
-                if (inside := project_build_file(cfg, source)) is not None:
+                if (inside := project_build_file(cfg, source, resolved_root=resolved_root)) is not None:
                     source_objects.setdefault(fold_ident(source.name) + ".obj", set()).add(inside)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("cannot resolve data object sources from %s: %s", compilation_db, exc)

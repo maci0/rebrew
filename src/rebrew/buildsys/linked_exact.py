@@ -213,6 +213,7 @@ def promote_linked_exact(
     from rebrew.verify.hash import comparison_inputs
 
     by_va = {int(e.va): e for e in entries}
+    roots = source_roots(cfg)
     image_hash = image_sha256(built)
     image_ref = _image_ref(cfg, built)
     built_mtime = built.stat().st_mtime_ns
@@ -248,11 +249,19 @@ def promote_linked_exact(
             if va not in placed_vas:
                 _keep(row, "not placed at its reference VA")
                 continue
-            source = contained_path(source_roots(cfg), getattr(entry, "filepath", ""))
-            if source is None or not source.is_file():
+            source = contained_path(roots, getattr(entry, "filepath", ""))
+            if source is None:
                 _keep(row, "source not found")
                 continue
-            if last_change_ns(source.stat()) > built_mtime:
+            try:
+                source_stat = source.stat()
+            except OSError:
+                _keep(row, "source not found")
+                continue
+            if not stat.S_ISREG(source_stat.st_mode):
+                _keep(row, "source not found")
+                continue
+            if last_change_ns(source_stat) > built_mtime:
                 _keep(row, "source newer than the built image")
                 continue
             size = try_parse_int(getattr(entry, "size", 0) or 0) or 0

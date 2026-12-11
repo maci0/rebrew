@@ -667,6 +667,7 @@ def _ninja_flag_drift(
     drift: list[dict[str, str]] = []
     checked = 0
     index = _source_key_index(known_by_source, root)
+    known_sets: dict[str, set[str] | frozenset[str]] = {}
     for obj, src, flag_tokens in _parse_ninja_compile_flags(
         build_ninja.read_text(encoding="utf-8", errors="replace")
     ):
@@ -674,9 +675,11 @@ def _ninja_flag_drift(
         if key is None:
             continue
         checked += 1
-        known = known_by_source[key]
-        if not isinstance(known, (set, frozenset)):
-            known = set(known)
+        known = known_sets.get(key)
+        if known is None:
+            raw_known = known_by_source[key]
+            known = raw_known if isinstance(raw_known, (set, frozenset)) else set(raw_known)
+            known_sets[key] = known
         for token in _codegen_flags(flag_tokens):
             if token not in known:
                 drift.append({"obj": obj, "flag": token})
