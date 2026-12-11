@@ -392,6 +392,60 @@ class TestShannonEntropy:
         want = self._canonical_entropy(data)
         assert got.hex() == want.hex(), (got, want)
 
+    def test_forced_vector_and_fallback_match_canonical_bits(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced bincount/chunked lanes and the Counter lane agree bit-for-bit.
+
+        ``_shannon_entropy`` counts through ``np.bincount`` above 511 bytes
+        (one shot to 1 MiB, chunked past it) when the shared probe finds
+        numpy, else one ``Counter`` pass. The lane tests above run whichever
+        form the process selected -- on a numpy-less runner the bincount
+        and chunked lanes never execute, and a seam drift there (dropping
+        or double-counting the partial chunk) stays silent. Seeding the
+        probe forces each form on the 511/512 boundary, a skewed 5000-byte
+        case, and a >1 MiB case whose tail has a distinct alphabet, so a
+        chunk-seam miscount shifts entropy past the bit compare.
+        """
+        import random
+
+        import rebrew.utils as utils
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        rng = random.Random(31)
+        chunked = (b"AB" * ((1 << 20) // 2 + 100_000)) + bytes(
+            rng.randrange(256) for _ in range(100_000)
+        )
+        assert len(chunked) > (1 << 20)
+        cases = (
+            bytes(rng.randrange(256) for _ in range(511)),
+            bytes(rng.randrange(256) for _ in range(512)),
+            bytes(rng.randrange(256) for _ in range(5000)),
+            b"A" * 600,
+            bytes(range(256)) * 3,
+            chunked,
+        )
+
+        def _entropy_with_mod(mod: object) -> list[str]:
+            monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+            monkeypatch.setattr(utils, "_NUMPY_MOD", mod)
+            return [_shannon_entropy(data).hex() for data in cases]
+
+        want = [self._canonical_entropy(data).hex() for data in cases]
+        scalar = _entropy_with_mod(None)
+        assert scalar == want, "Counter lane drifted from canonical bits"
+
+        np = pytest.importorskip("numpy")
+        vector = _entropy_with_mod(np)
+        assert vector == want, "bincount/chunked lanes drifted from canonical bits"
+        assert vector == scalar
+        # Planted fault: a lane that dropped the last byte (e.g. at a chunk
+        # seam) must fail the compare wherever that changes the entropy.
+        for data, got in zip(cases, vector, strict=True):
+            dropped = self._canonical_entropy(data[:-1]).hex()
+            if dropped != want[cases.index(data)]:
+                assert got != dropped
+
 
 class TestSectionEntropies:
     def test_pe_entropy_out_of_domain_is_none_not_zero(self) -> None:
