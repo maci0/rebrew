@@ -1014,10 +1014,12 @@ def score_candidate(
         _mnemonic_equal_fast_path: When False, skip the equal-mnemonic shortcut
             and always run ``_mnemonic_edits`` (tests only).
     """
-    len_diff = abs(len(target_bytes) - len(candidate_bytes))
-    min_len = min(len(target_bytes), len(candidate_bytes))
+    len_target = len(target_bytes)
+    len_candidate = len(candidate_bytes)
+    len_diff = abs(len_target - len_candidate)
+    min_len = min(len_target, len_candidate)
 
-    if max(len(target_bytes), len(candidate_bytes)) == 0:
+    if max(len_target, len_candidate) == 0:
         # No work to score: total 0.0 would pass the exact-match gate
         # (``score < EXACT_SCORE_THRESHOLD``) over bytes never compared,
         # e.g. an empty candidate extraction, and the identical-bytes
