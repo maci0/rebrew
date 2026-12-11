@@ -1029,7 +1029,20 @@ def _stock_image_id(runtime: str, image: str) -> str | None:
         )
         return None
     value = result.stdout.strip()
-    return value if result.returncode == 0 and value.startswith("sha256:") else None
+    if result.returncode == 0 and value.startswith("sha256:"):
+        return value
+    # A refused/absent image id decides nothing: callers fall back to
+    # structural validity alone, so say the digest proof was skipped
+    # instead of returning the same None as "identity unknown".
+    detail = (result.stderr or "").strip()[-120:]
+    logging.getLogger(__name__).warning(
+        "cannot read image id for %s via %s (digest proof skipped, deciding on structure alone): %s %s",
+        image,
+        runtime,
+        result.returncode,
+        detail,
+    )
+    return None
 
 
 def _stock_digests(cache_path: Path) -> dict[str, str]:

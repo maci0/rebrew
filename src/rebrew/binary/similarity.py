@@ -370,8 +370,9 @@ def aggregate_similarity(
 
     *funcs_a* / *funcs_b* are lists of ``{"va", "size", "name", "signature"}``
     records (signature may be ``None`` for undecodable functions, which are
-    skipped).  Returns the aggregate dict (``overall`` byte-weighted 0-100,
-    ``mean``/``median``, threshold buckets with byte shares, and the
+    excluded from both sides).  Returns the aggregate dict (``overall``
+    byte-weighted 0-100, ``mean``/``median``, threshold buckets with byte
+    shares, and the
     *low_count* lowest-scoring A functions with their B match).
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
@@ -579,8 +580,8 @@ def _load_side(
     """Load ``{va, size, name, signature}`` records for one binary.
 
     Raises :class:`ValueError` when any inventory row with a usable VA and
-    size cannot be read: a partial side would still score, and that score
-    would read as a complete whole-binary comparison.
+    size cannot be read or disassembled: a partial side would still score,
+    and that score would read as a complete whole-binary comparison.
     """
     from rebrew.catalog import load_function_structure
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
@@ -617,6 +618,12 @@ def _load_side(
             skipped.append(va)
             continue
         sig = disasm_signature(code, va, cs_arch, cs_mode)
+        if sig is None:
+            # Undecodable bytes are as unreadable as a failed extract:
+            # keeping the row with signature=None lets aggregate_similarity
+            # drop it and score a partial side as a complete comparison.
+            skipped.append(va)
+            continue
         out.append({"va": va, "size": size, "name": str(f.get("name", "")), "signature": sig})
     if skipped:
         sample = ", ".join(f"{va:#x}" for va in skipped[:10])
