@@ -727,9 +727,12 @@ class TestFixBlocker:
             "NEAR_MATCHING — STRUCTURAL"
         )
         # A first sentence that fits is kept verbatim after the verdict.
-        assert blocker_text(
-            {"verdict": "STRUCTURAL", "suggestion": "First sentence here. " + "x" * 500}
-        ) == "NEAR_MATCHING — STRUCTURAL: First sentence here."
+        assert (
+            blocker_text(
+                {"verdict": "STRUCTURAL", "suggestion": "First sentence here. " + "x" * 500}
+            )
+            == "NEAR_MATCHING — STRUCTURAL: First sentence here."
+        )
 
     def testblocker_text_includes_mutations(self) -> None:
         from rebrew.compare.near_analysis import blocker_text

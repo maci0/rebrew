@@ -323,7 +323,7 @@ help:
 		'  make format-check       # ruff format --check' \
 		'  make biome-check        # biome check on dashboard JS (CI pre-commit hook; warns and skips without biome)' \
 		'  make biome-format       # biome check --write on dashboard JS (writes)' \
-		'  make biome-format-check # biome check on dashboard JS (CI pre-commit job; warns and skips without biome)' \
+		'  make biome-format-check # biome check on dashboard JS (CI pre-commit job; make all owns it; warns and skips without biome)' \
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
 		'  make c-unoptimized-check  # cc -O0 compile every shipped C source to a temp object (warns and skips without cc/json-c)' \
@@ -342,7 +342,7 @@ help:
 		'  make build-repro        # rebuild HEAD under .scratch/ at another path/mode/TZ/locale and diff the hashes (clean tree)' \
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
-		'  make all                # lint+coverage floor+cli-contract+shipped-C gates; fails without clang/biome/cc-json-c tools CI installs (make pr-check adds hooks, platforms, package)' \
+		'  make all                # lint+coverage floor+cli-contract+shipped-C gates incl. biome-format-check; fails without clang/biome/cc-json-c tools CI installs (make pr-check adds hooks, platforms, package)' \
 		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
@@ -2159,6 +2159,23 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	    export SKIP; \
 	  fi ;; \
 	esac; \
+	ruff_missing=""; \
+	for hook in ruff-check ruff-format ruff-config; do \
+	  case ",$${SKIP:-}," in *",$$hook,"*) ;; *) \
+	    if [ "$$ruff_missing" ]; then ruff_missing="$$ruff_missing,$$hook"; else ruff_missing="$$hook"; fi ;; \
+	  esac; \
+	done; \
+	if [ -n "$$ruff_missing" ] && ! uv_probe=$$(uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync --no-default-groups --group dev python -c 'import ruff' 2>&1); then \
+	  printf '%s\n' "$$uv_probe"; \
+	  echo "SKIPPED-ruff-hooks: $$ruff_missing (ruff not runnable in this venv; run 'make setup', then re-run 'make check' to run ruff; CI's pre-commit job skips ruff the same way and its lint job runs 'make lint')"; \
+	  echo "SKIPPED-check-hooks: $$ruff_missing (make check adds no gate for skipped hooks; 'make lint' runs them when the venv can run ruff)"; \
+	  for hook in ruff-check ruff-format ruff-config; do \
+	    case ",$${SKIP:-}," in *",$$hook,"*) ;; *) \
+	      if [ "$${SKIP:-}" ]; then SKIP="$$SKIP,$$hook"; else SKIP="$$hook"; fi ;; \
+	    esac; \
+	  done; \
+	  export SKIP; \
+	fi; \
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 SKIP="$${SKIP:-}" \

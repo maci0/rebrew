@@ -6982,6 +6982,15 @@ unshare() {
         # failing the hook late after every other hook passed.
         assert "SKIPPED-ty:" in recipe
         assert "ensure-resembl ensure-extras" in recipe
+        # Same late-failure shape for ruff: a venv without the dev group
+        # (bare `uv sync`) dies inside the ruff hooks with "Failed to
+        # spawn: ruff" after every other hook passed. The recipe probes
+        # ruff up front, names the skip with the fix, and adds the three
+        # ruff hooks to this run's SKIP instead of failing late.
+        assert "SKIPPED-ruff-hooks:" in recipe
+        assert "SKIPPED-check-hooks: $$ruff_missing" in recipe
+        assert "python -c 'import ruff'" in recipe
+        assert "for hook in ruff-check ruff-format ruff-config" in recipe
         assert 'SKIP="$${SKIP:-}"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = _ci_yml_text()
