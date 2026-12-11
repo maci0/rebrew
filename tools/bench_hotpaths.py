@@ -2096,38 +2096,6 @@ def validate_current_rows(
         # Require the field regardless, as ``validate_compare_baseline``
         # does of saved rows.
         _check_workload_labels(name, row)
-        # Mirror ``validate_compare_baseline``'s child refusal on the
-        # current side: a candidate that hands work to children (and
-        # waits, or does not) drops self CPU while the child samples
-        # beside it carry the moved work, so crediting its self median
-        # reads off-process work as a speedup. Every real runner's row
-        # carries a child field. A present field must be usable and all
-        # zero, as a baseline's must be, or the row cannot verdict nor
-        # become a baseline; absence is refused after the timing checks
-        # below.
-        _child_samples = None
-        for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
-            if _key in row:
-                _child_samples = row[_key]
-                break
-        if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
-            _child_samples = row["child_cpu_ns"].get("samples")
-        if _child_samples is not None:
-            if not isinstance(_child_samples, list) or any(
-                not isinstance(s, int | float) or isinstance(s, bool) or s < 0
-                for s in _child_samples
-            ):
-                raise ValueError(
-                    f"{name}: current row carries no usable child_cpu_samples;"
-                    " refusing to report a rate over an unlabelled clock"
-                )
-            if any(s > 0 for s in _child_samples):
-                raise ValueError(
-                    f"{name}: current samples carry reaped-child CPU"
-                    f" ({_child_samples!r}); refusing to verdict off-process work"
-                    " on the self-CPU figure — re-measure with the timed"
-                    " region waiting for its own children inside the window"
-                )
         if not row.get("output_sha256"):
             raise ValueError(f"{name}: workload carries no output_sha256 proof")
         if outputs is not None and row.get("output_sha256") != outputs.get(name):
@@ -2187,7 +2155,10 @@ def validate_current_rows(
         # in-process, and nonzero child samples are off-process work the
         # self figure cannot verdict. Rows without timing never reach
         # here (refused above); timed rows from every runner carry one
-        # of these spellings (see the perf10 timing loops).
+        # of these spellings (see the perf10 timing loops). A candidate
+        # that hands work to children drops self CPU while the child
+        # samples beside it carry the moved work, so crediting its self
+        # median would read off-process work as a speedup.
         _child_samples = None
         for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
             if _key in row:

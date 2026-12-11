@@ -174,8 +174,28 @@ _ENV_STRIP = (
 
 
 def child_cpu_s() -> float:
+    """Cumulative reaped-child CPU seconds (the gate's deciding clock)."""
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
+
+
+def require_child_cpu_counter() -> None:
+    """Refuse before timing when ``RUSAGE_CHILDREN`` is unreadable.
+
+    This gate's deciding figure is child CPU; there is no wall-time
+    fallback. A missing counter must not reach ``compare`` and invent
+    rates (or crash mid-row): probe once at the door, as
+    ``bench_hotpaths`` labels a self-only clock as deciding nothing.
+    """
+    try:
+        resource.getrusage(resource.RUSAGE_CHILDREN)
+    except (OSError, ValueError, AttributeError) as exc:
+        raise SystemExit(
+            "c_compile_cost: child CPU not counted"
+            f" (resource.RUSAGE_CHILDREN unavailable: {exc});"
+            " timings decide nothing — refusing to verdict without the"
+            " counter this gate is built on"
+        ) from exc
 
 
 def pinned_cc() -> str:
@@ -278,7 +298,19 @@ def measure(source: Path, mode: str, tmp: Path) -> float:
         )
     if cpu_s <= 0:
         raise SystemExit(f"c_compile_cost: {mode} compile of {source} recorded no CPU time")
-    return round(cpu_s, 6)
+    # Refuse after rounding too: a sub-microsecond positive delta
+    # (``1e-7``) passed the raw check then became ``0.0`` at six
+    # decimals, so a no-op child could enter the sample list and only
+    # fail later in ``growth_report``. The stored figure is what the
+    # budget reads; it must stay a positive measured rate.
+    rounded = round(cpu_s, 6)
+    if rounded <= 0:
+        raise SystemExit(
+            f"c_compile_cost: {mode} compile of {source} recorded no CPU time"
+            f" after rounding ({cpu_s!r} -> {rounded!r}); refusing to time a"
+            " run that never reached measurable work"
+        )
+    return rounded
 
 
 def _relative(source: Path) -> str:
@@ -472,6 +504,7 @@ def main() -> int:
     if not args.check.is_dir():
         print(f"c-compile-cost: baseline directory {args.check} is missing", file=sys.stderr)
         return 2
+    require_child_cpu_counter()
     gaps = unpaired(args.check)
     for line in gaps:
         print(line)

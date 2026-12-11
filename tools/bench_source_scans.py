@@ -371,6 +371,7 @@ def main() -> int:
             )
         except ValueError as exc:
             parser.error(str(exc))
+    compare_fields: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
         first = run()
@@ -486,6 +487,10 @@ def main() -> int:
                 code if isinstance(code, str) else f"{Path(code.co_filename).name}:{code.co_name}"
             )
             calls[name] = calls.get(name, 0) + entry.callcount
+        # Stamp the compare once: printing one verdict and exiting on a
+        # second call could disagree if the helper ever grew state, and
+        # forced every reader to trust the exit path over the report.
+        compare_fields = _compare_fields(saved[args.case], timing) if saved else {}
         print(
             json.dumps(
                 {
@@ -502,7 +507,7 @@ def main() -> int:
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,
                     **timing,
-                    **(_compare_fields(saved[args.case], timing) if saved else {}),
+                    **compare_fields,
                     "calls": calls,
                 },
                 indent=2,
@@ -514,7 +519,7 @@ def main() -> int:
         return 0
     from tools.bench_hotpaths import compare_exit_code
 
-    return compare_exit_code([_compare_fields(saved[args.case], timing)["verdict"]])
+    return compare_exit_code([compare_fields["verdict"]])
 
 
 if __name__ == "__main__":
