@@ -148,6 +148,11 @@ _RE_PROJECT_INFLIGHT: dict[tuple[str, str], threading.Event] = {}
 #: atexit sweep armed once, with the first cached project dir (registering at
 #: import would run work at module load before any dir exists).
 _RE_PROJECT_ATEXIT_REGISTERED = False
+#: Bumped only by the atexit wrapper.  A leader that claimed before the bump
+#: must not republish after the sweep (the dir would leak: atexit already
+#: ran).  Live clears leave the generation alone so a late publish after a
+#: test-hook clear still lands.
+_RE_PROJECT_SWEEP_GEN = 0
 
 
 def _re_project_key(binary: Path, tool: str) -> tuple[str, str]:
@@ -350,7 +355,12 @@ def _re_discard_locked(proj_dir: str) -> str | None:
 def _re_release_project(proj_dir: str) -> None:
     """Drop the borrow taken on *proj_dir*, deleting it if it was retired."""
     with _RE_PROJECT_DIRS_LOCK:
-        held = _RE_PROJECT_BORROWS.get(proj_dir, 0) - 1
+        held = _RE_PROJECT_BORROWS.get(proj_dir, 0)
+        # A double release (or release without borrow) must not treat a missing
+        # count as "last borrower" and delete a dir still in RETIRED for a peer.
+        if held <= 0:
+            return
+        held -= 1
         if held > 0:
             _RE_PROJECT_BORROWS[proj_dir] = held
             return
@@ -413,6 +423,7 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
             if stale is not None:
                 _re_remove_project_dir(stale)
 
+        claim_gen = 0
         with _RE_PROJECT_DIRS_LOCK:
             # A peer may have published while we validated or discarded;
             # prefer that entry over starting ``aaa``.
@@ -420,6 +431,9 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                 continue
             leader = key not in _RE_PROJECT_INFLIGHT
             event = _RE_PROJECT_INFLIGHT.setdefault(key, threading.Event())
+            # Snapshot under the lock with the claim: an atexit sweep that
+            # lands during ``aaa`` bumps the generation, and publish compares.
+            claim_gen = _RE_PROJECT_SWEEP_GEN
 
         if not leader:
             # A leader is already running ``aaa`` for this key.  Wait for it
@@ -452,6 +466,12 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                             break
                     continue
                 with _RE_PROJECT_DIRS_LOCK:
+                    # atexit emptied the map after we claimed; publishing now
+                    # would leave a dir nobody sweeps (the handler already
+                    # ran).  Live clears leave the generation alone.
+                    if claim_gen != _RE_PROJECT_SWEEP_GEN:
+                        superseded.append(_re_discard_locked(proj_dir))
+                        break
                     current = _RE_PROJECT_DIRS.get(key)
                     if current is not None and current != existing:
                         # Peer published a different dir during the marker
@@ -475,7 +495,7 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                     _RE_PROJECT_DIRS[key] = proj_dir
                     global _RE_PROJECT_ATEXIT_REGISTERED
                     if not _RE_PROJECT_ATEXIT_REGISTERED:
-                        atexit.register(_clear_re_projects)
+                        atexit.register(_atexit_clear_re_projects)
                         _RE_PROJECT_ATEXIT_REGISTERED = True
                     published = proj_dir
                     _re_borrow_locked(published)
@@ -519,16 +539,22 @@ def _re_drop_project(binary: Path, tool: str, proj_dir: str | None = None) -> No
         _re_remove_project_dir(dropped)
 
 
-def _clear_re_projects() -> None:
+def _clear_re_projects(*, shutting_down: bool = False) -> None:
     """Remove every cached rizin/radare2 project dir (test hook + atexit).
 
     Wakes any caller waiting on an in-flight singleflight so a forced clear
     (or an atexit sweep) cannot leave a waiter blocked for the full analysis
     timeout on a project that no longer exists.  A dir a caller is still
     querying survives until that caller releases it.
+
+    *shutting_down* is True only for the atexit wrapper: it bumps
+    :data:`_RE_PROJECT_SWEEP_GEN` so a late ``aaa`` cannot republish.
     """
+    global _RE_PROJECT_SWEEP_GEN
     _re_flush_unremoved()
     with _RE_PROJECT_DIRS_LOCK:
+        if shutting_down:
+            _RE_PROJECT_SWEEP_GEN += 1
         dirs = [_re_discard_locked(d) for d in _RE_PROJECT_DIRS.values()]
         _RE_PROJECT_DIRS.clear()
         events = list(_RE_PROJECT_INFLIGHT.values())
@@ -540,6 +566,11 @@ def _clear_re_projects() -> None:
     for proj_dir in dirs:
         if proj_dir is not None:
             _re_remove_project_dir(proj_dir)
+
+
+def _atexit_clear_re_projects() -> None:
+    """atexit entry: bump the sweep generation so a late ``aaa`` cannot republish."""
+    _clear_re_projects(shutting_down=True)
 
 
 def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:

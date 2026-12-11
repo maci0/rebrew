@@ -83,6 +83,25 @@ def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
         return proc.wait()
 
 
+def _stop_shard(proc: subprocess.Popen[bytes], *, grace_s: float = 30) -> None:
+    """Kill *proc* if still running and wait so it cannot outlive this gate.
+
+    Spawn-failure and Ctrl+C paths used to kill/terminate without waiting:
+    the shard became a zombie until this process exited, and a child that
+    ignored SIGTERM kept running after the gate had moved on.
+    """
+    try:
+        poll = getattr(proc, "poll", None)
+        if poll is not None and poll() is not None:
+            return
+    except (OSError, AttributeError):
+        return
+    with contextlib.suppress(OSError, AttributeError):
+        proc.kill()
+    with contextlib.suppress(OSError, AttributeError, subprocess.TimeoutExpired):
+        _wait_bounded(proc, grace_s)
+
+
 def shard_wait_timeout(deadline: float, now: float) -> float:
     """Seconds left to wait for the next shard under one shared deadline.
 
@@ -585,9 +604,9 @@ def main() -> int:
     except BaseException:
         # Spawn failure or Ctrl+C mid-launch: kill spawned shards, close logs.
         for _index, log, proc, _t0 in runs:
+            _stop_shard(proc)
             with contextlib.suppress(OSError):
-                proc.kill()
-            log.close()
+                log.close()
         raise
     failed = []
     # One shared deadline for the wait phase (see ``shard_wait_timeout``).
@@ -655,14 +674,9 @@ def main() -> int:
                 else:
                     time.sleep(0.1)
     except BaseException:
-        # Ctrl+C: terminate siblings still running, close every log handle.
+        # Ctrl+C: stop siblings still running, close every log handle.
         for _index, log, proc, _t0 in runs:
-            try:
-                poll = getattr(proc, "poll", None)
-                if poll is None or poll() is None:
-                    proc.terminate()
-            except OSError, AttributeError:
-                pass
+            _stop_shard(proc)
             with contextlib.suppress(OSError):
                 log.close()
         raise

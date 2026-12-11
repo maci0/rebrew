@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 lazy import argparse
+lazy import contextlib
 lazy import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,17 +96,22 @@ def main() -> int:
         print(f"{len(wanted)} rendered skill files up to date")
         return 0
 
-    # Replace wholesale so a renamed skill leaves no stale file.
-    if DEST.exists():
-        for path in sorted(DEST.rglob("*"), reverse=True):
-            if path.is_file():
-                path.unlink()
-            elif path.is_dir():
-                path.rmdir()
+    # Write new/updated files first (atomic per file), then remove extras.
+    # Deleting the tree before rewriting left an empty/partial .agents/skills
+    # on crash mid-run; --check then reported mass drift.
+    from rebrew.utils import atomic_write_bytes
+
+    DEST.mkdir(parents=True, exist_ok=True)
     for name, data in sorted(wanted.items()):
         out = DEST / name
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(data)
+        atomic_write_bytes(out, data)
+    for name in sorted(set(_current_tree()) - set(wanted), reverse=True):
+        (DEST / name).unlink(missing_ok=True)
+    for path in sorted(DEST.rglob("*"), reverse=True):
+        if path.is_dir():
+            with contextlib.suppress(OSError):
+                path.rmdir()
     print(f"wrote {len(wanted)} files under {DEST}")
     return 0
 

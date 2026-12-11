@@ -540,11 +540,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(payload)
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        # newline="": keep LF on Windows (see tools/normalize_sdist.py).
-        args.output.write_text(payload, encoding="utf-8", newline="")
-        # Pin the mode like tools/normalize_sdist.py: write_text keeps an
-        # existing file's mode, so umask 022 alone still shipped 0600/0664.
-        args.output.chmod(0o644)
+        # Atomic replace + mode on the new inode: an in-place write_text left a
+        # torn SBOM on crash and kept a prior 0600 mode across umask 022 runs.
+        from rebrew.utils import atomic_write_text
+
+        atomic_write_text(args.output, payload, encoding="utf-8", mode=0o644)
         print(f"wrote {args.output} ({len(bom['components'])} components)", file=sys.stderr)
     return 0
 
