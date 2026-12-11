@@ -294,7 +294,21 @@ def load_binsync_enums(state_dir: Path) -> dict[str, dict[str, object]]:
         name = enum.name
         if not isinstance(name, str) or not name.strip():
             continue
-        raw_members = {str(k): int(v) for k, v in (enum.members or {}).items()}
+        # try_parse_int: bare int() truncates 12.9->12, accepts True as 1, and
+        # raises OverflowError on inf — a corrupt remote enum value must not
+        # rewrite the synthesised typedef with a wrong constant.
+        raw_members: dict[str, int] = {}
+        for key, value in (enum.members or {}).items():
+            parsed = try_parse_int(value)
+            if parsed is None:
+                log.warning(
+                    "skipping enum %s member %r: value %r is not an int",
+                    name,
+                    key,
+                    value,
+                )
+                continue
+            raw_members[str(key)] = parsed
         # A non-identifier would inject more than a member into the enumerator list.
         members = {k: v for k, v in raw_members.items() if is_safe_c_ident(k)}
         # Sorted: set order follows per-process str hashing.

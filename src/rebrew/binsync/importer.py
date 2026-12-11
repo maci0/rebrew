@@ -188,7 +188,12 @@ def _member_renames(
         out: dict[int, tuple[str, str]] = {}
         for member, fields in definition.items():
             if isinstance(fields, dict) and "offset" in fields:
-                out[int(fields["offset"])] = (str(member), _member_key(fields.get("type")))
+                # try_parse_int: bare int() truncates 12.9->12 and accepts True as 1,
+                # so a corrupt remote offset would rename the wrong member.
+                offset = try_parse_int(fields["offset"])
+                if offset is None:
+                    continue
+                out[offset] = (str(member), _member_key(fields.get("type")))
         return out
 
     left, right = by_offset(local), by_offset(remote)
