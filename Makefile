@@ -23,10 +23,14 @@ SHELL := /bin/sh
 
 .DEFAULT_GOAL := help
 
-# Serialize make targets because build removes dist/ artifacts that sbom writes
-# and sdist-check and smoke-wheel read. Test and coverage runners manage their
-# own workers.
-.NOTPARALLEL:
+# Serialize only pr-check's direct prerequisites under `make -j`. build removes
+# dist/ artifacts that sbom writes and that sdist-check / smoke-wheel /
+# verify-dist / build-repro read; prerequisite order on the pr-check line is not
+# a dependency edge, so without this those goals overlapped and deleted each
+# other's outputs. Listing pr-check (not a blank .NOTPARALLEL) keeps that chain
+# serial while letting `make -j all` fan out independent verify gates. Test and
+# coverage runners manage their own workers.
+.NOTPARALLEL: pr-check
 
 # Delete a file target a failed recipe leaves behind (dist/rebrew.buildinfo),
 # so an interrupted build cannot read as up to date on the next run.
@@ -1221,8 +1225,9 @@ warn-test-extras: ensure-uv
 # setup and test-one only warn on those. Missing ../resembl or venv
 # extras alone also exit 0 and name the setup targets.
 # Wall clock: run ensure-uv first (uv-dependent skips need it), fan the
-# rest out in parallel, then print in list order. .NOTPARALLEL only
-# serializes distinct make goals; shell jobs inside this recipe are fine.
+# rest out in parallel, then print in list order. .NOTPARALLEL: pr-check
+# only serializes that goal's direct prerequisites; shell jobs inside this
+# recipe are fine either way.
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; suite_rc=0; gates_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
