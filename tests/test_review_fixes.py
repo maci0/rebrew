@@ -72,6 +72,19 @@ class TestLegacyEncoding:
                 app, ["source", "review-fixes", str(proposal), "--dry-run", "--json"]
             )
         assert result.exit_code == 0, (result.output, result.exception)
+        # Exit 0 + unchanged bytes also pass an empty preview that never
+        # decoded the cp1252 body; pin the dry-run document the CLI must emit.
+        report = cli_payload(result)
+        assert report["applied"] is False
+        assert report["total"] == 1
+        assert report["scope"] == [["unit.c", "main", "f"]]
+        assert len(report["items"]) == 1
+        assert report["items"][0]["file"] == "unit.c"
+        diff = report["items"][0]["diff"]
+        assert "-int f(void){ char *s=\"Caf" in diff
+        assert "return 0; }" in diff
+        assert "+int f(void){ char *s=\"Caf" in diff
+        assert "return 1; }" in diff
         assert source.read_bytes() == before
 
 

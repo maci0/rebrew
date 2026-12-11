@@ -271,7 +271,10 @@ class TestScoreCandidate:
         assert score.byte_score == 0.0
         assert score.reloc_score == 0.0
         assert score.mnemonic_score == 0.0
-        assert score.total <= 0.0  # prologue_bonus can make it negative
+        # Identical bodies earn no prologue bonus; ``total <= 0`` also passes
+        # a scorer that awarded an arbitrary negative bonus on a perfect match.
+        assert score.prologue_bonus == 0.0
+        assert score.total == 0.0
 
     def test_byte_lanes_match_scalar_count_on_random_and_edge_inputs(self) -> None:
         """The vectorised byte-diff lanes must equal the scalar count exactly."""
@@ -398,7 +401,10 @@ class TestScoreCandidate:
         assert isinstance(score, Score)
         assert score.length_diff == 0
         assert score.byte_score == 0.0
-        assert score.total <= 0.0
+        assert score.reloc_score == 0.0
+        assert score.mnemonic_score == 0.0
+        assert score.prologue_bonus == 0.0
+        assert score.total == 0.0
 
     def test_prologue_bonus_for_matching_start(self) -> None:
         # First 20 bytes identical → prologue_bonus should be negative (bonus)
@@ -1201,9 +1207,17 @@ class TestDiffRegisterAwareWithRelocs:
         cand = bytes.fromhex("8b 44 24 04 8b 4c 24 08 03 c1 83 c0 06 c3")
         result = diff_functions(target, cand, reloc_offsets=[5], register_aware=True, as_dict=True)
         assert result is not None
-        # the `add eax,5` vs `add eax,6` byte diff stays structural
-        assert result["summary"]["structural"] == 1
-        assert result["summary"]["exact"] >= 4
+        # Immediate `add eax,5` vs `add eax,6` stays structural; ``exact >= 4``
+        # also passes when that miss is reclassified as reloc/reg while exact
+        # still clears four.
+        assert result["summary"] == {
+            "exact": 4,
+            "reloc": 0,
+            "reg": 0,
+            "structural": 1,
+            "invalid": 0,
+            "total": 5,
+        }
 
     def test_register_aware_with_relocs_masks_register_diffs(self) -> None:
         """A register-only diff (mov eax vs mov ecx) at a NON-reloc site must

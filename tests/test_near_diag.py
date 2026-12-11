@@ -582,13 +582,15 @@ class TestMutationSuggestions:
         result = analyze(target, compiled, {}, 0x1000)
         # 3x mov eax,1 vs mov eax,2 → structural (immediates differ); the
         # register pair is the 2 same-mnemonic movs with different registers.
-        assert result["verdict"].startswith("STRUCTURAL"), result["verdict"]
-        mutations = result["mutations"]
-        reg_ops = mutation_suggestions("register")
-        struct_ops = mutation_suggestions("structural")
-        assert any(op in mutations for op in struct_ops)
-        # The register component must contribute its operators too.
-        assert any(op in mutations for op in reg_ops)
+        # ``startswith("STRUCTURAL")`` / ``any(...)`` also pass when the
+        # secondary register share is dropped or when every category dumps
+        # its full list for a structural-only delta.
+        assert result["verdict"] == "STRUCTURAL (78% of delta)"
+        assert result["categories"]["structural"]["bytes"] == 15
+        assert result["categories"]["register"]["bytes"] == 4
+        assert result["mutations"] == (
+            mutation_suggestions("structural") + mutation_suggestions("register")
+        )
 
 
 def _patch_near_diag_cli(monkeypatch: Any, tmp_path: Path, *, size: int) -> Path:
