@@ -813,6 +813,8 @@ class OpsHandler(BaseHTTPRequestHandler):
     #: disagree across the slow-request threshold. ``None`` until measured.
     _answer_elapsed_ms: float | None = None
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
+    #: Mutated only under ``OpsServer._idle`` so the claim/free check-then-clear
+    #: cannot double-release the BoundedSemaphore under free-threaded builds.
     _holds_slot: bool = False
     #: The ``(key, entry)`` this request claimed, until its reply publishes it.
     _idempotency_claim: tuple[str, _IdempotencyEntry] | None = None
@@ -824,6 +826,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         self._answer_elapsed_ms = None
         self.request_id = next_request_id()
         self._idempotency_claim = None
+        self._holds_slot = False
         self.path = ""
         stamp_request(self.request_id)
         super().handle_one_request()
@@ -1256,10 +1259,15 @@ class OpsHandler(BaseHTTPRequestHandler):
         A caller that has read its answer and calls again at once must find the
         slot free; freed after the write, the next call raced this thread to it.
         """
-        if not self._holds_slot:
-            return
-        self._holds_slot = False
-        typing.cast("OpsServer", self.server).slots.release()
+        server = typing.cast("OpsServer", self.server)
+        # Claim/clear under ``_idle`` (same lock as admit): ProgressStream.finish
+        # and ``_post``'s finally both free, and an unlocked check-then-clear
+        # double-releases the BoundedSemaphore under free-threaded builds.
+        with server._idle:
+            if not self._holds_slot:
+                return
+            self._holds_slot = False
+        server.slots.release()
 
     def _cross_origin_browser_post(self) -> bool:
         """Check for nonblank Origin, or nonblank Referer when Origin is absent.

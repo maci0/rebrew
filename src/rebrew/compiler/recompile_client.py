@@ -895,25 +895,29 @@ class ServiceGate:
                 sleep(not_before - now)
                 slept_until = not_before
                 continue
-            if deadline is None:
-                self._slots.acquire()
-            elif not self._slots.acquire(timeout=max(0.0, deadline - now)):
-                raise _deadline_refusal("no compile slot came free before the call's deadline")
-            # Any BaseException after acquire (KeyboardInterrupt between the
-            # deadline check and break, a sleep-free hold-off flip) must give
-            # the permit back: the yield's finally below only runs once this
-            # loop exits holding the slot.
-            hold = True
+            # Track ownership inside the try so a BaseException between
+            # acquire returning and the next statement still releases the
+            # permit (KeyboardInterrupt used to land in that window and
+            # permanently shrink the gate until process exit).
+            acquired = False
             try:
+                if deadline is None:
+                    self._slots.acquire()
+                elif not self._slots.acquire(timeout=max(0.0, deadline - now)):
+                    raise _deadline_refusal(
+                        "no compile slot came free before the call's deadline"
+                    )
+                acquired = True
                 now = max(slept_until, time.monotonic())
                 if deadline is not None and now >= deadline:
                     raise _deadline_refusal("no compile slot came free before the call's deadline")
                 with self._lock:
                     if self._not_before <= now:
-                        hold = False
+                        # Keep the permit for the yield below.
+                        acquired = False
                         break
             finally:
-                if hold:
+                if acquired:
                     self._slots.release()
         try:
             yield

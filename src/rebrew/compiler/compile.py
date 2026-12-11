@@ -3434,7 +3434,10 @@ def precompile_batch(
                 assert lasting_root is not None
                 obj_bytes = Path(obj).read_bytes()
                 lasting = lasting_root / f"{uuid.uuid4().hex[:12]}{Path(obj).suffix}"
-                lasting.write_bytes(obj_bytes)
+                # Atomic publish: a crash mid-write must not leave a
+                # half-written .obj under the path group_out will hand to
+                # extractors (write-to-temp, rename).
+                atomic_write_bytes(lasting, obj_bytes, durable=False)
                 lasting_path = str(lasting)
                 if image_receipts is not None and group_receipts:
                     # Concurrent group workers each write disjoint

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 lazy import contextlib
 lazy import hashlib
 lazy import io
@@ -37,6 +38,10 @@ class ImageHeaders:
         self.backend = container_backend(runtime)
         self.temp = tempfile.TemporaryDirectory(prefix="rebrew-image-headers-")
         self.trees: dict[tuple[str, str], dict[str, Any]] = {}
+        #: Serializes :meth:`get`'s check-then-extract-then-store: concurrent
+        #: callers sharing one instance (a multi-target audit) must not both
+        #: pass the miss and write the same slot, or double-fill ``trees``.
+        self._lock = threading.Lock()
 
     def __enter__(self) -> Self:
         return self
@@ -60,8 +65,23 @@ class ImageHeaders:
         """Return the image's INCLUDE directory, extracted from its content ID."""
         backend = container_backend(runtime) if runtime else self.backend
         tree_key = (backend, profile)
-        if tree_key in self.trees:
-            return Path(self.trees[tree_key]["root"])
+        with self._lock:
+            hit = self.trees.get(tree_key)
+            if hit is not None:
+                return Path(hit["root"])
+        entry = self._extract(profile, backend)
+        with self._lock:
+            existing = self.trees.get(tree_key)
+            if existing is not None:
+                # A peer published first; drop our orphan tree.
+                _remove_tree_quietly(entry["root"])
+                return Path(existing["root"])
+            self.trees[tree_key] = entry
+        self.verify()
+        return Path(entry["root"])
+
+    def _extract(self, profile: str, backend: str) -> dict[str, Any]:
+        """Build one profile's INCLUDE tree off the map lock (docker I/O)."""
         spec = get_toolchain(profile)
         if not spec.image or not spec.tool_root or not image_msvc_env(spec):
             raise ValueError(f"unsupported image header profile: {profile}")
@@ -99,16 +119,14 @@ class ImageHeaders:
         except BaseException:
             kill_container(name, runtime=container_runtime(backend))
             raise
-        # ``tree_index`` is the slot this extraction occupies in ``trees``;
-        # counting completed trees keeps concurrent slots apart. A failed
-        # attempt must not leave files at the slot: the next attempt reuses
-        # the same index and ``verify`` would reject its fresh manifest
-        # against the stale leftovers.
-        tree_index = len(self.trees)
+        # Unique slot per attempt (not ``len(trees)``): concurrent extractors
+        # must not share a path, and a failed attempt must not leave files a
+        # later publish reuses under the same name.
+        slot = uuid.uuid4().hex[:12]
         root = (
             Path(self.temp.name)
             / image_id.removeprefix("sha256:")
-            / str(tree_index)
+            / slot
             / hashlib.sha256(include.encode("utf-8", errors="surrogateescape")).hexdigest()
         )
         if root.exists():
@@ -157,7 +175,7 @@ class ImageHeaders:
         if len({name.casefold() for name in names}) != len(names):
             _remove_tree_quietly(root)
             raise ValueError("ambiguous case-insensitive image header path")
-        self.trees[tree_key] = {
+        return {
             "image": spec.image,
             "id": image_id,
             "root": root,
@@ -165,20 +183,22 @@ class ImageHeaders:
             "directories": directories,
             "include": include,
         }
-        self.verify()
-        return root
 
     def image_ids(self) -> dict[str, str]:
         """Image digests keyed by profile, with backend names for shared profiles."""
-        counts = Counter(profile for _backend, profile in self.trees)
+        with self._lock:
+            items = list(self.trees.items())
+        counts = Counter(profile for (_backend, profile), _tree in items)
         return {
             (profile if counts[profile] == 1 else f"{profile}@{backend}"): tree["id"]
-            for (backend, profile), tree in self.trees.items()
+            for (backend, profile), tree in items
         }
 
     def verify(self) -> None:
         """Reject changed image tags, extracted files, symlinks or discovery sets."""
-        for (backend, _profile), tree in self.trees.items():
+        with self._lock:
+            items = list(self.trees.items())
+        for (backend, _profile), tree in items:
             if self._image_id(tree["image"], backend) != tree["id"]:
                 raise ValueError("compiler image changed during header review")
             root = tree["root"]
@@ -201,7 +221,9 @@ class ImageHeaders:
     def normalize(self, value: Any) -> Any:
         """Replace temporary paths with stable image identities in a report."""
         if isinstance(value, str):
-            for tree in self.trees.values():
+            with self._lock:
+                trees = list(self.trees.values())
+            for tree in trees:
                 value = value.replace(str(tree["root"]), "image://" + tree["id"] + tree["include"])
             return value
         if isinstance(value, list):
