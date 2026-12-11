@@ -2,7 +2,8 @@
 
 Provides score_candidate() for computing match quality between target and
 candidate function bytes, and diff_functions() for instruction-level diffs.
-Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
+Uses capstone for x86 disassembly and ``numpy_module`` lanes (with a scalar
+fallback) for byte comparison.
 """
 
 from __future__ import annotations
@@ -13,19 +14,16 @@ from collections import OrderedDict
 from fractions import Fraction
 lazy from collections.abc import Callable
 lazy from io import StringIO
-lazy from typing import TYPE_CHECKING, Any
+lazy from typing import Any
 
 import capstone
 lazy from rapidfuzz.distance import Indel, LCSseq
 lazy from rich.console import Console
 lazy from rich.text import Text
 
-if TYPE_CHECKING:
-    import numpy as np
-
 from rebrew.errors import RebrewError
 from rebrew.utils import floor_places
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, numpy_module
 
 lazy from .core import Score, StructuralSimilarity
 
@@ -925,55 +923,61 @@ def score_candidate(
             prologue_bonus=prologue_bonus,
         )
 
-    import numpy as np  # Defer to save ~60 ms on non-GA startup.
-
-    if min_len > 0:
-        t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
-        c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
-        diff_mask = t_arr != c_arr
-    else:
-        diff_mask = np.array([], dtype=bool)
+    # Shared probe (not a bare import): tests can force the scalar lane the
+    # same way as span merge / ``ne_compare`` / coff reloc compares.
+    np = numpy_module()
 
     # Relocation mask: reloc'd call/jmp/ptr displacements are linker-, not
     # source-determined. Built once, applied to BOTH byte and reloc scores;
     # without the byte_score exclusion reloc-bearing candidates floor at ~N
     # bytes and the GA/flag-sweep `exact: score < EXACT_SCORE_THRESHOLD` gate
     # never accepts a RELOC match.
-    reloc_mask: np.ndarray | None = None
+    # Negative offsets (reloc before function start) are ignored as elsewhere;
+    # keeping their in-range TAIL (ro=-2, pointer_size=4 → 0,1) would mask
+    # bytes no reloc covers.
+    reloc_masked: set[int] | None = None
     if reloc_offsets is not None and min_len > 0:
-        reloc_mask = np.zeros(min_len, dtype=bool)
-        # Vectorized: each reloc covers [ro, ro + pointer_size); build one
-        # index array instead of a per-offset Python loop.
-        # Negative offsets (reloc before function start) are ignored as
-        # elsewhere; `idx >= 0` alone would keep their in-range TAIL (ro=-2,
-        # pointer_size=4 → 0,1 survive) and mask bytes no reloc covers.
-        offsets = np.asarray([ro for ro in reloc_offsets if ro >= 0], dtype=np.int64)
-        if offsets.size:
+        reloc_masked = set()
+        offsets = [ro for ro in reloc_offsets if ro >= 0]
+        if offsets:
             if reloc_widths:
-                valid = offsets[offsets < min_len]
-                if valid.size:
-                    widths = np.asarray(
-                        [reloc_widths.get(int(ro), pointer_size) for ro in valid], dtype=np.int64
-                    )
-                    max_w = int(widths.max())
-                    spans = np.arange(max_w)[None, :]
-                    idx = (valid[:, None] + spans)[spans < widths[:, None]].ravel()
-                    idx = idx[(idx >= 0) & (idx < min_len)]
-                else:
-                    idx = valid
+                for ro in offsets:
+                    if ro >= min_len:
+                        continue
+                    width = reloc_widths.get(ro, pointer_size)
+                    reloc_masked.update(range(ro, min(ro + width, min_len)))
             else:
-                idx = (offsets[:, None] + np.arange(pointer_size)).ravel()
-                idx = idx[(idx >= 0) & (idx < min_len)]
-            if idx.size:
-                reloc_mask[idx] = True
+                for ro in offsets:
+                    reloc_masked.update(range(ro, min(ro + pointer_size, min_len)))
 
     if min_len > 0:
-        byte_diff = diff_mask & ~reloc_mask if reloc_mask is not None else diff_mask
         prologue_len = min(_PROLOGUE_LEN, min_len)
-        prologue_diffs = np.count_nonzero(byte_diff[:prologue_len])
-        body_diffs = np.count_nonzero(byte_diff[prologue_len:])
+        if np is not None:
+            t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
+            c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
+            diff_mask = t_arr != c_arr
+            if reloc_masked is not None:
+                reloc_mask = np.zeros(min_len, dtype=bool)
+                if reloc_masked:
+                    reloc_mask[list(reloc_masked)] = True
+                byte_diff = diff_mask & ~reloc_mask
+            else:
+                byte_diff = diff_mask
+            prologue_diffs = int(np.count_nonzero(byte_diff[:prologue_len]))
+            body_diffs = int(np.count_nonzero(byte_diff[prologue_len:]))
+        else:
+            prologue_diffs = 0
+            body_diffs = 0
+            for i in range(min_len):
+                if reloc_masked is not None and i in reloc_masked:
+                    continue
+                if target_bytes[i] != candidate_bytes[i]:
+                    if i < prologue_len:
+                        prologue_diffs += 1
+                    else:
+                        body_diffs += 1
         byte_score = float(prologue_diffs * _PROLOGUE_WEIGHT + body_diffs)
-        byte_diff_count = int(prologue_diffs + body_diffs)
+        byte_diff_count = prologue_diffs + body_diffs
     else:
         byte_score = 0.0
         byte_diff_count = 0
@@ -999,9 +1003,8 @@ def score_candidate(
     cand_mnems: list[str] | None = None
     target_mnems: list[str] | None = None
     if reloc_offsets is not None:
-        if min_len > 0 and reloc_mask is not None:
-            # byte_diff (diff_mask & ~reloc_mask) was already counted above:
-            # reuse the count instead of recomputing the boolean AND per candidate.
+        if min_len > 0 and reloc_masked is not None:
+            # Unmasked diffs were already counted above: reuse the count.
             reloc_score = float(byte_diff_count)
     else:
         # Heuristic normalization fallback, reusing a pre-computed target. One
@@ -1014,9 +1017,17 @@ def score_candidate(
             norm_target, target_mnems = _normalize_and_mnems_x86_32(target_bytes, cs_arch, cs_mode)
             norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
         if min_len > 0:
-            nt_arr = np.frombuffer(norm_target, dtype=np.uint8, count=min_len)
-            nc_arr = np.frombuffer(norm_cand, dtype=np.uint8, count=min_len)
-            reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
+            if np is not None:
+                nt_arr = np.frombuffer(norm_target, dtype=np.uint8, count=min_len)
+                nc_arr = np.frombuffer(norm_cand, dtype=np.uint8, count=min_len)
+                reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
+            else:
+                reloc_score = float(
+                    sum(
+                        a != b
+                        for a, b in zip(norm_target[:min_len], norm_cand[:min_len], strict=True)
+                    )
+                )
 
     md = get_cs(cs_arch, cs_mode)
     # Reuse mnemonics from pre-computed targets (GA hot path) or the reloc

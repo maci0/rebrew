@@ -1,7 +1,8 @@
 """Core matching and relocation handling logic.
 
 Provides byte-level comparison of compiled bytes against target binary bytes
-with COFF relocation masking, using NumPy vectorization for performance.
+with COFF relocation masking. NumPy lanes go through ``numpy_module`` with a
+scalar fallback so forced-probe tests keep the same bits.
 """
 
 from __future__ import annotations
@@ -17,12 +18,10 @@ lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
-lazy import numpy as np
-
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import binary_fingerprint, preset_module_key, sha256_file
+lazy from rebrew.utils import binary_fingerprint, numpy_module, preset_module_key, sha256_file
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -1166,6 +1165,79 @@ def binding_summary(evidence: list[dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
+def _equal_byte_count(left: bytes | bytearray, right: bytes | bytearray, n: int) -> int:
+    """Count equal bytes in ``left[:n]`` / ``right[:n]``.
+
+    Routes through :func:`rebrew.utils.numpy_module` so tests can force the
+    scalar lane the same way as span merge / ``ne_compare``; when the probe
+    is empty the walk stays bit-identical to the NumPy count.
+    """
+    if n <= 0:
+        return 0
+    np = numpy_module()
+    if np is not None:
+        return int(
+            np.count_nonzero(
+                np.frombuffer(left, dtype=np.uint8, count=n)
+                == np.frombuffer(right, dtype=np.uint8, count=n)
+            )
+        )
+    return sum(a == b for a, b in zip(left[:n], right[:n], strict=True))
+
+
+def _infer_aligned_zero_slots(obj_bytes: bytes, target_bytes: bytes, min_len: int) -> list[int]:
+    """Aligned zero slots in *obj_bytes* whose target dword is nonzero."""
+    align = _RELOC_ALIGNMENT
+    if min_len < align:
+        return []
+    zero_slot = b"\x00" * align
+    np = numpy_module() if align == 4 else None
+    if np is not None:
+        n_dwords = min_len // 4
+        ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
+        tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
+        return (np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist()
+    return [
+        i
+        for i in range(0, min_len - align + 1, align)
+        if obj_bytes[i : i + align] == zero_slot and target_bytes[i : i + align] != zero_slot
+    ]
+
+
+def _masked_equal_count(
+    obj_bytes: bytes,
+    target_bytes: bytes,
+    min_len: int,
+    valid_relocs: list[int],
+    width_by_offset: dict[int, int],
+) -> int:
+    """Count bytes that match or sit under a valid reloc mask."""
+    if min_len <= 0:
+        return 0
+    np = numpy_module()
+    if np is not None:
+        reloc_mask = np.zeros(min_len, dtype=bool)
+        if valid_relocs and not width_by_offset:
+            r_arr = np.asarray(valid_relocs, dtype=np.intp)
+            r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
+            if r_arr.size:
+                for delta in range(4):
+                    pos = r_arr + delta
+                    reloc_mask[pos[pos < min_len]] = True
+        else:
+            for r in valid_relocs:
+                if 0 <= r < min_len:
+                    reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
+        obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
+        target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
+        return int(np.count_nonzero(reloc_mask | (obj_arr == target_arr)))
+    masked: set[int] = set()
+    for r in valid_relocs:
+        if 0 <= r < min_len:
+            masked.update(range(r, min(r + width_by_offset.get(r, 4), min_len)))
+    return sum(1 for i in range(min_len) if i in masked or obj_bytes[i] == target_bytes[i])
+
+
 def smart_reloc_compare(
     obj_bytes: bytes,
     target_bytes: bytes,
@@ -1250,20 +1322,10 @@ def smart_reloc_compare(
             )
         except UnresolvedSymbolError, ValueError, NotImplementedError:
             return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
-        # numpy count (same deferral as the main path below): the Python
+        # Equal-byte count (same probe as the main path below): the Python
         # generator re-walked every resolved byte of large xtensa objects.
-
         _common = min(len(resolved), len(target_bytes))
-        count = (
-            int(
-                np.count_nonzero(
-                    np.frombuffer(resolved, dtype=np.uint8, count=_common)
-                    == np.frombuffer(target_bytes, dtype=np.uint8, count=_common)
-                )
-            )
-            if _common
-            else 0
-        )
+        count = _equal_byte_count(resolved, target_bytes, _common)
         return resolved == target_bytes, count, max(len(resolved), len(target_bytes)), [], []
 
     min_len = min(len(obj_bytes), len(target_bytes))
@@ -1438,19 +1500,7 @@ def smart_reloc_compare(
         and min_len >= _RELOC_ALIGNMENT
         and b"\x00" * _RELOC_ALIGNMENT in obj_bytes[:min_len]
     ):
-        if _RELOC_ALIGNMENT == 4:
-            n_dwords = min_len // 4
-            ou4 = np.frombuffer(obj_bytes, dtype="<u4", count=n_dwords)
-            tu4 = np.frombuffer(target_bytes, dtype="<u4", count=n_dwords)
-            valid_relocs.extend((np.flatnonzero((ou4 == 0) & (tu4 != 0)) * 4).tolist())
-        else:
-            zero_slot = b"\x00" * _RELOC_ALIGNMENT
-            for i in range(0, min_len - _RELOC_ALIGNMENT + 1, _RELOC_ALIGNMENT):
-                if (
-                    obj_bytes[i : i + _RELOC_ALIGNMENT] == zero_slot
-                    and target_bytes[i : i + _RELOC_ALIGNMENT] != zero_slot
-                ):
-                    valid_relocs.append(i)
+        valid_relocs.extend(_infer_aligned_zero_slots(obj_bytes, target_bytes, min_len))
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
     ambiguous_offsets: set[int] = set()
@@ -1514,34 +1564,14 @@ def smart_reloc_compare(
                     z = b"\x00" * (end - r)
                     o_buf[r:end] = z
                     t_buf[r:end] = z
-        if o_buf == t_buf:
-            match_count = min_len
-        else:
-            match_count = int(
-                np.count_nonzero(
-                    np.frombuffer(o_buf, dtype=np.uint8) == np.frombuffer(t_buf, dtype=np.uint8)
-                )
-            )
+        match_count = min_len if o_buf == t_buf else _equal_byte_count(o_buf, t_buf, min_len)
     else:
-        # Vectorized comparison: build a boolean relocation mask and use NumPy
-        # for the byte-level match instead of a Python-level per-byte loop.
-        reloc_mask = np.zeros(min_len, dtype=bool)
-        if valid_relocs and not width_by_offset:
-            r_arr = np.asarray(valid_relocs, dtype=np.intp)
-            r_arr = r_arr[(r_arr >= 0) & (r_arr < min_len)]
-            if r_arr.size:
-                for delta in range(4):
-                    pos = r_arr + delta
-                    reloc_mask[pos[pos < min_len]] = True
-        else:
-            for r in valid_relocs:
-                if 0 <= r < min_len:
-                    reloc_mask[r : min(r + width_by_offset.get(r, 4), min_len)] = True
-
-        obj_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=min_len)
-        target_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
-        match_mask = reloc_mask | (obj_arr == target_arr)
-        match_count = int(np.count_nonzero(match_mask))
+        # Masked compare: NumPy lanes when the shared probe is live, else the
+        # scalar walk tests force via ``numpy_module`` (same contract as
+        # span merge / ``ne_compare``).
+        match_count = _masked_equal_count(
+            obj_bytes, target_bytes, min_len, valid_relocs, width_by_offset
+        )
 
     has_mismatch = match_count < min_len
     masked_match = (

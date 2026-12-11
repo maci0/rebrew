@@ -942,6 +942,10 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
     n = len(vas)
     if n == 0:
         return []
+    if len(sizes) != n:
+        # Match the scalar ``zip(..., strict=True)`` contract before the
+        # NumPy path can raise a less specific IndexError on a boolean index.
+        raise ValueError("vas and sizes must have the same length")
     if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
         np = numpy_module()
         if np is not None:
