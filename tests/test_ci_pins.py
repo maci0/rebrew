@@ -6001,6 +6001,26 @@ unshare() {
         rules = _pyproject_text().split("[tool.ty.rules]", 1)[1].split("[tool.ty.analysis]", 1)[0]
         assert 'division-by-zero = "error"' in rules
         assert 'disjoint-cast = "error"' in rules
+        for rule in (
+            "blanket-ignore-comment",
+            "deprecated",
+            "invalid-ignore-comment",
+            "redundant-cast",
+            "redundant-condition",
+            "renamed-rule-in-ignore-comment",
+            "unknown-rule-in-ignore-comment",
+            "unused-ignore-comment",
+            "mismatched-newtype-name",
+            "mismatched-paramspec-name",
+            "mismatched-typevar-name",
+            "mismatched-typevartuple-name",
+            "possibly-missing-submodule",
+            "redundant-final-classvar",
+            "single-overload",
+            "suspicious-type-is-narrowing",
+            "useless-overload-body",
+        ):
+            assert f'{rule} = "error"' in rules, rule
 
     def test_types_preflights_the_similarity_group(self) -> None:
         """scoring.py imports rapidfuzz/resembl, both typed: silence would hide a real gap."""

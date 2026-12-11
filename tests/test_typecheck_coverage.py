@@ -415,9 +415,26 @@ class TestTyScope:
         assert not dupes, f"duplicate [tool.ty.src] include entries: {dupes}"
 
     def test_ty_rules_keep_default_severities(self) -> None:
-        """Only the two promoted defect rules override ty's default severities."""
+        """Only the promoted defect/dead-code rules override ty's defaults."""
         config = _pyproject()
         assert config["tool"]["ty"]["rules"] == {
+            "blanket-ignore-comment": "error",
+            "deprecated": "error",
             "division-by-zero": "error",
             "disjoint-cast": "error",
+            "invalid-ignore-comment": "error",
+            "mismatched-newtype-name": "error",
+            "mismatched-paramspec-name": "error",
+            "mismatched-typevar-name": "error",
+            "mismatched-typevartuple-name": "error",
+            "possibly-missing-submodule": "error",
+            "redundant-cast": "error",
+            "redundant-condition": "error",
+            "redundant-final-classvar": "error",
+            "renamed-rule-in-ignore-comment": "error",
+            "single-overload": "error",
+            "suspicious-type-is-narrowing": "error",
+            "unknown-rule-in-ignore-comment": "error",
+            "unused-ignore-comment": "error",
+            "useless-overload-body": "error",
         }

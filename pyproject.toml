@@ -790,6 +790,35 @@ extra-paths = ["tests"]
 # passes a real _FakeClient stand-in).
 division-by-zero = "error"
 disjoint-cast = "error"
+# Suppression-hygiene and dead-code rules promoted to error (verified
+# tree-clean with `--error <rule>` on src/, tools/, and the checked
+# tests): a blanket `ty: ignore` silences a whole line, an unused or
+# malformed ignore hides a stale finding, and a redundant cast or
+# always-truthy condition is dead defect surface. `--error-on-warning`
+# already blocks warnings; pinning error here keeps them blocking if
+# that flag is ever dropped.
+blanket-ignore-comment = "error"
+deprecated = "error"
+invalid-ignore-comment = "error"
+redundant-cast = "error"
+redundant-condition = "error"
+renamed-rule-in-ignore-comment = "error"
+unknown-rule-in-ignore-comment = "error"
+unused-ignore-comment = "error"
+# Naming/overload/narrowing warn rules promoted to error (verified
+# tree-clean on the same scope): a mismatched TypeVar/NewType name
+# lies to readers, a single overload or empty overload body is a
+# broken contract, and a suspicious `type(...) is` narrowing narrows
+# to nothing.
+mismatched-newtype-name = "error"
+mismatched-paramspec-name = "error"
+mismatched-typevar-name = "error"
+mismatched-typevartuple-name = "error"
+possibly-missing-submodule = "error"
+redundant-final-classvar = "error"
+single-overload = "error"
+suspicious-type-is-narrowing = "error"
+useless-overload-body = "error"
 
 [tool.ty.analysis]
 # ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not
