@@ -843,7 +843,10 @@ def delete_metadata_entries(
     key_index = build_metadata_key_index(doc)
     removed = 0
     for module, va in targets:
-        va_int = int(va)
+        # type() rejects bool: int(True) is 1 and would delete MODULE.0x1.
+        if type(va) is not int:
+            raise ValueError(f"delete target VA must be an int, got {va!r}")
+        va_int = va
         norm_mod = unicodedata.normalize("NFC", str(module))
         toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
         if toml_key not in doc:
@@ -924,7 +927,9 @@ def canonical_va_key(va: Any) -> Any:
                 return int(va, 16)
             except ValueError:
                 pass
-    elif isinstance(va, int):
+    elif type(va) is int:
+        # type() rejects bool: isinstance(True, int) is true and would
+        # collapse a corrupt JSON ``true`` onto VA 1 alongside a real 0x1.
         return va
     elif not isinstance(va, str):
         return str(va)

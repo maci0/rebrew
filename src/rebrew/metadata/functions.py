@@ -612,21 +612,15 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
 
         return validate_binding_history(value)
     if key == "size":
-        if isinstance(value, bool):
-            raise ValueError(f"size must be an int, got {value!r}")
-        if isinstance(value, int):
-            if value < 0:
-                raise ValueError(f"size must be non-negative, got {value!r}")
-            return value
-        if isinstance(value, str):
-            try:
-                size = parse_int_literal(value.strip())
-            except ValueError:
-                raise ValueError(f"size must be an int, got {value!r}") from None
-            if size < 0:
-                raise ValueError(f"size must be non-negative, got {value!r}")
-            return size
-        raise ValueError(f"size must be an int, got {value!r}")
+        # Same coercion as data size / as_metadata_int: accept integral
+        # floats (``12.0``), reject bool and truncated ``12.9``.
+        try:
+            size = as_metadata_int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"size must be an int, got {value!r}") from exc
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {value!r}")
+        return size
     if key == "status":
         if not isinstance(value, str):
             raise ValueError(f"status must be str, got {type(value).__name__}")
@@ -646,15 +640,10 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
     if key == "blocker_delta":
         # A byte delta is a magnitude (as ``rebrew blocker set --delta``
         # enforces): a negative renders as a ``-5B diff`` quick-win in
-        # batch/todo and clamps to 0 only in coverage. Refuse it like
-        # ``size``, bool included (``True`` would store as a 1-byte delta).
-        if isinstance(value, bool):
-            raise ValueError(f"blocker_delta must be an int, got {value!r}")
-        if isinstance(value, int):
-            if value < 0:
-                raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
-            return value
-        if isinstance(value, str):
+        # batch/todo and clamps to 0 only in coverage. Refuse bool
+        # (``True`` would store as a 1-byte delta) and truncated floats;
+        # non-numeric strings stay strings (``blocker_delta`` is int|str).
+        if type(value) is str:
             try:
                 parsed = parse_int_literal(value.strip())
             except ValueError:
@@ -662,7 +651,13 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
             if parsed < 0:
                 raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
             return parsed
-        raise ValueError(f"blocker_delta must be an int, got {value!r}")
+        try:
+            parsed = as_metadata_int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"blocker_delta must be an int, got {value!r}") from exc
+        if parsed < 0:
+            raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
+        return parsed
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
     if key == "updated_at":

@@ -311,9 +311,17 @@ def execute_sync(
         if create_functions:
             from typing import cast
 
+            from rebrew.utils import try_parse_int
+
             # Only the functions the pull created a stub for: a touched global
             # is data, and a touched existing function is already defined.
-            touched = sorted(int(v) for v in cast("list[Any]", result.get("created_vas") or []))
+            # try_parse_int: bare int() truncates 0x401000.5 and turns True
+            # into VA 1, then create-function would land at the wrong address.
+            touched = sorted(
+                va
+                for v in cast("list[Any]", result.get("created_vas") or [])
+                if (va := try_parse_int(v)) is not None
+            )
             if touched:
                 program_path = resolve_program_path(cfg)
                 ops = [

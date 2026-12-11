@@ -1254,7 +1254,9 @@ _ARRAY_SUFFIX_RE = re.compile(r"\[\s*((?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)\s*\]")
 
 def _bound_value(bound: int | str | None) -> int | None:
     """One array dimension as a nonnegative count, or None when it is not constant."""
-    if isinstance(bound, int):
+    # type() rejects bool: isinstance(True, int) would treat a corrupt
+    # True bound as one element and invent a sized extent.
+    if type(bound) is int:
         value = bound
     elif isinstance(bound, str):
         try:
@@ -1476,7 +1478,9 @@ def estimate_type_size(type_str: str) -> int:
             # unfoldable bound (a name, a negative, a literal past
             # signed-int range left as a string) is unknown extent, not
             # one pointer. A folded 0 keeps the one-pointer extent.
-            if not isinstance(bound, int) or bound < 0:
+            # type() rejects bool: isinstance(True, int) would multiply
+            # by 1 and invent a sized pointer array.
+            if type(bound) is not int or bound < 0:
                 return 0
             if bound > 0:
                 count *= bound
@@ -1496,7 +1500,8 @@ def estimate_type_size(type_str: str) -> int:
         # the folder could not price. Zero is the unknown answer here,
         # matching ``c_type_size`` below. A folded 0 keeps the flexible
         # ``T[0]`` one-element extent.
-        if not isinstance(bound, int) or bound < 0:
+        # type() rejects bool: isinstance(True, int) would multiply by 1.
+        if type(bound) is not int or bound < 0:
             return 0
         if bound > 0:
             count *= bound

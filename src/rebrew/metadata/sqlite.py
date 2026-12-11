@@ -2040,7 +2040,9 @@ def verify_backup_manifest(bundle: Path) -> list[str]:
         rel = entry.get("path")
         size = entry.get("size")
         digest = entry.get("sha256")
-        if not isinstance(rel, str) or not isinstance(size, int) or not isinstance(digest, str):
+        # type() rejects bool: isinstance(True, int) would treat JSON true as
+        # a 1-byte file and accept a crafted 1-byte payload as verified.
+        if not isinstance(rel, str) or type(size) is not int or not isinstance(digest, str):
             raise MetadataStorageError(f"{manifest}: corrupt backup manifest: entry is incomplete")
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             raise MetadataStorageError(f"{manifest}: corrupt backup manifest: unsafe path {rel!r}")
@@ -2859,7 +2861,9 @@ def _manifest_digests(
         if not isinstance(entry, dict):
             return None
         rel, size, digest = entry.get("path"), entry.get("size"), entry.get("sha256")
-        if not isinstance(rel, str) or not isinstance(size, int) or not isinstance(digest, str):
+        # type() rejects bool: isinstance(True, int) would treat JSON true as
+        # size 1 and reuse a corrupt generation as matching.
+        if not isinstance(rel, str) or type(size) is not int or not isinstance(digest, str):
             return None
         rows.append((rel, size, digest))
     return tuple(sorted(rows))
