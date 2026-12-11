@@ -7,7 +7,7 @@ Turbo C 2.0 (1988) and Turbo C++ 3.1 (1992): classic 16-bit DOS game compilers (
 
 **Probe3 workaround:** after preprocessor errors, the Turbo C 2.0 run used a
 pre-resolved, directive-free source variant. The wrapper invokes `TCC.EXE`
-without setting `PATH=C:\BIN`. The [Probe16 investigation](#probe16-tc-20-depth-verified)
+without setting `PATH=C:\BIN`. The [Probe16 investigation](#probe16-tc-2-0-depth-verified)
 isolated the failing directive.
 
 ## Prologue & frame pointer

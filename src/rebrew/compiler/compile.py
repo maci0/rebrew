@@ -417,7 +417,7 @@ def resolve_compiler_env(
 
     Returns:
         Tuple of (cl_cmd, inc_dir, msvc_env, compile_cache) where compile_cache
-        may be None if the cache database cannot be opened.
+        may be None if opening the configured cache store raises ``OSError``.
 
     """
     # shlex.join, not " ".join: consumers re-split with safe_shlex_split, and a

@@ -35,7 +35,7 @@ ReconDB is a private signature collection. With access, clone release
 release from 3.0.0 still loads. A Rebrew source checkout finds a sibling
 `../recondb`; for a wheel install or a checkout elsewhere, set
 `REBREW_FLIRT_SIGS_DIR` to an absolute directory path. An invalid directory
-fails the scan. See [configuration](CONFIG.md#paths--overlays).
+fails the scan. See [configuration](CONFIG.md#paths-overlays).
 
 `rebrew library scan-signatures` scans the shared collection plus the
 project's `flirt_sigs/`. `rebrew library init-signatures --matched-only` copies

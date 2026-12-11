@@ -5,9 +5,9 @@
 Packaged profiles and image pins: [vendored manifest](../src/rebrew/compiler/toolchains.json).
 
 - [Execution backends](#compile-backends) and [image builds](#toolchain-standardization-docker-first)
-- [Compiler detection](#toolchain-detection-doctor-alignment-check) and [registry extensions](#extending-the-registry-third-party--project-local-toolchains)
-- [MSVC matrix](#the-msvc-10110-matrix) and [16-bit Windows builds](#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching)
-- [Disassemblers and decompilers](#disassemblers--decompilers) and [function discovery](#function-discovery)
+- [Compiler detection](#toolchain-detection-doctor-alignment-check) and [registry extensions](#extending-the-registry-third-party-project-local-toolchains)
+- [MSVC matrix](#the-msvc-1-0-11-0-matrix) and [16-bit Windows builds](#16-bit-windows-ne-binaries-native-parsing-disassembly-byte-matching)
+- [Disassemblers and decompilers](#disassemblers-decompilers) and [function discovery](#function-discovery)
 
 ## Compile backends
 
@@ -560,18 +560,18 @@ style per profile). Notes on the families documented here:
 
 - `msvc-6.0`: image `rebrew/msvc:6.0-win32`, MSVC 6.0 under wine from the
   sha256-pinned archaic-msvc `msvc600` tarball, CL.EXE 12.00.8168.
-- The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-10110-matrix))
+- The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-1-0-11-0-matrix))
   list selected classic-line profiles; the registry also includes variants
   such as `msvc-6.0-sp5-pp` and newer profiles such as `msvc-12.0-u4`. Each
   image `rebrew/msvc:<version>-<arch>` and its `rebrew toolchain vendor`
   source tree use the same SHA-256-pinned source archive.
-- `msvc-1.52`: see [16-bit Windows NE builds](#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching).
+- `msvc-1.52`: see [16-bit Windows NE builds](#16-bit-windows-ne-binaries-native-parsing-disassembly-byte-matching).
 - `delphi-1.0`: DOSBox; image `rebrew/delphi:1.0-win16`; a containerized
   compile produces a genuine NE 6.01 executable.
 - `mingw-16.2.0`/`mingw-14.2.0`: MinGW-w64 i686; images
   `rebrew/mingw:16.2.0-win32` / `rebrew/mingw:14.2.0-win32`. The driver is a
   Windows PE binary, so the image's wrapper runs it under wine.
-- `gcc-*` and `clang-*` ELF images: see [ELF/x86_64 profiles](#elfx86_64-profiles).
+- `gcc-*` and `clang-*` ELF images: see [ELF/x86_64 profiles](#elf-x86-64-profiles).
 - `watcom-2.0-win32`: Open Watcom 2.0 x86 32-bit, image
   `rebrew/watcom:2.0-win32` (native Linux `wcc386`; the image path is the
   compile path). `watcom-2.0-win16`: Open Watcom 2.0 `wcc`, 16-bit DOS,
@@ -1302,7 +1302,7 @@ short-circuits with a notice and exits 2. In the recorded SkiFree run, the
 `msvc-1.52` image compiled all 137 functions with zero `COMPILE_ERROR` results.
 
 For Delphi applications such as `holiday.exe`, see
-[Delphi 1.0 builds](#delphi-10-16-bit-ne-whole-program-builds) for the Pascal
+[Delphi 1.0 builds](#delphi-1-0-16-bit-ne-whole-program-builds) for the Pascal
 whole-program workflow and C comparison limits.
 
 ---

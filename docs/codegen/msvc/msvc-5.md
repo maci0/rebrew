@@ -75,7 +75,7 @@ family by linker version.  VC 2.0–4.2 linkers write no Rich header.
 ## 100% unique to this version
 
 - **FP constant adds via `fsub`/`fsubr`**: see the [FP examples and
-  their negated constants](#fpu--sse) for the distinction from VC 6.0.
+  their negated constants](#fpu-sse) for the distinction from VC 6.0.
 - **Shared with VC 6.0 (era markers, not 5.0-only):** the unsigned-div
   magic tail `mov eax,edx; shr eax,N` (`8b c2 c1 e8 N`, or `d1 e8` for
   shift 1); VC 7.0+ emits `shr edx,N; mov eax,edx` (`c1 ea N 8b c2`);

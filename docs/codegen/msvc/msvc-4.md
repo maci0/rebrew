@@ -121,7 +121,7 @@ VC 4.1 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
 ## Probe16: 64-bit division: verified
 
 - No VC 2.0/4.x i64 rows for Probe16;
-  [Probe30](#probe30-round-30-era-markers-41) covers VC 2.0/4.1
+  [Probe30](#probe30-round-30-era-markers-4-1) covers VC 2.0/4.1
   conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
 
 ## Probe17: conventions + allocator behaviors

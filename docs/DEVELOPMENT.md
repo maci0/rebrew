@@ -37,9 +37,9 @@ those owners before changing their transitives. The unrelated PyPI package
    conversion.
    - Callbacks unit tests invoke directly must guard every new option with
      `option_default(x, None)` from `rebrew.cli` (see `init.py`).
-   - Closures re-entering a callback (e.g. `rebrew.matching.cli._retest` in
-     watch mode) must forward **every** CLI param explicitly; a missing one
-     leaks as a truthy `OptionInfo`.
+   - Closures that re-enter a callback (for example the watch-mode `_retest`
+     nested in `matching/cli.py`) must forward every CLI param explicitly; a
+     missing one leaks as a truthy `OptionInfo`.
 3. **Console capture follows the selected stream.** The shared `rebrew.utils`
    console resolves the current stderr at write time, so `capsys` and
    `CliRunner` capture it; an explicit `file=` fixes another destination.
@@ -175,4 +175,4 @@ make all    # lint+coverage floor (full test suite under slipcover)+cli-contract
 
 The `score_candidate` profile, target precomputation contract
 (`TestPrecomputedTarget`) and rejected vectorization experiment:
-[PERFORMANCE.md](PERFORMANCE.md#ga-scoring-hot-loop-score_candidate).
+[PERFORMANCE.md](PERFORMANCE.md#ga-scoring-hot-loop-score-candidate).

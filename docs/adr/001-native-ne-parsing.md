@@ -41,6 +41,6 @@ function discovery, and Rebrew used to reject the format
   built-in `omf16` parser decodes both OMF dialects (objconv crashes on
   them). Commands then were `test`, `verify` and `match flags`, Docker-only
   under [ADR-008](008-docker-only-execution.md). See [ADR-032](032-experimental-unshare.md)
-  for backend selection and [16-bit Windows NE](../TOOLCHAIN.md#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching)
+  for backend selection and [16-bit Windows NE](../TOOLCHAIN.md#16-bit-windows-ne-binaries-native-parsing-disassembly-byte-matching)
   for current commands. Delphi's Borland ABI stays unmatchable in this
   workflow; those functions are documented as blockers.

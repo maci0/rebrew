@@ -6358,7 +6358,7 @@ scratch without crossing projects. Internal environment overrides:
 
 Identify library code, inspect archives, and manage per-subtree compiler
 overrides. Preset contents and precedence:
-[per-library overrides](TOOLCHAIN.md#per-library-overrides-rebrew-librariestoml).
+[per-library overrides](TOOLCHAIN.md#per-library-overrides-rebrew-libraries-toml).
 
 
 | Operation | Purpose |
@@ -8408,7 +8408,7 @@ not enforced rules). `--min-lines` selects files with at least N lines
 ## Examples
 
 Workflows: [Getting started](GETTING_STARTED.md),
-[matching and verification](WORKFLOW.md), [project CI](CI.md#project--workspace-ci).
+[matching and verification](WORKFLOW.md), [project CI](CI.md#project-workspace-ci).
 Each command section lists its options and details.
 
 ## Internal Modules

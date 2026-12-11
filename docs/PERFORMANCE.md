@@ -2,20 +2,20 @@
 
 Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
-- [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
-- [Whole-repository review of 6.95.0](#whole-repository-review-of-6950)
-- [Guild command measurements](#guild-command-review-post-6940)
-- [Report rendering and status](#report-rendering-status-and-the-release-api-check-post-6940)
-- [Test feedback and regression gates](#test-feedback-after-6940-2026-11-30)
+- [Whole-repository review of 6.99.0](#whole-repository-review-of-6-99-0)
+- [Whole-repository review of 6.95.0](#whole-repository-review-of-6-95-0)
+- [Guild command measurements](#guild-command-review-post-6-94-0)
+- [Report rendering and status](#report-rendering-status-and-the-release-api-check-post-6-94-0)
+- [Test feedback and regression gates](#test-feedback-after-6-94-0-2026-11-30)
 - [Whole-repository review](#whole-repository-review-2026-11-29)
 - [Twenty command and workload profiling rounds](#twenty-command-and-workload-profiling-rounds-2026-11-30)
 - [Source rename batch](#source-rename-batch)
 - [Earlier CLI and source measurements](#rebrew-status-on-guild-rebrew-2026-11-24)
 - [Ten CPU-time microbenchmarks](#ten-cpu-time-microbenchmarks-2026-10-29)
-- [6.7.0 review follow-ups](#hot-path-review-follow-ups-670)
-- [6.6.0 independent load reviews](#independent-hot-path-load-reviews-2026-10-28-660)
-- [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-650)
-- [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
+- [6.7.0 review follow-ups](#hot-path-review-follow-ups-6-7-0)
+- [6.6.0 independent load reviews](#independent-hot-path-load-reviews-2026-10-28-6-6-0)
+- [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-6-5-0)
+- [Dashboard wire measurements](#dashboard-first-paint-bootstrap-api-functions)
 - [Idempotency](#idempotency)
 
 ## Whole-repository review of 6.99.0

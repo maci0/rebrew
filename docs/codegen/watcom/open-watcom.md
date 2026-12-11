@@ -162,7 +162,7 @@ in `out12/watcom-2.0-win16/sw16.obj` (native `wcc`).
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 conventions (A2/A8)**: 16-bit `wcc` `__fastcall` = **`ax,dx,bx` (3 register args, 4th on the stack)**; the [commercial 32-bit follow-up](#probe26-r-commercial-watcom-105-fleet-gap-round) verifies the separate four-register convention through `#pragma aux`; struct returns use **PSI** (`lea si,[bp-6]` + `movsw` copy, ptr in SI).  See RULES.md A2/A8.
+- **Probe17 conventions (A2/A8)**: 16-bit `wcc` `__fastcall` = **`ax,dx,bx` (3 register args, 4th on the stack)**; the [commercial 32-bit follow-up](#probe26-r-commercial-watcom-10-5-fleet-gap-round) verifies the separate four-register convention through `#pragma aux`; struct returns use **PSI** (`lea si,[bp-6]` + `movsw` copy, ptr in SI).  See RULES.md A2/A8.
 
 ## Probe22: guild-rule verification (round 19)
 

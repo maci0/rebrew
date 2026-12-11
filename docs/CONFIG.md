@@ -9,7 +9,7 @@ such as `[metadata]` and `address_comments` fail.
 
 - [Target settings and defaults](#what-the-config-loader-provides)
 - [Compiler](#compiler-configuration), [linker](#linker-settings-link), and [cache](#compile-cache-backend)
-- [Metadata storage](#metadata-storage) and [lint style](#lint-style-projectlint)
+- [Metadata storage](#metadata-storage) and [lint style](#lint-style-project-lint)
 - [Environment variables](#environment-variables) and [configuration editor](#config-editor-rebrew-cfg)
 
 ## `rebrew-project.toml` (Project Root)
@@ -311,7 +311,7 @@ Other profiles carry their own axis sets (`msvc-1.52` 16-bit, `watcom-2.0-win32`
 15-axis `msvc-7.0` set. Any other profile takes the default set of its spec's `flags_style`:
 the `msvc-6.0` axes for MSVC style, the GCC axes for posix style (but `rebrew match flags`
 refuses a posix profile with no registered flag set; see
-[`rebrew.flag_sets`](TOOLCHAIN.md#extending-the-registry-third-party--project-local-toolchains)).
+[`rebrew.flag_sets`](TOOLCHAIN.md#extending-the-registry-third-party-project-local-toolchains)).
 
 Flag axes are synced from [decomp.me](https://github.com/decompme/decomp.me) via `tools/sync_decomp_flags.py`.
 See [flag sweep tiers](FLAG_SWEEP_TIERS.md) for search sizes and defaults.
