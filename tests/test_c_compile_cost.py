@@ -288,16 +288,15 @@ def test_compare_interleaves_both_sides_after_an_untimed_compile(
             )
         ),
     ]
-    assert rows == [
-        {
-            "source": "src/x.c",
-            "mode": "-O0",
-            "baseline_cpu_seconds": 0.237,
-            "cpu_seconds": 0.236,
-            "baseline_cpu_samples_seconds": [0.237, 0.33, 0.31, 0.30, 0.32],
-            "cpu_samples_seconds": [0.33, 0.31, 0.236, 0.32, 0.30],
-        }
-    ]
+    assert rows[0]["compiler"] == c_compile_cost.compiler_identity(c_compile_cost.pinned_cc())
+    assert {k: v for k, v in rows[0].items() if k != "compiler"} == {
+        "source": "src/x.c",
+        "mode": "-O0",
+        "baseline_cpu_seconds": 0.237,
+        "cpu_seconds": 0.236,
+        "baseline_cpu_samples_seconds": [0.237, 0.33, 0.31, 0.30, 0.32],
+        "cpu_samples_seconds": [0.33, 0.31, 0.236, 0.32, 0.30],
+    }
     assert growth_report(rows) == []
 
 

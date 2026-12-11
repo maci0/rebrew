@@ -25,6 +25,7 @@ sources into DIR.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import os
 import resource
@@ -224,6 +225,37 @@ def pinned_cc() -> str:
     return cc
 
 
+def compiler_identity(cc: str) -> str:
+    """Identity of the compiler binary *cc* (resolved path + digest + first line).
+
+    The ``--check`` verdict is child CPU of both sides in one run on
+    one compiler, so the two sides never disagree about it — but a
+    saved or printed baseline price read elsewhere (another host, a
+    later run after a ``/usr/bin/gcc`` repoint) silently becomes a
+    different compiler's rate. Record the identity beside every row
+    (mirroring ``compiler/unshare.py``'s ``cc``/``ccsha256`` manifest
+    lines) so a reader can see which binary priced the figure; an
+    unreadable binary reads ``unreadable`` rather than failing the
+    timing run over provenance alone.
+    """
+    try:
+        resolved = str(Path(cc).resolve())
+    except OSError:
+        resolved = cc
+    try:
+        digest = hashlib.sha256(Path(cc).resolve().read_bytes()).hexdigest()
+    except OSError:
+        digest = "unreadable"
+    try:
+        version = subprocess.run(
+            [cc, "--version"], capture_output=True, text=True, check=False, timeout=10
+        )
+        first_line = (version.stdout or "").splitlines()[0] if version.returncode == 0 else ""
+    except OSError, subprocess.SubprocessError:
+        first_line = ""
+    return f"{resolved} sha256={digest} version={first_line or 'unknown'}"
+
+
 def shipped_sources() -> list[Path]:
     return sorted(_ROOT.glob("src/**/*.c"))
 
@@ -348,8 +380,12 @@ def compare(baseline_dir: Path) -> list[dict[str, Any]]:
 
     Each side compiles once untimed (the first compile of a run also pays the
     cold page cache), then once per round, the two alternating which goes
-    first so neither always meets the other's cache state.
+    first so neither always meets the other's cache state. Every row
+    carries :func:`compiler_identity` of the binary that timed it, so a
+    figure read outside this run names its compiler instead of passing
+    as the shipped helper's rate on any host.
     """
+    identity = compiler_identity(pinned_cc())
     rows: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="c-compile-cost-") as raw:
         tmp = Path(raw)
@@ -370,6 +406,7 @@ def compare(baseline_dir: Path) -> list[dict[str, Any]]:
                     {
                         "source": rel,
                         "mode": mode,
+                        "compiler": identity,
                         "baseline_cpu_seconds": min(cpu["baseline"]),
                         "cpu_seconds": min(cpu["current"]),
                         "baseline_cpu_samples_seconds": cpu["baseline"],
@@ -593,7 +630,7 @@ def main() -> int:
     for row in rows:
         print(
             f"{row['source']} {row['mode']} cpu {row['baseline_cpu_seconds']:.3f}s (baseline copy)"
-            f" -> {row['cpu_seconds']:.3f}s"
+            f" -> {row['cpu_seconds']:.3f}s  [{row.get('compiler', 'compiler identity not recorded')}]"
         )
     try:
         blocked = growth_report(rows, max_growth=args.max_growth)
