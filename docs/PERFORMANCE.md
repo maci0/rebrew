@@ -27,7 +27,7 @@ production cache hit rates are unknown.
 | Surface | Entry points and scale |
 | --- | --- |
 | CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
-| Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 40 rows and append 500. |
+| Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 100 rows and append 100 (25-row slices). |
 | Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. The Go jobs service moved out of this repo in 6.98.0. |
 | Compilation and integrations | CMake and objdiff drivers, local compiler profiles, Docker/Podman/unshare, remote compile, metadata TOML/SQLite and optional PostgreSQL, Ghidra/BinSync, and optional model seeding. The Linux C namespace helper was built with the host compiler. There is no native GUI. |
 | Developer and release | `make test-one`, `test`, `coverage`, `pr-check`, wheel, sdist, SBOM and provenance targets. Inspected lint, tests, platforms, pre-commit, packaging, CLI contract and toolchain sync in the two workflow files. |
@@ -2910,24 +2910,25 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9976 bytes br-11 against 11481 gzip-9. HTML shell and `/app.js` are
+measures 9940 bytes br-11 against 11453 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3564 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2950).
+Shell HTML (zstd-19): 3562 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2947).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
-string contents pass through unchanged, and the newline after a line
-ending in `;`, `{` or `,` goes with them), and the
+string contents pass through unchanged; spaces after a closing quote and
+before `{=:`, and the newline after a line ending in `;`, `{` or `,`, go
+with them), and the
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; source stays
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). At this checkpoint both entry assets
-totaled 11170 bytes zstd / 9976 br / 11481 gzip, excluding the lazy
-`/views.js` chunk (4135 zstd / 3625 br): the Sections/Globals/History
+totaled 11151 bytes zstd / 9940 br / 11453 gzip, excluding the lazy
+`/views.js` chunk (4130 zstd / 3609 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
 open-contents rules. It is fetched on first intent only: lazy-tab hover
@@ -2945,9 +2946,9 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11481 of 13600 budgeted body bytes, leaving 2119 (zstd 2430, br
-3624). With measured response headers (641 shell, 673 `/app.js`, each
-including `Server-Timing`) the two entry responses total 12708 bytes, 1892
+Gzip uses 11453 of 13600 budgeted body bytes, leaving 2147 (zstd 2449, br
+3660). With measured response headers (641 shell, 673 `/app.js`, each
+including `Server-Timing`) the two entry responses total about 12680 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
 asset. `test_cold_flight_fits_the_window_against_measured_headers` counts

@@ -1064,7 +1064,9 @@ class TestHandle:
         assert VIEWS_JS_URL not in html
         assert 'fetchpriority="high"' in html
         assert "content-visibility:auto" in html
-        assert "const $=" in js
+        # $ is published on globalThis for the lazy /views.js module import
+        # (classic const would be invisible across that boundary).
+        assert "{$:(id)=>" in js
         assert '<main id="main" tabindex="-1">' in body
         assert 'href="#main"' in body
         assert "Skip to content" in body
@@ -1129,10 +1131,14 @@ class TestHandle:
         assert 'aria-label="Reload and retry"' in body
         assert 'id="reload"' in body  # re-reads the coverage documents without a page reload
         # A reload drops the previous boot's loaded marks, else a revisited view keeps stale rows.
-        assert "viewLoaded[name] =false" in js
+        assert "viewLoaded[name]=false" in js
         # The reset covers every view only if both lists name the same views;
-        # a view in one only would never load again.
-        assert _js_list(body, "VIEWS") == _js_list(body, "viewLoaded")
+        # a view in one only would never load again. viewLoaded rides
+        # Object.assign (for the lazy chunk), not a const binding.
+        views = _js_list(body, "VIEWS")
+        loaded = re.search(r"viewLoaded:\{([^}]+)\}", js)
+        assert loaded, "viewLoaded object literal not found"
+        assert views == sorted(re.findall(r"(\w+):", loaded.group(1)))
         assert "border:1px solid #767676" in body  # WCAG 1.4.11 non-text contrast
         assert "#ccc" not in body
         assert ".s-EXACT" in html  # same marks as the report
@@ -1189,7 +1195,7 @@ class TestHandle:
         # sentence ("No functions for this target yet. Match work, run ..." read as two).
         assert "No functions recorded for this target yet" in body
         # An empty result says whether the filters or the target emptied it.
-        assert '(filtered?" match" :" yet")' in body
+        assert '(filtered?" match":" yet")' in body
         assert "setGlobalsEmptyMessage" in body
         assert "setFunctionsEmptyMessage" in body
         assert 'id="retry-summary"' in body
@@ -2989,12 +2995,18 @@ class TestEncodingNegotiation:
             "const r = /[/] =/g;\n"
             "function f() { return /a b/; }\n"
             "let q = a / b;\n"
+            'let s = "a" + "b";\n'
+            "let t = x ? y : z;\n"
+            "if (ok) { return 1; }\n"
         )
         wire = script_for_wire(source)
         assert '"x = y, z"' in wire
         assert "/[/] =/g" in wire
         assert "return /a b/" in wire
         assert "let a=" in wire
+        assert '"a"+"b"' in wire
+        assert "x?y:z" in wire
+        assert "if (ok){" in wire
         assert script_for_wire(wire) == wire
 
     # ids name only the encoding: the default "<accept>-<expected_body>" form
@@ -3003,7 +3015,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11170), ("br", 9976), ("gzip", None)],
+        [("zstd", 11151), ("br", 9940), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3201,7 +3213,7 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import VIEWS_JS_WIRE
 
-        assert "historyRowHtml=(r) =>" in VIEWS_JS_WIRE
+        assert "historyRowHtml=(r)=>" in VIEWS_JS_WIRE
         assert "Array.isArray(h)" not in VIEWS_JS_WIRE
 
     def test_bootstrap_json_compresses_at_max_effort(self) -> None:

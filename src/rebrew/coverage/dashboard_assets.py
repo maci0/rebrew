@@ -300,6 +300,8 @@ def _squeeze_script_spaces(source: str) -> str:
     operator or opener, never after an identifier, number, ``)`` or ``]``,
     which make it division); inside a character class a ``/`` is content.
     Newlines stay: they are what ASI needs where a statement has no ``;``.
+    Spaces after a closing quote and before ``{=:`` also go (``"a"+"b"``,
+    ``){``, ``)==``, ``x?y:z``): they are never tokens outside strings/regexes.
     """
     out: list[str] = []
     prev = ""
@@ -329,7 +331,10 @@ def _squeeze_script_spaces(source: str) -> str:
             mode = "regex"
         elif char == " ":
             nxt = source[index + 1] if index + 1 < len(source) else ""
-            if prev in "(,=:[!&|?{;+-*%<>^~" or nxt in "),;}]":
+            # After a string (``"a"+"b"``) and before ``{=:`` (``){``, ``)==``,
+            # ``x?y:z``) the space is never a token; dropping it is what every
+            # JS minifier does and saves cold-flight bytes on /app.js.
+            if prev in "(,=:[!&|?{;+-*%<>^~'\"" or nxt in "),;}{]=:":
                 index += 1
                 continue
             if (prev.isalnum() or prev in "_$") and nxt in "+-*%=<>!&|?:.,":
