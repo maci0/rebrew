@@ -150,34 +150,20 @@ def _looks_like_name_string(data: bytes, off: int) -> bool:
     return all(0x20 <= c < 0x7F for c in data[off + 1 : off + 1 + ln])
 
 
-def _lite_stream_has_mnems(
-    decoded: Iterable[tuple[int, int, str, str]], *, min_insns: int, mnems: frozenset[str]
+def _stream_has_mnems(
+    decoded: Iterable[Any], *, min_insns: int, mnems: frozenset[str], lite: bool
 ) -> bool:
-    """True when a ``disasm_lite`` stream has ≥ *min_insns* and a mnemonic in *mnems*.
+    """True when a decoded stream has ≥ *min_insns* and a mnemonic in *mnems*.
 
     Stops as soon as both conditions hold so a long window is not materialised
-    into a list only to ask ``len`` and ``any``.
+    into a list only to ask ``len`` and ``any``. *lite* streams yield
+    ``(addr, size, mnem, op_str)`` tuples; full streams yield instructions.
     """
     count = 0
     found = False
-    for _addr, _size, mnem, _op in decoded:
+    for item in decoded:
         count += 1
-        if mnem in mnems:
-            found = True
-        if count >= min_insns and found:
-            return True
-    return count >= min_insns and found
-
-
-def _full_stream_has_mnems(
-    decoded: Iterable[Any], *, min_insns: int, mnems: frozenset[str]
-) -> bool:
-    """True when a ``disasm`` stream has ≥ *min_insns* and a mnemonic in *mnems*."""
-    count = 0
-    found = False
-    for insn in decoded:
-        count += 1
-        if insn.mnemonic in mnems:
+        if (item[2] if lite else item.mnemonic) in mnems:
             found = True
         if count >= min_insns and found:
             return True
@@ -220,10 +206,11 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
     # existing verdicts rest on). A miss falls through to the deep pass.
     for i in range(pos, min(pos + 128, len(window))):
         if window[i] in _CODE_ANCHORS:
-            if _lite_stream_has_mnems(
+            if _stream_has_mnems(
                 md.disasm_lite(window[i:], 0),
                 min_insns=5,
                 mnems=_CONTROL_FLOW_MNEMS,
+                lite=True,
             ):
                 return True
             break
@@ -241,7 +228,7 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
             break
         offset = match.start()
         if use_lite:
-            if _lite_stream_has_mnems(
+            if _stream_has_mnems(
                 md.disasm_lite(
                     mv[offset : offset + PROBE_DECODE_INSTRUCTIONS * 15],
                     0,
@@ -249,12 +236,14 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
                 ),
                 min_insns=8,
                 mnems=_RET_MNEMS,
+                lite=True,
             ):
                 return True
-        elif _full_stream_has_mnems(
+        elif _stream_has_mnems(
             md.disasm(segment[offset:], 0, count=PROBE_DECODE_INSTRUCTIONS),
             min_insns=8,
             mnems=_RET_MNEMS,
+            lite=False,
         ):
             return True
     return False

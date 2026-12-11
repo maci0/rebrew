@@ -713,46 +713,28 @@ crt_sources = "toolchain/msvc/6.0-win32/VC98/CRT/SRC"
             cfg = load_config(root)
         assert cfg.crt_sources == {}
 
-    def test_source_ext_without_dot_is_normalized(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-source_ext = "cpp"
-"""
+    @pytest.mark.parametrize(
+        ("source_ext", "expected", "warning"),
+        [
+            ("cpp", ".cpp", "missing a leading dot"),
+            ("src/*.c", ".c", "source_ext must be a file extension"),
+            (".c,.cpp", ".c,.cpp", None),
+        ],
+    )
+    def test_source_ext_normalization(
+        self, tmp_path: Path, source_ext: str, expected: str, warning: str | None
+    ) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n[targets.main]\nbinary = "test.exe"\n'
+            f'source_ext = "{source_ext}"\n'
+        )
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="missing a leading dot"):
+        if warning is None:
             cfg = load_config(root)
-        assert cfg.source_ext == ".cpp"
-
-    def test_invalid_source_ext_defaults(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-source_ext = "src/*.c"
-"""
-        root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="source_ext must be a file extension"):
-            cfg = load_config(root)
-        assert cfg.source_ext == ".c"
-
-    def test_source_ext_multi_list(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-source_ext = ".c,.cpp"
-"""
-        root = _make_project(tmp_path, toml)
-        cfg = load_config(root)
-        assert cfg.source_ext == ".c,.cpp"
+        else:
+            with pytest.warns(UserWarning, match=warning):
+                cfg = load_config(root)
+        assert cfg.source_ext == expected
 
     def test_source_ext_multi_normalized(self, tmp_path: Path) -> None:
         toml = """\
@@ -771,87 +753,31 @@ source_ext = "c, cpp"
 
 
 class TestRunnerField:
-    def test_runner_from_toml(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-
-[compiler]
-runner = "wibo"
-command = "toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"
-"""
+    @pytest.mark.parametrize(
+        ("compiler_toml", "runner", "command"),
+        [
+            (
+                'runner = "wibo"\ncommand = "toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"\n',
+                "wibo",
+                "toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE",
+            ),
+            ('command = "wine CL.EXE"\n', "wine", "wine CL.EXE"),
+            ('command = "wibo CL.EXE"\n', "wibo", "wibo CL.EXE"),
+            ('runner = ""\ncommand = "cl"\n', "", "cl"),
+            ('command = "CL.EXE"\n', "", "CL.EXE"),
+        ],
+    )
+    def test_runner_field(
+        self, tmp_path: Path, compiler_toml: str, runner: str, command: str
+    ) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n[targets.main]\nbinary = "test.exe"\n\n'
+            f"[compiler]\n{compiler_toml}"
+        )
         root = _make_project(tmp_path, toml)
         cfg = load_config(root)
-        assert cfg.compiler_runner == "wibo"
-        assert cfg.compiler_command == "toolchain/msvc/6.0-win32/VC98/Bin/CL.EXE"
-
-    def test_runner_auto_detect_wine(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-
-[compiler]
-command = "wine CL.EXE"
-"""
-        root = _make_project(tmp_path, toml)
-        cfg = load_config(root)
-        assert cfg.compiler_runner == "wine"
-        assert cfg.compiler_command == "wine CL.EXE"
-
-    def test_runner_auto_detect_wibo(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-
-[compiler]
-command = "wibo CL.EXE"
-"""
-        root = _make_project(tmp_path, toml)
-        cfg = load_config(root)
-        assert cfg.compiler_runner == "wibo"
-        assert cfg.compiler_command == "wibo CL.EXE"
-
-    def test_runner_empty_for_native(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-
-[compiler]
-runner = ""
-command = "cl"
-"""
-        root = _make_project(tmp_path, toml)
-        cfg = load_config(root)
-        assert cfg.compiler_runner == ""
-        assert cfg.compiler_command == "cl"
-
-    def test_runner_default_no_runner_no_wine(self, tmp_path: Path) -> None:
-        toml = """\
-[project]
-default_target = "main"
-
-[targets.main]
-binary = "test.exe"
-
-[compiler]
-command = "CL.EXE"
-"""
-        root = _make_project(tmp_path, toml)
-        cfg = load_config(root)
-        assert cfg.compiler_runner == ""
-        assert cfg.compiler_command == "CL.EXE"
+        assert cfg.compiler_runner == runner
+        assert cfg.compiler_command == command
 
 
 class TestProjectConfig:

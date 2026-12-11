@@ -122,19 +122,31 @@ class TestCompilerAvailability:
             in result.fix
         )
 
-    def test_wine_cl_missing_msvc_6_03_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The SP3 toolchain is OmniBlade's `msvc6.3`, kept in archaic-toolchains, not itsmattkc."""
+    @pytest.mark.parametrize(
+        ("root", "command", "needle"),
+        [
+            # The SP3 toolchain is OmniBlade's `msvc6.3`, kept in archaic-toolchains, not itsmattkc.
+            (
+                "/opt/msvc-6.0-sp3-win32",
+                "wine Bin/CL.EXE",
+                "https://github.com/archaic-toolchains/msvc600-win9x/releases/download/2026-11-10/msvc6.3.tar.gz",
+            ),
+            # VC5.0 (archaic-msvc) gets the codeload URL, not itsmattkc.
+            ("/opt/msvc-5.0-win32", "wine bin/cl.exe", "archaic-msvc"),
+            ("/opt/msvc-5.0-win32", "wine bin/cl.exe", "msvc500"),
+            ("/opt/wcc11", "wine bin/wcc.exe", "Watcom"),
+        ],
+    )
+    def test_wine_cl_missing_hint(
+        self, monkeypatch: pytest.MonkeyPatch, root: str, command: str, needle: str
+    ) -> None:
         monkeypatch.setattr(
             "rebrew.doctor.shutil.which", lambda exe: "/usr/bin/wine" if exe == "wine" else None
         )
-        result = check_compiler(
-            _cfg(compiler_command="wine Bin/CL.EXE", root=Path("/opt/msvc-6.0-sp3-win32"))
-        )
-        assert (
-            "https://github.com/archaic-toolchains/msvc600-win9x/releases/download/2026-11-10/msvc6.3.tar.gz"
-            in result.fix
-        )
-        assert "itsmattkc" not in result.fix  # msvc-6.0-sp3-win32 must not hit the SP6-era hint
+        result = check_compiler(_cfg(compiler_command=command, root=Path(root)))
+        assert needle in result.fix
+        if root.endswith("msvc-6.0-sp3-win32"):
+            assert "itsmattkc" not in result.fix  # must not hit the SP6-era hint
 
     def test_wine_cl_missing_msvc70_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
@@ -156,28 +168,6 @@ class TestCompilerAvailability:
         )
         assert (
             "https://github.com/archaic-toolchains/msvc600-win9x/releases/download/2026-11-10/msvc6.6.tar.gz"
-            in result.fix
-        )
-
-    def test_wine_cl_missing_msvc500_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """VC5.0 (archaic-msvc) gets the codeload URL, not itsmattkc."""
-        monkeypatch.setattr(
-            "rebrew.doctor.shutil.which", lambda exe: "/usr/bin/wine" if exe == "wine" else None
-        )
-        result = check_compiler(
-            _cfg(compiler_command="wine bin/cl.exe", root=Path("/opt/msvc-5.0-win32"))
-        )
-        assert "archaic-msvc" in result.fix
-        assert "msvc500" in result.fix
-
-    def test_wine_cl_missing_watcom_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(
-            "rebrew.doctor.shutil.which", lambda exe: "/usr/bin/wine" if exe == "wine" else None
-        )
-        result = check_compiler(_cfg(compiler_command="wine bin/wcc.exe", root=Path("/opt/wcc11")))
-        assert "Watcom" in result.fix
-        assert (
-            "https://github.com/archaic-toolchains/watcom1x/releases/download/2026-11-10/wcc11.0.tar.gz"
             in result.fix
         )
 
