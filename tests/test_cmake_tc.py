@@ -1361,3 +1361,11 @@ def test_response_dir_is_made_only_for_response_files(
     (response,) = staged
     assert response.parent.parent == proj / ".rebrew"
     assert not response.parent.exists()
+
+
+def test_wineprefix_thread_lock_aliases_resolved_paths(tmp_path: Path) -> None:
+    """Distinct spellings of the same prefix must share one in-process lock."""
+    prefix = tmp_path / "wineprefix"
+    prefix.mkdir()
+    aliased = tmp_path / "other" / ".." / "wineprefix"
+    assert cmake_tc._wineprefix_thread_lock(prefix) is cmake_tc._wineprefix_thread_lock(aliased)

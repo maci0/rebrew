@@ -1873,3 +1873,71 @@ def test_a_received_state_directory_that_can_run_a_program_is_refused(
     assert not marker.exists()
     log = subprocess.run(["git", "-C", str(state), "log", "--oneline"], capture_output=True)
     assert log.stdout == b""
+
+
+class TestExportHoldsRepoGitLock:
+    def test_repo_lock_covers_writes_not_only_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A BinSync-repo export must hold repo_git_locked across artifact writes.
+
+        Releasing after checkout alone let a concurrent export or peer_snapshot
+        interleave mid-write and tear the working tree.
+        """
+        from contextlib import contextmanager
+
+        from rebrew.binsync import export
+        from rebrew.binsync import repo as binsync_repo
+        from rebrew.config import load_config
+
+        _make_project(
+            tmp_path,
+            {
+                "foo.c": SourceFixture(
+                    "/* ADDRESS: SERVER 0x10001000 */\nint foo(void) { return 1; }\n",
+                    {"SERVER.0x10001000": {"kind": "FUNCTION", "size": 4}},
+                )
+            },
+        )
+        cfg = load_config(root=tmp_path)
+        out = tmp_path / "state"
+        out.mkdir()
+        (out / ".git").mkdir()
+
+        depth = 0
+        writes_under_lock = 0
+        real_locked = binsync_repo.repo_git_locked
+
+        @contextmanager
+        def tracking_lock(state_dir: Path) -> Any:
+            nonlocal depth
+            depth += 1
+            try:
+                with real_locked(state_dir):
+                    yield
+            finally:
+                depth -= 1
+
+        def track_write(path: Path, text: str, **kwargs: Any) -> None:
+            nonlocal writes_under_lock
+            assert depth > 0
+            writes_under_lock += 1
+            from rebrew.utils import atomic_write_text
+
+            atomic_write_text(path, text, **kwargs)
+
+        monkeypatch.setattr(binsync_repo, "repo_git_locked", tracking_lock)
+        monkeypatch.setattr(export, "repo_git_locked", tracking_lock)
+        monkeypatch.setattr(export, "is_binsync_repo", lambda _p: True)
+        monkeypatch.setattr(export, "checkout_user_branch", lambda *_a, **_k: None)
+        monkeypatch.setattr(export.serial, "write_state_text", track_write)
+        monkeypatch.setattr(
+            export,
+            "_write_function_toml",
+            lambda path, **kwargs: track_write(path, 'name = "foo"\n'),
+        )
+        monkeypatch.chdir(tmp_path)
+        result = export.export_state(cfg, out, dry_run=False, git_commit=False)
+        assert result["empty"] is False
+        assert depth == 0
+        assert writes_under_lock >= 1

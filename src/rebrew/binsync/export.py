@@ -16,6 +16,7 @@ Rebrew keeps STATUS and CFLAGS in ``rebrew-functions.toml``.
 from __future__ import annotations
 
 import logging
+from contextlib import ExitStack
 from dataclasses import dataclass
 lazy from pathlib import Path
 lazy from typing import Any
@@ -24,7 +25,13 @@ import typer
 lazy import tomlkit
 lazy from tomlkit.exceptions import TOMLKitError
 
-from rebrew.binsync.repo import USER_HELP, checkout_user_branch, is_binsync_repo, resolve_user
+from rebrew.binsync.repo import (
+    USER_HELP,
+    checkout_user_branch,
+    is_binsync_repo,
+    repo_git_locked,
+    resolve_user,
+)
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config, run_standalone
 from rebrew.errors import RebrewError
 lazy from rebrew.binsync import serial
@@ -403,16 +410,16 @@ def export_state(
 
     *user* (resolved by :func:`rebrew.binsync.repo.resolve_user`) is written
     as the ``metadata.toml`` user.  When *outdir* is a BinSync repo, a real
-    export first checks out ``binsync/<user>``, so it never writes into
-    another user's branch.
+    export holds :func:`rebrew.binsync.repo.repo_git_locked` from checkout
+    through artifact writes and the optional git commit, so it never writes
+    into another user's branch and a concurrent pull/export cannot tear the
+    tree mid-write.
 
     Raises:
         ValueError: the user is not a valid BinSync user, the repo cannot be
             switched to the user's branch, or the sync is blocked.
     """
     user = resolve_user(cfg, outdir, user)
-    if not dry_run and is_binsync_repo(outdir):
-        checkout_user_branch(outdir, user)
     entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg)
     # Optional module filter applies to both annotations and catalog entries
     if module is not None:
@@ -516,268 +523,280 @@ def export_state(
     if health["blocked"]:
         raise ValueError(f"sync refused: {', '.join(health['issues'])}")
     baseline = load_sync_baseline(cfg, outdir)
-    if not dry_run:
-        funcs_dir = outdir / "functions"
-        funcs_dir.mkdir(parents=True, exist_ok=True)
-
-    merged_records = {
-        key: merge_sync_record(key, fields, remote_records.get(key, {}), baseline)
-        for key, fields in local_records.items()
-        if key not in baseline or key in remote_records
-    }
-    globals_list: list[tuple[int, str, int, str, str | None]] = [
-        (
-            int(key.rsplit(".", 1)[1], 16),
-            fields.get("name", ""),
-            _as_int(fields.get("size"), field=f"global {key} size"),
-            fields.get("type", "char"),
-            None,
-        )
-        for key, fields in {**remote_records, **merged_records}.items()
-        if key.startswith("global.")
-    ]
-    written_funcs: list[str] = []
-    comment_artifacts: list[tuple[int, int, str]] = []
-    metadata_comments: dict[int, tuple[int, str]] = {}
-    identity_warnings: list[str] = [
-        f"{key}: no complete unambiguous local definition; preserving existing remote state"
-        for key in remote_records
-        if key.startswith(("struct.", "enum.", "typedef.")) and key not in local_records
-    ]
-    identity_warnings.extend(
-        f"struct.{name}: annotation has no complete unambiguous local layout; no placeholder exported"
-        for name in sorted({entry.struct for entry in func_entries if entry.struct})
-        if f"struct.{name}" not in local_records
-    )
-    exported_from: dict[int, str] = {}
-    function_keys = keys_by_va(local_records, "function")
-    for entry in all_func_entries:
-        va = entry.va
-        name = getattr(entry, "symbol", "") or getattr(entry, "name", "") or f"func_{va:08x}"
-        origin_file = str(getattr(entry, "filepath", "") or "catalog")
-        if va in exported_from:
-            identity_warnings.append(
-                f"0x{va:08x} has two identities ({exported_from[va]}, {origin_file}); "
-                "the later one is exported"
-            )
-        exported_from[va] = origin_file
-
-        key = function_keys.get(va, "")
-        fields = merged_records.get(key) if key else None
-        if fields is None:
-            if not key:
-                identity_warnings.append(
-                    f"0x{va:08x} has no local sync record ({origin_file}); skipped"
-                )
-            continue  # remote removal needs explicit resolution; do not resurrect it
-        own_name = str(getattr(entry, "name", "") or "")
-        if own_name and not is_safe_c_ident(own_name) and not isinstance(entry, _CatalogFunction):
-            # A catalog label (``fcn.<va>``) is a placeholder by design; a row's
-            # prose name (a library-header comment line) is a finding.
-            identity_warnings.append(
-                f"0x{va:08x} name {own_name!r} ({origin_file}) is not a C identifier; "
-                f"exported as func_{va:08x}"
-            )
-        name = fields.get("name", name)
-        func_path = outdir / "functions" / f"{va:08x}.toml"
+    # Checkout + writes + commit share one lock: releasing after checkout
+    # alone let a concurrent export or peer_snapshot interleave mid-write.
+    with ExitStack() as write_stack:
+        if not dry_run and is_binsync_repo(outdir):
+            write_stack.enter_context(repo_git_locked(outdir))
+            checkout_user_branch(outdir, user)
         if not dry_run:
-            _write_function_toml(
-                func_path,
-                name=name,
-                va=va,
-                size=_as_int(fields.get("size"), field=f"function {key} size"),
-                prototype=str(fields.get("prototype") or ""),
-                locals_map={
-                    _as_int(k, field=f"function {key} stack_vars offset"): v
-                    for k, v in (fields.get("stack_vars") or {}).items()
-                },
-            )
-        written_funcs.append(str(func_path))
-
-        # rebrew provenance comments live in comments.toml (upstream's home
-        # for them), not the function file.
-        note = fields.get("note", "")
-        ghidra = fields.get("ghidra", "")
-        if note:
-            comment_artifacts.append((va + 1, va, f"[rebrew:note] {note}"))
-        if ghidra and ghidra != name:
-            comment_artifacts.append((va + 2, va, f"[rebrew:ghidra] {ghidra}"))
-        for addr, comment in (fields.get("comments") or {}).items():
-            if isinstance(comment, dict):
-                metadata_comments[parse_int_literal(str(addr))] = (
-                    va,
-                    str(comment.get("comment") or ""),
-                )
-
-    comment_artifacts.extend(
-        (addr, owner, text) for addr, (owner, text) in sorted(metadata_comments.items())
-    )
-
-    emitted = {addr for addr, _owner, _text in comment_artifacts}
-    merged_func_va_suffixes = {
-        key.rsplit(".", 1)[-1] for key in merged_records if key.startswith("function.")
-    }
-    for addr, comment in existing_comments.items():
-        owner = comment.get("func_addr")
-        if addr in emitted or (owner is not None and f"0x{owner:x}" in merged_func_va_suffixes):
-            continue
-        comment_artifacts.append((addr, addr if owner is None else owner, comment["comment"]))
-    written_comments = ""
-    if comment_artifacts or (outdir / "comments.toml").exists():
-        comments_path = outdir / "comments.toml"
-        if not dry_run:
-            _write_comments_toml(comments_path, comment_artifacts)
-        written_comments = str(comments_path)
-
-    written_globals = ""
-    if globals_list:
-        global_path = outdir / "global_vars.toml"
-        if not dry_run:
-            _write_global_vars_toml(global_path, globals_list)
-        written_globals = str(global_path)
-
-    written_structs: list[str] = []
-    merged_types = {**remote_records, **merged_records}
-    for key, record in sorted(merged_types.items()):
-        if not key.startswith("struct."):
-            continue
-        sname = key.split(".", 1)[1]
-        definition = record.get("definition") or {}
-        fields_ = definition.get("members") or {}
-        struct_fields = [{"name": name, **member} for name, member in fields_.items()]
-        spath = outdir / "structs" / f"{serial.sanitize_name(sname)}.toml"
-        if not dry_run:
-            spath.parent.mkdir(parents=True, exist_ok=True)
-            _write_struct_toml(
-                spath, sname, fields=struct_fields or None, total_size=definition.get("size")
-            )
-        written_structs.append(str(spath))
-
-    written_enums = ""
-    merged_enums = {
-        key.split(".", 1)[1]: ("", record["definition"])
-        for key, record in merged_types.items()
-        if key.startswith("enum.")
-    }
-    if merged_enums:
-        enum_path = outdir / "enums.toml"
-        if not dry_run:
-            _write_enums_toml(enum_path, merged_enums)
-        written_enums = str(enum_path)
-
-    written_typedefs = ""
-    merged_typedefs = {
-        key.split(".", 1)[1]: ("", record["definition"])
-        for key, record in merged_types.items()
-        if key.startswith("typedef.")
-    }
-    if merged_typedefs:
-        typedef_path = outdir / "typedefs.toml"
-        if not dry_run:
-            _write_typedefs_toml(typedef_path, merged_typedefs)
-        written_typedefs = str(typedef_path)
-
-    # State.parse requires metadata.toml; BinSync's Client reads the user from
-    # it and checks out binsync/<user>, so it is the branch's own user.
-    metadata_file = ""
-    if not dry_run:
-        serial.write_metadata(outdir, user=user)
-        metadata_file = str(outdir / serial.METADATA_FILE)
-
-    # BinSync binds a repo to one binary by the root MD5; doctor uses it to
-    # catch a state dir pointed at the wrong target.
-    binary_hash = ""
-    if not dry_run:
-        binary_hash = _write_binary_hash(outdir, cfg)
-
-    # --clean before manifest/git so the committed tree matches on-disk state
-    # and a re-export with identical content is a no-op.
-    cleaned: list[str] = []
-    # A function this run did not write is an orphan only when the run saw every function.
-    clean_skipped = ""
-    if clean and not dry_run and module is not None:
-        clean_skipped = "a --module export does not write the other modules' functions"
-    elif clean and not dry_run and not catalog_complete:
-        clean_skipped = "the catalog scan failed, so catalog-only functions were not written"
-    if clean_skipped:
-        logger.warning("--clean skipped: %s", clean_skipped)
-        console.print(f"[yellow]warning:[/] --clean skipped: {clean_skipped}; nothing was removed")
-    elif clean and not dry_run:
-        try:
-            alive_vas = {int(e.va) for e in all_func_entries}
             funcs_dir = outdir / "functions"
-            if funcs_dir.is_dir():
-                for p in funcs_dir.glob("*.toml"):
-                    try:
-                        va = int(p.stem, 16)
-                    except ValueError:
-                        continue
-                    if va not in alive_vas:
-                        p.unlink()
-                        cleaned.append(str(p))
-                if cleaned:
-                    console.print(f"[dim]Cleaned {len(cleaned)} orphan TOML(s)[/dim]")
-        except Exception as exc:
-            # --clean was requested; failing silently hides stale TOMLs.
-            logger.warning("Orphan TOML cleanup failed", exc_info=True)
-            console.print(
-                f"[yellow]warning:[/] --clean failed ({exc.__class__.__name__}: {exc}); "
-                "orphan TOMLs were left in place"
+            funcs_dir.mkdir(parents=True, exist_ok=True)
+
+        merged_records = {
+            key: merge_sync_record(key, fields, remote_records.get(key, {}), baseline)
+            for key, fields in local_records.items()
+            if key not in baseline or key in remote_records
+        }
+        globals_list: list[tuple[int, str, int, str, str | None]] = [
+            (
+                int(key.rsplit(".", 1)[1], 16),
+                fields.get("name", ""),
+                _as_int(fields.get("size"), field=f"global {key} size"),
+                fields.get("type", "char"),
+                None,
             )
-
-    # Validation warnings (non-fatal)
-    warnings_list: list[str] = list(identity_warnings)
-    if not dry_run:
-        warnings_list += _validate_binsync_dir(outdir)
-    for w in warnings_list:
-        console.print(f"[yellow]warning:[/yellow] {w}", markup=False)
-
-    # Manifest before git so an unchanged re-export leaves a clean tree. The
-    # commit id goes in the CLI result / git log, not manifest.toml (re-dirties).
-    manifest_hash = ""
-    if not dry_run:
-        manifest_hash = _write_manifest(
-            outdir,
-            target=getattr(cfg, "target_name", "") or "",
-            binary_hash=binary_hash,
-            input_hash=health["input_hash"],
+            for key, fields in {**remote_records, **merged_records}.items()
+            if key.startswith("global.")
+        ]
+        written_funcs: list[str] = []
+        comment_artifacts: list[tuple[int, int, str]] = []
+        metadata_comments: dict[int, tuple[int, str]] = {}
+        identity_warnings: list[str] = [
+            f"{key}: no complete unambiguous local definition; preserving existing remote state"
+            for key in remote_records
+            if key.startswith(("struct.", "enum.", "typedef.")) and key not in local_records
+        ]
+        identity_warnings.extend(
+            f"struct.{name}: annotation has no complete unambiguous local layout; no placeholder exported"
+            for name in sorted({entry.struct for entry in func_entries if entry.struct})
+            if f"struct.{name}" not in local_records
         )
-        shared_records = remote_sync_records(cfg, outdir, local=local_records)
-        acknowledge_sync(cfg, outdir, local_records, shared_records)
-        health = sync_health(cfg, outdir, local_records, shared_records)
+        exported_from: dict[int, str] = {}
+        function_keys = keys_by_va(local_records, "function")
+        for entry in all_func_entries:
+            va = entry.va
+            name = getattr(entry, "symbol", "") or getattr(entry, "name", "") or f"func_{va:08x}"
+            origin_file = str(getattr(entry, "filepath", "") or "catalog")
+            if va in exported_from:
+                identity_warnings.append(
+                    f"0x{va:08x} has two identities ({exported_from[va]}, {origin_file}); "
+                    "the later one is exported"
+                )
+            exported_from[va] = origin_file
 
-    # Optional git commit (opt-in, after all writes including manifest)
-    commit_hash: str | None = None
-    if git_commit and not dry_run:
-        commit_hash = _git_commit_state_dir(outdir, cfg.target_name or cfg.module or "default")
+            key = function_keys.get(va, "")
+            fields = merged_records.get(key) if key else None
+            if fields is None:
+                if not key:
+                    identity_warnings.append(
+                        f"0x{va:08x} has no local sync record ({origin_file}); skipped"
+                    )
+                continue  # remote removal needs explicit resolution; do not resurrect it
+            own_name = str(getattr(entry, "name", "") or "")
+            if (
+                own_name
+                and not is_safe_c_ident(own_name)
+                and not isinstance(entry, _CatalogFunction)
+            ):
+                # A catalog label (``fcn.<va>``) is a placeholder by design; a row's
+                # prose name (a library-header comment line) is a finding.
+                identity_warnings.append(
+                    f"0x{va:08x} name {own_name!r} ({origin_file}) is not a C identifier; "
+                    f"exported as func_{va:08x}"
+                )
+            name = fields.get("name", name)
+            func_path = outdir / "functions" / f"{va:08x}.toml"
+            if not dry_run:
+                _write_function_toml(
+                    func_path,
+                    name=name,
+                    va=va,
+                    size=_as_int(fields.get("size"), field=f"function {key} size"),
+                    prototype=str(fields.get("prototype") or ""),
+                    locals_map={
+                        _as_int(k, field=f"function {key} stack_vars offset"): v
+                        for k, v in (fields.get("stack_vars") or {}).items()
+                    },
+                )
+            written_funcs.append(str(func_path))
 
-    return {
-        "outdir": str(outdir),
-        "dry_run": dry_run,
-        "functions": len(written_funcs),
-        "globals": len(globals_list),
-        "structs": len(written_structs),
-        "enums": len(merged_enums),
-        "typedefs": len(merged_typedefs),
-        "function_files": written_funcs,
-        "global_vars_file": written_globals or None,
-        "struct_files": written_structs,
-        "enums_file": written_enums or None,
-        "typedefs_file": written_typedefs or None,
-        "comments": len(comment_artifacts),
-        "comments_file": written_comments or None,
-        "metadata_file": metadata_file or None,
-        "warnings": warnings_list,
-        "cleaned": cleaned,
-        "clean_skipped": clean_skipped,
-        "commit": commit_hash,
-        "manifest": manifest_hash,
-        "binary_hash": binary_hash,
-        "module": module,
-        "user": user,
-        "empty": False,
-        "health": health,
-    }
+            # rebrew provenance comments live in comments.toml (upstream's home
+            # for them), not the function file.
+            note = fields.get("note", "")
+            ghidra = fields.get("ghidra", "")
+            if note:
+                comment_artifacts.append((va + 1, va, f"[rebrew:note] {note}"))
+            if ghidra and ghidra != name:
+                comment_artifacts.append((va + 2, va, f"[rebrew:ghidra] {ghidra}"))
+            for addr, comment in (fields.get("comments") or {}).items():
+                if isinstance(comment, dict):
+                    metadata_comments[parse_int_literal(str(addr))] = (
+                        va,
+                        str(comment.get("comment") or ""),
+                    )
+
+        comment_artifacts.extend(
+            (addr, owner, text) for addr, (owner, text) in sorted(metadata_comments.items())
+        )
+
+        emitted = {addr for addr, _owner, _text in comment_artifacts}
+        merged_func_va_suffixes = {
+            key.rsplit(".", 1)[-1] for key in merged_records if key.startswith("function.")
+        }
+        for addr, comment in existing_comments.items():
+            owner = comment.get("func_addr")
+            if addr in emitted or (owner is not None and f"0x{owner:x}" in merged_func_va_suffixes):
+                continue
+            comment_artifacts.append((addr, addr if owner is None else owner, comment["comment"]))
+        written_comments = ""
+        if comment_artifacts or (outdir / "comments.toml").exists():
+            comments_path = outdir / "comments.toml"
+            if not dry_run:
+                _write_comments_toml(comments_path, comment_artifacts)
+            written_comments = str(comments_path)
+
+        written_globals = ""
+        if globals_list:
+            global_path = outdir / "global_vars.toml"
+            if not dry_run:
+                _write_global_vars_toml(global_path, globals_list)
+            written_globals = str(global_path)
+
+        written_structs: list[str] = []
+        merged_types = {**remote_records, **merged_records}
+        for key, record in sorted(merged_types.items()):
+            if not key.startswith("struct."):
+                continue
+            sname = key.split(".", 1)[1]
+            definition = record.get("definition") or {}
+            fields_ = definition.get("members") or {}
+            struct_fields = [{"name": name, **member} for name, member in fields_.items()]
+            spath = outdir / "structs" / f"{serial.sanitize_name(sname)}.toml"
+            if not dry_run:
+                spath.parent.mkdir(parents=True, exist_ok=True)
+                _write_struct_toml(
+                    spath, sname, fields=struct_fields or None, total_size=definition.get("size")
+                )
+            written_structs.append(str(spath))
+
+        written_enums = ""
+        merged_enums = {
+            key.split(".", 1)[1]: ("", record["definition"])
+            for key, record in merged_types.items()
+            if key.startswith("enum.")
+        }
+        if merged_enums:
+            enum_path = outdir / "enums.toml"
+            if not dry_run:
+                _write_enums_toml(enum_path, merged_enums)
+            written_enums = str(enum_path)
+
+        written_typedefs = ""
+        merged_typedefs = {
+            key.split(".", 1)[1]: ("", record["definition"])
+            for key, record in merged_types.items()
+            if key.startswith("typedef.")
+        }
+        if merged_typedefs:
+            typedef_path = outdir / "typedefs.toml"
+            if not dry_run:
+                _write_typedefs_toml(typedef_path, merged_typedefs)
+            written_typedefs = str(typedef_path)
+
+        # State.parse requires metadata.toml; BinSync's Client reads the user from
+        # it and checks out binsync/<user>, so it is the branch's own user.
+        metadata_file = ""
+        if not dry_run:
+            serial.write_metadata(outdir, user=user)
+            metadata_file = str(outdir / serial.METADATA_FILE)
+
+        # BinSync binds a repo to one binary by the root MD5; doctor uses it to
+        # catch a state dir pointed at the wrong target.
+        binary_hash = ""
+        if not dry_run:
+            binary_hash = _write_binary_hash(outdir, cfg)
+
+        # --clean before manifest/git so the committed tree matches on-disk state
+        # and a re-export with identical content is a no-op.
+        cleaned: list[str] = []
+        # A function this run did not write is an orphan only when the run saw every function.
+        clean_skipped = ""
+        if clean and not dry_run and module is not None:
+            clean_skipped = "a --module export does not write the other modules' functions"
+        elif clean and not dry_run and not catalog_complete:
+            clean_skipped = "the catalog scan failed, so catalog-only functions were not written"
+        if clean_skipped:
+            logger.warning("--clean skipped: %s", clean_skipped)
+            console.print(
+                f"[yellow]warning:[/] --clean skipped: {clean_skipped}; nothing was removed"
+            )
+        elif clean and not dry_run:
+            try:
+                alive_vas = {int(e.va) for e in all_func_entries}
+                funcs_dir = outdir / "functions"
+                if funcs_dir.is_dir():
+                    for p in funcs_dir.glob("*.toml"):
+                        try:
+                            va = int(p.stem, 16)
+                        except ValueError:
+                            continue
+                        if va not in alive_vas:
+                            p.unlink()
+                            cleaned.append(str(p))
+                    if cleaned:
+                        console.print(f"[dim]Cleaned {len(cleaned)} orphan TOML(s)[/dim]")
+            except Exception as exc:
+                # --clean was requested; failing silently hides stale TOMLs.
+                logger.warning("Orphan TOML cleanup failed", exc_info=True)
+                console.print(
+                    f"[yellow]warning:[/] --clean failed ({exc.__class__.__name__}: {exc}); "
+                    "orphan TOMLs were left in place"
+                )
+
+        # Validation warnings (non-fatal)
+        warnings_list: list[str] = list(identity_warnings)
+        if not dry_run:
+            warnings_list += _validate_binsync_dir(outdir)
+        for w in warnings_list:
+            console.print(f"[yellow]warning:[/yellow] {w}", markup=False)
+
+        # Manifest before git so an unchanged re-export leaves a clean tree. The
+        # commit id goes in the CLI result / git log, not manifest.toml (re-dirties).
+        manifest_hash = ""
+        if not dry_run:
+            manifest_hash = _write_manifest(
+                outdir,
+                target=getattr(cfg, "target_name", "") or "",
+                binary_hash=binary_hash,
+                input_hash=health["input_hash"],
+            )
+            shared_records = remote_sync_records(cfg, outdir, local=local_records)
+            acknowledge_sync(cfg, outdir, local_records, shared_records)
+            health = sync_health(cfg, outdir, local_records, shared_records)
+
+        # Optional git commit (opt-in, after all writes including manifest)
+        commit_hash: str | None = None
+        if git_commit and not dry_run:
+            commit_hash = _git_commit_state_dir(outdir, cfg.target_name or cfg.module or "default")
+
+        return {
+            "outdir": str(outdir),
+            "dry_run": dry_run,
+            "functions": len(written_funcs),
+            "globals": len(globals_list),
+            "structs": len(written_structs),
+            "enums": len(merged_enums),
+            "typedefs": len(merged_typedefs),
+            "function_files": written_funcs,
+            "global_vars_file": written_globals or None,
+            "struct_files": written_structs,
+            "enums_file": written_enums or None,
+            "typedefs_file": written_typedefs or None,
+            "comments": len(comment_artifacts),
+            "comments_file": written_comments or None,
+            "metadata_file": metadata_file or None,
+            "warnings": warnings_list,
+            "cleaned": cleaned,
+            "clean_skipped": clean_skipped,
+            "commit": commit_hash,
+            "manifest": manifest_hash,
+            "binary_hash": binary_hash,
+            "module": module,
+            "user": user,
+            "empty": False,
+            "health": health,
+        }
 
 
 def _write_binary_hash(outdir: Path, cfg: ProjectConfig) -> str:
