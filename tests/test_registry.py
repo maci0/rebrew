@@ -2257,7 +2257,10 @@ class TestRefreshAll:
             refresh_toolchain_registry,
         )
 
+        from thread_util import join_all
+
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
         stop = threading.Event()
 
         def _reader() -> None:
@@ -2270,7 +2273,8 @@ class TestRefreshAll:
                     if "msvc-6.0" not in TOOLCHAIN_ORIGINS:
                         raise AssertionError("TOOLCHAIN_ORIGINS missing msvc-6.0 mid-refresh")
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
                 stop.set()
 
         readers = [threading.Thread(target=_reader, daemon=True) for _ in range(4)]
@@ -2284,9 +2288,7 @@ class TestRefreshAll:
                 time.sleep(0.01)
         finally:
             stop.set()
-            for t in readers:
-                t.join(timeout=10)
-        assert not any(t.is_alive() for t in readers), "reader thread wedged"
+            join_all(readers, timeout=10)
         assert errors == []
 
     def test_refresh_picks_up_installed_plugin(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2414,11 +2416,14 @@ class TestConcurrentEntryPoints:
         try:
             registry._entry_points_snapshot = None
             results: list[Any] = []
+            results_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                results.append(registry._installed_entry_points())
+                snapshot = registry._installed_entry_points()
+                with results_lock:
+                    results.append(snapshot)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

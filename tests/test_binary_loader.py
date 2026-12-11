@@ -154,9 +154,12 @@ class TestBinaryInfo:
         def _section(va: int) -> SectionInfo:
             return SectionInfo(name=".data", va=va, size=0x100, file_offset=va, raw_size=0x100)
 
+        from thread_util import join_all
+
         info = BinaryInfo(path=Path("/tmp/test"), format="pe", sections={".data": _section(0x2000)})
         stop = threading.Event()
         errors: list[str] = []
+        errors_lock = threading.Lock()
 
         def _mutate() -> None:
             while not stop.is_set():
@@ -171,10 +174,12 @@ class TestBinaryInfo:
                         index, _key = published
                         starts, _ends, rows = index
                         if tuple(s.va for s in rows) != starts:
-                            errors.append("torn index")
+                            with errors_lock:
+                                errors.append("torn index")
                             return
             except Exception as exc:
-                errors.append(repr(exc))
+                with errors_lock:
+                    errors.append(repr(exc))
 
         threads = [
             threading.Thread(target=_mutate),
@@ -187,8 +192,7 @@ class TestBinaryInfo:
                 section_at_va(info, 0x2050)
         finally:
             stop.set()
-            for thread in threads:
-                thread.join(timeout=10)
+            join_all(threads, timeout=10)
         assert errors == []
         info.sections = {".data": _section(0x2000)}
         assert section_at_va(info, 0x2050) is info.sections[".data"]
@@ -1291,22 +1295,28 @@ class TestExtractorIdentityConcurrency:
 
         monkeypatch.setattr(binary_loader, "_extractor_digest", None)
         reads: list[str] = []
+        reads_lock = threading.Lock()
         real_open = Path.open
 
         def counting(self: Path, *args: object, **kwargs: object) -> object:
             if self.name == "binary_loader.py":
-                reads.append(str(self))
+                with reads_lock:
+                    reads.append(str(self))
             return real_open(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "open", counting)
         results: list[str] = []
+        results_lock = threading.Lock()
         old_interval = sys.getswitchinterval()
         sys.setswitchinterval(1e-6)
         try:
-            threads = [
-                threading.Thread(target=lambda: results.append(binary_loader._extractor_identity()))
-                for _ in range(16)
-            ]
+
+            def _worker() -> None:
+                identity = binary_loader._extractor_identity()
+                with results_lock:
+                    results.append(identity)
+
+            threads = [threading.Thread(target=_worker) for _ in range(16)]
             for thread in threads:
                 thread.start()
             join_all(threads)

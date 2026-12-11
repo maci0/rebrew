@@ -124,8 +124,9 @@ class TestSandboxLifecycle:
         assert len(set(results)) == 16
         assert set(results) == set(dosbox._SANDBOXES)
         hold.set()
-        for t in threads:
-            t.join(timeout=60)
+        from thread_util import join_all
+
+        join_all(threads, timeout=60)
         from rebrew.compiler.dosbox import release_sandbox
 
         for path in results:

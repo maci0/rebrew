@@ -722,11 +722,14 @@ class TestEnsureXvfb:
 
         monkeypatch.setattr(headless.subprocess, "Popen", _fake_popen)
         results: list[str | None] = []
+        results_lock = threading.Lock()
         barrier = threading.Barrier(4)
 
         def _worker() -> None:
             barrier.wait()
-            results.append(ensure_xvfb())
+            display = ensure_xvfb()
+            with results_lock:
+                results.append(display)
 
         threads = [threading.Thread(target=_worker, daemon=True) for _ in range(4)]
         for t in threads:

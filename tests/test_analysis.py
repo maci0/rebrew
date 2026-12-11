@@ -911,11 +911,14 @@ class TestConcurrentOpConstants:
         try:
             analysis._OP_CONSTANTS = None
             results: list[tuple[object, ...]] = []
+            results_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                results.append(analysis._op_constants())
+                constants = analysis._op_constants()
+                with results_lock:
+                    results.append(constants)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

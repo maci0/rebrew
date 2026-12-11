@@ -374,11 +374,14 @@ class TestWin32SimProcedures:
         try:
             sp._WIN32_SIMPROCS = None
             results: list[dict[str, type]] = []
+            results_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                results.append(sp.get_win32_simprocs())
+                procs = sp.get_win32_simprocs()
+                with results_lock:
+                    results.append(procs)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

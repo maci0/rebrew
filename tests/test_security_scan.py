@@ -465,11 +465,14 @@ class TestConcurrentQueryInit:
         try:
             security_scan._call_query = None
             queries: list[ts.Query] = []
+            queries_lock = threading.Lock()
             barrier = threading.Barrier(8)
 
             def _worker() -> None:
                 barrier.wait()
-                queries.append(security_scan._get_call_query(lang))
+                query = security_scan._get_call_query(lang)
+                with queries_lock:
+                    queries.append(query)
 
             threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
             for t in threads:

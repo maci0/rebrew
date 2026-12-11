@@ -445,6 +445,7 @@ class TestBuiltinManifest:
         builtins_mod._domain_app = counting  # type: ignore[misc]
         seen: list[Any] = []
         errors: list[BaseException] = []
+        observed_lock = threading.Lock()
 
         def fetch() -> None:
             nonlocal attempted
@@ -452,9 +453,12 @@ class TestBuiltinManifest:
                 with state:
                     attempted += 1
                     state.notify_all()
-                seen.append(getattr(builtins_mod, attr))
+                app = getattr(builtins_mod, attr)
+                with observed_lock:
+                    seen.append(app)
             except BaseException as exc:  # surfaced by the assertion below
-                errors.append(exc)
+                with observed_lock:
+                    errors.append(exc)
 
         threads = [threading.Thread(target=fetch) for _ in range(4)]
         published: Any = None

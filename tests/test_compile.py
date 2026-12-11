@@ -3229,12 +3229,16 @@ class TestPrecompileBatchCleanup:
 
         monkeypatch.setattr(temp_dirs, "remove_temp_dir", _stalled_remove)
         errors: list[BaseException] = []
+        errors_lock = threading.Lock()
 
         def _sweep() -> None:
             try:
                 compile_mod.cleanup_batch_obj_dirs()
             except BaseException as exc:
-                errors.append(exc)
+                with errors_lock:
+                    errors.append(exc)
+
+        from thread_util import join_all
 
         first = threading.Thread(target=_sweep)
         first.start()
@@ -3245,8 +3249,7 @@ class TestPrecompileBatchCleanup:
         compile_mod.cleanup_batch_obj_dirs()
         assert not busy.exists()
         release.set()
-        first.join(10)
-        assert not first.is_alive()
+        join_all([first], timeout=10)
         assert errors == []
         assert busy not in compile_mod._BATCH_OBJ_DIRS
 
