@@ -909,9 +909,6 @@ def __getattr__(name: str) -> typer.Typer:
     domain = name.removesuffix("_app")
     if domain == name or domain not in DOMAIN_COMPONENTS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    cached = globals().get(name)
-    if cached is not None:
-        return typing.cast("typer.Typer", cached)
     with _DOMAIN_APP_LOCK:
         cached = globals().get(name)
         if cached is not None:

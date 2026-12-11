@@ -1092,9 +1092,6 @@ _FACTS_CACHE_MIN_FILES = 64
 
 def _facts_query(collect_written: bool) -> typing.Any:
     global _FACTS_QUERY_NO_WRITES, _FACTS_QUERY_WRITES
-    cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
-    if cached is not None:
-        return cached
     with _FACTS_QUERY_LOCK:
         cached = _FACTS_QUERY_WRITES if collect_written else _FACTS_QUERY_NO_WRITES
         if cached is not None:

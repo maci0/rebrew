@@ -80,9 +80,6 @@ _GLOBAL_OPTIONS_FN_LOCK = threading.Lock()
 def _get_stdout_console() -> Any:
     """Return the lazily created stdout console."""
     global _STDOUT_CONSOLE
-    cached = _STDOUT_CONSOLE
-    if cached is not None:
-        return cached
     with _STDOUT_CONSOLE_LOCK:
         if _STDOUT_CONSOLE is None:
             _STDOUT_CONSOLE = make_stdout_console()
@@ -92,9 +89,6 @@ def _get_stdout_console() -> Any:
 def _get_root_group_cls() -> type[Any]:
     """Build ``_RootGroup`` on first use so importing ``app.main`` avoids ``rebrew.cli``."""
     global _ROOT_GROUP_CLS
-    cached = _ROOT_GROUP_CLS
-    if cached is not None:
-        return cached
     with _ROOT_GROUP_CLS_LOCK:
         if _ROOT_GROUP_CLS is not None:
             return _ROOT_GROUP_CLS
@@ -254,9 +248,6 @@ def _version_callback(value: bool) -> None:
 def _get_global_options_fn() -> Callable[..., None]:
     """Build the root callback lazily so importing ``app.main`` avoids ``typer``."""
     global _GLOBAL_OPTIONS_FN
-    cached = _GLOBAL_OPTIONS_FN
-    if cached is not None:
-        return cached
     with _GLOBAL_OPTIONS_FN_LOCK:
         if _GLOBAL_OPTIONS_FN is not None:
             return _GLOBAL_OPTIONS_FN
@@ -368,9 +359,6 @@ _COMPOSE_LOCK = threading.Lock()
 def _get_umbrella() -> typer.Typer:
     """Return the lazily constructed umbrella Typer app."""
     global _UMBRELLA
-    cached = _UMBRELLA
-    if cached is not None:
-        return cached
     with _UMBRELLA_LOCK:
         if _UMBRELLA is None:
             _UMBRELLA = _new_root()
