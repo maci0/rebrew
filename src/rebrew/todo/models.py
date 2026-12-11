@@ -249,23 +249,29 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
     modifier = 0.0
 
     # A negative delta is corrupt input (byte deltas are magnitudes), not a
-    # 0-byte quick win: guard it like the size clamps above.
+    # 0-byte quick win.
     if delta is not None and delta >= 0:
         if delta <= 4:
             modifier += 25.0
         elif delta <= 20:
             modifier += 15.0
 
-    if size < 50:
-        modifier += 15.0
-    elif size < 150:
-        modifier += 10.0
-    elif size < 300:
-        modifier += 5.0
-    elif size > 1000:
-        modifier -= 15.0
-    elif size > 500:
-        modifier -= 5.0
+    # Size bands need a known non-negative extent. A negative or non-int
+    # size (hand-edited metadata, ``True`` as int) used to hit ``size < 50``
+    # and pick up the tiny-function +15, ranking above a real 200-byte body.
+    # Size 0 stays in the tiny band: collectors use it for unknown-extent
+    # inventory rows that already ranked that way.
+    if type(size) is int and size >= 0:
+        if size < 50:
+            modifier += 15.0
+        elif size < 150:
+            modifier += 10.0
+        elif size < 300:
+            modifier += 5.0
+        elif size > 1000:
+            modifier -= 15.0
+        elif size > 500:
+            modifier -= 5.0
 
     if match_pct >= 90.0 and (delta is None or delta < 0 or delta > 20):
         modifier -= 15.0

@@ -273,6 +273,12 @@ def estimate_difficulty(
     if ignored and name in ignored:
         return 0, "ASM builtin / ignored symbol (skip)"
 
+    # A negative or non-int size is corrupt metadata, not a tiny getter:
+    # ``-1 < 80`` used to return difficulty 1 and pull skeleton work ahead of
+    # real medium functions. Treat it as unknown (same band as size 0).
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        size = 0
+
     lib_modules = cfg.library_modules if cfg else set()
     if module in lib_modules:
         if size < 100:

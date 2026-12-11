@@ -190,6 +190,15 @@ class TestScoring:
         # -9999 is not a 0-byte quick win.
         assert calculate_roi(200, 80.0, -9999) == calculate_roi(200, 80.0, None)
 
+    def test_negative_size_skips_tiny_boost(self) -> None:
+        # Hand-edited size=-1 used to hit ``size < 50`` (+15), ranking above a
+        # real 200-byte function (base 45 + 5 = 50). Negative/bool sizes get
+        # no size modifier; size 0 keeps the historical tiny boost.
+        assert calculate_roi(-1, 50.0, None) == pytest.approx(45.0)
+        assert calculate_roi(-1, 50.0, None) < calculate_roi(200, 50.0, None)
+        assert calculate_roi(True, 50.0, None) == pytest.approx(45.0)  # type: ignore[arg-type]
+        assert calculate_roi(0, 50.0, None) == calculate_roi(20, 50.0, None)
+
 
 # ---------------------------------------------------------------------------
 # Collector tests

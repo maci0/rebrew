@@ -104,6 +104,12 @@ class TestEstimateDifficulty:
         assert estimate_difficulty(300, "f")[0] == 4
         assert estimate_difficulty(500, "f")[0] == 5
 
+    def test_negative_size_reads_as_unknown_tiny(self) -> None:
+        # Corrupt negative size must not stay on a separate path; clamp to 0
+        # so it matches the unknown-extent band (same level as size 0).
+        assert estimate_difficulty(-1, "f") == estimate_difficulty(0, "f")
+        assert estimate_difficulty(True, "f") == estimate_difficulty(0, "f")  # type: ignore[arg-type]
+
 
 class TestSanitizeName:
     @pytest.mark.parametrize(
