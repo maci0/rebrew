@@ -162,6 +162,45 @@ def test_stale_compiler_score_skips_file_work(
     assert verify_hash.current_similarity(cfg, row) is None
 
 
+def test_shared_similarity_checker_is_thread_safe(tmp_path: Path) -> None:
+    """Pool workers sharing one checker must not race its lazy memos.
+
+    Fill work (source body, overrides, header fingerprint) runs outside the
+    checker lock and re-checks before store; concurrent status/coverage
+    scans must still agree on the same score.
+    """
+    import threading
+
+    from thread_util import join_all
+
+    from rebrew.verify import hash as verify_hash
+
+    cfg = _project(tmp_path)
+    row = get_entry(tmp_path, 0x401000, "GOOD")
+    errors: list[BaseException] = []
+    scores: list[float | None] = []
+    scores_lock = threading.Lock()
+
+    # One shared checker across threads (status/coverage pool shape).
+    with verify_hash.similarity_checker(cfg) as shared:
+
+        def shared_worker() -> None:
+            try:
+                for _ in range(32):
+                    score = shared(row)
+                    with scores_lock:
+                        scores.append(score)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=shared_worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+    assert errors == []
+    assert scores and all(score == 75 for score in scores)
+
+
 def test_unresolvable_headers_hide_similarity_without_aborting_status(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

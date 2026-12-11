@@ -357,3 +357,44 @@ with patch.object(
         assert errors == []
         # Each worker's source must hash stably across concurrent fills.
         assert all(len(seen) == 1 for seen in digests.values())
+
+    def test_process_memo_survives_concurrent_cold_fills(self, tmp_path: Path) -> None:
+        """Parallel cold scans must agree after the memo publish path.
+
+        The store path used to call ``_include_closure_valid`` under
+        ``_INCLUDE_CLOSURE_LOCK`` (tree stats + ``_DIR_INDEX_LOCK``). Workers
+        must still converge on one digest per source with validation outside
+        that lock.
+        """
+        import threading
+
+        from thread_util import join_all
+
+        cache.clear_include_closure_memo()
+        early = tmp_path / "early"
+        late = tmp_path / "late"
+        early.mkdir()
+        late.mkdir()
+        for i in range(8):
+            (early / f"h{i}.h").write_text(f"int v{i};\n", encoding="utf-8")
+        dirs = [str(early), str(late)]
+        errors: list[BaseException] = []
+        digests: dict[int, set[str]] = {i: set() for i in range(8)}
+        digests_lock = threading.Lock()
+
+        def worker(index: int) -> None:
+            try:
+                source = f"#include <h{index}.h>\n"
+                for _ in range(24):
+                    digest = cache.header_dependency_hash(source, None, dirs)
+                    with digests_lock:
+                        digests[index].add(digest)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert errors == []
+        assert all(len(seen) == 1 for seen in digests.values())

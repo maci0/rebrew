@@ -1113,9 +1113,11 @@ class _SimilarityChecker:
         self._override_cm: Any = None
         # One checker may be shared by pool workers (status/coverage scans):
         # the lazy cfg constants and the two memos are check-then-act
-        # sequences, so each fill is under this lock.  Fill work (hash,
-        # stat/read, override resolve) runs inside it once per key; repeats
-        # are dict hits.
+        # sequences, so each dict publish is under this lock.  Fill work
+        # (hash, stat/read, override resolve, header fp) runs *outside* it
+        # and re-checks before store: holding the lock across include-closure
+        # I/O nested under ``_INCLUDE_CLOSURE_LOCK`` and starved sibling
+        # workers on every other key.
         self._lock = threading.Lock()
         # resolved source path spelling -> (bytes, digest) or None (unreadable),
         # the order _source_body returns.
@@ -1145,19 +1147,23 @@ class _SimilarityChecker:
 
     def _compiler_current(self, evidence: dict[str, Any]) -> bool:
         try:
-            compiler_hash = self._compiler_hash
+            with self._lock:
+                compiler_hash = self._compiler_hash
             if compiler_hash is None:
+                computed = compiler_config_hash(self._cfg)
                 with self._lock:
                     if self._compiler_hash is None:
-                        self._compiler_hash = compiler_config_hash(self._cfg)
+                        self._compiler_hash = computed
                     compiler_hash = self._compiler_hash
             if compiler_hash != evidence["compiler_hash"]:
                 return False
-            defines = self._defines
+            with self._lock:
+                defines = self._defines
             if defines is None:
+                computed_defines = defines_fingerprint(getattr(self._cfg, "defines", None))
                 with self._lock:
                     if self._defines is None:
-                        self._defines = defines_fingerprint(getattr(self._cfg, "defines", None))
+                        self._defines = computed_defines
                     defines = self._defines
             return defines == evidence.get("defines")
         except OSError, AttributeError, TypeError, ValueError:
@@ -1168,18 +1174,21 @@ class _SimilarityChecker:
         with self._lock:
             if key in self._bodies:
                 return self._bodies[key]
-            result: tuple[bytes, str] | None
-            try:
-                st = source.stat()
-                result = _source_body(
-                    str(resolved_path(source)),
-                    st.st_mtime_ns,
-                    st.st_size,
-                    st.st_ino,
-                    st.st_ctime_ns,
-                )
-            except OSError:
-                result = None
+        result: tuple[bytes, str] | None
+        try:
+            st = source.stat()
+            result = _source_body(
+                str(resolved_path(source)),
+                st.st_mtime_ns,
+                st.st_size,
+                st.st_ino,
+                st.st_ctime_ns,
+            )
+        except OSError:
+            result = None
+        with self._lock:
+            if key in self._bodies:
+                return self._bodies[key]
             self._bodies[key] = result
             return result
 
@@ -1216,15 +1225,20 @@ class _SimilarityChecker:
         )
         with self._lock:
             resolved = self._overrides.get(override_key)
-            if resolved is None:
-                resolved = resolve_compile_overrides_cached(
-                    cfg,
-                    source.parent,
-                    entry.get("toolchain", ""),
-                    entry.get("cflags", ""),
-                    evidence.get("module", ""),
-                )
-                self._overrides[override_key] = resolved
+        if resolved is None:
+            resolved = resolve_compile_overrides_cached(
+                cfg,
+                source.parent,
+                entry.get("toolchain", ""),
+                entry.get("cflags", ""),
+                evidence.get("module", ""),
+            )
+            with self._lock:
+                prior = self._overrides.get(override_key)
+                if prior is None:
+                    self._overrides[override_key] = resolved
+                else:
+                    resolved = prior
         toolchain, cflags = resolved
         if (toolchain or DEFAULT_TOOLCHAIN) != evidence.get("toolchain") or cflags != evidence.get(
             "cflags"
@@ -1239,16 +1253,21 @@ class _SimilarityChecker:
         headers_key = (str(source), evidence["cflags"], toolchain)
         with self._lock:
             headers_fp = self._headers_fp.get(headers_key)
-            if headers_fp is None:
-                # An unresolvable include closure leaves this row without a similarity,
-                # as _source_inputs_current does, instead of aborting the scan.
-                try:
-                    headers_fp = entry_headers_fp(
-                        cfg, source, evidence["cflags"], source_bytes=data, toolchain=toolchain
-                    )
-                except OSError, AttributeError, TypeError, ValueError:
-                    return None
-                self._headers_fp[headers_key] = headers_fp
+        if headers_fp is None:
+            # An unresolvable include closure leaves this row without a similarity,
+            # as _source_inputs_current does, instead of aborting the scan.
+            try:
+                headers_fp = entry_headers_fp(
+                    cfg, source, evidence["cflags"], source_bytes=data, toolchain=toolchain
+                )
+            except OSError, AttributeError, TypeError, ValueError:
+                return None
+            with self._lock:
+                prior_fp = self._headers_fp.get(headers_key)
+                if prior_fp is None:
+                    self._headers_fp[headers_key] = headers_fp
+                else:
+                    headers_fp = prior_fp
         return float(value) if headers_fp == evidence["headers_hash"] else None
 
 

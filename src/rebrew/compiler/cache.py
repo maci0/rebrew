@@ -1634,19 +1634,13 @@ def _resolve_include_paths_with_stats(
     key = (source_content, source_dir, include_dirs, _search_dir_mtimes(source_dir, include_dirs))
     racy_key = any(m < 0 for m in key[3])
     with _INCLUDE_CLOSURE_LOCK:
-        cached = _INCLUDE_CLOSURE_MEMO.get(key)
-        if cached is None and racy_key:
-            # A peer scan may hold this resolution under its own per-call
-            # marker.  Its stored proof (header digests, misses, shadows)
-            # is tree-wide, not keyed to the marker, so any entry for this
-            # (source, dirs) pair that still validates is the answer.
+        cached = _include_closure_memo_get(key, prefix, racy_key)
+        if cached is not None and racy_key and key not in _INCLUDE_CLOSURE_MEMO:
+            # Peer entry lives under its own per-call marker; keep answering
+            # through that key so a later store does not orphan the prefix map.
             other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
             if other_key is not None:
-                cached = _INCLUDE_CLOSURE_MEMO.get(other_key)
-                if cached is not None:
-                    key = other_key
-                else:
-                    _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
+                key = other_key
     if cached is not None and _include_closure_valid(cached[:5]):
         return cached[0], cached[1], cached[2]
     disk = _INCLUDE_CLOSURE_DISK.get()
@@ -1724,23 +1718,59 @@ def _resolve_include_paths_with_stats(
     )
     if not consistent:
         return paths, True, None
+    # Validate outside the memo lock: ``_include_closure_valid`` stats the
+    # reached tree (and may take ``_DIR_INDEX_LOCK``). Holding
+    # ``_INCLUDE_CLOSURE_LOCK`` across that I/O starved every other
+    # ``verify -j`` / GA worker on the shared memo, and nested under a
+    # ``_SimilarityChecker`` lock that then waited here.
     with _INCLUDE_CLOSURE_LOCK:
-        existing = _INCLUDE_CLOSURE_MEMO.get(key)
-        if existing is None and racy_key:
-            other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
-            if other_key is not None:
-                existing = _INCLUDE_CLOSURE_MEMO.get(other_key)
-                if existing is None:
-                    _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
-        if existing is not None and _include_closure_valid(existing[:5]):
-            return existing[0], existing[1], existing[2]
-        if not _include_closure_valid(closure):
-            return paths, True, None
-        _store_include_closure_locked(key, *closure)
+        existing = _include_closure_memo_get(key, prefix, racy_key)
+    if existing is not None and _include_closure_valid(existing[:5]):
+        return existing[0], existing[1], existing[2]
+    if not _include_closure_valid(closure):
+        return paths, True, None
+    with _INCLUDE_CLOSURE_LOCK:
+        peer = _include_closure_memo_get(key, prefix, racy_key)
+    if peer is not None and peer is not existing and _include_closure_valid(peer[:5]):
+        # A different peer published a still-valid entry while we scanned.
+        return peer[0], peer[1], peer[2]
+    with _INCLUDE_CLOSURE_LOCK:
+        current = _include_closure_memo_get(key, prefix, racy_key)
+        # Store when empty, or when the memo still holds the stale entry we
+        # already rejected (or the peer we just rejected). Leave a third
+        # peer's entry alone for the next lookup to validate.
+        if current is None or current is existing or current is peer:
+            _store_include_closure_locked(key, *closure)
     if disk is not None and disk_key:
         with _INCLUDE_CLOSURE_DISK_LOCK:
             disk[1][disk_key] = closure
     return paths, fallback, observed
+
+
+def _include_closure_memo_get(
+    key: tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+    prefix: tuple[str, str | None, tuple[str, ...]],
+    racy_key: bool,
+) -> (
+    tuple[
+        tuple[str, ...],
+        bool,
+        tuple[tuple[int, int, int, int, str], ...],
+        tuple[tuple[str, tuple[str, ...]], ...],
+        tuple[_ShadowProbe, ...],
+        int,
+    ]
+    | None
+):
+    """Memo entry for *key*, or a still-mapped racy peer. Caller holds the lock."""
+    found = _INCLUDE_CLOSURE_MEMO.get(key)
+    if found is None and racy_key:
+        other_key = _INCLUDE_CLOSURE_BY_PREFIX.get(prefix)
+        if other_key is not None:
+            found = _INCLUDE_CLOSURE_MEMO.get(other_key)
+            if found is None:
+                _INCLUDE_CLOSURE_BY_PREFIX.pop(prefix, None)
+    return found
 
 
 def _include_closure_cost(
