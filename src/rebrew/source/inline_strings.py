@@ -54,6 +54,7 @@ lazy from rebrew.data.layout import (
     layout_geometry,
 )
 lazy from rebrew.metadata.data import (
+    data_file_index,
     data_rows_for_path,
     load_data_metadata,
     module_visible_to_target,
@@ -921,7 +922,9 @@ def inline_named_strings(
     return result
 
 
-def retype_data_rows(metadata_dir: Path, path: Path, names: set[str], dry_run: bool) -> list[str]:
+def retype_data_rows(
+    metadata_dir: Path, path: Path, names: set[str], dry_run: bool, *, data_index: Any = None
+) -> list[str]:
     """Mark *path*'s data rows for *names* ``storage_kind = "literal"``.
 
     The inlined string is now a compiler literal, so the row keeps its VA and
@@ -938,7 +941,7 @@ def retype_data_rows(metadata_dir: Path, path: Path, names: set[str], dry_run: b
             "fields": {"storage_kind": "literal"},
             "updated_by": "inline-strings",
         }
-        for module, va, entry in data_rows_for_path(metadata_dir, path)
+        for module, va, entry in data_rows_for_path(metadata_dir, path, index=data_index)
         if entry.get("name") in names and entry.get("storage_kind") != "literal"
     ]
     if updates and not dry_run:
@@ -990,12 +993,19 @@ def _run_named_locked(
     # clearing parses (text() re-reads only after eviction); targets are
     # processed in order and each target's own text is read fresh above.
     cache = _OtherSourceCache(prefix)
+    # Dry runs write nothing, so one shared data index serves every target
+    # (per-call lookup re-resolves the store dir per file). Non-dry runs
+    # write per target via set_data_fields_batch, which would stale a
+    # prebuilt index, so they keep the per-call fresh read.
+    shared_data_index = None if not dry_run else data_file_index(cfg.metadata_dir, copy=False)
     for f in targets:
         res = inline_named_strings(f, prefix, others, dry_run, other_cache=cache)
         if not dry_run and (res.inlined or res.skipped):
             # File may have been rewritten; next target must re-read it.
             cache.invalidate(f)
-        rows = retype_data_rows(cfg.metadata_dir, f, set(res.inlined), dry_run)
+        rows = retype_data_rows(
+            cfg.metadata_dir, f, set(res.inlined), dry_run, data_index=shared_data_index
+        )
         if res.inlined or res.skipped:
             files.append(
                 {

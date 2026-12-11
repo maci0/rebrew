@@ -117,8 +117,13 @@ def _conditional(node: Any, path: Path) -> bool:
     return False
 
 
-def _functions(path: Path, context: Path, text: str) -> list[ContractSite]:
-    parsed = ParsedSource.parse(text)
+def _functions(
+    path: Path, context: Path, text: str, parsed: ParsedSource | None = None
+) -> list[ContractSite]:
+    # Whole-tree callers already parsed *text* for include/call extraction;
+    # re-parsing here cost one extra tree-sitter parse per file.
+    if parsed is None:
+        parsed = ParsedSource.parse(text)
     sites = []
     for node in _nodes(parsed.tree.root_node):
         if node.type not in {"function_definition", "declaration"}:
@@ -665,7 +670,7 @@ def _audit_contracts(
                         direct_includes.setdefault(
                             (str(path), str(included)), node.start_point[0] + 1
                         )
-        function_sites = _functions(path, path, text)
+        function_sites = _functions(path, path, text, parsed)
         if name is not None:
             function_sites = [site for site in function_sites if site.name == name]
         variables = list(find_extern_variables(text, include_definitions=True))
@@ -1000,9 +1005,10 @@ def _reconcile_contract(
         if site["kind"] == "function"
     }
     header_raw, header_text, _header_encoding = read_source_bytes_text(header)
-    if ParsedSource.parse(header_text).tree.root_node.has_error:
+    parsed_header = ParsedSource.parse(header_text)
+    if parsed_header.tree.root_node.has_error:
         raise ValueError("canonical header contains C parse errors or missing tokens")
-    for header_site in _functions(header, header, header_text):
+    for header_site in _functions(header, header, header_text, parsed_header):
         if header_site.name == name:
             sites[header_site.file, header_site.start, header_site.end] = asdict(header_site)
     if any(not resolved_path(Path(site["file"])).is_relative_to(root) for site in sites.values()):
