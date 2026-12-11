@@ -35,7 +35,7 @@ lazy from rebrew.catalog.grid import covered_bytes
 lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.metadata.bindings import SourceBinding
-lazy from rebrew.utils import floor_pct, untrusted_ident
+lazy from rebrew.utils import floor_pct, try_parse_int, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -183,19 +183,28 @@ def run_catalog(
 
         # Reuse the pipeline scan's entries (filepath/size/module) instead of
         # re-walking and re-parsing the tree.
-        stale: list[Any] = []
+        stale: list[tuple[Any, int]] = []
         for e in entries:
             reg = registry.get(e["va"])
             if reg is None:
                 continue
-            if reg["canonical_size"] > 0 and reg["canonical_size"] > e["size"]:
-                stale.append(e)
+            # try_parse_int: a corrupt float/bool canonical_size must not
+            # reach grow_function_extent (persisted SIZE) — ``12.9 > 12``
+            # would grow metadata to a float, and True invents SIZE 1.
+            canonical = try_parse_int(reg["canonical_size"])
+            ann_size = try_parse_int(e["size"])
+            if (
+                canonical is not None
+                and ann_size is not None
+                and canonical > 0
+                and canonical > ann_size
+            ):
+                stale.append((e, canonical))
 
         updated = 0
         skipped = 0
-        for ann in stale:
+        for ann, canonical in stale:
             va = ann.va
-            canonical = registry[va]["canonical_size"]
             reason = registry[va].get("size_reason", "")
             cfile = reversed_dir / ann.filepath
             if grow_function_extent(

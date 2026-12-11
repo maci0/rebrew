@@ -379,8 +379,12 @@ def _gap_classes(
     for prev_va, curr_va in pairwise(vas):
         # pairwise drops the trailing element (no successor). try_parse_int:
         # bare int() truncates a corrupt float size (12.9 -> 12) and raises on
-        # inf/NaN/str/None; a corrupt size reads as 0, like cu_map._canonical_size.
-        size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0)) or 0
+        # inf/NaN/str/None; a corrupt or non-positive size reads as 0, like
+        # cu_map._canonical_size. ``or 0`` alone is not enough: a negative
+        # size is truthy, so ``prev_va + (-N)`` would start the gap inside
+        # the previous function and misclassify its bytes.
+        parsed_size = try_parse_int(registry.get(prev_va, {}).get("canonical_size", 0))
+        size = parsed_size if parsed_size is not None and parsed_size > 0 else 0
         gap_start = prev_va + size
         gap_len = curr_va - gap_start
         if gap_len <= 0:
