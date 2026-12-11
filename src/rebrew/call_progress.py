@@ -10,6 +10,7 @@ written.  The counts are the command's own: a function is done once its
 verdict (or its splice) is settled, never by elapsed time.
 """
 
+import threading
 from dataclasses import dataclass, field
 lazy import json
 lazy import os
@@ -32,10 +33,17 @@ _READ_BYTES = 65536
 
 @dataclass
 class ProgressReporter:
-    """Writes a command's counts to its parent's pipe; inert without one."""
+    """Writes a command's counts to its parent's pipe; inert without one.
+
+    ``report`` is safe for concurrent callers: ``rebrew verify --jobs N``
+    drains workers on one thread today, but ``fd`` / ``_last`` are one
+    check-then-act (interval gate, write, clear-on-OSError), so two threads
+    reporting the same reporter would race those fields without a lock.
+    """
 
     fd: int | None
     _last: float | None = field(default=None, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     @classmethod
     def from_environment(cls) -> ProgressReporter:
@@ -75,19 +83,28 @@ class ProgressReporter:
             or not 0 <= done <= total
         ):
             return
-        now = time.monotonic()
-        if done < total and self._last is not None and now - self._last < WRITE_INTERVAL_SECONDS:
-            return
-        try:
-            os.write(self.fd, json.dumps({"done": done, "total": total}).encode("utf-8") + b"\n")
-        except BlockingIOError:
-            return
-        except OSError:
-            # Reader gone (call ended or cancelled); the result does not
-            # depend on a watcher.
-            self.fd = None
-            return
-        self._last = now
+        with self._lock:
+            if self.fd is None:
+                return
+            now = time.monotonic()
+            if (
+                done < total
+                and self._last is not None
+                and now - self._last < WRITE_INTERVAL_SECONDS
+            ):
+                return
+            try:
+                os.write(
+                    self.fd, json.dumps({"done": done, "total": total}).encode("utf-8") + b"\n"
+                )
+            except BlockingIOError:
+                return
+            except OSError:
+                # Reader gone (call ended or cancelled); the result does not
+                # depend on a watcher.
+                self.fd = None
+                return
+            self._last = now
 
 
 class ProgressPipe:

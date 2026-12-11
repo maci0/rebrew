@@ -75,17 +75,17 @@ class AngrImage:
         thread racing first access (each thread runs ``CFGFast`` and
         publishes its own graph), so concurrent readers on one image
         duplicate the whole CFG recovery and can observe two graphs.
+        Hold the lock for the read too: an unlocked outer ``None`` check is
+        a data race under free threading (same discipline as lint's
+        ``_LazyPathSet``).
         """
-        if self._cfg is None:
-            with self._cfg_lock:
-                if self._cfg is None:
-                    try:
-                        self._cfg = self.project.analyses.CFGFast(
-                            normalize=True, data_references=True
-                        )
-                    except Exception as exc:
-                        raise AngrAnalysisError(f"angr CFG recovery failed: {exc}") from exc
-        return self._cfg
+        with self._cfg_lock:
+            if self._cfg is None:
+                try:
+                    self._cfg = self.project.analyses.CFGFast(normalize=True, data_references=True)
+                except Exception as exc:
+                    raise AngrAnalysisError(f"angr CFG recovery failed: {exc}") from exc
+            return self._cfg
 
     def mapped(self, va: int) -> int:
         """Translate a linked VA to angr's mapped VA."""

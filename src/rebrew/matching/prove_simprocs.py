@@ -93,10 +93,14 @@ def _raise_unbounded_copy() -> Never:
 
 
 def get_win32_simprocs() -> dict[str, type]:
-    """Build and cache the Win32 SimProcedure registry (requires angr)."""
+    """Build and cache the Win32 SimProcedure registry (requires angr).
+
+    Hold the lock for the read too: an unlocked outer ``None`` check is a
+    data race under free threading, and two missers would both run
+    ``_build_win32_simprocs`` (angr class construction) before one store
+    won. Same discipline as lint's ``_LazyPathSet`` and binsync's query map.
+    """
     global _WIN32_SIMPROCS
-    if _WIN32_SIMPROCS is not None:
-        return _WIN32_SIMPROCS
     with _SIMPROCS_LOCK:
         if _WIN32_SIMPROCS is not None:
             return _WIN32_SIMPROCS

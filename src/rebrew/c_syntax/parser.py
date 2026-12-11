@@ -108,31 +108,34 @@ def _get_parser() -> tuple[Any, Any]:
 
     The language is initialised once under a lock; each thread then gets its
     own Parser instance (tree-sitter's TSParser is per-thread state).
+    The language reference is taken under the lock too: an unlocked outer
+    ``None`` check is a data race under free threading (same discipline as
+    lint's ``_LazyPathSet``).
     """
     global _language
-    if _language is None:
-        with _parser_lock:
-            if _language is None:
-                try:
-                    import tree_sitter_c
-                    from tree_sitter import Language
-                except ImportError as exc:
-                    # Core dependencies: ``uv pip install`` never reaches a
-                    # ``uv tool`` venv. Pinned like README's install.
-                    raise ImportError(
-                        "tree-sitter and tree-sitter-c are required.  "
-                        "Reinstall rebrew so its core dependencies install: "
-                        f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
-                    ) from exc
-                _language = Language(tree_sitter_c.language())
+    with _parser_lock:
+        if _language is None:
+            try:
+                import tree_sitter_c
+                from tree_sitter import Language
+            except ImportError as exc:
+                # Core dependencies: ``uv pip install`` never reaches a
+                # ``uv tool`` venv. Pinned like README's install.
+                raise ImportError(
+                    "tree-sitter and tree-sitter-c are required.  "
+                    "Reinstall rebrew so its core dependencies install: "
+                    f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
+                ) from exc
+            _language = Language(tree_sitter_c.language())
+        language = _language
 
     tls_parser = getattr(_tls, "parser", None)
     if tls_parser is None:
         from tree_sitter import Parser
 
-        tls_parser = Parser(_language)
+        tls_parser = Parser(language)
         _tls.parser = tls_parser
-    return tls_parser, _language
+    return tls_parser, language
 
 
 def get_ts_parser() -> tuple[Any, Any] | None:
