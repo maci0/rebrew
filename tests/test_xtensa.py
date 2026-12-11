@@ -531,3 +531,55 @@ class TestXtensaReviewRegressions:
             generate_inline_c(
                 bytes.fromhex("3641001df0"), SimpleNamespace(arch="xtensa"), 0x32001000, "probe"
             )
+
+    def test_alignment_dispatches_xtensa_and_handles_missing_disasm(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compare import alignment
+        from rebrew.compiler import xtensa
+
+        fake_insns = [
+            SimpleNamespace(
+                address=0x32001000, size=3, mnemonic="entry", op_str="a1, 32", bytes=b"\x36\x41\x00"
+            ),
+            SimpleNamespace(
+                address=0x32001003, size=2, mnemonic="retw.n", op_str="", bytes=b"\x1d\xf0"
+            ),
+        ]
+        monkeypatch.setattr(xtensa, "disassemble_xtensa", lambda _cfg, _data, _va: fake_insns)
+        cfg = SimpleNamespace(arch="xtensa")
+        assert alignment.instruction_texts(cfg, b"\x36\x41\x00\x1d\xf0", 0x32001000) == [
+            "entry a1, 32",
+            "retw.n",
+        ]
+
+        # If Capstone raises NotImplementedError for an unsupported arch,
+        # record_alignment must degrade gracefully instead of crashing.
+        def _raise(*_args, **_kwargs):
+            raise NotImplementedError("unsupported arch")
+
+        monkeypatch.setattr(alignment, "instruction_texts", _raise)
+        result = SimpleNamespace(obj_bytes=b"\x36\x41\x00\x1d\xf0", full_obj_bytes=None)
+        assert alignment.record_alignment(cfg, result, b"\x36\x41\x00\x1d\xf0", 0x32001000) is None
+
+    def test_diff_functions_accepts_custom_disassembler(self) -> None:
+        from rebrew.matcher.scoring import diff_functions
+
+        target = bytes.fromhex("3641001df0")
+
+        def fake_disasm(raw: bytes) -> list[tuple[int, int, str, str, bytes]]:
+            return [
+                (0, 3, "entry", "a1, 32", raw[:3]),
+                (3, 2, "retw.n", "", raw[3:5]),
+            ]
+
+        diff = diff_functions(
+            target,
+            target,
+            as_dict=True,
+            disassembler=fake_disasm,
+        )
+        assert diff is not None
+        assert diff["summary"]["exact"] == 2
+        assert diff["summary"]["total"] == 2
+        assert diff["summary"]["invalid"] == 0

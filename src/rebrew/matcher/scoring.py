@@ -1202,6 +1202,7 @@ def diff_functions(
     cs_mode: int = _DEFAULT_CS_MODE,
     pointer_size: int = 4,
     reloc_widths: dict[int, int] | None = None,
+    disassembler: Callable[[bytes], list[tuple[int, int, str, str, bytes]]] | None = None,
 ) -> dict[str, Any] | None:
     r"""Diff target and candidate disassembly side-by-side.
 
@@ -1227,6 +1228,8 @@ def diff_functions(
         cs_mode: Capstone mode (default 32-bit).
         pointer_size: Pointer size in bytes (default 4).
         reloc_widths: Optional per-offset slot widths overriding *pointer_size*.
+        disassembler: Optional callable ``(bytes) -> [(addr, size, mnemonic, op_str, raw_bytes)]``
+            used instead of Capstone (for architectures Capstone cannot decode, such as Xtensa).
 
     Returns:
         A dict with diff data when ``as_dict`` is True, otherwise None.
@@ -1316,19 +1319,24 @@ def diff_functions(
             "mnemonics": {"target": target_mnems, "candidate": cand_mnems},
         }
 
-    md = get_cs(cs_arch, cs_mode)
+    if disassembler is not None:
+        target_insns = disassembler(target_bytes)
+        cand_insns = disassembler(candidate_bytes)
+        md = None
+    else:
+        md = get_cs(cs_arch, cs_mode)
 
-    # Base 0 so addresses equal byte offsets in the diff output. The lists
-    # ALWAYS hold 5-tuples downstream. Lite tuples serve the rows (no detail
-    # attributes read), avoiding full CsInsn ctypes materialization.
-    target_insns = [
-        (addr, size, mnem, op, target_bytes[addr : addr + size])
-        for addr, size, mnem, op in md.disasm_lite(target_bytes, 0)
-    ]
-    cand_insns = [
-        (addr, size, mnem, op, candidate_bytes[addr : addr + size])
-        for addr, size, mnem, op in md.disasm_lite(candidate_bytes, 0)
-    ]
+        # Base 0 so addresses equal byte offsets in the diff output. The lists
+        # ALWAYS hold 5-tuples downstream. Lite tuples serve the rows (no detail
+        # attributes read), avoiding full CsInsn ctypes materialization.
+        target_insns = [
+            (addr, size, mnem, op, target_bytes[addr : addr + size])
+            for addr, size, mnem, op in md.disasm_lite(target_bytes, 0)
+        ]
+        cand_insns = [
+            (addr, size, mnem, op, candidate_bytes[addr : addr + size])
+            for addr, size, mnem, op in md.disasm_lite(candidate_bytes, 0)
+        ]
 
     if reloc_offsets is not None:
         norm_target = normalize_with_reloc_offsets(
@@ -1358,7 +1366,8 @@ def diff_functions(
     # the reference boundaries over the candidate's raw bytes; a range that
     # cannot decode at that width shows as data, never an invented tail.
     if (
-        reloc_offsets is not None
+        md is not None
+        and reloc_offsets is not None
         and norm_target == norm_cand
         and [(a, s) for a, s, *_ in target_insns] != [(a, s) for a, s, *_ in cand_insns]
     ):

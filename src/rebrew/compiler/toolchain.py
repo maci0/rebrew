@@ -2007,6 +2007,15 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         # one orphan per timed-out invocation.
         "--name",
         container_name,
+        *(
+            ["--user", f"{os.getuid()}:{os.getgid()}"]
+            if spec.runtime == "native"
+            and spec.flags_style == "posix"
+            and runtime == "docker"
+            and hasattr(os, "getuid")
+            and hasattr(os, "getgid")
+            else []
+        ),
         "-v",
         bind_mount(run.workdir, "/work"),
         "-w",
