@@ -2333,7 +2333,12 @@ class TestCiPins:
         ``tools/ci_uv_sync.sh`` already cuts before ``uv sync``.
         """
         text = _repo_text(ROOT / "tools" / "ci_install_rust.sh")
-        for pinned_empty in ("RUSTFLAGS=", "RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="):
+        # RUSTFLAGS pins to the one constant path remap (every other lane
+        # does; an empty pin embeds the checkout path in any helper-built
+        # artifact and leaks that posture to the caller's later sync).
+        assert 'export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."' in text
+        assert 'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."' in text
+        for pinned_empty in ("RUSTC_WRAPPER=", "RUSTC_WORKSPACE_WRAPPER="):
             assert f"export {pinned_empty}" in text, pinned_empty
         unset_line = next(line for line in text.splitlines() if line.startswith("unset CARGO_"))
         for dropped in (

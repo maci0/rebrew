@@ -1046,7 +1046,9 @@ jobs:
           # populate from the cache the sync just filled, never live PyPI.
           # --require-hashes still pins the bytes against build-constraints.txt.
           export UV_NO_CONFIG=1
-          unset UV_INDEX_URL UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_CONSTRAINT UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_DEFAULT_INDEX UV_INDEX UV_INDEX_STRATEGY UV_PRERELEASE UV_EXCLUDE_NEWER
+          unset UV_INDEX_URL UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_CONSTRAINT \
+            UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_DEFAULT_INDEX UV_INDEX \
+            UV_INDEX_STRATEGY UV_PRERELEASE UV_EXCLUDE_NEWER
           uv pip install --offline --python .venv/bin/python --require-hashes -r build-constraints.txt
       - name: Build sdist and wheel
         # Use the contributor targets for building and checking dist/. This

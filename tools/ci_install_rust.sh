@@ -34,11 +34,14 @@ export RUSTUP_AUTO_INSTALL=0
 # calling shell could otherwise inject into the toolchain install and
 # the pin check below (same family tools/ci_uv_sync.sh drops before
 # `uv sync` builds python-flirt): RUSTFLAGS/RUSTC_WRAPPER would change
-# the rustc the pin verdict names. Pin empty, not merely unset, so a
-# ~/.cargo/config.toml [build] entry cannot back in through the
-# CARGO_HOME fallback (ci_uv_sync.sh posture; tests/test_ci_pins.py
-# holds the helper to it).
-export RUSTFLAGS=
+# the rustc the pin verdict names. Pin the one constant path remap
+# (not empty, not merely unset) so a ~/.cargo/config.toml [build]
+# entry cannot back in through the CARGO_HOME fallback and the
+# exported value stays hermetic for the caller's later sync — same
+# posture as Makefile / ci_uv_sync.sh / toolchain-sync (tests hold it).
+REBREW_ROOT="$(pwd)"
+export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."
+export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."
 export RUSTC_WRAPPER=
 export RUSTC_WORKSPACE_WRAPPER=
 unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME
