@@ -8478,6 +8478,10 @@ class TestBenchBuildModeGate:
     _CMAKE_CMD = re.compile(
         r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=|-DCMAKE_(?:C|CXX)_FLAGS(?:_[A-Z]+)?\s*(?::[A-Za-z_]+)?\s*=)"
     )
+    # Generators that build a CMake tree without saying ``cmake --build``:
+    # a timed ``ninja -C build`` / ``make -C build`` after a wrong-mode
+    # configure prices the same Debug/flags tree as a bare ``cmake --build``.
+    _GENERATOR_BUILD = re.compile(r"\bninja\b|\bmake\s+-C\b")
     _C_EXT = re.compile(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)")
     _CMAKE_CONFIG = re.compile(r"--config(?:=|\s+)['\"]?([A-Za-z]+)")
     _CMAKE_BUILD_TYPE = re.compile(r"-D\s*CMAKE_BUILD_TYPE(?::[A-Za-z]+)?\s*=\s*['\"]?([A-Za-z]+)")
@@ -8696,6 +8700,43 @@ class TestBenchBuildModeGate:
                     if _bad_cmake:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
+                elif self._GENERATOR_BUILD.search(line) is not None:
+                    # ``ninja`` / ``make -C`` rebuild the CMake tree
+                    # without naming ``cmake --build``. Inherit the
+                    # same configure posture: a prior Debug / debug-info
+                    # / wrong-flags configure makes a timed generator
+                    # build a wrong-mode figure. No ``--config`` on
+                    # these drivers; a later Release/OFF/shipped-flags
+                    # configure clears the posture, and an untimed
+                    # generator line stays clean.
+                    _cmake_flags_bad = False
+                    for _fval in cmake_flag_values.values():
+                        if not _fval:
+                            continue
+                        _fopts = list(self._C_ANY_MODE.finditer(_fval))
+                        _fshipped = list(self._C_SHIPPED_MODE.finditer(_fval))
+                        _mopts = list(self._MSVC_OPT.finditer(_fval))
+                        _mshipped = list(self._MSVC_SHIPPED_OPT.finditer(_fval))
+                        if (
+                            self._C_INSTRUMENTED.search(_fval)
+                            or self._MSVC_EXTRA_MODE.search(_fval)
+                            or (
+                                _fopts
+                                and (not _fshipped or _fopts[-1].start() != _fshipped[-1].start())
+                            )
+                            or (
+                                _mopts
+                                and (not _mshipped or _mopts[-1].start() != _mshipped[-1].start())
+                            )
+                        ):
+                            _cmake_flags_bad = True
+                            break
+                    if _cmake_flags_bad or (
+                        (cmake_build_type is not None and cmake_build_type != "Release")
+                        or cmake_debug_info is True
+                    ):
+                        hits.append(f"{path}:{lineno}: {line.strip()}")
+                    continue
                 if _msvc_line:
                     # A shipped-mode MSVC/CMake timed compile is a C
                     # figure, never a unix-cc one: skip the cc scan
@@ -9717,6 +9758,37 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 7, offenders
+
+    def test_offenders_catch_timed_generator_after_wrong_mode_configure(
+        self, tmp_path: Path
+    ) -> None:
+        # ``ninja`` / ``make -C`` rebuild a CMake tree without saying
+        # ``cmake --build``. An untimed Debug / wrong-flags configure
+        # above a timed generator line priced that tree as shipped
+        # Release while the --build-only scan never saw it. A later
+        # Release/shipped-flags configure, an untimed generator line,
+        # and prose stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "time ninja -C build\n"
+            "hyperfine 'make -C build'\n"
+            "perf stat -- ninja\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Release\n"
+            "time ninja -C build\n"
+            "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O0\n"
+            "time ninja\n"
+            "time make -C build\n"
+            "cmake -B build -DCMAKE_C_FLAGS_RELEASE=-O2\n"
+            "time ninja -C build\n"
+            "cmake -B build -DCMAKE_BUILD_TYPE=Debug\n"
+            "ninja -C build\n"
+            "make -C build\n"
+            "set CMAKE_BUILD_TYPE=Debug then run ninja (prose)\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 5, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:

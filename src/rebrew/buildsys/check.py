@@ -632,6 +632,25 @@ def _run_freshness_probe(
         )
 
 
+def _ninja_dry_run_has_work(stdout: str) -> bool:
+    """True when ``ninja -n`` stdout shows recipes that would run.
+
+    Ninja prints status on lines that start with ``ninja:`` (today that
+    includes ``ninja: no work to do.``). Recipe and progress lines do not
+    use that prefix. Matching the idle sentence by wording would pass an
+    empty check after an upgrade renames it; empty stdout and any
+    ``ninja:``-only status stay fresh, and any other line means work.
+    """
+    for line in stdout.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("ninja:"):
+            continue
+        return True
+    return False
+
+
 def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None:
     """Run ``ninja -n`` to verify object/header freshness without executing recipes."""
     result = _run_freshness_probe(
@@ -648,7 +667,7 @@ def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None
         return _check_result(
             "not-configured", checked, f"object freshness check failed: {result.stderr.strip()}"
         )
-    if "ninja: no work to do." not in result.stdout:
+    if _ninja_dry_run_has_work(result.stdout):
         return _stale_objects_result(build_dir, checked)
     return None
 

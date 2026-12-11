@@ -1084,12 +1084,21 @@ class TestCMakeFileApiAndCompileCommands:
         monkeypatch.setattr(
             "shutil.which", lambda name: "/usr/bin/ninja" if name == "ninja" else None
         )
-        monkeypatch.setattr(
-            build_check,
-            "run_process_group",
-            lambda *a, **k: subprocess.CompletedProcess(a[0], 0, "ninja: no work to do.\n", ""),
-        )
-        assert check(build, objects=True)["status"] == "ok"
+        # Freshness must not depend on Ninja's idle sentence wording: empty
+        # stdout, a renamed ``ninja:`` status line, and today's
+        # ``no work to do`` message all mean no recipes would run.
+        for idle_stdout in (
+            "ninja: no work to do.\n",
+            "",
+            "ninja: nothing left to build\n",
+            "ninja: no work to do.\nninja: warning: unused pool\n",
+        ):
+            monkeypatch.setattr(
+                build_check,
+                "run_process_group",
+                lambda *a, idle=idle_stdout, **k: subprocess.CompletedProcess(a[0], 0, idle, ""),
+            )
+            assert check(build, objects=True)["status"] == "ok", repr(idle_stdout)
 
         monkeypatch.setattr(
             build_check,
@@ -1099,6 +1108,19 @@ class TestCMakeFileApiAndCompileCommands:
         stale = check(build, objects=True)
         assert stale["status"] == "drift"
         assert stale["drift"] == [{"obj": str(build), "flag": "STALE OBJECTS"}]
+
+        # A status line plus a recipe still means work (do not stop at the
+        # first ``ninja:`` prefix and call the tree fresh).
+        monkeypatch.setattr(
+            build_check,
+            "run_process_group",
+            lambda *a, **k: subprocess.CompletedProcess(
+                a[0], 0, "ninja: warning: unused pool\ncc -c one.c -o one.o\n", ""
+            ),
+        )
+        mixed = check(build, objects=True)
+        assert mixed["status"] == "drift"
+        assert mixed["drift"] == [{"obj": str(build), "flag": "STALE OBJECTS"}]
 
         # Hand-edit build.ninja to add an unrecorded flag.
         (build / "build.ninja").write_text(
