@@ -236,9 +236,7 @@ class TargetRequest:
 
 
 @dataclass(frozen=True)
-class DataListRequest:
-    project_dir: str
-    sha256: str = ""
+class CoverageReportRequest(TargetRequest):
     files: list[RetainedFile] = field(default_factory=list)
     rebrew_target: str = ""
     binary_key: str = ""
@@ -249,14 +247,8 @@ class DataListRequest:
 
 
 @dataclass(frozen=True)
-class CoverageReportRequest(TargetRequest):
-    files: list[RetainedFile] = field(default_factory=list)
-    rebrew_target: str = ""
-    binary_key: str = ""
-    binary_url: str = ""
-    coverage_input: CoverageInput = field(default_factory=_no_coverage_input)
-    coverage_input_digest: str = ""
-    verification_records: list[CoverageVerification] = field(default_factory=list)
+class DataListRequest(CoverageReportRequest):
+    """Same retained-snapshot and coverage-input contract as :class:`CoverageReportRequest`."""
 
 
 @dataclass(frozen=True)

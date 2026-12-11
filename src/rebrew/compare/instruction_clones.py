@@ -67,6 +67,7 @@ from rebrew.binary.analysis import (
     normalized_operands,
     resolve_capstone,
 )
+lazy from rebrew.matcher.scoring import X86_32_GRP1_MNEMS, X86_32_JCC_MNEMS
 lazy from rebrew.utils import try_parse_int
 
 #: Shortest common instruction run reported by sub-function matching.  A run
@@ -95,14 +96,7 @@ _IMMEDIATE_RE = re.compile(r"\b(?:0x[0-9a-fA-F]+|\d+)\b")
 
 @dataclass(frozen=True, slots=True)
 class NormalizedInsn:
-    """One instruction in both its readable and its comparison form.
-
-    Attributes:
-        va: Instruction address.
-        size: Encoded length in bytes.
-        text: Disassembly as ``"mnemonic op_str"``.
-        key: Normalized comparison key (registers and immediates masked).
-    """
+    """One instruction as readable ``text`` and comparison-normalized ``key``."""
 
     va: int
     size: int
@@ -112,14 +106,7 @@ class NormalizedInsn:
 
 @dataclass(frozen=True, slots=True)
 class MatchRun:
-    """A maximal common run of normalized instructions.
-
-    Attributes:
-        left_va: Address of the run's first instruction in the left function.
-        right_va: Same for the right function.
-        length: Instruction count (always >= the requested minimum).
-        instructions: The matched instruction text, left side, in order.
-    """
+    """Maximal common run of normalized instructions (``length`` meets the requested minimum)."""
 
     left_va: int
     right_va: int
@@ -129,14 +116,7 @@ class MatchRun:
 
 @dataclass(frozen=True, slots=True)
 class FunctionUnit:
-    """A function's normalized instruction stream.
-
-    Attributes:
-        va: Function start VA.
-        size: Function byte size from the catalog.
-        name: Catalog name (``list_name``), may be empty.
-        instructions: Normalized instructions in address order.
-    """
+    """A function's normalized instruction stream (``size`` from the catalog)."""
 
     va: int
     size: int
@@ -146,15 +126,7 @@ class FunctionUnit:
 
 @dataclass(frozen=True, slots=True)
 class DuplicateCluster:
-    """Functions whose normalized instruction sequence is identical.
-
-    Attributes:
-        signature: Hex digest of the shared instruction sequence.
-        members: Function VAs in the group, ascending.
-        size: Member count (the group's size).
-        instruction_count: Length of the shared sequence.
-        names: Catalog names, parallel to ``members``.
-    """
+    """Functions whose normalized instruction sequence is identical."""
 
     signature: str
     members: list[int]
@@ -169,25 +141,6 @@ class DuplicateCluster:
 
 
 _REG32: tuple[str, ...] = ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi")
-_JCC_MNEMS: tuple[str, ...] = (
-    "jo",
-    "jno",
-    "jb",
-    "jae",
-    "je",
-    "jne",
-    "jbe",
-    "ja",
-    "js",
-    "jns",
-    "jp",
-    "jnp",
-    "jl",
-    "jge",
-    "jle",
-    "jg",
-)
-_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
 _MODRM_REG_RM_OPS: dict[int, tuple[str, bool]] = {
     # opcode -> (mnemonic, reg_is_dst)
     0x01: ("add", False),
@@ -251,8 +204,8 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     append = out.append
     insn_cls = NormalizedInsn
     reg32 = _REG32
-    jcc_mnems = _JCC_MNEMS
-    grp1_mnems = _GRP1_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
     modrm_ops = _MODRM_REG_RM_OPS
     norm_ops = normalize_operands
     pos = 0

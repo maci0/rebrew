@@ -37,6 +37,12 @@ from rebrew.compare.instruction_clones import (
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.matcher.scoring import (
+    X86_32_GRP1_MNEMS,
+    X86_32_JCC_MNEMS,
+    X86_32_MODRM_MNEMS,
+    X86_32_ONE_BYTE_MNEMS,
+)
 lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int, untrusted_ident
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
@@ -51,65 +57,15 @@ MIN_CLUSTER_SIZE = 2
 _COSINE_ONE_EPS = 8 * 2.220446049250313e-16
 
 
-_X86_32_JCC_MNEMS: tuple[str, ...] = (
-    "jo",
-    "jno",
-    "jb",
-    "jae",
-    "je",
-    "jne",
-    "jbe",
-    "ja",
-    "js",
-    "jns",
-    "jp",
-    "jnp",
-    "jl",
-    "jge",
-    "jle",
-    "jg",
-)
-_X86_32_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
-_X86_32_ONE_BYTE_TABLE: tuple[str | None, ...] = tuple(
-    "push"
-    if 0x50 <= op <= 0x57
-    else "pop"
-    if 0x58 <= op <= 0x5F
-    else {0x90: "nop", 0xC3: "ret", 0xC9: "leave", 0xCC: "int3"}.get(op)
-    for op in range(256)
-)
-_X86_32_MODRM_TABLE: tuple[str | None, ...] = tuple(
-    {
-        0x01: "add",
-        0x03: "add",
-        0x09: "or",
-        0x0B: "or",
-        0x21: "and",
-        0x23: "and",
-        0x29: "sub",
-        0x2B: "sub",
-        0x31: "xor",
-        0x33: "xor",
-        0x39: "cmp",
-        0x3B: "cmp",
-        0x85: "test",
-        0x89: "mov",
-        0x8B: "mov",
-        0x8D: "lea",
-    }.get(op)
-    for op in range(256)
-)
-
-
 def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
     """Build a mnemonic histogram for x86-32 *code* with Capstone fallback for rare ops."""
     code_len = len(code)
     mnemonics: dict[str, int] = {}
     mnem_get = mnemonics.get
-    one_byte = _X86_32_ONE_BYTE_TABLE
-    fast_modrm = _X86_32_MODRM_TABLE
-    jcc_mnems = _X86_32_JCC_MNEMS
-    grp1_mnems = _X86_32_GRP1_MNEMS
+    one_byte = X86_32_ONE_BYTE_MNEMS
+    fast_modrm = X86_32_MODRM_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
     pos = 0
     while pos < code_len:
         op0 = code[pos]

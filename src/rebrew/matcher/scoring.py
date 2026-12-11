@@ -360,7 +360,10 @@ def _normalize_reloc_non_x86(code: bytes, cs_arch: int, cs_mode: int) -> bytes:
 
 _UNPACK_U32 = struct.Struct("<I").unpack_from
 _UNPACK_I32 = struct.Struct("<i").unpack_from
-_JCC_MNEMS: tuple[str, ...] = (
+
+#: x86-32 Jcc mnemonics ordered by the low nibble of ``0x70+n`` / ``0x0F80+n``.
+#: Shared by the GA normalizer, similarity histograms, and instruction clones.
+X86_32_JCC_MNEMS: tuple[str, ...] = (
     "jo",
     "jno",
     "jb",
@@ -378,8 +381,10 @@ _JCC_MNEMS: tuple[str, ...] = (
     "jle",
     "jg",
 )
-_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
-_ONE_BYTE_TABLE: tuple[str | None, ...] = tuple(
+#: Group-1 ALU mnemonics ordered by ModR/M ``reg`` for ``0x80``/``0x83``.
+X86_32_GRP1_MNEMS: tuple[str, ...] = ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")
+#: Opcode-byte → mnemonic for push/pop-reg, nop, ret, leave, and int3.
+X86_32_ONE_BYTE_MNEMS: tuple[str | None, ...] = tuple(
     "push"
     if 0x50 <= op <= 0x57
     else "pop"
@@ -387,7 +392,8 @@ _ONE_BYTE_TABLE: tuple[str | None, ...] = tuple(
     else {0x90: "nop", 0xC3: "ret", 0xC9: "leave", 0xCC: "int3"}.get(op)
     for op in range(256)
 )
-_FAST_MODRM_TABLE: tuple[str | None, ...] = tuple(
+#: Opcode-byte → mnemonic for common ModR/M ALU / mov / lea / test forms.
+X86_32_MODRM_MNEMS: tuple[str | None, ...] = tuple(
     {
         0x01: "add",
         0x03: "add",
@@ -469,10 +475,10 @@ def _normalize_and_mnems_x86_32(
     neg_disp_min = -disp_min
     unpack_u32 = _UNPACK_U32
     unpack_i32 = _UNPACK_I32
-    one_byte = _ONE_BYTE_TABLE
-    fast_modrm = _FAST_MODRM_TABLE
-    jcc_mnems = _JCC_MNEMS
-    grp1_mnems = _GRP1_MNEMS
+    one_byte = X86_32_ONE_BYTE_MNEMS
+    fast_modrm = X86_32_MODRM_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
     md: capstone.Cs | None = None
     md_det: capstone.Cs | None = None
 
@@ -1110,10 +1116,10 @@ def _disasm_and_norm_summary_x86_32(
     neg_disp_min = -disp_min
     unpack_u32 = _UNPACK_U32
     unpack_i32 = _UNPACK_I32
-    one_byte = _ONE_BYTE_TABLE
-    fast_modrm = _FAST_MODRM_TABLE
-    jcc_mnems = _JCC_MNEMS
-    grp1_mnems = _GRP1_MNEMS
+    one_byte = X86_32_ONE_BYTE_MNEMS
+    fast_modrm = X86_32_MODRM_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
     md: capstone.Cs | None = None
     md_det: capstone.Cs | None = None
 
