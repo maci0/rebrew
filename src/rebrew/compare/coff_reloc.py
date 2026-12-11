@@ -39,6 +39,10 @@ _R_MIPS_HI16 = 5
 _R_MIPS_LO16 = 6
 _MIPS_ELF_FORMATS = frozenset({"elf-mips", "elf-mipsel"})
 _MIPS_LINKED_KINDS = {_R_MIPS_26: "mips26", _R_MIPS_HI16: "mips_hi16", _R_MIPS_LO16: "mips_lo16"}
+#: Kind names for :data:`_MIPS_LINKED_KINDS` — a frozenset so per-reloc
+#: ``kind in …values()`` / set-literal rebuilds do not allocate on every record.
+_MIPS_LINKED_KIND_NAMES = frozenset(_MIPS_LINKED_KINDS.values())
+_SUPPORTED_LINK_KINDS = frozenset({"abs32", "rel32"}) | _MIPS_LINKED_KIND_NAMES
 # GP-, GOT-, literal- and PC-relative fixups that patch an instruction's low 16
 # bits: GPREL16, LITERAL, GOT16, PC16, CALL16, GOT_DISP, GOT_PAGE, GOT_OFST,
 # GOT_HI16, GOT_LO16, CALL_HI16, CALL_LO16.
@@ -736,6 +740,9 @@ def apply_coff_relocations(
     :raises NotImplementedError: Unsupported relocation type.
     """
     buf = bytearray(text)
+    # One HI16→LO16 index for the whole apply: each HI16 otherwise rescans the
+    # tail of *relocs* (O(n²) on MIPS objects with many paired halfwords).
+    mips_lo16_after = _mips_lo16_after(relocs, len(buf))
     for idx, r in enumerate(relocs):
         # A record of another format decodes by its own table, if it has one.
         coff_i386 = r.format == "coff-i386"
@@ -758,7 +765,7 @@ def apply_coff_relocations(
         if kind is None:
             raise NotImplementedError(f"reloc type 0x{r.type:04x} not supported ({rec_table})")
 
-        mips_linked = kind in _MIPS_LINKED_KINDS.values()
+        mips_linked = kind in _MIPS_LINKED_KIND_NAMES
         if mips_linked and r.local_offset is not None:
             # A symbol in the function's own section binds as smart_reloc_compare binds it.
             target_va = section_va + r.local_offset
@@ -781,7 +788,9 @@ def apply_coff_relocations(
             pc = section_va + r.offset + _rel32_pc_bias(rec_table)
             value = (target_va + addend - pc) & 0xFFFFFFFF
         elif mips_linked:
-            value = _mips_linked_word(relocs, idx, buf, rec_struct, target_va)
+            value = _mips_linked_word(
+                relocs, idx, buf, rec_struct, target_va, lo16_after=mips_lo16_after
+            )
         elif kind == "ppc_rel24":
             imm26 = addend & 0x03FFFFFC
             inline_addend = (imm26 - 0x04000000) if (imm26 & 0x02000000) else imm26
@@ -944,12 +953,34 @@ def _sign16(word: int) -> int:
     return imm - 0x10000 if imm & 0x8000 else imm
 
 
+def _mips_lo16_after(
+    records: Sequence[CoffRelocRecord], buf_len: int
+) -> list[int | None]:
+    """For each R_MIPS_HI16, index of the next in-prefix same-symbol LO16.
+
+    Built once per reloc list (backward pass): each HI16 otherwise walks
+    ``records[idx+1:]`` looking for its pair.
+    """
+    n = len(records)
+    after: list[int | None] = [None] * n
+    last_lo: dict[tuple[str, int | None], int] = {}
+    for i in range(n - 1, -1, -1):
+        rec = records[i]
+        if rec.type == _R_MIPS_LO16 and _slot_in_prefix(rec.offset, buf_len):
+            last_lo[(rec.symbol, rec.local_offset)] = i
+        elif rec.type == _R_MIPS_HI16:
+            after[i] = last_lo.get((rec.symbol, rec.local_offset))
+    return after
+
+
 def _mips_linked_word(
     records: Sequence[CoffRelocRecord],
     idx: int,
     buf: bytes | bytearray,
     rec_struct: struct.Struct,
     target_va: int,
+    *,
+    lo16_after: Sequence[int | None] | None = None,
 ) -> int:
     """The R_MIPS_26, R_MIPS_HI16 or R_MIPS_LO16 word at ``records[idx]`` linked to *target_va*."""
     rec = records[idx]
@@ -960,16 +991,20 @@ def _mips_linked_word(
     if rec.type == _R_MIPS_LO16:
         return (word & 0xFFFF0000) | ((target_va + _sign16(word) + rec.addend) & 0xFFFF)
     # R_MIPS_HI16 takes the signed AHL addend from the next R_MIPS_LO16 for the same symbol.
-    lo_addend = next(
-        (
-            _sign16(unpack(buf, paired.offset)[0])
-            for paired in records[idx + 1 :]
-            if paired.type == _R_MIPS_LO16
-            and (paired.symbol, paired.local_offset) == (rec.symbol, rec.local_offset)
-            and _slot_in_prefix(paired.offset, len(buf))
-        ),
-        0,
-    )
+    if lo16_after is not None:
+        lo_idx = lo16_after[idx]
+        lo_addend = _sign16(unpack(buf, records[lo_idx].offset)[0]) if lo_idx is not None else 0
+    else:
+        lo_addend = next(
+            (
+                _sign16(unpack(buf, paired.offset)[0])
+                for paired in records[idx + 1 :]
+                if paired.type == _R_MIPS_LO16
+                and (paired.symbol, paired.local_offset) == (rec.symbol, rec.local_offset)
+                and _slot_in_prefix(paired.offset, len(buf))
+            ),
+            0,
+        )
     ahl = ((word & 0xFFFF) << 16) + lo_addend + rec.addend
     return (word & 0xFFFF0000) | (((target_va + ahl + 0x8000) >> 16) & 0xFFFF)
 
@@ -1012,6 +1047,16 @@ def relocation_binding_evidence(
             for rec in coff_relocs or []
         ]
     evidence: list[dict[str, Any]] = []
+    mips_lo16_after: list[int | None] | None = None
+    if (
+        coff_relocs is not None
+        and not isinstance(coff_relocs, dict)
+        and bool(coff_relocs)
+        and isinstance(coff_relocs[0], CoffRelocRecord)
+    ):
+        mips_lo16_after = _mips_lo16_after(
+            cast("Sequence[CoffRelocRecord]", coff_relocs), len(obj_bytes)
+        )
     for idx, (offset, kind, symbol, record) in enumerate(records):
         row: dict[str, Any] = {
             "offset": offset,
@@ -1023,7 +1068,7 @@ def relocation_binding_evidence(
             row["status"] = "IGNORED"
         elif not _slot_in_prefix(offset, len(obj_bytes)):
             row["status"] = "OUT_OF_EXTENT"
-        elif kind not in {"abs32", "rel32", *_MIPS_LINKED_KINDS.values()}:
+        elif kind not in _SUPPORTED_LINK_KINDS:
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
@@ -1044,13 +1089,14 @@ def relocation_binding_evidence(
                 expected = (bound + addend) & 0xFFFFFFFF
                 if kind == "rel32" and section_va is not None:
                     expected = (expected - section_va - offset - _rel32_pc_bias(fmt)) & 0xFFFFFFFF
-                if kind in _MIPS_LINKED_KINDS.values():
+                if kind in _MIPS_LINKED_KIND_NAMES:
                     expected = _mips_linked_word(
                         cast("Sequence[CoffRelocRecord]", coff_relocs),
                         idx,
                         obj_bytes,
                         rec_struct,
                         bound,
+                        lo16_after=mips_lo16_after,
                     )
                 row["expected_value"] = expected
             if not _slot_in_prefix(offset, len(target_bytes)):
@@ -1356,6 +1402,9 @@ def smart_reloc_compare(
         if is_typed_seq:
             typed_relocs = cast("Sequence[CoffRelocRecord]", coff_relocs)
             table = _RELOC_TABLES.get(reloc_table, _RELOC_TABLES["coff-i386"])
+            # Index against the full object buffer: HI16 pairing reads addends
+            # from obj_bytes, not the truncated compare window.
+            mips_lo16_after = _mips_lo16_after(typed_relocs, len(obj_bytes))
             for idx, rec in enumerate(typed_relocs):
                 ppc = rec.format in _PPC_FORMATS
                 if ppc and _ppc_no_patch(rec):
@@ -1379,7 +1428,14 @@ def smart_reloc_compare(
                     linked = (
                         None
                         if bound is None or bound < 0
-                        else _mips_linked_word(typed_relocs, idx, obj_bytes, rec_struct, bound)
+                        else _mips_linked_word(
+                            typed_relocs,
+                            idx,
+                            obj_bytes,
+                            rec_struct,
+                            bound,
+                            lo16_after=mips_lo16_after,
+                        )
                     )
                     # A bound jump must reach its callee. An external callee the
                     # catalog does not name is masked below like any unbound operand.

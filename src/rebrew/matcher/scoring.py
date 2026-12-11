@@ -935,19 +935,38 @@ def score_candidate(
     # Negative offsets (reloc before function start) are ignored as elsewhere;
     # keeping their in-range TAIL (ro=-2, pointer_size=4 → 0,1) would mask
     # bytes no reloc covers.
+    # Numpy fills a bool mask in place; the scalar lane keeps a set for
+    # membership. Avoid set→list→fancy-index on every GA score call.
+    reloc_active = reloc_offsets is not None and min_len > 0
     reloc_masked: set[int] | None = None
-    if reloc_offsets is not None and min_len > 0:
-        reloc_masked = set()
-        offsets = [ro for ro in reloc_offsets if ro >= 0]
-        if offsets:
+    reloc_mask = None
+    if reloc_active:
+        assert reloc_offsets is not None  # for type checkers
+        if np is not None:
+            reloc_mask = np.zeros(min_len, dtype=bool)
             if reloc_widths:
-                for ro in offsets:
-                    if ro >= min_len:
+                for ro in reloc_offsets:
+                    if ro < 0 or ro >= min_len:
+                        continue
+                    width = reloc_widths.get(ro, pointer_size)
+                    reloc_mask[ro : min(ro + width, min_len)] = True
+            else:
+                for ro in reloc_offsets:
+                    if ro < 0:
+                        continue
+                    reloc_mask[ro : min(ro + pointer_size, min_len)] = True
+        else:
+            reloc_masked = set()
+            if reloc_widths:
+                for ro in reloc_offsets:
+                    if ro < 0 or ro >= min_len:
                         continue
                     width = reloc_widths.get(ro, pointer_size)
                     reloc_masked.update(range(ro, min(ro + width, min_len)))
             else:
-                for ro in offsets:
+                for ro in reloc_offsets:
+                    if ro < 0:
+                        continue
                     reloc_masked.update(range(ro, min(ro + pointer_size, min_len)))
 
     if min_len > 0:
@@ -956,10 +975,7 @@ def score_candidate(
             t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
             c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
             diff_mask = t_arr != c_arr
-            if reloc_masked is not None:
-                reloc_mask = np.zeros(min_len, dtype=bool)
-                if reloc_masked:
-                    reloc_mask[list(reloc_masked)] = True
+            if reloc_mask is not None:
                 byte_diff = diff_mask & ~reloc_mask
             else:
                 byte_diff = diff_mask
@@ -1003,7 +1019,7 @@ def score_candidate(
     cand_mnems: list[str] | None = None
     target_mnems: list[str] | None = None
     if reloc_offsets is not None:
-        if min_len > 0 and reloc_masked is not None:
+        if reloc_active:
             # Unmasked diffs were already counted above: reuse the count.
             reloc_score = float(byte_diff_count)
     else:

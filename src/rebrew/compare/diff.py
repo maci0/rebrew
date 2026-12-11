@@ -271,7 +271,7 @@ def _write_blocker(
     ``len(obj_bytes)`` for callers that never clipped.
     """
     from rebrew.metadata.bindings import read_source_bindings
-    from rebrew.metadata.functions import remove_field, set_fields
+    from rebrew.metadata.functions import remove_fields_batch, set_fields
 
     if obj_size is None:
         obj_size = len(obj_bytes)
@@ -326,10 +326,17 @@ def _write_blocker(
         if not json_output:
             console.print("  Would clear BLOCKER (no structural diffs)")
     else:
-        deleted_b = remove_field(metadata_dir, va, "blocker", module=module)
-        deleted_d = remove_field(metadata_dir, va, "blocker_delta", module=module)
-        outcome["cleared"] = bool(deleted_b or deleted_d)
-        if (deleted_b or deleted_d) and not json_output:
+        # One store rewrite for the pair: two remove_field calls parsed and
+        # rewrote the whole metadata store twice (mirrors set_fields above).
+        cleared = (
+            remove_fields_batch(
+                metadata_dir,
+                [{"module": module, "va": va, "keys": ("blocker", "blocker_delta")}],
+            )
+            > 0
+        )
+        outcome["cleared"] = cleared
+        if cleared and not json_output:
             console.print("  Cleared BLOCKER (no structural diffs)")
     return outcome
 
