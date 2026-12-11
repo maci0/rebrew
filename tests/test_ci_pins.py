@@ -4225,6 +4225,10 @@ class TestCiPins:
         # and spelled REUSED-rust like the other helpers' fast paths.
         assert 'echo "REUSED-rust:' in helper
         assert 'echo "already present:' not in helper
+        # Cold install uses the same INSTALLED-* token as bun/biome/vnu:
+        # bare "installed:" left a fresh download reading as unnamed.
+        assert 'echo "INSTALLED-rust:' in helper
+        assert 'echo "installed: rustc' not in helper
         # Only the toolchain channel is pinned; the rustup binary floats
         # with the runner image, so its version must appear in the
         # verdict line for an image bump to be visible in the log.
@@ -5645,6 +5649,16 @@ unshare() {
         )
         assert "SKIPPED-yaml: launcher present but broken" in hook
         assert "SKIPPED-yaml-config: launcher present but broken" in text
+        # doctor/setup run warn-yamllint, not the make check recipe: both
+        # hooks skip without yamllint, so the warn must name yaml-config
+        # too or a green doctor log never says the rule set went unchecked.
+        warn_yaml = MAKEFILE.read_text(encoding="utf-8").split(
+            "\nwarn-yamllint:\n", 1
+        )[1].split("\n\n", 1)[0]
+        assert "SKIPPED-yaml-config: yamllint not on PATH" in warn_yaml, (
+            "warn-yamllint must name the yamllint-config skip, not only SKIPPED-yaml"
+        )
+        assert "SKIPPED-yaml-config: yamllint launcher present but broken" in warn_yaml
         assert "types: [yaml]" in hook
         # The binary fuzz seed crashes both YAML hooks on decode; dropping
         # either exclude makes `make check` fail on a clean tree.

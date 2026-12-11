@@ -739,10 +739,12 @@ warn-yamllint:
 	@set -eu; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: yamllint not on PATH (pre-commit YAML hook skipped; CI installs it)"; \
+	  echo "SKIPPED-yaml-config: yamllint not on PATH (yamllint-config hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	elif ! yamllint --version >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: yamllint launcher present but broken (pre-commit YAML hook skipped; CI installs it)"; \
+	  echo "SKIPPED-yaml-config: yamllint launcher present but broken (yamllint-config hook skipped; CI installs it)"; \
 	  echo "CI installs a working yamllint, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
@@ -1221,7 +1223,7 @@ doctor:
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup; skipped on wheel-qualified hosts)' ;; \
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
-	    warn-yamllint) label='yamllint on PATH (pre-commit YAML hook)' ;; \
+	    warn-yamllint) label='yamllint on PATH (pre-commit YAML and yamllint-config hooks)' ;; \
 	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \
 	    warn-clang) label='clang on PATH (multi-arch fixture assembly)' ;; \
 	    warn-cmake) label='cmake on PATH (generated-toolchain tests)' ;; \

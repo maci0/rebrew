@@ -137,5 +137,7 @@ toolchains="$(rustup toolchain list 2>/dev/null || true)"
 if [[ "${attempt}" -eq 1 ]] && grep -q "^${RUST_VERSION}-${host_triple}" <<<"${toolchains}"; then
   echo "REUSED-rust: rustc ${rustc_out} (pin already installed by a prior step; ${rustup_out})"
 else
-  echo "installed: rustc ${rustc_out} (${rustup_out})"
+  # Same INSTALLED-* token as bun/biome/vnu: bare "installed:" left a cold
+  # download reading as an unnamed success beside the REUSED-rust line.
+  echo "INSTALLED-rust: rustc ${rustc_out} (${rustup_out})"
 fi
