@@ -91,10 +91,7 @@ def _is_secret_key(key: str) -> bool:
     segments = [segment.rstrip("s") for segment in leaf.split("_")]
     if any(segment in _SECRET_KEY_SUFFIXES for segment in segments):
         return True
-    return any(
-        f"{left}_{right}" in _SECRET_KEY_SUFFIXES
-        for left, right in pairwise(segments)
-    )
+    return any(f"{left}_{right}" in _SECRET_KEY_SUFFIXES for left, right in pairwise(segments))
 
 
 def _display_config_value(key: str, value: Any) -> Any:

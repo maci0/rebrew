@@ -6118,8 +6118,8 @@ unshare() {
         assert "ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite" in recipe, (
             "suite-only gaps must not block the setup path"
         )
-        assert "ensure-local-gates) bucket=gates" in recipe, (
-            "CI-gate tools must not block the setup path"
+        assert "ensure-local-gates|ensure-clean-tree) bucket=gates" in recipe, (
+            "CI-gate tools and the pr-check clean-tree gate must not block the setup path"
         )
         assert "if [ $$st -ne 0 ]; then" in recipe, "doctor must read each check's own exit status"
         assert "if [ $$rc -ne 0 ]; then" in recipe, (
@@ -7008,7 +7008,7 @@ unshare() {
         # ruff hooks to this run's SKIP instead of failing late.
         assert "SKIPPED-ruff-hooks:" in recipe
         assert "SKIPPED-check-hooks: $$ruff_missing" in recipe
-        assert "python -c 'import ruff'" in recipe
+        assert "ruff --version" in recipe
         assert "for hook in ruff-check ruff-format ruff-config" in recipe
         assert 'SKIP="$${SKIP:-}"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe

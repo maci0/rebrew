@@ -198,8 +198,10 @@ for artifact and reproducibility checks.
 1. Branch off `main` and open the pull request against it. Use a prefix
    such as `fix/`, `feat/`, or `docs/`.
 2. Run the relevant tests during development. Commit before `make pr-check`
-   because its reproducible-build gate compares against `HEAD`. See
-   [required checks](docs/CI.md#required-status-checks).
+   because its reproducible-build gate compares against `HEAD` (`make pr-check`
+   fails immediately on a dirty tree naming this). On the uncommitted tree use
+   `make all` instead: every non-package gate, no reproducible-build compare.
+   See [required checks](docs/CI.md#required-status-checks).
 3. Add tests for changed behavior and keep the `COV_FLOOR` line-coverage
    gate in the Makefile. Record user-visible changes to installs, CLI,
    config, or on-disk formats under `[Unreleased]` in `CHANGELOG.md`.

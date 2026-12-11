@@ -1,4 +1,4 @@
-.PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates \
+.PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates ensure-clean-tree \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check types audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
@@ -343,7 +343,7 @@ help:
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
 		'  make all                # lint+coverage floor+cli-contract+shipped-C gates incl. biome-format-check; fails without clang/biome/cc-json-c tools CI installs (make pr-check adds hooks, platforms, package)' \
-		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
+		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom; clean tree only — uncommitted: make all)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
 		'  make gen-dispatch-schema # write the closed sets rebrew enforces into the dispatch schema' \
@@ -1326,7 +1326,7 @@ doctor:
 	printf '%s' "$$out" > "$$tmpdir/ensure-uv.out"; \
 	printf '%s\n' "$$st" > "$$tmpdir/ensure-uv.st"; \
 	if [ $$st -ne 0 ]; then uv_rc=1; fi; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
 	  [ "$$check" = ensure-uv ] && continue; \
 	  case $$check in \
 	    warn-uv-version|ensure-resembl|ensure-extras) \
@@ -1344,7 +1344,7 @@ doctor:
 	  ) & \
 	done; \
 	wait; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -1367,6 +1367,7 @@ doctor:
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \
 	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, shellcheck, yamllint, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
+	    ensure-clean-tree) label='clean tree (make pr-check rebuilds HEAD; uncommitted work uses make all)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
@@ -1385,7 +1386,7 @@ doctor:
 	  case $$check in \
 	    ensure-resembl|ensure-extras) bucket=setup ;; \
 	    ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite ;; \
-	    ensure-local-gates) bucket=gates ;; \
+	    ensure-local-gates|ensure-clean-tree) bucket=gates ;; \
 	    *) bucket=host ;; \
 	  esac; \
 	  # Without uv, the uv-dependent checks would each repeat the uv error \
@@ -2165,7 +2166,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	    if [ "$$ruff_missing" ]; then ruff_missing="$$ruff_missing,$$hook"; else ruff_missing="$$hook"; fi ;; \
 	  esac; \
 	done; \
-	if [ -n "$$ruff_missing" ] && ! uv_probe=$$(uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync --no-default-groups --group dev python -c 'import ruff' 2>&1); then \
+	if [ -n "$$ruff_missing" ] && ! uv_probe=$$(uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync --no-default-groups --group dev ruff --version 2>&1); then \
 	  printf '%s\n' "$$uv_probe"; \
 	  echo "SKIPPED-ruff-hooks: $$ruff_missing (ruff not runnable in this venv; run 'make setup', then re-run 'make check' to run ruff; CI's pre-commit job skips ruff the same way and its lint job runs 'make lint')"; \
 	  echo "SKIPPED-check-hooks: $$ruff_missing (make check adds no gate for skipped hooks; 'make lint' runs them when the venv can run ruff)"; \
@@ -2773,7 +2774,19 @@ ensure-local-gates:
 # then `build-repro` checks reproducibility and `verify-dist` checks dist/.
 # Regenerate the SBOM last: `build` already writes it and records its digest,
 # so a trailing `make sbom` rewrites the same bytes and leaves dist/ complete.
-pr-check: all check platforms build sdist-check smoke-wheel build-repro verify-dist sbom
+# `build-repro` archives HEAD, so it needs a clean tree; naming that up front
+# (ensure-clean-tree first) fails in seconds instead of after the full suite.
+# Uncommitted alternative: `make all` runs every non-package gate.
+pr-check: ensure-clean-tree all check platforms build sdist-check smoke-wheel build-repro verify-dist sbom
+
+ensure-clean-tree:
+	@set -eu; \
+	if git rev-parse --git-dir >/dev/null 2>&1 && [ -n "$$(git status --porcelain)" ]; then \
+	  echo "ERROR: make pr-check needs a clean tree (build-repro rebuilds HEAD via git archive)." >&2; \
+	  echo "Commit first (CI runs this on the pushed commit), or run 'make all' for every non-package gate on the uncommitted tree." >&2; \
+	  git status --porcelain >&2; \
+	  exit 1; \
+	fi
 
 # Regenerate checked-in binary fixtures (run after editing tools/gen_fixtures.py).
 # Same ambient-env neutralization as `build`/`sbom`: these generators write
