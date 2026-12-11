@@ -65,6 +65,30 @@ sha256_of() {
   fi
 }
 
+# Preflight curl and flock like apt-get in tools/ci_apt_install.sh and git in
+# tools/ci_clone_resembl.sh. A missing tool would exhaust retries and mimic a
+# mirror failure; without flock, parallel installers sharing dest race
+# ``rm -rf dest`` against each other's publish.
+if ! command -v curl >/dev/null 2>&1; then
+  echo "ERROR: curl not on PATH, so biome cannot be installed" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
+  exit 1
+fi
+if ! command -v flock >/dev/null 2>&1; then
+  echo "ERROR: flock not on PATH, so concurrent biome installs cannot be serialized" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04; util-linux)." >&2
+  exit 1
+fi
+
+# Serialize concurrent installers sharing dest (make -j / parallel CI cache
+# restores): without this, one helper's ``rm -rf dest`` races another's
+# publish and leaves a missing or half-installed tree for a peer that already
+# returned the path. Re-check the warm pin under the lock so a peer that
+# finished while we waited is reused instead of wiped.
+mkdir -p -- "$(dirname -- "${dest}")"
+exec 9>"$(dirname -- "${dest}")/.biome.install.lock"
+flock 9
+
 # Already installed and matching both pins: skip download. Version alone
 # is no pin: a restored cache, hand-placed or tampered binary can print
 # it with different bytes, and the gate would run unchecked code under the pinned name.
@@ -84,20 +108,11 @@ if [[ -x "${bin_dir}/biome" ]]; then
   rm -rf -- "${dest}"
 fi
 
-# Preflight curl like apt-get in tools/ci_apt_install.sh and git in
-# tools/ci_clone_resembl.sh. A missing tool would exhaust retries and mimic a mirror failure.
-if ! command -v curl >/dev/null 2>&1; then
-  echo "ERROR: curl not on PATH, so biome cannot be installed" >&2
-  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
-  exit 1
-fi
-
 # A version- or digest-mismatched install was removed above. Stage its replacement
 # beside dest and move it into place only after both checks pass.
 # mktemp -d, not a predictable "<dest>.incoming.$$": the PID is guessable, so
 # another local user could pre-plant a symlink there and the mv below would
 # write the verified binary outside dest (and cleanup would not undo it).
-mkdir -p -- "$(dirname -- "${dest}")"
 staging="$(mktemp -d -- "$(dirname -- "${dest}")/.biome.incoming.XXXXXX")"
 archive="${staging}.download.bin"
 # Set around the dest publish below: a kill between ``rm -rf dest`` and

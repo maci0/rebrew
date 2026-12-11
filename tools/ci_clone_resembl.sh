@@ -43,13 +43,29 @@ case "${dest}" in
     ;;
 esac
 
-# Preflight git like apt-get in tools/ci_apt_install.sh. Retrying a missing git
-# wastes backoff and misreports "git clone resembl failed after 3 attempts".
+# Preflight git and flock like apt-get in tools/ci_apt_install.sh. Retrying a
+# missing git wastes backoff and misreports "git clone resembl failed after 3
+# attempts"; without flock, parallel clones sharing dest race ``rm -rf dest``
+# against each other's publish.
 if ! command -v git >/dev/null 2>&1; then
   echo "ERROR: git not on PATH, so ${RESEMBL_REF} cannot be cloned into ${dest}" >&2
   echo "Run 'make setup' after installing git, or clone the sibling checkout by hand." >&2
   exit 1
 fi
+if ! command -v flock >/dev/null 2>&1; then
+  echo "ERROR: flock not on PATH, so concurrent resembl clones cannot be serialized" >&2
+  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04; util-linux)." >&2
+  exit 1
+fi
+
+# Serialize concurrent clones sharing dest (make -j / parallel setup): without
+# this, one helper's ``rm -rf dest`` races another's publish and leaves a
+# missing or half-installed tree for a peer that already returned the path.
+# Re-check the warm pin and sibling link under the lock so a peer that
+# finished while we waited is reused instead of wiped.
+mkdir -p -- "$(dirname -- "${dest}")"
+exec 9>"$(dirname -- "${dest}")/.resembl.install.lock"
+flock 9
 
 # Capture auth then drop the raw token before any git child. The reuse /
 # primary-sibling probes below spawn git for local rev-parse; leaving
@@ -126,8 +142,6 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
     if [[ "${candidate}" != "${dest_abs}" && -e "${candidate}/pyproject.toml" ]]; then
       head_sha="$(git "${git_safe[@]}" -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
       if [[ "${head_sha}" == "${want_sha}" ]]; then
-        link_dir="$(dirname -- "${dest}")"
-        mkdir -p -- "${link_dir}"
         if ln -s "${candidate}" "${dest}"; then
           echo "REUSED-resembl: ${ref} at ${want_sha} linked ${candidate} -> ${dest} (primary-checkout sibling; skipped second clone)"
           exit 0
@@ -148,7 +162,6 @@ fi
 # A linked git worktree whose parent dir is not writable (common under
 # agent worktree managers) fails mktemp with a bare "Permission denied";
 # name the layout and the RESEMBL_DIR reuse path instead.
-mkdir -p -- "$(dirname -- "${dest}")"
 if ! staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX" 2>/dev/null)"; then
   echo "ERROR: cannot create a staging directory under $(dirname -- "${dest}") (not writable)." >&2
   echo "A checkout whose parent is read-only cannot run 'make clone-resembl' into ${dest}." >&2
