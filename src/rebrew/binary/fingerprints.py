@@ -43,7 +43,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module
+lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module, try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -391,7 +391,11 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     """Per-section entropy directly from an already-parsed LIEF PE."""
     from rebrew.formats.binary_loader import decode_binary_name
 
-    image_base = int(pe.optional_header.imagebase)
+    # try_parse_int: bare int() truncates a float ImageBase/VA/size and would
+    # invent wrong section layout in the fingerprint bundle.
+    image_base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
+    if image_base is None or image_base < 0:
+        return []
     out: list[dict[str, object]] = []
     for sec in pe.sections:
         try:
@@ -407,12 +411,17 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
             entropy = floor_places(raw_entropy, 4)
         else:
             entropy = None
+        va = try_parse_int(getattr(sec, "virtual_address", None))
+        vsize = try_parse_int(getattr(sec, "virtual_size", None))
+        raw_size = try_parse_int(getattr(sec, "sizeof_raw_data", None))
+        if va is None or vsize is None or raw_size is None or va < 0 or vsize < 0 or raw_size < 0:
+            continue
         out.append(
             {
                 "name": decode_binary_name(sec.name).rstrip("\x00"),
-                "va": image_base + int(sec.virtual_address),
-                "vsize": int(sec.virtual_size),
-                "raw_size": int(sec.sizeof_raw_data),
+                "va": image_base + va,
+                "vsize": vsize,
+                "raw_size": raw_size,
                 "entropy": entropy,
             }
         )

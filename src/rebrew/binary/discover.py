@@ -71,6 +71,7 @@ lazy from rebrew.utils import (
     file_lock,
     read_json_text,
     run_process_group,
+    try_parse_int,
 )
 
 #: ``push bp/ebp; mov bp/ebp, sp/esp`` prologue bytes scanned for in the
@@ -354,7 +355,14 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
         containing = _ranges_containing([(s.va, s.va + s.size) for s in sections])
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
-            va, size, name = int(symbol.value), int(symbol.size), decode_binary_name(symbol.name)
+            # try_parse_int: bare int() truncates a float size (12.9 -> 12) and
+            # would keep a signed-negative st_size (LIEF surfacing a high-bit
+            # unsigned extent) as a "function" that extends backward from VA.
+            va = try_parse_int(getattr(symbol, "value", None))
+            size = try_parse_int(getattr(symbol, "size", None))
+            if va is None or size is None or size < 0:
+                continue
+            name = decode_binary_name(symbol.name)
             if symbol.type != lief.ELF.Symbol.TYPE.FUNC or not symbol.shndx or not name:
                 continue
             if not any(not size or va + size <= hi for _lo, hi in containing(va)):
