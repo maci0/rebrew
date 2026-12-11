@@ -1182,8 +1182,12 @@ class SqliteStore:
         # index, and names with ``%``/``_`` or case variants no longer
         # over-match. Only the four managed names (``_TAIL_LENGTHS``) have an
         # index; others keep the scan with bound parameters, no formatted SQL.
-        # Digest-less rows (migrated/corrupt) hash their content in one
-        # batched IN lookup (not N+1); the all-digested case adds no query.
+        # Every matched row's content is hashed in one batched IN lookup
+        # (not N+1) and the stored digest kept only when it equals that
+        # hash: the v9 CHECK admits any lowercase hex, so a hand-written
+        # UPDATE can pair content with the digest of other content, and
+        # this token is a cache identity. Unreadable content fails like
+        # ``_row`` rather than silently dropping the row.
         if len(name) + 1 in _TAIL_LENGTHS:
             rows = connection.execute(
                 _NAMED_DIGESTS_SQL[len(name) + 1], (name, "/" + name)
@@ -1199,12 +1203,9 @@ class SqliteStore:
         missing_at: list[int] = []
         for path, sha in rows:
             path_str = str(path)
-            if _is_stored_sha256(sha):
-                result.append((path_str, str(sha)))
-            else:
-                missing_at.append(len(result))
-                missing.append(path_str)
-                result.append((path_str, ""))
+            missing_at.append(len(result))
+            missing.append(path_str)
+            result.append((path_str, str(sha) if _is_stored_sha256(sha) else ""))
         if missing:
             # Chunk under SQLite's bound-parameter limit (999 on older builds).
             by_path: dict[str, object] = {}
@@ -1222,18 +1223,12 @@ class SqliteStore:
                     }
                 )
             kept: list[tuple[str, str]] = []
-            miss_iter = iter(zip(missing_at, missing, strict=True))
-            next_miss = next(miss_iter, None)
-            for index, (path_str, digest) in enumerate(result):
-                if next_miss is not None and index == next_miss[0]:
-                    content = by_path.get(path_str)
-                    if content is not None:
-                        kept.append(
-                            (path_str, hashlib.sha256(str(content).encode("utf-8")).hexdigest())
-                        )
-                    next_miss = next(miss_iter, None)
-                else:
-                    kept.append((path_str, digest))
+            for path_str, digest in result:
+                content = by_path.get(path_str)
+                if not isinstance(content, str):
+                    raise MetadataStorageError(f"{path_str}: unsupported metadata schema")
+                content_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                kept.append((path_str, digest if digest == content_digest else content_digest))
             result = kept
         return tuple(result)
 
@@ -1255,10 +1250,13 @@ class SqliteStore:
         with self.transaction():
             connection = _connections()[self.location]
             existing = connection.execute(
-                "SELECT content_sha256 FROM metadata_documents WHERE path = ?",
+                "SELECT content_sha256, content FROM metadata_documents WHERE path = ?",
                 (self.key,),
             ).fetchone()
-            if existing is not None and existing[0] == sha:
+            # A stored digest alone is not proof the content matches: a
+            # hand-written UPDATE can pair new content with a digest of
+            # other content. Short-circuit only on a verified match.
+            if existing is not None and existing[0] == sha and existing[1] == content:
                 return
             connection.execute(
                 "INSERT INTO metadata_documents(path, revision, content_sha256, content) "
@@ -1343,21 +1341,20 @@ class SqliteStore:
         return row[0].encode("utf-8") if row else None
 
     def _read_digest_from(self, connection: sqlite3.Connection) -> str | None:
+        # One row read: a stored digest is trusted only when it matches the
+        # content. A hand-written UPDATE/INSERT can pair content with the
+        # digest of other content (the v9 CHECK admits any lowercase hex),
+        # and ``digest()`` is the reviewed-edit guard identity, so a decoy
+        # digest must never be reported as this content's digest.
         row = connection.execute(
-            "SELECT content_sha256 FROM metadata_documents WHERE path = ?", (self.key,)
+            "SELECT content_sha256, content FROM metadata_documents WHERE path = ?",
+            (self.key,),
         ).fetchone()
         if row is None:
             return None
-        if _is_stored_sha256(row[0]):
-            return str(row[0])
-        content_row = connection.execute(
-            "SELECT content FROM metadata_documents WHERE path = ?", (self.key,)
-        ).fetchone()
-        if content_row is None:
-            return None
-        if not isinstance(content_row[0], str):
+        if not isinstance(row[1], str):
             raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
-        return hashlib.sha256(content_row[0].encode("utf-8")).hexdigest()
+        return hashlib.sha256(row[1].encode("utf-8")).hexdigest()
 
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""

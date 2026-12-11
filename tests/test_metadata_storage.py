@@ -1,6 +1,7 @@
 """Backend contracts, domain parity and reviewed metadata transfers."""
 
 import ast
+import hashlib
 import multiprocessing
 import sqlite3
 import threading
@@ -514,6 +515,33 @@ class TestBackendContract:
             ).fetchone()
         assert same[0] == changed[0]
         assert same[1] == changed[2]
+
+    def test_decoy_content_sha256_is_not_trusted(self, tmp_path: Path) -> None:
+        # A hand-written UPDATE can pair new content with a digest of other
+        # content; the v9 CHECK admits any lowercase hex. digest() is the
+        # reviewed-edit guard identity, so it must hash content rather than
+        # report the stored decoy, and a write of the reviewed content must
+        # not short-circuit against the decoy.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        decoy = hashlib.sha256(b"format = 3\n# reviewed\n").hexdigest()
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE metadata_documents SET content = ?, content_sha256 = ? "
+                "WHERE path = 'rebrew-functions.toml'",
+                ("format = 3\n# tampered\n", decoy),
+            )
+        assert store.digest() == hashlib.sha256(b"format = 3\n# tampered\n").hexdigest()
+        named = store.provisioned_documents_named("rebrew-functions.toml")
+        assert named == (
+            ("rebrew-functions.toml", hashlib.sha256(b"format = 3\n# tampered\n").hexdigest()),
+        )
+        store.write_text("format = 3\n# reviewed\n")
+        assert store.text() == "format = 3\n# reviewed\n"
+        assert store.digest() == decoy
 
     def test_v9_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import (
