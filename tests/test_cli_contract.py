@@ -264,7 +264,7 @@ class TestSharedOptionHelp:
             assert caught.value.exit_code == 2
             err = capsys.readouterr().err
             assert json.loads(err) == {
-                "error": {"kind": "failure", "message": f"{flag} requires --all", "hint": ""}
+                "error": {"kind": "usage", "message": f"{flag} requires --all", "hint": ""}
             }, err
 
     def test_json_help_is_uniform(self) -> None:
