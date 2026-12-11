@@ -216,6 +216,45 @@ INFRASTRUCTURE_OR_MISSING_SIZE: frozenset[str] = frozenset(
     (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
 )
 
+
+def _cache_is_infrastructure_or_missing(cache: str, *, _via_tuple: bool = False) -> bool:
+    """Whether *cache* is a tooling failure or ``MISSING_SIZE``.
+
+    The hot path uses :data:`INFRASTRUCTURE_OR_MISSING_SIZE`. ``_via_tuple``
+    rebuilds ``(*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")`` so a caller can
+    prove the frozenset keeps the same membership after a status-table change.
+    """
+    if _via_tuple:
+        return cache in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE")
+    return cache in INFRASTRUCTURE_OR_MISSING_SIZE
+
+
+if __debug__:
+
+    def _check_infrastructure_or_missing_membership() -> None:
+        probes = (
+            *INFRASTRUCTURE_STATUSES,
+            "MISSING_SIZE",
+            *EARNED_STATUSES,
+            "STUB",
+            "NEAR_MATCHING",
+            "SIZE_MISMATCH",
+            "SKIP",
+            "",
+            "BOGUS",
+        )
+        for status in probes:
+            fast = _cache_is_infrastructure_or_missing(status)
+            slow = _cache_is_infrastructure_or_missing(status, _via_tuple=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"INFRASTRUCTURE_OR_MISSING_SIZE diverged from tuple reference "
+                    f"for {status!r}: frozenset={fast} tuple={slow}"
+                )
+
+    _check_infrastructure_or_missing_membership()
+
+
 # Machine verdicts meaning only "this stub has no real body yet"; a documented
 # STUB is not demoted to one. Shared by the writer's promotion policy
 # (``metadata.functions.should_promote_status``) and the status overlay
@@ -285,7 +324,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
     ):
         return ann
-    if ann in EARNED_STATUSES and cache in INFRASTRUCTURE_OR_MISSING_SIZE:
+    if ann in EARNED_STATUSES and _cache_is_infrastructure_or_missing(cache):
         return ann
     return cache or ann or "STUB"
 

@@ -410,8 +410,29 @@ _FAST_MODRM_TABLE: tuple[str | None, ...] = tuple(
 )
 
 
-def _normalize_and_mnems_x86_32(
+def _normalize_and_mnems_via_detail(
     code: bytes, cs_arch: int = _DEFAULT_CS_ARCH, cs_mode: int = _DEFAULT_CS_MODE
+) -> tuple[bytes, list[str]]:
+    """Detail-walk normalization plus a separate mnemonic pass (the pre-merge form).
+
+    Kept so :func:`_normalize_and_mnems_x86_32` can prove its raw-byte fast
+    path still matches Capstone's detail walk after a decoder or reloc change.
+    """
+    md_det = get_cs(cs_arch, cs_mode, detail=True)
+    md = get_cs(cs_arch, cs_mode, detail=False)
+    out = bytearray(code)
+    for insn in md_det.disasm(code, 0):
+        _zero_reloc_fields(insn, out)
+    mnems = [mnem for _addr, _size, mnem, _op in md.disasm_lite(code, 0)]
+    return bytes(out), mnems
+
+
+def _normalize_and_mnems_x86_32(
+    code: bytes,
+    cs_arch: int = _DEFAULT_CS_ARCH,
+    cs_mode: int = _DEFAULT_CS_MODE,
+    *,
+    _via_detail_pass: bool = False,
 ) -> tuple[bytes, list[str]]:
     """Normalize relocatable fields AND collect mnemonics in ONE disassembly.
 
@@ -426,12 +447,17 @@ def _normalize_and_mnems_x86_32(
     ctypes/Python decode loop; any unhandled opcode, prefix, or truncated
     encoding falls back to single-instruction ``disasm_lite`` +
     :func:`_zero_reloc_fields_raw` for identical semantics.
+
+    ``_via_detail_pass``: when True, run the old two-pass Capstone reference
+    so a caller can prove the fast decoder keeps the same bytes and mnemonics.
     """
     x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
     if not x86_32:
         md = get_cs(cs_arch, cs_mode, detail=False)
         mnems = [mnem for _addr, _size, mnem, _op in md.disasm_lite(code, 0)]
         return _normalize_reloc_non_x86(code, cs_arch, cs_mode), mnems
+    if _via_detail_pass:
+        return _normalize_and_mnems_via_detail(code, cs_arch, cs_mode)
 
     code_len = len(code)
     out = bytearray(code)
@@ -644,6 +670,33 @@ def _opcode_index(insn_bytes: bytes) -> int:
     while i < n and insn_bytes[i] in _PREFIX_BYTES:
         i += 1
     return i if i < n else 0
+
+
+if __debug__:
+
+    def _check_fast_normalize_matches_detail_pass() -> None:
+        # Runs after ``_opcode_index`` exists: the detail reference calls
+        # ``_zero_reloc_fields``, which looks that helper up at call time.
+        cases = (
+            bytes.fromhex("e800000000a1000040006800100000833d0000400001c3"),
+            bytes.fromhex("558bec83ec10e800000000a1000040005dc3"),
+            b"\x90\x90\xc3",
+            bytes.fromhex("0f8400000000"),
+            bytes.fromhex("ff1500004000"),
+            bytes.fromhex("8b0500004000"),
+            bytes.fromhex("68ffffffffc3"),  # push imm32 below VA floor: unmasked
+            bytes.fromhex("5051c3"),  # push eax / push ecx / ret
+        )
+        for code in cases:
+            fast = _normalize_and_mnems_x86_32(code)
+            slow = _normalize_and_mnems_x86_32(code, _via_detail_pass=True)
+            if fast != slow:
+                raise AssertionError(
+                    f"fast normalize/mnems diverged from detail reference for "
+                    f"{code.hex()}: fast={fast!r} detail={slow!r}"
+                )
+
+    _check_fast_normalize_matches_detail_pass()
 
 
 def _has_disp32(insn_bytes: bytes) -> bool:

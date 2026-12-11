@@ -17,6 +17,44 @@ app = typer.Typer(
 )
 
 
+def _segment_schema_paths(words: list[str], names: set[str]) -> list[str]:
+    """Split *words* into known command paths, longest match first.
+
+    Returns an empty list when any token span is unmatched. A single-token
+    input yields at most one path, so the unmatched early exit in :func:`main`
+    matches the multi-path fallback's ``len(wanted) > 1`` gate.
+    """
+    wanted: list[str] = []
+    index = 0
+    while index < len(words):
+        for end in range(len(words), index, -1):
+            candidate = " ".join(words[index:end])
+            if candidate in names:
+                wanted.append(candidate)
+                index = end
+                break
+        else:
+            return []
+    return wanted
+
+
+if __debug__:
+
+    def _check_single_token_segment_never_multi_path() -> None:
+        # The early exit for ``len(words) < 2`` is sound only while a
+        # one-token segment never returns more than one path (the fallback
+        # succeeds only when ``len(wanted) > 1``).
+        names = {"a", "b", "test", "verify", "skills list", "binary functions"}
+        for word in ("a", "test", "verify", "nope", "skills", "binary", "list"):
+            wanted = _segment_schema_paths([word], names)
+            if len(wanted) > 1:
+                raise AssertionError(
+                    f"single-token schema segment produced multiple paths for {word!r}: {wanted!r}"
+                )
+
+    _check_single_token_segment_never_multi_path()
+
+
 @app.callback(invoke_without_command=True)
 def main(
     command: list[str] = typer.Argument(
@@ -46,18 +84,7 @@ def main(
         # (`schema test verify`): segment the words into known commands,
         # longest first, so `schema binary functions` stays one path.
         names = {entry["name"] for entry in build_schema(root)["commands"]}
-        wanted: list[str] = []
-        index = 0
-        while index < len(words):
-            for end in range(len(words), index, -1):
-                candidate = " ".join(words[index:end])
-                if candidate in names:
-                    wanted.append(candidate)
-                    index = end
-                    break
-            else:
-                wanted = []
-                break
+        wanted = _segment_schema_paths(words, names)
         if len(wanted) > 1:
             document = build_schema(root, paths=wanted)
         else:

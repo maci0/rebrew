@@ -46,6 +46,61 @@ logger = logging.getLogger(__name__)
 DESTINATION_SNAPSHOT_SUFFIX = ".before-transfer"
 
 
+def _resolve_prepare_stores(
+    stores: Any,
+    destinations: Any,
+    *,
+    discover_source: Any,
+    discover_destination: Any,
+) -> tuple[Any, Any]:
+    """Prefer caller-supplied store lists; discover only when a side is missing.
+
+    The write path discovers each backend once and passes the lists through
+    lock / digest / snapshot / obsolete. Rediscovering inside prepare would
+    walk the tree again and could disagree with the locked set.
+    """
+    resolved_source = discover_source() if stores is None else stores
+    resolved_destination = discover_destination() if destinations is None else destinations
+    return resolved_source, resolved_destination
+
+
+if __debug__:
+
+    def _check_resolve_prepare_stores_prefers_supplied() -> None:
+        sentinel_source = (object(),)
+        sentinel_dest = (object(),)
+
+        def _boom_source() -> tuple[Any, ...]:
+            raise AssertionError("must not rediscover source stores")
+
+        def _boom_dest() -> tuple[Any, ...]:
+            raise AssertionError("must not rediscover destination stores")
+
+        got_source, got_dest = _resolve_prepare_stores(
+            sentinel_source,
+            sentinel_dest,
+            discover_source=_boom_source,
+            discover_destination=_boom_dest,
+        )
+        if got_source is not sentinel_source or got_dest is not sentinel_dest:
+            raise AssertionError("resolve_prepare_stores did not keep the supplied store lists")
+
+        discovered_source = (object(),)
+        discovered_dest = (object(),)
+        got_source, got_dest = _resolve_prepare_stores(
+            None,
+            None,
+            discover_source=lambda: discovered_source,
+            discover_destination=lambda: discovered_dest,
+        )
+        if got_source is not discovered_source or got_dest is not discovered_dest:
+            raise AssertionError(
+                "resolve_prepare_stores did not use discovery when lists were absent"
+            )
+
+    _check_resolve_prepare_stores_prefers_supplied()
+
+
 def validate_store_document(path: Path, doc: dict[str, Any]) -> None:
     """Apply the existing owning schema before transferring durable records."""
     match path.name:
@@ -182,10 +237,12 @@ def migrate_metadata(
         # Callers that already walked the tree (write path below) pass the
         # lists through so lock / digest / snapshot / obsolete share one
         # discovery per backend instead of rediscovering four times.
-        if stores is None:
-            stores = _stores(cfg)
-        if destinations is None:
-            destinations = _stores(cfg, backend)
+        stores, destinations = _resolve_prepare_stores(
+            stores,
+            destinations,
+            discover_source=lambda: _stores(cfg),
+            discover_destination=lambda: _stores(cfg, backend),
+        )
         digest = _input_digest(stores, destinations, config_path)
         if expected_digest is not None and digest != expected_digest:
             raise ValueError("metadata inputs changed since preview; review a new preview")
