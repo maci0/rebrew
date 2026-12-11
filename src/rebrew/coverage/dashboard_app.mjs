@@ -1061,13 +1061,15 @@ async function init() {
   if (boot.functions && bootFits && unfiltered) {
     setLoadError("functions", "");
     $("results").hidden = false;
-    renderFunctions(boot.functions, { stale: () => seq !== initSeq });
+    // Same promise slot as loadFunctions(): chunked append must finish (or
+    // abort on stale) before init settles, and a reject must not float.
+    functionsLoad = renderFunctions(boot.functions, { stale: () => seq !== initSeq });
   } else {
     functionsLoad = loadFunctions();
   }
   viewLoad ??= currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // No idle warm: /views.js (4135 B zstd) is fetched on first intent only
+  // No idle warm: /views.js (4130 B zstd) is fetched on first intent only
   // (lazy-tab hover/focus, opening the Status reference, switching to a
   // lazy view, or a hash that names one: init() starts its import above,
   // overlapping the summary fetch). A Functions-only cold visit pays only

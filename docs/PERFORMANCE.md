@@ -2912,13 +2912,13 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9940 bytes br-11 against 11453 gzip-9. HTML shell and `/app.js` are
+measures 9941 bytes br-11 against 11454 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3562 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2947).
+Shell HTML (zstd-19): 3558 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2946).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged; spaces after a closing quote and
@@ -2931,7 +2931,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11151 bytes zstd / 9940 br / 11453 gzip, excluding the lazy
+totaled 11149 bytes zstd / 9941 br / 11454 gzip, excluding the lazy
 `/views.js` chunk (4130 zstd / 3609 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
@@ -2950,8 +2950,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11453 of 13600 budgeted body bytes, leaving 2147 (zstd 2449, br
-3660). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11454 of 13600 budgeted body bytes, leaving 2146 (zstd 2451, br
+3659). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total about 12680 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
@@ -3074,8 +3074,8 @@ only iOS Safari 12 and older while the stylesheet already requires Safari
 15.4 for `content-visibility`. Gate:
 `test_entry_assets_fit_initial_congestion_window` forces the trade.
 
-At this checkpoint shell gzip is 3607 bytes (inline guard included) and
-`/app.js` gzip 7872 (full-line comments stripped from the served copy; the
+At this checkpoint shell gzip is 3605 bytes (inline guard included) and
+`/app.js` gzip 7849 (full-line comments stripped from the served copy; the
 harness source keeps them). Fixed `mtime=0` makes the bytes a function of
 content, so a restart never serves a different body under the same ETag.
 Gate:

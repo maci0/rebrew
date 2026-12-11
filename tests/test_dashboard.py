@@ -3026,7 +3026,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11151), ("br", 9940), ("gzip", None)],
+        [("zstd", 11149), ("br", 9941), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -4029,6 +4029,9 @@ class TestHostValidation:
         assert "credentials:" not in js
         assert "Promise.all([loadSummary()," in js
         assert "loadFunctions()" in js
+        # Bootstrap reuses the functionsLoad slot so chunked inserts are awaited
+        # with summary/view (a bare renderFunctions call would float).
+        assert "functionsLoad=renderFunctions(boot.functions," in js
         assert "loadCurrentView(true)" in js
         assert "renderSummary" in js
         assert "renderFunctions" in js
