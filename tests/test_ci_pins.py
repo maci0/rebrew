@@ -1452,13 +1452,13 @@ class TestCiPins:
         )
         # First-party download (same publisher as the upload), no third-party
         # action. The previous run is resolved via the API (replacing
-        # dawidd6's cross-run search); an empty run-id (first run) downloads
-        # nothing, and the report step names it a skip.
+        # dawidd6's cross-run search); an empty run ID skips the download.
         assert restore["uses"].startswith("actions/download-artifact@")
         assert "dawidd6" not in _ci_yml_text()
         assert restore["with"]["name"] == "coverage-timings"
         assert restore["with"]["path"] == ".scratch/coverage-timings"
         assert "PREVIOUS_RUN_ID" in restore["with"]["run-id"]
+        assert "env.PREVIOUS_RUN_ID != ''" in restore["if"]
         resolve = next(
             step for step in steps if step["name"] == "Resolve previous coverage-timings run"
         )
@@ -1471,8 +1471,10 @@ class TestCiPins:
         assert "${{" not in resolve["run"], resolve["run"]
         assert resolve["env"]["HEAD_BRANCH"] == "${{ github.head_ref || github.ref_name }}"
         assert resolve["env"]["CURRENT_RUN_ID"] == "${{ github.run_id }}"
-        assert '-f "head_branch=${HEAD_BRANCH}"' in resolve["run"]
-        assert "--argjson current" in resolve["run"]
+        assert "actions/workflows/ci.yml/runs" in resolve["run"]
+        assert '-f "branch=${HEAD_BRANCH}"' in resolve["run"]
+        assert '.conclusion != "cancelled"' in resolve["run"]
+        assert re.search(r'\|\s+jq -r --argjson current "\$CURRENT_RUN_ID"', resolve["run"])
         # A missing gh/jq fails the step (jq is pinned above, gh ships with
         # the runner; absence means the image changed). A failed API lookup
         # degrades to size balancing but names the failure and error;
@@ -2554,7 +2556,11 @@ class TestCiPins:
         assert result.returncode == 1, result.stdout + result.stderr
         assert (dest / "kept.txt").read_text(encoding="utf-8") == "old"
         assert not (dest / "cloned.txt").exists()
-        assert {p.name for p in tmp_path.iterdir()} == {"bin", "resembl"}
+        # The flock inode must persist so waiters and future readers lock the same file.
+        assert {p.name for p in tmp_path.iterdir()} - {".resembl.install.lock"} == {
+            "bin",
+            "resembl",
+        }
 
     def test_test_job_fetches_tags(self) -> None:
         """Packaging CHANGELOG↔tag contract needs each tag commit on this branch.
@@ -3130,17 +3136,10 @@ class TestCiPins:
         assert "export UV_NO_CONFIG=1" in _ci_uv_sync_text()
         for workflow in (CI_YML, SYNC_YML):
             assert "export UV_NO_CONFIG=1" in _repo_text(workflow)
-        # Split across lines for the yamllint 120-col gate; every knob
-        # must still appear on the managed-python install env prefix.
-        uv_env = _uv_env_action_text()
-        assert "UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in uv_env
-        assert 'RUSTFLAGS="--remap-path-prefix=$PWD=."' in uv_env
-        assert "RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=" in uv_env
-        assert uv_env.index("UV_NO_CONFIG=1") < uv_env.index(
-            'uv python install --managed-python "$PYTHON_VERSION"'
-        )
-        assert uv_env.index('RUSTFLAGS="--remap-path-prefix=$PWD=."') < uv_env.index(
-            'uv python install --managed-python "$PYTHON_VERSION"'
+        # Fold shell continuations without dropping the single invocation contract.
+        assert (
+            'UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
+            in re.sub(r"[ \t]*\\\n[ \t]*", " ", _uv_env_action_text())
         )
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"
@@ -4885,11 +4884,7 @@ class TestCiPins:
             f"Makefile BIOME_VERSION={m.group(1)} != biome.json schema={schema_v.group(1)}"
         )
         assert "make biome" in text, "warn-biome must point at the helper target"
-        hook = (
-            _pre_commit_config_text()
-            .split("- id: biome-check\n", 1)[1]
-            .split("- id:", 1)[0]
-        )
+        hook = _pre_commit_config_text().split("- id: biome-check\n", 1)[1].split("- id:", 1)[0]
         assert "SKIPPED-biome: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
@@ -5845,11 +5840,7 @@ unshare() {
     def test_types_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom ty errors, no cause."""
         assert "ensure-extras" in _makefile_prereqs("types")
-        hook = (
-            _pre_commit_config_text()
-            .split("- id: ty\n", 1)[1]
-            .split("- id:", 1)[0]
-        )
+        hook = _pre_commit_config_text().split("- id: ty\n", 1)[1].split("- id:", 1)[0]
         assert re.search(r"(?m)^\s*entry: make --no-print-directory types\s*$", hook)
 
     def test_types_fails_on_a_ty_warning(self) -> None:

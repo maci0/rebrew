@@ -25,7 +25,8 @@
 # on every retry). Without this gate a future caller passing neither would
 # silently re-resolve from live PyPI on each attempt, bypassing review.
 set -euo pipefail
-shopt -s inherit_errexit
+# macOS Bash 3.2 inherits errexit in substitutions only in POSIX mode.
+shopt -s inherit_errexit 2>/dev/null || set -o posix
 
 LOCK_POLICY=0
 for arg in "$@"; do

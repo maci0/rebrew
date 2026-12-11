@@ -371,6 +371,7 @@ def run_diff(
     from rebrew.matcher import compiler as compile_seam
     from rebrew.matcher import diff_functions, structural_similarity
 
+    is_xtensa = getattr(p.cfg, "arch", "") == "xtensa"
     res = compile_seam.build_candidate_obj_only(
         p.seed_src,
         p.cl,
@@ -384,6 +385,7 @@ def run_diff(
         posix_style=bool(getattr(p.cfg, "posix_style", False)),
         profile=getattr(p.cfg, "compiler_profile", ""),
         cfg=p.cfg,
+        section_va=p.va_int if is_xtensa else None,
     )
     if not (res.ok and res.obj_bytes):
         error_exit(f"Build failed: {res.error_msg}", json_mode=json_output, code=EXIT_ERROR)
@@ -395,8 +397,8 @@ def run_diff(
 
     invalid_relocs: list[int] = []
     bindings: list[dict[str, Any]] = []
-    reloc_offsets: dict[int, str] | list[int] | None = res.reloc_offsets
-    relocs = getattr(res, "typed_relocs", None) or res.reloc_offsets
+    reloc_offsets: dict[int, str] | list[int] | None = [] if is_xtensa else res.reloc_offsets
+    relocs = None if is_xtensa else (getattr(res, "typed_relocs", None) or res.reloc_offsets)
     # Shared across reloc compare and disasm name annotation: each call
     # rescans sources/catalog (near_diag documents the same cost).
     names: dict[str, int] | None = None
@@ -423,11 +425,26 @@ def run_diff(
         reloc_offsets = sorted(set(valid_relocs) | set(invalid_relocs))
         bindings = relocation_binding_evidence(*reloc_args, **reloc_kw)
 
-    # Both halves of the capstone engine: the mode alone still decodes with
-    # the x86 architecture, so a MIPS/PPC/ARM/SH target disassembles as
-    # garbage and every row below (and the structural exit code) is wrong.
-    cs_arch = getattr(p.cfg, "capstone_arch", capstone.CS_ARCH_X86)
-    cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
+    xtensa_disasm = None
+    if is_xtensa:
+        from rebrew.compiler.xtensa import disassemble_xtensa
+
+        cs_arch = capstone.CS_ARCH_X86
+        cs_mode = capstone.CS_MODE_32
+
+        def _xtensa_disasm(code: bytes) -> list[tuple[int, int, str, str, bytes]]:
+            return [
+                (i.address - p.va_int, len(i.bytes), i.mnemonic, i.op_str, i.bytes)
+                for i in disassemble_xtensa(p.cfg, code, p.va_int)
+            ]
+
+        xtensa_disasm = _xtensa_disasm
+    else:
+        # Both halves of the capstone engine: the mode alone still decodes with
+        # the x86 architecture, so a MIPS/PPC/ARM/SH target disassembles as
+        # garbage and every row below (and the structural exit code) is wrong.
+        cs_arch = getattr(p.cfg, "capstone_arch", capstone.CS_ARCH_X86)
+        cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
     ptr_size = getattr(p.cfg, "pointer_size", 4)
     reloc_widths = {
         rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width
@@ -444,6 +461,7 @@ def run_diff(
         cs_mode=cs_mode,
         pointer_size=ptr_size,
         reloc_widths=reloc_widths,
+        disassembler=xtensa_disasm,
     )
     if isinstance(summary, dict):
         from rebrew.compare.alignment import measure_alignment
@@ -476,9 +494,8 @@ def run_diff(
     has_structural = False
     if summary:
         blockers = classify_blockers(summary)
-        # Reuse the display summary when it was built register-aware (the
-        # default-off flag changes the reg counts) — else fall back to the
-        # internal summary_only re-run.
+        # Xtensa already has the correct boundaries and no x86 register mask.
+        # Other targets can reuse a register-aware or invalid-reloc summary.
         sim = structural_similarity(
             p.target_bytes,
             obj_bytes,
@@ -487,7 +504,7 @@ def run_diff(
             cs_mode=cs_mode,
             pointer_size=ptr_size,
             reloc_widths=reloc_widths,
-            _summary=summary if register_aware or invalid_relocs else None,
+            _summary=summary if is_xtensa or register_aware or invalid_relocs else None,
         )
 
         # Short-candidate triage: target instructions with no compiled

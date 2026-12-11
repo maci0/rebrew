@@ -464,9 +464,7 @@ def resolve_native_callees(
                     need = max(len(code) for _, code, _ in eligible)
                     try:
                         native_window = (
-                            extract_bytes_at_va(
-                                binary_info, destination, need, trim_padding=False
-                            )
+                            extract_bytes_at_va(binary_info, destination, need, trim_padding=False)
                             or b""
                         )
                     except OSError, ValueError:
@@ -476,9 +474,7 @@ def resolve_native_callees(
                             outcomes.append(None)
                             continue
                         native = native_window[: len(code)]
-                        outcomes.append(
-                            bool(match_bytes({callee: [(obj, code, masks)]}, native))
-                        )
+                        outcomes.append(bool(match_bytes({callee: [(obj, code, masks)]}, native)))
                     if any(outcome is True for outcome in outcomes):
                         call["status"] = "supported"
                     elif all(outcome is False for outcome in outcomes):

@@ -5,13 +5,12 @@ from __future__ import annotations
 import re
 import threading
 from difflib import Match, SequenceMatcher
-from typing import Any, override
+from typing import Any, Protocol, override
 lazy from collections.abc import Callable, Sequence
 
 lazy import capstone
 lazy from rapidfuzz.distance import LCSseq
 
-lazy from rebrew.binary.analysis import Insn
 lazy from rebrew.compiler.compile import CompareResult
 lazy from rebrew.config import ProjectConfig
 
@@ -22,7 +21,15 @@ _SHORT_ADDEND_RE = re.compile(r"\[0x[0-9a-f]{1,5}\]")
 _LAST_VISITS_LOCK = threading.Lock()
 
 
-def normalize_instruction(insn: Insn) -> str:
+class _DisasmInsn(Protocol):
+    @property
+    def mnemonic(self) -> str: ...
+
+    @property
+    def op_str(self) -> str: ...
+
+
+def normalize_instruction(insn: _DisasmInsn) -> str:
     """Instruction text as the alignment compares it.
 
     Address-sized immediates fold to ``g``, and the operands an object
@@ -53,6 +60,12 @@ def instruction_texts(cfg: ProjectConfig, target_bytes: bytes, section_va: int) 
     Climb caches the target side across candidate swaps. Architecture and
     mode come from the selected target for both sides of every comparison.
     """
+    if getattr(cfg, "arch", "") == "xtensa":
+        from rebrew.compiler.xtensa import disassemble_xtensa
+
+        insns = disassemble_xtensa(cfg, target_bytes, section_va)
+        return [normalize_instruction(i) for i in insns]
+
     # Imported here, not at module scope, so a test that swaps the disassembler
     # on rebrew.binary.analysis is seen by the call that follows.
     from rebrew.binary.analysis import disasm_insns
@@ -188,7 +201,7 @@ def record_alignment(
     candidate = result.full_obj_bytes if result.full_obj_bytes is not None else result.obj_bytes
     try:
         result.alignment = measure_alignment(cfg, target, candidate, section_va)
-    except capstone.CsError, ValueError:
+    except capstone.CsError, ValueError, NotImplementedError:
         return
     # Floored to 6dp in integers, like every gated score: the raw float
     # product can round a just-below-100 share (19999/20000 pairs) up to

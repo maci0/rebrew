@@ -1075,7 +1075,7 @@ async function init() {
   updateFilterActions();
   const moduleState = moduleFilterState();
   const unfiltered = !$("status").value && !moduleState.blank && !moduleState.value && !$("q").value.trim();
-  let functionsLoad = null;
+  let functionsLoad;
   if (boot.functions && bootFits && unfiltered) {
     setLoadError("functions", "");
     $("results").hidden = false;

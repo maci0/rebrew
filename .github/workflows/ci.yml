@@ -446,7 +446,6 @@ jobs:
           HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
           CURRENT_RUN_ID: ${{ github.run_id }}
           GH_REPO: ${{ github.repository }}
-          WORKFLOW_NAME: ${{ github.workflow }}
         shell: bash
         run: |
           set -euo pipefail
@@ -459,11 +458,14 @@ jobs:
             exit 1
           fi
           lookup_error="$(mktemp)"
-          if prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
-            -X GET -f "head_branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 \
-            --jq "[.workflow_runs[] | select(.id != \$current) | .id] | first // empty" \
-            --argjson current "$CURRENT_RUN_ID" \
-            2>"$lookup_error")"; then
+          if prev="$(
+            {
+              gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs" \
+                -X GET -f "branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 |
+                jq -r --argjson current "$CURRENT_RUN_ID" \
+                  '[.workflow_runs[] | select(.id != $current and .conclusion != "cancelled") | .id] | first // empty'
+            } 2>"$lookup_error"
+          )"; then
             printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
             if [ -n "${prev:-}" ]; then
               echo "previous-run: $prev"
@@ -489,13 +491,12 @@ jobs:
         # fall back to the median size load, never a guessed file.
         # First-party download-artifact (same publisher as the upload
         # below) replaces the former third-party download action, whose
-        # cross-run search is reproduced by the resolve step above:
-        # an empty run-id downloads the current run's artifacts (none
-        # yet, so nothing lands and the report step names the skip).
+        # cross-run search is reproduced by the resolve step above.
+        # Skip the download when there is no previous run ID.
         # A failed download only loses that balance, so it never fails the job.
         # The report step below reads this step's outcome: continue-on-error
         # alone left a failed download reading as a first run in its log.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.2' && env.PREVIOUS_RUN_ID != ''
         id: restore-coverage-timings
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

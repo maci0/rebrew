@@ -167,9 +167,9 @@ def _diagnose_one(
         # candidate. Single-function mode still uses get_entry so tests that
         # mock only that helper keep working.
         if function_entries is not None:
-            existing_blocker = (
-                function_entries.get((nfc_module(ann.module), va_int)) or {}
-            ).get("blocker", "") or ""
+            existing_blocker = (function_entries.get((nfc_module(ann.module), va_int)) or {}).get(
+                "blocker", ""
+            ) or ""
         else:
             existing_blocker = (get_entry(cfg.metadata_dir, va_int, ann.module) or {}).get(
                 "blocker", ""

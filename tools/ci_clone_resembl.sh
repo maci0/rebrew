@@ -17,11 +17,17 @@
 # run programs from the unverified tree. Clone in sibling staging, check SHA,
 # then replace dest. Any failure preserves the existing checkout.
 set -euo pipefail
-shopt -s inherit_errexit
+# macOS Bash 3.2 inherits errexit in substitutions only in POSIX mode.
+shopt -s inherit_errexit 2>/dev/null || set -o posix
 
 ref="${RESEMBL_REF:?RESEMBL_REF is required (e.g. v3.0.0)}"
 want_sha="${RESEMBL_SHA:?RESEMBL_SHA is required (the commit RESEMBL_REF must resolve to)}"
 dest="${1:-../resembl}"
+
+# Drop credentials before spawning any child, including the checkout probes.
+unset token
+token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+unset GH_TOKEN GITHUB_TOKEN
 
 # Keep both retry values in sync with tools/ci_apt_install.sh so a single
 # transient codeload failure cannot fail the job.
@@ -43,38 +49,54 @@ case "${dest}" in
     ;;
 esac
 
-# Preflight git and flock like apt-get in tools/ci_apt_install.sh. Retrying a
-# missing git wastes backoff and misreports "git clone resembl failed after 3
-# attempts"; without flock, parallel clones sharing dest race ``rm -rf dest``
-# against each other's publish.
+# Retrying a missing git wastes backoff and misreports a clone failure.
 if ! command -v git >/dev/null 2>&1; then
   echo "ERROR: git not on PATH, so ${RESEMBL_REF} cannot be cloned into ${dest}" >&2
   echo "Run 'make setup' after installing git, or clone the sibling checkout by hand." >&2
   exit 1
 fi
-if ! command -v flock >/dev/null 2>&1; then
-  echo "ERROR: flock not on PATH, so concurrent resembl clones cannot be serialized" >&2
-  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04; util-linux)." >&2
+
+# Recheck reuse under the lock before a peer can replace the checkout.
+dest_parent="$(dirname -- "${dest}")"
+unwritable_parent() {
+  echo "ERROR: the staging and lock parent ${dest_parent} is not writable." >&2
+  echo "Reuse an existing pin that already matches RESEMBL_SHA:" >&2
+  echo "  make setup RESEMBL_DIR=<path-to-matching-resembl>" >&2
+  echo "Or clone into a writable path: make clone-resembl RESEMBL_DIR=<writable>/resembl" >&2
   exit 1
+}
+if ! mkdir -p -- "${dest_parent}" 2>/dev/null || [[ ! -w "${dest_parent}" ]]; then
+  unwritable_parent
 fi
-
-# Serialize concurrent clones sharing dest (make -j / parallel setup): without
-# this, one helper's ``rm -rf dest`` races another's publish and leaves a
-# missing or half-installed tree for a peer that already returned the path.
-# Re-check the warm pin and sibling link under the lock so a peer that
-# finished while we waited is reused instead of wiped.
-mkdir -p -- "$(dirname -- "${dest}")"
-exec 9>"$(dirname -- "${dest}")/.resembl.install.lock"
-flock 9
-
-# Capture auth then drop the raw token before any git child. The reuse /
-# primary-sibling probes below spawn git for local rev-parse; leaving
-# GH_TOKEN/GITHUB_TOKEN in the environment would expose them via
-# /proc/<pid>/environ (and the fake-git pin test) even though those
-# probes never need network auth. The Authorization header is written
-# to GIT_CONFIG_GLOBAL later, only for the network clone.
-token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-unset GH_TOKEN GITHUB_TOKEN
+lock_file="${dest_parent}/.resembl.install.lock"
+lock_dir=""
+release_resembl_lock() {
+  if [[ -n "${lock_dir}" ]]; then
+    rmdir -- "${lock_dir}"
+  fi
+}
+if command -v flock >/dev/null 2>&1; then
+  if ! { exec 9>>"${lock_file}"; } 2>/dev/null; then
+    unwritable_parent
+  fi
+  flock 9
+else
+  # Stock macOS and Git Bash lack flock. Wait for the atomic directory lock.
+  for ((waited = 0; waited < 120; waited++)); do
+    if mkdir -- "${lock_file}.d" 2>/dev/null; then
+      lock_dir="${lock_file}.d"
+      break
+    fi
+    sleep 1
+  done
+  if [[ -z "${lock_dir}" ]]; then
+    echo "ERROR: cannot acquire resembl install lock ${lock_file}.d" >&2
+    exit 1
+  fi
+  trap release_resembl_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+fi
 
 # Never block the job on an interactive credential prompt (no TTY in CI).
 export GIT_TERMINAL_PROMPT=0
@@ -163,12 +185,7 @@ fi
 # agent worktree managers) fails mktemp with a bare "Permission denied";
 # name the layout and the RESEMBL_DIR reuse path instead.
 if ! staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX" 2>/dev/null)"; then
-  echo "ERROR: cannot create a staging directory under $(dirname -- "${dest}") (not writable)." >&2
-  echo "A checkout whose parent is read-only cannot run 'make clone-resembl' into ${dest}." >&2
-  echo "Reuse an existing pin that already matches RESEMBL_SHA:" >&2
-  echo "  make setup RESEMBL_DIR=<path-to-matching-resembl>" >&2
-  echo "Or clone into a writable path: make clone-resembl RESEMBL_DIR=<writable>/resembl" >&2
-  exit 1
+  unwritable_parent
 fi
 staging="${staging_root}/checkout"
 
@@ -184,6 +201,7 @@ cleanup() {
   if [[ "${_publish_displaced}" -eq 1 && -n "${staging:-}" && -e "${staging}" ]]; then
     mv -- "${staging}" "${dest}" 2>/dev/null || true
   fi
+  release_resembl_lock
   rm -rf -- "${staging_root}"
 }
 trap cleanup EXIT

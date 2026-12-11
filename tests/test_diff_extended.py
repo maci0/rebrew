@@ -100,6 +100,91 @@ def _call_run_diff(
 
 
 class TestRunDiff:
+    @pytest.mark.parametrize("has_reloc", [False, True])
+    def test_xtensa_diff_links_relocations_before_decoding(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, has_reloc: bool
+    ) -> None:
+        from rebrew.compare import coff_reloc
+        from rebrew.compare.coff_reloc import CoffRelocRecord
+        from rebrew.compare.diff import run_diff
+        from rebrew.compiler import compile as compile_driver
+        from rebrew.compiler import xtensa
+        from rebrew.matcher import compiler
+
+        target = b"\x89\x12"
+        object_code = b"\x89\x02" if has_reloc else target
+        va = 0x32001000
+        bindings = {"callee": 0x32002000}
+        records = [CoffRelocRecord(0, 20, "callee", "elf-xtensa")] if has_reloc else []
+        monkeypatch.setattr(compiler, "docker_backed_profiles", lambda: {"xcc"})
+        monkeypatch.setattr(
+            compiler, "parse_obj_symbol_and_relocs", lambda *_: (object_code, {}, records)
+        )
+
+        def compile_to_obj(_cfg, _source, _flags, workdir, **_kwargs):
+            obj = workdir / "cand.obj"
+            obj.write_bytes(object_code)
+            return obj, ""
+
+        monkeypatch.setattr(compile_driver, "compile_to_obj", compile_to_obj)
+        monkeypatch.setattr(coff_reloc, "build_name_to_va", lambda _: bindings)
+        link_calls: list[int] = []
+
+        def link(_cfg, obj, symbol, address, names, profile):
+            assert obj.read_bytes() == object_code
+            assert (symbol, address, names, profile) == ("probe", va, bindings, "xcc")
+            link_calls.append(address)
+            return target
+
+        monkeypatch.setattr(xtensa, "link_xtensa_function", link)
+        monkeypatch.setattr(
+            xtensa,
+            "disassemble_xtensa",
+            lambda _cfg, code, address: [
+                xtensa.XtensaInstruction(address, code, "s32i.n", "a8, a2, 4")
+            ],
+        )
+        params = _params(
+            target_bytes=target,
+            symbol="probe",
+            va_int=va,
+            cfg=SimpleNamespace(arch="xtensa", compiler_profile="xcc", compile_timeout=30),
+        )
+        run_diff(False, False, False, False, True, params)
+
+        report = json.loads(capsys.readouterr().out)
+        assert report["summary"]["exact"] == 1
+        assert link_calls == ([va] if has_reloc else [])
+
+    def test_xtensa_json_similarity_uses_native_instruction_boundaries(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        from rebrew.compare.diff import run_diff
+        from rebrew.compiler import xtensa
+        from rebrew.matcher import compiler
+
+        code = bytes.fromhex("3641001df0")
+        monkeypatch.setattr(
+            compiler,
+            "build_candidate_obj_only",
+            lambda *args, **kwargs: SimpleNamespace(ok=True, obj_bytes=code, reloc_offsets=[]),
+        )
+
+        def disassemble(_cfg: object, raw: bytes, va: int) -> list[xtensa.XtensaInstruction]:
+            return [
+                xtensa.XtensaInstruction(va, raw[:3], "entry", "a1, 32"),
+                xtensa.XtensaInstruction(va + 3, raw[3:], "retw.n", ""),
+            ]
+
+        monkeypatch.setattr(xtensa, "disassemble_xtensa", disassemble)
+        params = _params(target_bytes=code, cfg=SimpleNamespace(arch="xtensa", compile_timeout=30))
+        run_diff(False, False, False, False, True, params)
+
+        report = json.loads(capsys.readouterr().out)
+        assert report["summary"]["exact"] == 2
+        assert report["structural_similarity"]["total_insns"] == 2
+        assert report["structural_similarity"]["exact"] == 2
+
     def test_fix_blocker_keeps_a_blocker_while_unnamed_structural_rows_remain(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:

@@ -1947,15 +1947,16 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     from rebrew.compiler.unshare import UnshareError, run_unshare
 
     spec = run.spec
-    if not (
-        spec.image
-        and spec.family in ("msvc", "borland")
+    is_wine_32 = (
+        spec.family in ("msvc", "borland")
         and spec.runtime == "wine"
         and spec.bits in (None, 32)
-        and spec.image.endswith("-win32")
-    ):
+        and bool(spec.image and spec.image.endswith("-win32"))
+    )
+    is_native_posix = spec.runtime == "native" and spec.flags_style == "posix"
+    if not (spec.image and (is_wine_32 or is_native_posix)):
         raise ToolchainError(
-            "--experimental-unshare supports image-backed 32-bit MSVC or Borland Wine profiles only",
+            "--experimental-unshare supports image-backed 32-bit MSVC/Borland Wine or native POSIX profiles only",
             kind="validation",
             name=spec.name,
         )
@@ -2047,6 +2048,15 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         # one orphan per timed-out invocation.
         "--name",
         container_name,
+        *(
+            ["--user", f"{os.getuid()}:{os.getgid()}"]
+            if spec.runtime == "native"
+            and spec.flags_style == "posix"
+            and Path(runtime).name == "docker"
+            and hasattr(os, "getuid")
+            and hasattr(os, "getgid")
+            else []
+        ),
         "-v",
         bind_mount(run.workdir, "/work"),
         "-w",
