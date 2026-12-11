@@ -2634,6 +2634,10 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
+# CI's lint job requires a c-compile-cost verdict
+# (C_COMPILE_REQUIRE_VERDICT=1); `all` is the local parity gate, so it
+# requires one too instead of accepting the standalone target's skip.
+all: C_COMPILE_REQUIRE_VERDICT := 1
 all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-compile-cost lint types audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # `all`/`pr-check` claim full local CI verification, but clang-format,

@@ -333,6 +333,11 @@ def _makefile_target_deps() -> dict[str, set[str]]:
     for match in re.finditer(
         r"(?m)^(?P<name>[A-Za-z][A-Za-z0-9_.-]*):(?P<deps>[^\n]*)$", _makefile_text()
     ):
+        # A target-specific variable assignment (`all: VAR := 1`) names no
+        # prerequisites; skipping it keeps the real rule below authoritative
+        # instead of shadowing it with the assignment's tokens.
+        if re.match(r"\s*[A-Za-z_][A-Za-z0-9_]*\s*[:+]?=", match.group("deps")):
+            continue
         deps.setdefault(match.group("name"), set(match.group("deps").split()))
     return deps
 
@@ -5082,6 +5087,9 @@ class TestCiPins:
         assert "ensure-local-gates" in _makefile_prereqs("all")
         assert "ensure-local-gates" not in _makefile_prereqs("check")
         assert "ensure-local-gates" not in _makefile_prereqs("test-one")
+        # CI's lint job requires a c-compile-cost verdict; the local parity
+        # gate must not accept the standalone target's warn-and-skip either.
+        assert "all: C_COMPILE_REQUIRE_VERDICT := 1\n" in _makefile_text()
         text = _makefile_text()
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "ensure-local-gates" in phony

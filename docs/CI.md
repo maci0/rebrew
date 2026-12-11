@@ -111,7 +111,13 @@ contexts: `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |
-| `cli-contract` | public help, schema and CLI output contracts |
+| `cli-contract` | public help, schema and CLI output contracts, skills sync check |
+
+`make all` is the local mirror of the lint, test, and cli-contract gates
+above (plus the pre-commit job's cycle/layering hooks); `make pr-check`
+adds `make check`, `platforms`, and the package gates. Neither is a CI
+command: CI runs each gate in its own job, so a failure after push that
+`make all` did not reproduce is a parity bug, not a missing local step.
 
 `tests/test_ci_pins.py` checks the table's job IDs against `ci.yml`. When
 matrix entries change, update the expanded context names above and in branch

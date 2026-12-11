@@ -872,9 +872,7 @@ def _file_imported_modules(path: Path) -> frozenset[str]:
             if node.module == "rebrew":
                 # `from rebrew import utils` names rebrew.utils; a dunder
                 # (`__version__`) is a root-package attribute, not a module.
-                found.update(
-                    f"rebrew.{a.name}" for a in node.names if not a.name.startswith("__")
-                )
+                found.update(f"rebrew.{a.name}" for a in node.names if not a.name.startswith("__"))
             elif node.module and node.module.startswith("rebrew."):
                 found.add(node.module)
         elif isinstance(node, ast.Import):

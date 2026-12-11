@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `make all`/`make pr-check` now require a `c-compile-cost` verdict (`C_COMPILE_REQUIRE_VERDICT=1` on the `all` target), matching CI's lint job; the standalone target still warn-and-skips without gcc/cc, pkg-config, or json-c. Also reformatted two test files the locked ruff flagged, so a clean clone's `make lint` is green.
 - **Fixed:** the bench build-mode gate fails a timed bare `ninja`/`cmake --build` after a split `CFLAGS=-O0` (own line, `export`, `env`, or `make CFLAGS=...`) and a plain timed `make CFLAGS=-O0`, plus a timed build after a meson debug/plain configure, the same way it already fails a split cmake flags configure: shipped mode is `-O2`/Release, so an env-carried wrong-mode tree cannot stand in for shipped compile cost. Shipped `-O2` values, an empty reset, and a later release configure stay clean. Pinned in `tests/test_ci_pins.py::TestBenchBuildModeGate::test_offenders_catch_timed_env_cflags_and_meson_wrong_mode`.
 - **Changed:** `test_security_snapshot.py` and `test_snapshot_mutations.py` join the `ty` gate (`[tool.ty.src] include` in `pyproject.toml`, pinned by `CHECKED_TESTS` in `tests/test_typecheck_coverage.py`); both modules are clean under `ty check` as checked.
 
