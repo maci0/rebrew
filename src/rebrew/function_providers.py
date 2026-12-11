@@ -133,7 +133,8 @@ def bind_compiled_source(
 _COMPILED_SUFFIXES = {".c", ".cpp", ".cc", ".cxx"}
 
 
-def _compiled_suffix(stored: str) -> bool:
+def compiled_suffix(stored: str) -> bool:
+    """True when *stored* is a compiled C/C++ identity path (``.c``/``.cpp``/…)."""
     dot = stored.rfind(".")
     return dot >= 0 and stored[dot:].lower() in _COMPILED_SUFFIXES
 
@@ -192,7 +193,7 @@ def bind_compiled_row(
     facts of the base, computed once per batch instead of a path walk per row.
     """
     stored = str(metadata.get("file", ""))
-    if not stored or not _compiled_suffix(stored):
+    if not stored or not compiled_suffix(stored):
         return entry
     validate_identity_file(stored)
     norm = stored if "\\" not in stored else stored.replace("\\", "/")
@@ -314,7 +315,7 @@ def compiled_source_annotations(
         stored = entry.get("file") or ""
         if not isinstance(stored, str):
             stored = str(stored)
-        if not _compiled_suffix(stored):
+        if not compiled_suffix(stored):
             continue
         annotation = SourceBinding(
             module=module,

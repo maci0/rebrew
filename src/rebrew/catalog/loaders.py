@@ -746,6 +746,7 @@ def scan_reversed_dir(
         bind_compiled_row,
         compiled_source_annotations,
         compiled_source_binder_context,
+        compiled_suffix,
     )
 
     bind_row = None
@@ -761,7 +762,9 @@ def scan_reversed_dir(
             meta = metadata.get((entry.module, entry.va), {})
             stored = str(meta.get("file", ""))
             kind = meta.get("kind", entry.kind)
-            cache_key = (kind == "LIBRARY", stored) if stored else None
+            # Only compiled identities derive filepath from *stored*; caching a
+            # non-compiled hit would paste one row's pre-bind filepath onto another.
+            cache_key = (kind == "LIBRARY", stored) if stored and compiled_suffix(stored) else None
             if cache_key is not None:
                 cached_rel = filepath_cache.get(cache_key)
                 if cached_rel is not None:

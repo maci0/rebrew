@@ -38,6 +38,9 @@ lazy import json
 lazy from collections.abc import Generator, Sequence
 
 from rebrew.errors import RebrewError
+
+# WORD_BYTES is read while building ``_IDENT_TOKEN_RE`` below (module body).
+from rebrew.source.c_rename import WORD_BYTES
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.function_providers import bind_compiled_source
 lazy from rebrew.metadata.bindings import (
@@ -92,10 +95,13 @@ _LINKER_OPTION_RE = re.compile(
 
 _DECORATED_SYMBOL_RE = re.compile(r"[$?A-Za-z_][$?A-Za-z0-9_@]*")
 
-#: Same word class as :func:`rebrew.source.c_rename.name_regex` (``$`` and
-#: non-ASCII bytes count as word bytes). Tokenizing every project source once
-#: answers :meth:`_Project.containing` without a full-file regex per name.
-_IDENT_TOKEN_RE = re.compile(rb"[A-Za-z_$\x80-\xff][A-Za-z0-9_$\x80-\xff]*")
+#: Tokenize with the same word boundaries as :func:`name_regex`. Digits are
+#: word bytes (:data:`WORD_BYTES`) but cannot start a token, so a lookbehind is
+#: required: without it ``123foo`` would index as ``foo`` and
+#: :meth:`_Project.containing` would disagree with ``name_regex``.
+_IDENT_TOKEN_RE = re.compile(
+    rb"(?<![" + WORD_BYTES + rb"])[A-Za-z_$\x80-\xff][" + WORD_BYTES + rb"]*"
+)
 
 #: C89 keywords: valid identifier shapes that are not names.
 C_KEYWORDS = frozenset(

@@ -87,7 +87,10 @@ _DECLARATION_OWNERS = frozenset(
 #: The bytes ``\s`` matches in a bytes pattern.
 _WHITESPACE = b" \t\n\r\f\v"
 _NAMED_MEMBER_ACCESS_RE = re.compile(rb"([A-Za-z_][A-Za-z0-9_]*)\s*(?:->|\.)\s*$")
-_WORD_BYTES = rb"A-Za-z0-9_$\x80-\xff"
+#: Bytes that count as word characters for whole-word name matches.
+#: Digits are included so ``123foo`` is not a match for ``foo``. Shared with
+#: the rename token index so both boundaries stay identical.
+WORD_BYTES = rb"A-Za-z0-9_$\x80-\xff"
 #: Bounded so a long-lived process that renames many names cannot grow the
 #: pattern cache without limit; a miss only recompiles one pattern.
 _NAME_REGEX_CACHE_MAX = 1024
@@ -101,7 +104,7 @@ def name_regex(name: str) -> re.Pattern[bytes]:
     per-call compile repeated the same escaped pattern for each file.
     """
     escaped = re.escape(name.encode("utf-8", errors="surrogateescape"))
-    return re.compile(rb"(?<![" + _WORD_BYTES + rb"])" + escaped + rb"(?![" + _WORD_BYTES + rb"])")
+    return re.compile(rb"(?<![" + WORD_BYTES + rb"])" + escaped + rb"(?![" + WORD_BYTES + rb"])")
 
 
 @dataclass(frozen=True, slots=True)
