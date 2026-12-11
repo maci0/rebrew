@@ -81,20 +81,24 @@ def latency_ns_from_ms(elapsed_ms: float) -> int:
     Round, not truncate: ``int(1.005 * 1e6)`` is 1004999, shaving 1ns.
     Callers keep the finite sample itself for buckets/max; only the
     integer-ns contribution saturates at :data:`MAX_LATENCY_MS`.
-    Non-finite or negative reads as 0: ``round(nan * 1e6)`` raises, and
+    Non-finite or negative input reads as 0: ``round(nan * 1e6)`` raises
+    ``ValueError`` and ``round(-inf * 1e6)`` raises ``OverflowError``,
+    while a negative finite sample would poison the integer-ns total
+    (and every mean derived from it) with a negative contribution.
     ``min(inf, MAX)`` alone would invent a saturating sample from a
     clock fault (callers already drop non-finite before this, but the
     converter must not crash or invent on its own).
     """
-    if (
-        isinstance(elapsed_ms, bool)
-        or not isinstance(elapsed_ms, (int, float))
-        or (isinstance(elapsed_ms, float) and not math.isfinite(elapsed_ms))
-    ):
+    if isinstance(elapsed_ms, bool) or not isinstance(elapsed_ms, (int, float)):
+        return 0
+    if isinstance(elapsed_ms, float) and not math.isfinite(elapsed_ms):
         return 0
     if elapsed_ms <= 0:
         return 0
-    return round(min(elapsed_ms, MAX_LATENCY_MS) * 1_000_000)
+    try:
+        return round(min(elapsed_ms, MAX_LATENCY_MS) * 1_000_000)
+    except OverflowError:
+        return round(MAX_LATENCY_MS * 1_000_000)
 
 
 def latency_ms_from_ns(ns: float) -> float:

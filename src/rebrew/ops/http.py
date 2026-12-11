@@ -719,7 +719,7 @@ class OpsServer(ThreadingHTTPServer):
                 "latency_ms_total": latency_ms_total,
                 "latency_ms_max": _finite_latency_ms(self._latency_ms_max),
                 "latency_ms_avg": (latency_ms_total / measured_samples)
-                if measured_samples
+                if isinstance(measured_samples, int) and measured_samples > 0
                 else 0.0,
                 "in_flight": active,
                 "connections": connections,

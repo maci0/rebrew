@@ -2161,6 +2161,29 @@ class TestSeedUsage:
         merged = merge_usage(base, other)
         assert (merged.seeds, merged.rejected) == (3, 5)
 
+    def test_merged_mixed_reporting_says_split_does_not_reconcile(self) -> None:
+        """A total-only request beside a split one: the split sums short of the total."""
+        total_only = SeedUsage(
+            model="m",
+            prompt_version=_PROMPT_VERSION,
+            prompt_tokens=None,
+            completion_tokens=None,
+            total_tokens=100,
+            duration_s=1.0,
+        )
+        split = SeedUsage(
+            model="m",
+            prompt_version=_PROMPT_VERSION,
+            prompt_tokens=10,
+            completion_tokens=20,
+            total_tokens=30,
+            duration_s=1.0,
+        )
+        merged = merge_usage(total_only, split)
+        text = merged.describe()
+        assert "130 tokens" in text
+        assert "(split sums to 30)" in text
+
     def test_a_billed_run_records_seeds_kept_and_candidates_rejected(self) -> None:
         """A response that costs tokens and yields nothing must say so."""
         client = _FakeClient(

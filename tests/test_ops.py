@@ -10374,6 +10374,18 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         server.server_close()
 
 
+def test_latency_ns_from_ms_drops_nonfinite_and_negative() -> None:
+    """``round(nan * 1e6)`` raises and a negative sample poisons the ns total."""
+    from rebrew.telemetry import latency_ns_from_ms
+
+    assert latency_ns_from_ms(float("nan")) == 0
+    assert latency_ns_from_ms(float("inf")) == 0
+    assert latency_ns_from_ms(float("-inf")) == 0
+    assert latency_ns_from_ms(-5.0) == 0
+    assert latency_ns_from_ms(0.0) == 0
+    assert latency_ns_from_ms(1.005) == 1_005_000
+
+
 def test_record_request_huge_finite_latency_saturates_ns_finite(tmp_path: Path) -> None:
     """``round(1e308ms * 1e6)`` overflows to inf and raises; a corrupt ns
     total past float range raises on snapshot. Both saturate finite."""

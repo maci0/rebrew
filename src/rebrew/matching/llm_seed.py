@@ -354,6 +354,16 @@ class SeedUsage:
                 f"{self.total_tokens} tokens (prompt {_count_or_unreported(self.prompt_tokens)}, "
                 f"completion {_count_or_unreported(self.completion_tokens)})"
             )
+            # Merged records sum each reported field independently, so a
+            # total-only request beside a split-reporting one leaves the
+            # split summing to less than the total. Say the books do not
+            # reconcile instead of printing both as if they did.
+            if (
+                self.prompt_tokens is not None
+                and self.completion_tokens is not None
+                and self.total_tokens != self.prompt_tokens + self.completion_tokens
+            ):
+                tokens = f"{tokens} (split sums to {self.prompt_tokens + self.completion_tokens})"
             if self.unreported:
                 # A sum that silently omits a billed request understates spend.
                 tokens = f"{tokens} +{self.unreported} request(s) unreported"
