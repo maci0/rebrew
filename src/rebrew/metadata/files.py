@@ -61,18 +61,33 @@ METADATA_FILENAMES = frozenset(
 
 
 def metadata_paths(path: Path) -> tuple[Path, ...]:
-    """Return the optional main TOML followed by direct, sorted ``.d/*.toml`` files."""
+    """Return the optional main TOML followed by direct, sorted ``.d/*.toml`` files.
+
+    ``scandir`` entries answer ``is_file`` from the directory record on most
+    filesystems, so listing a sharded store costs no per-member stat; this
+    runs on every cached metadata read.
+    """
     try:
         path.stat()
     except FileNotFoundError:
-        paths = []
+        paths: list[Path] = []
     else:
         paths = [path]
     try:
-        members = list(path.with_suffix(".d").iterdir())
+        with os.scandir(path.with_suffix(".d")) as entries:
+            members = sorted(
+                (
+                    Path(entry.path)
+                    for entry in entries
+                    if entry.name.casefold().endswith(".toml")
+                    and len(entry.name) > len(".toml")
+                    and entry.is_file()
+                ),
+                key=lambda member: member.name,
+            )
     except FileNotFoundError, NotADirectoryError:
         members = []
-    paths.extend(sorted(p for p in members if p.suffix.casefold() == ".toml" and p.is_file()))
+    paths.extend(members)
     return tuple(paths)
 
 

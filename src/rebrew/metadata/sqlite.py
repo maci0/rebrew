@@ -3015,11 +3015,23 @@ def metadata_paths(path: Path) -> tuple[Path, ...]:
         paths: list[Path] = []
     else:
         paths = [path]
+    # ``scandir`` entries answer ``is_file`` from the directory record on
+    # most filesystems: no per-member stat, mirroring the TOML backend.
     try:
-        members = list(path.with_suffix(".d").iterdir())
+        with os.scandir(path.with_suffix(".d")) as entries:
+            members = sorted(
+                (
+                    Path(entry.path)
+                    for entry in entries
+                    if entry.name.casefold().endswith(".toml")
+                    and len(entry.name) > len(".toml")
+                    and entry.is_file()
+                ),
+                key=lambda member: member.name,
+            )
     except FileNotFoundError, NotADirectoryError:
         members = []
-    paths.extend(sorted(p for p in members if p.suffix.casefold() == ".toml" and p.is_file()))
+    paths.extend(members)
     return tuple(paths)
 
 
