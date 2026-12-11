@@ -190,12 +190,14 @@ def _sig_entries(
             continue
         base = _sig_base(root)
         keys = (listed or {}).get(base)
+        # One walk serves both suffixes (``rglob("*")`` + suffix filter matches
+        # ``rglob("*<suffix>")`` exactly, directories included); the old code
+        # walked the sig tree twice when no index listed it.
+        source_keys: list[str] = (
+            [_sig_key(path, base) for path in base.rglob("*")] if keys is None else keys
+        )
         for suffix in (".sig", ".pat"):
-            found = (
-                [_sig_key(path, base) for path in base.rglob(f"*{suffix}")]
-                if keys is None
-                else [key for key in keys if key.endswith(suffix)]
-            )
+            found = [key for key in source_keys if key.endswith(suffix)]
             # Sorted by path components, as sorting the paths themselves orders them.
             for key in sorted(found, key=lambda k: k.split("/")):
                 parent, _, name = key.rpartition("/")

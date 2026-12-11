@@ -122,6 +122,22 @@ def _inside(root: Path, path: Path) -> Path:
     return candidate
 
 
+def _inside_walked(root: Path, path: Path) -> None:
+    """`_inside` check for a path already known under *root* by `rglob`.
+
+    `rglob` yields paths beneath *root* textually, so the containment half of
+    `_inside` (a `resolve()` per file) is redundant on that walk; only the
+    symlink rejection remains, which is the part `rglob` does not guarantee
+    (a symlinked directory is descended into).
+    """
+    candidate = root / path
+    for parent in (candidate, *candidate.parents):
+        if parent == root:
+            break
+        if parent.is_symlink():
+            raise VendorError(f"{candidate}: symlinks are not supported")
+
+
 def verify_pristine(root: Path, manifest: Manifest) -> None:
     """Every listed file matches its hash and the pristine tree holds no other file."""
     listed: dict[Path, str] = {}
@@ -137,7 +153,7 @@ def verify_pristine(root: Path, manifest: Manifest) -> None:
         raise VendorError(f"{manifest.pristine}: pristine directory is missing")
     walked: list[Path] = []
     for path in manifest.pristine.rglob("*"):
-        _inside(root, path)
+        _inside_walked(root, path)
         walked.append(path)
     # NFC comparison key -> actual on-disk path: a name walked off a
     # normalization-insensitive volume arrives NFD while the checksum
@@ -215,7 +231,7 @@ def stage(manifest: Manifest, stage_root: Path) -> Path:
         raise VendorError(f"{manifest.name}: patches must produce exactly the listed files")
     resolved_target = target.resolve()
     for path in target.rglob("*"):
-        _inside(resolved_target, path)
+        _inside_walked(resolved_target, path)
 
     return target
 
@@ -228,7 +244,7 @@ def output_files(manifest: Manifest) -> set[str]:
         return set()
     walked: list[Path] = []
     for path in manifest.output.rglob("*"):
-        _inside(manifest.root, path)
+        _inside_walked(manifest.root, path)
         walked.append(path)
     return {p.relative_to(manifest.output).as_posix() for p in walked if p.is_file()}
 
