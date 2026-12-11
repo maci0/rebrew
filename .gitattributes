@@ -13,6 +13,13 @@ Makefile text eol=lf
 
 # Binary fixtures and assets — never line-ending converted, regardless of
 # git's content heuristic. Compressed payloads are pinned the same way.
+# Extensions cover every binary shape committed in this tree (tests/
+# fixtures: archives, SQLite databases, PE resource payloads, FLIRT
+# signatures): an unmarked type falls back to git's `text=auto` sniff
+# (binary only when a NUL appears in the first 8000 bytes), so a CRLF
+# checkout (`core.autocrlf=true`, Windows) could rewrite fixture bytes
+# and change what the tests parse vs `git archive`. Marking `binary`
+# disables conversion independent of content.
 *.exe binary
 *.dll binary
 *.obj binary
@@ -24,5 +31,16 @@ Makefile text eol=lf
 *.jpg binary
 *.jpeg binary
 *.gz binary
+*.bz2 binary
 *.zst binary
+*.xz binary
+*.lzma binary
 *.tar binary
+*.zip binary
+*.7z binary
+*.sqlite3 binary
+*.bin binary
+*.sig binary
+*.wasm binary
+*.so binary
+*.dylib binary
