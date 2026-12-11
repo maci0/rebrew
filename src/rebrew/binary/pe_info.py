@@ -223,8 +223,11 @@ def _to_int(value: Any) -> int | None:
     Finite integral floats are accepted; non-integral floats and
     non-finite values are rejected so ``int(12.9)`` cannot invent a
     truncated RVA/size and ``int(inf)`` cannot crash on
-    ``OverflowError``.  ``bool`` follows the module's existing rule
-    (read as 0/1).
+    ``OverflowError``.  Integral floats past ``2**53`` are rejected
+    too: past that magnitude a float cannot name every integer, so
+    ``int(float(2**60 + 1))`` invents ``2**60`` — a VA/size nobody
+    wrote (same guard as ``utils.try_parse_int``).  ``bool`` follows
+    the module's existing rule (read as 0/1).
     """
     seen: set[int] = set()
     while True:
@@ -235,7 +238,11 @@ def _to_int(value: Any) -> int | None:
         if isinstance(value, int):
             return value
         if isinstance(value, float):
-            return int(value) if math.isfinite(value) and value.is_integer() else None
+            return (
+                int(value)
+                if math.isfinite(value) and value.is_integer() and abs(value) <= 2**53
+                else None
+            )
         try:
             return int(value)
         except TypeError, ValueError, OverflowError:

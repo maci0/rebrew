@@ -16,6 +16,7 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Self, SupportsIndex, override
+lazy import math
 lazy import threading
 lazy import unicodedata
 lazy from pathlib import Path
@@ -40,7 +41,7 @@ from rebrew.naming import normalize_name
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import TerminalTable, fold_ident, preset_module_key
+lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, preset_module_key
 
 log = logging.getLogger(__name__)
 
@@ -580,6 +581,24 @@ def match_all(
     return all_matches
 
 
+def _safe_confidence(confidence: float) -> float:
+    """Finite confidence floored to 2dp for display/JSON, else ``0.0``.
+
+    A non-finite confidence (a corrupt row) must not reach ``json_print``
+    (``allow_nan=False`` raises) or the ``>= 0.85`` auto-write gate
+    (``inf`` passes it). Floor, not round: ``0.8499`` must not display as
+    ``0.85`` beside a gate it did not meet — same rule as
+    ``identify.LibCandidate.as_dict``. A huge-int confidence past float
+    range reads as unmeasured instead of raising ``OverflowError``.
+    """
+    try:
+        if not math.isfinite(confidence):
+            return 0.0
+    except OverflowError:
+        return 0.0
+    return floor_places(confidence, 2)
+
+
 def _match_to_dict(match: CrtMatch) -> dict[str, Any]:
     return {
         "va": f"0x{match.va:08x}",
@@ -589,7 +608,7 @@ def _match_to_dict(match: CrtMatch) -> dict[str, Any]:
         "source_file": match.source.file,
         "source_line": match.source.line,
         "source_is_asm": match.source.is_asm,
-        "confidence": match.confidence,
+        "confidence": _safe_confidence(match.confidence),
         "reason": match.reason,
         "is_asm_only": match.is_asm_only,
     }
@@ -612,8 +631,16 @@ def source_auto_writable(match: CrtMatch) -> bool:
     Filename-derived index entries (``line == 0`` — the name came from the
     file stem, not a parsed definition) never qualify, however high their
     confidence: filename-only evidence is a hint, not an attribution.
+    A non-finite confidence never qualifies: ``inf >= 0.85`` is true, so an
+    unguarded comparison would auto-write SOURCE from a corrupt row.
     """
-    return match.confidence >= SOURCE_AUTO_WRITE_MIN_CONFIDENCE and match.source.line != 0
+    try:
+        finite = math.isfinite(match.confidence)
+    except OverflowError:
+        finite = False
+    return (
+        finite and match.confidence >= SOURCE_AUTO_WRITE_MIN_CONFIDENCE and match.source.line != 0
+    )
 
 
 def _render_index_table(entries: list[CrtSourceEntry]) -> None:
@@ -648,7 +675,7 @@ def _render_match_table(matches: list[CrtMatch]) -> None:
             match.binary_name,
             match.source.module,
             src,
-            f"{match.confidence:.2f}",
+            f"{_safe_confidence(match.confidence):.2f}",
             match.reason,
         )
 
