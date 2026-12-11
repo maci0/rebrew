@@ -60,8 +60,8 @@ def _count_matching_bytes(left: bytes, right: bytes) -> int:
             b_arr = np.frombuffer(right, dtype=np.uint8, count=chunk, offset=offset)
             total += int(np.count_nonzero(a_arr == b_arr))
         return total
-    # No numpy: big-int XOR runs in C words, ~6x the Python per-byte loop
-    # at 1 MiB (measured), and chunked so a 256 MiB image never materializes
+    # No numpy: big-int XOR runs in C words instead of one Python
+    # comparison per byte, and chunked so a 256 MiB image never materializes
     # one giant int + bytes copy. Same trick as status.compare_file_bytes.
     total = 0
     for offset in range(0, n, _MATCH_CHUNK):

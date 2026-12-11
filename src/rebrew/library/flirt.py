@@ -175,8 +175,8 @@ def _sig_entries(
     that directory and stem can load.
 
     One file per stem in each directory, the ``.sig`` preferred (it carries the
-    patterns of the ``.pat`` it was built from, and python-flirt parses it
-    ~10,000x faster): the set recondb's ``tools/select_sigs.py``
+    patterns of the ``.pat`` it was built from; python-flirt parses the
+    compiled form directly): the set recondb's ``tools/select_sigs.py``
     ``loaded_files`` defines and indexes.  Two directories may hold files of one
     name with other bytes, so a file is known by its directory and stem relative
     to its base, never by its name alone.  Recursive: recondb groups signatures

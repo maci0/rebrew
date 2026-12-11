@@ -42,9 +42,9 @@ def trim_trailing_padding(data: bytes, padding: tuple[int, ...] | None = None) -
     >>> trim_trailing_padding(b'\xcc\xcc\xcc')
     0
     """
-    # rstrip is the same end-strip. The Python loop was 16 ms for 8000
-    # tails and 50 ms for a 1 MB run of padding; coverage export calls this
-    # once per function and once per gap.
+    # rstrip is the same end-strip. A Python per-byte loop dominated a
+    # 1 MB run of padding; coverage export calls this once per function
+    # and once per gap.
     pad = _default_padding() if padding is None else bytes(padding)
     return len(data.rstrip(pad))
 

@@ -70,7 +70,8 @@ _COSINE_ONE_EPS = 8 * 2.220446049250313e-16
 
 #: :func:`_count_agreement` gathers from a distinct-pair table only when the
 #: matrix has at least this many cells and each table cell serves at least
-#: ``_COUNT_TABLE_MIN_REUSE`` cells (measured: otherwise the direct ratio is faster).
+#: ``_COUNT_TABLE_MIN_REUSE`` cells; below either bound the direct ratio
+#: computes each pair once instead of paying the lookup.
 _COUNT_TABLE_MIN_CELLS = 10_000
 _COUNT_TABLE_MIN_REUSE = 8
 
