@@ -791,7 +791,13 @@ def export_state(
                 binary_hash=binary_hash,
                 input_hash=health["input_hash"],
             )
-            shared_records = remote_sync_records(cfg, outdir, local=local_records)
+            # The writes above replaced the remote tree with merged_records,
+            # so the post-write snapshot is the merge, not a re-read: a second
+            # remote_sync_records re-parsed every function/struct/enum/
+            # typedef artifact just written. Cells merge_sync_record left as
+            # remote-only (key not in local) survive in their prior form;
+            # local pushes that landed carry the merged value.
+            shared_records = {**remote_records, **merged_records}
             acknowledge_sync(cfg, outdir, local_records, shared_records)
             # ``manifest.toml`` was just written with this hash in hand.
             health = sync_health(

@@ -1221,10 +1221,35 @@ def main(
 
     orphans_pruned = 0
     if prune_orphans:
-        from rebrew.orphans import OrphanInventoryError, find_orphans, split_prunable
+        from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.functions import load_metadata
+        from rebrew.orphans import (
+            OrphanInventoryError,
+            find_orphans,
+            orphan_dicts,
+            split_prunable,
+        )
 
         try:
-            orphans = split_prunable(cfg, *find_orphans(cfg))
+            # One snapshot serves classification and the status lookups in
+            # split_prunable; without it orphan_dicts re-read both stores.
+            fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+            data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+            fn_orphans, data_orphans = find_orphans(
+                cfg, fn_entries=fn_entries, data_entries=data_entries
+            )
+            orphans = split_prunable(
+                cfg,
+                fn_orphans,
+                data_orphans,
+                orphan_rows=orphan_dicts(
+                    cfg,
+                    fn_orphans,
+                    data_orphans,
+                    fn_entries=fn_entries,
+                    data_entries=data_entries,
+                ),
+            )
         except OrphanInventoryError as exc:
             error_exit(str(exc), json_mode=json_output)
         # --no-promote is measure-only for rebrew-functions.toml (same as
