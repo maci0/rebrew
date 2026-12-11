@@ -38,11 +38,12 @@ class TestBuildFunctionLookup:
         )
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path)
         result = build_function_lookup(cfg)
-        assert result[0] == ("dos_entry", "")
-        assert 0x10001000 in result
-        assert result[0x10001000] == ("my_func", "")
-        assert 0x10002000 in result
-        assert result[0x10002000] == ("other_func", "")
+        # Exact map: per-key checks still pass if a fourth VA appears.
+        assert result == {
+            0: ("dos_entry", ""),
+            0x10001000: ("my_func", ""),
+            0x10002000: ("other_func", ""),
+        }
 
     def test_source_files_override_ghidra(self, tmp_path: Path) -> None:
         """Source file annotations override Ghidra names."""
@@ -230,10 +231,13 @@ class TestBuildFunctionLookup:
             )
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path)
         result = build_function_lookup(cfg)
-        assert len(result) == 3
-        assert 0x10001000 in result
-        assert 0x10002000 in result
-        assert 0x10003000 in result
+        # Exact map: ``len == 3`` + membership still pass if a name is wrong
+        # or a status drifts while the VA set stays the same size.
+        assert result == {
+            0x10001000: ("func_0", "STUB"),
+            0x10002000: ("func_1", "STUB"),
+            0x10003000: ("func_2", "STUB"),
+        }
 
 
 # ---------------------------------------------------------------------------

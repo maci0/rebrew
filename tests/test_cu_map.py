@@ -211,8 +211,9 @@ class TestScanCallTargets:
         result = scan_call_targets(info, registry, cfg)  # type: ignore[arg-type]
         # 0x1000 should call 0x100A
         # E8 05000000 at VA 0x1000: target = 0x1000 + 5 + 5 = 0x100A
-        assert 0x1000 in result
-        assert 0x100A in result[0x1000]
+        # Exact map (sibling arch cases already pin this): membership alone
+        # accepts a spurious second caller or an extra callee.
+        assert result == {0x1000: {0x100A}}
 
     def test_x86_16_near_call_uses_image_arch_without_config(self) -> None:
         """A 16-bit near call is 3 bytes. 32-bit mode swallows the next two and misses the callee."""

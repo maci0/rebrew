@@ -80,8 +80,8 @@ class TestIatSlotFilter:
             {"va": 0x402000, "size": 64, "name": "real_fn"},
         ]
         registry = build_function_registry(funcs, _cfg(), bin_path=bin_path)
-        assert 0x402000 in registry
-        assert 0x40104C not in registry
+        # Exact keys: membership + ``not in`` still passes if a third VA appears.
+        assert set(registry) == {0x402000}
 
     def test_non_iat_entry_kept(self, tmp_path: Path) -> None:
         import shutil
@@ -91,9 +91,9 @@ class TestIatSlotFilter:
         shutil.copy(fixture, bin_path)
         funcs = [{"va": 0x5000, "size": 64, "name": "main"}]
         registry = build_function_registry(funcs, _cfg(), bin_path=bin_path)
-        assert 0x5000 in registry
+        assert set(registry) == {0x5000}
 
     def test_missing_binary_no_filter(self, tmp_path: Path) -> None:
         funcs = [{"va": 0x1000, "size": 12, "name": "anything"}]
         registry = build_function_registry(funcs, _cfg(), bin_path=None)
-        assert 0x1000 in registry
+        assert set(registry) == {0x1000}

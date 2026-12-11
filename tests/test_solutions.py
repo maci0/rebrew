@@ -813,7 +813,9 @@ class TestGaRunHistory:
         def _spy(path: Path, data: bytes) -> None:
             seen.append(Path(path))
             # The prune's whole point is a rewrite, so this must actually run.
-            assert data
+            # Truthiness alone accepts any non-empty garbage; the rewrite must
+            # still carry the win that later loaders must keep.
+            assert b'"_win"' in data and b'"matched":true' in data
             real_atomic_replace(path, data)
 
         monkeypatch.setattr(solutions_mod, "atomic_write_bytes", _spy)

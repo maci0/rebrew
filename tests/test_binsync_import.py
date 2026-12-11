@@ -167,7 +167,11 @@ class TestBinsyncImportHelpers:
 
         state = _make_state(tmp_path, funcs={0x10001000: "_Foo"}, globals_map={0x01008000: "g_foo"})
         funcs, globs = load_binsync_state(state)
-        assert 0x10001000 in funcs
+        # Exact keys + name: membership alone accepts a second function or a
+        # renamed primary while still reporting the expected VA as present.
+        assert set(funcs) == {0x10001000}
+        assert funcs[0x10001000]["name"] == "_Foo"
+        assert set(globs) == {0x01008000}
         assert globs[0x01008000]["name"] == "g_foo"
 
     def test_load_binsync_state_with_header(self, tmp_path: Path) -> None:

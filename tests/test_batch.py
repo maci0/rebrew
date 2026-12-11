@@ -113,7 +113,8 @@ class TestDetectReversedVas:
             },
         )
         result = detect_reversed_vas(tmp_path)
-        assert 0x10001000 in result
+        # Exact set: an extra VA (or a dropped one) would still pass membership.
+        assert result == {0x10001000}
 
     def test_skips_non_c_files(self, tmp_path: Path) -> None:
         """Non-.c files are ignored."""
@@ -145,8 +146,7 @@ class TestDetectReversedVas:
             },
         )
         result = detect_reversed_vas(tmp_path)
-        assert 0x10001000 in result
-        assert 0x10002000 in result
+        assert result == {0x10001000, 0x10002000}
 
     def test_skips_data_markers(self, tmp_path: Path) -> None:
         """Data bindings are excluded from the result set."""
@@ -163,7 +163,9 @@ class TestDetectReversedVas:
             },
         )
         result = detect_reversed_vas(tmp_path)
-        assert 0x10005000 not in result
+        # Empty set, not merely "the GLOBAL VA is absent": a spurious function
+        # VA would still pass ``0x10005000 not in result``.
+        assert result == set()
 
     def test_stub_marker_not_reversed(self, tmp_path: Path) -> None:
         """A binding with kind STUB stays eligible for extraction.
@@ -189,7 +191,7 @@ class TestDetectReversedVas:
             encoding="utf-8",
             metadata_fields={"test.dll.0x10001000": {"kind": "FUNCTION", "size": 32}},
         )
-        assert 0x10001000 in detect_reversed_vas(tmp_path)
+        assert detect_reversed_vas(tmp_path) == {0x10001000}
 
 
 # ---------------------------------------------------------------------------

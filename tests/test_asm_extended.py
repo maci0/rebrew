@@ -48,9 +48,16 @@ def _cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
 class TestDisasmBytes:
     def test_basic(self) -> None:
         out = disasm_bytes(_CODE, 0x1000)
-        assert "55" in out
-        assert "push" in out
-        assert "00001000" in out
+        # Exact listing: substring checks accept a truncated dump that still
+        # contains ``55`` / ``push`` / the entry VA somewhere in the text.
+        assert out == (
+            "  00001000  55                    push   ebp\n"
+            "  00001001  8bec                  mov    ebp, esp\n"
+            "  00001003  83ec08                sub    esp, 8\n"
+            "  00001006  b801000000            mov    eax, 1\n"
+            "  0000100B  c9                    leave  \n"
+            "  0000100C  c3                    ret    "
+        )
 
     def test_capstone_missing_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import sys

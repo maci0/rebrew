@@ -403,9 +403,10 @@ class TestIatRegionBuild:
         )
         (tmp_path / "x.dll").write_bytes(b"MZ" + b"\x00" * 62)  # not a real PE
         region = build_iat_region(cfg)
-        # configured stubs survive although the PE parse fails/returns nothing
-        assert 0x1001A160 in region
-        assert 0x10023840 in region
+        # configured stubs survive although the PE parse fails/returns nothing.
+        # Exact set: checking only the first and last VA hid a dropped middle
+        # thunk (0x1001A166) and any extra slot the broken PE parse invented.
+        assert region == frozenset({0x1001A160, 0x1001A166, 0x10023840})
 
     def test_empty_cfg_defaults(self, tmp_path: Path) -> None:
         from types import SimpleNamespace

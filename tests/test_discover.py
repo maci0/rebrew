@@ -137,12 +137,15 @@ class TestDiscoverFunctions:
 
         d = discover_functions(Path("x.exe"))
         # merged candidate VAs: aaa(0x401000,0x401300) + aap(+0x401028,0x401040)
-        # + sweep(0x401034 interior), all present after merge.
-        vas = [va for va, _s, _n in d.functions]
-        assert 0x401000 in vas
-        assert 0x401300 in vas
-        assert 0x401028 in vas
-        # every function has a positive size
+        # + sweep(0x401034 interior), all present after merge. Exact ordered
+        # list: membership alone accepts dropping 0x401040 or inventing a VA.
+        assert [va for va, _s, _n in d.functions] == [
+            0x401000,
+            0x401028,
+            0x401034,
+            0x401040,
+            0x401300,
+        ]
         assert all(size > 0 for _va, size, _n in d.functions)
 
 

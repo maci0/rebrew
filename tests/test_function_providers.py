@@ -251,8 +251,8 @@ class TestCompiledSources:
             ],
         )
         _ghidra, existing, covered = load_data(cfg)
-        assert 0x10001000 in existing
-        assert 0x10002000 not in existing
+        # Exact keys: ``in`` + ``not in`` still pass if a third VA appears.
+        assert set(existing) == {0x10001000}
         row = existing[0x10001000]
         assert row["kind"] == kind
         assert row["symbol"] == "_adler32"
