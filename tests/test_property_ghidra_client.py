@@ -24,6 +24,7 @@ import json
 import re
 from typing import Any
 
+import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
@@ -293,6 +294,28 @@ class TestIdempotentReapply:
                 noun in text
                 for noun in (tool, tool.replace("-", " "), tool.rsplit("-", maxsplit=1)[-1])
             ), (tool, error, addr)
+
+    @pytest.mark.parametrize(
+        ("tool", "error", "args"),
+        [
+            # Noun arm: server names the op's noun, no address needed.
+            ("set-bookmark", "bookmark already exists", {}),
+            # Address arm: numeric match despite zero-padding difference.
+            ("create-function", "function already exists at 0x1000", {"address": "0x00001000"}),
+            # Slug-named duplicate.
+            ("create-label", "create-label: label already exists", {"address": "0x123"}),
+        ],
+    )
+    def test_a_true_verdict_is_earned(self, tool: str, error: str, args: dict[str, str]) -> None:
+        """Pinned positives: the property above only checks the True arm
+        hypothetically (``if verdict``); these prove the True path is
+        reachable and exact, so an always-False regression fails here."""
+        assert is_idempotent_success({"tool": tool, "args": args}, error) is True
+
+    def test_a_true_verdict_does_not_transfer_to_a_different_address(self) -> None:
+        op = {"tool": "create-function", "args": {"address": "0x00001000"}}
+        assert is_idempotent_success(op, "function already exists at 0x1000") is True
+        assert is_idempotent_success(op, "function already exists at 0x2000") is False
 
     @given(error=st.text(alphabet="abcXYZ ", max_size=60))
     @settings(max_examples=200)

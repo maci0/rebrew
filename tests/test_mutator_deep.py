@@ -244,7 +244,7 @@ class TestAllMutations:
         return None if it can't apply).
         """
         failures: list[str] = []
-        applied = 0
+        applied: set[str] = set()
         # Non-vacuity: an empty ALL_MUTATIONS, or every mutation returning
         # None (broken dispatch), passed without exercising any rewrite.
         assert ALL_MUTATIONS, "ALL_MUTATIONS is empty"
@@ -255,13 +255,59 @@ class TestAllMutations:
                     f"{m.__name__} returned {type(result)}"
                 )
                 if result is not None:
-                    applied += 1
+                    applied.add(m.__name__)
                     assert result != FULL_SOURCE, (
                         f"{m.__name__} returned the input unchanged (should return None if it can't apply)"
                     )
             except Exception as exc:
                 failures.append(f"{m.__name__}: {exc!r}")
-        assert applied >= 1, "no mutation applied to FULL_SOURCE; rewrite checks were vacuous"
+        # Exact pin: ``applied >= 1`` passed with 127 of 128 mutations
+        # broken. Seed 42 applies 42; each name must differ from input
+        # (checked above). Re-pin when FULL_SOURCE or a mutation changes.
+        assert applied == {
+            "mut_add_auto_inline_pragma",
+            "mut_add_cast",
+            "mut_add_intrinsic_pragma",
+            "mut_add_loop_break",
+            "mut_add_optimize_pragma",
+            "mut_add_redundant_parens",
+            "mut_add_register_keyword",
+            "mut_add_volatile_intermediate",
+            "mut_change_param_order",
+            "mut_change_return_type",
+            "mut_commute_add_general",
+            "mut_compound_assign_toggle",
+            "mut_dummy_stack_vars",
+            "mut_extract_condition_to_var",
+            "mut_flip_eq_zero",
+            "mut_flip_lt_ge",
+            "mut_for_to_while",
+            "mut_inject_block_register",
+            "mut_inject_dummy_array",
+            "mut_inject_dummy_registers",
+            "mut_inject_dummy_var",
+            "mut_insert_noop_block",
+            "mut_int_to_pointer_param",
+            "mut_introduce_local_alias",
+            "mut_invert_if_else",
+            "mut_invert_loop_direction",
+            "mut_negate_condition",
+            "mut_postpre_increment",
+            "mut_register_param",
+            "mut_reorder_declarations",
+            "mut_return_to_goto",
+            "mut_retype_local_equiv",
+            "mut_sink_common_tail",
+            "mut_split_declaration_init",
+            "mut_swap_adjacent_declarations",
+            "mut_swap_if_else",
+            "mut_toggle_calling_convention",
+            "mut_toggle_check_stack_pragma",
+            "mut_toggle_signedness",
+            "mut_toggle_volatile",
+            "mut_tweak_integer_literal",
+            "mut_widen_local_type",
+        }
         assert not failures, "Mutations raised exceptions:\n" + "\n".join(failures)
 
 

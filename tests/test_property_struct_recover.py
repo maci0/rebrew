@@ -126,6 +126,17 @@ def test_max_offset_filter_only_removes_evidence(text: str, cap: int) -> None:
     assert kept <= {(base, off, w) for base, off, w in _all_evidence(wide)}
 
 
+def test_max_offset_filter_drops_only_out_of_cap_evidence() -> None:
+    """Pinned arm for the property above: in-cap evidence survives a
+    narrower cap, out-of-cap evidence is dropped, nothing is invented."""
+    text = "int *a0; *(int *)&a0[3]; char_player->field_4;"
+    wide = {(b, o, w) for b, o, w in _all_evidence(parse_decomp_for_structs(text, 0x1000000))}
+    assert ("a0", 12, 4) in wide
+    assert ("char_player", 4, 4) in wide
+    narrow = {(b, o, w) for b, o, w in _all_evidence(parse_decomp_for_structs(text, 8))}
+    assert narrow == {("char_player", 4, 4)}
+
+
 @settings(max_examples=50, deadline=_PARSE_DEADLINE)
 @given(digits=st.integers(min_value=9, max_value=5000), prim=st.sampled_from(_PRIMITIVES))
 def test_oversized_array_index_is_dropped_not_fatal(digits: int, prim: str) -> None:
