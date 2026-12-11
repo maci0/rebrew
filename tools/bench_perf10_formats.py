@@ -46,8 +46,9 @@ from tools.bench_hotpaths import (
     MIN_COMPARE_SAMPLES,
     _child_cpu_ns,
     _GcFrozen,
-    _refuse_unawaited_threads,
+    _refuse_unawaited_work,
     _self_cpu_ns,
+    _unwaited_child_count,
     check_timed_medians,
     clock_label,
     git_provenance,
@@ -66,7 +67,17 @@ _SAMPLES = 9
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
-_CACHE_STATE = "warm: file in OS page cache, capstone primed, OMF decode memo cleared per run"
+# Per-workload claims, kept apart: the archive reader has no memo to
+# clear (it re-reads and re-parses the file every run), while the OMF16
+# workload clears its decode memo before every timed run. One shared
+# string stating the OMF clear for the archive workload described work
+# that workload never did, so a memo added to ``parse_archive`` later
+# would silently time warm hits under a claim of cleared state.
+_ARCHIVE_CACHE_STATE = (
+    "warm: file in OS page cache; archive re-read and re-parsed every run (no decode memo)"
+)
+_OMF_CACHE_STATE = "warm: file in OS page cache, capstone primed, OMF decode memo cleared per run"
+_CACHE_STATE = _OMF_CACHE_STATE
 
 # archive workload dimensions
 _AR_MEMBERS = 6000
@@ -266,6 +277,7 @@ def _measure(
         # Baseline after the prime call (see ``bench_hotpaths.measure``):
         # growth across an inner run is work handed past the clock.
         thread_baseline = threading.active_count()
+        child_baseline = _unwaited_child_count()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -283,7 +295,7 @@ def _measure(
                 sample_cpu += (_self_cpu_ns() - c0) / 1e9
                 sample_child += (_child_cpu_ns() - k0) / 1e9
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
-                _refuse_unawaited_threads(thread_baseline)
+                _refuse_unawaited_work(thread_baseline, child_baseline)
             cpu.append(sample_cpu)
             child_cpu.append(sample_child)
             wall.append(sample_wall)
@@ -330,7 +342,7 @@ def _bench_archive(work: Path) -> dict[str, Any]:
     return {
         "workload": "archive_members",
         "output_sha256": _output_sha256([(n, b.hex()) for n, b in expected]),
-        "cache_state": _CACHE_STATE,
+        "cache_state": _ARCHIVE_CACHE_STATE,
         "inputs": {
             "seed": _SEED,
             "members": _AR_MEMBERS,

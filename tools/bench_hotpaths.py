@@ -26,6 +26,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 lazy import argparse
+lazy import contextlib
 lazy import gc
 lazy import hashlib
 lazy import json
@@ -407,7 +408,16 @@ def compare_verdict(
             cpu_verdict = "speedup" if new_median < old_median else "regression"
     wall_args = (old_wall_median, old_wall_samples, new_wall_median, new_wall_samples)
     if all(arg is None for arg in wall_args):
-        return cpu_verdict
+        # A would-be speedup with no wall figure at all: CPU halved on
+        # flat wall time is work swapped for waiting (or handed past
+        # the clock), exactly the sleep-swap the wall veto below refuses
+        # when the wall side is present. Returning the CPU verdict here
+        # credited that swap as a gain for any direct caller that simply
+        # omitted the wall arguments, while the same figures with wall
+        # sides supplied read inconclusive. Fail closed the same way;
+        # a CPU regression still fails (its wall evidence can only
+        # confirm it, never excuse it), inconclusive stays inconclusive.
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     if any(arg is None for arg in wall_args):
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     assert old_wall_median is not None and new_wall_median is not None
@@ -900,6 +910,78 @@ class _GcFrozen:
             gc.enable()
 
 
+def _unwaited_child_count() -> int:
+    """Children spawned but not yet waited for (live or zombie).
+
+    A timed call that spawns a child and returns without waiting leaves
+    work past the clock read exactly as a detached thread does, but no
+    thread count, self-CPU or child-CPU delta sees it while it runs:
+    the sample prices the spawn as the whole work and reads as a
+    speedup over doing that work inline (measured: a 50 ms child
+    behind a spawn-and-return call rates ~0.1 ms CPU, child samples all
+    zero, while the thread twin refuses). On Linux ``/proc`` lists a
+    process's direct children exactly (zombies until reaped), so the
+    count is exact. Elsewhere the count is a lower bound: reap every
+    zombie with ``waitpid(WNOHANG)`` and add one when a live child
+    remains (``waitpid`` cannot say how many live children exist, so
+    growth past an already-held live child is missed off Linux);
+    reaping here refuses the sample first, and the reaped CPU lands in
+    the next RUSAGE_CHILDREN delta the validators already refuse, so
+    no window keeps the rate. Hosts without waitable children
+    (Windows) report 0: compare verdicts there already refuse on the
+    missing child counter, and a plain rate is labelled self-only.
+    """
+    proc = Path("/proc/self/task")
+    try:
+        tasks = list(proc.iterdir())
+    except OSError:
+        tasks = []
+    if tasks:
+        pids: set[int] = set()
+        for task in tasks:
+            with contextlib.suppress(OSError, ValueError):
+                pids.update(int(tok) for tok in (task / "children").read_text().split())
+        return len(pids)
+    try:
+        import os
+
+        count = 0
+        while True:
+            pid, _status = os.waitpid(-1, os.WNOHANG)
+            count += 1
+            if pid == 0:
+                break
+    except ChildProcessError:
+        return count
+    except OSError, AttributeError:
+        return 0
+    return count
+
+
+def _refuse_unawaited_work(baseline_threads: int, baseline_children: int = 0) -> None:
+    """Refuse a timed sample that returned with work still running past the clocks.
+
+    Threads: see :func:`_refuse_unawaited_threads`. Children: a child
+    spawned inside the sample and not waited for by the clock read is
+    likewise unawaited — its CPU lands outside every sample (or, once
+    reaped, in a later sample's child delta, never in this sample's
+    deciding self-CPU figure), so a spawn-and-return reads as a speedup
+    over the same work inline. ``baseline_children`` is taken after the
+    warm-up call, as the thread baseline is, so a child a pool primed
+    at warm-up and still legitimately held is not growth; growth means
+    this sample spawned without waiting.
+    """
+    _refuse_unawaited_threads(baseline_threads)
+    children = _unwaited_child_count()
+    if children > baseline_children:
+        raise RuntimeError(
+            f"timed work left {children - baseline_children} child process(es)"
+            f" running or unwaited ({baseline_children} -> {children});"
+            " refusing a rate over work handed off past the clock read"
+            " — wait for child processes inside the timed call"
+        )
+
+
 def _refuse_unawaited_threads(baseline: int) -> None:
     """Refuse a timed sample that returned with extra threads running.
 
@@ -959,7 +1041,14 @@ def measure(
         # fire-and-forget future) is in no sample, so the rate would
         # credit the handoff as a speedup over doing the work inline.
         # Joined pools shut down before return leave the count flat.
+        # The child baseline is likewise after warm-up: a child the
+        # warm-up spawned and still holds is not this sample's handoff,
+        # but a child spawned by a timed call and not waited for by the
+        # clock read is forking work past the clocks exactly as a
+        # detached thread does — invisible to every other counter while
+        # it runs, so the sample would read as a spawn-priced speedup.
         thread_baseline = threading.active_count()
+        child_baseline = _unwaited_child_count()
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
@@ -973,7 +1062,7 @@ def measure(
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
-            _refuse_unawaited_threads(thread_baseline)
+            _refuse_unawaited_work(thread_baseline, child_baseline)
     del kept
     # Self CPU decides; child CPU is reported beside it, never summed
     # into the window figure (see ``_child_cpu_ns``: a cumulative

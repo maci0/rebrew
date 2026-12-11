@@ -68,6 +68,26 @@ def test_measure_refuses_unawaited_thread_work() -> None:
         worker.join(timeout=5)
 
 
+def test_measure_refuses_unawaited_child_work() -> None:
+    # A child spawned in the timed call and not waited for by the clock
+    # read hands its work past every sample (see bench_hotpaths.measure).
+    import subprocess
+    import sys
+    import time
+
+    def handoff() -> int:
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(0.05)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return 42
+
+    with pytest.raises(RuntimeError, match="unwaited"):
+        bench.measure(handoff, before=lambda: None)
+    time.sleep(0.3)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

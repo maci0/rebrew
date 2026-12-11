@@ -451,6 +451,39 @@ class TestMeasurement:
         for worker in detached:
             worker.join(timeout=5)
 
+    def test_measure_refuses_unawaited_child_work(self) -> None:
+        # A child spawned inside the timed call and not waited for by
+        # the clock read is in no sample either: self CPU prices only
+        # the spawn (~0.1 ms over a 50 ms child), child-CPU samples
+        # stay zero while it runs, and the paired check passes — the
+        # thread twin refused, the process twin read as a speedup.
+        # Refuse the rate; a child waited for inside the call (below)
+        # still measures, its CPU landing in the child samples the
+        # validators refuse for a deciding figure.
+        import subprocess
+        import sys
+        import time
+
+        def handoff() -> int:
+            subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(0.05)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return 42
+
+        with pytest.raises(RuntimeError, match="unwaited"):
+            bench.measure(handoff, repeat=3)
+        time.sleep(0.3)
+
+        def waited() -> int:
+            subprocess.run([sys.executable, "-c", "pass"], check=True)
+            return 42
+
+        result = bench.measure(waited, repeat=3)
+        assert result["child_cpu_samples"]
+        assert all(sample > 0 for sample in result["child_cpu_samples"])
+
     def test_measure_counts_joined_thread_pool_work(self) -> None:
         # The refusal targets unawaited handoff only: a pool joined
         # inside the timed call is counted by ``process_time_ns`` (it
@@ -1654,7 +1687,21 @@ class TestCompareVerdict:
         assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 0.5, 0.5) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately unsized
 
     def test_clear_shift_outside_spread_verdicts(self) -> None:
-        assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1]) == "speedup"
+        # A CPU speedup needs wall figures clearing downward too (see
+        # the wall-less refusal below); a regression fails without them.
+        assert (
+            bench.compare_verdict(
+                2.0,
+                [1.9, 2.0, 2.1],
+                1.0,
+                [0.9, 1.0, 1.1],
+                old_wall_median=2.0,
+                old_wall_samples=[1.9, 2.0, 2.1],
+                new_wall_median=1.0,
+                new_wall_samples=[0.9, 1.0, 1.1],
+            )
+            == "speedup"
+        )
         assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 2.0, [1.9, 2.0, 2.1]) == "regression"
 
     def test_shift_at_spread_boundary_is_inconclusive(self) -> None:
@@ -1706,8 +1753,22 @@ class TestCompareVerdict:
         # any measurable floor. The verdict floor refuses both.
         assert bench.compare_verdict(1.0, [1.0] * 5, 0.999, [0.999] * 5) == "inconclusive"
         assert bench.compare_verdict(1.0, [1.0] * 5, 1.001, [1.001] * 5) == "inconclusive"
-        # A shift clear of the floor on zero spread still verdicts.
-        assert bench.compare_verdict(1.0, [1.0] * 5, 0.9, [0.9] * 5) == "speedup"
+        # A shift clear of the floor on zero spread still verdicts: the
+        # speedup with wall sides clearing downward, the regression
+        # without any wall side (it can only confirm, never excuse).
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [1.0] * 5,
+                0.9,
+                [0.9] * 5,
+                old_wall_median=1.0,
+                old_wall_samples=[1.0] * 5,
+                new_wall_median=0.9,
+                new_wall_samples=[0.9] * 5,
+            )
+            == "speedup"
+        )
         assert bench.compare_verdict(1.0, [1.0] * 5, 1.1, [1.1] * 5) == "regression"
 
     def test_single_outlier_does_not_swallow_clear_shift(self) -> None:
@@ -1719,7 +1780,19 @@ class TestCompareVerdict:
         assert (
             bench.compare_verdict(1.0, [1.0, 1.0, 1.0, 1.0, 10.0], 2.0, [2.0] * 5) == "regression"
         )
-        assert bench.compare_verdict(1.0, [0.1, 1.0, 1.0, 1.0, 1.0], 0.5, [0.5] * 5) == "speedup"
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [0.1, 1.0, 1.0, 1.0, 1.0],
+                0.5,
+                [0.5] * 5,
+                old_wall_median=1.0,
+                old_wall_samples=[0.1, 1.0, 1.0, 1.0, 1.0],
+                new_wall_median=0.5,
+                new_wall_samples=[0.5] * 5,
+            )
+            == "speedup"
+        )
         assert (
             bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
         )
@@ -1942,8 +2015,13 @@ class TestCompareVerdict:
             )
             == "regression"
         )
-        # No wall sides at all keeps the CPU-only verdict (old callers).
-        assert bench.compare_verdict(1.0, tight, 0.5, fast) == "speedup"
+        # No wall sides at all never credits a speedup: CPU halved on
+        # flat wall time is work swapped for waiting, which the wall
+        # veto refused above whenever the wall side was present. The
+        # CPU-only return credited the same swap for a caller that
+        # simply omitted the wall arguments. A regression still fails.
+        assert bench.compare_verdict(1.0, tight, 0.5, fast) == "inconclusive"
+        assert bench.compare_verdict(1.0, tight, 2.0, [1.99, 2.0, 2.01]) == "regression"
 
     def test_wall_veto_exits_nonzero_through_main(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

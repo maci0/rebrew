@@ -48,8 +48,9 @@ from tools.bench_hotpaths import (
     MIN_COMPARE_SAMPLES,
     _child_cpu_ns,
     _GcFrozen,
-    _refuse_unawaited_threads,
+    _refuse_unawaited_work,
     _self_cpu_ns,
+    _unwaited_child_count,
     check_timed_medians,
     clock_label,
     git_provenance,
@@ -367,8 +368,9 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         # Threads alive after the warm-up are the baseline (BLAS pools
         # primed by ``run()``); growth across a timed sample means the
         # kernel returned with work still running past the clock read
-        # (see ``bench_hotpaths._refuse_unawaited_threads``).
+        # (see ``bench_hotpaths._refuse_unawaited_work``).
         thread_baseline = threading.active_count()
+        child_baseline = _unwaited_child_count()
         for _ in range(SAMPLES):
             c0, k0, w0 = _self_cpu_ns(), _child_cpu_ns(), time.perf_counter_ns()
             # Sink raw only: canonicalizing inside the window charged harness
@@ -379,7 +381,7 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
             cpu.append(c1 - c0)
             child_cpu.append(k1 - k0)
             wall.append(w1 - w0)
-            _refuse_unawaited_threads(thread_baseline)
+            _refuse_unawaited_work(thread_baseline, child_baseline)
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
     for result in timed_results:
         # Work proof per timed run, not digest equality alone: a run that

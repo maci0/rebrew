@@ -67,6 +67,34 @@ def test_measure_refuses_unawaited_thread_work() -> None:
         worker.join(timeout=5)
 
 
+def test_measure_refuses_unawaited_child_work() -> None:
+    # A child spawned in the timed call and not waited for by the clock
+    # read hands its work past every sample (see bench_hotpaths.measure).
+    import subprocess
+    import sys
+    import time
+
+    def handoff() -> int:
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(0.05)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return 42
+
+    with pytest.raises(RuntimeError, match="unwaited"):
+        bench._measure(handoff, 1)
+    time.sleep(0.3)
+
+
+def test_archive_cache_state_does_not_claim_omf_clear() -> None:
+    # The archive reader has no decode memo to clear; the shared claim
+    # stated the OMF per-run clear for it, describing work the archive
+    # workload never did. Each workload states its own state.
+    assert "OMF decode memo cleared" not in bench._ARCHIVE_CACHE_STATE
+    assert "OMF decode memo cleared" in bench._OMF_CACHE_STATE
+
+
 def _stub_row(
     workload: str,
     *,

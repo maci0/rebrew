@@ -547,6 +547,37 @@ class TestMatcherBenchmarkWindow:
         for worker in detached:
             worker.join(timeout=5)
 
+    def test_measure_refuses_unawaited_child_work(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A run spawning a child and returning without waiting hands
+        # the child's work past the clock read (see
+        # bench_hotpaths.measure).
+        import subprocess
+        import sys
+        import time
+
+        def run_handoff() -> Any:
+            subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(0.05)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return {"v": [1, 2, 3]}
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
+        with pytest.raises(RuntimeError, match="unwaited"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run_handoff,
+                    "verify": lambda _r: None,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+        time.sleep(0.3)
+
     def test_emptied_timed_result_fails_work_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Per-run verify must refuse a timed run returning an emptied result.
         calls = {"n": 0}
