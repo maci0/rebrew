@@ -298,7 +298,15 @@ class TestMutDummyStackVars:
                 assert quick_validate(res), res
                 seen.add("char")
             elif "volatile int _spad_" in res:
+                # The int form is size 4 with no array/write; a char-form
+                # leak here fails the exact-shape check below.
+                m = re.search(r"volatile int (_spad_\d+) = 0;", res)
+                assert m, res
+                assert f"{m.group(1)}[" not in res, res
+                assert quick_validate(res), res
                 seen.add("int")
+            else:
+                pytest.fail(f"pad injection produced neither char nor int form: {res!r}")
         assert seen == {"char", "int"}, f"expected both pad paths across seeds, got {seen}"
 
     def test_no_function_body_returns_none(self) -> None:

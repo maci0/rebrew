@@ -108,6 +108,23 @@ class TestGhidraDataLabelFromDict:
         assert g.label == "x"
         assert g.state == "thunk"
 
+    @pytest.mark.parametrize("label", [123, {"a": 1}, ["x"], None, True])
+    def test_non_string_label_coerces_to_empty(self, label: object) -> None:
+        # Corrupt export JSON: a non-string label must not reach callers
+        # expecting str (grid classification calls .lower() on it).
+        g = GhidraDataLabel.from_dict({"va": 1, "size": 4, "label": label, "state": "thunk"})
+        assert g.label == ""
+        assert g.state == "thunk"
+        assert g.va == 1
+
+    @pytest.mark.parametrize("state", ["bogus", "", 123, ["thunk"], {"s": 1}, None])
+    def test_unknown_or_unhashable_state_coerces_to_data(self, state: object) -> None:
+        # Only {"data", "thunk"} are drawable; anything else (including
+        # unhashable JSON arrays/objects) falls back to "data" without raising.
+        g = GhidraDataLabel.from_dict({"va": 1, "size": 4, "label": "x", "state": state})
+        assert g.state == "data"
+        assert g.label == "x"
+
     def test_defaults(self) -> None:
         g = GhidraDataLabel.from_dict({})
         assert g.va == 0

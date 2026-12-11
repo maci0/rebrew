@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 from bin_util import le32, make_elf, make_pe
 from cli_json import cli_payload
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
 
@@ -1071,6 +1071,17 @@ class TestImportsMark:
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=0, max_size=1024))
+# Pin a real PE with a jmp-indirect stub: random bytes almost never parse as
+# a PE with imports (0/300 seeded draws), so without this example the stub
+# invariant below asserts nothing and a stub finder returning garbage passes.
+@example(
+    make_pe(
+        b"\xff\x25\x00\x20\x40\x00\x55\x8b\xec\x5d\xc3",
+        image_base=IMAGE_BASE,
+        text_va=TEXT_VA,
+        imports=[("KERNEL32.dll", ["MessageBoxA"])],
+    )
+)
 def test_parse_imports_random_bytes_no_crash(blob: bytes) -> None:
     """Random bytes in parse_imports / parse_import_table / find_import_stubs return
     valid typed structures or empty collections, never unhandled exceptions."""
