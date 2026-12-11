@@ -146,6 +146,14 @@ MOV_EDI_EDI = bytes.fromhex("8b ff")
 PP_COMPARES = tuple(bytes.fromhex(h) for h in ("df e0 f6 c4 44", "df e0 f6 c4 05"))
 PLAIN_COMPARES = tuple(bytes.fromhex(h) for h in ("df e0 f6 c4 40", "df e0 f6 c4 01"))
 
+#: Alignment-nop / arg-store patterns counted in ``detect_toolchain``
+#: (module-level so ``bytes.fromhex`` runs once, not per detection).
+GNU_NOP_PATTERNS = (bytes.fromhex("0f 1f 00"), bytes.fromhex("0f 1f 40 00"))
+MSVC_NOP_PATTERNS = (bytes.fromhex("8d 74 26 00"), bytes.fromhex("8d a4 24"))
+INT3_PAD = bytes.fromhex("cc cc cc cc")
+MODERN_MOV_PATTERNS = (bytes.fromhex("c7 04 24"), bytes.fromhex("89 04 24"))
+OLD_PUSH = bytes.fromhex("6a")
+
 #: Stack-probe / security-cookie symbol names -> (family, evidence).
 #: These survive in COFF symbol tables, .drectve records and unstripped
 #: binaries — the byte shapes alone cannot tell __chkstk from

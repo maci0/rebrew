@@ -55,6 +55,11 @@ lazy from typing import Any
 
 lazy from rebrew.formats.binary_loader import REAL_MODE_ADDRESS_MASK, load_binary
 lazy from rebrew.toolchain_detect.codegen import (
+    GNU_NOP_PATTERNS,
+    INT3_PAD,
+    MODERN_MOV_PATTERNS,
+    MSVC_NOP_PATTERNS,
+    OLD_PUSH,
     O1_WRAPPERS,
     O2_WRAPPERS,
     OPT_MIN_SITES,
@@ -567,19 +572,13 @@ def _detect_toolchain_core(
         )
         if not text_bytes:
             text_bytes = b""
-        gnu_nops = text_bytes.count(bytes.fromhex("0f 1f 00")) + text_bytes.count(
-            bytes.fromhex("0f 1f 40 00")
-        )
-        msvc_nops = text_bytes.count(bytes.fromhex("8d 74 26 00")) + text_bytes.count(
-            bytes.fromhex("8d a4 24")
-        )
-        int3_pads = text_bytes.count(bytes.fromhex("cc cc cc cc"))
+        gnu_nops = sum(text_bytes.count(p) for p in GNU_NOP_PATTERNS)
+        msvc_nops = sum(text_bytes.count(p) for p in MSVC_NOP_PATTERNS)
+        int3_pads = text_bytes.count(INT3_PAD)
         # arg-passing era: `mov dword ptr [esp], imm` (modern GCC) vs `push`
         # immediates (old GCC).  Byte-level approximation.
-        modern_mov_calls = text_bytes.count(bytes.fromhex("c7 04 24")) + text_bytes.count(
-            bytes.fromhex("89 04 24")
-        )
-        old_push_calls = text_bytes.count(bytes.fromhex("6a"))
+        modern_mov_calls = sum(text_bytes.count(p) for p in MODERN_MOV_PATTERNS)
+        old_push_calls = text_bytes.count(OLD_PUSH)
         # Wrapper sites outside linked-library bands. Those objects keep
         # the /O they were built with and must not decide the program's level.
         text_base = binfo.text_va if binfo.text_size else 0
