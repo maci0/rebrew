@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from contextlib import contextmanager
 from typing import Any
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
 import pytest
@@ -64,6 +65,46 @@ def _make_project(tmp_path: Path) -> Path:
 def _invoke(tmp_path: Path, monkeypatch: Any, *args: str) -> Any:
     monkeypatch.chdir(tmp_path)
     return runner.invoke(app, ["binsync", *args], catch_exceptions=False)
+
+
+def test_repo_git_lock_reuses_same_thread_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rebrew.binsync import repo
+
+    first = tmp_path / "first"
+    first.mkdir()
+    second = tmp_path / "second"
+    second.mkdir()
+    held: set[Path] = set()
+    real_file_lock = repo.file_lock
+
+    @contextmanager
+    def guard_second_descriptor(path: Path) -> Generator[None]:
+        path = path.resolve()
+        assert path not in held, "nested flock on a new descriptor would deadlock"
+        with real_file_lock(path):
+            held.add(path)
+            try:
+                yield
+            finally:
+                held.remove(path)
+
+    monkeypatch.setattr(repo, "file_lock", guard_second_descriptor)
+
+    def fail_inside_nested_lock() -> None:
+        with repo.repo_git_locked(first), repo.repo_git_locked(second / ".." / first.name):
+            assert len(held) == 1
+            with repo.repo_git_locked(second):
+                assert len(held) == 2
+            raise RuntimeError("body failed")
+
+    with pytest.raises(RuntimeError, match="body failed"):
+        fail_inside_nested_lock()
+    assert not held
+    with repo.repo_git_locked(first):
+        assert len(held) == 1
+    assert not held
 
 
 class TestBinsyncUmbrella:
