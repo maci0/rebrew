@@ -571,6 +571,7 @@ def build_dossier(
     top_n: int = 10,
     strict_dispatch: bool = False,
     include_unknown_architecture: bool = False,
+    info: Any | None = None,
 ) -> dict[str, Any]:
     """Assemble the full intelligence dossier for *binary*.
 
@@ -584,7 +585,9 @@ def build_dossier(
     from rebrew.binary.analysis import scan_references
     from rebrew.formats.binary_loader import load_binary
 
-    info = load_binary(binary)
+    # Shared load serves both the dossier and a function's drill (a second
+    # load_binary re-entered the cache for the same image).
+    info = info if info is not None else load_binary(binary)
     unread: list[dict[str, str]] = []
 
     def read(name: str, collect: Callable[[], Any]) -> Any:
@@ -882,21 +885,26 @@ def main(
 
     fn_dossier: dict[str, Any] | None = None
     try:
+        # One load serves the dossier and the function drill (was two).
+        shared_info = None
+        if function_va is not None:
+            from rebrew.formats.binary_loader import load_binary
+
+            shared_info = load_binary(binary)
         dossier = build_dossier(
             cfg,
             binary,
             min_len=min_len,
             top_n=top_strings,
             include_unknown_architecture=include_unknown_architecture,
+            info=shared_info,
         )
         if function_va is not None:
             from rebrew.binary.describe import build_dossier as build_function_dossier
             from rebrew.cli import parse_va
-            from rebrew.formats.binary_loader import load_binary
 
             va = parse_va(function_va, json_mode=json_output)
-            info = load_binary(binary)
-            fn_dossier = build_function_dossier(cfg, info, va)
+            fn_dossier = build_function_dossier(cfg, shared_info, va)
     except (OSError, KeyError, ValueError) as e:
         from rebrew.cli import error_exit
 

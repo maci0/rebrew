@@ -1490,6 +1490,7 @@ def main(
     # --guess-compiler: pick the profile from the binary (already under
     # original/) before profile defaults are looked up, so it drives the
     # whole config.
+    guess_tc = None
     binary_path = cwd / "original" / binary_name
     if guess_compiler:
         if not binary_path.exists():
@@ -1576,13 +1577,14 @@ def main(
 
     # A high-confidence family contradicting the profile (Zig DLL with
     # msvc-6.0) can never byte-match: warn at init. Reused for CRT linkage.
-    tc = None
-    if binary_path.exists():
+    # ``--guess-compiler`` already detected this binary above; re-detecting
+    # re-ran DIE/PDB/PE-meta/heuristics on the same bytes.
+    tc = guess_tc
+    if tc is None and binary_path.exists():
         try:
             from rebrew.toolchain_detect import detect_toolchain
 
             tc = detect_toolchain(binary_path)
-            warn_profile_family_mismatch(compiler_profile, tc)
         except Exception:
             logger.warning(
                 "toolchain detection failed for %s; keeping the profile default %s",
@@ -1590,6 +1592,8 @@ def main(
                 compiler_profile,
                 exc_info=True,
             )
+    if tc is not None:
+        warn_profile_family_mismatch(compiler_profile, tc)
 
     # Detect CRT linkage: a msvcrt.dll import needs /MD, not the /MT default;
     # wrong linkage breaks every CRT call site (memcpy as rel32, not IAT).
