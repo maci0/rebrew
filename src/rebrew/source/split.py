@@ -513,95 +513,130 @@ def _split_definitions(
         )
 
     if not dry_run:
-        written: dict[Path, Path | None] = {}
-        backups: Path | None = None
-        keep_backups = True
-        source_bytes = source_path.read_bytes()
-        source_mode = source_path.stat().st_mode & 0o777
-        bak_path = source_path.with_suffix(source_path.suffix + ".bak")
-        bak_created = False
-        try:
-            for plan, content in rendered:
-                plan["dir"].mkdir(parents=True, exist_ok=True)
-                path = plan["path"]
-                backup = None
-                if path.is_symlink() or path.is_file():
-                    if not force:
-                        raise FileExistsError(f"Output file already exists: {path}")
-                    if backups is None:
-                        backups = Path(tempfile.mkdtemp(prefix=".rebrew-split-", dir=path.parent))
-                    backup = backups / path.name
-                    shutil.copy2(path, backup, follow_symlinks=False)
-                atomic_write_text(path, content, encoding=encoding)
-                written[path] = backup
-            if drop_source:
-                if not bak_path.exists():
-                    shutil.copy2(source_path, bak_path)
-                    bak_created = True
-                source_path.unlink()
-                if not json_output:
-                    console.print(
-                        f"  [dim]Backed up {source_path.name} → {bak_path.name} "
-                        "(no remaining functions)[/dim]"
-                    )
-            else:
-                atomic_write_text(source_path, remainder, encoding=encoding)
-            identity_rows = [
-                {"module": module, "va": row_va, "identity": {"file": plan["file"]}}
-                for plan, _content in rendered
-                for module, row_va, _entry in plan["rows"]
-            ]
-            record_function_rows(meta, identity_rows)
-            keep_backups = False
-        except Exception as exc:
-            import logging
+        # Same project lock as skeleton/inline-strings: without it two splits
+        # (or a split racing a rename) both read the source, both pass the
+        # unlocked exists() check, and the later atomic rename / remainder
+        # write silently drops the earlier extract while both retarget rows.
+        from rebrew.metadata.locking import file_transaction
 
-            # Restore atomically: the source is read by other commands while
-            # this runs, and a crash mid-restore must not leave it truncated.
-            # A restore failure must not mask the original error, and the
-            # created outputs must still be cleaned up.
-            restore_exc: Exception | None = None
+        # Prefer project root; fall back to metadata_dir when a test fixture
+        # omits ``root`` (require_config always supplies it in production).
+        lock_root = getattr(cfg, "root", None)
+        if lock_root is None:
+            lock_root = getattr(cfg, "metadata_dir", None) or source_path.parent
+        with file_transaction(Path(lock_root).resolve(), "rebrew-project.toml"):
             try:
-                atomic_write_bytes(source_path, source_bytes, mode=source_mode)
-            except OSError as error:
-                restore_exc = error
-                logging.getLogger(__name__).warning(
-                    "split: could not restore %s after failure: %s", source_path, error
+                current_text, _current_encoding = read_source_text(source_path)
+            except (OSError, UnicodeError) as exc:
+                error_exit(str(exc), json_mode=json_output)
+            if current_text != text:
+                error_exit(
+                    "split source changed; review a new preview (nothing was written)",
+                    json_mode=json_output,
                 )
-            else:
-                if bak_created:
-                    try:
-                        bak_path.unlink(missing_ok=True)
-                    except OSError as error:
-                        logging.getLogger(__name__).warning("split: %s", error)
-            output_errors = []
-            for path, backup in reversed(written.items()):
+            if not force:
+                locked_conflicts = [
+                    plan["path"] for plan, _content in rendered if plan["path"].exists()
+                ]
+                if locked_conflicts:
+                    error_exit(
+                        f"Output file already exists: {locked_conflicts[0]} "
+                        f"({len(locked_conflicts)} conflict(s) total, nothing was written; "
+                        "re-run with --force to overwrite)",
+                        json_mode=json_output,
+                        kind="usage",
+                    )
+            written: dict[Path, Path | None] = {}
+            backups: Path | None = None
+            keep_backups = True
+            source_bytes = source_path.read_bytes()
+            source_mode = source_path.stat().st_mode & 0o777
+            bak_path = source_path.with_suffix(source_path.suffix + ".bak")
+            bak_created = False
+            try:
+                for plan, content in rendered:
+                    plan["dir"].mkdir(parents=True, exist_ok=True)
+                    path = plan["path"]
+                    backup = None
+                    if path.is_symlink() or path.is_file():
+                        if not force:
+                            raise FileExistsError(f"Output file already exists: {path}")
+                        if backups is None:
+                            backups = Path(
+                                tempfile.mkdtemp(prefix=".rebrew-split-", dir=path.parent)
+                            )
+                        backup = backups / path.name
+                        shutil.copy2(path, backup, follow_symlinks=False)
+                    atomic_write_text(path, content, encoding=encoding)
+                    written[path] = backup
+                if drop_source:
+                    if not bak_path.exists():
+                        shutil.copy2(source_path, bak_path)
+                        bak_created = True
+                    source_path.unlink()
+                    if not json_output:
+                        console.print(
+                            f"  [dim]Backed up {source_path.name} → {bak_path.name} "
+                            "(no remaining functions)[/dim]"
+                        )
+                else:
+                    atomic_write_text(source_path, remainder, encoding=encoding)
+                identity_rows = [
+                    {"module": module, "va": row_va, "identity": {"file": plan["file"]}}
+                    for plan, _content in rendered
+                    for module, row_va, _entry in plan["rows"]
+                ]
+                record_function_rows(meta, identity_rows)
+                keep_backups = False
+            except Exception as exc:
+                import logging
+
+                # Restore atomically: the source is read by other commands while
+                # this runs, and a crash mid-restore must not leave it truncated.
+                # A restore failure must not mask the original error, and the
+                # created outputs must still be cleaned up.
+                restore_exc: Exception | None = None
                 try:
-                    if backup is None:
-                        path.unlink(missing_ok=True)
-                    else:
-                        backup.replace(path)
-                except OSError as output_exc:
-                    output_errors.append(str(output_exc))
-            keep_backups = bool(output_errors)
-            if restore_exc is not None:
-                detail = (
-                    f" The source could not be restored ({restore_exc}); "
-                    f"its pre-split bytes are not on disk"
+                    atomic_write_bytes(source_path, source_bytes, mode=source_mode)
+                except OSError as error:
+                    restore_exc = error
+                    logging.getLogger(__name__).warning(
+                        "split: could not restore %s after failure: %s", source_path, error
+                    )
+                else:
+                    if bak_created:
+                        try:
+                            bak_path.unlink(missing_ok=True)
+                        except OSError as error:
+                            logging.getLogger(__name__).warning("split: %s", error)
+                output_errors = []
+                for path, backup in reversed(written.items()):
+                    try:
+                        if backup is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            backup.replace(path)
+                    except OSError as output_exc:
+                        output_errors.append(str(output_exc))
+                keep_backups = bool(output_errors)
+                if restore_exc is not None:
+                    detail = (
+                        f" The source could not be restored ({restore_exc}); "
+                        f"its pre-split bytes are not on disk"
+                    )
+                else:
+                    detail = " The source was restored."
+                if output_errors:
+                    detail += f" Output rollback failed: {', '.join(output_errors)}."
+                    if backups is not None:
+                        detail += f" Previous outputs remain in {backups}."
+                error_exit(
+                    f"Split did not finish ({exc}).{detail}",
+                    json_mode=json_output,
                 )
-            else:
-                detail = " The source was restored."
-            if output_errors:
-                detail += f" Output rollback failed: {', '.join(output_errors)}."
-                if backups is not None:
-                    detail += f" Previous outputs remain in {backups}."
-            error_exit(
-                f"Split did not finish ({exc}).{detail}",
-                json_mode=json_output,
-            )
-        finally:
-            if backups is not None and not keep_backups:
-                shutil.rmtree(backups, ignore_errors=True)
+            finally:
+                if backups is not None and not keep_backups:
+                    shutil.rmtree(backups, ignore_errors=True)
 
     if json_output:
         json_print(

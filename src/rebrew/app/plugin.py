@@ -215,6 +215,13 @@ class Context:
     activation installs so its scope can revert them as a group. Table changes
     reach the attached scopes only while no activation runs, so another scope
     never sees a provider that has not finished activating.
+
+    ``_lifecycle`` serializes provide/effect/dispose with scope close and
+    classify: concurrent dispose/close (or free-threaded overlapping
+    teardown) must not both drain ``_effects`` / swap ``_active``, and a
+    provide must not land after dispose has claimed the context. RLock:
+    dispose runs close as an effect, and classify runs apply which may
+    provide or close, so the same thread re-enters.
     """
 
     def __init__(self) -> None:
@@ -223,6 +230,7 @@ class Context:
         self._owners: list[list[_Effect]] = []
         self._scopes: list[CoeffectScope] = []
         self._disposed = False
+        self._lifecycle = threading.RLock()
 
     # -- coeffect half: the dependency table --------------------------------
 
@@ -232,31 +240,35 @@ class Context:
         The inverse is the restriction of the key, recorded on the
         accumulator, so disposal withdraws the binding.
         """
-        if self._disposed:
-            raise ComponentError("context is disposed; cannot provide services")
-        if key in self._services:
-            raise ComponentError(f"service {key!r} is already provided")
-        self._services[key] = value
-        self._record(_Effect(dispose=self._restrict(key), key=key))
-        self._changed()
+        with self._lifecycle:
+            if self._disposed:
+                raise ComponentError("context is disposed; cannot provide services")
+            if key in self._services:
+                raise ComponentError(f"service {key!r} is already provided")
+            self._services[key] = value
+            self._record(_Effect(dispose=self._restrict(key), key=key))
+            self._changed()
 
     def _restrict(self, key: str) -> Disposer:
         """The inverse of binding *key*: drop it from the table."""
 
         def dispose() -> None:
-            self._services.pop(key, None)
+            with self._lifecycle:
+                self._services.pop(key, None)
 
         return dispose
 
     def resolve(self, key: str) -> Any:
         """Return the service under *key*."""
-        if key in self._services:
-            return self._services[key]
+        with self._lifecycle:
+            if key in self._services:
+                return self._services[key]
         raise ComponentError(f"service {key!r} is not provided")
 
     def has(self, key: str) -> bool:
         """Whether *key* is bound."""
-        return key in self._services
+        with self._lifecycle:
+            return key in self._services
 
     # -- effect half: the inverse accumulator --------------------------------
 
@@ -276,9 +288,11 @@ class Context:
                 f"effect disposer '{name}' (type {target_type}) must be synchronous; "
                 "got coroutine function"
             )
-        self._record(_Effect(dispose=dispose))
+        with self._lifecycle:
+            self._record(_Effect(dispose=dispose))
 
     def _record(self, effect: _Effect) -> None:
+        # Caller holds ``_lifecycle`` (provide/effect/scope attach).
         if self._disposed:
             raise ComponentError("context is disposed; cannot install effects")
         self._effects.append(effect)
@@ -288,19 +302,21 @@ class Context:
     @property
     def disposed(self) -> bool:
         """Whether :meth:`dispose` has run on this context."""
-        return self._disposed
+        with self._lifecycle:
+            return self._disposed
 
     def dispose(self) -> None:
         """Drain every remaining inverse in reverse registration order."""
-        if self._disposed:
-            return
-        self._disposed = True
+        with self._lifecycle:
+            if self._disposed:
+                return
+            self._disposed = True
 
-        def inverses() -> Iterator[Disposer]:
-            while self._effects:
-                yield self._effects.pop().revert
+            def inverses() -> Iterator[Disposer]:
+                while self._effects:
+                    yield self._effects.pop().revert
 
-        _run_cleanup(inverses())
+            _run_cleanup(inverses())
 
     def _changed(self) -> None:
         """Offer a service table change to every attached scope.
@@ -308,9 +324,13 @@ class Context:
         Deferred while an activation runs: its scope offers the change once
         the activation has committed.
         """
+        # Caller holds ``_lifecycle`` (provide) or is same-thread reentrant
+        # from classify; snapshot scopes under the lock so a concurrent close
+        # cannot drop a scope mid-iteration.
         if self._owners:
             return
-        _run_cleanup([scope._classify for scope in list(self._scopes)])
+        scopes = list(self._scopes)
+        _run_cleanup([scope._classify for scope in scopes])
 
 
 @runtime_checkable
@@ -359,8 +379,6 @@ class CoeffectScope:
     """
 
     def __init__(self, ctx: Context) -> None:
-        if ctx.disposed:
-            raise ComponentError("context is disposed; cannot attach a scope")
         self._ctx = ctx
         self._waiting: list[_Entry] = []
         #: The effects of each activation, in activation order.
@@ -368,10 +386,14 @@ class CoeffectScope:
         self._settling = False
         self._bulk = False
         self._closed = False
-        # Disposing the context closes this scope.
-        ctx.effect(self.close)
-        self._lifetime = ctx._effects[-1]
-        ctx._scopes.append(self)
+        # Attach under the lifecycle lock so dispose cannot drain mid-register.
+        with ctx._lifecycle:
+            if ctx._disposed:
+                raise ComponentError("context is disposed; cannot attach a scope")
+            # Disposing the context closes this scope.
+            ctx._record(_Effect(dispose=self.close))
+            self._lifetime = ctx._effects[-1]
+            ctx._scopes.append(self)
 
     def add(self, component: Component) -> None:
         """Register *component*; it activates as soon as its needs are met.
@@ -380,8 +402,6 @@ class CoeffectScope:
         async generators are rejected at registration, and awaitables or async
         generators returned at runtime raise :class:`ComponentError`.
         """
-        if self._closed:
-            return
         for attr in ("needs", "provides"):
             keys = getattr(component, attr, None)
             if not isinstance(keys, tuple) or not all(isinstance(key, str) and key for key in keys):
@@ -399,14 +419,17 @@ class CoeffectScope:
         entry = _Entry(
             component=component, needs=tuple(component.needs), provides=tuple(component.provides)
         )
-        for key in entry.provides:
-            if self._ctx.has(key):
-                raise ComponentError(f"service {key!r} is already provided")
-        self._waiting.append(entry)
-        # Bulk registration classifies once: _classify's loop already resolves
-        # activation cascades, so per-add passes are needlessly quadratic.
-        if not self._bulk:
-            self._classify()
+        with self._ctx._lifecycle:
+            if self._closed:
+                return
+            for key in entry.provides:
+                if key in self._ctx._services:
+                    raise ComponentError(f"service {key!r} is already provided")
+            self._waiting.append(entry)
+            # Bulk registration classifies once: _classify's loop already resolves
+            # activation cascades, so per-add passes are needlessly quadratic.
+            if not self._bulk:
+                self._classify()
 
     def close(self) -> None:
         """Revert every activation, newest first, and drop waiting registrations.
@@ -414,14 +437,15 @@ class CoeffectScope:
         Every inverse is attempted once and failures are raised after the rest
         ran; a second close does nothing.
         """
-        if self._closed:
-            return
-        self._closed = True
-        remove_identity(self._ctx._scopes, self)
-        remove_identity(self._ctx._effects, self._lifetime)
-        self._waiting.clear()
-        active, self._active = self._active, []
-        _run_cleanup([partial(self._revert, owned) for owned in reversed(active)])
+        with self._ctx._lifecycle:
+            if self._closed:
+                return
+            self._closed = True
+            remove_identity(self._ctx._scopes, self)
+            remove_identity(self._ctx._effects, self._lifetime)
+            self._waiting.clear()
+            active, self._active = self._active, []
+            _run_cleanup([partial(self._revert, owned) for owned in reversed(active)])
 
     def _classify(self) -> None:
         """Activate every waiting component whose specification is satisfied.
@@ -431,6 +455,9 @@ class CoeffectScope:
         made while classifying) are absorbed into that loop. A failed
         activation is rolled back and dropped; the pass still activates its
         siblings and raises the failures at its end.
+
+        Caller holds ``Context._lifecycle`` (from provide/_changed, add, or
+        activate). Reentrant close/provide from apply re-enters the RLock.
         """
         if self._closed or self._settling:
             return
@@ -443,7 +470,7 @@ class CoeffectScope:
                 for entry in list(self._waiting):
                     if self._closed:
                         break
-                    if not all(self._ctx.has(key) for key in entry.needs):
+                    if not all(key in self._ctx._services for key in entry.needs):
                         continue
                     remove_identity(self._waiting, entry)
                     changed = True
@@ -492,6 +519,8 @@ class CoeffectScope:
 
     def _revert(self, effects: list[_Effect]) -> None:
         """Run one activation's inverses newest first and drop them from the context."""
+        # Caller holds ``_lifecycle`` (close/classify) or is same-thread
+        # rollback from a failed activate still under that lock.
         for effect in effects:
             remove_identity(self._ctx._effects, effect)
         _run_cleanup([effect.revert for effect in reversed(effects)])
@@ -512,7 +541,8 @@ def activate(components: Iterable[Component], ctx: Context) -> CoeffectScope:
                 scope.add(component)
         finally:
             scope._bulk = False
-        scope._classify()
+        with ctx._lifecycle:
+            scope._classify()
     except BaseException as exc:
         _rollback(scope.close, exc)
         raise
