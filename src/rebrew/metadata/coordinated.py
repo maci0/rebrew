@@ -1,6 +1,7 @@
 """Coordinated metadata and source-file edits with failure rollback."""
 
 from contextlib import ExitStack, contextmanager
+from stat import S_ISREG
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -92,18 +93,33 @@ def coordinated_inputs(
     for path in sorted({p.absolute() for p in [*sources, *(watched or [])]}):
         result["path-identity:" + str(path)] = path_identity_digest(path)
     # One resolve per path: sources recur across the digest and mode loops.
+    # One stat per resolved source serves the digest gate and the mode
+    # entry; is_file() + stat() per loop was three stats per source.
     resolved_sources = sorted({resolved_path(p) for p in sources})
+    source_stats: dict[Path, os.stat_result | None] = {}
+    for path in resolved_sources:
+        try:
+            source_stats[path] = path.stat()
+        except OSError:
+            source_stats[path] = None
     for path in sorted({*resolved_sources, *(resolved_path(p) for p in watched or [])}):
+        stat = source_stats.get(path)
+        if stat is None and path not in source_stats:
+            try:
+                stat = path.stat()
+            except OSError:
+                stat = None
         result[str(path)] = (
             metadata_store(path).digest()
             if path.name in managed_metadata_filenames()
             else sha256_file(path)
-            if path.is_file()
+            if stat is not None and S_ISREG(stat.st_mode)
             else None
         )
     for path in resolved_sources:
+        stat = source_stats[path]
         result["source-mode:" + str(path)] = (
-            oct(path.stat().st_mode & 0o777) if path.is_file() else None
+            oct(stat.st_mode & 0o777) if stat is not None and S_ISREG(stat.st_mode) else None
         )
     for root in sorted({resolved_path(p) for p in discovery_roots or []}):
         if not root.is_dir():

@@ -540,8 +540,15 @@ def stage_retained_binary(
 
     destination = inside_dir(root, target["binary"], "target binary", "snapshot")
     with binary_file(config, key, url, sha256, "binary_key") as binary:
+        # One digest of an already-staged destination serves both the
+        # conflict check and the final publish check below; re-hashing the
+        # same (multi-megabyte) binary again was a second full read.
+        destination_sha256: str | None = None
         if destination.exists():
-            if not destination.is_file() or sha256_file(destination) != sha256:
+            if (
+                not destination.is_file()
+                or (destination_sha256 := sha256_file(destination)) != sha256
+            ):
                 raise invalid_request("retained target binary conflicts with snapshot")
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -572,7 +579,8 @@ def stage_retained_binary(
         if (
             resolved is None
             or resolved.resolve() != destination
-            or sha256_file(destination) != sha256
+            or (destination_sha256 if destination_sha256 is not None else sha256_file(destination))
+            != sha256
         ):
             raise invalid_request("snapshot target binary does not match")
     return destination
