@@ -248,6 +248,25 @@ def pop_metadata_doc_cache(
     digest_sidecar.unlink(missing_ok=True)
 
 
+def _digest_sidecar_file(path: Path) -> Path:
+    """CRC digest sidecar beside the parsed-doc sidecars (see ``metadata.files``)."""
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.digest.json"
+
+
+def clear_digest_memo() -> None:
+    """Drop the stat-keyed CRC digest memo (``metadata.files._DIGEST_STAT_MEMO``).
+
+    A cold claimant must not answer its timed digest from this memo, so
+    ``clear_metadata_doc_cache(cold=True)`` calls it: leaving it warm turns
+    the digest half of a cold read into a stat lookup, passing a
+    digest-regression unseen.
+    """
+    from rebrew.metadata.files import _DIGEST_CACHE_LOCK, _DIGEST_STAT_MEMO
+
+    with _DIGEST_CACHE_LOCK:
+        _DIGEST_STAT_MEMO.clear()
+
+
 def clear_metadata_doc_cache(
     cache: MetadataDocCache,
     *,
@@ -261,6 +280,8 @@ def clear_metadata_doc_cache(
     a prior read wrote. Benchmarks and tests that claim a cold read must
     use it: the plain clear leaves a warm sidecar that turns every timed
     unit into a sidecar decode, passing a TOML-parse regression unseen.
+    The digest sidecar and stat memo go too: a surviving digest sidecar
+    lets the next read skip hashing the store bytes it claims to time.
     """
     global _METADATA_DOC_PUBLISH_SEQ
     paths = list(cache) if cold else []
@@ -273,11 +294,17 @@ def clear_metadata_doc_cache(
         _METADATA_DOC_PUBLISH_SEQ += 1
         if cold:
             for path in paths:
-                for sidecar in (_doc_cache_file(path), _slim_doc_cache_file(path)):
+                for sidecar in (
+                    _doc_cache_file(path),
+                    _slim_doc_cache_file(path),
+                    _digest_sidecar_file(path),
+                ):
                     _WRITTEN_DOC_CACHES.pop(sidecar, None)
                     sidecars.append(sidecar)
     for sidecar in sidecars:
         sidecar.unlink(missing_ok=True)
+    if cold:
+        clear_digest_memo()
 
 
 def copy_file_index(
