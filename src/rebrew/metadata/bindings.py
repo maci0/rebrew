@@ -14,7 +14,7 @@ lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
-lazy from typing import Any, ClassVar, Final
+lazy from typing import Any, ClassVar, Final, override
 
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
@@ -98,17 +98,22 @@ class ConflictCollector(set[tuple[str, int]]):
     while reads snapshot under the lock.
     """
 
+    __hash__ = set.__hash__  # mutable set: explicitly unhashable, as ``set`` itself
+
     def _snapshot(self) -> set[tuple[str, int]]:
         with _BINDING_CONFLICTS_LOCK:
             return set(super().__iter__())
 
+    @override
     def __iter__(self) -> Iterator[tuple[str, int]]:
         return iter(self._snapshot())
 
+    @override
     def __len__(self) -> int:
         with _BINDING_CONFLICTS_LOCK:
             return super().__len__()
 
+    @override
     def __contains__(self, key: object) -> bool:
         with _BINDING_CONFLICTS_LOCK:
             return super().__contains__(key)
@@ -117,12 +122,14 @@ class ConflictCollector(set[tuple[str, int]]):
         with _BINDING_CONFLICTS_LOCK:
             return set.__len__(self) > 0
 
+    @override
     def __eq__(self, other: object) -> bool:
         if isinstance(other, (set, frozenset)):
             return self._snapshot() == other
         return NotImplemented
 
-    def copy(self) -> set[tuple[str, int]]:  # type: ignore[override]
+    @override
+    def copy(self) -> set[tuple[str, int]]:
         return self._snapshot()
 
 
