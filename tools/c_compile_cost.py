@@ -513,12 +513,38 @@ def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str
     return float(stored_raw)
 
 
+def _trimmed_spread(samples: list[float], deciding_min: float) -> float:
+    """Relative trimmed spread of one side's round samples.
+
+    Mirrors ``bench_hotpaths._sample_spread`` (private there, so read
+    by value here): drop the single farthest sample each side once
+    five rounds exist, and read the remaining span relative to the
+    deciding min. One preempted compile no longer widens the span
+    until it swallows a real shift, while a genuinely noisy set
+    keeps a wide trimmed span.
+    """
+    ordered = sorted(samples)
+    if len(ordered) >= 5:
+        ordered = ordered[1:-1]
+    return (ordered[-1] - ordered[0]) / deciding_min
+
+
 def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH) -> list[str]:
     """One ``growth:`` line per row whose figure exceeds its baseline copy's by the budget.
 
     Every row must carry full ``_ROUNDS`` sample lists that recompute both
     sides' deciding mins before the budget is applied: a truncated or
     hand-edited sample list cannot hide growth behind a stale min.
+
+    The budget alone says nothing about noise: identical copies (the
+    A/A case) differ by under 4% typically, but one wide-spread run
+    puts the deciding mins 30% apart with no change at all, and the
+    bare budget then fails an unchanged build. So a row blocks only
+    when its shift also clears both sides' trimmed spreads — the
+    same spread rule ``bench_hotpaths.compare_verdict`` applies to
+    its medians. A shift inside either span is the run's own noise
+    and blocks nothing (it is not credited as within budget either:
+    the row simply carries no verdict this round).
     """
     problems: list[str] = []
     for row in rows:
@@ -532,6 +558,13 @@ def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH)
             median_key="cpu_seconds",
             samples_key="cpu_samples_seconds",
         )
+        if current <= base:
+            continue
+        shift = (current - base) / base
+        base_spread = _trimmed_spread(row["baseline_cpu_samples_seconds"], base)
+        current_spread = _trimmed_spread(row["cpu_samples_seconds"], current)
+        if shift <= base_spread or shift <= current_spread:
+            continue
         # Verdict on the stored decimals exactly, not the float product:
         # ``base * (1 + max_growth)`` rounds up or down by an ulp, so an
         # exactly-at-budget pair (0.011s -> 0.01375s at the default 25%)

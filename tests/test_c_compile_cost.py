@@ -321,6 +321,29 @@ def test_growth_report_blocks_only_past_the_budget() -> None:
     assert growth_report([_sampled_row(1.0, 1.3)], max_growth=0.5) == []
 
 
+def test_growth_report_does_not_block_inside_sample_spread() -> None:
+    # A/A noise: identical-copy mins 30% apart on wide-spread rounds.
+    # The bare budget failed an unchanged build; a shift inside either
+    # side's trimmed span is the run's own noise and blocks nothing.
+    wide = {
+        "source": "src/x.c",
+        "mode": "-O0",
+        "baseline_cpu_seconds": 0.10,
+        "cpu_seconds": 0.13,
+        "baseline_cpu_samples_seconds": [0.10, 0.20, 0.30, 0.40, 0.50],
+        "cpu_samples_seconds": [0.13, 0.26, 0.39, 0.52, 0.65],
+    }
+    assert growth_report([wide]) == []
+    # Tight rounds past the budget still block, and one outlier round
+    # (trimmed) does not swallow a real shift.
+    tight = _sampled_row(1.0, 1.3)
+    tight["baseline_cpu_samples_seconds"] = [1.0, 1.0, 1.01, 1.02, 9.0]
+    assert growth_report([tight]) == ["growth: src/x.c @ -O2 cpu 1.000s -> 1.300s (+30.0%)"]
+    tight_current = _sampled_row(1.0, 1.3)
+    tight_current["cpu_samples_seconds"] = [1.3, 1.3, 1.31, 1.32, 9.0]
+    assert growth_report([tight_current]) == ["growth: src/x.c @ -O2 cpu 1.000s -> 1.300s (+30.0%)"]
+
+
 def test_truncated_samples_refuse() -> None:
     # Kept samples shorter than ``_ROUNDS`` on either side: later rounds
     # silently dropped, so the stored min decides unchecked. Refuse whole.
