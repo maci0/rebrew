@@ -266,6 +266,24 @@ class _SubstituteConstants(ast.NodeTransformer):
             node.returns = returns
         return node
 
+    def _visit_literal_binding(self, stmt: ast.stmt) -> ast.stmt:
+        """Rewrite a public literal ``Assign`` / ``AnnAssign``; leave others alone."""
+        if isinstance(stmt, ast.Assign):
+            if isinstance(stmt.value, _Literal) and any(
+                isinstance(t, ast.Name) and _public(t.id) for t in stmt.targets
+            ):
+                return self.visit_Assign(stmt)
+            return stmt
+        if isinstance(stmt, ast.AnnAssign):
+            if (
+                isinstance(stmt.value, _Literal)
+                and isinstance(stmt.target, ast.Name)
+                and _public(stmt.target.id)
+            ):
+                return self.visit_AnnAssign(stmt)
+            return stmt
+        return stmt
+
     @override
     def visit_Module(self, node: ast.Module) -> ast.Module:
         body: list[ast.stmt] = []
@@ -278,22 +296,8 @@ class _SubstituteConstants(ast.NodeTransformer):
                     if isinstance(stmt.name, ast.Name) and _public(stmt.name.id)
                     else stmt
                 )
-            elif isinstance(stmt, ast.Assign):
-                if isinstance(stmt.value, _Literal) and any(
-                    isinstance(t, ast.Name) and _public(t.id) for t in stmt.targets
-                ):
-                    body.append(self.visit_Assign(stmt))
-                else:
-                    body.append(stmt)
-            elif isinstance(stmt, ast.AnnAssign):
-                if (
-                    isinstance(stmt.value, _Literal)
-                    and isinstance(stmt.target, ast.Name)
-                    and _public(stmt.target.id)
-                ):
-                    body.append(self.visit_AnnAssign(stmt))
-                else:
-                    body.append(stmt)
+            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                body.append(self._visit_literal_binding(stmt))
             else:
                 body.append(stmt)
         node.body = body
@@ -326,22 +330,8 @@ class _SubstituteConstants(ast.NodeTransformer):
         for stmt in node.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 body.append(self.visit(stmt) if _public(stmt.name) else stmt)
-            elif isinstance(stmt, ast.Assign):
-                if isinstance(stmt.value, _Literal) and any(
-                    isinstance(t, ast.Name) and _public(t.id) for t in stmt.targets
-                ):
-                    body.append(self.visit_Assign(stmt))
-                else:
-                    body.append(stmt)
-            elif isinstance(stmt, ast.AnnAssign):
-                if (
-                    isinstance(stmt.value, _Literal)
-                    and isinstance(stmt.target, ast.Name)
-                    and _public(stmt.target.id)
-                ):
-                    body.append(self.visit_AnnAssign(stmt))
-                else:
-                    body.append(stmt)
+            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                body.append(self._visit_literal_binding(stmt))
             else:
                 body.append(stmt)
         node.body = body

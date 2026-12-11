@@ -220,6 +220,22 @@ class GLiteralResult:
     skipped: dict[str, str] = field(default_factory=dict)  # name -> reason
 
 
+@dataclass(slots=True)
+class NamedInline:
+    """The outcome of :func:`inline_named_strings` for one file."""
+
+    inlined: dict[str, int] = field(default_factory=dict)  # name -> use sites rewritten
+    skipped: dict[str, str] = field(default_factory=dict)  # name -> reason
+
+
+def _report_inline_result(path: Path, result: GLiteralResult | NamedInline) -> None:
+    """Print per-name inlined counts and skip reasons for one file."""
+    for name, n in result.inlined.items():
+        console.print(f"  {path}: {name} inlined at {n} use(s)")
+    for name, why in result.skipped.items():
+        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+
+
 def _rel_of(metadata_dir: Any, path: Path) -> str:
     """Metadata-root-relative POSIX path for *path* (matches data_rows_for_path)."""
     import os
@@ -404,10 +420,7 @@ def inline_g_literal_uses(
         parts.append(text[pos:])
         out = "".join(parts)
         _pass_write(path, out, encoding, dry_run, preview)
-        for name, n in result.inlined.items():
-            console.print(f"  {path}: {name} inlined at {n} use(s)")
-    for name, why in result.skipped.items():
-        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+    _report_inline_result(path, result)
     return result
 
 
@@ -554,14 +567,6 @@ class _ParsedSource:
     #: Guards the lazy ``code_counts`` build and its query counter, which
     #: concurrent readers of one cached parse would otherwise race.
     _counts_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
-
-
-@dataclass(slots=True)
-class NamedInline:
-    """The outcome of :func:`inline_named_strings` for one file."""
-
-    inlined: dict[str, int] = field(default_factory=dict)  # name -> use sites rewritten
-    skipped: dict[str, str] = field(default_factory=dict)  # name -> reason
 
 
 def _parse_source(text: str, prefix: str) -> tuple[Any, _ParsedSource]:
@@ -898,10 +903,7 @@ def inline_named_strings(
             out[start:end] = repl
         new_text = bytes(out).decode("utf-8", "surrogateescape")
         atomic_write_text(path, new_text, encoding=encoding, errors="surrogateescape")
-    for name, n in result.inlined.items():
-        console.print(f"  {path}: {name} inlined at {n} use(s)")
-    for name, why in result.skipped.items():
-        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+    _report_inline_result(path, result)
     return result
 
 

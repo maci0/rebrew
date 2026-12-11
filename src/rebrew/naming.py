@@ -559,7 +559,6 @@ def load_data(
         from rebrew.source.discovery import iter_source_strs
 
         unindexed: list[str] = []
-        known_statuses = KNOWN_STATUSES
         data_kinds = DATA_KINDS
         source_vas_add = source_vas.add
         for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree):
@@ -598,54 +597,13 @@ def load_data(
             for module, va, entry in rows:
                 if va < floor:
                     continue
-                eget = entry.get
-                kind = eget("kind", "FUNCTION")
+                kind = entry.get("kind", "FUNCTION")
                 kind_str = kind if type(kind) is str else str(kind)
                 if kind_str != "FUNCTION" and (
                     kind_str in data_kinds or kind_str.upper() in data_kinds
                 ):
                     continue
-                raw_size = eget("size")
-                if type(raw_size) is int:
-                    size_str = str(raw_size)
-                elif raw_size is None:
-                    size_str = "0"
-                else:
-                    try:
-                        size_str = str(as_metadata_int(raw_size))
-                    except ValueError, TypeError:
-                        size_str = "0"
-                raw_status = eget("status")
-                if raw_status is None:
-                    status_str = ""
-                elif type(raw_status) is str and raw_status in known_statuses:
-                    status_str = raw_status
-                else:
-                    status_str = canonical_status(str(raw_status))
-                blocker = eget("blocker", "")
-                raw_delta = eget("blocker_delta")
-                if raw_delta is None:
-                    delta_str = ""
-                elif type(raw_delta) is int:
-                    delta_str = str(raw_delta)
-                else:
-                    try:
-                        delta_str = str(as_metadata_int(raw_delta))
-                    except ValueError, TypeError:
-                        delta_str = ""
-                symbol = eget("symbol", "")
-                source = eget("source", "")
-                existing[va] = {
-                    "filename": rel_name,
-                    "size": size_str,
-                    "status": status_str,
-                    "module": module or "",
-                    "kind": kind_str,
-                    "blocker": blocker if type(blocker) is str else str(blocker),
-                    "blocker_delta": delta_str,
-                    "symbol": symbol if type(symbol) is str else str(symbol),
-                    "source": source if type(source) is str else str(source),
-                }
+                existing[va] = _row_from_raw(rel_name, module, entry)
                 covered_vas[va] = rel_name
                 if not target_key or module == module_name or _mod_key(module or "") == target_key:
                     source_vas_add(va)
