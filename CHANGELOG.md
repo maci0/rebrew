@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.21.0 (was 1.20.0): `TOOLCHAINS_RELEASE` is `1.21.0` and `TOOLCHAINS_MANIFEST_SHA256` is `55f3274dd8c13bc399243ac84008f2c8aac32f8a36bca2b8e421180e83a34df8`. `BUILTIN_TOOLCHAINS` gains `watcom-10.5-win16` (347, was 346): the full Watcom C/C++ 10.5 CD with WLINK, WLIB, WASM, WDISASM and the LIB286 runtime, run under wibo, with a measured smoke golden. `winworldpc.com` joins the trusted toolchain download hosts, since that release pins the CD from WinWorld.
 - **Breaking:** import `parse_int_literal` from `rebrew.utils` after its re-exports in BinSync importer, BinSync overlay, and catalog inventory were removed. Import `posix_child` from `rebrew.utils`, `config_path` from `rebrew.workspace.config`, and `metadata_store` from `rebrew.metadata.storage` instead of their former CMake helper modules.
 - **Breaking:** import `Insn` from `rebrew.binary.analysis` instead of the alignment module. `normalize_instruction` accepts an instruction carrying `mnemonic` and `op_str`.
 - **Breaking:** import `is_mz` and `is_ne` from `rebrew.formats.binary_loader`, `module_visible_to_target` from `rebrew.metadata.data`, and `obj_text_symbol_offsets` from `rebrew.data.layout`.

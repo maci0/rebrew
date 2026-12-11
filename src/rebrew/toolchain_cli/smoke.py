@@ -2396,6 +2396,13 @@ SMOKE_GOLDEN: dict[
         None,  # wcc embeds the source path (fixed /tmp/rebrew-smoke) but no
         # timestamp — fixed-workdir runs are byte-identical.
     ),
+    "watcom-10.5-win16": (
+        ["-fo=w.o", "t.c"],
+        "w.o",
+        "dfb683050145f2fdde8c1b1015f4c2695ee1efd2f2b030df828de4e6987779df",
+        "t.c",
+        None,
+    ),
     "delphi-1.0": (
         ["hello.dpr"],
         "hello.EXE",
