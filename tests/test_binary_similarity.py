@@ -546,12 +546,17 @@ class TestAggregateSimilarity:
             nb = math.sqrt(sum(v * v for v in hb.values()))
             cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
             cos = min(1.0, max(0.0, cos))
+            # Match score_matrix / _cosine: snap identical-histogram ulp dust.
+            if cos > 1.0 - 8 * 2.220446049250313e-16:
+                cos = 1.0
             raw = (
                 0.6 * cos * 100.0
                 + 0.2 * _ratio(sa["calls"], sb["calls"]) * 100.0
                 + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0
             )
-            return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
+            # Match score_matrix: bare floor, never round-then-floor (which
+            # lifts nextafter(95, 0) onto the --min-score cut).
+            return math.floor(raw * 1_000_000) / 1_000_000
 
         for _ in range(30):
             a = [sig() for _ in range(rng.randint(1, 9))]
@@ -595,12 +600,16 @@ class TestAggregateSimilarity:
             nb = math.sqrt(sum(v * v for v in hb.values()))
             cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
             cos = min(1.0, max(0.0, cos))
+            # Match score_matrix / _cosine: snap identical-histogram ulp dust.
+            if cos > 1.0 - 8 * 2.220446049250313e-16:
+                cos = 1.0
             raw = (
                 0.6 * cos * 100.0
                 + 0.2 * _ratio(clean_count(sa["calls"]), clean_count(sb["calls"])) * 100.0
                 + 0.2 * _ratio(clean_count(sa["branches"]), clean_count(sb["branches"])) * 100.0
             )
-            return math.floor(round(raw * 1_000_000, 6)) / 1_000_000
+            # Match score_matrix: bare floor, never round-then-floor.
+            return math.floor(raw * 1_000_000) / 1_000_000
 
         vals = [0, 1, 2, 5]
         pool = [
@@ -676,7 +685,12 @@ class TestAggregateSimilarity:
         want_idx = np.argmax(full, axis=1)
         want_scores = full[np.arange(rows), want_idx]
         assert np.array_equal(idx, want_idx)
-        assert np.array_equal(scores, want_scores)
+        # ``_best_matches`` leaves scores unfloored for the aggregate's
+        # Fraction path; ``score_matrix`` floors. Blocked vs full-matrix
+        # accumulation can differ by one ulp before the floor quantum, so
+        # compare within one millionth (the floor step) rather than bit-identical
+        # after a round that would also lift nextafter(95, 0) onto the cut.
+        assert np.allclose(scores, want_scores, rtol=0.0, atol=1e-6)
 
     def test_aggregate_blocked_rows_match_scalar_oracle(self) -> None:
         """Blocked ``aggregate_similarity`` equals the scalar oracle, lane for lane.

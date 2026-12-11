@@ -37,10 +37,18 @@ from rebrew.compare.instruction_clones import (
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
 MIN_CLUSTER_SIZE = 2
+
+#: A cosine this close to 1.0 is float noise from identical histograms
+#: (``sqrt(2)*sqrt(2)`` is 2.000...4, so ``2/norms`` lands a few ulp below
+#: 1.0). Snap like ``binary.cfg_ged``: without it, identical signatures
+#: score 99.999999 and a just-below-cut pair cannot be told from dust by
+#: flooring alone. An absolute 1e-12 snap would credit a one-instruction
+#: swap in a million-instruction body (true cosine 1 - 5e-13) as perfect.
+_COSINE_ONE_EPS = 8 * 2.220446049250313e-16
 
 
 _X86_32_JCC_MNEMS: tuple[str, ...] = (
@@ -347,7 +355,13 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     norm_b = math.sqrt(sum((c / scale_b) ** 2 for c in clean_b.values()))
     if not (norm_a > 0.0 and norm_b > 0.0):
         return 0.0
-    return min(1.0, max(0.0, dot / (norm_a * norm_b)))
+    cosine = min(1.0, max(0.0, dot / (norm_a * norm_b)))
+    # Identical histograms: norms are sqrt of a sum of squares, so the
+    # quotient sits a few ulp below 1.0; snap before weighting so a perfect
+    # match stays 100.0 after ``_floor_score`` (see ``_COSINE_ONE_EPS``).
+    if cosine > 1.0 - _COSINE_ONE_EPS:
+        return 1.0
+    return cosine
 
 
 def _unscale_cosine(scaled: float) -> float:
@@ -484,23 +498,18 @@ def _weighted_score(
 def _floor_score(score: float) -> float:
     """*score* floored to six decimals, like every gated percent in rebrew.
 
-    Rounding to nearest let a 94.99999996 through a ``>= 95.0`` gate as
-    95.0. The inner ``round(..., 6)`` absorbs float noise (a true 57.3
-    computes as 57299999.999... scaled) without crossing a real sixth
-    decimal, mirroring ``utils.floor_pct``.
+    ``floor(round(score * 1e6, 6)) / 1e6`` still lifts a share just below a
+    cut onto it: ``94.99999999999999`` (``nextafter(95, 0)``) rounds the
+    scaled value to ``95000000.0`` and a ``>= 95.0`` ``--min-score`` gate
+    then admits a below-cut pair. Floor the shortest-repr decimal instead
+    (:func:`rebrew.utils.floor_places`), which keeps that input at
+    ``94.999999`` and still preserves exact decimals such as ``57.3``.
 
-    A non-finite score reads as 0.0: ``math.floor`` raises on NaN/inf,
-    so a corrupt cosine/count term reaching here crashed the ranking
-    instead of scoring the pair as unrelated.
+    A non-finite or non-numeric score reads as 0.0: a corrupt cosine/count
+    term must score the pair as unrelated, not crash the ranking or emit
+    non-JSON floats.
     """
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        return 0.0
-    if isinstance(score, float) and not math.isfinite(score):
-        return 0.0
-    try:
-        return math.floor(round(score * 1_000_000, 6)) / 1_000_000
-    except OverflowError:
-        return 0.0
+    return floor_places(score, 6)
 
 
 def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:

@@ -436,6 +436,8 @@ class TestFindSimilarEdgeCases:
 
     def test_floor_score_nonfinite_reads_zero(self) -> None:
         """``math.floor`` on NaN/inf raises; a corrupt term must score 0."""
+        import math
+
         from rebrew.compare.similar import _floor_score
 
         assert _floor_score(float("nan")) == 0.0
@@ -443,6 +445,13 @@ class TestFindSimilarEdgeCases:
         assert _floor_score(-float("inf")) == 0.0
         assert _floor_score(True) == 0.0  # type: ignore[arg-type]
         assert _floor_score(57.3) == 57.3
+        # nextafter(95, 0) must stay below the --min-score 95 cut: the old
+        # floor(round(x*1e6, 6))/1e6 lifted it to 95.0 and admitted a
+        # below-cut pair.
+        just_below = math.nextafter(95.0, 0.0)
+        floored = _floor_score(just_below)
+        assert floored < 95.0
+        assert floored == 94.999999
 
 
 class TestDisasmSignatureIntConstants:

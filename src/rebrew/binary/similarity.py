@@ -60,9 +60,13 @@ lazy from rebrew.config import inventory_path_for
 
 log = logging.getLogger(__name__)
 
-#: Decimal places :func:`score_matrix` rounds to.  Deep enough to erase the
-#: float noise of the weighted sum, far above the 1 decimal shown in reports.
+#: Decimal places :func:`score_matrix` floors to.  Deep enough for the
+#: weighted sum, far above the 1 decimal shown in reports.
 _SCORE_NOISE_DECIMALS = 6
+
+#: A cosine this close to 1.0 is float noise from identical histograms
+#: (same constant as ``compare.similar._COSINE_ONE_EPS`` / ``cfg_ged``).
+_COSINE_ONE_EPS = 8 * 2.220446049250313e-16
 
 #: :func:`_count_agreement` gathers from a distinct-pair table only when the
 #: matrix has at least this many cells and each table cell serves at least
@@ -220,7 +224,13 @@ def _score_block(
     norms = np.multiply.outer(na_rows, nb)
     np.divide(block, norms, out=block, where=norms > 0)
     np.clip(block, 0.0, 1.0, out=block)
-    # Preserve operation order and rounding at the report's threshold edges.
+    # Identical histograms: ``sqrt(n)*sqrt(n)`` is not exact ``n``, so the
+    # cosine lands a few ulp below 1.0. Snap like compare.similar._cosine /
+    # cfg_ged before weighting; otherwise a perfect match scores 99.999999
+    # and the old round-then-floor papered over it by also lifting true
+    # just-below-95 scores onto the ``--min-score`` cut.
+    block[block > 1.0 - _COSINE_ONE_EPS] = 1.0
+    # Preserve operation order at the report's threshold edges.
     block *= 0.6
     block *= 100.0
     for left, right, ub_opt, ib_opt, pre_table, ia_opt in count_specs:
@@ -231,11 +241,12 @@ def _score_block(
         else:
             block += _count_agreement(left[rows], right)
     if round_floor:
-        # Floored like compare.similar._floor_score, so a just-below-95 score
-        # cannot pass ``--min-score`` 95. The inner round absorbs float noise
-        # (57.3 scales to 57299999.999...) without crossing a real sixth decimal.
+        # Floored like compare.similar._floor_score / utils.floor_places.
+        # Bare ``floor(x * 1e6)`` never lifts a just-below-cut share onto
+        # the cut (``nextafter(95, 0)`` stays 94.999999). Cosine snap above
+        # keeps identical pairs at exact 100.0 so this path no longer needs
+        # round-then-floor to recover them.
         block *= 10**_SCORE_NOISE_DECIMALS
-        np.round(block, 6, out=block)
         np.floor(block, out=block)
         block /= 10**_SCORE_NOISE_DECIMALS
 
