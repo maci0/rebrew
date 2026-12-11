@@ -238,6 +238,8 @@ def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
                 commands = msgspec.json.decode(raw.removeprefix(b"\xef\xbb\xbf"))
                 if type(commands) is not list:
                     raise CoverageInputError("invalid compile commands")
+                # Hundreds of units share one build directory; resolve it once.
+                dir_inside: dict[str, bool] = {}
                 for command in commands:
                     if type(command) is not dict or any(
                         type(command.get(key)) is not str
@@ -248,7 +250,13 @@ def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
                     ):
                         raise CoverageInputError("invalid compile command path")
                     directory = Path(command["directory"])
-                    if not directory.is_absolute() or not directory.resolve().is_relative_to(root):
+                    if not directory.is_absolute():
+                        raise CoverageInputError("compile directory escapes the snapshot")
+                    inside = dir_inside.get(command["directory"])
+                    if inside is None:
+                        inside = directory.resolve().is_relative_to(root)
+                        dir_inside[command["directory"]] = inside
+                    if not inside:
                         raise CoverageInputError("compile directory escapes the snapshot")
                     source = Path(command["file"])
                     if not source.is_absolute():

@@ -69,6 +69,10 @@ def _collect_documented_addresses(
         for index, line in enumerate(lines):
             if match := _HEADING.match(line):
                 heading = match.group(1).strip()
+            # Every _ADDRESS match carries a literal 0x/0X; skip the regex
+            # scan on lines that cannot match.
+            if "0x" not in line and "0X" not in line:
+                continue
             # Page rows need a unique sorted VA list; hits outside the page
             # only advance ``total``, so skip the set/sort there.
             collecting = total >= offset and (end is None or total < end)
