@@ -259,6 +259,10 @@ def _call_graph_boost(
         callers = caller_map.get(va)
         if callers and callers.issubset(cluster_vas):
             static_signals += 1
+            # Boost caps at two signals (10 hundredths); further hits cannot
+            # raise confidence, so stop walking the cluster early.
+            if static_signals >= 2:
+                break
 
     # Integer hundredths: 0.05 per signal, capped at 0.10 (10 hundredths).
     boost_hundredths = min(static_signals * 5, 10)

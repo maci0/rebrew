@@ -648,12 +648,11 @@ def check_W020_asm_dump(
         keys for keys, _ in headers if keys.get("KIND") in {"FUNCTION", "LIBRARY", "STUB"}
     ]
     if (
-        target_module_name
+        target_key
         and (rows or function_headers)
         and not selected_rows
         and not any(
-            preset_module_key(keys.get("MODULE", "")) == preset_module_key(target_module_name)
-            for keys in function_headers
+            preset_module_key(keys.get("MODULE", "")) == target_key for keys in function_headers
         )
     ):
         return
@@ -697,11 +696,10 @@ def check_W020_asm_dump(
                 if preloaded_provenance is not None
                 else load_source_provenance(metadata_dir)
             )
-            mod_key = preset_module_key(target_module_name)
             records = [
                 record
                 for record in source_records
-                if record.file == relative and record.module == mod_key
+                if record.file == relative and record.module == target_key
             ]
             if records:
                 if provenance_hashes_cache is not None and relative in provenance_hashes_cache:
@@ -760,8 +758,7 @@ def check_W020_asm_dump(
         own_headers = [
             keys
             for keys in definition_headers
-            if not target_module_name
-            or preset_module_key(keys.get("MODULE", "")) == preset_module_key(target_module_name)
+            if not target_key or preset_module_key(keys.get("MODULE", "")) == target_key
         ]
         # Edition branches can define the same C name with different bodies.
         # A foreign definition's anchors take precedence over name-only rows.

@@ -784,12 +784,14 @@ def load_layout(
     dict[int, tuple[str, str]],
     dict[int, int],
     dict[tuple[str, int], dict[str, Any]],
+    dict[tuple[str, int], dict[str, Any]],
 ]:
-    """Return ``(va_to_file, va_to_name, va_to_flags, va_to_flagsets, va_to_size, data)``.
+    """Return ``(va_to_file, va_to_name, va_to_flags, va_to_flagsets, va_to_size, data, functions)``.
 
     *sources* is the target's already-discovered source list; the walk runs
-    only when a caller has none.  *data* is the read-only data-metadata
-    snapshot the walk already loaded, so hygiene lanes can reuse it.
+    only when a caller has none.  *data* and *functions* are the read-only
+    metadata snapshots the walk already loaded, so hygiene lanes can reuse
+    them without a second store parse.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -830,7 +832,7 @@ def load_layout(
             if entry.cflags or entry.toolchain:
                 flagsets[entry.va] = (entry.toolchain, entry.cflags)
             sizes[entry.va] = entry.size
-    return va_to_file, names, flags, flagsets, sizes, data_entries
+    return va_to_file, names, flags, flagsets, sizes, data_entries, function_entries
 
 
 @contextmanager
@@ -854,14 +856,15 @@ def _collect_hygiene(
     sources: Sequence[Path] | None = None,
     scanned: Sequence[Path] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[Recommendation]:
     """Run the cheap hygiene lanes; a failing lane logs a warning and adds nothing.
 
     *sources* is the target's already-discovered source list and *scanned* the
     unfiltered walk it came from. Every lane reads the same tree, so the walk
-    runs once instead of once per lane.  *data_entries* is an optional
-    read-only data-metadata snapshot (from :func:`load_layout`) so lint and
-    data-status do not re-parse the store.
+    runs once instead of once per lane.  *data_entries* and *function_entries*
+    are optional read-only metadata snapshots (from :func:`load_layout`) so
+    lint and data-status do not re-parse the stores.
     """
 
     if sources is None:
@@ -870,6 +873,8 @@ def _collect_hygiene(
     names = names or {}
     #: Prefer the caller's snapshot; lint fills this when it has to load.
     shared_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = data_entries
+    #: Prefer the caller's slim function snapshot; lint loads slim when absent.
+    shared_function_metadata: dict[tuple[str, int], dict[str, Any]] | None = function_entries
     #: Source bodies shared by twins and missing-externs: both lanes walk the
     #: same tree, and a cold extern stamp cache would otherwise re-read every
     #: file twins just opened.
@@ -937,10 +942,13 @@ def _collect_hygiene(
 
         # The batch form of this lane reads both stores once. Done per file it
         # deep-copies the whole data table and re-resolves every retirement
-        # path for each source, which is O(files × store size).
+        # path for each source, which is O(files × store size). Prefer the
+        # slim snapshot load_layout already paid for (same as batch lint).
         metadata_dir = cfg.metadata_dir
         resolved_meta = resolved_path(metadata_dir)
-        preloaded_metadata = load_metadata(metadata_dir, deepcopy=False)
+        if shared_function_metadata is None:
+            shared_function_metadata = load_metadata(metadata_dir, deepcopy=False, slim=True)
+        preloaded_metadata = shared_function_metadata
         if shared_data_metadata is None:
             shared_data_metadata = load_data_metadata(metadata_dir, deepcopy=False)
         preloaded_data_metadata = shared_data_metadata
@@ -1262,7 +1270,9 @@ def main(
 
     tree = scan_files(cfg.reversed_dir)
     sources = iter_sources(cfg.reversed_dir, cfg, scanned=tree)
-    va_to_file, names, va_flags, va_flagsets, va_sizes, data_doc = load_layout(cfg, sources)
+    va_to_file, names, va_flags, va_flagsets, va_sizes, data_doc, function_doc = load_layout(
+        cfg, sources
+    )
     recs = flag_conflicts(
         recommend_layout(clusters, va_to_file, min_confidence=min_confidence), va_flags
     )
@@ -1281,6 +1291,7 @@ def main(
             sources=sources,
             scanned=tree,
             data_entries=data_doc,
+            function_entries=function_doc,
         )
     )
     unmatched = sum(
