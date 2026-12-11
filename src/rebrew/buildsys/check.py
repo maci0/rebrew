@@ -955,6 +955,10 @@ def _check_file_api(
     cc = parse_compile_commands(build_dir)
 
     # Cross-check generated compile rules against the authoritative File API record.
+    # With neither record present there is nothing to agree with: fabricating
+    # ``checked = len(order)`` read the File API as agreeing with itself, so a
+    # hand-edited Makefile tree passed. Refuse; ``check`` routes such trees to
+    # the legacy build.make/flags.make comparison instead.
     if build_ninja.is_file():
         checked, drift = _ninja_flag_drift(build_ninja, sources_map, root)
     elif cc is not None:
@@ -971,13 +975,25 @@ def _check_file_api(
                 if token not in known:
                     drift.append({"obj": obj_name, "flag": token})
     else:
-        checked = len(order)
-
-    if checked == 0 and build_ninja.is_file():
         return _check_result(
             "not-configured",
             0,
-            f"no source in {build_ninja} matches the CMake File API codemodel in {build_dir}"
+            f"CMake File API codemodel in {build_dir} has no compile record"
+            " (no build.ninja or compile_commands.json) to check against -- re-run the configure step",
+        )
+
+    # Zero matched on either cross-check is the same silent pass: the records
+    # exist but name none of the File API sources (stale or foreign tree).
+    if checked == 0:
+        against = (
+            str(build_ninja)
+            if build_ninja.is_file()
+            else str(build_dir / "compile_commands.json")
+        )
+        return _check_result(
+            "not-configured",
+            0,
+            f"no source in {against} matches the CMake File API codemodel in {build_dir}"
             " -- re-run the configure step",
         )
     if drift:
@@ -1158,7 +1174,18 @@ def check(
     """
     api = parse_cmake_file_api(build_dir)
     if api is not None:
-        return _check_file_api(build_dir, api, project_root, objects=objects)
+        # A Makefile tree carries File API reply files too, but its compile
+        # rules live in build.make/flags.make, not build.ninja or
+        # compile_commands.json. Route it there rather than refusing: the
+        # File API path can only cross-check records this tree does not have.
+        has_flags_make = any(
+            (d / "flags.make").is_file()
+            for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
+        )
+        if has_flags_make and not (build_dir / "build.ninja").is_file():
+            pass
+        else:
+            return _check_file_api(build_dir, api, project_root, objects=objects)
 
     # Every compile target of the Makefile generator has a flags.make; utility
     # targets have only build.make.

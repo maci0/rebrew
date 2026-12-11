@@ -12,7 +12,6 @@ Resolve the layout package, binary paths and image base from project config.
 from __future__ import annotations
 
 lazy import bisect
-lazy import contextlib
 lazy import json
 lazy from pathlib import Path
 lazy from typing import Any
@@ -431,13 +430,25 @@ def main(
     if meta is not None:
         for name in FIXER_ORDER:
             before = bytes(patched)
-            with contextlib.suppress(ValueError):
+            # A failed re-parse must not silently reuse stale geometry: the
+            # residue figure would then measure a patch at pre-rewrite
+            # offsets. Name it on this fixer's row (and the console line)
+            # so the verdict says it decides nothing about the current layout.
+            stale_geometry = False
+            try:
                 info_b = binary_info_from_bytes(bytes(patched), built_path)
+            except ValueError:
+                stale_geometry = True
             try:
                 report = FIXERS[name](patched, meta, info_b)
             except ValueError as exc:
                 # A part-fixed image is neither the link nor the postlink output.
                 error_exit(f"postlink fixer {name} failed: {exc}", json_mode=json_output)
+            if stale_geometry:
+                report.messages.append(
+                    "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
+                    "geometry -- result decides nothing about the current layout"
+                )
             report.changed = before != patched
             result = report.as_dict()
             changed_sections = {}
