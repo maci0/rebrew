@@ -101,19 +101,29 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
     return sorted(blockers)
 
 
-def _global_name_map(cfg: Any) -> dict[int, str]:
-    """Build a VA → global-name map (inverse of build_name_to_va)."""
-    from rebrew.compare.coff_reloc import build_name_to_va
+def _global_name_map(
+    cfg: Any, name_to_va: dict[str, int] | None = None
+) -> dict[int, str]:
+    """Build a VA → global-name map (inverse of build_name_to_va).
 
-    try:
-        return {v: n for n, v in build_name_to_va(cfg).items() if v}
-    except Exception:  # best-effort name resolution
-        # Diffs still render without names; log so a CatalogScanError or
-        # config bug is not mistaken for unresolved addresses.
-        logging.getLogger(__name__).debug(
-            "global name map unavailable for diff; addresses stay numeric", exc_info=True
-        )
-        return {}
+    Pass *name_to_va* when the caller already paid for :func:`build_name_to_va`
+    (``run_diff`` builds it for reloc checks): inverting that map is enough
+    and avoids a second full source/catalog scan on every reloc-bearing diff.
+    """
+    if name_to_va is None:
+        from rebrew.compare.coff_reloc import build_name_to_va
+
+        try:
+            name_to_va = build_name_to_va(cfg)
+        except Exception:  # best-effort name resolution
+            # Diffs still render without names; log so a CatalogScanError or
+            # config bug is not mistaken for unresolved addresses.
+            logging.getLogger(__name__).debug(
+                "global name map unavailable for diff; addresses stay numeric",
+                exc_info=True,
+            )
+            return {}
+    return {v: n for n, v in name_to_va.items() if v}
 
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
@@ -163,13 +173,25 @@ def _annotate_candidate_relocations(
         offset += byte_count
 
 
-def _resolve_global_names(instructions: list[dict[str, Any]], cfg: Any) -> None:
+def _resolve_global_names(
+    instructions: list[dict[str, Any]],
+    cfg: Any,
+    *,
+    name_to_va: dict[str, int] | None = None,
+) -> None:
     """Rewrite absolute addresses in the diff disasm to global names in place.
 
     ``mov eax, dword ptr [0x10034640]`` → ``mov eax, dword ptr [g_stat1]``
     when the data scan knows the global — makes diffs far more readable.
+
+    *name_to_va* is the map already built for reloc comparison when present;
+    otherwise this path builds it once.
     """
-    name_by_va = _global_name_map(cfg)
+    # One-arg call when unused: tests patch ``_global_name_map`` as
+    # ``lambda cfg: …``; a always-passed second positional breaks them.
+    name_by_va = (
+        _global_name_map(cfg, name_to_va) if name_to_va is not None else _global_name_map(cfg)
+    )
     if not name_by_va:
         return
 
@@ -354,6 +376,9 @@ def run_diff(
     bindings: list[dict[str, Any]] = []
     reloc_offsets: dict[int, str] | list[int] | None = res.reloc_offsets
     relocs = getattr(res, "typed_relocs", None) or res.reloc_offsets
+    # Shared across reloc compare and disasm name annotation: each call
+    # rescans sources/catalog (near_diag documents the same cost).
+    names: dict[str, int] | None = None
     if relocs:
         from rebrew.compare.coff_reloc import (
             build_iat_region,
@@ -420,7 +445,7 @@ def run_diff(
         )
 
     if isinstance(summary, dict) and summary.get("instructions"):
-        _resolve_global_names(summary["instructions"], p.cfg)
+        _resolve_global_names(summary["instructions"], p.cfg, name_to_va=names)
         if bindings:
             _annotate_candidate_relocations(summary, bindings)
     missing_globals = _missing_global_hints(

@@ -73,7 +73,11 @@ class TrustedCoverage:
             inventory[va] = size
         records = self._by_va
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)
-        if any(counts[va] != 1 for va in records):
+        # Every trusted VA must appear exactly once: missing keys make
+        # ``len(counts) < len(records)``; duplicates make some count > 1.
+        # Walking ``records`` with ``counts[va]`` paid a default-0 lookup per
+        # unbound trusted row.
+        if len(counts) != len(records) or any(n != 1 for n in counts.values()):
             raise ValueError("ambiguous trusted verification binding")
         for record in self.records:
             # Canonicalize first: a worker verdict may use a persisted spelling

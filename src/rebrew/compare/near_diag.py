@@ -52,12 +52,17 @@ def _diagnose_one(
     name_to_va: dict[str, int] | None = None,
     pending: list[dict[str, Any]] | None = None,
     *,
+    iat_region: frozenset[int] | None = None,
     explain_defs: bool = False,
 ) -> dict[str, Any]:
     """Compile and classify ONE function; returns the analysis result.
 
     *name_to_va* is the ``build_name_to_va`` map; batch mode builds it once
     and passes it in, since building it rescans every source.
+
+    *iat_region* is the ``build_iat_region`` set; batch mode builds it once
+    too. Each call otherwise re-stats the binary for the cache key even when
+    the memo hits.
 
     When *pending* is given, a BLOCKER verdict appends one STATUS update
     carrying the blocker field instead of writing the store; the caller
@@ -114,6 +119,8 @@ def _diagnose_one(
     if coff_relocs:
         if name_to_va is None:
             name_to_va = build_name_to_va(cfg)
+        if iat_region is None:
+            iat_region = build_iat_region(cfg)
         cmp_obj = compiled_bytes
         cmp_tgt = target_bytes
         if len(cmp_obj) > len(cmp_tgt):
@@ -127,7 +134,7 @@ def _diagnose_one(
                 coff_relocs,
                 name_to_va=name_to_va,
                 section_va=va_int,
-                iat_region=build_iat_region(cfg),
+                iat_region=iat_region,
             )
             reloc_offsets = set(valid_relocs)
 
@@ -277,9 +284,12 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     if not json_output:
         console.print(f"\n[bold]Diagnosing {len(candidates)} candidate function(s)[/bold]\n")
 
-    from rebrew.compare.coff_reloc import build_name_to_va
+    from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
 
     name_to_va = build_name_to_va(cfg, annotations=all_annos)
+    # One IAT set for the batch: build_iat_region otherwise re-stats the
+    # binary on every candidate for the lru_cache key.
+    iat_region = build_iat_region(cfg)
     classified = 0
     failed = 0
     results: list[dict[str, Any]] = []
@@ -311,6 +321,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
                 dry_run,
                 name_to_va=name_to_va,
                 pending=pending,
+                iat_region=iat_region,
             )
         except _DiagnoseError as e:
             failed += 1
