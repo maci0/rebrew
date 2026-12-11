@@ -487,11 +487,25 @@ repos:
       # The cost verdict stays opt-in outside CI/`make all`
       # (C_COMPILE_REQUIRE_VERDICT unset), so a host without gcc/cc or
       # json-c names SKIPPED-c-compile-cost instead of failing the push.
+      # The three compile modes match too, for the same reason:
+      # c-unoptimized-check (-O0), c-optimized-check (-O2 shipped flags)
+      # and c-sanitizer-check (ASan/UBSan) each compile every shipped
+      # source `find src -name '*.c'` derives, so a shipped .c/.h edit
+      # that only breaks -O2 fortify or the -O1 sanitizer build passed
+      # every local hook (format/tidy/cost never compile those modes)
+      # while CI's lint job caught it after push. Each warns-and-skips
+      # without cc/gcc/pkg-config/json-c, naming SKIPPED-c-* instead of
+      # failing the push; CI installs them, so the skip cannot hold
+      # there. A .clang-format-only edit pays only the cheap format
+      # gate plus these compiles, never a second full `make check` run.
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
           bash -c 'make --no-print-directory clang-format-check &&
           make --no-print-directory clang-tidy-check &&
+          make --no-print-directory c-unoptimized-check &&
+          make --no-print-directory c-optimized-check &&
+          make --no-print-directory c-sanitizer-check &&
           make --no-print-directory c-compile-cost' --
         language: system
         pass_filenames: false

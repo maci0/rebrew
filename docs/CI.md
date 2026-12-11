@@ -67,8 +67,11 @@ the lint job runs directly. It does not install `clang-format` or
   and `make c-compile-cost` (blocks >25% CPU growth of each shipped C source
   over its same-run baseline copy; refuses unpaired sources and a short
   source×mode row set). `make all` owns the three compile modes
-  and the cost gate; `make check` runs only format/tidy, so a push compiles
-  shipped C once per mode (lint job), not again in pre-commit.
+  and the cost gate; `make check` runs format/tidy and (through the
+  clang-config hook) the three compile modes on a shipped C/tool/baseline
+  edit, so a local break fails before push; CI's lint job compiles each
+  mode once and the pre-commit job skips the hook, so a push still pays
+  one compile per mode, not two.
 - Help and shell-output assertions use fixed terminal settings:
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin does the same for `uv run --frozen pytest`.

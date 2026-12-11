@@ -6945,6 +6945,18 @@ unshare() {
         hook = hooks["clang-config"]
         assert "make --no-print-directory clang-format-check" in hook["entry"]
         assert "make --no-print-directory clang-tidy-check" in hook["entry"]
+        # The three compile modes judge the same shipped set format/tidy
+        # derive: a .c/.h edit breaking only -O2 fortify or -O1 ASan/UBSan
+        # passed every local hook while CI's lint job caught it, since
+        # format/tidy/cost never compile those modes. Each warns-and-skips
+        # without cc/gcc/pkg-config/json-c (SKIPPED-c-*), so the hook
+        # still passes a host without them while CI installs them.
+        for mode in (
+            "make --no-print-directory c-unoptimized-check",
+            "make --no-print-directory c-optimized-check",
+            "make --no-print-directory c-sanitizer-check",
+        ):
+            assert mode in hook["entry"], mode
         # Shipped .c/.h edits trigger the hook too: the shipped C
         # sources are in the files list, and both gates derive their
         # set from `find src -name '*.c'`, so a C edit reformatting or

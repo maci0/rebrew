@@ -2045,7 +2045,11 @@ c-sanitizer-check:
 # clang-config hook on a .clang-format/.clang-tidy edit (and through
 # `make all` / the CI lint job otherwise), never as prerequisites here:
 # a prerequisite would pay each gate twice on a config edit and judge
-# the shipped C on every unrelated edit.
+# the shipped C on every unrelated edit. The hook likewise runs the
+# three compile modes on a shipped C/tool/baseline edit (each
+# warns-and-skips without cc/gcc), so a -O2/-O1-only break fails
+# locally; `check` itself still prerequisites none of them, so a
+# `make all && make check` sequence pays each mode once.
 check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-gcc warn-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
@@ -2060,7 +2064,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if [ "$$missing" ]; then \
 	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise pytest and 'make idempotency-check' to exercise idempotency-check)"; \
 	fi; \
-	echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check (not run by 'make check'; lint job and 'make all' own them)"; \
+	echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check (not run by 'make check'; the clang-config hook runs them on C/tool/baseline edits, and the lint job and 'make all' own them)"; \
 	echo "SKIPPED-c-compile-cost: c-compile-cost verdict (not run by 'make check' itself; the clang-config hook runs it on C/tool/baseline edits, and the lint job and 'make all' own the required verdict)"; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
