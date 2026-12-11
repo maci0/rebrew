@@ -30,6 +30,7 @@ lazy from rebrew.ghidra.client import (
 )
 lazy from rebrew.utils import (
     atomic_write_text,
+    available_cpus,
     c_comment_safe,
     console,
     strip_generated_timestamp,
@@ -521,7 +522,9 @@ def pull_data(
         from concurrent.futures import ThreadPoolExecutor
 
         if pending:
-            workers = min(_GET_DATA_WORKERS, len(pending))
+            # Cap at the CPUs this process may run on (affinity-aware):
+            # a pinned process must not spawn fetch threads past its cores.
+            workers = min(_GET_DATA_WORKERS, len(pending), available_cpus())
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 fetched = list(pool.map(_fetch_data, enumerate(pending)))
             request_id += len(pending)

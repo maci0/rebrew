@@ -692,3 +692,82 @@ class TestPullDataThreadedFetch:
         header = (tmp_path / "rebrew_globals.h").read_text(encoding="utf-8")
         for sym in symbols:
             assert f"extern int {sym['name']};" in header
+
+    def test_pool_caps_at_available_cpus_and_runs_each_once(
+        self, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        """The fetch pool must not exceed the CPUs this process may run on.
+
+        ``pull_data`` sizes its pool from ``utils.available_cpus``
+        (affinity-aware), capped at ``_GET_DATA_WORKERS``. A pinned
+        process (one CPU) must run a one-worker pool yet still fetch
+        every symbol exactly once — dropping the cap would spawn eight
+        threads on one core, and a dropped job would lose a global.
+        """
+        import concurrent.futures
+        import threading
+
+        import rebrew.ghidra.commands as cmds
+
+        symbols = [
+            {"name": f"g_sym{i}", "address": f"0x004030{i:02x}", "isFunction": False}
+            for i in range(9)
+        ]
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+
+        def _fetch_raw(
+            client: Any,
+            endpoint: str,
+            tool_name: str,
+            arguments: dict[str, Any],
+            request_id: int,
+            session_id: str = "",
+        ) -> Any:
+            _ = client, endpoint, session_id
+            if tool_name == "get-symbols-count":
+                return {"count": len(symbols)}
+            if tool_name == "get-symbols":
+                return symbols
+            if tool_name == "get-data":
+                addr = str(arguments["addressOrSymbol"])
+                with seen_lock:
+                    seen.append(addr)
+                return {
+                    "address": addr,
+                    "dataType": "int",
+                    "length": 4,
+                    "symbolName": next(s["name"] for s in symbols if s["address"] == addr),
+                }
+            raise AssertionError(f"unexpected tool call: {tool_name}")
+
+        max_workers_seen: list[int] = []
+        real_pool = concurrent.futures.ThreadPoolExecutor
+
+        class _RecordingPool(real_pool):  # type: ignore[misc, valid-type]
+            def __init__(self, max_workers: int = 1, **kw: Any) -> None:
+                max_workers_seen.append(max_workers)
+                super().__init__(max_workers=max_workers, **kw)
+
+        _mock_httpx(monkeypatch)
+        monkeypatch.setattr(
+            "rebrew.ghidra.commands.init_mcp_session", lambda client, endpoint: "session-1"
+        )
+        monkeypatch.setattr("rebrew.ghidra.commands.fetch_mcp_tool_raw", _fetch_raw)
+        monkeypatch.setattr(cmds, "available_cpus", lambda: 1)
+        monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                reversed_dir=tmp_path,
+                target_binary=tmp_path / "target.exe",
+                format="pe",
+            ),
+        )
+        pull_data(cfg, "http://localhost:8080/mcp/message", "/target.exe", False)
+
+        assert max_workers_seen == [1]
+        assert sorted(seen) == sorted(s["address"] for s in symbols)
+        assert len(seen) == len(set(seen)) == len(symbols)
+        # Planted fault: dropping the first job must fail the every-job compare.
+        assert sorted(seen) != sorted(s["address"] for s in symbols[1:])
