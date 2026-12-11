@@ -667,7 +667,14 @@ def _write_page(
 
 def _owned_report_name(name: str) -> str | None:
     """Return the page name for an owned file or its sidecar, else ``None``."""
-    base = name.removesuffix(".gz").removesuffix(".br").removesuffix(".zst")
+    base = name
+    # Strip every trailing compression suffix (``.gz.br`` / ``.br.zst``): a
+    # page re-encoded under a new codec can carry a double suffix, and a
+    # single ``removesuffix`` chain prunes only one order, leaving the
+    # stale double-suffixed sidecar owned-but-unpruned forever. Loop until
+    # no suffix matches; a non-owned base still fails the fullmatch.
+    while base.endswith((".gz", ".br", ".zst")):
+        base = base.rsplit(".", 1)[0]
     if _OWNED_REPORT_FILE.fullmatch(base):
         return base
     return None

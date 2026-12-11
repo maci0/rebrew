@@ -2999,6 +2999,7 @@ class TestInterruptiblePool:
             assert started.wait(timeout=5)
             raise KeyboardInterrupt
         # Reached without waiting out the 5 s the workers were told to hold.
+        assert ex.workers_stopped is False
         release.set()
 
     def test_clean_exit_waits_and_collects_results(self) -> None:
@@ -3006,6 +3007,7 @@ class TestInterruptiblePool:
 
         with interruptible_pool(3) as ex:
             assert sorted(ex.map(lambda i: i * 2, range(4))) == [0, 2, 4, 6]
+        assert ex.workers_stopped is True
 
     def test_worker_count_clamped_to_affinity(self, monkeypatch: Any) -> None:
         """A non-positive count clamps to one worker, never ``max_workers=0``."""

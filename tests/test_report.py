@@ -1704,6 +1704,21 @@ class TestSiteDataKinds:
             _write_page(tmp_path / "page.html", "x", kinds, {})
         assert not (tmp_path / "page.html").exists()
 
+    def test_prune_strips_every_codec_suffix(self, tmp_path: Path) -> None:
+        """A double-suffixed sidecar (``.gz.br``) is owned and pruned."""
+        from rebrew.coverage.report import _owned_report_name, _prune_stale_report_files
+
+        assert _owned_report_name("index.html.gz.br") == "index.html"
+        assert _owned_report_name("index.html.br.zst") == "index.html"
+        assert _owned_report_name("keep.txt.gz") is None
+        assert _owned_report_name("index.html.gz.txt") is None
+        (tmp_path / "index.html").write_text("stale", encoding="utf-8")
+        (tmp_path / "index.html.gz.br").write_text("stale", encoding="utf-8")
+        (tmp_path / "graph.html").write_text("kept", encoding="utf-8")
+        (tmp_path / "keep.txt").write_text("kept", encoding="utf-8")
+        _prune_stale_report_files(tmp_path, {"graph.html"})
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["graph.html", "keep.txt"]
+
 
 def _site_snapshot(site: Path) -> dict[str, bytes]:
     return {p.name: p.read_bytes() for p in sorted(site.iterdir()) if p.is_file()}

@@ -68,7 +68,7 @@ import re
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, override
+from typing import IO, TYPE_CHECKING, Any, Self, override
 lazy import signal
 lazy import stat
 lazy import subprocess
@@ -3990,8 +3990,52 @@ def context_thread_pool(max_workers: int) -> ContextThreadPoolExecutor:
     return ContextThreadPoolExecutor(max_workers=max_workers)
 
 
+class InterruptiblePool:
+    """An interruptible pool whose exit reports whether its workers stopped.
+
+    ``ThreadPoolExecutor`` shutdown on an exception path leaves in-flight
+    workers running (see :func:`interruptible_pool`); a caller that then
+    deletes files those workers are still reading or writing races them.
+    ``workers_stopped`` is set only once every future has drained, so the
+    caller can gate deletion (temp dirs, batch outputs) on it and leave
+    the paths to the atexit sweep otherwise. Delegates ``submit`` / ``map``
+    / ``shutdown`` to the wrapped executor so existing call sites are
+    unchanged; ``__enter__`` returns ``self`` (the wrapper), not the raw
+    executor.
+    """
+
+    def __init__(self, max_workers: int) -> None:
+        self.executor = ContextThreadPoolExecutor(max_workers=max(1, max_workers))
+        self._max_workers = max(1, max_workers)
+        self.workers_stopped = False
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        """Submit *fn* (delegated to the wrapped executor)."""
+        return self.executor.submit(fn, *args, **kwargs)
+
+    def map(self, fn: Callable[..., Any], *iterables: Any, **kwargs: Any) -> Any:
+        """Map *fn* over *iterables* (delegated to the wrapped executor)."""
+        return self.executor.map(fn, *iterables, **kwargs)
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        """Shut the wrapped executor down (delegated)."""
+        self.executor.shutdown(wait=wait, cancel_futures=cancel_futures)
+        if wait:
+            self.workers_stopped = True
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if exc[0] is None:
+            self.executor.shutdown(wait=True)
+            self.workers_stopped = True
+        else:
+            self.executor.shutdown(wait=False, cancel_futures=True)
+
+
 @contextlib.contextmanager
-def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadPoolExecutor]:
+def interruptible_pool(max_workers: int) -> Generator[InterruptiblePool]:
     """A worker pool whose exit does not block on a BaseException.
 
     ``ThreadPoolExecutor.__exit__`` calls ``shutdown(wait=True)``, so a
@@ -4005,6 +4049,9 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
     On an exception the queued-but-unstarted work is cancelled and the
     in-flight workers are left to finish on their own (the interpreter
     joins them at exit); the pool is still shut down on a clean exit.
+    Yielded as an :class:`InterruptiblePool` whose ``workers_stopped``
+    flag is set only on a clean exit, so a caller deleting worker paths
+    after an interrupt can tell the workers are gone.
 
     A non-positive count clamps to one worker (a CLI ``--jobs 0`` bypasses
     config validation). Affinity capping of the *default* lives in
@@ -4013,15 +4060,9 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
     combos in flight, most blocked on a compiler subprocess) legitimately
     exceed the core count, so this pool does not second-guess it.
     """
-    clamped = max(1, max_workers)
-    executor = ContextThreadPoolExecutor(max_workers=clamped)
-    try:
-        yield executor
-    except BaseException:
-        executor.shutdown(wait=False, cancel_futures=True)
-        raise
-    else:
-        executor.shutdown(wait=True)
+    pool = InterruptiblePool(max_workers)
+    with pool:
+        yield pool
 
 
 #: Repo-local git settings that can make git execute a program, pinned empty
