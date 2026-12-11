@@ -80,7 +80,7 @@ def _assert_package_round_trip(meta: LayoutMetadata) -> None:
     """Pair across persistence: write then read returns the same layout."""
     with tempfile.TemporaryDirectory() as tmp:
         pkg = Path(tmp)
-        write_package(meta, pkg, fmt_toml=lambda m: fmt_layout_toml(m, [], []))
+        write_package(meta, pkg, fmt_toml=lambda m: fmt_layout_toml(m, []))
         loaded = load_package(pkg)
         assert loaded.header == meta.header
         assert loaded.iat == meta.iat

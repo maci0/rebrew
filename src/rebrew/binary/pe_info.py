@@ -263,11 +263,6 @@ def _text(value: Any) -> str:
     return str(value)
 
 
-def _flag(value: Any) -> bool:
-    """Truthiness of a LIEF boolean, false for a missing attribute."""
-    return bool(value)
-
-
 # ---------------------------------------------------------------------------
 # Payload builders
 # ---------------------------------------------------------------------------
@@ -475,7 +470,7 @@ def _pe_payload(pe: Any, path: Path, size: int, arch: str) -> dict[str, object]:
         "security": checklist,
         "security_score": _security_score(checklist),
         "flags_summary": [
-            label for key, label in _SECURITY_FLAG_LABELS if _flag(security.get(key))
+            label for key, label in _SECURITY_FLAG_LABELS if security.get(key)
         ],
         "exports": exports,
         "export_count": len(exports),
@@ -745,9 +740,9 @@ def _elf_bits(header: Any) -> int | None:
 
 def _macho_bits(header: Any) -> int | None:
     """32 or 64 from the Mach-O header, or ``None`` when unknown."""
-    if _flag(getattr(header, "is_64bit", None)):
+    if getattr(header, "is_64bit", None):
         return 64
-    if _flag(getattr(header, "is_32bit", None)):
+    if getattr(header, "is_32bit", None):
         return 32
     return None
 
@@ -861,7 +856,7 @@ def _exports(pe: Any) -> list[dict[str, object]]:
     image_base = _to_int(getattr(getattr(pe, "optional_header", None), "imagebase", 0)) or 0
     entries: list[dict[str, object]] = []
     for entry in _safe_list(export, "entries"):
-        forwarded = _flag(getattr(entry, "is_forwarded", None))
+        forwarded = bool(getattr(entry, "is_forwarded", None))
         forwarder = forwarder_target(entry) if forwarded else None
         address = _to_int(getattr(entry, "address", None))
         entries.append(
@@ -1085,7 +1080,7 @@ def _rich_header(pe: Any) -> dict[str, object]:
     ``entries`` appear only when LIEF parsed them.
     """
     rich = getattr(pe, "rich_header", None)
-    present = rich is not None or _flag(getattr(pe, "has_rich_header", None))
+    present = rich is not None or bool(getattr(pe, "has_rich_header", None))
     payload: dict[str, object] = {"present": present}
     if rich is None:
         return payload
@@ -1107,7 +1102,7 @@ def _rich_header(pe: Any) -> dict[str, object]:
 
 def _presence(pe: Any) -> dict[str, bool]:
     """Presence of the TLS, load-config, resource, reloc, export, import dirs."""
-    present = {key: _flag(getattr(pe, attr, None)) for key, attr in _PRESENCE_ATTRS}
+    present = {key: bool(getattr(pe, attr, None)) for key, attr in _PRESENCE_ATTRS}
     if _load_config(pe) is not None:
         present["load_config"] = True
     return present

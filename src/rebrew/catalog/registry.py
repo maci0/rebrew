@@ -49,7 +49,6 @@ def _new_registry_entry(
     va: int,
     cfg: ProjectConfig | None,
     *,
-    is_export: bool = False,
     iat_thunks: frozenset[int] = frozenset(),
 ) -> RegistryEntry:
     """Create a default registry entry for *va*.
@@ -63,7 +62,7 @@ def _new_registry_entry(
         size_by_tool={},
         list_name="",
         is_thunk=va in iat_thunks,
-        is_export=is_export or (va in cfg.dll_exports if cfg else False),
+        is_export=va in cfg.dll_exports if cfg else False,
         canonical_size=0,
         size_reason="none",
     )
@@ -74,8 +73,6 @@ def _entry_for(
     va: int,
     cfg: ProjectConfig | None,
     iat_thunks: frozenset[int],
-    *,
-    is_export: bool = False,
 ) -> RegistryEntry:
     """The entry for *va*, created on first sight.
 
@@ -83,9 +80,7 @@ def _entry_for(
     """
     entry = registry.get(va)
     if entry is None:
-        entry = registry[va] = _new_registry_entry(
-            va, cfg, is_export=is_export, iat_thunks=iat_thunks
-        )
+        entry = registry[va] = _new_registry_entry(va, cfg, iat_thunks=iat_thunks)
     return entry
 
 
@@ -274,7 +269,7 @@ def build_function_registry(
 
     # --- Exports ---
     for va in exports:
-        entry = _entry_for(registry, va, cfg, iat_thunks, is_export=True)
+        entry = _entry_for(registry, va, cfg, iat_thunks)
         if "exports" not in entry["detected_by"]:
             entry["detected_by"].append("exports")
 

@@ -194,9 +194,10 @@ def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | No
     )
 
 
-def _collect_spans(node: Any, raw: bytes, *, inside_pp: bool, acc: list[SourceSpan]) -> None:
+def _collect_spans(node: Any, raw: bytes, acc: list[SourceSpan]) -> None:
     # Nested ``#if`` blocks are as deep as the file makes them, so no frame per level.
-    walk_tree((node, inside_pp), lambda item: _span_step(item[0], raw, item[1], acc))
+    # Top-level children start outside any conditional region.
+    walk_tree((node, False), lambda item: _span_step(item[0], raw, item[1], acc))
 
 
 def _span_step(
@@ -272,7 +273,7 @@ def source_layout(text: str) -> tuple[bytes, list[SourceSpan]]:
     tree, _, conditional_regions = parse_c_structure(mask_for_parse(raw))
     spans: list[SourceSpan] = []
     for child in tree.root_node.named_children:
-        _collect_spans(child, raw, inside_pp=False, acc=spans)
+        _collect_spans(child, raw, spans)
     # Furthest end over regions sorted by start: a span lies in some region
     # when the prefix maximum of regions starting at or before it reaches past
     # its start. The per-span ``any`` over every region was quadratic on a

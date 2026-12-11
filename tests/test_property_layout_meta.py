@@ -169,7 +169,7 @@ def test_extracted_layout_is_self_consistent(extracted: tuple[bytes, LayoutMetad
 def test_layout_package_round_trips(pkg_dir: Path, extracted: tuple[bytes, LayoutMetadata]) -> None:  # type: ignore[misc]
     """The text package is a faithful persistence of the extracted layout."""
     _data, meta = extracted
-    write_package(meta, pkg_dir, fmt_toml=lambda m: fmt_layout_toml(m, [], []))
+    write_package(meta, pkg_dir, fmt_toml=lambda m: fmt_layout_toml(m, []))
 
     loaded = load_package(pkg_dir)
     assert loaded.header == meta.header

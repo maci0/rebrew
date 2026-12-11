@@ -482,36 +482,12 @@ def gen_crt_imports(
     return "\n".join(lines) + "\n"
 
 
-def layout_config_dict(
-    meta: LayoutMetadata,
-    resolved_imports: list[dict[str, Any]],
-    link_options: list[str],
-    resolve_names: bool = True,
-) -> dict[str, Any]:
+def layout_config_dict(meta: LayoutMetadata, link_options: list[str]) -> dict[str, Any]:
     """The layout package dict (``rebrew-layout.toml`` content + extras).
 
-    *resolved_imports* is the import list with ordinal names resolved (the
-    same order as ``meta.imports``).  With ``resolve_names=True`` (the
-    reviewable package) those names are kept and the reference IAT-slot
-    VA from ``meta.imports`` is attached by position.  With
-    ``resolve_names=False`` (the exact input the post-link fixers compare
-    against) the raw imports are used — ordinal-only entries stay
-    ordinal-only, which is what the import-set signature and the IAT-slot
-    remap compare against.
+    The raw imports are used — ordinal-only entries stay ordinal-only, which
+    is what the import-set signature and the IAT-slot remap compare against.
     """
-    if not resolve_names:
-        imports: list[dict[str, Any]] = [i.as_dict() for i in meta.imports]
-    else:
-        imports = []
-        for i, imp in enumerate(resolved_imports):
-            entry: dict[str, Any] = {"dll": imp["dll"]}
-            if imp.get("name"):
-                entry["name"] = imp["name"]
-            if imp.get("ordinal") is not None:
-                entry["ordinal"] = imp["ordinal"]
-            if i < len(meta.imports):
-                entry["iat"] = meta.imports[i].iat_va
-            imports.append(entry)
     return {
         "target": meta.target,
         "link_options": link_options,
@@ -525,15 +501,13 @@ def layout_config_dict(
             }
             for ex in meta.exports
         ],
-        "imports": imports,
+        "imports": [i.as_dict() for i in meta.imports],
         "export_stamp": list(meta.export_stamp),
         "exp_rva": meta.exp_rva,
     }
 
 
-def fmt_layout_toml(
-    meta: LayoutMetadata, resolved_imports: list[dict[str, Any]], link_options: list[str]
-) -> str:
+def fmt_layout_toml(meta: LayoutMetadata, link_options: list[str]) -> str:
     """Render the ``rebrew-layout.toml`` structured file (TOML) for a layout package.
 
     Uses the raw import list (ordinal-only entries stay ordinal-only) so the
@@ -542,9 +516,7 @@ def fmt_layout_toml(
     import tomlkit
 
     lay = tomlkit.inline_table()
-    for k, v in layout_config_dict(
-        meta, resolved_imports, link_options, resolve_names=False
-    ).items():
+    for k, v in layout_config_dict(meta, link_options).items():
         lay[k] = v
     doc = tomlkit.document()
     doc["layout"] = lay
@@ -685,7 +657,7 @@ def main(
             meta = extract_layout(data, cfg.target_name)
         except ValueError as exc:
             error_exit(f"{cfg.target_binary}: {exc}", json_mode=json_output)
-        layout_toml = fmt_layout_toml(meta, imports, link_options)
+        layout_toml = fmt_layout_toml(meta, link_options)
         if json_output:
             json_print({"layout_toml": layout_toml})
         else:
@@ -737,7 +709,7 @@ def main(
         written.extend(
             str(p)
             for p in write_package(
-                meta, pkg_dir, fmt_toml=lambda m: fmt_layout_toml(m, imports, link_options)
+                meta, pkg_dir, fmt_toml=lambda m: fmt_layout_toml(m, link_options)
             )
         )
         from rebrew.binary.gate import layout_fingerprint

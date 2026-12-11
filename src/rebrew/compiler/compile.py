@@ -902,7 +902,7 @@ def recompile_url_from_project(cfg: ProjectConfig) -> bool:
     """Whether the URL :func:`recompile_url` resolves was named by the project file."""
     if "REBREW_RECOMPILE_URL" in os.environ:
         return False
-    return bool(getattr(cfg, "recompile_url_from_project", False))
+    return getattr(cfg, "recompile_url_from_project", False)
 
 
 def _check_recompile_key_destination(cfg: ProjectConfig, url: str) -> None:

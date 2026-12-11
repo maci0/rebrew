@@ -1753,9 +1753,7 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if name in parse_structs(definition):
         # parse_structs also reports nested tags: `struct A { struct B ... }`
         # must not pass as B's definition and land A's layout.
-        return bool(
-            _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
-        )
+        return _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
     kind = _definition_kind(entry)
     if kind == "enum":
         return _declares_body(node, "enum_specifier")
