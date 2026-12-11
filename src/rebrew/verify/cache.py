@@ -708,9 +708,17 @@ class VerifyCacheEntry:
         kinds = _entry_field_types(cls)
         values = {name: d[name] for name in names if name in d}
         for name, value in values.items():
-            # bool is an int subclass; only a bool field takes one.
-            if not isinstance(value, kinds[name]) or (
-                isinstance(value, bool) and bool not in kinds[name]
+            # Fast path: exact-type hit (every row a clean cache wrote).
+            # bool is an int subclass; only a bool field takes one, and the
+            # exact-type test keeps that rule (``type(True) is int`` is
+            # False). The float annotation also takes ``int`` — the one
+            # widening the exact-type test must spell out.
+            value_type = type(value)
+            accepted = kinds[name]
+            if value_type in accepted or (value_type is int and float in accepted):
+                pass
+            elif not isinstance(value, accepted) or (
+                isinstance(value, bool) and bool not in accepted
             ):
                 raise TypeError(
                     f"verify cache field {name!r} holds {type(value).__name__}, "
