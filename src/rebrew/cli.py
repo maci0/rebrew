@@ -492,6 +492,49 @@ def _invocation_value_names(ctx: TyperContext | None) -> set[str]:
 
 _OUTPUT_FORMAT_CHOICES = frozenset({"auto", "text", "json"})
 
+#: Short flags click accepts bundled in one token (``-vq``, ``-vojson``).
+_GLOBAL_SHORT_FLAGS = frozenset("vqhV")
+
+
+def _bundled_short(token: str) -> tuple[bool, str | None, bool]:
+    """Split a bundled short token into (known, attached ``-o`` value, consumes-next).
+
+    Click bundles single-letter flags: ``-vq`` is ``-v -q`` and ``-vojson``
+    is ``-v -ojson``; a trailing ``-o`` (``-vo``) takes the next token as
+    its value. ``-o``/``-V``/``-h`` stop options after them. ``(False, ...)``
+    covers anything click would reject as an option rather than a command.
+    """
+    if len(token) < 3 or token[0] != "-" or token[1] == "-":
+        return (False, None, False)
+    attached: str | None = None
+    consumes_next = False
+    chars = token[1:]
+    for position, char in enumerate(chars):
+        if char == "o":
+            rest = chars[position + 1 :]
+            if rest:
+                attached = rest.removeprefix("=")
+            else:
+                consumes_next = True
+            break
+        if char not in _GLOBAL_SHORT_FLAGS:
+            return (False, None, False)
+        if char in "hV":
+            break
+    return (True, attached, consumes_next)
+
+
+def _attached_output_value(token: str) -> str | None:
+    """``-o`` value glued in *token* (``-ojson``, ``-vo=json``), else ``None``.
+
+    ``None`` also covers a trailing bundled ``-o`` (``-vo``), whose value is
+    the next token.
+    """
+    if token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
+        return token[2:].removeprefix("=")
+    known, attached, _ = _bundled_short(token)
+    return attached if known else None
+
 
 def _only_global_tokens(args: list[str]) -> bool:
     """True when *args* holds only global flags (values included), no command.
@@ -505,6 +548,10 @@ def _only_global_tokens(args: list[str]) -> bool:
     while index < len(args):
         token = args[index]
         if token in value_flags:
+            index += 2
+            continue
+        known, _, consumes_next = _bundled_short(token)
+        if consumes_next:
             index += 2
         elif (
             token
@@ -521,8 +568,8 @@ def _only_global_tokens(args: list[str]) -> bool:
                 "-V",
             )
             or token.startswith("--output=")
-            or (token.startswith("-o") and len(token) > 2 and not token.startswith("--"))
-            or (len(token) >= 2 and token[0] == "-" and all(ch == "v" for ch in token[1:]))
+            or _attached_output_value(token) is not None
+            or known
         ):
             index += 1
         else:
@@ -563,17 +610,31 @@ def _argv_format_choice(
                 choice = args[index + 1]
             index += 2
             continue
+        known, attached, consumes_next = _bundled_short(arg)
+        attached_value = (
+            arg[2:].removeprefix("=")
+            if arg.startswith("-o") and len(arg) > 2 and not arg.startswith("--")
+            else attached
+            if known
+            else None
+        )
+        if consumes_next and index + 1 < len(args) and args[index + 1] in _OUTPUT_FORMAT_CHOICES:
+            # Bundled ``-vo json``: -o is last, so the next token is its value.
+            if not saw_command:
+                choice = args[index + 1]
+            index += 2
+            continue
         if arg == "--json":
             saw_json = True
         elif arg.startswith("--output="):
             value = arg.split("=", 1)[1]
-            if not saw_command and value in {"auto", "text", "json"}:
+            if not saw_command and value in _OUTPUT_FORMAT_CHOICES:
                 choice = value
-        elif arg in ("-otext", "-ojson", "-oauto", "-o=text", "-o=json", "-o=auto"):
+        elif attached_value in _OUTPUT_FORMAT_CHOICES:
             # Click accepts attached short-option values: -otext / -ojson
-            # and the glued ``-o=json`` form (value ``=json``).
+            # and bundled forms such as -vojson, -o=json and -vo=json.
             if not saw_command:
-                choice = arg[2:].removeprefix("=")
+                choice = attached_value
         elif not arg.startswith("-"):
             saw_command = True
         index += 1
@@ -1548,7 +1609,7 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
         }
         prefix = iter(enumerate(args[:help_index]))
         for index, token in prefix:
-            if token in options:
+            if token in options or _bundled_short(token)[2]:
                 next(prefix, None)
             elif token == "help" and ctx.parent is None:  # ruff: ignore[hardcoded-password-string] -- argv word, not a credential
                 # The root group owns the ``help <command>`` route and
@@ -1850,7 +1911,7 @@ class VersionedGroup(TyperGroup):
         index = 0
         while index < len(args):
             arg = args[index]
-            if arg in ("--output", "-o"):
+            if arg in ("--output", "-o") or _bundled_short(arg)[2]:
                 if index + 1 >= len(args):
                     raise typer.BadParameter(f"Option '{arg}' requires an argument.", ctx=ctx)
                 index += 2
@@ -1866,7 +1927,7 @@ class VersionedGroup(TyperGroup):
         index = 0
         while index < len(args):
             arg = args[index]
-            if arg in ("--output", "-o"):
+            if arg in ("--output", "-o") or _bundled_short(arg)[2]:
                 value = args[index + 1] if index + 1 < len(args) else None
                 if value is not None and value not in _OUTPUT_FORMAT_CHOICES:
                     raise typer.BadParameter(f"must be auto, text, or json, got {value!r}", ctx=ctx)
@@ -1878,10 +1939,10 @@ class VersionedGroup(TyperGroup):
                         f"must be auto, text, or json, got {arg.removeprefix('--output=')!r}",
                         ctx=ctx,
                     )
-            elif arg.startswith("-o") and len(arg) > 2 and not arg.startswith("--"):
-                if arg[2:].removeprefix("=") not in _OUTPUT_FORMAT_CHOICES:
+            elif (attached := _attached_output_value(arg)) is not None:
+                if attached not in _OUTPUT_FORMAT_CHOICES:
                     raise typer.BadParameter(
-                        f"must be auto, text, or json, got {arg[2:].removeprefix('=')!r}", ctx=ctx
+                        f"must be auto, text, or json, got {attached!r}", ctx=ctx
                     )
             elif arg in value_options:
                 index += 2

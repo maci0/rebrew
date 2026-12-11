@@ -49,6 +49,8 @@ lazy from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
+    _attached_output_value,
+    _bundled_short,
     capture_invocation_args,
     configure_logging,
     console,
@@ -197,11 +199,16 @@ def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
                 raise typer.BadParameter(
                     f"must be auto, text, or json, got {token.removeprefix('--output=')!r}", ctx=ctx
                 )
-        elif token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
-            if token[2:].removeprefix("=") not in _OUTPUT_FORMATS:
-                raise typer.BadParameter(
-                    f"must be auto, text, or json, got {token[2:].removeprefix('=')!r}", ctx=ctx
-                )
+        elif (attached := _attached_output_value(token)) is not None:
+            if attached not in _OUTPUT_FORMATS:
+                raise typer.BadParameter(f"must be auto, text, or json, got {attached!r}", ctx=ctx)
+        elif _bundled_short(token)[2]:
+            # Bundled trailing -o (-vo json): validate its separate value.
+            value = next(tokens, None)
+            if value is None:
+                raise typer.BadParameter("Option '-o' requires an argument.", ctx=ctx)
+            if value not in _OUTPUT_FORMATS:
+                raise typer.BadParameter(f"must be auto, text, or json, got {value!r}", ctx=ctx)
         elif not token.startswith("-"):
             break
 
@@ -450,7 +457,12 @@ _ATTACHED_OUTPUT_OPTIONS = frozenset(
 
 def _is_verbose_flag(token: str) -> bool:
     """True for ``-v``, ``-vv``, etc."""
-    return len(token) >= 2 and token[0] == "-" and all(ch == "v" for ch in token[1:])
+    return (
+        len(token) >= 2
+        and token[0] == "-"
+        and not token.startswith("--")
+        and all(ch == "v" for ch in token[1:])
+    )
 
 
 def _before_command(args: list[str]) -> str | None:
@@ -461,7 +473,7 @@ def _before_command(args: list[str]) -> str | None:
     """
     tokens = iter(args)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS:
+        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
             next(tokens, None)
         elif _inline_root_option(token):
             continue
@@ -477,6 +489,8 @@ def _inline_root_option(token: str) -> bool:
         or token in _ATTACHED_OUTPUT_OPTIONS
         or token.startswith("--output=")
         or _is_verbose_flag(token)
+        or _attached_output_value(token) in _OUTPUT_FORMATS
+        or _bundled_short(token)[0]
     )
 
 
@@ -489,13 +503,16 @@ def _only_root_options(argv: list[str]) -> bool:
     """
     tokens = iter(argv)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS:
+        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
             if next(tokens, None) not in _OUTPUT_FORMATS:
                 return False
         elif token.startswith("--output="):
             if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
                 return False
-        elif not _inline_root_option(token):
+        elif (
+            _attached_output_value(token) is not None
+            and _attached_output_value(token) not in _OUTPUT_FORMATS
+        ) or not _inline_root_option(token):
             return False
     return True
 
@@ -503,7 +520,7 @@ def _only_root_options(argv: list[str]) -> bool:
 def _root_command_index(argv: list[str]) -> int | None:
     tokens = iter(enumerate(argv))
     for index, token in tokens:
-        if token in _ROOT_VALUE_OPTIONS:
+        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
             next(tokens, None)
         elif _inline_root_option(token):
             continue
@@ -537,7 +554,7 @@ def _asks_only_version(argv: list[str]) -> bool:
     asked = False
     tokens = iter(argv)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS:
+        if token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
             next(tokens, None)
         elif token in ("--version", "-V"):
             asked = True
@@ -563,13 +580,16 @@ def _asks_only_root_help(argv: list[str]) -> bool:
             asked = True
         elif token in ("--version", "-V"):
             return False
-        elif token in _ROOT_VALUE_OPTIONS:
+        elif token in _ROOT_VALUE_OPTIONS or _bundled_short(token)[2]:
             if next(tokens, None) not in _OUTPUT_FORMATS:
                 return False
         elif token.startswith("--output="):
             if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
                 return False
-        elif not _inline_root_option(token):
+        elif (
+            _attached_output_value(token) is not None
+            and _attached_output_value(token) not in _OUTPUT_FORMATS
+        ) or not _inline_root_option(token):
             return False
     return asked
 

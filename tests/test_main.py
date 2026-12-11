@@ -169,7 +169,21 @@ class TestUmbrellaCli:
         assert r.exit_code == 0
         assert r.stdout == runner.invoke(app, ["--help"]).stdout
 
-    @pytest.mark.parametrize("args", [[], ["-v"], ["-o", "json"], ["-o", "text"], ["-q"]])
+    @pytest.mark.parametrize(
+        "args",
+        [
+            [],
+            ["-v"],
+            ["-o", "json"],
+            ["-o", "text"],
+            ["-q"],
+            ["-vq"],
+            ["-qv"],
+            ["-qq"],
+            ["-vo", "json"],
+            ["-vojson"],
+        ],
+    )
     def test_only_global_options_shows_root_help(self, args: list[str]) -> None:
         r = runner.invoke(app, args)
         assert r.exit_code == 0
@@ -180,6 +194,34 @@ class TestUmbrellaCli:
         r = runner.invoke(app, ["-o", "yaml"])
         assert r.exit_code == 2
         assert r.stdout == ""
+
+    @pytest.mark.parametrize(
+        "args",
+        [["source", "-vq"], ["source", "-qq"], ["binary", "-vq"]],
+    )
+    def test_bundled_globals_on_bare_group_show_group_help(self, args: list[str]) -> None:
+        r = runner.invoke(app, args)
+        assert r.exit_code == 0
+        assert r.stderr == ""
+        assert r.stdout == runner.invoke(app, [*args[:1], "--help"]).stdout
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["-vo", "json", "status", "--help"],
+            ["-vo", "bogus", "status", "--help"],
+            ["-vobogus", "status", "--help"],
+        ],
+    )
+    def test_bundled_output_before_command_help(self, argv: list[str]) -> None:
+        """A bundled root ``-o`` routes help like ``-o`` and still validates."""
+        r = runner.invoke(app, argv)
+        if "bogus" in argv or "-vobogus" in argv:
+            assert r.exit_code == 2
+            assert r.stdout == ""
+        else:
+            assert r.exit_code == 0
+            assert r.stdout == runner.invoke(app, ["status", "--help"]).stdout
 
     @pytest.mark.parametrize("globals_", [[], ["-o", "json"]])
     def test_help_route_matches_nested_flag(self, globals_: list[str]) -> None:

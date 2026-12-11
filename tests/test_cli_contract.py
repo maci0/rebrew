@@ -439,6 +439,9 @@ class TestVersionFlag:
             ["--output=bogus", "-V"],
             ["-V", "--output=bogus"],
             ["-obogus", "--version"],
+            ["-vobogus", "--version"],
+            ["-vo", "bogus", "--version"],
+            ["--version", "-vo", "bogus"],
         ],
     )
     def test_invalid_output_format_rejected_before_version(self, argv: list[str]) -> None:
