@@ -2020,8 +2020,10 @@ def validate_current_rows(
     baseline a later ``--compare`` refuses whole. A present CPU figure
     without its wall pair likewise decides nothing (the wall veto
     cannot run), so it is refused rather than left to read inconclusive.
-    *outputs*, when given, maps each name to its pinned ``output_sha256``.
-    *require_timing* additionally refuses a row carrying no timing
+    *outputs*, when given, maps each name to its pinned ``output_sha256``
+    and is the case list: measured names must equal those keys, or a
+    dropped/renamed scenario emits a short report a gate reads as a
+    pass. *require_timing* additionally refuses a row carrying no timing
     figures at all: real runners pass it so a workload whose timing
     silently vanished (an emptied ``measure`` result) fails instead
     of reporting a rate-free row a gate reads as a pass. Default off
@@ -2046,6 +2048,11 @@ def validate_current_rows(
     if not results:
         raise ValueError(
             "run measured no workloads; refusing an empty report a gate would read as a pass"
+        )
+    if outputs is not None and set(results) != set(outputs):
+        raise ValueError(
+            f"measured {sorted(results)} of pinned cases {sorted(outputs)};"
+            " refusing a short or misnamed report (fewer results than cases)"
         )
     if set(rows) != set(results):
         raise ValueError(

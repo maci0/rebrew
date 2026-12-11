@@ -14,6 +14,12 @@ from rebrew.formats.omf16 import Omf16Module, parse_obj_omf16, parse_omf16
 from tools import bench_perf10_formats as bench
 
 
+def test_digest_keys_match_workload_names() -> None:
+    # A digest-only or name-only drift lets a dropped scenario pass a
+    # plain run (validate_current would only see the measured subset).
+    assert set(bench.EXPECTED_DIGEST) == set(bench.WORKLOAD_NAMES)
+
+
 def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> None:
     # A sub-floor sample count timed runs no verdict can read: it read
     # inconclusive (exit 0) over a doubled median. Refuse before timing.

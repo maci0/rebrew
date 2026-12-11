@@ -31,6 +31,12 @@ def test_main_refuses_current_row_with_unrecomputable_median(
         "WORKLOADS",
         (lambda: {"name": name},),
     )
+    monkeypatch.setattr(
+        matcher_bench,
+        "EXPECTED_DIGEST",
+        {name: matcher_bench.EXPECTED_DIGEST[name]},
+    )
+    monkeypatch.setattr(matcher_bench, "WORKLOAD_NAMES", (name,))
     monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
     with pytest.raises(SystemExit) as exc:
         matcher_bench.main(["--json"])
@@ -370,6 +376,14 @@ class TestMatcherBenchmarkWindow:
                     "cache_state": "x",
                 }
             )
+
+    def test_digest_keys_match_workload_names(self) -> None:
+        # A digest-only or name-only drift lets a dropped scenario pass a
+        # plain run (validate_current would only see the measured subset).
+        assert set(matcher_bench.EXPECTED_DIGEST) == set(matcher_bench.WORKLOAD_NAMES)
+        names = [build()["name"] for build in matcher_bench.WORKLOADS]
+        assert set(names) == set(matcher_bench.WORKLOAD_NAMES)
+        assert len(names) == len(set(names))
 
     def test_pinned_digests_match_real_workloads(self) -> None:
         # Pinned digests prove the timed kernels do work. The suite otherwise

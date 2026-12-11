@@ -14,6 +14,13 @@ from tools import bench_perf10_analysis as bench
 lazy from rebrew.config import ProjectConfig
 
 
+def test_digest_keys_match_workloads() -> None:
+    # A digest-only or workload-only drift lets a dropped scenario pass a
+    # plain run (validate_current would only see the measured subset).
+    assert set(bench.EXPECTED_DIGEST) == set(bench.WORKLOADS)
+    assert set(bench.EXPECTED) == set(bench.WORKLOADS)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -34,6 +41,11 @@ def test_main_refuses_current_row_with_unrecomputable_median(
         bench,
         "EXPECTED",
         {"depgraph_build": next(iter(bench.EXPECTED.values()))},
+    )
+    monkeypatch.setattr(
+        bench,
+        "EXPECTED_DIGEST",
+        {"depgraph_build": bench.EXPECTED_DIGEST["depgraph_build"]},
     )
     monkeypatch.setattr(sys, "argv", ["bench", "--json"])
     with pytest.raises(SystemExit) as exc:
@@ -66,6 +78,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         }
 
     monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
+    monkeypatch.setattr(bench, "EXPECTED_DIGEST", {"depgraph_build": output})
     fp = hashlib.sha256()
     fp.update(Path(bench.__file__ or "").read_bytes())
     fp.update(Path(bench.__file__ or "").with_name("bench_hotpaths.py").read_bytes())

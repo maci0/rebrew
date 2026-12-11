@@ -15,6 +15,12 @@ from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_
 from tools import bench_perf10_metadata as bench
 
 
+def test_digest_keys_match_benches() -> None:
+    # A digest-only or bench-only drift lets a dropped scenario pass a
+    # plain run (validate_current would only see the measured subset).
+    assert set(bench.EXPECTED_DIGEST) == set(bench._BENCHES)
+
+
 def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> None:
     # A sub-floor sample count timed runs no verdict can read: it read
     # inconclusive (exit 0) over a doubled median. Refuse before timing.

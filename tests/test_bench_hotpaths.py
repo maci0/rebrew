@@ -1406,6 +1406,37 @@ class TestValidateCurrentRows:
             {"w": {"output_sha256": "x", "child_cpu_samples": [0.0, 0.0, 0.0]}}, rows=rows
         )
 
+    def test_refuses_fewer_results_than_pinned_cases(self) -> None:
+        # ``outputs`` is the case list: measuring a subset while the pin
+        # map still named every case emitted a short report a gate read
+        # as a pass (dropped/renamed scenario). Refuse whole, as
+        # ``validate_compare_baseline`` refuses a short baseline.
+        row = {
+            "output_sha256": "kept",
+            "child_cpu_samples": [0.0, 0.0, 0.0],
+        }
+        rows = {"kept": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+        with pytest.raises(ValueError, match="fewer results than cases"):
+            bench.validate_current_rows(
+                {"kept": row},
+                rows=rows,
+                outputs={"kept": "kept", "dropped": "gone"},
+            )
+        with pytest.raises(ValueError, match="fewer results than cases"):
+            bench.validate_current_rows(
+                {"kept": row, "extra": {**row, "output_sha256": "x"}},
+                rows={
+                    "kept": rows["kept"],
+                    "extra": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1]),
+                },
+                outputs={"kept": "kept"},
+            )
+        bench.validate_current_rows(
+            {"kept": row},
+            rows=rows,
+            outputs={"kept": "kept"},
+        )
+
     def test_refuses_empty_and_proofless_current_rows(self) -> None:
         # An emptied workload table measured nothing, yet exited 0
         # through every runner; a row without output proof compared

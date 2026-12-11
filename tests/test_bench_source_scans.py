@@ -75,6 +75,10 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
         "named_string_reuse",
     }
     assert covered == set(scans.CASES), "every bench_source_scans case needs an exact-shape pin"
+    assert set(scans.EXPECTED_DIGEST) == set(scans.CASES), (
+        "every CASES entry needs a pinned EXPECTED_DIGEST (and no orphan digests);"
+        " a digest-only case can never run, a case-only entry KeyErrors at pin time"
+    )
     for case in scans.CASES:
         run = scans.workload(case, tmp_path)
         first = run()

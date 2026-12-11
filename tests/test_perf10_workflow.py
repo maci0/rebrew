@@ -15,6 +15,12 @@ from rebrew.todo.collectors import collect_active_functions
 from tools import bench_perf10_workflow as bench
 
 
+def test_expected_keys_match_workloads() -> None:
+    # A pin-only or workload-only drift lets a dropped scenario pass a
+    # plain run (validate_current would only see the measured subset).
+    assert set(bench.EXPECTED) == set(bench.WORKLOADS)
+
+
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
