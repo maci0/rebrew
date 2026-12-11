@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Fixed:** when a linked worktree's default `../resembl` is missing but the primary-checkout sibling already holds the CI pin, `ensure-resembl` / `warn-resembl` now tell contributors to `make clone-resembl` (which links that pin) instead of "clone a second copy". Pinned in `tests/test_ci_pins.py::TestCiPins::test_resembl_ref_aligned`.
+- **Fixed:** `make format-check` / `make lint` pass on a clean tree again (`tests/test_dashboard.py` reformatted with the locked ruff).
+- **Changed:** CONTRIBUTING's quick-commands edit loop documents `make c-fast C_SRC=…` beside `test-one` / `lint` (already listed in `make help`).
 - **Fixed:** `tools/ci_clone_resembl.sh` / `make clone-resembl` links a matching primary-checkout sibling into `../resembl` on linked worktrees (`REUSED-resembl:`) instead of cloning a second copy after `make doctor` already named that pin. Pinned in `tests/test_ci_pins.py::test_clone_reuses_primary_checkout_sibling`.
 - **Changed:** `blank_top_level_bodies` and `_blank_top_level_bodies_exists` share `_top_level_body_ranges` for the brace/`#if` scan; dashboard `functions`/`globals` share a module-filter helper; W034 store reads use one parse path; cmake flags collection always routes through `_record_file`.
 - **Perf:** the coverage dashboard shell merges the duplicate `td.va` and phone-width `h1` CSS rules so the cold entry flight drops to 11164 B zstd / 9974 B br / 11479 B gzip (from 11170 / 9976 / 11481). Pinned in `tests/test_dashboard.py::TestEncodingNegotiation`.

@@ -3195,7 +3195,10 @@ class TestEncodingNegotiation:
         assert "overflow-y:auto" in scroll
         # Margin/padding and sticky share one phone-width ``h1`` rule (a second
         # ``h1{`` block cost a cold-flight repeat of the selector).
-        assert "h1{margin:-1rem -1rem 1rem;padding:.75rem 1rem;position:sticky;top:0;z-index:1}" in INDEX_HTML
+        assert (
+            "h1{margin:-1rem -1rem 1rem;padding:.75rem 1rem;position:sticky;top:0;z-index:1}"
+            in INDEX_HTML
+        )
         # The ~3.5rem sticky band (1.5rem padding + title): focused controls scroll clear (WCAG 2.4.11).
         assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML
         # Page padding does not apply inside the capped region, so it needs the

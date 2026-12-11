@@ -420,7 +420,8 @@ ensure-resembl: ensure-uv
 	    echo "Found the CI pin already checked out at $$suggest (primary-checkout sibling)."; \
 	    echo "Reuse it: make setup RESEMBL_DIR=$$suggest"; \
 	    echo "(ensure-resembl links that path to $(RESEMBL_LINK) for the pyproject ../resembl pin)."; \
-	    echo "Or clone a second copy beside this checkout: make clone-resembl"; \
+	    echo "Or link that pin beside this checkout: make clone-resembl"; \
+	    echo "(clone-resembl links the primary-checkout sibling into $(RESEMBL_LINK); it does not fetch a second copy when the pin is already there)."; \
 	  else \
 	    echo "Run 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
 	  fi; \
@@ -509,6 +510,7 @@ warn-resembl: ensure-uv
 	  if [ -n "$$suggest" ]; then \
 	    echo "Found the CI pin already checked out at $$suggest (primary-checkout sibling)."; \
 	    echo "Reuse it: make setup RESEMBL_DIR=$$suggest"; \
+	    echo "Or link that pin beside this checkout: make clone-resembl"; \
 	  fi; \
 	elif command -v git >/dev/null 2>&1 \
 	  && git -C "$(RESEMBL_DIR)" rev-parse --is-inside-work-tree >/dev/null 2>&1; then \

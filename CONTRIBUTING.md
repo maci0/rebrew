@@ -111,6 +111,7 @@ make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # na
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
 make test-one T='tests/test_annotation_roundtrip.py::test_roundtrip_single_value[STATUS-EXACT]'  # one parametrized case (quote the brackets)
 make test-failed              # rerun only the failures from the last make test/test-one run
+make c-fast C_SRC=src/rebrew/compiler/unshare_runner.c   # shipped-C edit loop (-O0 compile + one focused test); see make help
 make lint                     # ruff check . + ruff format --check (CI lint job); make fix applies auto-fixable findings and formatting
 make test                     # full suite, a few minutes
 make all                      # local contributor gates; make pr-check adds hook and package checks

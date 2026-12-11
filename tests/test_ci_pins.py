@@ -382,15 +382,19 @@ class TestCiPins:
         assert "conflicts with existing" in recipe
         # Linked worktrees default ../resembl beside the worktree, not the
         # primary clone. When that path is empty but the primary sibling
-        # already holds the CI pin, name `make setup RESEMBL_DIR=…` instead
-        # of only `make clone-resembl` (a second copy).
+        # already holds the CI pin, name `make setup RESEMBL_DIR=…` and the
+        # documented `make clone-resembl` link path (not a second clone).
         assert "primary-checkout sibling" in recipe
         assert "make setup RESEMBL_DIR=" in recipe
+        assert "Or link that pin beside this checkout: make clone-resembl" in recipe
+        assert "does not fetch a second copy" in recipe
+        assert "clone a second copy beside this checkout" not in recipe
         warn_recipe = makefile.split("warn-resembl: ensure-uv\n", 1)[1].split("\nensure-nasm:", 1)[
             0
         ]
         assert "primary-checkout sibling" in warn_recipe
         assert "make setup RESEMBL_DIR=" in warn_recipe
+        assert "Or link that pin beside this checkout: make clone-resembl" in warn_recipe
         for path in (CI_YML, SYNC_YML):
             assert "RESEMBL_REF" not in _workflow_env(path), (
                 f"{path.name}: resembl is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
@@ -6729,6 +6733,10 @@ unshare() {
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "c-fast" in phony
         assert "make c-fast" in text.split("\nhelp:", 1)[1].split("\n\n", 1)[0]
+        # CONTRIBUTING's quick-commands edit loop must name c-fast beside
+        # test-one/lint so a contributor who starts from that page (not
+        # make help) still finds the shipped-C loop.
+        assert "make c-fast" in (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         preamble = text.split("\nc-fast:", 1)[0].rsplit("\n# Edit loop", 1)[-1]
         assert "empty output directory stays empty" in preamble
         recipe = text.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
