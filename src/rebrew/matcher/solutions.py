@@ -942,11 +942,33 @@ def load_ga_runs(project_root: Path, *, target: str = "", limit: int = 100) -> l
     batch ``--skip-recent`` read it every run).  A consumer that needs the
     whole log (an aggregate, not a tail) iterates :func:`iter_ga_runs`.
     """
+    p = _runs_path(project_root)
+    if limit <= 0:
+        return []
+    try:
+        size = p.stat().st_size
+    except OSError:
+        return []
+    if size == 0:
+        return []
+    # Tail-first: the log is append-only chronological, so the newest
+    # ``limit`` matching records sit at the end.  Seek to a window sized
+    # for ``limit`` records (plus align slack for the partial first line,
+    # as in ``_record_present``) and collect backwards; only when the
+    # window holds fewer than ``limit`` matches fall back to the full
+    # forward scan, which also reports malformed lines.  A filtered
+    # target with sparse recent records therefore still scans the whole
+    # log, but the common unfiltered / dense case reads ~64 KiB instead
+    # of the entire (wins-unbounded) history on every ``match history``.
+    window = max(_TAIL_ALIGN_BYTES, min(size, limit * 4096 + _TAIL_ALIGN_BYTES))
+    tail = _tail_ga_records(p, size, window, target=target)
+    if tail is not None and len(tail) >= limit:
+        return tail[:limit]
+    if tail is not None and window >= size:
+        # Whole file was the window: the tail pass already saw every line.
+        return tail
     from collections import deque
 
-    p = _runs_path(project_root)
-    if not p.exists():
-        return []
     # Bounded deque over the chronological log keeps the newest ``limit``
     # records, applied AFTER target filtering so other targets' newer records
     # never crowd out a filtered target's.
@@ -959,6 +981,40 @@ def load_ga_runs(project_root: Path, *, target: str = "", limit: int = 100) -> l
         return []
     out = list(records)
     out.reverse()  # newest first
+    return out
+
+
+def _tail_ga_records(
+    path: Path, size: int, window: int, *, target: str
+) -> list[dict[str, Any]] | None:
+    """Newest-first matching records in the last *window* bytes, or ``None``.
+
+    ``None`` on read error (caller falls back to the streaming scan, which
+    logs).  Mirrors :func:`_iter_run_records` decoding (lossy UTF-8,
+    malformed / non-dict lines skipped, target filter after decode) but
+    never logs the malformed-line count: a tail hit that satisfies the
+    limit has not seen the whole file, so the count would be meaningless.
+    """
+    try:
+        with path.open("rb") as fh:
+            fh.seek(max(0, size - window))
+            raw = fh.read()
+    except OSError:
+        return None
+    out: list[dict[str, Any]] = []
+    for line in reversed(raw.splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            record = msgspec.json.decode(stripped.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        if target and record.get("target") != target:
+            continue
+        out.append(record)
     return out
 
 
