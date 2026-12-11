@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+lazy from itertools import pairwise
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -1486,7 +1487,7 @@ def _route_comments(
         for va, ann in local_by_va.items()
     ]
     non_empty = sorted((va, va + size) for va, size in ranges if size > 0)
-    disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
+    disjoint = all(prev[1] <= nxt[0] for prev, nxt in pairwise(non_empty))
     starts = [va for va, _end in non_empty] if disjoint else []
     # Overlapping fallback index: ranges sorted by VA with a prefix-max end,
     # so the backward walk stops once no earlier range can reach *addr*.

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any
+lazy from itertools import pairwise
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
@@ -174,9 +175,7 @@ def _gap_rows(
     sized = [(va, size) for va, size in funcs if size > 0]
     hist = dict.fromkeys(_GAP_CLASSES, 0)
     rows: list[dict[str, Any]] = []
-    for i in range(len(sized) - 1):
-        va, size = sized[i]
-        next_va = sized[i + 1][0]
+    for (va, size), (next_va, _next_size) in pairwise(sized):
         start = va + size
         length = next_va - start
         if length < 0:

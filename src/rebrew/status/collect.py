@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 lazy import bisect
 lazy import json
@@ -1508,7 +1509,7 @@ def copied_span_index(copied: list[tuple[int, int]]) -> Callable[[int, int], boo
     """
     ordered = sorted(copied)
     starts = [lo for lo, _hi in ordered]
-    disjoint = all(ordered[i][1] <= ordered[i + 1][0] for i in range(len(ordered) - 1))
+    disjoint = all(prev[1] <= nxt[0] for prev, nxt in pairwise(ordered))
 
     def contains(va: int, size: int) -> bool:
         if size <= 0 or not ordered:
@@ -1720,7 +1721,7 @@ def collect_status(
     # Pseudo-functions (switch arms inside an annotated function) are not
     # starts: cutting at one gave the arm the rest of its matched parent.
     starts = sorted((size_by_va.keys() | existing.keys()) - pseudo_vas)
-    next_start_map = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
+    next_start_map = dict(pairwise(starts))
     inventory_starts = sorted(size_by_va) if text_section is not None else []
 
     # _nonneg_int: bare section.size can be a corrupt float/bool/negative on a

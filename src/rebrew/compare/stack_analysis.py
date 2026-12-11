@@ -99,11 +99,10 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
     # threads, and a shared ``Cs`` races on its libcapstone handle.
     md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
     md_det: Any = None
+    # Lazily resolved capstone detail constants, set on first detail decode.
     sp_regs: frozenset[int] | None = None
     bp_regs: frozenset[int] | None = None
-    x86_op_imm = 0
-    x86_op_mem = 0
-    x86_op_reg = 0
+    x86_op_imm = x86_op_mem = x86_op_reg = 0
 
     def _detail_insn(addr: int, size: int) -> Any:
         nonlocal md_det, sp_regs, bp_regs, x86_op_imm, x86_op_mem, x86_op_reg
@@ -123,9 +122,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
             md_det = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True)
             sp_regs = frozenset((X86_REG_SP, X86_REG_ESP, X86_REG_RSP))
             bp_regs = frozenset((X86_REG_BP, X86_REG_EBP, X86_REG_RBP))
-            x86_op_imm = X86_OP_IMM
-            x86_op_mem = X86_OP_MEM
-            x86_op_reg = X86_OP_REG
+            x86_op_imm, x86_op_mem, x86_op_reg = X86_OP_IMM, X86_OP_MEM, X86_OP_REG
         off = addr - va
         return next(md_det.disasm(code[off : off + size], addr, count=1), None)
 

@@ -33,6 +33,7 @@ lazy import os
 lazy import re
 lazy import shutil
 lazy from collections.abc import Mapping
+lazy from itertools import pairwise
 lazy from pathlib import Path
 lazy from typing import Any, Literal
 
@@ -91,8 +92,8 @@ def _is_secret_key(key: str) -> bool:
     if any(segment in _SECRET_KEY_SUFFIXES for segment in segments):
         return True
     return any(
-        f"{segments[index]}_{segments[index + 1]}" in _SECRET_KEY_SUFFIXES
-        for index in range(len(segments) - 1)
+        f"{left}_{right}" in _SECRET_KEY_SUFFIXES
+        for left, right in pairwise(segments)
     )
 
 

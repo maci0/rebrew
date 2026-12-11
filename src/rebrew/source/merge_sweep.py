@@ -130,9 +130,9 @@ def _merge_candidates(
     string (``"string"``); a pair sharing both reports ``"call+string"``.
     """
     out: list[tuple[int, int, str]] = []
-    for i in range(len(partition) - 1):
-        left = set(partition[i])
-        right = set(partition[i + 1])
+    for i, (left_items, right_items) in enumerate(pairwise(partition)):
+        left = set(left_items)
+        right = set(right_items)
         reasons: list[str] = []
         if _shared_call_edge(left, right, call_map):
             reasons.append("call")

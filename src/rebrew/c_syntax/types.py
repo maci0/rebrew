@@ -9,6 +9,7 @@ spellings it cannot size. Pure logic, no I/O.
 
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import pairwise
 lazy import re
 lazy from collections.abc import Generator
 lazy from typing import Any
@@ -632,7 +633,7 @@ def check_struct(
         for name, spelling, off in declared.fields
     ]
     non_empty = sorted((s for s in spans if s[1] > s[0]), key=lambda s: s[0])
-    disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
+    disjoint = all(prev[1] <= nxt[0] for prev, nxt in pairwise(non_empty))
     starts = [s[0] for s in non_empty] if disjoint else []
     for ev_off, ev_width in sorted(evidence.items()):
         if disjoint:

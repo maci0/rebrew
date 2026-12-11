@@ -9,6 +9,7 @@ Shared by ``rebrew.skeleton`` and ``rebrew.todo`` to avoid circular imports.
 
 import functools
 import re
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 lazy import bisect
 lazy import unicodedata
@@ -825,7 +826,7 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     starts = sorted(
         {f.va for f in funcs if type(f.va) is int}.union(va for va in annotated if type(va) is int)
     )
-    next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
+    next_start = dict(pairwise(starts))
     for f in funcs:
         # bool True is an int subclass: max(0, True) is True and would
         # write a 1-byte span (va+True) into the inventory. Non-int or
