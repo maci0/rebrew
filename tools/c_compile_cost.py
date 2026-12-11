@@ -448,15 +448,19 @@ def _check_cpu_samples(row: dict[str, Any], *, median_key: str, samples_key: str
             f"{label}: carries no usable {median_key} ({stored_raw!r});"
             " refusing to verdict an unverifiable row"
         )
-    recomputed = min(float(s) for s in samples)
-    stored = float(stored_raw)
-    if stored != recomputed:
+    # Exact recomputation on the stored values themselves: routing int
+    # samples through float() would equate distinct stored figures past
+    # 2**53 (``float(2**53 + 1) == float(2**53)``), letting a tampered
+    # min recompute as the sample min it no longer equals.
+    recomputed = min(samples)
+    if stored_raw != recomputed:
+        stored = float(stored_raw)
         raise ValueError(
             f"{label}: {samples_key} do not recompute {median_key}"
             f" ({stored!r} != min {recomputed!r});"
             " refusing to verdict an unverifiable row"
         )
-    return stored
+    return float(stored_raw)
 
 
 def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH) -> list[str]:
@@ -478,7 +482,16 @@ def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH)
             median_key="cpu_seconds",
             samples_key="cpu_samples_seconds",
         )
-        if current > base * (1 + max_growth):
+        # Verdict on the stored decimals exactly, not the float product:
+        # ``base * (1 + max_growth)`` rounds up or down by an ulp, so an
+        # exactly-at-budget pair (0.011s -> 0.01375s at the default 25%)
+        # false-positived as growth. Stored figures are ``round(..., 6)``
+        # decimals; a float reads through its shortest repr, the same
+        # convention as ``utils.floor_pct``.
+        from decimal import Decimal
+
+        exceeds = Decimal(repr(current)) > Decimal(repr(base)) * (1 + Decimal(repr(max_growth)))
+        if exceeds:
             pct = (current / base - 1) * 100
             problems.append(
                 f"growth: {row['source']} @ {row['mode']}"
