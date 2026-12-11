@@ -652,6 +652,13 @@ static void exec_process(json_object *cfg) {
 }
 /* Serve request limit. Keep in sync with _SESSION_REQUEST_MAX in unshare.py. */
 #define REQUEST_MAX ((size_t)128 * 1024)
+/* Wire pins: the session channel speaks a 128 KiB request cap and a
+ * little-endian int32 reply (see serve() and _SessionWorker in
+ * unshare.py). A widened request buffer or reply type would silently
+ * desync the peer, so refuse the build instead. */
+_Static_assert(REQUEST_MAX == (size_t)128 * 1024,
+               "session REQUEST_MAX must stay 128 KiB (unshare.py _SESSION_REQUEST_MAX)");
+_Static_assert(sizeof(int32_t) == 4, "session reply wire is int32");
 static void child_fail(const char *s) {
   dprintf(2, "rebrew-unshare: %s: %s\n", s, strerror(errno));
   _exit(125);
@@ -773,6 +780,13 @@ struct child_context {
   const char *rootfs, *lower, *upper, *overlay_work;
   int go_read, go_write, ready_read, ready_write, parentfd, channel;
 };
+/* The context crosses the clone() boundary as one opaque pointer; a
+ * field added without updating the initializer in run() would read
+ * uninitialized memory in the child. Pin the field count so the
+ * initializer must grow with the struct. */
+_Static_assert(sizeof(struct child_context) ==
+                   sizeof(json_object *) + 4 * sizeof(const char *) + 6 * sizeof(int),
+               "child_context size changed; update its initializer in run()");
 static int init_child(void *opaque) {
   struct child_context *c = opaque;
   if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0)) {

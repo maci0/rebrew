@@ -543,6 +543,18 @@ class TestHelperCacheProvenance:
         )
 
 
+class TestUnshareWirePins:
+    def test_session_request_max_matches_c_pin(self) -> None:
+        source = Path(unshare.__file__).with_name("unshare_runner.c").read_text(encoding="utf-8")
+        assert "_Static_assert(REQUEST_MAX ==" in source
+        assert "128 * 1024" in source
+        assert unshare._SESSION_REQUEST_MAX == 128 * 1024
+
+    def test_child_context_size_pin_present(self) -> None:
+        source = Path(unshare.__file__).with_name("unshare_runner.c").read_text(encoding="utf-8")
+        assert "_Static_assert(sizeof(struct child_context)" in source
+
+
 class TestUnshareCacheIdentity:
     def test_oci_runtime_separates_container_cache_keys(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
