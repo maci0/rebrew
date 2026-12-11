@@ -2429,7 +2429,8 @@ class TestRestoreDrill:
 
         receipt = tmp_path / BACKUP_RECEIPT_REL
         receipt.parent.mkdir(parents=True, exist_ok=True)
-        skew_ns = int(BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S / 2 * 1_000_000_000)
+        # Integer ns: ``/ 2 * 1e9`` goes through float and loses units past 2^53.
+        skew_ns = BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S * 1_000_000_000 // 2
         receipt.write_text(
             json.dumps(
                 {
@@ -2441,10 +2442,9 @@ class TestRestoreDrill:
         )
         near = backup_receipt_age(tmp_path)
         assert near is not None and near[1] == "toml" and near[0] < 60
-        far_ns = int(
-            (BACKUP_RECEIPT_STALE_SECONDS + BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S + 3600)
-            * 1_000_000_000
-        )
+        far_ns = (
+            BACKUP_RECEIPT_STALE_SECONDS + BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S + 3600
+        ) * 1_000_000_000
         receipt.write_text(
             json.dumps({"backend": "toml", "files": 1, "recorded_at_ns": time.time_ns() + far_ns})
         )

@@ -5,7 +5,8 @@ import random
 import pytest
 
 from rebrew.compiler.compile import (
-    NEAR_MATCH_THRESHOLD,
+    NEAR_MATCH_DEN,
+    NEAR_MATCH_NUM,
     UNCLASSIFIED_DIFF,
     CompareResult,
     classify_compare_result,
@@ -168,7 +169,9 @@ class TestClassifyCompareResult:
         inclusive (>=), so a `>` here demotes a still-close function to
         STUB with no test else catching it."""
         total = 10
-        count = int(NEAR_MATCH_THRESHOLD * total)
+        # Integer share (NUM/DEN), not ``int(0.60 * total)``: 0.60 is not
+        # exactly 3/5 in binary, and the classifier gates on the fraction.
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN
         r = classify_compare_result(
             False,
             "diff",
@@ -176,12 +179,12 @@ class TestClassifyCompareResult:
             b"\x00" * count + b"\x02" * (total - count),
             None,
         )
-        assert r.match_percent == NEAR_MATCH_THRESHOLD * 100
+        assert r.match_percent == (NEAR_MATCH_NUM / NEAR_MATCH_DEN) * 100
         assert r.status == "NEAR_MATCHING"
 
     def test_just_below_threshold_is_stub(self) -> None:
         total = 10
-        count = int(NEAR_MATCH_THRESHOLD * total) - 1
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN - 1
         r = classify_compare_result(
             False,
             "diff",
@@ -463,13 +466,13 @@ class TestClassifyMatchStatus:
     def test_at_threshold_is_near_matching(self) -> None:
         # Exactly at the threshold counts as NEAR_MATCHING (>=, not >).
         total = 100
-        count = int(NEAR_MATCH_THRESHOLD * total)
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN
         status = classify_match_status(False, count, total)
         assert status == "NEAR_MATCHING"
 
     def test_just_below_threshold_is_stub(self) -> None:
         total = 100
-        count = int(NEAR_MATCH_THRESHOLD * total) - 1
+        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN - 1
         status = classify_match_status(False, count, total)
         assert status == "STUB"
 
