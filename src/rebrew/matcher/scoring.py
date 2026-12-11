@@ -177,7 +177,8 @@ def _build_invalid_reloc_mask(
     """
     if not invalid_relocs:
         return []
-    mask = [False] * len(code)
+    code_len = len(code)
+    mask = [False] * code_len
     for ro in invalid_relocs:
         # Capstone insn addresses are offsets into code; negative reloc offsets
         # are nonsensical for the mask and must not wrap via max(0, ro).
@@ -185,7 +186,7 @@ def _build_invalid_reloc_mask(
             continue
         start = ro
         width = reloc_widths.get(ro, pointer_size) if reloc_widths else pointer_size
-        end = min(ro + width, len(code))
+        end = min(ro + width, code_len)
         if start < end:
             for i in range(start, end):
                 mask[i] = True
@@ -1706,18 +1707,19 @@ def diff_functions(
         for i in range(n_pair):
             t_a, t_s, _ = t_summary[i]
             c_a, c_s, _ = c_summary[i]
-            t_b = target_bytes[t_a : t_a + t_s]
+            t_end = t_a + t_s
+            t_b = target_bytes[t_a:t_end]
             c_b = candidate_bytes[c_a : c_a + c_s]
             if t_b == c_b:
-                if has_invalid and any(invalid_mask[t_a : t_a + t_s]):
+                if has_invalid and any(invalid_mask[t_a:t_end]):
                     invalid_reloc_count += 1
                 else:
                     exact_count += 1
             else:
-                t_norm = norm_target[t_a : t_a + t_s]
+                t_norm = norm_target[t_a:t_end]
                 c_norm = norm_cand[c_a : c_a + c_s]
                 if t_norm == c_norm and t_norm:
-                    if has_invalid and any(invalid_mask[t_a : t_a + t_s]):
+                    if has_invalid and any(invalid_mask[t_a:t_end]):
                         invalid_reloc_count += 1
                     else:
                         reloc_count += 1
@@ -1852,15 +1854,16 @@ def diff_functions(
                 c_disasm = f"{c_m} {c_o}".strip()
 
             if has_t:
+                t_end = t_a + t_s
                 if t_b == c_b:
-                    is_invalid = has_invalid and any(invalid_mask[t_a : t_a + t_s])
+                    is_invalid = has_invalid and any(invalid_mask[t_a:t_end])
                     match_char = "XX" if is_invalid else "=="
                 else:
-                    t_norm = norm_target[t_a : t_a + t_s]
+                    t_norm = norm_target[t_a:t_end]
                     c_norm = norm_cand[c_a : c_a + c_s]
                     if t_norm == c_norm and t_norm:
                         # O(1) via the precomputed invalid-reloc mask.
-                        is_invalid = has_invalid and any(invalid_mask[t_a : t_a + t_s])
+                        is_invalid = has_invalid and any(invalid_mask[t_a:t_end])
                         match_char = "XX" if is_invalid else "~~"
                     elif use_reg_mask and t_s == c_s and t_norm and c_norm:
                         t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
