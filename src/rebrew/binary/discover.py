@@ -380,9 +380,8 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             for segment in elf.segments:
                 if segment.type != lief.ELF.Segment.TYPE.LOAD:
                     continue
-                # try_parse_int: bare int() truncates a float size/VA and
-                # raises on None/NaN, aborting the segment fallback.
-                seg_flags = try_parse_int(getattr(segment, "flags", None))
+                flags = getattr(segment, "flags", None)
+                seg_flags = try_parse_int(getattr(flags, "value", flags))
                 if seg_flags is None or not (seg_flags & pf_x):
                     continue
                 size = try_parse_int(getattr(segment, "physical_size", None))

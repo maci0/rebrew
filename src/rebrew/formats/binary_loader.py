@@ -336,7 +336,8 @@ def _sections_from_exec_segments(load_segments: Any) -> list[SectionInfo]:
     """
     found: list[SectionInfo] = []
     for index, segment in enumerate(load_segments):
-        seg_flags = try_parse_int(getattr(segment, "flags", None))
+        flags = getattr(segment, "flags", None)
+        seg_flags = try_parse_int(getattr(flags, "value", flags))
         if seg_flags is None or not (seg_flags & _ELF_SEGMENT_FLAG_EXEC):
             continue
         size = try_parse_int(getattr(segment, "physical_size", None))
@@ -393,10 +394,8 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
     text_size = 0
     text_raw_offset = 0
 
-    exec_flag = try_parse_int(lief.ELF.Section.FLAGS.EXECINSTR)
-    if exec_flag is None:
-        exec_flag = 0
-    nobits_type = try_parse_int(lief.ELF.Section.TYPE.NOBITS)
+    exec_flag = int(lief.ELF.Section.FLAGS.EXECINSTR)
+    nobits_type = int(lief.ELF.Section.TYPE.NOBITS)
 
     for section in binary.sections:
         raw_name: str | bytes = section.name
@@ -421,8 +420,8 @@ def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
                 raw_size = vsize
         else:
             raw_size = vsize
-        sec_type = try_parse_int(getattr(section, "type", None))
-        if nobits_type is not None and sec_type == nobits_type:
+        sec_type = getattr(section, "type", None)
+        if try_parse_int(getattr(sec_type, "value", sec_type)) == nobits_type:
             # SHT_NOBITS occupies no file space: LIEF reports the virtual size
             # as original_size, which would let a reader run past the segment.
             raw_size = 0
