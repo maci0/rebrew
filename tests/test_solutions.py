@@ -1046,7 +1046,7 @@ class TestMutationsProvenance:
                 va="0x1000",
                 symbol="_f",
                 matched=False,
-                generations=bad,  # type: ignore[arg-type]
+                generations=bad,  # ty: ignore[invalid-argument-type]
             )
             assert "generations" not in _last(p), bad
         p = record_ga_run(

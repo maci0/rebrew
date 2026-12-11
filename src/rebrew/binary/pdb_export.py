@@ -765,7 +765,9 @@ def _sections(pe: Any) -> list[Section]:
         raw_size = try_parse_int(getattr(s, "sizeof_raw_data", None))
         raw_ptr = try_parse_int(getattr(s, "pointerto_raw_data", None))
         chars = try_parse_int(getattr(s, "characteristics", None))
-        if None in (va, vsize, raw_size, raw_ptr, chars):
+        # Explicit `is None` checks (not `None in (...)`) so ty narrows each
+        # field to int before the signedness gate and Section construction.
+        if va is None or vsize is None or raw_size is None or raw_ptr is None or chars is None:
             raise PdbExportError("PE section table has a non-integer address or size field")
         if va < 0 or vsize < 0 or raw_size < 0 or raw_ptr < 0:
             raise PdbExportError("PE section table has a negative address or size field")

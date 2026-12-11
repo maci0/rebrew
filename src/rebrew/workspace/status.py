@@ -330,7 +330,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
     ):
         return ann
-    if ann in EARNED_STATUSES and _cache_is_infrastructure_or_missing(cache):
+    if ann in EARNED_STATUSES and cache is not None and _cache_is_infrastructure_or_missing(cache):
         return ann
     return cache or ann or "STUB"
 
