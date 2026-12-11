@@ -677,11 +677,17 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
 
     Headers are sources too: a pointer declared only in a header is data, and
     without its declaration a call through it reads as a function.
+
+    A later walk (``collect_written_symbols`` after ``collect_extern_info``)
+    reuses :data:`_STRIPPED_SOURCE_MEMO` by stat identity and skips the disk
+    read when the strip body is already retained.
     """
     import os
 
     os_stat = os.stat
     os_fspath = os.fspath
+    memo = _STRIPPED_SOURCE_MEMO
+    memo_lock = _STRIPPED_SOURCE_LOCK
     # files_with_ext folds suffix case/NFD (discovery contract): rglob("*.c")
     # misses GAME.C on case-sensitive filesystems.
     for src_file in files_with_ext(src_dir, {".c", ".h"}):
@@ -692,6 +698,13 @@ def _stripped_sources(src_dir: Path) -> Iterator[tuple[Path, str]]:
             text = read_source_text(src_file)[0]
             yield src_file, strip_comment_blocks(text)
             continue
+        key = (src_str, st.st_mtime_ns, st.st_size, st.st_ino)
+        with memo_lock:
+            hit = memo.get(key)
+            if hit is not None:
+                memo.move_to_end(key)
+                yield src_file, hit[1]
+                continue
         try:
             raw_bytes = src_file.read_bytes()
         except OSError:
