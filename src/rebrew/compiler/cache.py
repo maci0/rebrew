@@ -1361,9 +1361,11 @@ def clear_include_closure_memo() -> None:
     Mirrors ``include_fingerprint.cache_clear``: production callers rely on
     the memo's own validity checks, so only a forced refresh (a benchmark
     that must time the scan, not its hit) needs this. Also drops the
-    folded-children directory index the scan walks through: leaving it
-    warm makes a re-scan after this clear run at hit speed on its second
-    sample, still not the cold cost.
+    folded-children directory index the scan walks through, the per-header
+    content-digest memo, the reached-header dependency digest LRU, and the
+    content-addressed time-macro memo: leaving any of those warm makes a
+    re-scan after this clear run at hit speed on its second sample, still
+    not the cold cost.
     """
     global _dir_index_names, _include_closure_memo_chars
     with _INCLUDE_CLOSURE_LOCK:
@@ -1375,6 +1377,9 @@ def clear_include_closure_memo() -> None:
         _dir_index_names = 0
     with _HEADER_DIGEST_LOCK:
         _HEADER_DIGEST_MEMO.clear()
+    _HEADER_DIGESTS.clear()
+    with _HEADER_TIME_MACRO_LOCK:
+        _HEADER_TIME_MACRO_CACHE.clear()
 
 
 def _include_closure_disk_version() -> bytes:
