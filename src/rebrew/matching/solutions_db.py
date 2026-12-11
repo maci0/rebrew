@@ -26,7 +26,7 @@ from rebrew.cli import (
     require_non_negative,
     select_output_fields,
 )
-lazy from rebrew.utils import TerminalTable, untrusted_text
+lazy from rebrew.utils import TerminalTable, floor_places, untrusted_text
 
 app = typer.Typer(
     help="Query the GA solutions database (winning fingerprints + run history).",
@@ -253,7 +253,9 @@ def main(
                 untrusted_text(r["symbol"]),
                 str(r["size"]),
                 untrusted_text(r["cflags"]),
-                f"{r['score']:.2f}" if r["score"] is not None else "-",
+                # A hand-edited log score floors for display, never nearest:
+                # 0.09997 must not read as the exact-threshold 0.10.
+                f"{floor_places(r['score'], 2):.2f}" if r["score"] is not None else "-",
                 r["solved_at"],
             )
     console.print(table)

@@ -65,6 +65,7 @@ lazy from rebrew.utils import (
     SOURCE_BACKUP_DIRNAME,
     atomic_write_text,
     filename_component,
+    floor_places,
     read_source_text,
     source_backup,
     split_source_lines,
@@ -640,10 +641,15 @@ def main(
 
     metric = "matched bytes" if objective == "positional" else "aligned score"
 
+    def _shown(value: float) -> float:
+        # Floor at display precision: ``:.0f`` nearest reads 1599.6 weighted
+        # units as 1600, a round total the raw score never reached.
+        return floor_places(value, 0) if math.isfinite(value) else value
+
     def report(move: dict[str, int | float]) -> None:
         # stderr, so --json output on stdout stays parseable
         console.print(
-            f"  pass {move['pass']} statement {move['index']}: {move['after']:.0f} {metric}"
+            f"  pass {move['pass']} statement {move['index']}: {_shown(move['after']):.0f} {metric}"
         )
 
     # Installed inside the try below so a source_backup failure before any
@@ -675,7 +681,7 @@ def main(
                     "baseline does not compile -- fix the function first", json_mode=json_output
                 )
             size_budget = abs(baseline_obj - len(target_bytes))
-            console.print(f"baseline {untrusted_ident(sym)}: {baseline:.0f} {metric}")
+            console.print(f"baseline {untrusted_ident(sym)}: {_shown(baseline):.0f} {metric}")
             lines, best, moves = _climb(lines, chunks, score_fn, passes, sym, on_move=report)
             applied = best > baseline and not dry_run
             if not dry_run:
@@ -716,12 +722,12 @@ def main(
         json_print(payload)
         return
     console.print(
-        f"{untrusted_ident(sym)}: {baseline:.0f} -> [bold]{best:.0f}[/bold] {metric} "
+        f"{untrusted_ident(sym)}: {_shown(baseline):.0f} -> [bold]{_shown(best):.0f}[/bold] {metric} "
         f"({len(moves)} move(s){', dry run' if dry_run else ''})"
     )
     for move in moves:
         console.print(
-            f"  pass {move['pass']} statement {move['index']}: {move['after']:.0f} {metric}"
+            f"  pass {move['pass']} statement {move['index']}: {_shown(move['after']):.0f} {metric}"
         )
 
 

@@ -81,6 +81,7 @@ lazy from rebrew.cross_import import (
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
+    floor_places,
     fold_ident,
     preset_module_key,
     strip_body,
@@ -874,7 +875,12 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
     for col in ("Dest VA", "Src VA", "Score", "Fields"):
         table.add_column(col)
     for row in result.get("rows") or []:
-        table.add_row(row["dst_va"], row["src_va"], f"{row['score']:.1f}", row.get("fields") or "-")
+        table.add_row(
+            row["dst_va"],
+            row["src_va"],
+            f"{floor_places(row['score'], 1):.1f}" if row.get("score") is not None else "-",
+            row.get("fields") or "-",
+        )
     console.print(table)
 
     for conflict in result["conflicts"]:

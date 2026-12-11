@@ -403,7 +403,9 @@ def run_single_ga(
             ga_payload["best_source_path"] = str(best_path)
         json_print(ga_payload)
     else:
-        score_text = f"{best_score:.2f}" if math.isfinite(best_score) else "n/a"
+        # Floor like the JSON lane: ``:.2f`` nearest would print an inexact
+        # 0.09997 as the exact-threshold 0.10 beside the mismatch verdict.
+        score_text = f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
         console.print(f"\nDone. Best score: {score_text}")
         if best_score < EXACT_SCORE_THRESHOLD:
             console.print("[bold green]EXACT MATCH[/]")
@@ -653,7 +655,9 @@ def _run_one_stub_ga(
         best_src, best_score = ga.run(deadline=deadline, clock=clock)
         matched = best_score < EXACT_SCORE_THRESHOLD
         output_summary = (
-            f"best_score={best_score:.2f}" if math.isfinite(best_score) else "best_score=n/a"
+            f"best_score={floor_places(best_score, 2):.2f}"
+            if math.isfinite(best_score)
+            else "best_score=n/a"
         )
 
         if matched and best_src is not None:
@@ -713,7 +717,9 @@ def _run_one_stub_ga(
                 log.warning("GA match validation failed for %s: %s", stub.symbol, exc)
             if not confirmed:
                 matched = False
-                score_text = f"{best_score:.2f}" if math.isfinite(best_score) else "n/a"
+                score_text = (
+                    f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
+                )
                 output_summary = f"best_score={score_text} (reloc-masked only, not confirmed)"
             spliced_ok = False
             # Only splice a CONFIRMED champion: ``update_stub_to_matched``
@@ -949,7 +955,7 @@ def _maybe_document_ga_ceiling(
     kind = _classify_ga_ceiling(ga, best_src, target_bytes, va_int)
     if kind is None:
         return None
-    score_text = f"{best_score:.2f}" if math.isfinite(best_score) else "n/a"
+    score_text = f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
     text = (
         GA_CEILING_PREFIX
         + " "
@@ -1904,7 +1910,9 @@ def _run_batch_flag_sweep(
                 top_n = min(5, len(all_results))
                 for score, flags_str in all_results[:top_n]:
                     marker = " ← [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
-                    console.print(f"  {score:8.2f}: [dim]{untrusted_ident(flags_str)}[/]{marker}")
+                    console.print(
+                        f"  {floor_places(score, 2):8.2f}: [dim]{untrusted_ident(flags_str)}[/]{marker}"
+                    )
                 if is_exact:
                     console.print(
                         f"  [bold green]EXACT MATCH[/] with flags: {untrusted_ident(best_flags)}"

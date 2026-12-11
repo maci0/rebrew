@@ -271,3 +271,38 @@ def test_toolchain_sweep_failed_compile_score_is_null_not_inf(monkeypatch, capsy
     out = json.loads(capsys.readouterr().out)
     assert out["results"][0]["toolchain"] == "broken"
     assert out["results"][0]["score"] is None
+
+
+def test_toolchain_sweep_text_score_floors_not_rounds(monkeypatch, capsys) -> None:
+    """A just-inexact score (0.09997, inexact under the ``< 0.1`` exact gate)
+    must print floored ``0.09`` in the text table, not nearest ``0.10`` —
+    the exact-threshold string beside a mismatch exit. JSON floors; text
+    must agree."""
+    from rebrew.matching.sweep import run_single_toolchain_sweep
+
+    monkeypatch.setattr(
+        "rebrew.matching.sweep._vendored_msvc_toolchains",
+        lambda cfg, cl, inc, *a, **k: [("only", "wine only", "/only")],
+    )
+    monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda cfg: {})
+    monkeypatch.setattr("rebrew.compare.coff_reloc.build_iat_region", lambda cfg: None)
+    monkeypatch.setattr(
+        "rebrew.matcher.compiler.build_candidate_obj_only",
+        lambda *a, **k: _FakeRes(b"\x90\x90\x90\x90\x90"),
+    )
+    monkeypatch.setattr(
+        "rebrew.matching.sweep.score_candidate",
+        lambda t, obj, rel, **kw: SimpleNamespace(total=0.09997),
+    )
+    monkeypatch.setattr(
+        "rebrew.matching.sweep.smart_reloc_compare",
+        lambda *a, **k: (False, 0, 5, [], []),
+    )
+    monkeypatch.setattr(
+        "rebrew.matching.sweep._installed_toolchains",
+        lambda cfg, tcs: (tcs, []),
+    )
+    run_single_toolchain_sweep(_make_params(), json_output=False)
+    err = capsys.readouterr().err
+    assert "0.09" in err
+    assert "0.10" not in err

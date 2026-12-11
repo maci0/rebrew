@@ -886,7 +886,13 @@ def main(
     table.add_column("Name")
     for i, r in enumerate(results, 1):
         table.add_row(
-            str(i), r["va"], f"{r['score']:.1f}", str(r["size"]), untrusted_ident(r["name"])
+            # Scores are 6dp-floored upstream; floor again at display
+            # precision so 94.999999 does not read as the >=95 bucket.
+            str(i),
+            r["va"],
+            f"{floor_places(r['score'], 1):.1f}",
+            str(r["size"]),
+            untrusted_ident(r["name"]),
         )
     console.print(table)
 

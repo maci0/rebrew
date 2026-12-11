@@ -68,7 +68,7 @@ lazy from rebrew.cross_import.matching import (
     target_bytes_by_va,
     unmatched_dest_bytes,
 )
-lazy from rebrew.utils import TerminalTable, try_parse_int
+lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
@@ -613,7 +613,7 @@ def main(
                         row["structural"],
                         graph_match,
                         candidate.get("src_va", "-"),
-                        f"{score:.1f}" if score is not None else "-",
+                        f"{floor_places(score, 1):.1f}" if score is not None else "-",
                         f"{len(candidate.get('matched_callers', []))} / {len(candidate.get('matched_callees', []))}",
                     )
             console.print(table)
@@ -875,7 +875,7 @@ def main(
         table.add_row(
             r["dst_va"],
             r["src_va"] or "-",
-            f"{r['score']:.1f}" if r["score"] is not None else "-",
+            f"{floor_places(r['score'], 1):.1f}" if r["score"] is not None else "-",
             r["action"],
             r["status"] or "-",
             r.get("src_file") or "-",
