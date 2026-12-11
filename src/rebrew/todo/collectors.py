@@ -73,6 +73,10 @@ log = logging.getLogger(__name__)
 #: Most start-function and identify-library items the new-function lane emits.
 _NEW_FUNCTION_CAP = 50
 
+#: Sentinel: lane did not receive a shared target-binary parse, so load locally.
+#: Distinct from ``None`` (parse failed / missing binary), which must not reload.
+_BINARY_UNSET: Any = object()
+
 
 def _default_angr_available() -> bool:
     """Fallback ``find_spec`` probe matching ``rebrew.angr_analysis.angr_available``.
@@ -620,6 +624,7 @@ def collect_new_functions(
     *,
     infer_module_fn: Callable[[str, str], str] | None = None,
     stock_lib_fns: tuple[Any, Any, Any, Any] | None = None,
+    binary_info: Any = _BINARY_UNSET,
 ) -> list[TodoItem]:
     """Collect uncovered functions as start-function candidates.
 
@@ -627,6 +632,9 @@ def collect_new_functions(
     functions found against rows the caller has already removed from
     *existing*.  The 50-item cap counts emitted items, largest first: a
     candidate skipped as tiny, unmatchable or impossible lets the next in.
+
+    *binary_info* is the shared target parse from :func:`collect_all` when
+    several lanes probe the same image; omit it for a one-shot load here.
     """
     ignored = ignored_symbols(cfg)
     iat_set: set[int] = set(getattr(cfg, "iat_thunks", None) or [])
@@ -663,7 +671,8 @@ def collect_new_functions(
 
     lib_probe_warned = False
 
-    binary_info = load_target_binary(cfg)
+    if binary_info is _BINARY_UNSET:
+        binary_info = load_target_binary(cfg)
 
     def _library_match(probe: int, probe_size: int) -> list[tuple[str, str]]:
         """Candidate symbols when *probe* is linked library code."""
@@ -803,15 +812,21 @@ def collect_library_candidates(
     cfg: ProjectConfig,
     *,
     infer_module_fn: Callable[[str, str], str] | None = None,
+    binary_info: Any = _BINARY_UNSET,
 ) -> list[TodoItem]:
-    """Collect uncovered functions with library module for identification."""
+    """Collect uncovered functions with library module for identification.
+
+    *binary_info* is the shared target parse from :func:`collect_all` when
+    several lanes probe the same image; omit it for a one-shot load here.
+    """
     lib_modules = set(cfg.library_modules) if cfg.library_modules else {"ZLIB", "MSVCRT"}
     # Same non-targets the start-function lane skips: an IAT thunk or ASM
     # builtin is import glue / compiler support, not a library function to
     # identify, and a sub-10B row is not actionable.
     ignored: set[str] = set(getattr(cfg, "ignored_symbols", None) or [])
     iat_set: set[int] = set(getattr(cfg, "iat_thunks", None) or [])
-    binary_info = load_target_binary(cfg)
+    if binary_info is _BINARY_UNSET:
+        binary_info = load_target_binary(cfg)
     items: list[TodoItem] = []
     for func in ghidra_funcs:
         va = func.va
@@ -915,7 +930,9 @@ def collect_data_drift(
     return items
 
 
-def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], bool]:
+def zero_fill_tail_checker(
+    cfg: ProjectConfig, *, binary_info: Any = _BINARY_UNSET
+) -> Callable[[dict[str, Any]], bool]:
     """Return a predicate: whether this metadata symbol lives in a zero-fill tail.
 
     A section's bytes past ``raw_size`` exist in memory but not in the file, so
@@ -924,13 +941,16 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
 
     The binary is loaded once, lazily, on the first call that needs it, and any
     load failure degrades to "not in a tail" -- the conservative answer, since
-    wrongly skipping a symbol would hide real work.
+    wrongly skipping a symbol would hide real work.  *binary_info* reuses a
+    shared parse from :func:`collect_all` when several lanes already paid for it.
     """
     import sys
 
     target_binary = getattr(cfg, "target_binary", None)
-    if "rebrew.formats.binary_loader" not in sys.modules and (
-        not target_binary or not Path(target_binary).is_file()
+    if (
+        binary_info is _BINARY_UNSET
+        and "rebrew.formats.binary_loader" not in sys.modules
+        and (not target_binary or not Path(target_binary).is_file())
     ):
         return lambda fields, _va=None, _size=None: str(fields.get("section") or "") == ".bss"
 
@@ -939,6 +959,10 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
     arch = getattr(cfg, "arch", "x86_32")
     cache: dict[str, Any] = {}
     missing = object()
+    if binary_info is not _BINARY_UNSET:
+        cache["sections"] = (
+            getattr(binary_info, "sections", None) if binary_info is not None else None
+        )
 
     def in_tail(fields: dict[str, Any], va: int | None = None, size: int | None = None) -> bool:
         section = str(fields.get("section") or "")
@@ -973,7 +997,10 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
 
 
 def collect_start_data(
-    cfg: ProjectConfig, data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    cfg: ProjectConfig,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    *,
+    binary_info: Any = _BINARY_UNSET,
 ) -> list[TodoItem]:
     """Collect data symbols never verified (STATUS UNCHECKED or absent).
 
@@ -1003,7 +1030,7 @@ def collect_start_data(
         target_scope,
     )
 
-    in_zero_fill_tail: Any = zero_fill_tail_checker(cfg)
+    in_zero_fill_tail: Any = zero_fill_tail_checker(cfg, binary_info=binary_info)
     items: list[TodoItem] = []
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
@@ -1321,6 +1348,10 @@ def collect_all(
             prover_available_fn=prover_available_fn,
         )
     )
+    # One target-binary parse for every lane that probes the image (new /
+    # library / start-data zero-fill tails). Each lane used to call
+    # load_target_binary independently.
+    binary_info = load_target_binary(cfg)
     items.extend(
         collect_new_functions(
             ghidra_funcs,
@@ -1330,10 +1361,17 @@ def collect_all(
             exclude_vas or set(),
             infer_module_fn=infer_module_fn,
             stock_lib_fns=stock_lib_fns,
+            binary_info=binary_info,
         )
     )
     items.extend(
-        collect_library_candidates(ghidra_funcs, existing, cfg, infer_module_fn=infer_module_fn)
+        collect_library_candidates(
+            ghidra_funcs,
+            existing,
+            cfg,
+            infer_module_fn=infer_module_fn,
+            binary_info=binary_info,
+        )
     )
     items.extend(
         collect_postlink_rewritten(
@@ -1352,7 +1390,7 @@ def collect_all(
             span_is_copied_fn=span_is_copied_fn,
         )
     )
-    items.extend(collect_start_data(cfg, data_entries))
+    items.extend(collect_start_data(cfg, data_entries, binary_info=binary_info))
 
     # Library rows are never actions (see the docstring): drop them before
     # ranking so they cannot displace real work.
