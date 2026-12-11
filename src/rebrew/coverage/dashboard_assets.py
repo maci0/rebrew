@@ -148,8 +148,7 @@ __STATUS_CSS__
   th { background: var(--rb-sunken); white-space: nowrap; font-weight: 600;
     position: sticky; top: 0; z-index: 1; }
   tbody tr:hover { background: var(--rb-hover); }
-  td.va { font-family: var(--rb-mono); }
-  td.va { white-space: nowrap; }
+  td.va { font-family: var(--rb-mono); white-space: nowrap; }
   #dashboard-error { color: var(--rb-note-ink); background: var(--rb-note-bg);
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     padding: .6rem .8rem; margin: .75rem 0; }
@@ -171,8 +170,8 @@ __STATUS_CSS__
   .link-button:hover { color: var(--rb-accent-hi); }
   @media (max-width: 40rem) {
     body { margin: 1rem; }
-    h1 { margin: -1rem -1rem 1rem; padding: .75rem 1rem; }
-    h1 { position: sticky; top: 0; z-index: 1; }
+    h1 { margin: -1rem -1rem 1rem; padding: .75rem 1rem;
+      position: sticky; top: 0; z-index: 1; }
     /* The sticky title bar covers the top of whatever scrolls under it,
        including a keyboard-focused row inside .table-scroll. Keep focused
        content clear of it in both scrollers (WCAG 2.4.11 Focus Not Obscured). */

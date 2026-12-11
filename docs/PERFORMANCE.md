@@ -2926,7 +2926,9 @@ shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; source stays
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
-next `<` only, never inside text). At this checkpoint both entry assets
+next `<` only, never inside text). Duplicate shell rules that shared a
+selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
+At this checkpoint both entry assets
 totaled 11151 bytes zstd / 9940 br / 11453 gzip, excluding the lazy
 `/views.js` chunk (4130 zstd / 3609 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
@@ -3070,8 +3072,8 @@ only iOS Safari 12 and older while the stylesheet already requires Safari
 15.4 for `content-visibility`. Gate:
 `test_entry_assets_fit_initial_congestion_window` forces the trade.
 
-At this checkpoint shell gzip is 3837 bytes (inline guard included) and
-`/app.js` gzip 7765 (full-line comments stripped from the served copy; the
+At this checkpoint shell gzip is 3607 bytes (inline guard included) and
+`/app.js` gzip 7872 (full-line comments stripped from the served copy; the
 harness source keeps them). Fixed `mtime=0` makes the bytes a function of
 content, so a restart never serves a different body under the same ETag.
 Gate:

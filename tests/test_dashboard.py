@@ -162,9 +162,17 @@ def _run_script(
 
 
 def _js_list(body: str, name: str) -> list[str]:
-    """Names in a JS ``const`` array or flat object literal, sorted."""
-    match = re.search(rf"const {name}\s*=\s*[\{{\[]+(.*?)[\}}\]]+;", body, re.S)
-    assert match, f"const {name} literal not found"
+    """Names in a JS array or flat object literal, sorted.
+
+    Matches a ``const`` binding or an ``Object.assign`` property (chunk-shared
+    state like ``viewLoaded`` is published on ``globalThis``, not as ``const``).
+    """
+    match = re.search(
+        rf"(?:const {name}\s*=|{name}\s*:)\s*[\{{\[]+(.*?)[\}}\]]+(?:;|,)",
+        body,
+        re.S,
+    )
+    assert match, f"{name} literal not found"
     return sorted(a or b for a, b in re.findall(r'"([^"]+)"|([A-Za-z_]\w*)\s*:', match.group(1)))
 
 
@@ -3102,7 +3110,10 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert "td.va{white-space:nowrap}" in INDEX_HTML
+        # One rule carries font-family and nowrap (two selectors cost a cold-flight
+        # repeat of ``td.va{`` for no gain once the properties share a block).
+        va_rule = INDEX_HTML.split("td.va{")[1].split("}")[0]
+        assert "font-family:" in va_rule and "white-space:nowrap" in va_rule
         # No template (shell, app.js, views.js) paints <code>, so the mono rule
         # is td.va only; a dead "code" alternative cost 5 B per cold shell per encoding.
         assert ",code{" not in INDEX_HTML
@@ -3182,7 +3193,9 @@ class TestEncodingNegotiation:
         scroll = INDEX_HTML.split(".table-scroll{")[1].split("}")[0]
         assert "max-height:60vh" in scroll
         assert "overflow-y:auto" in scroll
-        assert "h1{position:sticky;top:0;z-index:1}" in INDEX_HTML
+        # Margin/padding and sticky share one phone-width ``h1`` rule (a second
+        # ``h1{`` block cost a cold-flight repeat of the selector).
+        assert "h1{margin:-1rem -1rem 1rem;padding:.75rem 1rem;position:sticky;top:0;z-index:1}" in INDEX_HTML
         # The ~3.5rem sticky band (1.5rem padding + title): focused controls scroll clear (WCAG 2.4.11).
         assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML
         # Page padding does not apply inside the capped region, so it needs the
