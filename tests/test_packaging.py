@@ -42,6 +42,10 @@ _BREAKING_PREFIX = "- **Breaking:** "
 CHANGELOG_GROUPS = ("Breaking", "Added", "Changed", "Removed", "Fixed", "Performance")
 
 _GLUED_HEADING = re.compile(r"^### (" + "|".join(CHANGELOG_GROUPS) + r")- (.*)$")
+#: Direct-dep floor lines in pyproject; compiled once for the lock sweep.
+_DEP_FLOOR_RE = re.compile(
+    r"^(?P<name>[A-Za-z0-9_.-]+)\s*>=\s*(?P<floor>[0-9][0-9A-Za-z._+]*)"
+)
 
 # Dev-only trees MANIFEST.in keeps out of the sdist: ``test_prunes_dev_trees``
 # checks the manifest text, ``test_built_sdist_omits_dev_trees_and_egg_info_residue``
@@ -1260,7 +1264,6 @@ class TestPackagingMetadata:
             elif line.startswith("version = ") and cur and cur not in locked:
                 locked[cur] = line.split("=", 1)[1].strip().strip('"')
 
-        floor_re = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)\s*>=\s*(?P<floor>[0-9][0-9A-Za-z._+]*)")
         decls: list[str] = list(data["project"]["dependencies"])
         for extra_deps in data["project"].get("optional-dependencies", {}).values():
             decls.extend(extra_deps)
@@ -1271,7 +1274,7 @@ class TestPackagingMetadata:
         for decl in decls:
             if "git+" in decl or decl.strip() == "resembl":
                 continue
-            m = floor_re.match(decl.split("#", 1)[0].strip())
+            m = _DEP_FLOOR_RE.match(decl.split("#", 1)[0].strip())
             if m is None:
                 continue
             lock_name = m.group("name").lower().replace("_", "-")

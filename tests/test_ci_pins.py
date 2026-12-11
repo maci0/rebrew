@@ -52,6 +52,53 @@ _PYTHONOPTIMIZE_ASSIGN_RE = re.compile(r"PYTHONOPTIMIZE\s*=\s*")
 _SHELL_TOKEN_SPLIT_RE = re.compile(r"[\s\x27\x22;|&]")
 _CMAKE_WORD_RE = re.compile(r"\bcmake\b")
 
+#: Profiling-recipe gate shapes: shared by the surface scan and its probe
+#: tests so neither recompiles, and the probe cannot drift from the gate.
+_PROFILING_OPTIMIZED_RECIPE_RE = re.compile(
+    r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
+    r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)"
+    r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark))"
+    r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage)\s+"
+    r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
+)
+_PROFILING_TIMED_RE = re.compile(
+    r"perf\s+(?:stat|record)\b[^`]*?"
+    r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
+    r"(?:\S*/(?:python3?(?:\.\d+)*|pytest|rebrew)\b|rebrew\b|python3?(?:\.\d+)*\b|uv\b))"
+    r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
+    r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
+    r"|\bhyperfine\b[^`]*?(?:rebrew|python|pytest)"
+    r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)\b"
+    r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument|valgrind)\b[^`\n]*?(?:rebrew|python)"
+    r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
+    r"|-m\s+slipcover\b"
+    r"|-m\s+coverage\s+run\b|\bcoverage\s+run\b[^`\n]*?(?:rebrew|python|pytest|-m\b)"
+    r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+    r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+    r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
+    r"(?:(?<![\w.-])time\s+(?:-p\s+)?|(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)"
+    r"(?:(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)?"
+    r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
+    r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
+    r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
+    r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
+    r"|\b(?:python3?(?:\.\d+)*\s+-m\s+timeit|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+timeit)\b"
+    r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
+)
+_PROFILING_STANDARD_PIN_RE = re.compile(
+    r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b"
+)
+_PROFILING_TIMED_HINT_RE = re.compile(
+    r"perf|hyperfine|cProfile|py[-_]spy|viztracer|memray|scalene|line_profiler"
+    r"|pyinstrument|valgrind|benchmark|slipcover|coverage|(?<![\w.-])time(?![\w.-])|profile"
+)
+_PROFILING_EXPORT_RE = re.compile(r"^\s*export\b")
+#: ``uv run``/``export``/``sync``/``lock`` without a frozen/no-project pin.
+_UV_RESOLVING_RE = re.compile(
+    r"(?:^\s*(?:[A-Z_]+=\S*\s+)*|run:\s*|[;&|]\s*)"
+    r"uv\s+(?:(?:run|export)\b(?!\s+--(?:frozen|no-project)\b)|(?:sync|lock)\b)"
+)
+
 # Files whose prose tells a contributor which sibling resembl tag to clone.
 _RESEMBL_TAG_DOCS = ("README.md", "CONTRIBUTING.md", "docs/CI.md", "docs/DEVELOPMENT.md")
 # The tag can sit a few lines below the line naming resembl, since the prose
@@ -150,6 +197,48 @@ def _repo_text(path: Path) -> str:
     except ValueError:
         return path.read_text(encoding="utf-8")
     return _static_repo_text(str(resolved))
+
+
+@cache
+def _docs_md_files() -> tuple[Path, ...]:
+    """``docs/**/*.md``; profiling and figure gates re-walk the same tree."""
+    return tuple(sorted((ROOT / "docs").rglob("*.md")))
+
+
+@cache
+def _agent_skills_md_files() -> tuple[Path, ...]:
+    """Packaged skill markdown; two mode gates scan the same surfaces."""
+    return tuple(sorted((ROOT / "src/rebrew/agent-skills").rglob("*.md")))
+
+
+@cache
+def _github_workflow_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / ".github" / "workflows").glob("*.y*ml")))
+
+
+@cache
+def _github_action_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")))
+
+
+@cache
+def _tools_sh_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / "tools").glob("*.sh")))
+
+
+@cache
+def _tools_py_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / "tools").glob("*.py")))
+
+
+@cache
+def _tools_bench_py_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / "tools").glob("bench_*.py")))
+
+
+@cache
+def _tools_ci_sh_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / "tools").glob("ci_*.sh")))
 
 
 @cache
@@ -2390,10 +2479,10 @@ class TestCiPins:
         helpers already set ``shopt -s inherit_errexit``; keep every CI bash
         helper on that posture.
         """
-        helpers = sorted((ROOT / "tools").glob("ci_*.sh"))
+        helpers = _tools_ci_sh_files()
         assert helpers, "no tools/ci_*.sh helpers found"
         for path in helpers:
-            text = path.read_text(encoding="utf-8")
+            text = _repo_text(path)
             assert "set -euo pipefail" in text, path.name
             assert "shopt -s inherit_errexit" in text, path.name
             assert text.index("set -euo pipefail") < text.index("shopt -s inherit_errexit"), (
@@ -5856,7 +5945,7 @@ unshare() {
         shellcheck = shutil.which("shellcheck")
         if shellcheck is None:
             pytest.skip("shellcheck not on PATH (CI installs it)")
-        scripts = sorted((ROOT / "tools").glob("*.sh"))
+        scripts = list(_tools_sh_files())
         assert scripts, "expected tools/*.sh helpers"
         result = subprocess.run(
             [shellcheck, "-x", *map(str, scripts)],
@@ -5920,14 +6009,12 @@ unshare() {
         assert set(gate_files(ROOT)) == set(DEFAULT_GATE_FILES), (
             "gate_files(ROOT) drifted from DEFAULT_GATE_FILES (import-time cwd)"
         )
-        workflows = ROOT / ".github" / "workflows"
-        actions = ROOT / ".github" / "actions"
         on_disk = {
             Path("Makefile"),
             Path(".pre-commit-config.yaml"),
-            *(path.relative_to(ROOT) for path in (ROOT / "tools").glob("*.sh")),
-            *(path.relative_to(ROOT) for path in workflows.glob("*.y*ml")),
-            *(path.relative_to(ROOT) for path in actions.glob("*/action.y*ml")),
+            *(path.relative_to(ROOT) for path in _tools_sh_files()),
+            *(path.relative_to(ROOT) for path in _github_workflow_files()),
+            *(path.relative_to(ROOT) for path in _github_action_files()),
         }
         assert set(DEFAULT_GATE_FILES) == on_disk, (
             "DEFAULT_GATE_FILES drifted from the gate files on disk; "
@@ -6557,28 +6644,28 @@ unshare() {
             # ``PYTHONOPTIMIZE=1`` or explicit ``-O``) escaped this
             # ambient-pin check while the sibling bench gate already
             # globbed workflows. Pin every file on disk instead.
-            *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
-            *sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")),
+            *_github_workflow_files(),
+            *_github_action_files(),
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
             ROOT / "pyproject.toml",
-            *(ROOT / "docs").rglob("*.md"),
-            *(ROOT / "tools").glob("bench_*.py"),
-            *(ROOT / "tools").glob("ci_*.sh"),
-            *(ROOT / "src/rebrew/agent-skills").rglob("*.md"),
+            *_docs_md_files(),
+            *_tools_bench_py_files(),
+            *_tools_ci_sh_files(),
+            *_agent_skills_md_files(),
         ]
         # A recipe is a command line: ``python -O`` / ``python3 -O`` /
         # ``PYTHONOPTIMIZE=1 python`` before ``-m cProfile``, a bench
         # runner, or the ``rebrew`` entry point. The refusal/scan text
         # in this test and the runners names ``-O`` without invoking it
         # as a profiling command, so match the invocation shape only.
-        recipe = re.compile(
-            r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
-            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)"
-            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark))"
-            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|coverage)\s+"
-            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|valgrind|slipcover|coverage\s+run|\.venv/bin/rebrew|--benchmark)"
-        )
+        # Patterns live at module scope (``_PROFILING_*``) so the probe
+        # tests reuse them without recompiling or AST-mining this body.
+        recipe = _PROFILING_OPTIMIZED_RECIPE_RE
+        timed = _PROFILING_TIMED_RE
+        standard_pin = _PROFILING_STANDARD_PIN_RE
+        timed_hint = _PROFILING_TIMED_HINT_RE
+        export_re = _PROFILING_EXPORT_RE
 
         def optimized_recipe(line: str) -> bool:
             # Cheap prefilter: every recipe shape holds a capital O
@@ -6591,93 +6678,6 @@ unshare() {
             "uv run python -bO -m cProfile -o out .venv/bin/rebrew",
         ):
             assert optimized_recipe(combined), combined
-        # Silent-mix recipes: a timed/profiled command whose figure a
-        # gate or record takes, with no fail-closed runner in between.
-        # ``perf stat``/``perf record`` name their command after ``--``,
-        # as the first operand (``perf stat -e ... <cmd>``), or in prose
-        # (``perf stat -e ...`` on ``rebrew status``; a ``perf stat -r N``
-        # fragment whose table names the commands it timed);
-        # hyperfine carries it as a quoted argument; cProfile is the
-        # ``-m cProfile`` module invocation. A backslash-continued
-        # recipe pins mode on its first line, so the check joins
-        # continuations and an ``export ... PYTHONOPTIMIZE=0`` above
-        # the loop counts for the loop body (see ``pinned`` below).
-        timed = re.compile(
-            r"perf\s+(?:stat|record)\b[^`]*?"
-            r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
-            r"(?:\S*/(?:python3?(?:\.\d+)*|pytest|rebrew)\b|rebrew\b|python3?(?:\.\d+)*\b|uv\b))"
-            r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
-            r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
-            r"|\bhyperfine\b[^`]*?(?:rebrew|python|pytest)"
-            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)\b"
-            # External sampling profilers and pytest benchmark runs
-            # take the same figure with no runner refusal between
-            # recipe and figure, so an ambient ``PYTHONOPTIMIZE=1``
-            # silently optimizes them like ``perf`` above; they must
-            # pin standard mode on the line. ``py-spy`` is the binary
-            # spelling (``py_spy`` the module), ``--benchmark-only``
-            # the pytest-benchmark spelling. ``viztracer`` joins the
-            # profiler list: it times the command named after its
-            # flags (``viztracer -o out.json python x.py`` or with
-            # ``--``), so an ambient export silently strips asserts.
-            r"|\b(?:py[-_]spy|viztracer|memray|scalene|line_profiler|pyinstrument|valgrind)\b[^`\n]*?(?:rebrew|python)"
-            r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
-            # Bare slipcover only: ``tools/coverage_shards.py`` refuses
-            # ``-O`` for its own entry (like the bench runners), so its
-            # lines fail closed and need no pin; a bare
-            # ``python -m slipcover ... -m pytest`` has no refusal in
-            # between and must pin standard mode on the line.
-            r"|-m\s+slipcover\b"
-            # ``coverage run`` figures (bare or ``-m coverage run``):
-            # same pin requirement as slipcover, which the bench gate
-            # already fails closed under explicit ``-O``.
-            r"|-m\s+coverage\s+run\b|\bcoverage\s+run\b[^`\n]*?(?:rebrew|python|pytest|-m\b)"
-            # Shell ``time`` timing a python/pytest/rebrew command, and
-            # ``python -m timeit``: same figure, same silent mix. The
-            # ``time`` keyword only counts at command position (line
-            # start, after a backtick, ``;``, ``|`` or ``$(``, optionally
-            # behind a bare wrapper word such as ``command``/``nice`` or
-            # an ``env``/wrapper assignment chain before ``time``) so
-            # prose about holding time stays exempt.
-            # ``command``/``nice``/``env FOO=1`` themselves wrap a shell
-            # ``time`` keyword the same way they wrap executables, so
-            # ``command time rebrew …``/``nice time rebrew …``/
-            # ``env FOO=1 time rebrew …`` timed shipped code unpinned
-            # while the keyword-only shape never matched. ``command
-            # -v`` prints a path and runs nothing, so it stays clean.
-            # Wrappers (``uv run``, ``env``, ``taskset``) between
-            # ``time`` and the timed command count too, as does a
-            # versioned interpreter. ``timeout`` wraps the timed
-            # command the same way (``time timeout 60 python …``,
-            # ``time timeout -k 5 60s rebrew …``): its duration and
-            # options sit between ``time`` and the command, so the
-            # adjacent-only shape never matched and an ambient export
-            # silently optimized the timed run.
-            # ``(?<![\w.-])time`` refuses compiler flags such as
-            # ``-Wdate-time``: a bare ``\btime\b`` still matches after
-            # the hyphen, and the joined ``c-fast`` recipe was flagged
-            # as a silent-mix ``time`` command.
-            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
-            r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
-            r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
-            r"(?:(?<![\w.-])time\s+(?:-p\s+)?|(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)"
-            r"(?:(?:\S*/)?(?<![\w.-])time\s+(?:-\S+\s+)*?)?"
-            r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
-            r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
-            r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
-            r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
-            r"|\b(?:python3?(?:\.\d+)*\s+-m\s+timeit|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+timeit)\b"
-            r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
-        )
-        # A pin in any ``env`` chain slot (``env -u FOO -u PYTHONOPTIMIZE``,
-        # ``env FOO=1 PYTHONOPTIMIZE=0``), any assignment position, or
-        # inside hyperfine's quoted command (``"PYTHONOPTIMIZE=0 ...rebrew"``).
-        standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
-        timed_hint = re.compile(
-            r"perf|hyperfine|cProfile|py[-_]spy|viztracer|memray|scalene|line_profiler"
-            r"|pyinstrument|valgrind|benchmark|slipcover|coverage|(?<![\w.-])time(?![\w.-])|profile"
-        )
-        export_re = re.compile(r"^\s*export\b")
         offenders = []
         for path in surfaces:
             if not path.is_file():
@@ -8125,17 +8125,13 @@ class TestCiUvSync:
         """
         # An invocation starts a line (after env assignments), a `run:` value or a
         # shell list; prose that only names a command (help text, an echo) does not.
-        start = r"(?:^\s*(?:[A-Z_]+=\S*\s+)*|run:\s*|[;&|]\s*)"
-        resolving = re.compile(
-            start + r"uv\s+(?:(?:run|export)\b(?!\s+--(?:frozen|no-project)\b)|(?:sync|lock)\b)"
-        )
         paths = [MAKEFILE, CI_YML, SYNC_YML]
-        paths += [p for p in sorted((ROOT / "tools").glob("*.sh")) if p != self.HELPER]
+        paths += [p for p in _tools_sh_files() if p != self.HELPER]
         offending = [
             f"{path.name}: {line.strip()}"
             for path in paths
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if not line.lstrip().startswith("#") and resolving.search(line)
+            for line in _repo_text(path).splitlines()
+            if not line.lstrip().startswith("#") and _UV_RESOLVING_RE.search(line)
         ]
         assert not offending, offending
 
@@ -9691,39 +9687,11 @@ class TestBenchBuildModeGate:
         # ``pytest`` binary (no ``python``/``rebrew`` token) timed the
         # same way unpinned, so both shapes join the gate; ``make``
         # targets stay exempt because their recipes scrub
-        # ``PYTHONOPTIMIZE`` internally. The gate's regexes are the ones its own
-        # scan builds: recover their literal pattern from the gate's
-        # AST instead of asserting only against the checked-in
-        # surfaces (the pattern is an implicit concatenation of string
-        # literals, which ``ast.literal_eval`` folds to one string).
-        import ast
-        import inspect
-
-        tree = ast.parse(
-            textwrap.dedent(
-                inspect.getsource(TestCiPins.test_profiling_recipes_use_shipped_standard_mode)
-            )
-        )
-
-        def _compiled(name: str) -> re.Pattern[str]:
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Assign)
-                    and isinstance(node.targets[0], ast.Name)
-                    and node.targets[0].id == name
-                    and isinstance(node.value, ast.Call)
-                    and isinstance(node.value.func, ast.Attribute)
-                    and node.value.func.attr == "compile"
-                ):
-                    pattern = node.value.args[0]
-                    literal = ast.literal_eval(pattern)
-                    assert isinstance(literal, str)
-                    return re.compile(literal, re.IGNORECASE)
-            raise AssertionError(f"no _{name} pattern in profiling gate")
-
-        recipe = _compiled("recipe")
-        timed = _compiled("timed")
-        standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
+        # ``PYTHONOPTIMIZE`` internally. Probe against the same module-level
+        # patterns the surface scan uses so a drift cannot hide here.
+        recipe = _PROFILING_OPTIMIZED_RECIPE_RE
+        timed = _PROFILING_TIMED_RE
+        standard_pin = _PROFILING_STANDARD_PIN_RE
 
         def _offender(line: str) -> bool:
             if recipe.search(line):
@@ -9821,16 +9789,16 @@ class TestBenchBuildModeGate:
             MAKEFILE,
             CI_YML,
             SYNC_YML,
-            *sorted((ROOT / ".github" / "workflows").glob("*.y*ml")),
+            *_github_workflow_files(),
             # Composite actions carry `run:` recipes every workflow job
             # inherits (uv-env runs in each job); glob them like the
             # workflows so a timed wrong-mode recipe in a new action
             # fails closed instead of reading clean unscanned. Both
             # globs take `.y*ml`: a `.yaml` workflow/action would
             # otherwise evade the scan whole.
-            *sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")),
-            *sorted((ROOT / "tools").glob("*.py")),
-            *sorted((ROOT / "tools").glob("*.sh")),
+            *_github_action_files(),
+            *_tools_py_files(),
+            *_tools_sh_files(),
             # Docs recipes wrap perf/hyperfine/cProfile around the
             # ``rebrew`` entry point with no bench-runner refusal in
             # between: an ambient ``PYTHONOPTIMIZE=1`` (or explicit
@@ -9842,8 +9810,8 @@ class TestBenchBuildModeGate:
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
             ROOT / "pyproject.toml",
-            *sorted((ROOT / "docs").rglob("*.md")),
-            *sorted((ROOT / "src/rebrew/agent-skills").rglob("*.md")),
+            *_docs_md_files(),
+            *_agent_skills_md_files(),
         ]
         offenders: list[str] = []
         for path in dict.fromkeys(paths):

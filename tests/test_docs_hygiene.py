@@ -835,6 +835,16 @@ def _import_statements(path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
     return tuple(n for n in iter_statements(tree) if isinstance(n, ast.Import | ast.ImportFrom))
 
 
+@cache
+def _package_py_files() -> tuple[Path, ...]:
+    """Packaged ``*.py`` paths under ``src/rebrew``; import gates re-walk once."""
+    return tuple(
+        path
+        for path in sorted(PACKAGE_ROOT.rglob("*.py"))
+        if "__pycache__" not in path.parts
+    )
+
+
 def _imported_modules(pkg: Path) -> set[str]:
     """Every ``rebrew.*`` module imported under ``pkg``, at any call depth.
 
@@ -842,8 +852,8 @@ def _imported_modules(pkg: Path) -> set[str]:
     ``binary_loader`` inside a function, and the allowlist says so.
     """
     found: set[str] = set()
-    for path in sorted(pkg.rglob("*.py")):
-        if "__pycache__" in path.parts:
+    for path in _package_py_files():
+        if not path.is_relative_to(pkg):
             continue
         for node in _import_statements(path):
             if isinstance(node, ast.ImportFrom):
@@ -909,9 +919,7 @@ def test_no_module_imports_another_modules_private_name() -> None:
     """
     violations: list[str] = []
     scanned = 0
-    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
+    for path in _package_py_files():
         module = "rebrew." + ".".join(path.relative_to(PACKAGE_ROOT).with_suffix("").parts)
         if module == "rebrew.__init__":
             continue
