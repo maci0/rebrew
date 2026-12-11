@@ -84,6 +84,77 @@ class TestUmbrellaCli:
         # Help still wins over bad options on a real command.
         assert runner.invoke(app, ["status", "--bad", "--help"]).exit_code == 0
 
+    @pytest.mark.parametrize(
+        ("prefix", "expected_json"),
+        [
+            (["-o", "json"], True),
+            (["-o", "text"], False),
+            ([], False),
+        ],
+    )
+    def test_nested_unknown_command_with_help_honors_output_format(
+        self,
+        prefix: list[str],
+        expected_json: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A nested unknown command before ``--help`` renders in the format
+        selected before the subcommand: one JSON line, never text usage
+        plus a bogus envelope, and never JSON under ``-o text``."""
+        import json
+        import sys
+
+        from rebrew.app.main import main
+
+        for route in (["binary", "bogus"], ["binary", "asm", "bogus"]):
+            monkeypatch.setattr(sys, "argv", ["rebrew", *prefix, *route, "--help"])
+            with pytest.raises(SystemExit) as exited:
+                main()
+            assert exited.value.code == 2, route
+            captured = capsys.readouterr()
+            assert captured.out == "", route
+            if expected_json:
+                lines = captured.err.strip().splitlines()
+                assert len(lines) == 1, (route, captured.err)
+                payload = json.loads(lines[0])
+                assert payload["error"]["kind"] == "usage"
+                assert "No such command 'bogus'." in payload["error"]["message"]
+            else:
+                assert "No such command 'bogus'." in captured.err
+                assert '"error"' not in captured.err
+
+    def test_missing_option_argument_names_its_command(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``Option '--x' requires an argument`` carries its Usage/Try lines.
+
+        Click raises that error ctx-less after popping its context stack;
+        the rich formatter must still name the innermost command.
+        """
+        import sys
+
+        from rebrew.app.main import main
+
+        for prefix, expected_json in (([], False), (["-o", "json"], True)):
+            monkeypatch.setattr(
+                sys, "argv", ["rebrew", *prefix, "binary", "asm", "show", "--format"]
+            )
+            with pytest.raises(SystemExit) as exited:
+                main()
+            assert exited.value.code == 2
+            captured = capsys.readouterr()
+            assert captured.out == ""
+            if expected_json:
+                assert '"kind":"usage"' in captured.err
+                assert "Option '--format' requires an argument." in captured.err
+            else:
+                assert "binary asm show [OPTIONS] [va]" in captured.err
+                assert "binary asm show --help" in captured.err
+                assert "Option '--format' requires an argument." in captured.err
+
     def test_no_input_after_subcommand_is_accepted(self) -> None:
         """Global options parse after the subcommand too (like --no-color)."""
         r = runner.invoke(app, ["status", "--no-input", "--help"])

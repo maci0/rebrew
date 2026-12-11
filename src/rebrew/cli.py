@@ -642,6 +642,20 @@ _invocation_root_choice: str | None = None
 _invocation_root_seen = False
 _invocation_root_ctx: TyperContext | None = None
 
+#: Innermost context seen by :func:`capture_invocation_args`. Click raises
+#: some usage errors (``BadOptionUsage``) with no ``ctx`` after popping its
+#: context stack, so the error hooks recover the command path from here.
+_invocation_leaf_ctx: TyperContext | None = None
+
+#: Set by the help rewrite (:func:`_help_args`) when it raises the
+#: unknown-command usage error: that raise runs before Click fills the
+#: root params, and the group-level re-capture has already overwritten
+#: the captured root choice with ``None``, so the error hooks consult
+#: this marker (with the choice recorded at raise time) instead of the
+#: clobbered capture.
+_invocation_help_unknown = False
+_invocation_help_choice: str | None = None
+
 #: ``--json`` scanned from the innermost command's parse args. A usage error
 #: fails before the invoke wrapper records ``json_output``, and ``sys.argv``
 #: does not hold the args when a test runner (or the ops server) invokes the
@@ -678,6 +692,7 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
         return
     global \
         _invocation_args_json, \
+        _invocation_leaf_ctx, \
         _invocation_root_choice, \
         _invocation_root_ctx, \
         _invocation_root_seen, \
@@ -699,9 +714,10 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
         while root_ctx.parent is not None:
             root_ctx = root_ctx.parent
         root_param = (root_ctx.params or {}).get("output_format")
-        root_choice = None if root_param not in ("json", "text") else str(root_param)
+        root_choice = str(root_param) if root_param in ("json", "text") else None
     with _invocation_lock:
         _invocation_value_options = frozenset(_value_option_names(ctx))
+        _invocation_leaf_ctx = ctx
         if is_root:
             _invocation_root_seen = True
             _invocation_root_choice = root_choice
@@ -808,7 +824,9 @@ def _configure_rich_utils() -> None:
         if not getattr(original_rich, "_rebrew_hook", False):
 
             def rich_show(self: Any) -> None:
-                if json_mode_active(getattr(self, "ctx", None)):
+                if json_mode_active(getattr(self, "ctx", None)) or (
+                    _invocation_help_unknown and _invocation_help_choice == "json"
+                ):
                     click_mod = sys.modules.get("click.exceptions")
                     click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
                     is_usage = isinstance(self, _TyperUsageError) or (
@@ -817,6 +835,14 @@ def _configure_rich_utils() -> None:
                     kind = "usage" if is_usage else "failure"
                     _write_error(kind, self.format_message(), "")
                     return
+                if getattr(self, "ctx", None) is None:
+                    # Click raises BadOptionUsage (``Option '--x' requires
+                    # an argument``) with no ctx, so the rich formatter
+                    # prints the panel alone: no Usage line, no Try-help
+                    # line. Attach the innermost captured context so the
+                    # error names its command like every other usage error.
+                    with _invocation_lock:
+                        self.ctx = _invocation_leaf_ctx
                 original_rich(self)
 
             rich_show.__dict__["_rebrew_hook"] = True
@@ -835,7 +861,9 @@ def _install_click_error_hook() -> None:
 
     def _make_show(original: Any, usage_original: Any, usage_error: type[Any]) -> Any:
         def show(self: Any, file: Any = None) -> None:
-            if json_mode_active(getattr(self, "ctx", None)):
+            if json_mode_active(getattr(self, "ctx", None)) or (
+                _invocation_help_unknown and _invocation_help_choice == "json"
+            ):
                 kind = "usage" if isinstance(self, usage_error) else "failure"
                 _write_error(kind, self.format_message(), "")
                 return
@@ -1369,6 +1397,33 @@ def _global_option(name: str) -> TyperOption:
     raise ValueError(f"no injected global option {name!r}")
 
 
+def _help_unknown_is_json(ctx: TyperContext, args: list[str]) -> bool:
+    """Format of the unknown-command-with-``--help`` error, resolved at raise time.
+
+    The group-level capture has already overwritten the captured root
+    choice with ``None`` by the time :func:`_help_args` raises, and the
+    root params still read the default, so neither source alone decides:
+    an explicit ``-o text`` before the command (in the full argv, or a
+    filled root param) wins text; otherwise an explicit JSON request
+    (``-o json``, a bare ``--json`` in this level's args, or the captured
+    root scan) is JSON. ``--json`` consumed as a value is not a request,
+    so the scan reuses :func:`_json_requested`'s value-option skipping.
+    """
+    root_ctx = ctx
+    while root_ctx.parent is not None:
+        root_ctx = root_ctx.parent
+    argv_choice = _argv_format_choice(ctx=root_ctx)
+    root_param = (root_ctx.params or {}).get("output_format")
+    if argv_choice == "text" or root_param == "text":
+        return False
+    if argv_choice == "json" or root_param == "json":
+        return True
+    if _json_requested(list(args), ctx=ctx):
+        return True
+    with _invocation_lock:
+        return _invocation_root_choice == "json" or _invocation_args_json
+
+
 def _unknown_command_message(cmd: TyperBaseCommand, name: str) -> str:
     """Click-style ``No such command`` text, with a close-match suggestion."""
     import difflib
@@ -1413,6 +1468,12 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
             elif not token.startswith("-"):
                 if token in children:
                     return args[index:]
+                global _invocation_help_choice, _invocation_help_unknown
+                _invocation_help_unknown = True
+                # Resolve the format now, from the ctx chain plus the
+                # argv scan, before capture clobbers it: ``text`` stays
+                # text, an explicit ``-o json``/``--json`` becomes JSON.
+                _invocation_help_choice = "json" if _help_unknown_is_json(ctx, args) else "text"
                 raise TyperUsageError(_unknown_command_message(cmd, token), ctx)
     return [args[help_index]]
 
@@ -1804,7 +1865,10 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
     global \
         _error_written, \
         _invocation_args_json, \
+        _invocation_help_choice, \
+        _invocation_help_unknown, \
         _invocation_json_mode, \
+        _invocation_leaf_ctx, \
         _invocation_no_input, \
         _invocation_root_choice, \
         _invocation_root_ctx, \
@@ -1831,6 +1895,9 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         _invocation_root_choice = None
         _invocation_root_ctx = None
         _invocation_root_seen = False
+        _invocation_leaf_ctx = None
+        _invocation_help_unknown = False
+        _invocation_help_choice = None
         _invocation_args_json = False
         _invocation_no_input = False
 
