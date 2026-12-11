@@ -812,10 +812,17 @@ class PgsqlStore:
         # empty. The case-sensitive C-collation range is the exact complement
         # of ``.rebrew/`` on the ``text_pattern_ops`` index (``< '.rebrew/'``
         # catches lesser paths, ``>= '.rebrew0'`` those above ``/`` there).
+        # ``UNION ALL`` arms, not ``OR``: each arm is a range the
+        # ``(project, path text_pattern_ops)`` index serves, whereas
+        # ``OR`` bitmap-scans every project row on the internal-only
+        # path this probe exists to avoid.
         row = connection.execute(
             "SELECT 1 FROM public.rebrew_metadata_documents WHERE project = %s "
-            'AND (path COLLATE "C" < %s OR path COLLATE "C" >= %s) LIMIT 1',
-            (self.project, ".rebrew/", ".rebrew0"),
+            'AND path COLLATE "C" < %s '
+            "UNION ALL "
+            "SELECT 1 FROM public.rebrew_metadata_documents WHERE project = %s "
+            'AND path COLLATE "C" >= %s LIMIT 1',
+            (self.project, ".rebrew/", self.project, ".rebrew0"),
         ).fetchone()
         return row is not None
 

@@ -357,7 +357,8 @@ class TestPgsqlConfig:
         assert store.provisioned() is False
         gate_sql, gate_params = seen[0]
         assert 'path COLLATE "C" < %s' in gate_sql and 'path COLLATE "C" >= %s' in gate_sql
-        assert gate_params == ("proj", ".rebrew/", ".rebrew0")
+        assert "UNION ALL" in gate_sql and " OR " not in gate_sql
+        assert gate_params == ("proj", ".rebrew/", "proj", ".rebrew0")
         assert "LIMIT 1" in gate_sql
         state["provisioned_rows"] = True
         assert store.provisioned() is True
