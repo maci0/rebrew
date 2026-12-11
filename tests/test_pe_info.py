@@ -17,6 +17,7 @@ from rebrew.binary.pe_info import (
     _exports,
     _pe_payload,
     _pe_type,
+    _render_guid,
     _resource_count,
     _rich_header,
     _section_characteristic_names,
@@ -616,6 +617,22 @@ class TestDebug:
     def test_missing_codeview_attribute_omitted(self) -> None:
         entry = SimpleNamespace(type=lief.PE.Debug.TYPES.CODEVIEW)
         assert _debug_entries(_fake_pe(debug=[entry])) == [{"type": "CODEVIEW"}]
+
+    def test_float_guid_octet_is_refused_not_truncated(self) -> None:
+        # int(12.9) invented octet 0x0c; a non-integral float must drop the GUID.
+        octets = list(range(16))
+        octets[3] = 12.9
+        assert _render_guid(octets) is None
+        entry = SimpleNamespace(
+            type=lief.PE.Debug.TYPES.CODEVIEW,
+            pdb_path="x.pdb",
+            guid=octets,
+            age=1,
+        )
+        assert _debug_entries(_fake_pe(debug=[entry])) == [
+            {"type": "CODEVIEW", "pdb_path": "x.pdb", "age": 1}
+        ]
+        assert _render_guid(list(range(16))) == "000102030405060708090a0b0c0d0e0f"
 
 
 class TestPresence:
