@@ -192,8 +192,12 @@ class _Reference(NamedTuple):
 
 
 #: Keyed by DSN and server version: releases and DSN session settings
-#: (``search_path``) can both change the deparse.
+#: (``search_path``) can both change the deparse. Locked: schema checks from
+#: verify/dashboard workers share the map, and an unlocked check-then-store
+#: races the dict under free-threaded builds (and double-builds the temp
+#: table on one connection).
 _REFERENCES: dict[tuple[str, int], _Reference] = {}
+_REFERENCES_LOCK = threading.Lock()
 
 
 def _table_shape(connection: Any, table: str) -> tuple[Any, ...]:
@@ -219,29 +223,34 @@ def _reference(connection: Any, dsn: str) -> _Reference:
     dropped in the same transaction (or savepoint), and a failure rolls it back.
     """
     key = (dsn, int(connection.info.server_version))
-    cached = _REFERENCES.get(key)
-    if cached is not None:
-        return cached
-    with connection.transaction():
-        connection.execute(_DDL.replace(_TABLE, _REFERENCE_TABLE))
-        for _name, ddl in _INDEXES:
-            connection.execute(ddl.replace(_TABLE, _REFERENCE_TABLE))
-        table = _table_shape(connection, _REFERENCE_TABLE)
-        indexes = _index_shapes(connection, _REFERENCE_TABLE)
-        connection.execute(
-            f"ALTER TABLE {_REFERENCE_TABLE} ADD CONSTRAINT {_V4_REFERENCE_NAME} "
-            f"CHECK ({_V4_PATH_CHECK})"
+    with _REFERENCES_LOCK:
+        cached = _REFERENCES.get(key)
+        if cached is not None:
+            return cached
+        # Hold the lock across the temp-table build: concurrent leaders on
+        # one connection would CREATE/DROP the same ``pg_temp`` name, and
+        # the map store must not race a free-threaded resize. Builds are
+        # once per (DSN, server version).
+        with connection.transaction():
+            connection.execute(_DDL.replace(_TABLE, _REFERENCE_TABLE))
+            for _name, ddl in _INDEXES:
+                connection.execute(ddl.replace(_TABLE, _REFERENCE_TABLE))
+            table = _table_shape(connection, _REFERENCE_TABLE)
+            indexes = _index_shapes(connection, _REFERENCE_TABLE)
+            connection.execute(
+                f"ALTER TABLE {_REFERENCE_TABLE} ADD CONSTRAINT {_V4_REFERENCE_NAME} "
+                f"CHECK ({_V4_PATH_CHECK})"
+            )
+            checks = dict(connection.execute(_NAMED_CHECKS_SQL, (_REFERENCE_TABLE,)).fetchall())
+            connection.execute(f"DROP TABLE {_REFERENCE_TABLE}")
+        reference = _Reference(
+            table=table,
+            checks={name: str(checks[name]) for name in _CHECKS},
+            v4_path_check=str(checks[_V4_REFERENCE_NAME]),
+            indexes={name: indexes[name] for name, _ddl in _INDEXES},
         )
-        checks = dict(connection.execute(_NAMED_CHECKS_SQL, (_REFERENCE_TABLE,)).fetchall())
-        connection.execute(f"DROP TABLE {_REFERENCE_TABLE}")
-    reference = _Reference(
-        table=table,
-        checks={name: str(checks[name]) for name in _CHECKS},
-        v4_path_check=str(checks[_V4_REFERENCE_NAME]),
-        indexes={name: indexes[name] for name, _ddl in _INDEXES},
-    )
-    _REFERENCES[key] = reference
-    return reference
+        _REFERENCES[key] = reference
+        return reference
 
 
 def _stale_indexes(connection: Any, reference: _Reference) -> list[tuple[str, str]]:

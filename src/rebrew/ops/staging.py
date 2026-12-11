@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import threading
 lazy import dataclasses
 lazy import hashlib
 lazy import ipaddress
 lazy import os
 lazy import shutil
 lazy import tempfile
-lazy import threading
 lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
@@ -97,6 +97,10 @@ _IPV6_NETS: (
     ]
     | None
 ) = None
+#: Guards the lazy fill above: ``ThreadingHTTPServer`` handlers call
+#: :func:`_embedded_ipv4_is_global` concurrently, and an unlocked
+#: check-then-store of the module global races under free-threaded builds.
+_IPV6_NETS_LOCK = threading.Lock()
 
 
 def _ipv6_nets() -> tuple[
@@ -106,14 +110,18 @@ def _ipv6_nets() -> tuple[
 ]:
     """Lazily construct IPv6 embedding networks so ``lazy import ipaddress`` stays deferred."""
     global _IPV6_NETS
-    if _IPV6_NETS is None:
-        _IPV6_NETS = (
-            # NAT64 well-known prefix and deprecated IPv4-compatible ::a.b.c.d
-            (ipaddress.IPv6Network("64:ff9b::/96"), ipaddress.IPv6Network("::/96")),
-            ipaddress.IPv6Network("2002::/16"),  # 6to4
-            ipaddress.IPv6Network("2001::/32"),  # Teredo
-        )
-    return _IPV6_NETS
+    cached = _IPV6_NETS
+    if cached is not None:
+        return cached
+    with _IPV6_NETS_LOCK:
+        if _IPV6_NETS is None:
+            _IPV6_NETS = (
+                # NAT64 well-known prefix and deprecated IPv4-compatible ::a.b.c.d
+                (ipaddress.IPv6Network("64:ff9b::/96"), ipaddress.IPv6Network("::/96")),
+                ipaddress.IPv6Network("2002::/16"),  # 6to4
+                ipaddress.IPv6Network("2001::/32"),  # Teredo
+            )
+        return _IPV6_NETS
 
 
 def _embedded_ipv4_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

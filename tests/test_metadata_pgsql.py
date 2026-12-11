@@ -687,6 +687,27 @@ class TestPgsqlSchemaCatalog:
         ]
         assert catalog.public() == _current_catalog().public()
 
+    def test_concurrent_reference_builds_share_one_cached_shape(self) -> None:
+        """Workers racing ``_reference`` must not double-build or corrupt the map."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+
+        def _build() -> object:
+            return pgsql._reference(catalog, "dsn://concurrent")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: _build(), range(32)))
+        assert len({id(item) for item in results}) == 1
+        creates = [
+            sql
+            for sql, _ in catalog.calls
+            if sql.startswith("CREATE TABLE IF NOT EXISTS pg_temp.")
+        ]
+        assert len(creates) == 1
+
 
 @pytest.mark.skipif(not _DSN, reason="set REBREW_TEST_PGSQL_DSN for PostgreSQL integration")
 class TestPgsqlStore:
