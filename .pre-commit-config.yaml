@@ -76,7 +76,7 @@ repos:
         # CI's `pre-commit run --all-files` on a valid tree. The checked-in
         # `.agents/skills/` SKILL.md copies (pinned by test_skills_sync)
         # validate here too, not only at the pre-push pytest hook.
-        files: ^(src/rebrew/agent-skills/[^/]+/SKILL\.md|\.agents/skills/[^/]+/SKILL\.md)$
+        files: ^(src/rebrew/agent-skills/([^/]+/)*SKILL\.md|\.agents/skills/([^/]+/)*SKILL\.md)$
 
       - id: ruff-check
         name: Ruff Lint
@@ -201,7 +201,7 @@ repos:
         # ruleset judging the whole tree while touching no python file
         # and no config carrier -- without it, the bump passed locally
         # and only CI's whole-tree lint caught the new findings.
-        files: ^(Makefile|uv\.lock|((src|tests|tools)/([^/]+/)*)?(pyproject\.toml|ruff\.toml|\.ruff\.toml))$
+        files: ^(Makefile|uv\.lock|((src|tests|tools|scripts|benchmarks)/([^/]+/)*)?(pyproject\.toml|ruff\.toml|\.ruff\.toml))$
         exclude: ^tests/fixtures/
 
       - id: import-cycles
@@ -373,7 +373,7 @@ repos:
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
-        files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
+        files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint

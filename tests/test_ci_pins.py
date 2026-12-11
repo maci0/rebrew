@@ -6485,6 +6485,11 @@ unshare() {
         pattern = hook["files"]
         assert re.search(pattern, "src/rebrew/agent-skills/rebrew-workflow/SKILL.md")
         assert re.search(pattern, ".agents/skills/rebrew-workflow/SKILL.md")
+        # Nested skills validate too: the shipped tree is walked
+        # recursively, so a nested SKILL.md committed under
+        # either root must select the hook, not slip past both.
+        assert re.search(pattern, "src/rebrew/agent-skills/group/nested/SKILL.md")
+        assert re.search(pattern, ".agents/skills/group/nested/SKILL.md")
         assert not re.search(
             pattern, "src/rebrew/agent-skills/rebrew-workflow/references/round-trip.md"
         )
@@ -6511,7 +6516,7 @@ unshare() {
         text = _pre_commit_config_text()
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|uv\.lock|((src|tests|tools)/([^/]+/)*)?"
+            r"files: ^(Makefile|uv\.lock|((src|tests|tools|scripts|benchmarks)/([^/]+/)*)?"
             r"(pyproject\.toml|ruff\.toml|\.ruff\.toml))$" in hook
         ), (
             "ruff-config hook files must name every ruff config carrier"
@@ -6521,10 +6526,11 @@ unshare() {
             " scope: a Makefile-only narrowing reached no ruff hook,"
             " and uv.lock, which pins the ruff binary itself under"
             " --frozen: a lock-only bump reached no ruff hook)."
-            " Hierarchical carriers under src/, tests/ or tools/ match"
-            " too: ruff resolves the nearest config upward per file, so"
-            " a nested carrier judges its subtree in CI while the"
-            " root-only pattern triggered no hook"
+            " Hierarchical carriers under src/, tests/, tools/,"
+            " scripts/ or benchmarks/ match too: ruff resolves the"
+            " nearest config upward per file, so a nested carrier"
+            " judges its subtree in CI while the root-only pattern"
+            " triggered no hook"
         )
         # Fixture trees stay out: a pyproject.toml under tests/fixtures/
         # is test data the gate reads as input, never a live carrier.
@@ -6706,7 +6712,7 @@ unshare() {
         )
         assert result.returncode == 0, result.stdout + result.stderr
 
-    def test_shell_syntax_hook_covers_makefile_and_uv_env(self) -> None:
+    def test_shell_syntax_hook_covers_makefile_and_uv_env(self, tmp_path: Path) -> None:
         """Recipes and workflow/action run blocks parse locally, or the defect ships.
 
         ``types: [shell]`` never selects the Makefile and no YAML gate
@@ -6720,10 +6726,10 @@ unshare() {
         text = _pre_commit_config_text()
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$"
+            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh)$"
             in hook
         ), (
-            "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts and its parser"
+            "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts (nested included: the parser globs recursively) and its parser"
         )
         assert "tools/check_shell_syntax.py" in hook
         # The entry runs the tool's no-argument default (the parser is
@@ -6767,7 +6773,16 @@ unshare() {
             "DEFAULT_GATE_FILES drifted from the gate files on disk; "
             "add the new gate file to Makefile BUILD_INPUTS"
         )
-        assert ".y(a)?ml" in hook and "tools/[^/]+" in hook, hook
+        assert ".y(a)?ml" in hook and "tools/([^/]+/)*" in hook, hook
+        # A nested tools/ script is a gate file too: the default glob
+        # and the selector both reach it, so it parse-checks locally
+        # instead of failing only when a recipe next runs it.
+        selector = re.search(r"(?m)^        files: (.+)$", hook)
+        assert selector is not None and re.search(selector.group(1), "tools/lib/helper.sh")
+        nested = tmp_path / "tools" / "lib"
+        nested.mkdir(parents=True)
+        (nested / "helper.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+        assert Path("tools/lib/helper.sh") in gate_files(tmp_path)
         assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
         # A broken workflow run block must fail the parse, not be skipped
         # by a selector that only ever looked at the composite action.

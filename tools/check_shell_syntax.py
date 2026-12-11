@@ -2,7 +2,7 @@
 
 Four shell bodies no other syntax gate reads:
 
-* ``tools/*.sh`` gate scripts. The ``shellcheck`` hook reaches them only
+* ``tools/**/*.sh`` gate scripts. The ``shellcheck`` hook reaches them only
   when shellcheck is installed (otherwise it names a skip and passes).
   This parse runs regardless (``bash -n``, the declared interpreter,
   whenever bash exists), so the defect fails locally.
@@ -362,7 +362,11 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
 def gate_files(root: Path) -> list[Path]:
     """Gate files under *root*: Makefile, tool scripts, workflows, actions, hooks."""
     files = [Path("Makefile"), Path(".pre-commit-config.yaml")]
-    files += sorted(p.relative_to(root) for p in (root / "tools").glob("*.sh"))
+    # rglob, not glob: a script under a tools/ subdirectory is still a
+    # gate script once any hook or recipe runs it, and the shell-syntax
+    # selector names nested tools/ paths the same way, so a nested
+    # script cannot parse-check nowhere.
+    files += sorted(p.relative_to(root) for p in (root / "tools").rglob("*.sh"))
     files += sorted(p.relative_to(root) for p in (root / ".github" / "workflows").glob("*.y*ml"))
     files += sorted(
         p.relative_to(root) for p in (root / ".github" / "actions").glob("*/action.y*ml")
