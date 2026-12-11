@@ -5501,6 +5501,8 @@ unshare() {
         for extra in ("ensure-test-extras", "warn-test-extras"):
             if "ensure-extras" in checked:
                 used.discard(extra)
+        # These validate arguments to specific test invocations, not host prerequisites.
+        used.difference_update({"ensure-flags-value", "ensure-test-one-t"})
         assert used, "no preflight targets found; the regex may be stale"
         assert used <= checked, f"make doctor skips: {sorted(used - checked)}"
         # Read-only: the report runs the checks, it must not install anything.
