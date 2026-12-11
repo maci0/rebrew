@@ -129,7 +129,11 @@ INDEX_HTML = """<!doctype html>
   .legend > summary { cursor: pointer; font-weight: 600; min-height: 2.75rem;
     padding: .35rem 0; display: flex; align-items: center; }
 __STATUS_CSS__
-  .table-scroll { overflow-x: auto; position: relative; min-height: 6rem; }
+  /* Cap height on every viewport so content-visibility can skip offscreen
+     rows against a real scrollport and Show more stays on screen as the
+     table grows (desktop used to grow unbounded; phone already capped). */
+  .table-scroll { overflow-x: auto; overflow-y: auto; position: relative;
+    min-height: 6rem; max-height: 60vh; }
   .table-scroll[aria-busy="true"]::after {
     content: "Loading…"; position: fixed; inset: auto 1rem 1rem auto; padding: .5rem 1rem;
     border-radius: var(--rb-radius); background: var(--rb-veil);
@@ -168,7 +172,6 @@ __STATUS_CSS__
   @media (max-width: 40rem) {
     body { margin: 1rem; }
     h1 { margin: -1rem -1rem 1rem; padding: .75rem 1rem; }
-    .table-scroll { max-height: 60vh; overflow-y: auto; }
     h1 { position: sticky; top: 0; z-index: 1; }
     /* The sticky title bar covers the top of whatever scrolls under it,
        including a keyboard-focused row inside .table-scroll. Keep focused

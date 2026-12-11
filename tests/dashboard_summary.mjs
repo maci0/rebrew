@@ -219,7 +219,7 @@ assert.equal(element("q").value, "  win ");
 const rowsBeforeFailure = element("rows").innerHTML;
 element("show-more").onclick();
 const failedGrow = pending.shift();
-assert.match(failedGrow.path, /limit=250&offset=1/);
+assert.match(failedGrow.path, /limit=100&offset=1/);
 failedGrow.reject(new Error("Connection lost"));
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("rows").innerHTML, rowsBeforeFailure);
@@ -250,7 +250,7 @@ assert.match(grownRows, /lose/);
 
 element("show-more").onclick();
 const failedAppend = pending.shift();
-assert.match(failedAppend.path, /limit=250&offset=2/);
+assert.match(failedAppend.path, /limit=100&offset=2/);
 failedAppend.reject(new Error("Connection lost"));
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("results").hidden, false);
@@ -283,7 +283,7 @@ assert.match(grown, /draw/);
 
 element("show-more").onclick();
 const tail = pending.shift();
-assert.match(tail.path, /limit=250&offset=3/);
+assert.match(tail.path, /limit=100&offset=3/);
 tail.resolve({
 	ok: true,
 	json: async () => ({ count: 0, total: 3, functions: [] }),
@@ -391,7 +391,7 @@ const hintBefore = element("globals-hint").textContent;
 assert.match(hintBefore, /Showing 2 of 3 globals/);
 const growing = element("show-more-globals").onclick();
 const growResponse = pending.shift();
-assert.match(growResponse.path, /limit=250&offset=2/);
+assert.match(growResponse.path, /limit=100&offset=2/);
 assert.equal(
 	element("globals-hint").hidden,
 	false,

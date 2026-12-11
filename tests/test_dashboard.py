@@ -2983,7 +2983,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11092), ("br", 9910), ("gzip", None)],
+        [("zstd", 11090), ("br", 9903), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3029,13 +3029,15 @@ class TestEncodingNegotiation:
     def test_append_chunk_and_show_more_step_stay_bounded(self) -> None:
         """Throttled Show-more must not re-grow into a single long layout task.
 
-        A 500-row step with 50-row slices still recorded a long task on every
-        narrow 4×-CPU sample (docs/PERFORMANCE.md). The wire copy keeps the
-        smaller step and slice so a later edit cannot silently undo that.
+        A 500-row step with 50-row slices, and later a 250-row step, still
+        recorded a long task on every narrow 4×-CPU sample
+        (docs/PERFORMANCE.md). The wire copy keeps the 100-row step (same as
+        the first page) and 25-row slice so a later edit cannot silently undo
+        that.
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
-        assert "const PAGE_STEP=250;" in APP_JS_WIRE
+        assert "const PAGE_STEP=100;" in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
 
     def test_entry_assets_carry_no_vendor_or_superseded_css(self) -> None:
@@ -3116,10 +3118,10 @@ class TestEncodingNegotiation:
     def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
         """A busy table's "Loading…" sits where the reader is, not mid-table.
 
-        The scroll region grows with rows (100 first-page, then 500-row
-        appends), so a centred veil lands thousands of pixels from the
-        triggering Show-more, search box, or tab, and the click reads as dead.
-        A fixed viewport-corner pill is visible from anywhere.
+        The scroll region can hold thousands of rows (100 first-page, then
+        stepped appends), so a centred veil lands far from the triggering
+        Show-more, search box, or tab, and the click reads as dead. A fixed
+        viewport-corner pill is visible from anywhere.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
@@ -3129,15 +3131,20 @@ class TestEncodingNegotiation:
         assert "position:absolute" not in veil
 
     def test_small_viewport_caps_the_table_and_keeps_the_title_band(self) -> None:
-        """Phone width bounds table height and keeps the page title in reach.
+        """Every viewport bounds table height; phone also keeps the title band.
 
-        An uncapped 100-row table pushes Show more (and controls above it) a
-        full scroll away with no cue; the capped region scrolls in place under
-        a sticky title band.
+        An uncapped table pushes Show more a full scroll away and forces
+        layout of every row; the capped region is the content-visibility
+        scrollport and keeps Show more on screen. Phone width also pins the
+        title band.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert ".table-scroll{max-height:60vh;overflow-y:auto}" in INDEX_HTML
+        # Height cap is on the base rule (all viewports), not only the phone
+        # media query: desktop used to grow unbounded and still hit long tasks.
+        scroll = INDEX_HTML.split(".table-scroll{")[1].split("}")[0]
+        assert "max-height:60vh" in scroll
+        assert "overflow-y:auto" in scroll
         assert "h1{position:sticky;top:0;z-index:1}" in INDEX_HTML
         # The ~3.5rem sticky band (1.5rem padding + title): focused controls scroll clear (WCAG 2.4.11).
         assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML

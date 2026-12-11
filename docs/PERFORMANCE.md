@@ -2910,13 +2910,13 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9910 bytes br-11 against 11398 gzip-9. HTML shell and `/app.js` are
+measures 9903 bytes br-11 against 11394 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
 Shell HTML (zstd-19): 3564 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2952).
+br-11: 2950).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged, and the newline after a line
@@ -2926,7 +2926,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). At this checkpoint both entry assets
-totaled 11092 bytes zstd / 9910 br / 11398 gzip, excluding the lazy
+totaled 11090 bytes zstd / 9903 br / 11394 gzip, excluding the lazy
 `/views.js` chunk (4135 zstd / 3625 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and the legend's
@@ -2945,13 +2945,18 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11395 of 13600 budgeted body bytes, leaving 2205 (zstd 2510, br
-3692). With measured response headers (641 shell, 673 `/app.js`, each
-including `Server-Timing`) the two entry responses total 12709 bytes, 1891
+Gzip uses 11394 of 13600 budgeted body bytes, leaving 2206 (zstd 2510, br
+3697). With measured response headers (641 shell, 673 `/app.js`, each
+including `Server-Timing`) the two entry responses total 12708 bytes, 1892
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
 asset. `test_cold_flight_fits_the_window_against_measured_headers` counts
 the real header block; read it when the fixed-reserve proxy is at its edge.
+
+Show-more steps by 100 rows (matching the first page) and the results
+scrollport is capped at 60vh on every viewport so `content-visibility` can
+skip offscreen rows against a real scrollport; a 250-row step still left a
+long task on every narrow 4×-CPU sample.
 
 Every 200 answers `Server-Timing: route;dur=<ms>`, so the Network panel
 separates query from transfer and a slow route shows before the access log

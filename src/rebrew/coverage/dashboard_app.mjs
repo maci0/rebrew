@@ -38,10 +38,11 @@ let hashReady = false;
 let lastNav = "";
 const VIEWS = ["functions", "sections", "globals", "history"];
 const PAGE_LIMIT = 100;
-// Show-more used to request 500 rows; at 390 px with 4× CPU throttling that
-// append recorded a long task in every sample (docs/PERFORMANCE.md). 250 keeps
-// every loaded row reachable while cutting nodes touched per click in half.
-const PAGE_STEP = 250;
+// Show-more used to request 500, then 250 rows; at 390 px with 4× CPU
+// throttling both still recorded a long task on every sample
+// (docs/PERFORMANCE.md). 100 matches the first page and halves nodes
+// touched per click again while keeping every loaded row reachable.
+const PAGE_STEP = 100;
 const PAGE_MAX = 5000;
 const loadErrors = { summary: "", functions: "", view: "" };
 const busyCounts = new Map();
@@ -384,7 +385,7 @@ const rowHtml = (r) => {
 // in a single task measured 148-155 ms at 4x CPU / 390 px (Chromium longtask;
 // see docs/PERFORMANCE.md), blocking the click's own feedback. Slices of 50
 // once kept every task under the threshold, but later throttled traces still
-// recorded a long task on every 500-row append; 25-row slices leave more headroom
+// recorded a long task on every large append; 25-row slices leave more headroom
 // for layout/paint per frame and paint the first new rows sooner. The stale
 // probe is the caller's seq/abort check, re-read per slice: a target or
 // filter change mid-append supersedes this render, and its remaining slices
@@ -1050,7 +1051,7 @@ async function init() {
   }
   viewLoad ??= currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // No idle warm: /views.js (4077 B zstd) is fetched on first intent only
+  // No idle warm: /views.js (4135 B zstd) is fetched on first intent only
   // (lazy-tab hover/focus, opening the Status reference, switching to a
   // lazy view, or a hash that names one: init() starts its import above,
   // overlapping the summary fetch). A Functions-only cold visit pays only
