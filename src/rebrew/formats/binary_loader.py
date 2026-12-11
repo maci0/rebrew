@@ -1496,16 +1496,24 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
             return frozenset()
         pe = lief.PE.parse(str(path))
         if pe is None:
-            return frozenset()
-        image_base = int(getattr(pe, "imagebase", 0) or 0)
-        out: set[int] = set()
-        for entry in pe.imports:
-            for imp in entry.entries:
-                va = int(getattr(imp, "iat_address", 0) or 0)
-                if va:
-                    # LIEF reports the IAT slot as an RVA; canonicalize.
-                    out.add(va + image_base)
-        frozen = frozenset(out)
+            # Same degrade as the except path: empty slots disable IAT reloc
+            # masking. Cache the empty set so the warning fires once per
+            # identity (per-function callers would otherwise spam).
+            log.warning(
+                "iat_slot_vas: LIEF returned no PE for %s (reloc masking degraded)",
+                path,
+            )
+            frozen = frozenset()
+        else:
+            image_base = int(getattr(pe, "imagebase", 0) or 0)
+            out: set[int] = set()
+            for entry in pe.imports:
+                for imp in entry.entries:
+                    va = int(getattr(imp, "iat_address", 0) or 0)
+                    if va:
+                        # LIEF reports the IAT slot as an RVA; canonicalize.
+                        out.add(va + image_base)
+            frozen = frozenset(out)
         with _iat_slot_lock:
             _iat_slot_cache[cache_key] = frozen
             while len(_iat_slot_cache) > _IAT_SLOT_CACHE_MAX:

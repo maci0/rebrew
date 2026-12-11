@@ -2595,6 +2595,11 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     ):
         name = f"rebrew_dashboard_{metric}"
         lines.extend((f"# HELP {name} {help_text}", f"# TYPE {name} {kind}", f"{name} {value}"))
+    # Count must match the +Inf bucket: busy refusals and other paths that
+    # bump ``requests`` without a latency sample would otherwise make
+    # ``histogram_quantile`` read a count larger than every bucket (a p95
+    # that never lands). ``requests_total`` still carries the full load.
+    _latency_count = _cumulative[-1] if _cumulative else 0
     lines.extend(
         (
             "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
@@ -2604,7 +2609,7 @@ def _metrics_text(totals: dict[str, Any]) -> str:
                 f"{_cumulative[i] if i < len(_cumulative) else _running}"
                 for i, bound in enumerate(LATENCY_BUCKETS_MS)
             ),
-            f"rebrew_dashboard_latency_count {totals['requests']}",
+            f"rebrew_dashboard_latency_count {_latency_count}",
             f"rebrew_dashboard_latency_sum {totals['latency_ms_total']:.1f}",
         )
     )
