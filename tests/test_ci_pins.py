@@ -9485,11 +9485,43 @@ class TestBenchBuildModeGate:
     # (or a dev ``CARGO_PROFILE_DEV_*`` env value priced through
     # ``cargo bench``) is a wrong-mode figure. ``swift test`` builds
     # debug by default (``-c release`` is its shipped spelling).
+    # Cargo: ``cargo bench`` builds the release profile by default
+    # (shipped), ``cargo test`` builds the dev profile by default, so a
+    # bare timed ``cargo test`` prices the unoptimized dev build as
+    # shipped cost. ``--release``/``--profile release`` is the shipped
+    # spelling for test. Env-carried profile pins are handled in
+    # ``_offenders`` (tracked like ``CFLAGS``): a DEV pin, a release
+    # pin that re-prices shipped (opt-level below 3, debug on,
+    # overflow/debug-assertions on, LTO on), or RUSTFLAGS carrying a
+    # sub-shipped opt-level/debug-assertions/overflow-checks/LTO
+    # fails a timed cargo figure closed. ``swift test`` builds debug
+    # by default; ``-c release``/``--configuration release`` shipped.
     _CARGO_FIGURE = re.compile(
         r"(?:\bcargo\s+(?:bench|test)\b[^|;&'\"]*--profile(?:=|\s+)[\"']?(?![Rr]elease\b)[A-Za-z0-9_-]+"
         r"|\bcargo\s+bench\b[^|;&]*\bCARGO_PROFILE_DEV_\w+\s*="
         r"|\bCARGO_PROFILE_DEV_\w+\s*=[^|;&]*\bcargo\s+(?:bench|test)\b"
-        r"|\bswift\s+test\b(?![^|;&]*-c\s+release\b))"
+        r"|\bswift\s+test\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"']?release\b))"
+    )
+    _CARGO_PROFILE_ENV = re.compile(
+        r"\bCARGO_PROFILE_(DEV|RELEASE|TEST|BENCH)_([A-Z_]+)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)",
+        re.IGNORECASE,
+    )
+    _CARGO_TEST = re.compile(r"\bcargo\s+test\b[^|;&]*")
+    _CARGO_FIGURE_CMD = re.compile(r"\bcargo\s+(?:bench|test)\b")
+    _RUSTFLAGS_BAD = re.compile(
+        r"(?:-C\s*opt-level\s*=\s*(?![3sSzZ]\b)[0-2]\b"
+        r"|-C\s*debug-assertions\s*=\s*(?:yes|on|true)\b"
+        r"|-C\s*overflow-checks\s*=\s*(?:yes|on|true)\b"
+        r"|-C\s*lto\s*=\s*(?:yes|on|true|fat|thin)\b)"
+    )
+    _RUSTFLAGS_BAD_ENCODED = re.compile(
+        r"(?:opt-level\s*=\s*(?![3sSzZ]\b)[0-2]\b"
+        r"|debug-assertions\s*=\s*(?:yes|on|true)\b"
+        r"|overflow-checks\s*=\s*(?:yes|on|true)\b"
+        r"|lto\s*=\s*(?:yes|on|true|fat|thin)\b)"
+    )
+    _RUSTFLAGS_ASSIGN = re.compile(
+        r"\b(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]*)"
     )
     _SET_ALLEXPORT = _SET_ALLEXPORT_RE
     _SET_NOALLEXPORT = _SET_NOALLEXPORT_RE
@@ -9573,10 +9605,11 @@ class TestBenchBuildModeGate:
     # MSVC optimization tokens: the last one on the command wins, and
     # whole-program optimization (``/GL``) or embedded debug info
     # (``/Zi``/``/Z7``) changes the generated code like a wrong ``-O``.
-    _MSVC_OPT = re.compile(r"/(?:Od|Ox|O1|O2)(?=[\s\"']|$)")
-    _MSVC_SHIPPED_OPT = re.compile(r"/O2(?=[\s\"']|$)")
+    _MSVC_OPT = re.compile(r"/(?:Od|Ox|O1|O2)(?=[\s\"']|$)", re.IGNORECASE)
+    _MSVC_SHIPPED_OPT = re.compile(r"/O2(?=[\s\"']|$)", re.IGNORECASE)
     _MSVC_EXTRA_MODE = re.compile(
-        r"/(?:GL|Zi|Z7|DEBUG(?::[A-Za-z]+)?)(?=[\s\"']|$)|/Fd\S*(?=[\s\"']|$)"
+        r"/(?:GL|Zi|Z7|RTC\d*|DEBUG(?::[A-Za-z]+)?)(?=[\s\"']|$)|/Fd\S*(?=[\s\"']|$)|/(?:MD|MT)d(?=[\s\"']|$)",
+        re.IGNORECASE,
     )
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
@@ -9743,6 +9776,13 @@ class TestBenchBuildModeGate:
         # the variables stays inert); an empty value resets it.
         env_c_flag_values: dict[str, str] = {}
         meson_buildtype: str | None = None
+        # Cargo posture, same last-assignment-wins rule: a split
+        # ``CARGO_PROFILE_DEV_OPT_LEVEL=0`` / ``RUSTFLAGS=-Copt-level=0``
+        # above a timed ``cargo bench`` reprices its profile unseen,
+        # the mirror of the CFLAGS posture. Only command-position
+        # assignments update it; an empty value clears it.
+        cargo_profile_values: dict[str, str] = {}
+        rustflags_values: dict[str, str] = {}
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
@@ -9824,6 +9864,31 @@ class TestBenchBuildModeGate:
                 _mbt = _MESON_BUILDTYPE_RE.findall(line)
                 if _mbt:
                     meson_buildtype = _mbt[-1].lower()
+            if (
+                _C_ASSIGN_CMD_RE.match(_stripped)
+                or re.search(r"\b(?:env|export)\b[^|;&]*?\bCARGO_PROFILE_[A-Z_]+\s*=", line)
+                or (
+                    re.search(r"\bCARGO_PROFILE_[A-Z_]+\s*=", line)
+                    and re.search(
+                        r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:CARGO_PROFILE_|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)",
+                        _stripped,
+                    )
+                )
+            ):
+                for _prof, _key, _val in self._CARGO_PROFILE_ENV.findall(line):
+                    cargo_profile_values[f"{_prof.upper()}_{_key.upper()}"] = _val.strip("'\"")
+            if re.search(r"\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=", line) and (
+                _C_ASSIGN_CMD_RE.match(_stripped)
+                or re.search(
+                    r"\b(?:env|export)\b[^|;&]*?\b(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=", line
+                )
+                or re.search(
+                    r"^(?:(?:time|nice|command|sudo|env|export)\s+(?:-\S+\s+)*)*(?:RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS)\s*=",
+                    _stripped,
+                )
+            ):
+                for _rname, _rval in self._RUSTFLAGS_ASSIGN.findall(line):
+                    rustflags_values[_rname] = _rval.strip("'\"")
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
             # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
             # an omitted build type to Release). A timed ``cl /Od``,
@@ -10030,6 +10095,99 @@ class TestBenchBuildModeGate:
                 )
                 if _wrapper_at is not None:
                     _cargo_bad = self._CARGO_FIGURE.search(_code) is not None
+                    _cargo_seg = self._CARGO_TEST.search(_code)
+                    if (
+                        _cargo_seg is not None
+                        and "--release" not in _cargo_seg.group(0)
+                        and "profile" not in _cargo_seg.group(0).lower().split("--profile")[0]
+                    ):
+                        # Bare timed ``cargo test`` builds the dev
+                        # profile (unoptimized); only --release /
+                        # --profile release ships. A --profile dev on
+                        # the line already failed via _CARGO_FIGURE;
+                        # the bare form needs the same verdict.
+                        _ctxt = _cargo_seg.group(0)
+                        if "--profile" not in _ctxt and "--release" not in _ctxt:
+                            _cargo_bad = True
+                    if self._CARGO_FIGURE_CMD.search(_code) is not None:
+                        _line_cargo_keys = {
+                            f"{_p.upper()}_{_k.upper()}"
+                            for _p, _k, _v in self._CARGO_PROFILE_ENV.findall(_code)
+                        }
+                        _line_rust_keys = {
+                            _rn for _rn, _rv in self._RUSTFLAGS_ASSIGN.findall(_code)
+                        }
+                        for _ck, _cv in cargo_profile_values.items():
+                            if _ck in _line_cargo_keys:
+                                continue
+                            if not _cv:
+                                continue
+                            _cprof = _ck.split("_", 1)[0]
+                            if _cprof == "DEV":
+                                _cargo_bad = True
+                                break
+                            if _cprof == "RELEASE":
+                                _key = _ck.split("_", 1)[1]
+                                _lv = _cv.strip().lower()
+                                if _key == "OPT_LEVEL" and _lv not in ("3", "s", "z"):
+                                    _cargo_bad = True
+                                    break
+                                if _key in (
+                                    "DEBUG_ASSERTIONS",
+                                    "OVERFLOW_CHECKS",
+                                    "LTO",
+                                ) and _lv in ("true", "yes", "1", "on"):
+                                    _cargo_bad = True
+                                    break
+                                if _key == "DEBUG" and _lv in ("true", "yes", "1", "on", "2"):
+                                    _cargo_bad = True
+                                    break
+                        for _rname, _rval in rustflags_values.items():
+                            if _rname in _line_rust_keys:
+                                continue
+                            if not _rval:
+                                continue
+                            _rx = (
+                                self._RUSTFLAGS_BAD_ENCODED
+                                if _rname == "CARGO_ENCODED_RUSTFLAGS"
+                                else self._RUSTFLAGS_BAD
+                            )
+                            if _rx.search(_rval):
+                                _cargo_bad = True
+                                break
+                        # Inline assignments on this very line (env
+                        # prefix / VAR= cmd) count even when the split
+                        # tracker above only saw command position.
+                        for _rname2, _rval2 in self._RUSTFLAGS_ASSIGN.findall(_code):
+                            _rx2 = (
+                                self._RUSTFLAGS_BAD_ENCODED
+                                if _rname2 == "CARGO_ENCODED_RUSTFLAGS"
+                                else self._RUSTFLAGS_BAD
+                            )
+                            if _rx2.search(_rval2):
+                                _cargo_bad = True
+                                break
+                        for _prof2, _key2, _val2 in self._CARGO_PROFILE_ENV.findall(_code):
+                            _sv = _val2.strip("'\"")
+                            if not _sv:
+                                continue
+                            if _prof2.upper() == "DEV":
+                                _cargo_bad = True
+                                break
+                            if _prof2.upper() == "RELEASE":
+                                _lv2 = _sv.strip().lower()
+                                _k2 = _key2.upper()
+                                if (
+                                    (_k2 == "OPT_LEVEL" and _lv2 not in ("3", "s", "z"))
+                                    or (
+                                        _k2 in ("DEBUG_ASSERTIONS", "OVERFLOW_CHECKS", "LTO")
+                                        and _lv2 in ("true", "yes", "1", "on")
+                                    )
+                                    or (_k2 == "DEBUG" and _lv2 in ("true", "yes", "1", "on", "2"))
+                                ):
+                                    _cargo_bad = True
+                                if _cargo_bad:
+                                    break
                     _pyopt_bad = _pythonoptimize_mode(_code) == "optimized" and (
                         self._STANDARD_PIN.search(
                             _code, _code.rfind("PYTHONOPTIMIZE") + len("PYTHONOPTIMIZE")
@@ -10075,7 +10233,7 @@ class TestBenchBuildModeGate:
                     # figure; a standard timed line stays unclassified.
                     # A wrong-profile cargo/swift figure names its own
                     # mode, so it fails here directly.
-                    if self._CARGO_FIGURE.search(line) is not None:
+                    if self._CARGO_FIGURE.search(line) is not None or _cargo_bad:
                         hits.append(f"{path}:{lineno}: {line.strip()}")
                         continue
                     figure = self._TIMED.search(line)
@@ -10632,6 +10790,8 @@ class TestBenchBuildModeGate:
             pytest.param(
                 "timed_msvc_and_cmake_wrong_mode",
                 (
+                    "time cl /O2 /MDd src/rebrew/compiler/unshare_runner.c\n"
+                    "time cl /O2 /RTC1 src/rebrew/compiler/unshare_runner.c\n"
                     "time cl /Od src/rebrew/compiler/unshare_runner.c\n"
                     "time cl src/rebrew/compiler/unshare_runner.c\n"
                     "time cl /O2 /Od src/rebrew/compiler/unshare_runner.c\n"
@@ -10650,7 +10810,7 @@ class TestBenchBuildModeGate:
                     "cmake --build build --config Debug\n"
                     "the compile ran unoptimized at /Od (prose, no figure)\n"
                 ),
-                10,
+                12,
             ),
             # Two respellings read clean: a timed configure+build named its mode by
             # ``-DCMAKE_BUILD_TYPE=Debug`` (the --build-line scan never saw the configure)
@@ -11048,6 +11208,9 @@ class TestBenchBuildModeGate:
             "time cargo bench --profile=dev\n"
             "time cargo test --profile test\n"
             "time env CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo bench\n"
+            "time cargo test\n"
+            "time env CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo bench\n"
+            "time env RUSTFLAGS=-Copt-level=0 cargo bench\n"
             "hyperfine 'cargo bench --profile dev'\n"
             "perf stat -- cargo bench --profile dev\n"
             "time swift test\n"
@@ -11055,17 +11218,26 @@ class TestBenchBuildModeGate:
             "time env PYTHONOPTIMIZE= rebrew status\n"
             "time env PYTHONOPTIMIZE=0 rebrew status\n"
             "time env -u PYTHONOPTIMIZE rebrew status\n"
+            "CARGO_PROFILE_DEV_OPT_LEVEL=\n"
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL=\n"
+            "RUSTFLAGS=\n"
             "time cargo bench\n"
             "time cargo bench --profile release\n"
             "time cargo test --release\n"
             "time swift test -c release\n"
+            "time swift test --configuration release\n"
+            "time env RUSTFLAGS=-Copt-level=3 cargo bench\n"
+            "time env CARGO_PROFILE_RELEASE_OPT_LEVEL=3 cargo bench\n"
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL=\n"
+            "time env RUSTFLAGS=\n"
+            "time RUSTFLAGS=-Copt-level= 3 cargo bench\n"
             "time rebrew status\n"
             "It takes time to run PYTHONOPTIMIZE=1 rebrew status.\n"
             "CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo bench\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 12, offenders
+        assert len(offenders) == 15, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
