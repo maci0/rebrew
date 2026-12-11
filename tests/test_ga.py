@@ -1515,7 +1515,8 @@ class TestFlagSweepIncludeDirs:
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
         combos = generate_flag_combinations(tier="quick")
-        assert len(combos) > 2
+        # ``> 2`` also passes a truncated quick tier that dropped most pairs.
+        assert len(combos) == 192
         built: list[str] = []
 
         def _fake_build(src: str, cl: str, inc: str, flags: str, *a: Any, **k: Any) -> Any:
@@ -1572,7 +1573,9 @@ class TestFlagSweepIncludeDirs:
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
         combos = generate_flag_combinations(tier="quick")
-        assert len(combos) >= 2
+        # ``>= 2`` / ``> 3`` also pass a truncated quick tier that dropped most
+        # calling-convention × opt-level pairs while still looking "plural".
+        assert len(combos) == 192
         # Force completion in reverse flag order: each combo waits until every
         # later-sorted combo has finished.
         done: list[str] = []
@@ -1621,7 +1624,8 @@ class TestFlagSweepIncludeDirs:
         from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
 
         combos = generate_flag_combinations(tier="quick")
-        assert len(combos) > 3
+        # ``> 3`` also passes a truncated quick tier that dropped most pairs.
+        assert len(combos) == 192
         seen: list[str] = []
         seen_lock = threading.Lock()
         worker_threads: set[int] = set()

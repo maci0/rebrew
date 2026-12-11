@@ -67,7 +67,9 @@ class TestListSkills:
 
     def test_each_entry_has_description(self) -> None:
         for s in _list_skills():
-            assert "description" in s
+            # Key presence alone also passes an empty description that the
+            # JSON list path would still publish as a blank skill blurb.
+            assert s.get("description")
 
 
 class TestFindSkill:
@@ -168,8 +170,9 @@ class TestCLISkillsShow:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["name"] == "rebrew-workflow"
-        assert "content" in data
-        assert "description" in data
+        assert data["content"]
+        # Key presence alone also passes a blank description beside content.
+        assert data["description"]
 
     def test_show_content_is_non_empty(self) -> None:
         result = runner.invoke(skills_app, ["show", "rebrew-intake", "--json"])

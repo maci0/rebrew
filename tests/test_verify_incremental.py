@@ -570,8 +570,13 @@ class TestLoadVerifyCache:
         cache_path = _write_cache(cfg)
 
         loaded = load_verify_cache(cache_path, cfg)
+        # Version alone also passes a loader that rewrote target/hash or
+        # invented entries while still advertising schema 2.
         assert loaded is not None
         assert loaded.version == 2
+        assert loaded.target == cfg.target_name
+        assert loaded.compiler_hash == compiler_config_hash(cfg)
+        assert loaded.entries == {}
 
     def test_reject_invalid_json(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)

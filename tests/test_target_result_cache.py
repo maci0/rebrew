@@ -80,7 +80,11 @@ def test_alternating_targets_keeps_compare_baseline_gate_available(tmp_path: Pat
     for cfg in (gold, tl, gold):
         baseline, warning = load_baseline(cfg)
         assert warning is None
-        assert baseline is not None and baseline["target"] == cfg.target_name
+        # Target agreement alone also passes a baseline that dropped its
+        # last-good rows while still naming the right target.
+        assert baseline is not None
+        assert baseline["target"] == cfg.target_name
+        assert baseline["results"] == [{"va": "0x1000", "status": "EXACT"}]
 
 
 @pytest.mark.parametrize(
@@ -110,7 +114,13 @@ def test_matching_legacy_cache_migrates_preserved_rows_without_modifying_legacy(
     save_verify_cache(cache_path_for(legacy), legacy, rows + more, first + second)
     legacy_path = cache_path_for(legacy)
     old_bytes = legacy_path.read_bytes()
-    assert load_verify_cache(cache_path_for(gold), gold) is not None
+    # Adoption must keep both EXACT rows, not merely return a non-None shell
+    # that dropped a preserved sibling while still looking "present".
+    adopted = load_verify_cache(cache_path_for(gold), gold)
+    assert adopted is not None
+    assert list(adopted.entries) == ["0x00001000", "0x00002000"]
+    assert adopted.entries["0x00001000"].status == "EXACT"
+    assert adopted.entries["0x00002000"].status == "EXACT"
     assert cache_path_for(gold, for_read=True) == cache_path_for(legacy)
     assert not cache_path_for(gold).exists()
     save_verify_cache(cache_path_for(gold), gold, rows, first, preserve_keys={"0x00002000"})

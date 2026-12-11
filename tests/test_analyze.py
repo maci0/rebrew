@@ -289,18 +289,26 @@ class TestAnalyzeCli:
         result = CliRunner().invoke(app, ["binary", "analyze", "--json"])
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)  # pure JSON, no preamble
-        for key in (
-            "binary",
-            "meta",
-            "toolchain",
-            "strings",
-            "imports",
-            "references",
-            "functions",
-            "dispatch_tables",
-            "flirt",
-        ):
-            assert key in payload
+        # Key presence alone also passes null/wrong-typed sections that a
+        # serializer drift would still advertise under the same names.
+        assert payload["binary"].endswith("mini_pe.exe")
+        assert payload["meta"]["format"] == "pe"
+        assert set(payload["toolchain"]) == {
+            "family",
+            "version_hint",
+            "confidence",
+            "detected_by",
+            "flags",
+            "opt_level",
+            "evidence",
+        }
+        assert payload["imports"]["count"] == 1
+        assert payload["imports"]["entries"][0]["name"] == "GetTickCount"
+        assert isinstance(payload["strings"], dict)
+        assert isinstance(payload["references"], dict)
+        assert isinstance(payload["functions"], dict)
+        assert isinstance(payload["dispatch_tables"], list)
+        assert payload["unread"] == []
 
     def test_missing_binary_errors_as_json(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

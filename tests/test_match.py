@@ -2287,13 +2287,15 @@ class TestMutationFocusWeights:
     category (register / equivalent / structural), or auto via the blocker."""
 
     def test_explicit_category_weights_its_operators(self) -> None:
-        from rebrew.matching.cli import mutation_focus_weights
+        from rebrew.compare.near_analysis import mutation_suggestions
+        from rebrew.matching.cli import MUTATION_FOCUS_WEIGHT, mutation_focus_weights
 
-        weights = mutation_focus_weights("register")
-        assert weights
-        # All register-category suggestions get the focus weight.
-        assert all(w == 6.0 for w in weights.values())
-        assert len(weights) >= 5
+        # ``assert weights`` / ``len >= 5`` / ``all(...== 6)`` also pass a
+        # truncated register list that dropped half the operators while still
+        # scoring the survivors at the focus weight.
+        assert mutation_focus_weights("register") == dict.fromkeys(
+            mutation_suggestions("register"), MUTATION_FOCUS_WEIGHT
+        )
 
     def test_reloc_returns_none(self) -> None:
         from rebrew.matching.cli import mutation_focus_weights
@@ -2306,13 +2308,14 @@ class TestMutationFocusWeights:
         assert mutation_focus_weights(None) is None
 
     def test_auto_with_blocker(self) -> None:
-        from rebrew.matching.cli import mutation_focus_weights
+        from rebrew.compare.near_analysis import mutation_suggestions
+        from rebrew.matching.cli import MUTATION_FOCUS_WEIGHT, mutation_focus_weights
 
-        weights = mutation_focus_weights(
+        # Presence of ``mut_swap_if_else`` alone also passes a one-op map that
+        # dropped every other structural suggestion named by the verdict.
+        assert mutation_focus_weights(
             "auto", "NEAR_MATCHING — STRUCTURAL (100% of delta) — try: mut_swap_if_else"
-        )
-        assert weights
-        assert "mut_swap_if_else" in weights
+        ) == dict.fromkeys(mutation_suggestions("structural"), MUTATION_FOCUS_WEIGHT)
 
     def test_auto_without_blocker(self) -> None:
         from rebrew.matching.cli import mutation_focus_weights
