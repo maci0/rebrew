@@ -782,7 +782,7 @@ def main(
                             seen_vas[key] = fname
                             seen_va_defines[key] = item[2]
                         for item in shared_nondef:
-                            seen_vas[(item[0], item[1])] = fname
+                            seen_vas[item[0], item[1]] = fname
                         for item in globs:
                             seen_globals[item[0]] = (fname, item[1], item[2])
                         if _skip_clean_result_alloc and not entry[1] and not entry[2]:
@@ -955,7 +955,7 @@ def main(
                     if not m or not v:
                         continue
                     with contextlib.suppress(ValueError):
-                        va_to_result[(m, int(v, 16))] = (r, int(keys.get("_LINE", "1")))
+                        va_to_result[m, int(v, 16)] = (r, int(keys.get("_LINE", "1")))
             # Presets: no single file; emit on a synthetic "config" result.
             if preset_redundant:
                 syn = LintResult(Path("rebrew-project.toml"))

@@ -63,6 +63,7 @@ class CrtSourceEntry:
     binary function, so re-normalizing per visit would dominate the run.
     ``module_upper`` is :func:`rebrew.utils.preset_module_key`
     (NFC, then upper), the same spelling as ``cflags_presets`` keys.
+
     """
 
     name: str
@@ -92,6 +93,7 @@ class CrtMatch:
         confidence: Confidence score 0.0–1.0.
         reason: Human-readable explanation (e.g. ``'name_match'``).
         is_asm_only: True if matched to an ASM-only reference function.
+
     """
 
     va: int

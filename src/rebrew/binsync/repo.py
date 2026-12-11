@@ -136,6 +136,7 @@ def validate_user(user: str, state_dir: Path) -> str:
 
     Raises:
         ValueError: the name cannot be a BinSync user branch.
+
     """
     if not user or "/" in user or "__root__" in user:
         raise ValueError(
@@ -206,6 +207,7 @@ def checkout_user_branch(state_dir: Path, user: str) -> None:
 
     Raises:
         ValueError: the tree is dirty on another branch, or git failed.
+
     """
     own = user_branch(user)
     with repo_git_locked(state_dir):
@@ -238,6 +240,7 @@ def peer_refs(state_dir: Path, user: str, remote: str = "origin") -> dict[str, s
 
     Raises:
         ValueError: git cannot list the refs.
+
     """
     remote = validate_remote(remote)
     listing = run_git(
@@ -320,6 +323,7 @@ def peer_snapshot(cfg: ProjectConfig, state_dir: Path, peer: str, ref: str) -> G
 
     Raises:
         ValueError: git cannot create the worktree.
+
     """
     path = _peer_dir(cfg, state_dir, peer)
     path.parent.mkdir(parents=True, exist_ok=True)

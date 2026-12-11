@@ -729,6 +729,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         in-place changes are visible to every holder. A rebuilt binary
         re-parses. A replacement during parsing or before the first lazy
         byte read raises ``ValueError`` instead of mixing two images.
+
     """
     global _load_binary_cache_bytes
     if not isinstance(path, Path):

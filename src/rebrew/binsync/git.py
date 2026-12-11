@@ -190,6 +190,7 @@ def validate_remote(remote: str) -> str:
         ValueError: the name is empty, starts with ``-`` or ``+``, contains
             spaces or control characters, contains ``..``, or uses a
             command transport.
+
     """
     if not remote or not remote.strip():
         raise ValueError("invalid git remote: it must be non-empty")

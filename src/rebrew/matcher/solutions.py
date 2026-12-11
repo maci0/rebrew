@@ -276,7 +276,7 @@ def _wins_from_records(path: Path) -> list[SolutionEntry]:
                 continue
             entry = _entry_from_record(rec)
             if entry is not None:
-                wins[(entry.target, entry.symbol)] = entry
+                wins[entry.target, entry.symbol] = entry
     finally:
         _close_run_records(records)
     return sorted(wins.values(), key=lambda e: (e.target, e.symbol))

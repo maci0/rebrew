@@ -176,7 +176,7 @@ def pair(
         for directory, module, key, section in sides:
             va = int(p[key], 16)
             fill = {"size": p.get("size"), "type": p.get("type"), "section": section}
-            writes.setdefault(directory, {})[(module, va)] = {
+            writes.setdefault(directory, {})[module, va] = {
                 "module": module,
                 "va": va,
                 "identity": {"kind": p["kind"], "name": p["name"]},

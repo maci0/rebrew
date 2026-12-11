@@ -844,7 +844,7 @@ def _plan_data(
             )
         return plan, {"module": None, "va": None}
     module, va = picked[0]
-    row = rows[(module, va)]
+    row = rows[module, va]
     old_name = str(row.get("name") or "")
     if not old_name:
         error_exit(
@@ -858,7 +858,7 @@ def _plan_data(
     if stored:
         filepath = _row_source(cfg, stored)
     elif scan_files.get((module, va)):
-        stored = str(scan_files[(module, va)])
+        stored = str(scan_files[module, va])
         filepath = contained_path(source_roots(cfg), stored)
     if stored and filepath is None:
         error_exit(

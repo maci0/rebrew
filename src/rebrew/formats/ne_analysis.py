@@ -145,6 +145,7 @@ def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarra
 
     Raises:
         ValueError: *image* is longer than :data:`_WINDOW_KEYS_MAX_BYTES`.
+
     """
     if len(image) > _WINDOW_KEYS_MAX_BYTES:
         raise ValueError(f"window keys refuse a {len(image)}-byte image")

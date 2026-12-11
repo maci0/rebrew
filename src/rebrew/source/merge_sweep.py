@@ -387,7 +387,7 @@ def _gap_classes(
         gap_start = prev_va + size
         gap_len = curr_va - gap_start
         if gap_len <= 0:
-            out[(prev_va, curr_va)] = "padding"
+            out[prev_va, curr_va] = "padding"
             continue
         try:
             gap_data = extract_bytes_at_va(info, gap_start, gap_len, trim_padding=False)
@@ -397,9 +397,9 @@ def _gap_classes(
             # not an abort of the whole sweep.
             gap_data = None
         if gap_data is None:
-            out[(prev_va, curr_va)] = "unknown"
+            out[prev_va, curr_va] = "unknown"
         else:
-            out[(prev_va, curr_va)] = classify_gap(
+            out[prev_va, curr_va] = classify_gap(
                 gap_data, text_va, text_size, padding, arch, endian
             )
     return out

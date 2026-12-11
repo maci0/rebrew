@@ -649,7 +649,7 @@ class TypeIndex:
                 return None
             seen.add(alias)
             if path is not None and (path, alias) in self.local_typedefs:
-                token = self.local_typedefs[(path, alias)]
+                token = self.local_typedefs[path, alias]
             elif alias in self.typedefs:
                 token = self.typedefs[alias]
             else:

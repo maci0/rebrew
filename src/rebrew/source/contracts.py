@@ -1004,7 +1004,7 @@ def _reconcile_contract(
         raise ValueError("canonical header contains C parse errors or missing tokens")
     for header_site in _functions(header, header, header_text):
         if header_site.name == name:
-            sites[(header_site.file, header_site.start, header_site.end)] = asdict(header_site)
+            sites[header_site.file, header_site.start, header_site.end] = asdict(header_site)
     if any(not resolved_path(Path(site["file"])).is_relative_to(root) for site in sites.values()):
         raise ValueError("contract reconciliation cannot edit external headers or sources")
     if not sites or not any(site["definition"] for site in sites.values()):

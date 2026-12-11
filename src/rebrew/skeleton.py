@@ -319,8 +319,10 @@ def _convention_stub(
         sig = f"int {func_name}(void *self{', ' + args if args else ''})"
         return (
             f"#ifdef REBREW_ALLOW_NAKED\n__declspec(naked) {sig}\n#else\n{sig}\n#endif",
-            f"thiscall + {n} stack arg(s) — MSVC 5.0 has no __thiscall; "
-            f"write the body as inline asm (this in ecx) and end with `ret {retn}`",
+            (
+                f"thiscall + {n} stack arg(s) — MSVC 5.0 has no __thiscall; "
+                f"write the body as inline asm (this in ecx) and end with `ret {retn}`"
+            ),
         )
     if conv == "stdcall":
         n = _ret_arg_count(insns)
@@ -337,8 +339,10 @@ def _convention_stub(
         if callee and forwarded is None:
             return (
                 None,
-                f"ends in a tail call to {callee}, whose @N decoration is not "
-                f"a usable stdcall argument-byte count: no arguments inferred",
+                (
+                    f"ends in a tail call to {callee}, whose @N decoration is not "
+                    f"a usable stdcall argument-byte count: no arguments inferred"
+                ),
             )
         if callee and forwarded is not None:
             args = ", ".join(f"int a{i}" for i in range(1, forwarded + 1))
@@ -348,8 +352,10 @@ def _convention_stub(
             )
         return (
             None,
-            "ends in a tail call — write the body; match the callee's "
-            "signature if it takes args (forwarding pattern)",
+            (
+                "ends in a tail call — write the body; match the callee's "
+                "signature if it takes args (forwarding pattern)"
+            ),
         )
     if conv in ("thiscall (ctor thunk)", "thiscall (EH-guard thunk)", "tail-call thunk"):
         return None, f"{conv} — implement as a naked asm tail-jump"
@@ -1252,7 +1258,7 @@ def _run_batch_mode(
                     )
                 )
                 if backup is not None:
-                    backups[(cfg.module, va_val)] = str(backup)
+                    backups[cfg.module, va_val] = str(backup)
             _write_skeleton_metadata_batch(cfg, rows)
         # Drop records the locked re-check skipped (concurrent creator).
         written = {(row["module"], row["va"]) for row in rows}

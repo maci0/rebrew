@@ -52,6 +52,7 @@ class JsonRpcResponse:
 
         Raises:
             ValueError: *d* is not a JSON object.
+
         """
         if not isinstance(d, dict):
             raise ValueError("JSON-RPC response must be an object")
@@ -97,6 +98,7 @@ class McpToolResult:
 
         Raises:
             ValueError: its ``content`` is not a list.
+
         """
         content = d.get("content", [])
         if not isinstance(content, list):

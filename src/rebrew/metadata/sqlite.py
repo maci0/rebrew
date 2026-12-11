@@ -4299,12 +4299,12 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                             f"{sidecar}: cannot remove stale SQLite sidecar before restore: {exc}"
                         ) from exc
             try:
-                os.replace(tmp, location)
+                Path(tmp).replace(location)
             except PermissionError:
                 if not make_writable_for_replace(location):
                     raise
                 try:
-                    os.replace(tmp, location)
+                    Path(tmp).replace(location)
                 except BaseException:
                     location.chmod(0o444)
                     raise

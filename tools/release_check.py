@@ -243,8 +243,10 @@ def _resembl_pin_problems(ref: str, sha: str, listing: str | None) -> list[str]:
         return [f"resembl tag {ref} is not published on {RESEMBL_REMOTE}"]
     if commit != sha:
         return [
-            f"resembl {ref} resolves to {commit} on {RESEMBL_REMOTE}, but RESEMBL_SHA is {sha}"
-            " (Makefile and .github/actions/uv-env/action.yml); every fresh clone is refused"
+            (
+                f"resembl {ref} resolves to {commit} on {RESEMBL_REMOTE}, but RESEMBL_SHA is {sha}"
+                " (Makefile and .github/actions/uv-env/action.yml); every fresh clone is refused"
+            )
         ]
     return []
 

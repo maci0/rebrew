@@ -1665,7 +1665,11 @@ def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
             status=409,
         )
     _check_unknown_fields(cls, raw, where)
-    if cls is AnalyseRequest and raw.get("project_id") == "":
+    if (
+        cls is AnalyseRequest
+        and isinstance(raw.get("project_id"), str)
+        and not raw.get("project_id")
+    ):
         raise invalid_request(f"{where}.project_id must not be empty")
     if cls is SnapshotMutationRequest:
         _check_decompme_context(raw)

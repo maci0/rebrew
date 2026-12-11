@@ -1255,7 +1255,7 @@ def load_config(
         if raw is not None and not isinstance(raw, str):
             raise ConfigError(f"rebrew-project.toml compiler.{key} must be a path string")
         if (raw is not None and not raw.strip()) or (raw is None and not msvc_dir_defaults):
-            return Path("")
+            return Path()
         default_dir = (
             msvc_layout[layout_idx]
             if msvc_layout is not None and msvc_layout[layout_idx]

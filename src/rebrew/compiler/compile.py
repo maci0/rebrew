@@ -1180,7 +1180,7 @@ class RemoteCompiles:
             # destination on Windows (a recreated ledger closed twice raises
             # ``FileExistsError`` there, and silently discards the first
             # ledger's totals on POSIX). Replace makes both hosts agree.
-            os.replace(self.ledger, closed)
+            Path(self.ledger).replace(closed)
             return _ledger_totals(closed.read_text(encoding="ascii"))
 
     def totals(self) -> dict[str, int]:
@@ -2234,7 +2234,9 @@ def compile_to_obj(
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
-        error_msg is an empty string on success."""
+        error_msg is an empty string on success.
+
+    """
     profile = getattr(cfg, "compiler_profile", "")
     active = toolchain or profile
     backend = (

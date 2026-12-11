@@ -242,7 +242,7 @@ def _declarations_from_fn_nodes(
                 text = src[node.start_byte : body.start_byte].decode(
                     "utf-8", errors="surrogateescape"
                 )
-                sigs[(node_line, name)] = " ".join(text.split())
+                sigs[node_line, name] = " ".join(text.split())
     ordered = sorted(sites, key=lambda site: (site[1], sites[site], site[0]))
     for name, node_line in ordered:
         declarations.setdefault(node_line, []).append(

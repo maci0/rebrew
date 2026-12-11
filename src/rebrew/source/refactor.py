@@ -153,7 +153,7 @@ def _make_suggestions(
 @app.callback(invoke_without_command=True)
 def main(
     root: Path = typer.Option(
-        Path("."),
+        Path(),
         "--repository",
         exists=True,
         file_okay=False,

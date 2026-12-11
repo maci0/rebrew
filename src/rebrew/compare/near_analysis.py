@@ -321,18 +321,22 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     if structural == 0 and equivalent == 0 and register == 0 and encoding > 0:
         return (
             "ENCODING-ONLY (same instructions, different opcode bytes)",
-            "Every differing byte is the same instruction re-encoded with "
-            "a different opcode form — semantically identical, but NOT "
-            "byte-identical.  Byte-identity needs the original compiler "
-            "version's encodings, or 'rebrew prove' for PROVEN "
-            "equivalence.",
+            (
+                "Every differing byte is the same instruction re-encoded with "
+                "a different opcode form — semantically identical, but NOT "
+                "byte-identical.  Byte-identity needs the original compiler "
+                "version's encodings, or 'rebrew prove' for PROVEN "
+                "equivalence."
+            ),
         )
     # Verify shares this classification. Encoding-only deltas are handled above.
     if is_effective_match(structural=structural, register=register, equivalent=equivalent):
         return (
             "EFFECTIVE (matches modulo register allocation)",
-            "Register-allocation differences remain. Run 'rebrew prove' for PROVEN, "
-            "or try reordering expressions or swapping loop counters for byte identity.",
+            (
+                "Register-allocation differences remain. Run 'rebrew prove' for PROVEN, "
+                "or try reordering expressions or swapping loop counters for byte identity."
+            ),
         )
     dominant = max(
         ("register", "equivalent", "reloc", "structural", "encoding"),

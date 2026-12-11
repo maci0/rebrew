@@ -1105,7 +1105,7 @@ def find_func_size(
             return hit
     result = _find_func_size_uncached(code_data, offset, arch, endian, max_scan, scan_end)
     if _cache is not None:
-        _cache[(offset, arch, endian)] = result
+        _cache[offset, arch, endian] = result
     return result
 
 

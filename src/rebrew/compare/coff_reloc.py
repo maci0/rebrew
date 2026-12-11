@@ -1028,7 +1028,7 @@ def _mips_lo16_after(records: Sequence[CoffRelocRecord], buf_len: int) -> list[i
     for i in range(n - 1, -1, -1):
         rec = records[i]
         if rec.type == _R_MIPS_LO16 and _slot_in_prefix(rec.offset, buf_len):
-            last_lo[(rec.symbol, rec.local_offset)] = i
+            last_lo[rec.symbol, rec.local_offset] = i
         elif rec.type == _R_MIPS_HI16:
             after[i] = last_lo.get((rec.symbol, rec.local_offset))
     return after

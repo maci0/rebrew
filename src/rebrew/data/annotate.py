@@ -450,6 +450,7 @@ def gen_globals_header(
 
     Raises:
         FileExistsError: ``out_path`` exists with differing content and ``force`` is False.
+
     """
     from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.data import load_data_metadata

@@ -243,7 +243,7 @@ def _collect_far_calls(binary: Path, info: Any | None = None) -> list[dict[str, 
                     off = int(off_s.strip(), 0)
                 except ValueError:
                     continue
-                targets[(seg, off)] += 1
+                targets[seg, off] += 1
     out = []
     for (seg, off), count in targets.most_common(60):
         out.append(

@@ -425,7 +425,7 @@ def _split_definitions(
                     json_mode=json_output,
                     kind="usage",
                 )
-            claimed[(module, row_va)] = span.name
+            claimed[module, row_va] = span.name
         try:
             new_file = validate_identity_file(identity_file(out_path, meta))
         except ValueError as exc:

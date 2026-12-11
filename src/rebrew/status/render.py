@@ -221,8 +221,10 @@ def file_rows(report: StatusReport) -> list[Any]:
             Text.assemble(
                 (f"Content anywhere  {report.file_content_pct}%", "bold"),
                 (
-                    f"    {report.file_content_bytes:,}B / {report.file_reference_bytes:,}B "
-                    f"in {report.file_content_window}+ byte runs",
+                    (
+                        f"    {report.file_content_bytes:,}B / {report.file_reference_bytes:,}B "
+                        f"in {report.file_content_window}+ byte runs"
+                    ),
                     "dim",
                 ),
             )

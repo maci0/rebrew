@@ -105,7 +105,7 @@ def _relative(value: str) -> Path:
     # unchanged, so they still compare byte-exact.
     value = unicodedata.normalize("NFC", value)
     path = Path(value)
-    if not value or path.is_absolute() or ".." in path.parts or path == Path("."):
+    if not value or path.is_absolute() or ".." in path.parts or path == Path():
         raise VendorError(f"expected a nonempty relative path, got {value!r}")
     return path
 

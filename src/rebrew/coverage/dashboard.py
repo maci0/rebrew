@@ -1632,7 +1632,7 @@ def _precompress_cached(body: bytes, encoding: WireEncoding) -> bytes | None:
     with _BOOTSTRAP_BLOB_LOCK:
         if key_hash != next(iter(_BOOTSTRAP_BLOBS), ("", encoding))[0]:
             _BOOTSTRAP_BLOBS.clear()
-        _BOOTSTRAP_BLOBS[(key_hash, encoding)] = compressed or b""
+        _BOOTSTRAP_BLOBS[key_hash, encoding] = compressed or b""
     return compressed
 
 

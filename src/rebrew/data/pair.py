@@ -267,7 +267,7 @@ def plan_pairs(
         if (p.a, p.b) in seen:
             continue
         seen.add((p.a, p.b))
-        accesses = by_address[(p.a, p.b)]
+        accesses = by_address[p.a, p.b]
         ha, hb = _containing(rows_a, starts_a, p.a), _containing(rows_b, starts_b, p.b)
         ha = ha if ha is not None and ha[1].get("name") else None
         hb = hb if hb is not None and hb[1].get("name") else None

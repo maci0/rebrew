@@ -204,7 +204,7 @@ def main(
         error_exit(f"binary not found: {cfg.target_binary}", json_mode=json_output)
 
     if link_cmd:
-        cmd_tpl, workdir = link_cmd, (cwd or Path("."))
+        cmd_tpl, workdir = link_cmd, (cwd or Path())
     else:
         found = _discover_link_cmd()
         if found is None:

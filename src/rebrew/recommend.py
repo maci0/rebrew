@@ -232,6 +232,7 @@ def recommend_layout(
     Returns:
         Recommendations ordered by (kind, cluster_id): merges first, then
         moves, then splits — merges fix the most layout at once.
+
     """
     recs: list[Recommendation] = []
     for cluster in clusters:

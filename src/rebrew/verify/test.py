@@ -2207,7 +2207,7 @@ def _test_multi(
                     group_key.encode("utf-8", errors="surrogateescape")
                 ).hexdigest()[:8]
                 obj_name = f"{Path(source).stem}_{group_digest}.obj"
-            group_inputs[(tc_name, cf)] = comparison_inputs(
+            group_inputs[tc_name, cf] = comparison_inputs(
                 cfg,
                 Path(source),
                 b"",
@@ -2229,7 +2229,7 @@ def _test_multi(
                 backend_errors=group_errors,
             )
             if obj_path is None and group_errors and service_unavailable(group_errors[0]):
-                not_run[(tc_name, cf)] = group_errors[0]
+                not_run[tc_name, cf] = group_errors[0]
                 continue
             if obj_path is None:
                 # No error behind it: the toolchain ran and rejected the source.
@@ -2238,7 +2238,7 @@ def _test_multi(
                     json_mode=json_output,
                     kind="failure" if group_errors else TOOLCHAIN_REJECTED_KIND,
                 )
-            objs[(tc_name, cf)] = obj_path
+            objs[tc_name, cf] = obj_path
 
         def _record_issue(
             err_sym: str,
@@ -2911,7 +2911,7 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
     transition_counts: dict[tuple[str, str], int] = {}
     for old, new in transitions:
         if old != new:
-            transition_counts[(old, new)] = transition_counts.get((old, new), 0) + 1
+            transition_counts[old, new] = transition_counts.get((old, new), 0) + 1
     console.print()
     console.print("[bold]Batch Summary[/bold]")
     console.print()

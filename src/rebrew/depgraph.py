@@ -792,6 +792,7 @@ def _focus_graph(
 
     Returns:
         filtered_nodes, filtered_edges, filtered_dispatch_edges
+
     """
     dispatch_edges = dispatch_edges or []
     all_edges = edges + dispatch_edges

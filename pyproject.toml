@@ -248,6 +248,8 @@ preview = false
 # rows instead (layout_meta). The pylint PLR*/PLW*/PLC* rows below are the
 # zero-finding subset of pylint rules. Individual TRY*/S*/PT*/PTH* rules
 # families stay off where they still fire (see the ratchet note above).
+# RUF031/PTH105/PTH201/D413/ISC004 joined (2026-12): autofixes applied on
+# src/+tools/; waived under tests/ below where they still fire.
 select = [
     "E", "F", "W", "I", "UP", "B", "SIM", "C4", "DTZ", "RSE", "EXE", "Q",
     "NPY", "ICN", "G", "PGH", "YTT", "ASYNC", "FA", "SLOT", "PLE",
@@ -295,14 +297,14 @@ select = [
     "PTH100", "PTH102", "PTH103", "PTH104", "PTH106", "PTH107", "PTH109",
     "PTH111", "PTH112", "PTH113", "PTH114", "PTH115", "PTH116", "PTH117", "PTH118",
     "PTH119", "PTH120", "PTH121", "PTH122", "PTH124", "PTH108", "PTH203", "PTH204", "PTH205",
-    "PTH206", "PTH207", "PTH208", "PTH210", "PTH211", "PTH110", "PTH202",
+    "PTH206", "PTH207", "PTH208", "PTH210", "PTH211", "PTH110", "PTH202", "PTH105", "PTH201",
     "PT002", "PT003", "PT006", "PT007", "PT008", "PT009", "PT010", "PT011", "PT012", "PT015", "PT016",
     "PT017", "PT019", "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
     "PT028", "PT031", "PT001", "PT013", "PT014",
     "D100", "D104", "D106", "D200", "D201", "D204", "D206", "D207", "D208", "D214",
     "D210", "D211", "D212", "D215", "D400", "D402", "D404", "D405", "D406", "D407",
     "D408", "D409", "D410",
-    "D411", "D412", "D414", "D416", "D417", "D418", "D419", "COM818",
+    "D411", "D412", "D413", "D414", "D416", "D417", "D418", "D419", "COM818",
     "N801", "N803", "N804", "N805", "N807", "N811", "N812", "N813", "N814", "N816", "N817", "N999",
     "TD001", "TD002", "TD003", "TD004", "TD005", "TD006", "TD007", "TID251", "TID252", "TID253", "TID254", "FIX001", "FIX002", "FIX003", "FIX004",
     "PYI001", "PYI002", "PYI003", "PYI004", "PYI005", "PYI006", "PYI007", "PYI008",
@@ -315,7 +317,7 @@ select = [
     "AIR001", "AIR002", "AIR301", "AIR302", "AIR303", "AIR311", "AIR312",
     "FAST001", "FAST002", "FAST003",
     "DJ001", "DJ003", "DJ006", "DJ007", "DJ008", "DJ012", "DJ013",
-    "ISC001", "ISC002",
+    "ISC001", "ISC002", "ISC004", "RUF031",
     "PD002", "PD003", "PD004", "PD007", "PD008", "PD009", "PD010", "PD011",
     "PD012", "PD013", "PD015", "PD101",
     "DOC102", "DOC202", "DOC403", "DOC502", "NPY002", "NPY003", "NPY001", "NPY201", "C402", "C416",
@@ -437,6 +439,9 @@ ignore = ["E501", "B008"]
     # waive tests/ here and drop each entry as tests/ comes clean,
     # mirroring the entries above.
     "D102", "INP001",
+    # RUF031/PTH105/PTH201/D413/ISC004 zero-finding on src/+tools/ after
+    # autofix; still fire across tests/ fixtures, waived here for now.
+    "RUF031", "PTH105", "PTH201", "D413", "ISC004",
 ]
 # Near-clean codes are waived only in the test files that still fire
 # (verified with `ruff check --preview --select <code> tests` under project config):

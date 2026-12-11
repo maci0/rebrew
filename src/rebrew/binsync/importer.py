@@ -147,6 +147,7 @@ def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[st
         ValueError: *bs_entry* (from the untrusted remote state) carries a size
             that is not a positive integer; the global is then not imported
             at all, so a rename never lands without the rest of its row.
+
     """
     if "_invalid_size" in bs_entry:
         raise ValueError(f"BinSync size {bs_entry['_invalid_size']!r} is not a positive byte count")

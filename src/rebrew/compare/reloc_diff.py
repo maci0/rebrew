@@ -190,7 +190,7 @@ def pair_operands(
         ref_target = operand(reference, site, ref_sites[site])
         if ref_target is None or not start <= ref_target < end:
             continue
-        pairs[(ref_target, operand(built, site, built_sites[site]))] += 1
+        pairs[ref_target, operand(built, site, built_sites[site])] += 1
     return [
         {
             "reference": _hex(ref_target),

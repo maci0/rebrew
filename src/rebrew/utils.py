@@ -2634,7 +2634,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
         if durable:
             fsync_path(tmp_path)
         try:
-            os.replace(tmp_path, filepath)
+            Path(tmp_path).replace(filepath)
         except PermissionError as exc:
             # Windows refuses to replace a read-only target (tool-owned
             # metadata rests at 0444); POSIX replaces by directory write
@@ -2647,7 +2647,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
                     "pass an explicit output path"
                 ) from exc
             try:
-                os.replace(tmp_path, filepath)
+                Path(tmp_path).replace(filepath)
             except PermissionError as retry_exc:
                 raise PermissionError(
                     f"{retry_exc}: cannot write next to {filepath} "
@@ -3211,7 +3211,7 @@ def preserve_corrupt(path: Path) -> Path:
                 f"cannot preserve corrupt store {path}: no free .corrupt slot "
                 f"after {_CORRUPT_SLOT_ATTEMPTS} attempts"
             )
-    os.replace(path, backup)
+    Path(path).replace(backup)
     return backup
 
 

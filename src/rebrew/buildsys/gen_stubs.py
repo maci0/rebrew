@@ -2031,7 +2031,7 @@ def _recover_interrupted_build(
     ``.c.off`` stub TU.
     """
     if cmake_backup.exists():
-        os.replace(cmake_backup, cmake_path)
+        Path(cmake_backup).replace(cmake_path)
         console.print(f"[yellow]Restored {cmake_path.name} from an interrupted run[/yellow]")
     if exclude_file is not None and not exclude_file.exists():
         off = exclude_file.with_suffix(_EXCLUDED_SUFFIX)
@@ -2149,7 +2149,7 @@ def _run_build_locked(
         # backstop, but the operator has to be told the tree is left patched.
         if patched_cmake is not None:
             try:
-                os.replace(cmake_backup, cmake_path)
+                Path(cmake_backup).replace(cmake_path)
             except OSError as exc:
                 console.print(
                     f"[red]error:[/red] could not restore {cmake_path} from "
@@ -2393,7 +2393,7 @@ def _publish_selected_stubs(
         stage = CoordinatedStage([target])
         moved = False
         try:
-            os.replace(target, backup)
+            Path(target).replace(backup)
             moved = True
             stage[target] = backup
             if not file_bytes_equal(backup, original) or backup.stat().st_mode & 0o777 != mode:

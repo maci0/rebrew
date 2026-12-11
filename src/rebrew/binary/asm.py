@@ -1217,6 +1217,7 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
     Raises:
         FileNotFoundError: The target binary does not exist.
         ValueError: The target architecture is not x86.
+
     """
 
     if not cfg.target_binary.exists():

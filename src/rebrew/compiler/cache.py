@@ -2042,7 +2042,7 @@ def _store_include_closure_locked(
     if stale is not None:
         _include_closure_memo_chars -= stale[5]
     _INCLUDE_CLOSURE_MEMO[key] = (paths, fallback, observed, misses, shadows, cost)
-    _INCLUDE_CLOSURE_BY_PREFIX[(key[0], key[1], key[2])] = key
+    _INCLUDE_CLOSURE_BY_PREFIX[key[0], key[1], key[2]] = key
     _include_closure_memo_chars += cost
     # Keep the newest entry even if its source alone exceeds the budget.
     while (
@@ -3000,6 +3000,7 @@ def get_compile_cache(
 
     Raises:
         ValueError: When *backend* is not a registered backend.
+
     """
     with _CACHE_BACKENDS_LOCK:
         factory = _CACHE_BACKENDS.get(backend)

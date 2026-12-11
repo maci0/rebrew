@@ -531,7 +531,7 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
             try:
                 with os.fdopen(handle, "wb") as out:
                     out.write(data)
-                os.replace(name, dest)
+                Path(name).replace(dest)
             except BaseException:
                 Path(name).unlink(missing_ok=True)
                 raise
@@ -577,7 +577,7 @@ def stage_retained_binary(
                     # No hardlinks (cross-device temp, restricted FS): fall
                     # back to rename; the exists check above already ran and
                     # the post-copy hash below refuses a clobbered winner.
-                    os.replace(staged, destination)
+                    Path(staged).replace(destination)
             finally:
                 staged.unlink(missing_ok=True)
         resolved = target_binary(root, target)

@@ -948,7 +948,7 @@ def dashboard_routes(source: str) -> frozenset[str] | None:
     return _string_set(bindings.get(_KNOWN_ROUTES, _NO_BINDING), values)
 
 
-def routes_at_ref(ref: str, cwd: Path = Path(".")) -> frozenset[str] | None:
+def routes_at_ref(ref: str, cwd: Path = Path()) -> frozenset[str] | None:
     """The dashboard routes as of *ref*, or ``None`` outside a checkout."""
     for candidate in (DASHBOARD_MODULE, _LEGACY_DASHBOARD_MODULE):
         blob = _git("show", f"{ref}:{candidate}", cwd=cwd)
@@ -958,7 +958,7 @@ def routes_at_ref(ref: str, cwd: Path = Path(".")) -> frozenset[str] | None:
 
 
 def surface_at_ref(
-    ref: str, root: Path = PKG_ROOT, cwd: Path = Path(".")
+    ref: str, root: Path = PKG_ROOT, cwd: Path = Path()
 ) -> dict[str, dict[str, tuple[str, ...]]] | None:
     """The surface of ``root`` as of ``ref``, or ``None`` outside a checkout.
 

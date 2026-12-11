@@ -51,6 +51,7 @@ class DriftWindow:
         backward: ``True`` when the branch jumps backwards, in which case the
             span runs from the target to the jump and the raw target delta was
             negated.
+
     """
 
     lo: int
@@ -92,6 +93,7 @@ def branch_targets(code: bytes, md: Any) -> dict[int, tuple[int, int]]:
     Args:
         code: The function's bytes, starting at offset 0.
         md: A capstone ``Cs`` instance for the target arch (x86 branch mnemonics).
+
     """
     out: dict[int, tuple[int, int]] = {}
     has_detail = bool(getattr(md, "detail", False))

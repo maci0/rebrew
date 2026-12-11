@@ -43,8 +43,10 @@ def render_cmake_sources(
     external_specs = list(external) if external is not None else external_lib_specs(cfg)
     lines = [
         HEADER,
-        "set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS\n"
-        '  "${CMAKE_CURRENT_SOURCE_DIR}/rebrew-project.toml"\n',
+        (
+            "set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS\n"
+            '  "${CMAKE_CURRENT_SOURCE_DIR}/rebrew-project.toml"\n'
+        ),
     ]
     metadata_stores = [
         metadata_store(cfg.metadata_dir / name)

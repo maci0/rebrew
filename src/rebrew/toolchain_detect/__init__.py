@@ -836,18 +836,22 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
     if profile not in compatible:
         return (
             False,
-            f"configured profile '{profile}' does not align with detected family '{info.family}' "
-            f"({', '.join(sorted(compatible))} would fit); see the rebrew repo's"
-            " docs/TOOLCHAIN.md",
+            (
+                f"configured profile '{profile}' does not align with detected family '{info.family}' "
+                f"({', '.join(sorted(compatible))} would fit); see the rebrew repo's"
+                " docs/TOOLCHAIN.md"
+            ),
         )
     # When PE metadata identifies an exact MSVC build, check the profile
     # against that build before accepting a family match.
     if info.family == "msvc" and info.suggested_profiles and profile not in info.suggested_profiles:
         return (
             False,
-            f"binary was built with MSVC {info.msvc_version}, and profile '{profile}' is a "
-            "different compiler build; switch to one of: "
-            f"{', '.join(sorted(info.suggested_profiles))}",
+            (
+                f"binary was built with MSVC {info.msvc_version}, and profile '{profile}' is a "
+                "different compiler build; switch to one of: "
+                f"{', '.join(sorted(info.suggested_profiles))}"
+            ),
         )
     # Code-generator check: the VC6 service packs share cl.exe 12.00.8804 but
     # NOT the code generator, and the difference is visible in the x87 compare
@@ -861,16 +865,20 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
         if info.codegen == "processor-pack" and not is_pack:
             return (
                 False,
-                f"binary's x87 compares are Processor-Pack codegen, but profile '{profile}' is a "
-                f"plain VC6 generator; switch to {', '.join(sorted(pack_profiles))} "
-                "(game code compiled with the pack cannot be reproduced by an SP6 profile)",
+                (
+                    f"binary's x87 compares are Processor-Pack codegen, but profile '{profile}' is a "
+                    f"plain VC6 generator; switch to {', '.join(sorted(pack_profiles))} "
+                    "(game code compiled with the pack cannot be reproduced by an SP6 profile)"
+                ),
             )
         if info.codegen == "plain" and is_pack:
             return (
                 False,
-                f"binary's x87 compares are plain VC6 codegen, but profile '{profile}' carries the "
-                "Processor Pack; switch to a plain VC6 profile "
-                "(e.g. msvc-6.0-sp6) or the FP-comparing functions will not match",
+                (
+                    f"binary's x87 compares are plain VC6 codegen, but profile '{profile}' carries the "
+                    "Processor Pack; switch to a plain VC6 profile "
+                    "(e.g. msvc-6.0-sp6) or the FP-comparing functions will not match"
+                ),
             )
     # Arch dimension: a 16-bit DOS/NE binary can only be byte-matched by
     # 16-bit-capable profiles; conversely msvc-1.52 cannot match a 32/64-bit
@@ -883,21 +891,27 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
     if info.arch == "x86_16" and profile not in bitness16_profiles():
         return (
             False,
-            f"detected 16-bit binary but profile '{profile}' is a 32/64-bit "
-            f"compiler; switch to one of: {', '.join(bitness16_profiles())} "
-            "(e.g. msvc-1.52 / borland-3.1 / borland-2.0) or document the functions as blockers",
+            (
+                f"detected 16-bit binary but profile '{profile}' is a 32/64-bit "
+                f"compiler; switch to one of: {', '.join(bitness16_profiles())} "
+                "(e.g. msvc-1.52 / borland-3.1 / borland-2.0) or document the functions as blockers"
+            ),
         )
     if info.arch and info.arch != "x86_16" and profile in bitness16_profiles():
         return (
             False,
-            f"profile '{profile}' is a 16-bit compiler but the binary is "
-            f"{info.arch}; use a 32/64-bit profile (e.g. msvc-6.0)",
+            (
+                f"profile '{profile}' is a 16-bit compiler but the binary is "
+                f"{info.arch}; use a 32/64-bit profile (e.g. msvc-6.0)"
+            ),
         )
     if info.family == "zig":
         return (
             True,
-            "binary looks Zig-built (LLVM codegen): mingw-16.2.0 may only match structurally; "
-            "see the rebrew repo's docs/TOOLCHAIN.md",
+            (
+                "binary looks Zig-built (LLVM codegen): mingw-16.2.0 may only match structurally; "
+                "see the rebrew repo's docs/TOOLCHAIN.md"
+            ),
         )
     return True, None
 

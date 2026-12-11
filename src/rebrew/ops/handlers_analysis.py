@@ -1379,7 +1379,7 @@ def fresh_sqlite_metadata(root: Path, target: str, scratch: Path) -> dict[str, A
         documents = metadata_database_documents(snapshot)
         if documents != logical:
             raise capture_failed("fresh analysis metadata import changed logical documents")
-        os.replace(snapshot, root / DATABASE_FILENAME)
+        Path(snapshot).replace(root / DATABASE_FILENAME)
     descriptor = describe_metadata(root, exclusive=False)
     if {item["path"]: item["logical_sha256"] for item in descriptor["documents"]} != logical:
         raise capture_failed("fresh analysis metadata changed after import")

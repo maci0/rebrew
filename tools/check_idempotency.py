@@ -255,8 +255,10 @@ def check_command_idempotency(cmd: str, cwd: Path) -> tuple[bool, str]:
     if code1 not in (0, 1) or code2 not in (0, 1):
         return (
             False,
-            f"command failed on both runs (exit {code1}, then {code2}): "
-            "identical failure output proves no determinism",
+            (
+                f"command failed on both runs (exit {code1}, then {code2}): "
+                "identical failure output proves no determinism"
+            ),
         )
     if code1 != code2:
         return (
@@ -342,8 +344,10 @@ def check_write_idempotency(cmd: str, project_dir: Path) -> tuple[bool, str]:
     if before == after_first:
         return (
             False,
-            "first run left the project unchanged, so the second run's "
-            "identical result proves nothing",
+            (
+                "first run left the project unchanged, so the second run's "
+                "identical result proves nothing"
+            ),
         )
     if after_first != after_second:
         return (

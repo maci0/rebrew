@@ -692,7 +692,7 @@ def _ensure_entry_table(
     if toml_key not in doc_dict:
         doc_dict[toml_key] = tomlkit.table()
         if key_index is not None:
-            key_index[(norm_module, va)] = toml_key
+            key_index[norm_module, va] = toml_key
     elif not isinstance(doc_dict[toml_key], dict):
         # Same predicate as the loader's unusable-entry skip and
         # ``set_data_field``'s guard: a scalar (or AoT) cannot hold fields

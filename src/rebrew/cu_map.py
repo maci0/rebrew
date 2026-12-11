@@ -88,6 +88,7 @@ class TUCluster:
             ``'large_nonpadding'``, ``'unknown'`` — bytes unavailable).
         confidence: Confidence score 0.0–1.0; higher means stronger TU evidence.
         evidence: Human-readable justifications for the clustering decision.
+
     """
 
     cluster_id: int
@@ -328,6 +329,7 @@ def cluster_functions(
         info: Loaded target binary.
         cfg: Project config (``padding_bytes`` and ``arch``; Pass 2 also
             reads its capstone arch/mode).
+
     """
     padding_bytes = tuple(cfg.padding_bytes) if cfg else (0xCC, 0x90)
     text_va = info.text_va

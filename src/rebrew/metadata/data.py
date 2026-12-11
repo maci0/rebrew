@@ -877,7 +877,7 @@ def _ensure_data_table(
         doc[toml_key] = tomlkit.table()
         # The index keys on the NFC module (build_metadata_key_index uses
         # parse_metadata_key); store that spelling or resolves miss.
-        key_index[(nfc_module(module), va_int)] = toml_key
+        key_index[nfc_module(module), va_int] = toml_key
     elif not isinstance(doc[toml_key], dict):
         raise ValueError(
             f"data metadata entry {toml_key!r} is not a table "

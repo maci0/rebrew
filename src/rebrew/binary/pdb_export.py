@@ -47,7 +47,6 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 lazy import io
 lazy import json
-lazy import os
 lazy import shutil
 lazy import subprocess
 lazy import uuid
@@ -716,7 +715,7 @@ def write_pdb(document: dict[str, Any], output: Path) -> None:
             raise PdbExportError(
                 f"llvm-pdbutil yaml2pdb exited {result.returncode}: " + " | ".join(detail)
             )
-        os.replace(partial, output)
+        Path(partial).replace(output)
     finally:
         partial.unlink(missing_ok=True)
 

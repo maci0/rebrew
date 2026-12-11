@@ -32,6 +32,7 @@ class CompileContext:
             pins a compile instead of erroring.  Recorded beside a verdict to
             name the context it was earned under; a changed digest is a
             different compile input, not a still-valid match.
+
     """
 
     path: Path

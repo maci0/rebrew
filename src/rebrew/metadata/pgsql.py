@@ -512,7 +512,7 @@ class PgsqlStore:
         driver = _driver()
         try:
             if active is not None:
-                yield active
+                yield cast("Connection[tuple[str | int, ...]]", active)
                 return
             readers: dict[tuple[str, str], Any] | None = getattr(_CONNECTIONS, "readers", None)
             if readers is not None:
@@ -521,11 +521,11 @@ class PgsqlStore:
                     pooled = driver.connect(self.dsn, connect_timeout=30, autocommit=True)
                     pooled.execute("SET statement_timeout = '30s'")
                     readers[self.identity] = pooled
-                yield pooled
+                yield cast("Connection[tuple[str | int, ...]]", pooled)
                 return
             with driver.connect(self.dsn, connect_timeout=30, autocommit=True) as connection:
                 connection.execute("SET statement_timeout = '30s'")
-                yield connection
+                yield cast("Connection[tuple[str | int, ...]]", connection)
         except driver.OperationalError as exc:
             # Chain the exception type, not its message (may hold DSN/password
             # text), so callers tell refused connections from auth/schema

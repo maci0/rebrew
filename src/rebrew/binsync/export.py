@@ -433,6 +433,7 @@ def export_state(
     Raises:
         ValueError: the user is not a valid BinSync user, the repo cannot be
             switched to the user's branch, or the sync is blocked.
+
     """
     user = resolve_user(cfg, outdir, user)
     entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg)

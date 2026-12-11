@@ -38,7 +38,7 @@ def rewrite_casts(
             parts.append(raw[pos : lit.start])
             parts.append(expression.encode("ascii"))
             pos = lit.end
-            counts[(lit.function, lit.value)] += 1
+            counts[lit.function, lit.value] += 1
         parts.append(raw[pos:])
         raw = b"".join(parts)
     rows = [

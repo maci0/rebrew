@@ -1032,7 +1032,7 @@ def build_metadata_doc(
     stamp_format(doc, version=version)
     index = build_metadata_key_index(existing) if existing is not None else None
     for module, va_int in sorted(data):
-        entry = data[(module, va_int)]
+        entry = data[module, va_int]
         if not entry:
             continue
         tbl = tomlkit.table()

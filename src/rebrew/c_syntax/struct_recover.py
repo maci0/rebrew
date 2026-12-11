@@ -1047,6 +1047,7 @@ def recover_project_structs(
             selected (pass ``all_funcs=True`` to accept an empty set).
         NoDecompilationError: No backend returned code for any selected
             function (the CLI exits ``EXIT_ERROR`` with the same message).
+
     """
     # One scandir feeds function selection (--all/--filter) and the existing-
     # struct inventory that follows decompilation.

@@ -262,6 +262,7 @@ def kind_for_module(module: str, status: str, library_modules: set[str] | None =
     Returns:
         ``"STUB"`` if status is STUB, ``"LIBRARY"`` if module is in
         *library_modules*, otherwise ``"FUNCTION"``.
+
     """
     if status == "STUB":
         return "STUB"
@@ -1537,6 +1538,7 @@ def iter_source_bindings(
             read in full; the full read derives that symbol from the anchor
             (``_Name@8`` for a ``__stdcall`` prototype). Readers that serve the
             stored identity as is pass False.
+
     """
     from rebrew.metadata.functions import resolve_metadata_dir
 
@@ -1651,6 +1653,7 @@ def read_function_fields(
     Args:
         source_path: Path to the source file.
         metadata_dir: Metadata root. ``None`` leaves out stored fields.
+
     """
     annos = read_source_bindings(Path(source_path), metadata_dir=metadata_dir)
     anno = annos[0] if annos else None
@@ -2142,7 +2145,7 @@ def source_bindings(
         row_is_data = row.kind in DATA_KINDS
         rmod = row.module
         rmod_key = rmod if rmod.isascii() and rmod.isupper() else preset_module_key(rmod)
-        indexed[(rmod_key, row.va, row_is_data)] = row
+        indexed[rmod_key, row.va, row_is_data] = row
         if row_is_data:
             data_rows.setdefault((rmod, row.va), []).append(row)
     functions: dict[tuple[str, int], dict[str, Any]] | None = function_entries

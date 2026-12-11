@@ -88,7 +88,7 @@ def tu_data_shapes(symbols: list[LinkSymbol]) -> list[dict[str, Any]]:
     for sym in symbols:
         if sym.is_function or not sym.object or sym.section not in _CHECKED_SECTIONS:
             continue
-        groups[(sym.object, sym.section)].append(sym)
+        groups[sym.object, sym.section].append(sym)
     rows: list[dict[str, Any]] = []
     for (obj, section), members in groups.items():
         members.sort(key=lambda s: s.va)

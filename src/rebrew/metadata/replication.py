@@ -388,7 +388,7 @@ def _save(
     fingerprint = store.fingerprint()
     if fingerprint and store.text() == text and store.fingerprint() == fingerprint:
         with _LOADED_LOCK:
-            _LOADED[(str(store.location), str(store.path), fingerprint)] = (dict(records), node)
+            _LOADED[str(store.location), str(store.path), fingerprint] = (dict(records), node)
 
 
 def _new_node(scope: str) -> str:

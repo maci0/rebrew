@@ -944,7 +944,7 @@ def main(
             msg = f"rebrew init failed: {init_result.output[:300]}"
             error_exit(msg, json_mode=json_output)
 
-    project = Path(".")
+    project = Path()
     # Record the detected format and architecture before discovery.
     # Hits the process memo when warn/suggest already probed this binary.
     fmt, arch = _probe_format_and_arch(bin_path)

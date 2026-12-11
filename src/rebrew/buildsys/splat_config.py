@@ -1390,8 +1390,10 @@ def _annotation_state(
             return "unchanged", note, False
         return (
             "conflict",
-            f"0x{va:08X}: the project already annotates it as {description} in "
-            f"{claimed_rel}; remove or rename that annotation first",
+            (
+                f"0x{va:08X}: the project already annotates it as {description} in "
+                f"{claimed_rel}; remove or rename that annotation first"
+            ),
             False,
         )
     if path is not None and path.exists() and va not in _file_annotated_vas(path, annotated_vas):
@@ -1453,9 +1455,11 @@ def _plan_library_annotations(
             skipped.append(
                 (
                     row.name,
-                    f"undefined symbol at 0x{row.va:08X} lies outside the image; splat "
-                    "records no bytes for it, so there is no address to annotate "
-                    "(link it with `rebrew build symbol-stubs` instead)",
+                    (
+                        f"undefined symbol at 0x{row.va:08X} lies outside the image; splat "
+                        "records no bytes for it, so there is no address to annotate "
+                        "(link it with `rebrew build symbol-stubs` instead)"
+                    ),
                 )
             )
             continue

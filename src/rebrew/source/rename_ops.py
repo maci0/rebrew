@@ -1915,7 +1915,7 @@ def _plan_file_move(
         if row is None:
             row = RowChange("function", module, va, {}, {})
             plan.rows.append(row)
-            by_key[("function", module, va)] = row
+            by_key["function", module, va] = row
         row.old["file"] = str(stored["file"])
         row.new["file"] = (
             identity_file(target, project_root) if stored.get("kind") == "LIBRARY" else new_file

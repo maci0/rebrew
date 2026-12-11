@@ -218,7 +218,7 @@ class CoordinatedStage(dict[Path, Path]):
         os.close(fd)
         held = Path(name)
         try:
-            os.replace(path, held)
+            Path(path).replace(held)
         except BaseException:
             held.unlink(missing_ok=True)
             raise
@@ -403,7 +403,7 @@ def coordinated_transaction(
                                 or oct(live.st_mode & 0o777) != expected_mode
                             ):
                                 raise ValueError(f"source changed during staging: {path}")
-                            os.replace(path, backup)
+                            Path(path).replace(backup)
                     except BaseException:
                         _unlink_one_name(backup)
                         raise
