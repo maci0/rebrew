@@ -189,6 +189,20 @@ def coverage_inputs(
     def _scan_strs(root: Path) -> tuple[str, ...] | list[str]:
         resolved = _resolve(root)
         if scans is None:
+            # A poll scope (``_meta_inputs_scope``) memoizes the walk; reuse it
+            # verbatim instead of re-walking shared roots for every target.
+            # Outside a scope there is no scan cache and the walk stays fresh.
+            if scan_strs_cache is not None:
+                cached = scan_strs_cache.get(resolved)
+                if cached is not None:
+                    return cached
+                strs = (
+                    tuple(scan_file_strs(resolved))
+                    if use_str_scan
+                    else tuple(os.fspath(p) for p in scan_files(resolved))
+                )
+                scan_strs_cache[resolved] = strs
+                return strs
             if use_str_scan:
                 return scan_file_strs(resolved)
             return [os.fspath(p) for p in scan_files(resolved)]
@@ -308,7 +322,11 @@ def coverage_inputs(
     stat_cache: dict[str, tuple[int, int, int, int]] | None = getattr(
         _META_INPUTS_TLS, "stat_cache", None
     )
-    if stat_cache is not None and scans is not None:
+    if stat_cache is not None:
+        # Inside a poll scope the stat memo is the scope's freshness unit:
+        # reuse it verbatim whether or not the caller shared a ``scans`` walk,
+        # so final validation and single-target retries do not re-stat every
+        # path. Clearing it here made each such call re-stat the whole set.
         stat_get = stat_cache.get
         local_rows: list[tuple[str, int, int, int, int]] = []
         append_row = local_rows.append
@@ -320,8 +338,6 @@ def coverage_inputs(
             append_row((path_str, *ident))
         local_fp = tuple(local_rows)
     else:
-        if stat_cache is not None:
-            stat_cache.clear()
         local_fp = tuple((path_str, *_stat_identity_str(path_str)) for path_str in ordered_strs)
     if not remote:
         return local_fp

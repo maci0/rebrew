@@ -598,6 +598,40 @@ class TestLiveProjectCoverage:
         assert walked.count(tmp_path / "src") == 1
         assert Path() not in walked
 
+    def test_poll_scope_stats_each_path_once_and_stays_fresh_outside(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.config import load_config
+
+        _project(tmp_path)
+        cfg = load_config(tmp_path)
+        original = coverage_project._stat_identity_str
+        statted: list[str] = []
+
+        def counting(path_str: str) -> tuple[int, int, int, int]:
+            statted.append(path_str)
+            return original(path_str)
+
+        monkeypatch.setattr(coverage_project, "_stat_identity_str", counting)
+        first = coverage_project.coverage_inputs(cfg)
+        assert statted
+        # Outside a poll scope every call stats afresh, so an edit is seen.
+        statted.clear()
+        source = tmp_path / "src" / "function.c"
+        source.write_text(source.read_text() + "// edit\n")
+        assert coverage_project.coverage_inputs(cfg) != first
+        assert statted
+        # Inside one scope, repeat calls (with or without a shared scans
+        # walk) reuse the scope's stat memo verbatim: the final-validation
+        # and retry paths must not re-stat the whole set.
+        statted.clear()
+        with coverage_project._meta_inputs_scope():
+            scoped = coverage_project.coverage_inputs(cfg)
+            assert coverage_project.coverage_inputs(cfg) == scoped
+            assert coverage_project.coverage_inputs(cfg, {}) == scoped
+        assert statted
+        assert len(statted) == len(set(statted))
+
     def test_corrupt_binary_is_an_explicit_failure(self, tmp_path: Path) -> None:
         _project(tmp_path)
         (tmp_path / "game.exe").write_bytes(b"not an executable")
