@@ -195,8 +195,13 @@ repos:
         # tools/ judges that subtree in CI (`ruff check .`) while no
         # python file carries its type tag. Fixture pyproject.toml files
         # under tests/fixtures/ are test data, not config carriers, so
-        # they stay out.
-        files: ^(Makefile|((src|tests|tools)/([^/]+/)*)?(pyproject\.toml|ruff\.toml|\.ruff\.toml))$
+        # they stay out. uv.lock too: `uv run --frozen` resolves the
+        # ruff binary from the lock, so a lock-only version bump (a
+        # deliberate `uv lock --upgrade-package ruff`) changes the
+        # ruleset judging the whole tree while touching no python file
+        # and no config carrier -- without it, the bump passed locally
+        # and only CI's whole-tree lint caught the new findings.
+        files: ^(Makefile|uv\.lock|((src|tests|tools)/([^/]+/)*)?(pyproject\.toml|ruff\.toml|\.ruff\.toml))$
         exclude: ^tests/fixtures/
 
       - id: import-cycles
@@ -293,7 +298,10 @@ repos:
         # tracked set), so the selector must cover that set, not only
         # tools/*.sh -- a new shell script outside tools/ edited alone
         # would otherwise never re-run this re-judgement locally.
-        files: ^(\.shellcheckrc|Makefile|.*\.(sh|bash))$
+        # tools/ci_apt_install.sh too: it pins the exact shellcheck
+        # version CI installs, so a pin-only bump re-judges the shell
+        # set under new diagnostics while touching no script or rc.
+        files: ^(\.shellcheckrc|Makefile|tools/ci_apt_install\.sh|.*\.(sh|bash))$
 
       # .shellcheckrc carries enable=all, the strictness the shell files
       # above are judged by, but it is not a shell file (no pre-commit
@@ -415,7 +423,10 @@ repos:
         # edit to .github/dependabot.yml or docs/dashboard-api.yaml
         # judged as data by the yamllint hook would never re-run the
         # config-as-config pass that catches a rule edit flagging it.
-        files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml|.*\.y(a)?ml)$
+        # tools/ci_apt_install.sh too: it pins the exact yamllint
+        # version CI installs, so a pin-only bump re-lints the tree
+        # under new diagnostics while touching no YAML or config.
+        files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml|tools/ci_apt_install\.sh|.*\.y(a)?ml)$
 
       # Dashboard interaction tests' .mjs files are the only JS biome
       # lints; biome is the de-facto linter/formatter for that tree.
@@ -553,7 +564,12 @@ repos:
           make --no-print-directory c-compile-cost' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|\.clang-format|\.clang-tidy|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
+        # tools/ci_apt_install.sh too: it pins the exact clang-format /
+        # clang-tidy / gcc payload versions those gates run, so a
+        # pin-only bump changes their verdicts tree-wide while touching
+        # no C source, style file or recipe -- without it the bump
+        # passed locally and only CI's apt install + lint caught it.
+        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines

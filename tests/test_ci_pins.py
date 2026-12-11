@@ -6490,19 +6490,24 @@ unshare() {
         .shellcheckrc pin. Whole-tree, not the config file alone: a
         tightening edit (a newly selected rule, a dropped per-file
         ignore) parses clean yet flags untouched files, and judging
-        only the config read green until CI's lint job.
+        only the config read green until CI's lint job. uv.lock is a
+        carrier too: `uv run --frozen` resolves the ruff binary from
+        the lock, so a lock-only version bump changes the ruleset
+        judging the tree while touching no python file or config.
         """
         text = _pre_commit_config_text()
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|((src|tests|tools)/([^/]+/)*)?"
+            r"files: ^(Makefile|uv\.lock|((src|tests|tools)/([^/]+/)*)?"
             r"(pyproject\.toml|ruff\.toml|\.ruff\.toml))$" in hook
         ), (
             "ruff-config hook files must name every ruff config carrier"
             " (pyproject.toml ([tool.ruff] lives there), ruff.toml and"
             " .ruff.toml, which ruff reads in preference to pyproject,"
-            " and Makefile, whose lint/format-check recipes carry the"
-            " scope: a Makefile-only narrowing reached no ruff hook)."
+            " Makefile, whose lint/format-check recipes carry the"
+            " scope: a Makefile-only narrowing reached no ruff hook,"
+            " and uv.lock, which pins the ruff binary itself under"
+            " --frozen: a lock-only bump reached no ruff hook)."
             " Hierarchical carriers under src/, tests/ or tools/ match"
             " too: ruff resolves the nearest config upward per file, so"
             " a nested carrier judges its subtree in CI while the"
@@ -6580,10 +6585,15 @@ unshare() {
         # shell file under the edited rules in the same commit, so a
         # tightening that flags a tools/*.sh fails here, not only in CI.
         rules_hook = text.split("- id: shellcheck-rules\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(\.shellcheckrc|Makefile|.*\.(sh|bash))$" in rules_hook, (
+        assert (
+            r"files: ^(\.shellcheckrc|Makefile|tools/ci_apt_install\.sh"
+            r"|.*\.(sh|bash))$" in rules_hook
+        ), (
             "shellcheck-rules hook files must name .shellcheckrc (enable=all lives there),"
             " Makefile (warn-shellcheck's SKIPPED lines live there, so a"
-            " Makefile-only edit to them must re-run this re-judgement locally), and"
+            " Makefile-only edit to them must re-run this re-judgement locally),"
+            " tools/ci_apt_install.sh (it pins the exact shellcheck version"
+            " CI installs, so a pin-only bump must re-judge the set locally), and"
             " every tracked shell file in any directory (the entry re-judges"
             r" `git ls-files | grep -E '\.(sh|bash)$'`, so a tools/-only selector"
             " would miss a shell file outside tools/)"
@@ -6593,6 +6603,10 @@ unshare() {
         rules_files = rules_match.group(1)
         for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
             assert re.match(rules_files, consumer), consumer
+        # The apt pin carrier is already matched by the shell glob;
+        # named so a tools/-only narrowing cannot drop it silently:
+        # it pins the exact shellcheck version these sets are judged by.
+        assert re.match(rules_files, "tools/ci_apt_install.sh")
         assert "pass_filenames: false" in rules_hook, (
             "shellcheck-rules hook must ignore staged filenames and re-judge the tracked shell set"
         )
@@ -6882,12 +6896,14 @@ unshare() {
         yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
         yml_files_pat = (
             r"files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml"
-            r"|.*\.y(a)?ml)$"
+            r"|tools/ci_apt_install\.sh|.*\.y(a)?ml)$"
         )
         assert yml_files_pat in yml_hook, (
             "yamllint-config hook files must name .yamllint.yml (the rule set lives there),"
             " Makefile (make check's SKIPPED-yaml scanners read the recipes there),"
-            " .pre-commit-config.yaml (this hook lints it plus the whole tree), and"
+            " .pre-commit-config.yaml (this hook lints it plus the whole tree),"
+            " tools/ci_apt_install.sh (it pins the exact yamllint version CI"
+            " installs, so a pin-only bump must re-lint the tree locally), and"
             " every tracked YAML file (the entry tree-lints `git ls-files"
             ' "*.yml" "*.yaml"`; a CI-only selector missed dependabot/docs YAML)'
         )
@@ -6901,6 +6917,9 @@ unshare() {
             "docs/dashboard-api.yaml",
         ):
             assert re.match(yml_files, wf), wf
+        # The apt pin carrier pins the exact yamllint version CI
+        # installs: a pin-only bump must re-lint the tree locally.
+        assert re.match(yml_files, "tools/ci_apt_install.sh")
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
         )
@@ -7423,7 +7442,8 @@ unshare() {
         # that loosened a flag or widened the set must re-run the gates
         # instead of passing the commit stage untouched.
         assert hook["files"] == (
-            r"^(Makefile|\.clang-format|\.clang-tidy|src/.*\.(c|h)"
+            r"^(Makefile|\.clang-format|\.clang-tidy"
+            r"|tools/ci_apt_install\.sh|src/.*\.(c|h)"
             r"|src/.*\.(clang-format|clang-tidy)"
             r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
             r"|tools/c-compile-baseline/.*\.(c|h))$"
@@ -7461,6 +7481,11 @@ unshare() {
         # no hook.
         assert re.match(tool_pat, "src/rebrew/compiler/.clang-format")
         assert re.match(tool_pat, "src/sub/.clang-tidy")
+        # tools/ci_apt_install.sh pins the exact clang-format /
+        # clang-tidy / gcc payload versions the gates run: a pin-only
+        # bump there changes their verdicts tree-wide while touching
+        # no C source or style file, so it must trigger the hook.
+        assert re.match(tool_pat, "tools/ci_apt_install.sh")
         check_recipe = _makefile_text().split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-c-compile-cost:" in check_recipe
         # The pre-commit job's named skip must say the lint job owns the
