@@ -266,8 +266,16 @@ def _build_label_index(
 
     Returns ``(sorted_starts, label_info, prefix_max_end)`` where
     ``prefix_max_end[i]`` is the highest ``va + size`` over labels ``0..i``.
+
+    Non-positive extents are dropped: gap walks use ``label_va + size``, so a
+    negative size (corrupt direct construction; loaders already filter) would
+    shrink a gap backwards.
     """
-    items = sorted(data_labels.items())
+    items = sorted(
+        (va, dl)
+        for va, dl in data_labels.items()
+        if va > 0 and type(dl.size) is int and dl.size > 0
+    )
     starts = [va for va, _ in items]
     info = [(va, dl) for va, dl in items]
     prefix_max_end: list[int] = []
