@@ -465,10 +465,13 @@ def _merge_history(
     """
     old_statuses: dict[Any, Any] = {}
     if isinstance(previous_functions, list):
+        # Reject bool: True is an int subclass and would key history as VA 1.
         old_statuses = {
             row["va"]: row["status"]
             for row in previous_functions
-            if isinstance(row, dict) and isinstance(row.get("va"), int)
+            if isinstance(row, dict)
+            and isinstance(row.get("va"), int)
+            and not isinstance(row.get("va"), bool)
         }
     # Canonicalize like _function_rows so "exact" vs "EXACT" is not a transition.
     for va, status in old_statuses.items():

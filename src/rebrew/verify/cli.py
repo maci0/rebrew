@@ -602,7 +602,11 @@ def _pct_dropped(previous: float, current: float) -> bool:
     ``OverflowError``, and ``_COMPARE_DROP_PCT`` is a small finite shift, so
     an int past float range is decided by the comparison alone (a huge
     previous percent against a finite current one is a drop).
+    ``bool`` is an ``int`` subclass (``True - False == 1``); reject it so a
+    corrupt JSON ``true`` percent is not a 1% reading.
     """
+    if isinstance(previous, bool) or isinstance(current, bool):
+        return False
     if isinstance(previous, int) and isinstance(current, int):
         return previous - current > _COMPARE_DROP_PCT
     try:
@@ -619,18 +623,23 @@ def _report_int(value: Any) -> int:
 
     ``int(float("nan"))`` raises and ``int(12.9)`` silently truncates a
     corrupt float delta; a hand-edited baseline must neither crash
-    ``--compare`` nor invent a byte count. Huge ints pass through exact.
+    ``--compare`` nor invent a byte count. Finite integral floats (``12.0``
+    from JSON that always uses doubles) keep their value; non-integral and
+    non-finite floats stay 0. Huge ints pass through exact.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
-    if isinstance(value, float) and not math.isfinite(value):
-        return 0
-    return int(value) if isinstance(value, int) else 0
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return 0
+        return int(value)
+    return value
 
 
 def _va_display(key: Any) -> str:
     """Render a canonical VA key back to a readable string."""
-    if isinstance(key, int) and key >= 0:
+    # Reject bool: True is an int subclass and would render as 0x00000001.
+    if isinstance(key, int) and not isinstance(key, bool) and key >= 0:
         return f"0x{key:08x}"
     return str(key)
 

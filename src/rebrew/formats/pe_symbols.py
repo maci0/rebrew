@@ -401,9 +401,10 @@ def _read_safe_seh_entries(
 ) -> tuple[list[int], list[str]]:
     """Handler VAs from the load config's SafeSEH table via LIEF 1.0."""
     raw_rvas = list(getattr(config, "seh_functions", ()))[:_MAX_TABLE_ENTRIES]
-    return _read_load_config_table(
-        image, "SafeSEH handler table", table, count, (int(rva) for rva in raw_rvas)
-    )
+    # Same as /guard:cf: bare int() truncates a non-integral float RVA
+    # (12.9 → 12) and turns True into 1; skip unusable entries instead.
+    rvas = (rva for raw in raw_rvas if (rva := _int_or_none(raw)) is not None)
+    return _read_load_config_table(image, "SafeSEH handler table", table, count, rvas)
 
 
 def _read_cfg_targets(
