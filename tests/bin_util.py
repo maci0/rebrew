@@ -413,9 +413,7 @@ def make_macho_ppc_obj(
         strtab += name.encode() + b"\x00"
     symbol_index = {name: i + 1 for i, name in enumerate(names)}
     symtab = struct.pack(">IBBhI", 1, 0x0F, 1, 0, 0)  # _f: N_SECT | N_EXT in section 1
-    symtab += b"".join(
-        struct.pack(">IBBhI", name_at[name], 0x01, 0, 0, 0) for name in names
-    )
+    symtab += b"".join(struct.pack(">IBBhI", name_at[name], 0x01, 0, 0, 0) for name in names)
     entries = b""
     for address, rtype, target, length in relocs:
         if isinstance(target, int):
