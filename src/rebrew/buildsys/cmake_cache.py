@@ -252,16 +252,17 @@ def run_cached_cl(
             data = base64.b64decode(saved.object, validate=True)
             if not data or hashlib.sha256(data).hexdigest() != saved.sha256:
                 raise ValueError("invalid cached object")
-            if _snapshot(root, spec, args, source, includes, image) == key:
-                # Validate staged bytes before atomically publishing a fresh object.
-                with tempfile.TemporaryDirectory(
-                    prefix=".rebrew-cl-", dir=output.parent
-                ) as directory:
-                    candidate = Path(directory) / output.name
-                    atomic_write_bytes(candidate, data)
-                    if _snapshot(root, spec, args, source, includes, image) == key:
-                        candidate.replace(output)
-                        replay = (saved.stdout, saved.stderr)
+            # One re-snapshot after staging (not also before): the publish-time
+            # check still refuses a stale restore, and the include-closure walk
+            # is not paid twice on the common cache-hit path.
+            with tempfile.TemporaryDirectory(
+                prefix=".rebrew-cl-", dir=output.parent
+            ) as directory:
+                candidate = Path(directory) / output.name
+                atomic_write_bytes(candidate, data)
+                if _snapshot(root, spec, args, source, includes, image) == key:
+                    candidate.replace(output)
+                    replay = (saved.stdout, saved.stderr)
         except (OSError, ValueError, KeyError, TypeError, binascii.Error) as exc:
             # Corrupt cache record: fall through to a live compile, but say
             # so: a silent pass makes "cache hit, wrong object" and "cache

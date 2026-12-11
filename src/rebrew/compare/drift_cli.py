@@ -162,7 +162,6 @@ def main(
         and "SIZE" in meta
         and (selected is None or not annos or selected is annos[0])
     ):
-        # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
         size_val = try_parse_int(meta["SIZE"])
         if size_val is None:
             error_exit(f"invalid SIZE metadata: {meta['SIZE']!r}", json_mode=json_output)

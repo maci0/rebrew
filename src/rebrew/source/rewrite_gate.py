@@ -95,9 +95,6 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                         "ERROR",
                     } or not isinstance(row.get("object_evidence"), dict):
                         raise ValueError("missing comparison")
-                    # try_parse_int: receipts may carry an int VA or a 0x
-                    # string; int(va, 16) TypeErrors on a bare int and would
-                    # misread a decimal digit string as hex.
                     parsed_va = try_parse_int(row["va"], base=16)
                     if parsed_va is None or parsed_va < 0:
                         raise ValueError("missing comparison")

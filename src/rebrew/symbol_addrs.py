@@ -87,7 +87,6 @@ app = typer.Typer(
     ),
 )
 
-
 # ---------------------------------------------------------------------------
 # Record type and formatting
 # ---------------------------------------------------------------------------
@@ -235,7 +234,6 @@ def format_csv(rows: list[SymbolRow], references: dict[int, list[str]]) -> str:
         )
     return buffer.getvalue()
 
-
 # ---------------------------------------------------------------------------
 # Symbol sources
 # ---------------------------------------------------------------------------
@@ -268,8 +266,6 @@ def function_symbol_rows(cfg: Any) -> tuple[list[SymbolRow], int, int]:
             if not name:
                 skipped += 1
                 continue
-            # try_parse_int: bare int(a.va) truncates 0x1000.9 and treats
-            # bool True as VA 1, both of which would keep a corrupt row.
             va = try_parse_int(a.va)
             if va is None or va < va_floor:
                 skipped_va += 1
@@ -382,7 +378,6 @@ def _site_resolver(rows: list[SymbolRow]) -> Callable[[int], str]:
         return f"fcn_{va:08x}"
 
     return resolve
-
 
 # ---------------------------------------------------------------------------
 # CLI

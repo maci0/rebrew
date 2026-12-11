@@ -476,6 +476,11 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
         "dir": directory,
         "files": files,
         "dirty": False,
+        # Set when the bounded map drops this record while a caller still
+        # holds it: that caller's later flush must merge into the live
+        # record (or write alone) instead of republishing a stale whole
+        # file over a peer that replaced this slot.
+        "evicted": False,
         "lock": threading.Lock(),
     }
     with EXTERN_CACHE_LOCK:
@@ -491,7 +496,9 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
         # lets a concurrent remember dirty the victim again, and the
         # delete would then discard those names. If the flush fails (disk
         # full, permissions), keep the dirty victim rather than dropping
-        # remembers that never reached the file.
+        # remembers that never reached the file. Mark ``evicted`` before
+        # the delete so a holder that remembers after the flush merges on
+        # its own flush instead of overwriting the replacement's file.
         while len(EXTERN_CACHE) >= EXTERN_CACHE_MAX:
             victim_key = next(iter(EXTERN_CACHE))
             victim = EXTERN_CACHE[victim_key]
@@ -499,6 +506,7 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
                 _flush_extern_cache_locked(victim)
                 if victim.get("dirty"):
                     break
+                victim["evicted"] = True
                 del EXTERN_CACHE[victim_key]
         EXTERN_CACHE[key] = record
     return record
@@ -520,36 +528,116 @@ def extern_cache_remember(
         cache["dirty"] = True
 
 
-def _flush_extern_cache_locked(cache: dict[str, Any]) -> None:
-    """Write *cache* when dirty. Caller holds ``cache["lock"]``."""
+def _write_extern_files(directory: Path, files: dict[str, dict[str, Any]]) -> bool:
+    """Atomically write *files* to ``directory``'s extern-names sidecar.
+
+    Returns True when the write landed; False when the filesystem refused it.
+    """
     from rebrew.utils import atomic_write_text
 
-    if not cache.get("dirty"):
-        return
-    cache_path = Path(cache["dir"]) / ".rebrew" / "extern-names.json"
+    cache_path = Path(directory) / ".rebrew" / "extern-names.json"
     try:
         atomic_write_text(
             cache_path,
             json.dumps(
-                {"version": EXTERN_CACHE_VERSION, "files": cache["files"]},
+                {"version": EXTERN_CACHE_VERSION, "files": files},
                 separators=(",", ":"),
             ),
             encoding="utf-8",
         )
     except OSError as exc:
         log.debug("extern names cache write skipped for %s: %s", cache_path, exc)
+        return False
+    return True
+
+
+def _flush_extern_cache_locked(cache: dict[str, Any]) -> None:
+    """Write *cache* when dirty. Caller holds ``cache["lock"]``."""
+    if not cache.get("dirty"):
         return
-    cache["dirty"] = False
+    if _write_extern_files(Path(cache["dir"]), cache["files"]):
+        cache["dirty"] = False
+
+
+def _merge_evicted_extern_cache(
+    cache: dict[str, Any], files_snap: dict[str, dict[str, Any]]
+) -> bool:
+    """Publish an evicted record's dirty names into the live map entry or disk.
+
+    Caller must not hold ``cache["lock"]`` or :data:`EXTERN_CACHE_LOCK`: the
+    live record's lock nests under the map lock on the eviction path, so
+    this only takes the live record lock after releasing the map lookup.
+    Returns True when the snapshot reached disk or a live record's flush.
+    """
+    key = extern_path_key(Path(cache["dir"]))
+    while True:
+        with EXTERN_CACHE_LOCK:
+            live = EXTERN_CACHE.get(key)
+        if live is None:
+            # No replacement: this orphan is the last word for the root.
+            return _write_extern_files(Path(cache["dir"]), files_snap)
+        if live is cache:
+            # Eviction raced a re-insert of the same object; write in place.
+            with cache["lock"]:
+                cache["files"].update(files_snap)
+                cache["dirty"] = True
+                cache["evicted"] = False
+                _flush_extern_cache_locked(cache)
+                return not cache.get("dirty")
+        with live["lock"]:
+            if live.get("evicted"):
+                # The record we found was dropped before we locked it; look
+                # again for a newer live entry (or none).
+                continue
+            live["files"].update(files_snap)
+            live["dirty"] = True
+            _flush_extern_cache_locked(live)
+            return not live.get("dirty")
 
 
 def flush_extern_cache(cache: dict[str, Any]) -> None:
     """Write extern names for the next process. A failure leaves the counts.
 
     Snapshot and write share the record lock so a remember that lands during
-    the write cannot be marked clean without reaching the file.
+    the write cannot be marked clean without reaching the file. An evicted
+    record (bounded map dropped it while a caller still held it) merges into
+    the live replacement instead of rewriting the sidecar from a stale map.
+    A remember that lands between the snap and the merge is picked up by
+    another merge pass before this returns.
     """
-    with cache["lock"]:
-        _flush_extern_cache_locked(cache)
+    while True:
+        with cache["lock"]:
+            if not cache.get("dirty"):
+                return
+            if not cache.get("evicted"):
+                _flush_extern_cache_locked(cache)
+                return
+            files_snap = {
+                path_key: {"stamp": list(entry["stamp"]), "names": list(entry["names"])}
+                for path_key, entry in cache["files"].items()
+            }
+        if not _merge_evicted_extern_cache(cache, files_snap):
+            return
+        with cache["lock"]:
+            # A remember that landed after the snap left newer names: loop
+            # and merge again. Clear only when the snap still names the
+            # whole map.
+            if len(cache["files"]) != len(files_snap):
+                continue
+            newer = False
+            for path_key, entry in files_snap.items():
+                current = cache["files"].get(path_key)
+                if (
+                    current is None
+                    or current["stamp"] != entry["stamp"]
+                    or current["names"] != entry["names"]
+                ):
+                    newer = True
+                    break
+            if newer:
+                continue
+            cache["dirty"] = False
+            return
 
 
 def caller_counts(

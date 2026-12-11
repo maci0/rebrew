@@ -151,6 +151,84 @@ def test_count_window_vector_path_matches_scalar_across_chunks(
     assert bs._count_window(zeros, zeros, 0, len(zeros)) == (len(zeros), 0, 0)
 
 
+def test_count_window_forced_vector_and_fallback_match_scalar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forced NumPy and no-numpy window counts equal the scalar triple exactly.
+
+    ``_count_window`` routes through ``numpy_module`` above the vector
+    threshold so tests can force each form; the threshold-toggle cases above
+    run whichever lane the process already selected when the gate is open, so
+    a ``count_nonzero`` / informative-mask drift in the unused lane stays
+    silent. Seeding the probe forces each form on short and multi-chunk
+    windows, mixed zeros, unequal tails, and empty ranges; under-counting
+    ``same`` by one is a planted fault the compare must reject.
+    """
+    import random
+
+    import rebrew.binary.score as bs
+    import rebrew.utils as utils
+
+    rng = random.Random(47)
+
+    def _scalar(reference: bytes, built: bytes, start: int, end: int) -> tuple[int, int, int]:
+        stop = min(end, len(reference), len(built))
+        start = max(start, 0)
+        if stop <= start:
+            return 0, 0, 0
+        same = 0
+        informative_same = 0
+        informative_compared = 0
+        for i in range(start, stop):
+            ref_b = reference[i]
+            equal = ref_b == built[i]
+            if equal:
+                same += 1
+            if ref_b != 0:
+                informative_compared += 1
+                if equal:
+                    informative_same += 1
+        return same, informative_same, informative_compared
+
+    cases: list[tuple[bytes, bytes, int, int]] = [
+        (b"", b"", 0, 0),
+        (b"\x00\x00\x01\x02", b"\x00\x01\x01\x03", 0, 4),
+        (b"\x00\x00\x01\x02", b"\x00\x01\x01\x03", 2, 4),
+        (b"abcd", b"abce", -3, 2),
+        (b"\x01\x02", b"\x01\x02", 0, 0x100),
+    ]
+    for length in (64, 513, 2048, bs._COMPARE_CHUNK_BYTES + 11):
+        reference_mut = bytearray(rng.randbytes(length))
+        built_mut = bytearray(reference_mut)
+        for i in range(0, length, 5):
+            built_mut[i] ^= 0xA5
+        if length >= 8:
+            # Matching zero pair: informative count must stay zero here.
+            reference_mut[0] = 0
+            built_mut[0] = 0
+        reference = bytes(reference_mut)
+        built = bytes(built_mut)
+        cases.append((reference, built, 0, length))
+        cases.append((reference, built[: length - 3], 0, length))
+
+    monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1)
+    monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+    monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+    for reference, built, start, end in cases:
+        want = _scalar(reference, built, start, end)
+        assert bs._count_window(reference, built, start, end) == want
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(utils, "_NUMPY_MOD", np)
+    for reference, built, start, end in cases:
+        want = _scalar(reference, built, start, end)
+        got = bs._count_window(reference, built, start, end)
+        assert got == want
+        # Planted fault: under-counting same by one must fail the compare.
+        if want[0]:
+            assert got != (want[0] - 1, want[1], want[2])
+
+
 def test_count_window_clips_a_window_past_the_images(monkeypatch: pytest.MonkeyPatch) -> None:
     """A section window reaching past either buffer stops at the common end."""
     import rebrew.binary.score as bs

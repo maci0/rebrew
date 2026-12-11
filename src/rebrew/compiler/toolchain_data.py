@@ -85,7 +85,7 @@ SOURCE_LAYOUTS: dict[str, SourceLayout] = {
 
 
 @lru_cache(maxsize=8)
-def _toolchains_manifest(path: Path) -> dict[str, Any]:  # type: ignore[misc]
+def _toolchains_manifest(path: Path) -> dict[str, Any]:
     """Parsed manifest at *path*, cached against re-reading and re-hashing the
     280 KB file; keyed on path so a swapped file (tests monkeypatch
     :data:`TOOLCHAINS_MANIFEST`) re-verifies."""

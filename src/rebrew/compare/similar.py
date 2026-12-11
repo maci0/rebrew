@@ -554,8 +554,6 @@ def find_similar(
     entry = registry.get(query_va)
     if entry is None:
         raise ValueError(f"No function found at VA 0x{query_va:08x}")
-    # try_parse_int: bare use of a float inventory size (12.9) would reach
-    # extract_bytes_at_va and either TypeError on the slice or truncate.
     raw_query_size = size if size is not None else entry.get("canonical_size", 0)
     query_size = (
         raw_query_size if type(raw_query_size) is int else (try_parse_int(raw_query_size) or 0)

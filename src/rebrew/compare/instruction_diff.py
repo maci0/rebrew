@@ -21,6 +21,7 @@ lazy from typing import Any
 lazy from rebrew.binary.analysis import Insn
 lazy from rebrew.binary.cfg_ged import ImageReader
 lazy from rebrew.compiler.compile import CompareResult
+lazy from rebrew.utils import parse_int_literal
 
 #: Bytes of each side the comparison decodes; a longer side is cut there and
 #: the answer says ``truncated``.
@@ -83,7 +84,13 @@ def _tokenize_op_str(
         text = match.group()
         c0 = text[0]
         if "0" <= c0 <= "9" or c0 == "-":
-            append((match.start(), match.end(), "immediate", int(text, 0)))
+            # parse_int_literal: Capstone prints decimal and 0x-hex; bare
+            # int(text, 0) raises on a leading-zero decimal ("08") and accepts
+            # underscores ("1_0") that no disassembly emits.
+            try:
+                append((match.start(), match.end(), "immediate", parse_int_literal(text)))
+            except ValueError:
+                pass
         else:
             lowered = (text.lstrip("$%") if c0 in "$%" else text).lower()
             if lowered in registers:

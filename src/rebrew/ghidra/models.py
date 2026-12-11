@@ -26,8 +26,6 @@ class JsonRpcError:
             return cls(code=-1, message=d, data=None)
         if not isinstance(d, dict):
             return cls(code=-1, message="Unknown error format", data=None)
-        # try_parse_int: bare int() turns True into 1 and truncates 12.9 to 12,
-        # inventing a real-looking JSON-RPC code from corrupt MCP JSON.
         raw_code = d.get("code", -1)
         code = try_parse_int(raw_code)
         if code is None:

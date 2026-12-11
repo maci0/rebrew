@@ -787,6 +787,7 @@ include = [
     "tests/test_property_int_literals.py",
     "tests/test_property_matching.py",
     "tests/test_property_ne_lzexe.py",
+    "tests/test_property_obj_symbol.py",
     "tests/test_property_pe_headers.py",
     "tests/test_property_postlink.py",
     "tests/test_property_status.py",

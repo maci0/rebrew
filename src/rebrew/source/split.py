@@ -160,8 +160,15 @@ def _uses_at(raw: bytes, span: SourceSpan) -> set[str]:
     return uses
 
 
-def _overlaps(start: int, end: int, extents: list[tuple[int, int]]) -> bool:
-    return any(start < ext_end and end > ext_start for ext_start, ext_end in extents)
+def _overlaps(start: int, end: int, sorted_extents: list[tuple[int, int]]) -> bool:
+    """True when ``[start, end)`` hits any extent in *sorted_extents* (by start)."""
+    # Extents with start >= end cannot overlap; stop once the sorted run passes.
+    for ext_start, ext_end in sorted_extents:
+        if ext_start >= end:
+            return False
+        if start < ext_end:
+            return True
+    return False
 
 
 def shared_preamble(raw: bytes, spans: list[SourceSpan], extents: list[tuple[int, int]]) -> str:
@@ -179,6 +186,8 @@ def shared_preamble(raw: bytes, spans: list[SourceSpan], extents: list[tuple[int
     # Next span start at or after a position, in O(log n); the per-piece
     # generator scan over every span was quadratic on comment-heavy files.
     starts = sorted(span.start for span in spans)
+    # Sort once so each copyable piece can stop at the first extent past it.
+    sorted_extents = sorted(extents)
     pieces: list[str] = []
     for index, span in enumerate(copyable):
         end = span.end
@@ -188,7 +197,7 @@ def shared_preamble(raw: bytes, spans: list[SourceSpan], extents: list[tuple[int
         boundary = min(nxt, following)
         if gap_is_blank(raw, end, boundary):
             end = boundary
-        if _overlaps(span.start, end, extents):
+        if _overlaps(span.start, end, sorted_extents):
             continue
         pieces.append(decode_span(raw, span.start, end))
     return "".join(pieces)

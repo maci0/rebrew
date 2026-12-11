@@ -73,9 +73,7 @@ def rendered_tree() -> dict[str, bytes]:
 def _current_tree() -> dict[str, bytes]:
     if not DEST.is_dir():
         return {}
-    return {
-        path.relative_to(DEST).as_posix(): path.read_bytes() for path in _iter_files(DEST)
-    }
+    return {path.relative_to(DEST).as_posix(): path.read_bytes() for path in _iter_files(DEST)}
 
 
 def main() -> int:

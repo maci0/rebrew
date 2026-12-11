@@ -2580,6 +2580,7 @@ def _https_origin_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[
         yield f"https://127.0.0.1:{server.server_port}", cert
     finally:
         server.shutdown()
+        thread.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -4304,6 +4305,7 @@ class TestReconstructionOps:
             )
         finally:
             server.shutdown()
+            thread.join(timeout=WAIT_SECONDS)
             server.server_close()
         assert status == 200, reply
         assert (counts["compiles"], counts["peak"]) == (2, 1)
@@ -5960,6 +5962,7 @@ class TestSupervisedCompiles:
             status, reply = dispatch(config, name, _VERIFY_BODY)
         finally:
             server.shutdown()
+            thread.join(timeout=WAIT_SECONDS)
             server.server_close()
         assert status == 200, reply
         # The compile got its verdict; nothing refused the key before the POST.
@@ -10513,6 +10516,7 @@ def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
         assert _post("token") == 429
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10565,6 +10569,7 @@ def test_ops_auth_success_does_not_reset_failure_budget(tmp_path: Path) -> None:
         assert _post("wrong") == 429
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10611,6 +10616,7 @@ def test_access_line_reports_response_size(tmp_path: Path, caplog: Any) -> None:
         ]
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10659,6 +10665,7 @@ def test_access_line_buckets_unknown_path(tmp_path: Path, caplog: Any) -> None:
         assert "secret123" not in blob
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 
@@ -10716,6 +10723,7 @@ def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
         }
     finally:
         server.shutdown()
+        serve.join(timeout=WAIT_SECONDS)
         server.server_close()
 
 

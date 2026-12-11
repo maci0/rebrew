@@ -325,8 +325,6 @@ def collect_active_functions(
         calc_delta = v_delta
         if calc_delta is None and status in FUZZY_STATUSES and not unmeasured:
             raw_bd = info.get("blocker_delta", "")
-            # try_parse_int: bare int() truncates 12.9, raises OverflowError
-            # (uncaught) on inf, and reads True as 1.
             parsed_bd = try_parse_int(raw_bd) if raw_bd else None
             calc_delta = parsed_bd if parsed_bd is not None else parse_byte_delta(blocker)
 
@@ -994,15 +992,17 @@ def zero_fill_tail_checker(
         address = fields.get("va") if va is None else va
         if address is None:
             return False
-        # try_parse_int: bare int() truncates 0x1000.9 and raises on inf.
         parsed_addr = try_parse_int(address)
         if parsed_addr is None:
             return False
-        try:
-            sec_va = int(sec.va)
-            extent = int(sec.size or sec.raw_size)
-            raw_size = int(sec.raw_size)
-        except TypeError, ValueError, OverflowError:
+        # Same gate for section geometry: int(100.7) invented extent 100 and
+        # int(True) treated a bool section as VA/size 1.
+        sec_va = try_parse_int(sec.va)
+        extent = try_parse_int(sec.size if sec.size else sec.raw_size)
+        raw_size = try_parse_int(sec.raw_size)
+        if sec_va is None or extent is None or raw_size is None:
+            return False
+        if extent < 0 or raw_size < 0:
             return False
         offset = parsed_addr - sec_va
         if offset < 0 or offset >= extent:
@@ -1120,7 +1120,13 @@ def text_layout_differs(raw_info: Any, built_info: Any) -> bool:
         section = sections.get(".text")
         if section is None:
             return None
-        return int(section.va), int(section.size)
+        # try_parse_int: bare int() truncates 0x1000.9 and reads True as 1,
+        # so a mock/corrupt section would claim a layout that never matched.
+        va = try_parse_int(section.va)
+        size = try_parse_int(section.size)
+        if va is None or size is None or size < 0:
+            return None
+        return va, size
 
     raw_span = text_span(raw_info)
     built_span = text_span(built_info)
@@ -1160,11 +1166,20 @@ def postlink_rewritten_checker(
                     from rebrew.formats.binary_loader import load_binary
 
                     try:
+                        # Prefer BinaryInfo.data (lazy file bytes) so a
+                        # separate read_bytes does not re-open each image.
+                        # Fall back to read_bytes when the parse has no
+                        # retained bytes (test doubles, oversized files).
+                        raw_path = Path(raw)
+                        raw_info = load_binary(raw_path)
+                        built_info = load_binary(built)
+                        raw_data = getattr(raw_info, "data", None)
+                        built_data = getattr(built_info, "data", None)
                         images = (
-                            Path(raw).read_bytes(),
-                            built.read_bytes(),
-                            load_binary(Path(raw)),
-                            load_binary(built),
+                            raw_path.read_bytes() if raw_data is None else raw_data,
+                            built.read_bytes() if built_data is None else built_data,
+                            raw_info,
+                            built_info,
                         )
                     except OSError, ValueError, KeyError, RuntimeError:
                         images = None

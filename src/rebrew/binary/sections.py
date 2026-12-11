@@ -15,6 +15,7 @@ lazy import unicodedata
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.utils import try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +163,14 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
                 from rebrew.metadata.data import load_data_metadata
 
                 data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-            meta = data_entries.get((unicodedata.normalize("NFC", entry.module), entry.va), {})
+            # ASCII module names are already NFC (same skip as nfc_module);
+            # get_globals walks every annotated global.
+            module_key = (
+                entry.module
+                if entry.module.isascii()
+                else unicodedata.normalize("NFC", entry.module)
+            )
+            meta = data_entries.get((module_key, entry.va), {})
         row = globals_dict.setdefault(
             entry.va,
             {
@@ -220,7 +228,8 @@ def get_text_section_size(bin_path: Path, root: Path | None = None, target: str 
 
         hdr = read_layout_header(root, target, bin_path)
         if hdr is not None:
-            return int(hdr["text_size"])
+            size = try_parse_int(hdr.get("text_size"))
+            return size if size is not None and size >= 0 else 0
     try:
         from rebrew.formats.binary_loader import load_binary
 

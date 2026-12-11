@@ -122,7 +122,8 @@ def sanitize_name(name: str) -> str:
     """
     import unicodedata
 
-    cleaned = _SANITIZE_RE.sub("_", unicodedata.normalize("NFC", name))
+    # ASCII names are already NFC (same skip as metadata.document.nfc_module).
+    cleaned = _SANITIZE_RE.sub("_", name if name.isascii() else unicodedata.normalize("NFC", name))
     if cleaned.upper() in RESERVED_WINDOWS_STEMS:
         return cleaned + "_"
     return cleaned
@@ -231,12 +232,13 @@ def load_artifact(path: Path, kind: str) -> Any | None:
     Unreadable/unparseable input raises :class:`ValueError` naming the file
     and kind, so a corrupt export never looks empty.
     """
-    if not path.exists():
-        return None
     try:
         # utf-8-sig: Windows editors may prefix EF BB BF; plain utf-8 leaves
         # U+FEFF and declib's TOML loader then rejects the file.
+        # Missing files return None from the open (one syscall), not exists()+read.
         text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return None
     except OSError as exc:
         raise ValueError(f"unreadable BinSync {kind} at {path}: {exc}") from exc
     try:
@@ -258,10 +260,10 @@ def load_many(path: Path, kind: str) -> list[Any]:
     Unreadable/unparseable input raises :class:`ValueError`, as in
     :func:`load_artifact`.
     """
-    if not path.exists():
-        return []
     try:
         text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return []
     except OSError as exc:
         raise ValueError(f"unreadable BinSync {kind} at {path}: {exc}") from exc
     try:

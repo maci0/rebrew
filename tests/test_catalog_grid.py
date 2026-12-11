@@ -106,6 +106,21 @@ class TestFindGhidraDataLabel:
         assert _find_ghidra_data_label(0x5100, idx)[0] == 0x5100
         assert _find_ghidra_data_label(0x5150, idx) is None
 
+    def test_non_positive_extents_are_dropped_from_the_index(self) -> None:
+        """A negative size would make ``va + size`` shrink a gap backwards."""
+        starts, info, prefix = _build_label_index(
+            {
+                0: self._label(0, 4),
+                0x5000: self._label(0x5000, -4),
+                0x5100: self._label(0x5100, 0),
+                0x5200: self._label(0x5200, 16),
+            }
+        )
+        assert starts == [0x5200]
+        assert [va for va, _ in info] == [0x5200]
+        assert prefix == [0x5210]
+        assert _find_ghidra_data_label(0x5208, (starts, info, prefix))[0] == 0x5200
+
 
 class TestCoveredBytesCorruptSizes:
     """Registry/annotation sizes must be integer extents, not truncated floats."""

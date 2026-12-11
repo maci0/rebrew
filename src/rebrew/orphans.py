@@ -15,7 +15,6 @@ source selection only walks existing files, so the entry would stay unseen.
 ``rebrew orphans drop`` removes one VA's block on demand.
 """
 
-lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
@@ -38,7 +37,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, try_parse_int
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
 #: Pruning holds back :data:`EARNED_STATUSES` blocks (a byte match or a
@@ -131,9 +130,9 @@ def _snapshot_documents(cfg: Any, store_name: str) -> list[dict[str, Any]]:
 
 def _block_was_stored(cfg: Any, module: str, va: int) -> bool:
     """True when a drop or prune snapshot holds *module*'s block at *va*."""
-    from rebrew.metadata.document import parse_metadata_key
+    from rebrew.metadata.document import nfc_module, parse_metadata_key
 
-    wanted = (unicodedata.normalize("NFC", module), va)
+    wanted = (nfc_module(module), va)
     return any(
         parse_metadata_key(str(key)) == wanted
         for name in ("rebrew-functions.toml", "rebrew-data.toml")
@@ -219,10 +218,9 @@ def find_orphans(
             ) from exc
     export_vas: set[int] = set()
     for va in getattr(cfg, "dll_exports", {}) or {}:
-        try:
-            export_vas.add(int(va))
-        except TypeError, ValueError:
-            continue
+        parsed = try_parse_int(va)
+        if parsed is not None:
+            export_vas.add(parsed)
     known_vas |= export_vas
 
     target_module_name = target_module(cfg)
@@ -484,9 +482,7 @@ def orphan_dicts(
     if fn_entries is None:
         fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False) if fn_orphans else {}
     if data_entries is None:
-        data_entries = (
-            load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
-        )
+        data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
     dicts = []
     for module, va, store in fn_orphans + data_orphans:
         entry = (data_entries if store == "rebrew-data.toml" else fn_entries).get((module, va), {})

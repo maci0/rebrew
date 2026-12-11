@@ -59,6 +59,7 @@ lazy from rebrew.utils import (
     interruptible_pool,
     read_compile_source,
     truncate_text,
+    try_parse_int,
     untrusted_ident,
     untrusted_literal,
 )
@@ -864,10 +865,10 @@ def _classify_ga_ceiling(
         if diag.get("verdict") == "MATCH":
             return None
         cats = diag.get("categories", {}) or {}
-        reg = int((cats.get("register") or {}).get("bytes", 0))
-        enc = int((cats.get("encoding") or {}).get("bytes", 0))
-        struct = int((cats.get("structural") or {}).get("bytes", 0))
-        equiv = int((cats.get("equivalent") or {}).get("bytes", 0))
+        reg = try_parse_int((cats.get("register") or {}).get("bytes", 0)) or 0
+        enc = try_parse_int((cats.get("encoding") or {}).get("bytes", 0)) or 0
+        struct = try_parse_int((cats.get("structural") or {}).get("bytes", 0)) or 0
+        equiv = try_parse_int((cats.get("equivalent") or {}).get("bytes", 0)) or 0
         if reg > 0 and struct == 0:
             return "register"
         if enc > 0 and reg == 0 and struct == 0 and equiv == 0:

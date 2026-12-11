@@ -1131,3 +1131,17 @@ class TestCMakeFileApiAndCompileCommands:
         drifted = check(build)
         assert drifted["status"] == "drift"
         assert [d["flag"] for d in drifted["drift"]] == ["/Ob1"]
+
+
+def test_groups_exact_index_hands_out_copies_not_the_cache(tmp_path: Path) -> None:
+    """A caller mutating its index must not poison the memoized File API index."""
+    from rebrew.buildsys import check as build_check
+
+    build = tmp_path / "build"
+    build.mkdir()
+    identity = (("index-1.json", 1, 1, 1),)
+    groups = {"src/a.c": [["/O2"]]}
+    first = build_check._groups_exact_index(build, None, groups, tmp_path, identity)
+    first[0]["poison"] = (0, "poison")
+    second = build_check._groups_exact_index(build, None, groups, tmp_path, identity)
+    assert "poison" not in second[0]

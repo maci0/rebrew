@@ -93,7 +93,8 @@ def _path(value: Any) -> str:
         type(value) is not str
         or not portable_path_parts(value)
         or len(value.split("/")) > 32
-        or unicodedata.normalize("NFC", value) != value
+        # ASCII paths are already NFC; skip the normalize on the common case.
+        or (not value.isascii() and unicodedata.normalize("NFC", value) != value)
     ):
         raise CoverageInputError("invalid coverage input path")
     try:
@@ -118,11 +119,12 @@ def canonical_coverage_input(value: Any) -> bytes:
     # NFC like ``_path`` and the verification ids: an NFD ``target`` (macOS
     # spelling) would yield a second digest that never matches the reader's.
     # Reject a lone surrogate here, not as generic invalid text in the encode below.
+    target = value["target"]
     if (
-        type(value["target"]) is not str
-        or not value["target"]
-        or unicodedata.normalize("NFC", value["target"]) != value["target"]
-        or any(0xD800 <= ord(ch) <= 0xDFFF for ch in value["target"])
+        type(target) is not str
+        or not target
+        or (not target.isascii() and unicodedata.normalize("NFC", target) != target)
+        or any(0xD800 <= ord(ch) <= 0xDFFF for ch in target)
     ):
         raise CoverageInputError("invalid target")
     entries = value["readset"]
@@ -326,7 +328,11 @@ def canonical_verification_records(records: Any) -> bytes:
             raise CoverageInputError("invalid verification record fields")
         source = _path(row["source"])
         ident = row["verification_id"]
-        if type(ident) is not str or not ident or unicodedata.normalize("NFC", ident) != ident:
+        if (
+            type(ident) is not str
+            or not ident
+            or (not ident.isascii() and unicodedata.normalize("NFC", ident) != ident)
+        ):
             raise CoverageInputError("invalid verification identity")
         for field in ("source_sha256", "result_digest"):
             if type(row[field]) is not str or not _SHA.fullmatch(row[field]):

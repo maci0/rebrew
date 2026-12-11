@@ -1371,7 +1371,7 @@ def main(
     ),
     # typer injects the real Context on CLI runs; direct Python calls get None
     # (a union annotation would defeat typer's Context detection).
-    ctx: typer.Context = None,  # ty: ignore[invalid-parameter-default]
+    ctx: typer.Context = None,  # ty: ignore[invalid-parameter-default] -- typer injects Context; bare None keeps Context detection
 ) -> None:
     """Initialize a new rebrew project in the current directory.
 

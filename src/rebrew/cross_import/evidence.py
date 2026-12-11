@@ -361,8 +361,6 @@ def collect_pairing_evidence(
             cfg.metadata_dir, deepcopy=False, slim=True
         ).items():
             file, name, size = row.get("file"), row.get("name"), row.get("size")
-            # try_parse_int: bare truthiness lets a float 12.9 through, and
-            # extract_bytes_at_va then slices with a non-int size.
             size_i = try_parse_int(size)
             if (
                 row_module == module

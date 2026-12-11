@@ -150,11 +150,12 @@ def _cached_verify_status(cfg: Any, va: int) -> str | None:
     result when metadata STATUS lags. The prover's NEAR_MATCHING gate then
     accepts functions the verifier already classified as nearly matching.
     """
-    from rebrew.verify.cache import VerifyCache, cache_identity_matches, load_verify_cache_raw
+    from rebrew.verify.cache import cache_identity_matches, load_verify_cache_raw
 
-    # The shared loader warns on an unreadable/corrupt file, so a broken cache
-    # is not mistaken for "no measured status".
-    raw = load_verify_cache_raw(cfg)
+    # Read-only: share the memoized document (status/todo do the same) instead
+    # of deep-copying every nested entry, and read the one row's status without
+    # reconstructing VerifyCacheEntry for the whole cache.
+    raw = load_verify_cache_raw(cfg, isolate=False)
     if raw is None:
         return None
     # The whole identity, not just version+target: a cache left by a rebuild
@@ -163,13 +164,14 @@ def _cached_verify_status(cfg: Any, va: int) -> str | None:
     # read another binary's EXACT as this one's.
     if not cache_identity_matches(raw, cfg):
         return None
-    try:
-        data = VerifyCache.from_dict(raw)
-    except (ValueError, AttributeError, TypeError) as exc:
-        log.warning("Ignoring malformed verify cache for prove: %s", exc)
+    entries = raw.get("entries")
+    if not isinstance(entries, dict):
         return None
-    entry = data.entries.get(f"0x{va:08x}")
-    return entry.status if entry is not None else None
+    entry = entries.get(f"0x{va:08x}")
+    if not isinstance(entry, dict):
+        return None
+    status = entry.get("status")
+    return status if isinstance(status, str) else None
 
 
 # ---------------------------------------------------------------------------
@@ -767,8 +769,8 @@ def _run_simulation(
         when=angr.BP_AFTER,
         action=_check_address_coverage,
     )
-    sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
-    sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
+    sm = proj.factory.simgr(state, save_unconstrained=True)
+    sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))
 
     # Step-based timeout: angr's broad except handlers swallow SIGALRM,
     # so we step manually and check the monotonic clock each iteration
@@ -1104,7 +1106,7 @@ def prove_equivalence(
         scratch registers.
         """
         convention = cc_cls(proj.arch)
-        state: angr.SimState[Any, Any] = proj.factory.call_state(  # type: ignore[no-untyped-call]
+        state: angr.SimState[Any, Any] = proj.factory.call_state(
             0,
             *call_args,
             cc=convention,
@@ -1308,7 +1310,7 @@ def prove_equivalence(
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            return self.state.solver.BVS("external_ret", 32)  # type: ignore[no-untyped-call]
+            return self.state.solver.BVS("external_ret", 32)
 
     class RefuseUnmodelledImport(angr.SimProcedure):
         """An import nothing models: what it writes or changes is unknown, so the state
@@ -1390,7 +1392,7 @@ def prove_equivalence(
     state_comp = _setup_state(proj_comp)
     for state in (state_orig, state_comp):
         for iat_addr, stub_addr in iat_stub_map_orig.items():
-            state.memory.store(iat_addr, claripy.BVV(stub_addr, 32), endness="Iend_LE")  # type: ignore[no-untyped-call]
+            state.memory.store(iat_addr, claripy.BVV(stub_addr, 32), endness="Iend_LE")
 
     # Apply user-specified argument constraints to reduce path explosion.  ONE
     # symbol table for both states: fresh per-state field symbols made the two
@@ -1823,7 +1825,13 @@ def main(
             note = " [dim](auto-detected 64-bit return)[/dim]" if edx_auto_detected else ""
             console.print(f"  Registers: EAX+EDX{note}")
         if start_offset or end_offset:
-            console.print(f"  Slice: [{start_offset}:{end_offset}] ({end_offset - start_offset}B)")
+            # end_offset 0 means "through the end" (same rule as the slice
+            # gate below). Subtracting the sentinel printed ``(-10B)`` for
+            # ``--start-offset 10`` alone.
+            eff_end = end_offset if end_offset > 0 else len(target_bytes)
+            end_label = str(end_offset) if end_offset > 0 else "end"
+            span = max(0, eff_end - start_offset)
+            console.print(f"  Slice: [{start_offset}:{end_label}] ({span}B)")
         if arg_constraints:
             console.print(f"  Constraints: {untrusted_ident(', '.join(arg_constraints.keys()))}")
 

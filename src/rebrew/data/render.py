@@ -295,14 +295,18 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         sec = sections.get(sec_name)
         # try_parse_int, not bare int(): int(100.9) truncates a corrupt
         # float size to 100 and int(inf/nan) raises out of the report.
-        size = (try_parse_int(sec.get("size", 0)) or 0) if sec else 0
+        # ``or 0`` keeps a negative size (truthy); clamp so a corrupt
+        # extent cannot build a back-facing clip window or print "-NB".
+        parsed_size = try_parse_int(sec.get("size", 0)) if sec else None
+        size = max(parsed_size, 0) if parsed_size is not None else 0
         # Coverage measures the union of the annotated spans, clipped to the
         # section: a stale `extern char g[0x8000]` in a 16 KB .data, or two
         # names for one address, would push the raw sum past 100%. The
         # byte count reported beside it is that same union, so the number, the
         # ratio and the bar are one figure rather than three; `declared_bytes`
         # keeps the raw sum of the declared type sizes.
-        sec_va = (try_parse_int(sec.get("va", 0)) or 0) if sec else 0
+        parsed_va = try_parse_int(sec.get("va", 0)) if sec else None
+        sec_va = parsed_va if parsed_va is not None else 0
         covered = merged_span_bytes(sec_data["ranges"], (sec_va, size) if size else None)
         out.append(
             {
@@ -339,7 +343,10 @@ def render_summary(console: Console, scan: ScanResult, sections: dict[str, dict[
     bars: list[Text] = []
     for row in rows:
         sec_name = row["name"]
-        size = int(row["section_size"] or 0)
+        # Same clamp as section_summary: a hand-built or stale negative
+        # section_size must not print "-NB" or feed ratio_bar a back-facing whole.
+        parsed_size = try_parse_int(row.get("section_size", 0))
+        size = max(parsed_size, 0) if parsed_size is not None else 0
         size_str = f"{size:,}B" if size else "—"
         coverage_str = f"{row['coverage_pct']}%" if size else "—"
         tbl.add_row(

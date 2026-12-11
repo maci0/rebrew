@@ -1005,20 +1005,33 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
         diff: list[str] = []
         n = len(target_bytes)
+        # Both lanes use the same filter: byte mismatch or invalid-reloc site,
+        # excluding ordinary reloc spans. The NumPy path used to skip the
+        # inv_reloc leg (and the whole vector walk whenever that set was
+        # non-empty); keep the predicates identical so a lane edit cannot
+        # drop sites the scalar listing still shows.
         np = None
-        if n >= 4096 and not inv_reloc_set:
+        if n >= 4096:
             from rebrew.utils import numpy_module
 
             np = numpy_module()
         if np is not None:
             ta = np.frombuffer(target_bytes, dtype=np.uint8)
             oa = np.frombuffer(obj_bytes, dtype=np.uint8)
-            for idx in np.flatnonzero(ta != oa):
+            mask = ta != oa
+            if inv_reloc_set or reloc_set:
+                mask = mask.copy()
+                for i in inv_reloc_set:
+                    if 0 <= i < n:
+                        mask[i] = True
+                for i in reloc_set:
+                    if 0 <= i < n:
+                        mask[i] = False
+            for idx in np.flatnonzero(mask):
                 i = int(idx)
-                if i not in reloc_set:
-                    diff.append(f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}")
-                    if len(diff) == 20:
-                        break
+                diff.append(f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}")
+                if len(diff) == 20:
+                    break
         else:
             for i in range(n):
                 if (target_bytes[i] != obj_bytes[i] or i in inv_reloc_set) and i not in reloc_set:

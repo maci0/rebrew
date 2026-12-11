@@ -12,6 +12,7 @@ release asset from GitHub (``download_wibo``).
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 lazy import hashlib
@@ -23,7 +24,7 @@ lazy from collections.abc import Callable
 lazy from urllib.parse import urljoin, urlparse
 
 lazy from rebrew.errors import RebrewError
-lazy from rebrew.utils import atomic_write_bytes, fold_host, read_capped_body
+lazy from rebrew.utils import atomic_write_bytes, fold_host, read_capped_body, sha256_file
 
 
 class WiboError(RebrewError, RuntimeError):
@@ -192,10 +193,17 @@ def _dest_matches_pin(dest: Path, asset_name: str) -> bool:
     if pinned is None:
         return False
     try:
-        data = dest.read_bytes()
+        # Stream the digest: a whole-file ``read_bytes`` would pin the asset
+        # in memory only to answer a yes/no pin check on rerun.
+        return sha256_file(dest) == pinned.lower()
     except OSError:
         return False
-    return hashlib.sha256(data).hexdigest() == pinned.lower()
+
+
+#: Serializes :func:`download_wibo` so concurrent installers (parallel
+#: ``init --install-wibo`` / ``toolchain install-wibo``) share one fetch
+#: instead of each racing a pin-miss into a duplicate download.
+_DOWNLOAD_LOCK = threading.Lock()
 
 
 def download_wibo(dest: Path) -> str:
@@ -209,15 +217,24 @@ def download_wibo(dest: Path) -> str:
     Raises WiboError if the asset is not found, download fails,
     or SHA-256 verification fails against the in-tree ``_WIBO_SHA256`` pin.
     """
-    if _dest_matches_pin(dest, _wibo_asset_name()):
+    asset_name = _wibo_asset_name()
+    if _dest_matches_pin(dest, asset_name):
         return _WIBO_VERSION
+    with _DOWNLOAD_LOCK:
+        # A peer may have published the pin while we waited for the lock.
+        if _dest_matches_pin(dest, asset_name):
+            return _WIBO_VERSION
+        return _download_wibo_locked(dest, asset_name)
+
+
+def _download_wibo_locked(dest: Path, asset_name: str) -> str:
+    """Fetch and publish *asset_name* to *dest*; caller holds :data:`_DOWNLOAD_LOCK`."""
     release = _read_release_metadata()
     tag_name = str(release.get("tag_name", ""))
     if tag_name != _WIBO_VERSION:
         raise WiboError(
             f"wibo release tag {tag_name!r} does not match the pinned {_WIBO_VERSION!r}"
         )
-    asset_name = _wibo_asset_name()
     assets_raw = release.get("assets", [])
     if not isinstance(assets_raw, list):
         raise WiboError("Invalid wibo release metadata: assets is not a list")

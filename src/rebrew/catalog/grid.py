@@ -93,8 +93,6 @@ def _walk_extent(
 
     Raises ``ValueError`` for a zero-fill extent past that limit.
     """
-    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12)
-    # and invents 1 from a bool.
     size = try_parse_int(sec_data.get("size"))
     if size is None or size < 0:
         size = 0
@@ -214,10 +212,6 @@ def covered_bytes(
                 continue
             e0 = vas[0]
             e0_size = e0["size"] if type(e0) is dict else e0.size
-        # try_parse_int: a bool True is truthy and ``True < 0`` is false, so
-        # ``va + True`` would claim one invented byte; a non-integral float
-        # (12.9) would mix into the span math. Corrupt/missing registry sizes
-        # fall back to the annotation size, same as a zero entry.
         parsed = try_parse_int(sizes_get(va))
         if parsed is None or parsed <= 0:
             parsed = try_parse_int(e0_size)
@@ -272,8 +266,16 @@ def _build_label_index(
 
     Returns ``(sorted_starts, label_info, prefix_max_end)`` where
     ``prefix_max_end[i]`` is the highest ``va + size`` over labels ``0..i``.
+
+    Non-positive extents are dropped: gap walks use ``label_va + size``, so a
+    negative size (corrupt direct construction; loaders already filter) would
+    shrink a gap backwards.
     """
-    items = sorted(data_labels.items())
+    items = sorted(
+        (va, dl)
+        for va, dl in data_labels.items()
+        if va > 0 and type(dl.size) is int and dl.size > 0
+    )
     starts = [va for va, _ in items]
     info = [(va, dl) for va, dl in items]
     prefix_max_end: list[int] = []
@@ -594,9 +596,6 @@ def build_coverage_data(
             e_updated_at = e.updated_at
 
         reg = reg_get(va) if reg_get is not None else None
-        # try_parse_int: bool True is truthy and ``True <= 0`` is false, so a
-        # corrupt size would keep a 1-byte cell; a non-integral float would
-        # enter the span/hash arithmetic. Reject both at each candidate.
         canonical_size = try_parse_int(reg.get("canonical_size", 0) if reg is not None else 0)
         parsed_e_size = try_parse_int(e_size)
         if canonical_size is None or canonical_size <= 0:
@@ -679,6 +678,22 @@ def build_coverage_data(
             "s" if layout_omitted != 1 else "",
         )
 
+    # Positive-size data globals sorted by VA once: each non-.text section then
+    # takes its [sec_va, sec_va+walk) slice in O(log n + hits) instead of
+    # rescanning the whole map (O(sections × globals)).
+    placed_globals: list[tuple[int, Mapping[str, Any], int]] = []
+    for va, gdata in globals_dict.items():
+        # A zero-length declaration (`extern char g_pad[0];` ->
+        # estimate_type_size 0) has no byte evidence, so no item: `e ==
+        # off` never advances the segment loop, spinning forever.
+        # Store the converted int so a numeric string cannot pass the
+        # guard into the cell arithmetic.
+        size = try_parse_int(gdata.get("size", 4)) or 0
+        if size > 0:
+            placed_globals.append((va, gdata, size))
+    placed_globals.sort(key=lambda item: item[0])
+    placed_global_vas = [item[0] for item in placed_globals]
+
     for sec_name, sec_data in sections.items():
         sec_va = sec_data["va"]
         # The walk bound, not the claimed size: sec_data["size"] keeps the claim.
@@ -702,27 +717,19 @@ def build_coverage_data(
                         "name": fname,
                     }
         else:
-            for va, gdata in globals_dict.items():
+            lo = bisect.bisect_left(placed_global_vas, sec_va)
+            hi = bisect.bisect_left(placed_global_vas, sec_va + sec_size)
+            for va, gdata, size in placed_globals[lo:hi]:
                 off = va - sec_va
-                # A zero-length declaration (`extern char g_pad[0];` ->
-                # estimate_type_size 0) has no byte evidence, so no item: `e ==
-                # off` never advances the segment loop, spinning forever.
-                # Store the converted int so a numeric string cannot pass the
-                # guard into the cell arithmetic.
-                # try_parse_int: bare int() truncates 12.9->12 and OverflowErrors on inf.
-                size = try_parse_int(gdata.get("size", 4)) or 0
-                if size <= 0:
-                    continue
-                if 0 <= off < sec_size:
-                    items_by_off[off] = {
-                        "size": size,
-                        # rebrew-data.toml verdict (DRIFT/VERIFIED/UNCHECKED).
-                        # Absent is UNCHECKED, never EXACT (which counted
-                        # never-verified globals as exactMatches in the retired
-                        # writer's per-section stats).
-                        "status": str(gdata.get("status") or DATA_STATUS_UNCHECKED),
-                        "name": gdata["name"],
-                    }  # Estimated from the declaration type (pointer-sized default)
+                items_by_off[off] = {
+                    "size": size,
+                    # rebrew-data.toml verdict (DRIFT/VERIFIED/UNCHECKED).
+                    # Absent is UNCHECKED, never EXACT (which counted
+                    # never-verified globals as exactMatches in the retired
+                    # writer's per-section stats).
+                    "status": str(gdata.get("status") or DATA_STATUS_UNCHECKED),
+                    "name": gdata["name"],
+                }  # Estimated from the declaration type (pointer-sized default)
 
         item_starts = sorted(items_by_off)
         segments: list[tuple[int, int, str, list[str], str | None, str | None]] = []
@@ -912,10 +919,6 @@ def build_coverage_data(
                         gap_state = "thunk"
                         gap_label = thunk_offsets[sec_va + off] or None
                         # Extend to thunk's canonical size from registry.
-                        # try_parse_int: a hand-built/corrupt registry float
-                        # (12.9) or bool True would mix into gap_end and invent
-                        # a 1-byte thunk cell; reject both like the function
-                        # size path above.
                         raw_thunk = (
                             registry[sec_va + off].get("canonical_size", 0)
                             if registry and (sec_va + off) in registry

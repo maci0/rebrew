@@ -110,14 +110,37 @@ class Span:
     # Monotonic instant at open, for duration only: wall-clock steps must not
     # shrink or stretch the span, while OTLP wire times stay epoch nanos.
     _start_mono_ns: int = 0
+    # Guards attributes/error/end_ns against a caller that keeps the yielded
+    # Span and mutates it while the exporter thread wires a queued copy.
+    _attr_lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
 
     def set(self, key: str, value: Attribute) -> None:
         """Record one attribute."""
-        self.attributes[key] = value
+        with self._attr_lock:
+            self.attributes[key] = value
 
     def fail(self, message: str) -> None:
         """Mark the span failed; ``message`` must not carry request data."""
-        self.error = message
+        with self._attr_lock:
+            self.error = message
+
+    def export_copy(self) -> Span:
+        """Frozen copy for the exporter queue; safe if the live Span is mutated later."""
+        with self._attr_lock:
+            return Span(
+                self.name,
+                self.kind,
+                self.trace_id,
+                self.span_id,
+                self.parent_id,
+                self.start_ns,
+                attributes=dict(self.attributes),
+                error=self.error,
+                end_ns=self.end_ns,
+                _start_mono_ns=self._start_mono_ns,
+            )
 
     @property
     def traceparent(self) -> str:
@@ -215,7 +238,8 @@ def span(
         # Wire times are epoch nanos (OTLP); end = start + monotonic elapsed,
         # so a clock step cannot zero or inflate the duration.
         elapsed_ns = max(0, time.monotonic_ns() - opened._start_mono_ns)
-        opened.end_ns = opened.start_ns + elapsed_ns
+        with opened._attr_lock:
+            opened.end_ns = opened.start_ns + elapsed_ns
         exporter = _current_exporter()
         if exporter is not None:
             exporter.submit(opened)
@@ -280,6 +304,9 @@ class _Exporter:
         # One pooled client per exporter (created lazily in _post), not a
         # fresh TCP/TLS connection per flush.
         self._client: Any = None
+        # Set after join returns (including timeout): drain batches must still
+        # POST while the thread is being joined; only then is export abandoned.
+        self._client_abandoned = False
         self._thread = threading.Thread(target=self._run, name="rebrew-otlp", daemon=True)
         self._thread.start()
 
@@ -294,12 +321,17 @@ class _Exporter:
         # opens a span (or otherwise re-enters submit) must not deadlock on
         # the same non-reentrant lock. ``_post`` already logs export failures
         # after releasing ``_lock`` for the same reason.
+        # Enqueue an export_copy: ``span()`` yields the live Span, and a
+        # caller that keeps the reference can mutate ``attributes`` /
+        # ``error`` / ``end_ns`` after the context exits while the exporter
+        # thread is still wiring the queued object.
+        snapshot = opened.export_copy()
         first_drop = False
         with self._lock:
             if self._closed.is_set():
                 return
             try:
-                self._queue.put_nowait(opened)
+                self._queue.put_nowait(snapshot)
             except queue.Full:
                 self._dropped += 1
                 self._losing = True
@@ -350,6 +382,9 @@ class _Exporter:
                         continue
             self._thread.join(SHUTDOWN_SECONDS)
             with self._client_lock:
+                # Abandon before nulling so a late _post that lost the race for
+                # ``_client_lock`` sees the flag and does not open a replacement.
+                self._client_abandoned = True
                 client = getattr(self, "_client", None)
                 if client is not None:
                     with suppress(Exception):
@@ -393,17 +428,18 @@ class _Exporter:
             # trust_env=False: ambient `*_proxy` / `SSL_CERT_FILE` must not
             # reroute the POST. Lazy so instances built without __init__
             # (tests) still export.
-            # After join times out, close() nulls the pooled client under
-            # ``_client_lock``. A late batch must not open a replacement that
-            # nothing joins or closes (orphan connections until process exit).
-            # Count the loss after releasing ``_client_lock`` so this path
-            # never nests ``_lock`` under it (close takes them the other way
-            # around across the join). getattr: unit tests use ``__new__``.
+            # ``close`` sets ``_closed`` before the sentinel so submit stops,
+            # then joins while this thread drains. Drain batches must still
+            # POST. After join, close sets ``_client_abandoned`` and nulls the
+            # client; a late batch must not open a replacement that nothing
+            # joins or closes. Count the loss after releasing ``_client_lock``
+            # so this path never nests ``_lock`` under it (close takes them
+            # the other way around across the join). getattr: unit tests use
+            # ``__new__``.
             late_after_close = False
             resp: Any = None
             with self._client_lock:
-                closed = getattr(self, "_closed", None)
-                if closed is not None and closed.is_set():
+                if getattr(self, "_client_abandoned", False):
                     late_after_close = True
                 else:
                     client = getattr(self, "_client", None)
@@ -564,6 +600,11 @@ SERVER_LOG_LEVEL_FORMAT = "%(levelname)-8s"
 #: UTC stamp both server log streams share, so one grep orders the output.
 SERVER_LOG_TIME_FORMAT = "%H:%M:%S UTC"
 
+#: Serializes server-log handler attach and dispose across callers (ops and
+#: dashboard reconfigure racing each other or atexit). Per-attach locks alone
+#: cannot order two attaches that both mutate the shared ``Logger.handlers``.
+_SERVER_LOG_HANDLER_LOCK = threading.RLock()
+
 
 class EscapingFormatter(logging.Formatter):
     """A formatter that escapes the rendered line: no forged second log line.
@@ -612,34 +653,27 @@ def attach_server_log_handler(
     handler = logging.StreamHandler(stream)
     handler.setFormatter(own_formatter)
     handler.set_name(handler_name)
-    replaced = [existing for existing in log.handlers if existing.get_name() == handler.get_name()]
-    previous_level = log.level
-    previous_propagate = log.propagate
-
     package_log = logging.getLogger(__name__.partition(".")[0])
     package_handler = logging.StreamHandler(stream)
     package_handler.setFormatter(package_formatter)
     package_handler.set_name(package_handler_name)
-    package_replaced = [
-        existing
-        for existing in package_log.handlers
-        if existing.get_name() == package_handler.get_name()
-    ]
-    package_previous_propagate = package_log.propagate
 
     own_swapped = False
     package_swapped = False
     disposed = False
-    # Serialize dispose: concurrent restore (reconfigure racing atexit /
-    # explicit shutdown) would both pass ``disposed`` and double-remove
-    # handlers from the shared logger lists.
-    dispose_lock = threading.Lock()
+    replaced: list[logging.Handler] = []
+    package_replaced: list[logging.Handler] = []
+    previous_level = logging.NOTSET
+    previous_propagate = True
+    package_previous_propagate = True
 
     def restore() -> None:
         from rebrew.utils import remove_identity
 
         nonlocal disposed, own_swapped, package_swapped
-        with dispose_lock:
+        # Module RLock: serialize against a peer attach and allow restore
+        # from the attach ``except`` path that already holds the lock.
+        with _SERVER_LOG_HANDLER_LOCK:
             if disposed:
                 return
             disposed = True
@@ -658,17 +692,29 @@ def attach_server_log_handler(
                 package_swapped = False
 
     try:
-        for existing in replaced:
-            log.removeHandler(existing)
-        own_swapped = True
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-        log.propagate = False
-        for existing in package_replaced:
-            package_log.removeHandler(existing)
-        package_swapped = True
-        package_log.addHandler(package_handler)
-        package_log.propagate = False
+        with _SERVER_LOG_HANDLER_LOCK:
+            replaced = [
+                existing for existing in log.handlers if existing.get_name() == handler.get_name()
+            ]
+            previous_level = log.level
+            previous_propagate = log.propagate
+            package_replaced = [
+                existing
+                for existing in package_log.handlers
+                if existing.get_name() == package_handler.get_name()
+            ]
+            package_previous_propagate = package_log.propagate
+            for existing in replaced:
+                log.removeHandler(existing)
+            own_swapped = True
+            log.addHandler(handler)
+            log.setLevel(logging.INFO)
+            log.propagate = False
+            for existing in package_replaced:
+                package_log.removeHandler(existing)
+            package_swapped = True
+            package_log.addHandler(package_handler)
+            package_log.propagate = False
     except BaseException:
         restore()
         raise

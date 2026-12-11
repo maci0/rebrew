@@ -50,8 +50,9 @@ def target_module_value(raw: Any, target: str, field_name: str) -> str:
     verify/todo/status.
     """
     # NFC before stripping, else NFD ``cafe\u0301`` -> ``CAFE`` but NFC
-    # ``café`` -> ``CAF``: two modules for one target.
-    derived = MODULE_STRIP_RE.sub("", unicodedata.normalize("NFC", target)).upper()
+    # ``café`` -> ``CAF``: two modules for one target. ASCII is already NFC.
+    target_nfc = target if target.isascii() else unicodedata.normalize("NFC", target)
+    derived = MODULE_STRIP_RE.sub("", target_nfc).upper()
     if raw is None:
         text = derived
     elif isinstance(raw, str):
@@ -77,7 +78,7 @@ def target_module_value(raw: Any, target: str, field_name: str) -> str:
             f"rebrew-project.toml {field_name} = {text!r} contains '.0x', "
             "which breaks MODULE.0xVA metadata keys"
         )
-    return unicodedata.normalize("NFC", text)
+    return text if text.isascii() else unicodedata.normalize("NFC", text)
 
 
 def target_module(cfg: Any) -> str:
@@ -98,11 +99,17 @@ def target_module(cfg: Any) -> str:
     """
     target_module_name = str(getattr(cfg, "module", "") or "")
     if target_module_name:
-        return unicodedata.normalize("NFC", target_module_name)
+        return (
+            target_module_name
+            if target_module_name.isascii()
+            else unicodedata.normalize("NFC", target_module_name)
+        )
     target = str(getattr(cfg, "target_name", "") or "")
     # NFC before the strip, as in ``target_module_value``: an NFD target
     # name would otherwise derive a different module than its NFC spelling.
-    return MODULE_STRIP_RE.sub("", unicodedata.normalize("NFC", target)).upper()
+    # ASCII target names are already NFC.
+    target_nfc = target if target.isascii() else unicodedata.normalize("NFC", target)
+    return MODULE_STRIP_RE.sub("", target_nfc).upper()
 
 
 def inventory_path_for(reversed_dir: Path | str, cfg: Any = None) -> Path:
@@ -602,7 +609,9 @@ def validate_target_name(name: str, label: str = "target name") -> str:
     """
     if not name or not name.strip():
         raise ConfigError(f"{label} must not be empty")
-    name = unicodedata.normalize("NFC", name)
+    # ASCII target names are already NFC (the common load_config path).
+    if not name.isascii():
+        name = unicodedata.normalize("NFC", name)
     if name != name.strip() or name in (".", ".."):
         raise ConfigError(f"{label} {name!r} is not a plain file name")
     if "/" in name or "\\" in name or "\x00" in name:
@@ -650,7 +659,7 @@ def normalized_targets(targets: Mapping[str, Any]) -> dict[str, Any]:
     for name, data in targets.items():
         if not isinstance(name, str):
             continue
-        key = unicodedata.normalize("NFC", name)
+        key = name if name.isascii() else unicodedata.normalize("NFC", name)
         if key in out:
             raise ConfigError(
                 f"rebrew-project.toml [targets] has two keys that are the same name "

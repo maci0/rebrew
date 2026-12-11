@@ -3770,3 +3770,22 @@ def test_lazy_console_concurrent_materialize_publishes_one_real() -> None:
     assert len({id(item) for item in reals}) == 1
     assert reals[0] is not None
     assert console._pending_themes == []
+
+
+def test_lazy_console_honours_columns_under_dumb_term(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TERM=dumb must not pin width 80 when COLUMNS asks for a wider console.
+
+    Rich returns 80x25 for a dumb terminal unless both width and height are set
+    at construction; CliRunner asserts on contiguous phrases then fail when
+    error lines wrap mid-word (``duplicate symbol``).
+    """
+    from rebrew.utils import _LazyConsole
+
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setenv("COLUMNS", "200")
+    console = _LazyConsole()
+    console.print("", end="")
+    assert console._real is not None
+    assert console._real.width == 200

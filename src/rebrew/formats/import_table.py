@@ -19,6 +19,7 @@ lazy from typing import Any
 lazy import lief
 
 lazy from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
+lazy from rebrew.utils import try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -185,10 +186,9 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
     if opt.magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
         log.warning("PE import parse of %s: unsupported optional-header magic", binary_path)
         return None
-    try:
-        imagebase = int(opt.imagebase)
-    except (AttributeError, TypeError, ValueError) as exc:
-        log.warning("PE image base unreadable for %s: %s", binary_path, exc)
+    imagebase = try_parse_int(getattr(opt, "imagebase", None))
+    if imagebase is None or imagebase < 0:
+        log.warning("PE image base unreadable for %s", binary_path)
         return None
     out: list[dict[str, Any]] = []
     try:
@@ -198,14 +198,31 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                 # entry; ``ordinal_<N>`` keeps the IAT slot visible, and
                 # ``ordinal`` lets callers re-derive the linker's
                 # ``__imp_<dll>_ord<N>``. 0 means a named import.
-                ordinal = int(getattr(fn, "ordinal", 0) or 0)
+                raw_ordinal = getattr(fn, "ordinal", None)
+                if raw_ordinal is None:
+                    ordinal = 0
+                else:
+                    parsed_ordinal = try_parse_int(raw_ordinal)
+                    if parsed_ordinal is None or parsed_ordinal < 0:
+                        continue
+                    ordinal = parsed_ordinal
+                iat_address = try_parse_int(getattr(fn, "iat_address", None))
+                if iat_address is None or iat_address < 0:
+                    continue
+                hint_name_rva: int | None
+                if fn.is_ordinal:
+                    hint_name_rva = None
+                else:
+                    hint_name_rva = try_parse_int(getattr(fn, "data", None))
+                    if hint_name_rva is None or hint_name_rva < 0:
+                        continue
                 out.append(
                     {
                         "dll": str(entry.name or ""),
                         "name": str(fn.name) if fn.name else f"ordinal_{ordinal}",
-                        "iat_va": int(fn.iat_address) + imagebase,
+                        "iat_va": iat_address + imagebase,
                         "ordinal": ordinal or None,
-                        "hint_name_rva": None if fn.is_ordinal else int(fn.data),
+                        "hint_name_rva": hint_name_rva,
                     }
                 )
     except Exception as exc:  # LIEF raises on a malformed image
@@ -308,7 +325,9 @@ def _elf_import_slots(elf: Any) -> dict[str, int]:
         name = str(relocation.symbol.name or "")
         if not name:
             continue
-        address = int(relocation.address)
+        address = try_parse_int(getattr(relocation, "address", None))
+        if address is None or address < 0:
+            continue
         if name not in out or address < out[name]:
             out[name] = address
     return out
@@ -433,10 +452,12 @@ def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
         return None
     for entry in list(getattr(elf, "dynamic_entries", None) or []):
         if entry.tag == lief.ELF.DynamicEntry.TAG.MIPS_GP_VALUE:
-            return int(entry.value)
+            return try_parse_int(getattr(entry, "value", None))
     got_sec = info.sections.get(".got")
     if got_sec is not None:
-        return int(got_sec.va) + 0x7FF0
+        got_va = try_parse_int(getattr(got_sec, "va", None))
+        if got_va is not None:
+            return got_va + 0x7FF0
     return None
 
 
@@ -636,11 +657,14 @@ def _find_elf_import_stub_slots(
     if elf is None:
         return stubs
 
-    pltgot = [
-        r
-        for r in (getattr(elf, "pltgot_relocations", None) or [])
-        if getattr(r, "has_symbol", False) and int(r.address) in valid_slots
-    ]
+    pltgot: list[Any] = []
+    for r in getattr(elf, "pltgot_relocations", None) or []:
+        if not getattr(r, "has_symbol", False):
+            continue
+        address = try_parse_int(getattr(r, "address", None))
+        if address is None or address not in valid_slots:
+            continue
+        pltgot.append(r)
     if not pltgot:
         return stubs
     plt_layout = (
@@ -658,8 +682,9 @@ def _find_elf_import_stub_slots(
             continue
         if sec.file_offset >= 0 and sec.raw_size >= hdr_size + len(pltgot) * entry_size:
             for idx, reloc in enumerate(pltgot):
-                slot = int(reloc.address)
-                if slot not in mapped_slots:
-                    stubs.setdefault(sec.va + hdr_size + idx * entry_size, slot)
+                slot = try_parse_int(getattr(reloc, "address", None))
+                if slot is None or slot in mapped_slots:
+                    continue
+                stubs.setdefault(sec.va + hdr_size + idx * entry_size, slot)
         break
     return stubs

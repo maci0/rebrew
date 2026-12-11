@@ -904,9 +904,7 @@ class ServiceGate:
                 if deadline is None:
                     self._slots.acquire()
                 elif not self._slots.acquire(timeout=max(0.0, deadline - now)):
-                    raise _deadline_refusal(
-                        "no compile slot came free before the call's deadline"
-                    )
+                    raise _deadline_refusal("no compile slot came free before the call's deadline")
                 acquired = True
                 now = max(slept_until, time.monotonic())
                 if deadline is not None and now >= deadline:
@@ -1476,8 +1474,9 @@ def compile_source(
         )
     for index, flag in enumerate(flags_list):
         # Match the service's flag cap and fingerprint by measuring and
-        # sending each flag in NFC-normalized UTF-8 form.
-        flag = unicodedata.normalize("NFC", flag)
+        # sending each flag in NFC-normalized UTF-8 form. ASCII flags are
+        # already NFC; skip normalize on the common /O2-style path.
+        flag = flag if flag.isascii() else unicodedata.normalize("NFC", flag)
         flags_list[index] = flag
         _require_utf8(flag, "flag")
         flag_bytes = len(flag.encode("utf-8"))

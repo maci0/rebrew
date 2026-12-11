@@ -878,9 +878,7 @@ def test_equal_and_masked_count_forced_vector_and_fallback_match_scalar(
         right_b = bytes(right)
         take = rng.randint(0, min(len(left), len(right_b)))
         relocs = [rng.randint(-2, take + 2) for _ in range(rng.randint(0, 5))]
-        widths = {
-            r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5
-        }
+        widths = {r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5}
         cases.append((left, right_b, take, relocs, widths))
 
     monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
@@ -957,9 +955,7 @@ def test_reloc_lane_helpers_cap_short_views_on_forced_vector_and_scalar(
             return []
         zero = b"\x00" * 4
         return [
-            i
-            for i in range(0, min_len - 3, 4)
-            if obj[i : i + 4] == zero and tgt[i : i + 4] != zero
+            i for i in range(0, min_len - 3, 4) if obj[i : i + 4] == zero and tgt[i : i + 4] != zero
         ]
 
     cases: list[tuple[bytes, bytes, int, list[int], dict[int, int]]] = [
@@ -988,9 +984,7 @@ def test_reloc_lane_helpers_cap_short_views_on_forced_vector_and_scalar(
             ]
         )
         relocs = [rng.randint(-2, take + 2) for _ in range(rng.randint(0, 4))]
-        widths = {
-            r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5
-        }
+        widths = {r: rng.choice([1, 2, 4, 8]) for r in relocs if r >= 0 and rng.random() < 0.5}
         cases.append((bytes(left), bytes(right), take, relocs, widths))
 
     monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)

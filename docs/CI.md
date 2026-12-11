@@ -132,7 +132,7 @@ rebrew verify --compare --json
 
 # End-to-end splice check. Default: fail only on hard mismatches.
 # --strict-catalog also fails when any splice-set entry lands in
-# skipped_catalog (e.g. unresolved_symbol). Size mismatches already fail.
+# skipped_catalog (for example unresolved_symbol). Size mismatches already fail.
 # No separate minimum splice count.
 rebrew build round-trip --strict-catalog --json
 ```

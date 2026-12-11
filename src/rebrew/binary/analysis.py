@@ -625,6 +625,12 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
     addresses; register-relative offsets (``[esi+0xd]``) are not.  On x86-64 a
     RIP-relative operand (``[rip+disp]``) is absolute too: its target is
     ``insn.address + insn.size + disp``, so *insn* is required for that form.
+
+    Capstone exposes ``disp`` as signed. Absolute 32-bit addresses in the high
+    half (``0x81234567``) arrive negative on some encodings (modrm abs) while
+    moffs stays unsigned; keep the low 32 bits like :func:`dispatch_operand_insn`
+    and the ``indexed_mem`` path. RIP-relative wraps in 64 bits like the CPU
+    (and ``asm``'s RIP resolver).
     """
     if mem is None or not hasattr(mem, "base"):
         # SH (any non-x86 mem operand) lacks ``base``/``index``; reading them
@@ -635,10 +641,14 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
             from capstone.x86 import X86_REG_RIP
 
             if mem.base == X86_REG_RIP:
-                return int(insn.address) + int(insn.size) + int(mem.disp or 0)
+                return (
+                    int(insn.address) + int(insn.size) + int(mem.disp or 0)
+                ) & 0xFFFFFFFFFFFFFFFF
         return None
     disp = mem.disp
-    return int(disp) if disp is not None else None
+    if disp is None:
+        return None
+    return int(disp) & 0xFFFFFFFF
 
 
 def _parse_pure_hex(token: str) -> int | None:

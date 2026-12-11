@@ -26,6 +26,18 @@ _MAX_IMPORT_SLOTS = 65536
 _MAX_EXPORT_ENTRIES = 65536
 
 
+def _lief_int(value: Any) -> int | None:
+    """LIEF field as a non-negative int, or ``None`` when truncating would invent one.
+
+    ``int(12.9)`` would shrink a size/VA/ordinal; ``int(True)`` is 1; ``±inf``
+    raises ``OverflowError``. Match the try_parse_int contract used elsewhere.
+    """
+    parsed = try_parse_int(value)
+    if parsed is None or parsed < 0:
+        return None
+    return parsed
+
+
 # ---------------------------------------------------------------------------
 # Image parse
 # ---------------------------------------------------------------------------
@@ -66,7 +78,11 @@ def walk_import_slots(binary: Any) -> Iterator[tuple[str, str | None, int | None
             if slots > _MAX_IMPORT_SLOTS:
                 raise ValueError("PE import slot limit exceeded")
             if entry.is_ordinal:
-                yield dll, None, int(entry.ordinal) & 0xFFFF, entry
+                ordinal = _lief_int(getattr(entry, "ordinal", None))
+                if ordinal is None:
+                    yield dll, None, None, entry
+                else:
+                    yield dll, None, ordinal & 0xFFFF, entry
             elif entry.name:
                 raw_name = entry.name
                 name = raw_name.decode("latin1") if isinstance(raw_name, bytes) else str(raw_name)
@@ -99,17 +115,31 @@ def parse_pe(
     table = sections_at(data, _opt + optsz, nsec)
     if len(table) != len(binary.sections):
         raise ValueError("PE section table disagrees with its parse")
-    sections: list[_Section] = [
-        _Section(
-            raw.name.split("\x00", 1)[0],
-            int(s.virtual_address),
-            int(s.virtual_size),
-            int(s.sizeof_raw_data),
-            int(s.pointerto_raw_data),
-            int(s.characteristics),
+    sections: list[_Section] = []
+    for raw, s in zip(table, binary.sections, strict=True):
+        va = _lief_int(s.virtual_address)
+        vs = _lief_int(s.virtual_size)
+        raw_size = _lief_int(s.sizeof_raw_data)
+        raw_ptr = _lief_int(s.pointerto_raw_data)
+        characteristics = _lief_int(s.characteristics)
+        if (
+            va is None
+            or vs is None
+            or raw_size is None
+            or raw_ptr is None
+            or characteristics is None
+        ):
+            raise ValueError("PE section table carries a non-integral size or VA")
+        sections.append(
+            _Section(
+                raw.name.split("\x00", 1)[0],
+                va,
+                vs,
+                raw_size,
+                raw_ptr,
+                characteristics,
+            )
         )
-        for raw, s in zip(table, binary.sections, strict=True)
-    ]
 
     exports: list[dict[str, Any]] = []
     exp = binary.get_export()
@@ -120,11 +150,15 @@ def parse_pe(
                 break
             if entry.is_forwarded or not entry.address:
                 continue
+            ordinal = _lief_int(getattr(entry, "ordinal", None))
+            address = _lief_int(getattr(entry, "address", None))
+            if ordinal is None or address is None:
+                continue
             exports.append(
                 {
                     "name": entry.name or None,
-                    "ordinal": int(entry.ordinal),
-                    "va": image_base + int(entry.address),
+                    "ordinal": ordinal,
+                    "va": image_base + address,
                 }
             )
 
@@ -135,35 +169,44 @@ def parse_pe(
     ]
 
     reloc_dir = binary.data_directory(lief.PE.DataDirectory.TYPES.BASE_RELOCATION_TABLE)
-    reloc_rva = int(reloc_dir.rva) if reloc_dir is not None else 0
-    reloc_size = int(reloc_dir.size) if reloc_dir is not None else 0
+    if reloc_dir is not None:
+        reloc_rva = _lief_int(reloc_dir.rva) or 0
+        reloc_size = _lief_int(reloc_dir.size) or 0
+    else:
+        reloc_rva = 0
+        reloc_size = 0
     reloc_section = next(
         (s for s in sections if s.va <= reloc_rva < s.va + max(s.vs, s.raw_size)), None
     )
     machine_val = hdr.machine
     subsystem_val = opt.subsystem
+
+    def _header_int(value: Any, *, default: int = 0) -> int:
+        parsed = _lief_int(value)
+        return default if parsed is None else parsed
+
     pe = {
         "image_base": image_base,
         "e_lfanew": e,
         "header_size": header_size,
-        "time_date_stamp": int(hdr.time_date_stamps),
-        "checksum": int(opt.checksum),
-        "size_of_image": int(opt.sizeof_image),
-        "size_of_initialized_data": int(opt.sizeof_initialized_data),
-        "base_of_data": int(opt.baseof_data),
+        "time_date_stamp": _header_int(hdr.time_date_stamps),
+        "checksum": _header_int(opt.checksum),
+        "size_of_image": _header_int(opt.sizeof_image),
+        "size_of_initialized_data": _header_int(opt.sizeof_initialized_data),
+        "base_of_data": _header_int(opt.baseof_data),
         "reloc_rva": reloc_rva,
         "reloc_va": image_base + reloc_rva if reloc_section else None,
         "reloc_size": reloc_size,
-        "machine": int(getattr(machine_val, "value", machine_val)),
-        "characteristics": int(hdr.characteristics),
-        "section_alignment": int(opt.section_alignment),
-        "file_alignment": int(opt.file_alignment),
-        "subsystem": int(getattr(subsystem_val, "value", subsystem_val)),
-        "dll_characteristics": int(opt.dll_characteristics),
-        "stack_reserve": int(opt.sizeof_stack_reserve),
-        "stack_commit": int(opt.sizeof_stack_commit),
-        "heap_reserve": int(opt.sizeof_heap_reserve),
-        "heap_commit": int(opt.sizeof_heap_commit),
+        "machine": _header_int(getattr(machine_val, "value", machine_val)),
+        "characteristics": _header_int(hdr.characteristics),
+        "section_alignment": _header_int(opt.section_alignment),
+        "file_alignment": _header_int(opt.file_alignment),
+        "subsystem": _header_int(getattr(subsystem_val, "value", subsystem_val)),
+        "dll_characteristics": _header_int(opt.dll_characteristics),
+        "stack_reserve": _header_int(opt.sizeof_stack_reserve),
+        "stack_commit": _header_int(opt.sizeof_stack_commit),
+        "heap_reserve": _header_int(opt.sizeof_heap_reserve),
+        "heap_commit": _header_int(opt.sizeof_heap_commit),
     }
     return sections, exports, imports, pe
 

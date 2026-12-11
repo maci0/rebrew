@@ -193,7 +193,7 @@ def _is_call_target(binary: Path, va: int) -> bool:
                 ) & np.uint64(addr_mask)
                 if not np.any(targets == np.uint64(va_masked)):
                     continue
-            except (OverflowError, ValueError, TypeError):
+            except OverflowError, ValueError, TypeError:
                 pass
         # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
         # An undecodable byte ends the section's scan, as one md.disasm pass
@@ -211,9 +211,15 @@ def _is_call_target(binary: Path, va: int) -> bool:
                     # Re-decode this instruction at the start of the next chunk.
                     carried = True
                     break
-                if mnem == "call" and op_str.startswith("0x"):
+                # Capstone prints immediates of 9 or less in decimal (no
+                # ``0x``); the NumPy prefilter already matches those VAs as
+                # integers, so the verify pass must parse the same forms or
+                # a low call target that passed the lane hint is dropped.
+                if mnem == "call" and op_str and (
+                    op_str.startswith("0x") or op_str[0].isdigit()
+                ):
                     try:
-                        if int(op_str, 16) == va:
+                        if (int(op_str, 0) & addr_mask) == va_masked:
                             return True
                     except ValueError:
                         pass
@@ -241,20 +247,18 @@ def _refuse_generated_name_of_another_function(cfg: ProjectConfig, va: int, name
     (GoldTL ``fcn_005c61c0`` for Gold's 0x5ba750), and the same address can be a
     different function here, already called by that name.
     """
-    from rebrew.catalog.loaders import load_function_structure
-    from rebrew.config import inventory_path_for
+    from rebrew.catalog.loaders import cached_function_vas
 
     match = _GENERATED_NAME.fullmatch(name)
     if match is None or int(match.group(1), 16) == va:
         return
     named = int(match.group(1), 16)
     rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    # Membership only: the cached VA set avoids re-parsing the inventory and
+    # an O(inventory) scan on every generated-name refusal check.
     known = (
         (target_module(cfg) or "", named) in rows
-        or any(
-            entry.va == named
-            for entry in load_function_structure(inventory_path_for(cfg.reversed_dir, cfg))
-        )
+        or named in cached_function_vas(cfg)
         or _is_call_target(cfg.target_binary, named)
     )
     if known:
@@ -580,6 +584,10 @@ def _change(
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
             mod_key_cache: dict[str, str] = {}
+            # Several rows often share one TU; read and parse each conflicting
+            # path once instead of once per matching metadata row.
+            other_texts: dict[Path, str] = {}
+            other_parsed: dict[Path, ParsedSource] = {}
             for (other_module, other_va), other in load_metadata(
                 cfg.metadata_dir, deepcopy=False, slim=True
             ).items():
@@ -600,11 +608,15 @@ def _change(
                             f"replacement definition already belongs to {other_module}.0x{other_va:x}"
                         )
                     continue
-                other_text, _ = read_source_text(other_path)
-                pin(other_path, other_text)
-                other_definitions = definitions(
-                    ParsedSource.parse(other_text), str(other.get("name") or "")
-                )
+                other_text = other_texts.get(other_path)
+                if other_text is None:
+                    other_text, _ = read_source_text(other_path)
+                    other_texts[other_path] = other_text
+                    pin(other_path, other_text)
+                parsed_other = other_parsed.get(other_path)
+                if parsed_other is None:
+                    parsed_other = other_parsed[other_path] = ParsedSource.parse(other_text)
+                other_definitions = definitions(parsed_other, str(other.get("name") or ""))
                 if not other_definitions or not all(item.static for item in other_definitions):
                     raise ValueError(
                         f"external symbol already belongs to {other_module}.0x{other_va:x}"
@@ -624,13 +636,22 @@ def _change(
         _own, foreign = collect_target_sources(cfg, module, sources=sources)
         foreign_paths = {resolved_path(path) for path in foreign}
     for path in sources:
-        text, _ = read_source_text(path)
         # ``resolved_path`` memoizes on lstat; the prototype check is
         # the only consumer, so resolve only on the replacement path.
-        if new_key is not None and identity is not None:
-            resolved = resolved_path(path)
-            if resolved != source and resolved not in foreign_paths:
-                _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
+        resolved = resolved_path(path) if (new_key is not None or source is not None) else None
+        # The replacement body was already read above; reuse it instead of
+        # hitting the filesystem again for the same bytes.
+        if source is not None and resolved == source:
+            text = replacement_text
+        else:
+            text, _ = read_source_text(path)
+        if (
+            new_key is not None
+            and identity is not None
+            and resolved != source
+            and resolved not in foreign_paths
+        ):
+            _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
         if not old_name or old_name not in text:
             continue
         parsed = ParsedSource.parse(text)

@@ -614,7 +614,10 @@ def profile_defaults() -> dict[str, dict[str, str]]:
         cached = _profile_defaults_cache
         if cached is not None and cached[0] is TOOLCHAINS:
             return {name: dict(entry) for name, entry in cached[1].items()}
-        merged = dict(COMPILER_DEFAULTS)
+        # Copy inner dicts: a shallow ``dict(COMPILER_DEFAULTS)`` would share
+        # those entries with the module table, so a later in-place edit of a
+        # packaged default would poison every cached lookup.
+        merged = {name: dict(entry) for name, entry in COMPILER_DEFAULTS.items()}
         for name, spec in TOOLCHAINS.items():
             if name in merged:
                 continue

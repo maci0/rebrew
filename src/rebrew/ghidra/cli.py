@@ -315,8 +315,6 @@ def execute_sync(
 
             # Only the functions the pull created a stub for: a touched global
             # is data, and a touched existing function is already defined.
-            # try_parse_int: bare int() truncates 0x401000.5 and turns True
-            # into VA 1, then create-function would land at the wrong address.
             touched = sorted(
                 va
                 for v in cast("list[Any]", result.get("created_vas") or [])
@@ -414,6 +412,8 @@ def execute_sync(
         "Export local fields without committing or publishing Git changes. Use rebrew binsync push for Git-backed collaboration."
     ),
 )
+
+
 def push(
     state_dir: Path | None = typer.Option(
         None, "--state-dir", help="BinSync state directory (default: configured binsync_state_dir)"
@@ -436,6 +436,8 @@ def push(
         "Import available local state without fetching Git. Add --create-functions to create accepted functions in Ghidra."
     ),
 )
+
+
 def pull(
     state_dir: Path | None = typer.Option(
         None, "--state-dir", help="BinSync state directory (default: configured binsync_state_dir)"
@@ -484,6 +486,8 @@ def pull(
         "Preview outgoing local fields without writing. Use rebrew binsync summary to preview both synchronization directions."
     ),
 )
+
+
 def summary(
     state_dir: Path | None = typer.Option(
         None, "--state-dir", help="BinSync state directory (default: configured binsync_state_dir)"
@@ -504,6 +508,8 @@ def summary(
         "Use sync push --json for one structured result."
     ),
 )
+
+
 def watch(
     ctx: typer.Context,
     state_dir: Path | None = typer.Option(
@@ -529,6 +535,8 @@ def watch(
         "Preview discovered functions missing from Ghidra before creating them through the configured structural backend."
     ),
 )
+
+
 def create_functions(
     endpoint: str = typer.Option(DEFAULT_MCP_ENDPOINT, "--endpoint", help="ReVa MCP endpoint URL"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
@@ -553,6 +561,8 @@ def create_functions(
         "Preview status bookmarks before applying them through the configured structural backend."
     ),
 )
+
+
 def bookmarks(
     endpoint: str = typer.Option(DEFAULT_MCP_ENDPOINT, "--endpoint", help="ReVa MCP endpoint URL"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
@@ -573,6 +583,8 @@ def bookmarks(
         "Fetch data labels through ReVa MCP and generate rebrew_globals.h. Use --dry-run to preview the header."
     ),
 )
+
+
 def pull_data(
     endpoint: str = typer.Option(DEFAULT_MCP_ENDPOINT, "--endpoint", help="ReVa MCP endpoint URL"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),

@@ -46,6 +46,8 @@ GITHUB_SHA_MEDIA_TYPE = "application/vnd.github.sha"
 
 #: A commit sha as the pins in `SOURCES` record it.
 COMMIT_SHA_PATTERN = r"[0-9a-f]{40}"
+_COMMIT_SHA_RE: re.Pattern[str] | None = None
+_COMMIT_SHA_RE_LOCK = threading.Lock()
 
 #: Characters of a reply that is not a sha quoted in the error.
 SHA_REPLY_EXCERPT_CHARS = 80
@@ -115,6 +117,15 @@ def codeload_pattern() -> re.Pattern[str]:
         return _CODELOAD_PATTERN
 
 
+def _commit_sha_re() -> re.Pattern[str]:
+    """Compiled commit-sha pattern (module import lazily loads ``re``)."""
+    with _COMMIT_SHA_RE_LOCK:
+        global _COMMIT_SHA_RE
+        if _COMMIT_SHA_RE is None:
+            _COMMIT_SHA_RE = re.compile(COMMIT_SHA_PATTERN)
+        return _COMMIT_SHA_RE
+
+
 def codeload_ref(m: re.Match[str]) -> str:
     """The ref whose head a codeload pin is compared with: its branch, or ``HEAD``
     (the default branch) for a pin that names a commit."""
@@ -179,7 +190,7 @@ def live_commit_sha(owner: str, repo: str, branch: str) -> str:
                     kind="validation",
                 )
             sha = raw.decode("ascii", errors="replace").strip()
-            if not re.fullmatch(COMMIT_SHA_PATTERN, sha):
+            if not _commit_sha_re().fullmatch(sha):
                 raise ToolchainError(
                     f"GitHub API reply for {owner}/{repo}@{branch} is not a commit sha: "
                     f"{sha[:SHA_REPLY_EXCERPT_CHARS]!r}",

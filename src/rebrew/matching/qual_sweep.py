@@ -55,6 +55,7 @@ lazy from rebrew.utils import (
     source_backup,
     split_source_lines,
     truncate_text,
+    try_parse_int,
     untrusted_ident,
 )
 
@@ -118,6 +119,10 @@ def variants(decl: str) -> list[tuple[str, str]]:
     out = []
     for label, pat, repl in QUALIFIERS:
         new = pat.sub(repl, decl, count=1)
+        # Already qualified (or pattern miss): sub is a no-op. Skip the second
+        # tree-sitter strip that would re-parse the same declaration.
+        if new == decl:
+            continue
         if _strip_literals(new).strip() != body:
             out.append((label, new))
     return out
@@ -242,7 +247,8 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     jobs = option_default(jobs, None)
     if jobs is None:
-        jobs = int(getattr(cfg, "default_jobs", 4))
+        parsed_jobs = try_parse_int(getattr(cfg, "default_jobs", 4))
+        jobs = parsed_jobs if parsed_jobs is not None and parsed_jobs > 0 else 4
     path, sel, va_int = select_annotation(cfg, source, va, json_mode=json_output)
     sym = symbol or sel.symbol
     size = sel.size

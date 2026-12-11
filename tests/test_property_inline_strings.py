@@ -28,6 +28,7 @@ def _token_re(safe: str) -> re.Pattern[str]:
     """Token matcher for one sanitized name; property examples reuse prefixes."""
     return re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
 
+
 #: Bytes the encoder must escape, including double quotes, backslashes,
 #: and control characters.
 _ILLEGAL_RAW = frozenset({0x00, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x1A, 0x1B, 0x22, 0x5C})

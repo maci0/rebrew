@@ -651,7 +651,7 @@ class TestMatchBytesRelocGuard:
     def test_corrupt_fraction_never_matches(self, fraction: object) -> None:
         from rebrew.library.match import _enough_fixed_bytes
 
-        assert _enough_fixed_bytes(8, 16, fraction) is False  # type: ignore[arg-type]
+        assert _enough_fixed_bytes(8, 16, fraction) is False  # ty: ignore[invalid-argument-type] -- corrupt fraction values are the refusal under test
 
 
 class TestIndexObjects:

@@ -11,7 +11,8 @@
 # GITHUB_TOKEN is set, use an Authorization header for authenticated GitHub
 # rate limits. Write it to temporary GIT_CONFIG_GLOBAL under umask 077 to
 # keep the token out of the remote URL, argv (ps/audit logs), and readable
-# temporary files. Unset both variables before invoking git.
+# temporary files. Capture then unset both variables before any git child
+# (including local reuse / primary-sibling rev-parse probes).
 # Disable hooks, fsmonitor, ext:: remotes, and LFS smudge so checkout cannot
 # run programs from the unverified tree. Clone in sibling staging, check SHA,
 # then replace dest. Any failure preserves the existing checkout.
@@ -23,7 +24,7 @@ ref="${RESEMBL_REF:?RESEMBL_REF is required (e.g. v3.0.0)}"
 want_sha="${RESEMBL_SHA:?RESEMBL_SHA is required (the commit RESEMBL_REF must resolve to)}"
 dest="${1:-../resembl}"
 
-# Keep credentials out of every git child, including warm-checkout probes.
+# Drop credentials before spawning any child, including the checkout probes.
 unset token
 token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 unset GH_TOKEN GITHUB_TOKEN
@@ -48,13 +49,75 @@ case "${dest}" in
     ;;
 esac
 
-# Preflight git like apt-get in tools/ci_apt_install.sh. Retrying a missing git
-# wastes backoff and misreports "git clone resembl failed after 3 attempts".
+# Retrying a missing git wastes backoff and misreports a clone failure.
 if ! command -v git >/dev/null 2>&1; then
   echo "ERROR: git not on PATH, so ${RESEMBL_REF} cannot be cloned into ${dest}" >&2
   echo "Run 'make setup' after installing git, or clone the sibling checkout by hand." >&2
   exit 1
 fi
+
+# Recheck reuse under the lock before a peer can replace the checkout.
+dest_parent="$(dirname -- "${dest}")"
+unwritable_parent() {
+  echo "ERROR: the staging and lock parent ${dest_parent} is not writable." >&2
+  echo "Reuse an existing pin that already matches RESEMBL_SHA:" >&2
+  echo "  make setup RESEMBL_DIR=<path-to-matching-resembl>" >&2
+  echo "Or clone into a writable path: make clone-resembl RESEMBL_DIR=<writable>/resembl" >&2
+  exit 1
+}
+if ! mkdir -p -- "${dest_parent}" 2>/dev/null || [[ ! -w "${dest_parent}" ]]; then
+  unwritable_parent
+fi
+lock_file="${dest_parent}/.resembl.install.lock"
+lock_dir=""
+release_resembl_lock() {
+  if [[ -n "${lock_dir}" ]]; then
+    rmdir -- "${lock_dir}"
+  fi
+}
+if command -v flock >/dev/null 2>&1; then
+  if ! { exec 9>>"${lock_file}"; } 2>/dev/null; then
+    unwritable_parent
+  fi
+  flock 9
+else
+  # Stock macOS and Git Bash lack flock. Wait for the atomic directory lock.
+  for ((waited = 0; waited < 120; waited++)); do
+    if mkdir -- "${lock_file}.d" 2>/dev/null; then
+      lock_dir="${lock_file}.d"
+      break
+    fi
+    sleep 1
+  done
+  if [[ -z "${lock_dir}" ]]; then
+    echo "ERROR: cannot acquire resembl install lock ${lock_file}.d" >&2
+    exit 1
+  fi
+  trap release_resembl_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+fi
+
+# Never block the job on an interactive credential prompt (no TTY in CI).
+export GIT_TERMINAL_PROMPT=0
+# git-lfs smudge runs during clone, before the SHA check below. Export
+# before the local probes too so every git child in this script shares
+# the same LFS posture.
+export GIT_LFS_SKIP_SMUDGE=1
+
+# -c outranks repo config and the clone template.  core.hooksPath=/dev/null
+# is not a directory, so git runs no hooks. Apply to every git child
+# below (reuse probes and the network clone), not only the clone loop.
+git_safe=(
+  -c core.fsmonitor=
+  -c core.hooksPath=/dev/null
+  -c protocol.ext.allow=never
+  -c core.sshCommand=ssh
+  -c gpg.program=gpg
+  -c filter.lfs.smudge=
+  -c filter.lfs.process=
+  -c filter.lfs.required=false
+)
 
 # Already installed at the CI pin: skip the network clone. Version alone is
 # no pin (a moved tag can print the same ref); require HEAD == RESEMBL_SHA,
@@ -62,8 +125,8 @@ fi
 # biome/bun/vnu helpers. An unreadable or non-git dest falls through to a
 # fresh clone rather than reading as a warm hit.
 if [[ -e "${dest}" || -L "${dest}" ]]; then
-  if git -C "${dest}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    have_sha="$(git -C "${dest}" rev-parse HEAD 2>/dev/null || true)"
+  if git "${git_safe[@]}" -C "${dest}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    have_sha="$(git "${git_safe[@]}" -C "${dest}" rev-parse HEAD 2>/dev/null || true)"
     if [[ "${have_sha}" == "${want_sha}" ]]; then
       echo "REUSED-resembl: ${ref} at ${want_sha} already at ${dest}; clone skipped"
       exit 0
@@ -78,9 +141,9 @@ fi
 # suggest via RESEMBL_DIR, and what the documented `make clone-resembl` step
 # must do when followed literally.
 if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
-  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  common="$(git "${git_safe[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   if [[ -z "${common}" ]]; then
-    common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+    common="$(git "${git_safe[@]}" rev-parse --git-common-dir 2>/dev/null || true)"
     if [[ -n "${common}" && "${common}" != /* ]]; then
       # CDPATH='' (not CDPATH=): shellcheck SC1007 under enable=all.
       common="$(CDPATH='' cd -- "${common}" && pwd)"
@@ -99,10 +162,8 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
     dest_base="$(basename -- "${dest}")"
     dest_abs="$(CDPATH='' cd -- "${dest_dir}" && pwd)/${dest_base}"
     if [[ "${candidate}" != "${dest_abs}" && -e "${candidate}/pyproject.toml" ]]; then
-      head_sha="$(git -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
+      head_sha="$(git "${git_safe[@]}" -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
       if [[ "${head_sha}" == "${want_sha}" ]]; then
-        link_dir="$(dirname -- "${dest}")"
-        mkdir -p -- "${link_dir}"
         if ln -s "${candidate}" "${dest}"; then
           echo "REUSED-resembl: ${ref} at ${want_sha} linked ${candidate} -> ${dest} (primary-checkout sibling; skipped second clone)"
           exit 0
@@ -112,24 +173,6 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
     fi
   fi
 fi
-
-# Never block the job on an interactive credential prompt (no TTY in CI).
-export GIT_TERMINAL_PROMPT=0
-# git-lfs smudge runs during clone, before the SHA check below.
-export GIT_LFS_SKIP_SMUDGE=1
-
-# -c outranks repo config and the clone template.  core.hooksPath=/dev/null
-# is not a directory, so git runs no hooks.
-git_safe=(
-  -c core.fsmonitor=
-  -c core.hooksPath=/dev/null
-  -c protocol.ext.allow=never
-  -c core.sshCommand=ssh
-  -c gpg.program=gpg
-  -c filter.lfs.smudge=
-  -c filter.lfs.process=
-  -c filter.lfs.required=false
-)
 
 # Clone into a sibling so exhausted retries preserve dest and an accepted
 # checkout can be renamed into place. mktemp -d, not a predictable
@@ -141,22 +184,24 @@ git_safe=(
 # A linked git worktree whose parent dir is not writable (common under
 # agent worktree managers) fails mktemp with a bare "Permission denied";
 # name the layout and the RESEMBL_DIR reuse path instead.
-mkdir -p -- "$(dirname -- "${dest}")"
 if ! staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX" 2>/dev/null)"; then
-  echo "ERROR: cannot create a staging directory under $(dirname -- "${dest}") (not writable)." >&2
-  echo "A checkout whose parent is read-only cannot run 'make clone-resembl' into ${dest}." >&2
-  echo "Reuse an existing pin that already matches RESEMBL_SHA:" >&2
-  echo "  make setup RESEMBL_DIR=<path-to-matching-resembl>" >&2
-  echo "Or clone into a writable path: make clone-resembl RESEMBL_DIR=<writable>/resembl" >&2
-  exit 1
+  unwritable_parent
 fi
 staging="${staging_root}/checkout"
 
 git_config_tmp=""
+# Set around the dest publish below: a kill between ``rm -rf dest`` and
+# ``mv staging dest`` must not also wipe staging_root, or neither the
+# previous checkout nor the new clone survives.
+_publish_displaced=0
 cleanup() {
   if [[ -n "${git_config_tmp}" && -f "${git_config_tmp}" ]]; then
     rm -f -- "${git_config_tmp}"
   fi
+  if [[ "${_publish_displaced}" -eq 1 && -n "${staging:-}" && -e "${staging}" ]]; then
+    mv -- "${staging}" "${dest}" 2>/dev/null || true
+  fi
+  release_resembl_lock
   rm -rf -- "${staging_root}"
 }
 trap cleanup EXIT
@@ -191,8 +236,10 @@ for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
       echo "resembl ${ref} resolves to ${got_sha}, expected ${want_sha}" >&2
       exit 1
     fi
+    _publish_displaced=1
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    _publish_displaced=0
     # Name the cold install like REUSED-resembl above: a silent success
     # reads as a warm no-op while every job re-clones.
     echo "CLONED-resembl: ${ref} at ${got_sha} installed at ${dest}"

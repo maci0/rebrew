@@ -235,6 +235,7 @@ def test_a_retained_toolchain_rejection_is_a_verdictless_422(
         ]
     finally:
         server.shutdown()
+        thread.join(timeout=30)
         server.server_close()
     for status, raw in answers:
         refusal = json.loads(raw)

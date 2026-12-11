@@ -147,7 +147,6 @@ _OWNED_REPORT_FILE = re.compile(
     r"|^callgraph\.mmd$"
 )
 
-
 #: Status token -> mark classes the stylesheet colours. An unknown status
 #: (stale token, hand-edited TOML) gets bare ``st``, never a class built from
 #: the token. DISPATCH is a graph fill, never body text.
@@ -282,6 +281,8 @@ _GRAPH_ONLY_CSS_MARKERS: tuple[str, ...] = (".mermaid-scroll", "pre.mermaid")
 
 
 # The report shares theme tokens and status colors with the dashboard.
+
+
 def _drop_prefix_rules(css: str, prefixes: tuple[str, ...]) -> str:
     """Drop rules whose selector starts with a dropped prefix, comma-aware.
 
@@ -2059,7 +2060,6 @@ def decomp_dev_report(
         for a in annos:
             if a.is_data:
                 continue
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(a.size or 0) or 0
             if size <= 0:
                 continue
@@ -2143,8 +2143,6 @@ def decomp_dev_report(
         for name in (".data", ".rdata", ".bss"):
             sec = info.sections.get(name)
             if sec is not None:
-                # try_parse_int: bare int() truncates a corrupt float size
-                # (12.9 -> 12) and invents 1 from a bool into the decomp.dev totals JSON.
                 data_size += try_parse_int(getattr(sec, "size", 0) or 0) or 0
     except (ImportError, OSError, KeyError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("data section size unavailable: %s", exc)

@@ -1011,7 +1011,7 @@ def _short_path(address: str) -> Generator[str]:
 
 
 @contextlib.contextmanager
-def _memfd_file(name: str) -> Generator[Any]:  # type: ignore[misc]
+def _memfd_file(name: str) -> Generator[Any]:
     """A writable memfd as a file object; a failed ``open`` still closes the fd."""
     fd = os.memfd_create(name, os.MFD_CLOEXEC)
     try:

@@ -104,8 +104,14 @@ def main(
         from rebrew.metadata.bindings import set_function_extents
 
         sizes = dict(updates)
+        from rebrew.utils import try_parse_int
+
         for merged in report.get("merges", []):
-            sizes[int(merged["va"], 16)] = int(merged["new_size"])
+            va = try_parse_int(merged.get("va"), base=16)
+            new_size = try_parse_int(merged.get("new_size"))
+            if va is None or new_size is None or new_size < 0:
+                continue
+            sizes[va] = new_size
         module = str(getattr(cfg, "module", "") or "")
         report["rows_synced"] = set_function_extents(cfg.metadata_dir, sizes, module=module)
     print_report(report, json_output=json_output)

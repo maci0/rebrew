@@ -82,12 +82,14 @@ def find_float_instructions_in_buffer(buf: bytes, base_addr: int = 0) -> Iterato
     from capstone.x86 import X86_OP_MEM, X86_REG_INVALID
 
     from rebrew.binary.analysis import capstone_for
+    from rebrew.utils import try_parse_int
 
     for insn in capstone_for().disasm(buf, base_addr):
         if insn.id == 0:
             continue
-        disp_offset = int(getattr(insn, "disp_offset", 0) or 0)
-        if disp_offset < 2 or int(getattr(insn, "disp_size", 0) or 0) != 4:
+        disp_offset = try_parse_int(getattr(insn, "disp_offset", 0)) or 0
+        disp_size = try_parse_int(getattr(insn, "disp_size", 0)) or 0
+        if disp_offset < 2 or disp_size != 4:
             continue
         raw = bytes(insn.bytes)
         if disp_offset > len(raw):

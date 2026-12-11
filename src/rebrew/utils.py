@@ -62,7 +62,7 @@ lazy import os
 try:
     import fcntl
 except ImportError:
-    fcntl = None  # type: ignore[assignment]
+    fcntl = None
 import re
 import threading
 from collections import OrderedDict
@@ -636,7 +636,17 @@ class _LazyConsole:
             if real is not None:
                 return real
             cls = _get_target_safe_console_cls()
-            real = cls(stderr=True, highlight=False)
+            width = _console_width_from_env()
+            real = (
+                cls(
+                    stderr=True,
+                    highlight=False,
+                    width=width,
+                    height=_CONSOLE_ENV_HEIGHT,
+                )
+                if width is not None
+                else cls(stderr=True, highlight=False)
+            )
             for pending in self._pending_themes:
                 real.push_theme(pending() if callable(pending) else pending)
             self._pending_themes.clear()
@@ -722,6 +732,32 @@ _STDOUT_CONSOLES_LOCK = threading.Lock()
 _STDOUT_COLOR_DISABLED = False
 
 
+def _console_width_from_env() -> int | None:
+    """Positive ``COLUMNS`` for Rich, or ``None`` to keep Rich's auto-detect.
+
+    Rich's ``Console(stderr=True)`` ignores ``COLUMNS`` when it believes stderr
+    is a tty and uses the ioctl size instead. A host ``COLUMNS=0`` or a narrow
+    captured tty then wraps error lines mid-phrase. Honour a positive
+    ``COLUMNS`` at construction so tests (and ``COLUMNS``-aware shells) get
+    the width they asked for.
+
+    Callers must also pass ``height`` (Rich's dumb-terminal default is 25):
+    with ``TERM=dumb``, Rich returns 80x25 whenever ``_height`` is unset, even
+    if ``width=`` was given.
+    """
+    raw = os.environ.get("COLUMNS", "")
+    if raw.isdigit():
+        width = int(raw)
+        if width > 0:
+            return width
+    return None
+
+
+#: Height paired with :func:`_console_width_from_env` so Rich honours ``width=``
+#: under ``TERM=dumb`` (see that helper's docstring).
+_CONSOLE_ENV_HEIGHT = 25
+
+
 def make_stdout_console() -> _TargetSafeConsole:
     """A piped-data stdout console with the same color-reset surface as ``console``.
 
@@ -729,7 +765,12 @@ def make_stdout_console() -> _TargetSafeConsole:
     only ``console``) also strips ANSI from piped stdout: ``--version`` and
     ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
     """
-    instance = _get_target_safe_console_cls()(highlight=False)
+    width = _console_width_from_env()
+    instance = (
+        _get_target_safe_console_cls()(highlight=False, width=width, height=_CONSOLE_ENV_HEIGHT)
+        if width is not None
+        else _get_target_safe_console_cls()(highlight=False)
+    )
     with _STDOUT_CONSOLES_LOCK:
         if _STDOUT_COLOR_DISABLED:
             instance.disable_color()
@@ -1250,7 +1291,9 @@ def pe_name_token(name: str | None) -> str:
     # "cafe\u0301" (NFD) – the same DLL named from a PE import table and
     # from a .pat file on a decomposing volume – land as "caf_" and
     # "cafe_" in two different tokens. filename_component does the same.
-    name = unicodedata.normalize("NFC", name)
+    # ASCII is already NFC (PE import names are almost always ASCII).
+    if not name.isascii():
+        name = unicodedata.normalize("NFC", name)
     # No strip: a leading underscore is ordinary in MSVC import names, and
     # the substitution already guarantees a non-empty result.
     return _PE_NAME_RE.sub("_", name)[:_PE_NAME_MAX_CHARS]
@@ -2524,6 +2567,7 @@ def filename_component(name: str) -> str:
     deletes a *different* amount for each spelling of one name, so without it
     ``"CAFÉ"`` and ``"CAFE\\u0301"`` (the same DLL named from a PE import table
     and from a ``.pat`` file on a decomposing volume) land in two headers.
+    ASCII is already NFC, so skip the normalize on the common path.
 
     A stem that is a DOS device name gets an underscore: Win32 resolves
     ``CON``, ``con.json`` and ``nul.best.c`` to the device, not to a file, so
@@ -2531,7 +2575,8 @@ def filename_component(name: str) -> str:
     the bytes.  A caller appending its own suffix (``{symbol}.best.c``) does
     not clear the reservation, so the check belongs here, not at each writer.
     """
-    name = unicodedata.normalize("NFC", name)
+    if not name.isascii():
+        name = unicodedata.normalize("NFC", name)
     cleaned = _FILENAME_COMPONENT_RE.sub("_", name).lstrip(".-")
     cleaned = cleaned[:_FILENAME_COMPONENT_MAX_CHARS].rstrip("._-")
     if cleaned.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS:
@@ -2852,7 +2897,9 @@ def fold_host(value: str) -> str:
     not IDNA-encodable falls back to the casefolded NFC text so a bad value
     simply fails to match rather than raising.
     """
-    folded = strip_bidi_format(unicodedata.normalize("NFC", value)).casefold()
+    # ASCII hosts are already NFC; skip normalize on the common allow-list path.
+    host_raw = value if value.isascii() else unicodedata.normalize("NFC", value)
+    folded = strip_bidi_format(host_raw).casefold()
     # Trailing root dot: strip from the host part, not the whole
     # ``host:port`` value (``example.com.:8080`` vs ``example.com:8080``).
     # Bracketed IPv6 literals carry no trailing dot and no IDNA form.
@@ -2938,9 +2985,10 @@ def preset_module_key(name: str) -> str:
 
     NFC, then ``upper``, which is what ``rebrew cfg`` writes
     (``SERVER``, ``STRASSE``). Lookups must use this function:
-    :func:`fold_ident` would miss a stored ``SERVER`` key.
+    :func:`fold_ident` would miss a stored ``SERVER`` key. ASCII module
+    names are already NFC (the whole-tree pass hits this per row).
     """
-    return unicodedata.normalize("NFC", name).upper()
+    return (name if name.isascii() else unicodedata.normalize("NFC", name)).upper()
 
 
 def strip_body(prototype: str) -> str:
@@ -4356,14 +4404,14 @@ def parse_decimal_int(text: str) -> int:
 def try_parse_int(value: Any, *, base: int = 10) -> int | None:
     """Parse *value* as an int, or ``None`` when it is not a valid integer.
 
-    Ints and integral floats pass through; bools and non-integral floats
-    yield ``None``; strings go through :func:`parse_int_literal`.  Callers
-    that want a fallback use this instead of a ``try``/``except`` around
-    ``int()``.
+    Ints and integral floats pass through. Bools (``int(True)`` is 1) and
+    non-integral floats (``int(12.9)`` truncates; ``±inf``/NaN raise or fail)
+    yield ``None``. Strings go through :func:`parse_int_literal`. Prefer this
+    over a bare ``int()`` or ``try``/``except`` around ``int()`` at call sites.
     """
     kind = type(value)
     if kind is int:
-        return int(value)
+        return value
     if value is None or kind is bool:
         return None
     if kind is str:

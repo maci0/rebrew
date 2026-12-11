@@ -81,8 +81,9 @@ def resolve_function(
             )
         # The floor is per-target: 16-bit targets address code from segment 0,
         # so VA 0 names a real function there.
-        if va_int < min_valid_va_for(cfg):
-            error_exit(f"VA must be at least 0x{min_valid_va_for(cfg):x}", json_mode=json_mode)
+        min_va = min_valid_va_for(cfg)
+        if va_int < min_va:
+            error_exit(f"VA must be at least 0x{min_va:x}", json_mode=json_mode)
         return module, va_int
 
     source_path = resolve_source_arg(cfg, function).resolve()
@@ -117,8 +118,9 @@ def resolve_function(
         # settings with the requested VA (stub files whose annotation VA differs).
         ann = next((cand for cand in annos if cand.va == va_int), annos[0])
 
-    if va_int < min_valid_va_for(cfg):
-        error_exit(f"VA must be at least 0x{min_valid_va_for(cfg):x}", json_mode=json_mode)
+    min_va = min_valid_va_for(cfg)
+    if va_int < min_va:
+        error_exit(f"VA must be at least 0x{min_va:x}", json_mode=json_mode)
 
     if va_from_flag:
         return ann.module or target_module(cfg), va_int
@@ -233,11 +235,17 @@ def blocker_clear(
             console.print(f"[dim]Would clear BLOCKER for {module} 0x{va_int:08x}[/dim]")
         return
 
-    from rebrew.metadata.functions import remove_field
+    from rebrew.metadata.functions import remove_fields_batch
 
-    cleared_b = remove_field(cfg.metadata_dir, va_int, "blocker", module=module)
-    cleared_d = remove_field(cfg.metadata_dir, va_int, "blocker_delta", module=module)
-    cleared = bool(cleared_b or cleared_d)
+    # One locked rewrite for both fields: two remove_field calls each re-read
+    # and rewrote the metadata document.
+    cleared = (
+        remove_fields_batch(
+            cfg.metadata_dir,
+            [{"module": module, "va": va_int, "keys": ["blocker", "blocker_delta"]}],
+        )
+        > 0
+    )
 
     if json_output:
         json_print(

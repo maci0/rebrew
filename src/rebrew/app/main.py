@@ -2221,8 +2221,13 @@ def main() -> None:
     if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
         return
     honor_force_color_off()
-    if _STDOUT_CONSOLE is not None:
-        _STDOUT_CONSOLE.redetect_color_system()
+    # Only redetect when a peer already published the console (e.g. an
+    # eager ``--version`` path). Take the lock so a concurrent first
+    # publish cannot leave us calling redetect on a half-assigned slot.
+    with _STDOUT_CONSOLE_LOCK:
+        stdout_console = _STDOUT_CONSOLE
+    if stdout_console is not None:
+        stdout_console.redetect_color_system()
     # _fiber holds the single command's scope until the command returns. The
     # module attribute (not a global lookup) reaches the lazy `app`.
     entry, _fiber = (

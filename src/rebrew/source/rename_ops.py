@@ -564,6 +564,7 @@ class _Project:
         mods = {preset_module_key(e.module) for e in self.annotations(path) if e.module}
         if self._data_modules_by_file is None:
             by_file: dict[str, set[str]] = {}
+            mod_key_cache: dict[str, str] = {}
             for (module, _va), row in self.data_rows().items():
                 stored = str(row.get("file") or "")
                 if not stored:
@@ -571,7 +572,10 @@ class _Project:
                 norm = stored.replace("\\", "/")
                 if not norm.isascii():
                     norm = unicodedata.normalize("NFC", norm)
-                by_file.setdefault(norm, set()).add(preset_module_key(module))
+                mk = mod_key_cache.get(module)
+                if mk is None:
+                    mk = mod_key_cache[module] = preset_module_key(module)
+                by_file.setdefault(norm, set()).add(mk)
             self._data_modules_by_file = by_file
         rel = self.stored_file(path).replace("\\", "/")
         if not rel.isascii():
@@ -752,15 +756,15 @@ def _linker_reference_changes(
     targets = [load_config(root, target=name) for name in names] if names else [cfg]
     pattern = _LINKER_OPTION_RE
     root_resolved = resolved_path(root)
+    # Fold module keys once: each target used to re-walk every symbol map.
+    by_module: dict[str, dict[str, str]] = {}
+    for module, module_names in symbols.items():
+        bucket = by_module.setdefault(preset_module_key(module), {})
+        bucket.update(module_names)
     changes = []
     for target in targets:
         target_key = preset_module_key(target.module)
-        mapping = {
-            old: new
-            for module, names in symbols.items()
-            if preset_module_key(module) == target_key
-            for old, new in names.items()
-        }
+        mapping = by_module.get(target_key)
         if not mapping:
             continue
         directory = root / "layout" / (target.target_name or target.target_binary.name)
@@ -782,7 +786,7 @@ def _linker_reference_changes(
                 mapping: dict[str, str] = mapping,
                 text: str = text,
                 edits: list[SourceEdit] = edits,
-                target_module_name: str = preset_module_key(target.module),
+                target_module_name: str = target_key,
                 path: Path = path,
                 line_state: list[int] = line_state,
             ) -> str:
@@ -1226,13 +1230,26 @@ def plan_symbol_rename(
     # Selected (store, module, va) once: each extra data row used to scan
     # plan.rows linearly, and a rename can already carry hundreds of rows.
     selected_row_keys = {(r.store, r.module, r.va) for r in plan.rows}
+    # Index data rows once by folded (module, va): each extra selection used
+    # to rescan the whole data store (N+1 over potentially large metadata).
+    data_by_key: dict[tuple[str, int], list[tuple[tuple[str, int], dict[str, Any]]]] | None = None
+    if extra_data_rows:
+        mod_key_cache: dict[str, str] = {}
+        indexed: dict[tuple[str, int], list[tuple[tuple[str, int], dict[str, Any]]]] = {}
+        for key, row in project.data_rows().items():
+            mk = mod_key_cache.get(key[0])
+            if mk is None:
+                mk = mod_key_cache[key[0]] = preset_module_key(key[0])
+            indexed.setdefault((mk, key[1]), []).append((key, row))
+        data_by_key = indexed
+    empty_matches: list[tuple[tuple[str, int], dict[str, Any]]] = []
     for selection in extra_data_rows or []:
         selection_key = preset_module_key(selection.module)
-        matches = [
-            (key, row)
-            for key, row in project.data_rows().items()
-            if preset_module_key(key[0]) == selection_key and key[1] == selection.va
-        ]
+        matches = (
+            data_by_key.get((selection_key, selection.va), empty_matches)
+            if data_by_key is not None
+            else empty_matches
+        )
         if (
             selection.store != KIND_DATA
             or len(matches) != 1
@@ -1512,8 +1529,8 @@ def _attributed_references(
 def _validate_pending_owner(
     cfg: ProjectConfig, project: _Project, path: Path, owner: Path, pending: Selection
 ) -> None:
-    from rebrew.catalog.loaders import load_function_structure
-    from rebrew.config import inventory_path_for, load_config, target_module
+    from rebrew.catalog.loaders import cached_function_list
+    from rebrew.config import load_config, target_module
     from rebrew.metadata.functions import get_entry
 
     module = preset_module_key(pending.module)
@@ -1538,8 +1555,10 @@ def _validate_pending_owner(
             "pending owner must be a retired unbound identity in a caller target", files=[path]
         )
     target = matches[0]
-    inventory = inventory_path_for(target.reversed_dir, target)
-    if sum(entry.va == pending.va for entry in load_function_structure(inventory)) != 1:
+    # Cached inventory list: uniqueness still needs a count, but avoid
+    # re-parsing the JSON structure on every pending-owner validation.
+    funcs = cached_function_list(target)
+    if sum(1 for f in funcs if type(va := f.get("va")) is int and va == pending.va) != 1:
         raise RenameError("pending owner must be unique in the target inventory", files=[path])
 
 
@@ -2107,7 +2126,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
     ):
         raise RenameError("rename input changed; review a new preview", files=[])
     edits = {c.path: (c.old_text, c.new_text) for c in plan.files}
-    if move and move[0] not in {p.absolute() for p in edits}:
+    if move and all(move[0] != p.absolute() for p in edits):
         text, _ = read_source_text(move[0])
         edits[move[0]] = (text, text)
     function_rows = [

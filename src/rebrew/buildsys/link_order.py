@@ -90,9 +90,10 @@ def _base_key(name: str) -> str:
     """
     # NFC both sides: a decomposing volume hands back NFD names while the
     # --first-va key the operator typed is NFC (or vice versa); byte equality
-    # would never match, and the file silently fell to unknown-VA.
+    # would never match, and the file silently fell to unknown-VA. ASCII
+    # basenames are already NFC.
     base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-    return unicodedata.normalize("NFC", base)
+    return base if base.isascii() else unicodedata.normalize("NFC", base)
 
 
 def _first_va_path_match(path: Path, by_suffix: dict[str, int]) -> str | None:
@@ -105,7 +106,8 @@ def _first_va_path_match(path: Path, by_suffix: dict[str, int]) -> str | None:
     """
     if not by_suffix:
         return None
-    text = unicodedata.normalize("NFC", path.as_posix())
+    posix = path.as_posix()
+    text = posix if posix.isascii() else unicodedata.normalize("NFC", posix)
     best: str | None = None
     for key in by_suffix:
         if (text == key or text.endswith(f"/{key}")) and (best is None or len(key) > len(best)):
@@ -140,7 +142,8 @@ def order_sources(
     # stay in the shared table above.
     first_by_suffix: dict[str, int] = {}
     for key, value in (first_va or {}).items():
-        normalized = unicodedata.normalize("NFC", key.replace("\\", "/"))
+        raw = key.replace("\\", "/")
+        normalized = raw if raw.isascii() else unicodedata.normalize("NFC", raw)
         if "/" in normalized:
             # Drop leading "", "." and ".." segments, not characters: ".cfg/a.c" keeps its dot.
             parts = normalized.split("/")

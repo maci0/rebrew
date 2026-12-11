@@ -51,15 +51,20 @@ def annotate_globals(
     with no ``name``: the declaration is what locates them.
     """
 
-    from rebrew.metadata.data import module_visible_to_target, record_data_rows
+    from rebrew.metadata.data import (
+        module_visible_in_scope,
+        record_data_rows,
+        target_scope,
+    )
     from rebrew.metadata.functions import identity_file
     from rebrew.utils import rel_display_path
 
     db = load_data_document(metadata)
+    scope = target_scope(cfg)
     skipped_unnamed = 0
     candidates: dict[str, list[tuple[str, int, bool]]] = {}
     for module, addr, val in iter_data_symbols(db, section=None):
-        if not module_visible_to_target(module, cfg):
+        if not module_visible_in_scope(module, scope):
             continue
         if not val.get("name"):
             skipped_unnamed += 1
@@ -356,7 +361,6 @@ def mark_literal_rows(
 
 _DATA_SECTIONS = (".data", ".rdata", ".bss", ".text")
 
-
 _VA_COMMENT_RE = re.compile(r"/\*\s*(0x[0-9a-fA-F]+)")
 
 
@@ -518,8 +522,9 @@ def gen_globals_header(
                 continue
 
             section = ann.section or str(se.get("section", ""))
-            # try_parse_int: int() truncates a hand-edited float size (12.9 -> 12).
-            size = ann.size or try_parse_int(se.get("size", 0) or 0) or 0
+            raw_size = ann.size if ann.size else se.get("size", 0)
+            parsed_size = try_parse_int(raw_size)
+            size = max(parsed_size, 0) if parsed_size is not None else 0
             note = str(se.get("note", ""))
             type_str = source_types.get(va) or str(se.get("type", ""))
 

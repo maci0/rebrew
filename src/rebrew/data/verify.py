@@ -68,8 +68,24 @@ def verify_data_bytes(
     compared = 0
     results: list[dict[str, Any]] = []
     row_meta: list[tuple[str, int, dict[str, Any]]] = []
+    # Placement indexing shares this walk: a second iter_data_symbols re-parsed
+    # (and used to re-clone) the whole document for by_name / link-symbol maps.
+    need_placement = built_symbols is not None or image_identical
+    placement_symbols: dict[str, int] | None = (
+        (built_symbols or {}) if need_placement else None
+    )
+    resolved: dict[tuple[str, int], tuple[int, str]] = {}
+    by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
     for module, va, fields in iter_data_symbols(db, section=None):
-        if not fields.get("name") or not module_visible_in_scope(module, scope):
+        if not module_visible_in_scope(module, scope):
+            continue
+        if placement_symbols is not None:
+            place_name = str(fields.get("name") or "")
+            by_name.setdefault((module, place_name), []).append((module, va, fields))
+            direct = _built_va(place_name, fields, placement_symbols)
+            if direct is not None:
+                resolved[module, va] = (direct, "link-symbol")
+        if not fields.get("name"):
             continue
         name = str(fields["name"])
         size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
@@ -128,20 +144,9 @@ def verify_data_bytes(
     exact = 0
     displaced: list[dict[str, Any]] = []
     unplaced = 0
-    if built_symbols is not None or image_identical:
+    if need_placement:
         from collections import deque
 
-        built_symbols = built_symbols or {}
-        resolved: dict[tuple[str, int], tuple[int, str]] = {}
-        by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
-        for module, va, fields in iter_data_symbols(db, section=None):
-            if not module_visible_in_scope(module, scope):
-                continue
-            name = str(fields.get("name") or "")
-            by_name.setdefault((module, name), []).append((module, va, fields))
-            direct = _built_va(name, fields, built_symbols)
-            if direct is not None:
-                resolved[module, va] = (direct, "link-symbol")
         arch_name = getattr(cfg, "arch", "x86_32")
         alias_children: dict[tuple[str, int], list[tuple[tuple[str, int], int]]] = {}
         for row, (_, va, fields) in zip(results, row_meta, strict=True):

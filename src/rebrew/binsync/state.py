@@ -19,7 +19,6 @@ lazy import json
 lazy import os
 lazy import threading
 lazy import tomllib
-lazy import unicodedata
 lazy import warnings
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
@@ -34,6 +33,7 @@ lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
 lazy from rebrew.c_syntax.types import StructDef, type_size
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
@@ -62,7 +62,7 @@ def _sync_identity(key: str) -> tuple[str, str, int] | None:
     if kind not in {"function", "global"}:
         return None
     module, address = identity.rsplit(".", 1)
-    return kind, unicodedata.normalize("NFC", module), int(address, 16)
+    return kind, nfc_module(module), int(address, 16)
 
 
 def _sync_metadata_entry(
@@ -110,14 +110,10 @@ def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
     for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
         if comment.addr is None:
             continue
-        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12)
-        # into the wrong comment slot, and raises OverflowError on inf.
         addr = try_parse_int(comment.addr)
         if addr is None:
             continue
-        func_addr = (
-            try_parse_int(comment.func_addr) if comment.func_addr is not None else None
-        )
+        func_addr = try_parse_int(comment.func_addr) if comment.func_addr is not None else None
         out[addr] = {
             "comment": comment.comment or "",
             "func_addr": func_addr,
@@ -138,9 +134,15 @@ def _fold_provenance_comments(
         text = str(comment.get("comment") or "")
         raw_func = comment.get("func_addr")
         if raw_func is None:
-            func_addr = int(addr) - 1
+            # Notes sit at va+1, ghidra at va+2; addr-1 alone would fold a
+            # missing-owner ghidra comment onto va+1 (or a trap function there).
+            if text.startswith(_NOTE_PREFIX):
+                func_addr = int(addr) - 1
+            elif text.startswith(_GHIDRA_PREFIX):
+                func_addr = int(addr) - 2
+            else:
+                continue
         else:
-            # try_parse_int: bare int() truncates a corrupt float owner (12.9 -> 12).
             parsed_func = try_parse_int(raw_func)
             if parsed_func is None:
                 continue
@@ -194,7 +196,6 @@ def load_binsync_state(
                     addr = int(toml_path.stem, 16)
                 except ValueError:
                     continue
-            # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
             parsed_addr = try_parse_int(addr)
             if parsed_addr is None:
                 continue
@@ -208,7 +209,6 @@ def load_binsync_state(
                 entry["size"] = str(func.size)
             stack_vars: dict[str, dict[str, Any]] = {}
             for offset, var in (func.stack_vars or {}).items():
-                # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
                 stack_vars[str(offset)] = {
                     "name": var.name or "",
                     "type": var.type or "",
@@ -223,7 +223,6 @@ def load_binsync_state(
         addr = gvar.addr
         if addr is None:
             continue
-        # try_parse_int: bare int() truncates a corrupt float addr (12.9 -> 12).
         parsed_addr = try_parse_int(addr)
         if parsed_addr is None:
             continue
@@ -301,7 +300,6 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
                 log.warning("skipping struct %s member at offset %s: bad name", name, offset)
                 continue
             member_type = member.type or "int"
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             fields[member.name] = {
                 "type": member_type,
                 "offset": offset,
@@ -312,7 +310,6 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
         structs[name.strip()] = {
             "definition": definition,
             "fields": fields,
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             "size": try_parse_int(struct.size or 0) or 0,
         }
     return structs
@@ -331,9 +328,6 @@ def load_binsync_enums(state_dir: Path) -> dict[str, dict[str, object]]:
         name = enum.name
         if not isinstance(name, str) or not name.strip():
             continue
-        # try_parse_int: bare int() truncates 12.9->12, accepts True as 1, and
-        # raises OverflowError on inf — a corrupt remote enum value must not
-        # rewrite the synthesised typedef with a wrong constant.
         raw_members: dict[str, int] = {}
         for key, value in (enum.members or {}).items():
             parsed = try_parse_int(value)
@@ -404,7 +398,6 @@ def index_local_and_catalog(cfg: ProjectConfig) -> tuple[dict[int, object], dict
                 continue
             if reg_entry.get("is_thunk"):
                 continue
-            # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
             size = try_parse_int(reg_entry.get("canonical_size", 0) or 0) or 0
             if size <= 0:
                 continue
@@ -429,12 +422,13 @@ def result_count(result: dict[str, object], key: str, default: int = 0) -> int:
     """Read a counter out of an export/import result, narrowing the ``object`` value.
 
     A result that reaches a CLI printer may have been through a JSON round-trip,
-    so the value is checked rather than asserted.
+    so the value is checked rather than asserted. ``bool`` is an ``int``
+    subclass; ``True`` must not count as one applied row.
     """
     value = result.get(key, default)
     if value is None:
         return default
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"result field {key!r} is not an int: {value!r}")
     return value
 
@@ -680,20 +674,32 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "prototype":
         return normalize_prototype(str(value or ""))
     if field == "size":
-        return as_metadata_int(value) if value not in (None, "") else 0
+        # as_metadata_int accepts floats past 2**53 (every such float is
+        # "integral" but may have already lost low bits) and negative sizes.
+        # A negative size synced into metadata shrinks layout; a float past
+        # the mantissa bound is not an exact byte count.
+        if value in (None, ""):
+            return 0
+        if isinstance(value, float) and (not value.is_integer() or abs(value) >= 1e15):
+            raise ValueError(f"expected int size, got {value!r}")
+        parsed = as_metadata_int(value)
+        if parsed < 0:
+            raise ValueError(f"expected non-negative size, got {parsed}")
+        return parsed
     if field == "stack_vars":
-        # try_parse_int: bare ``v.get("size") or 0`` left string ``"4"`` and
-        # float ``12.9`` alone, so sync compared them unequal to int ``4`` /
-        # refused a truncated size (same rule as normalize_stack_vars).
-        return {
-            str(parse_int_literal(str(k))): {
+        # ``try_parse_int(-3) or 0`` keeps -3; a negative stack-var size
+        # corrupts frame layout on import.
+        normalized: dict[str, dict[str, Any]] = {}
+        for k, v in (value or {}).items():
+            if not isinstance(v, dict):
+                continue
+            size = try_parse_int(v.get("size") or 0)
+            normalized[str(parse_int_literal(str(k)))] = {
                 "name": v.get("name") or "",
                 "type": v.get("type") or "",
-                "size": try_parse_int(v.get("size") or 0) or 0,
+                "size": size if size is not None and size >= 0 else 0,
             }
-            for k, v in (value or {}).items()
-            if isinstance(v, dict)
-        }
+        return normalized
     if field == "comments":
         return {
             f"0x{parse_int_literal(str(k)):08x}": (
@@ -759,14 +765,13 @@ def local_sync_records(
         address = getattr(entry, "va", None)
         if address is None:
             continue
-        # try_parse_int: bare int() truncates a corrupt float VA (12.9 -> 12).
         parsed_va = try_parse_int(address)
         if parsed_va is None:
             continue
         va = parsed_va
         kind = "global" if getattr(entry, "is_data", False) else "function"
         module = getattr(entry, "module", "") or default_module
-        key = (unicodedata.normalize("NFC", module), va)
+        key = (nfc_module(module), va)
         fields = {
             field: getattr(entry, attr, "")
             for field, (attr, _direction) in SYNC_FIELD_RULES[kind].items()
@@ -859,7 +864,8 @@ def remote_sync_records(
         if text.startswith((_NOTE_PREFIX, _GHIDRA_PREFIX)):
             continue
         owner = comment.get("func_addr")
-        if not isinstance(owner, int):
+        # bool is an int subclass; True must not attach a comment at VA 1.
+        if isinstance(owner, bool) or not isinstance(owner, int):
             continue
         for fields in function_records.get(f"0x{owner:x}", []):
             fields.setdefault("comments", {})[f"0x{addr:08x}"] = {
@@ -1014,12 +1020,28 @@ def sync_action(
     return "conflict"
 
 
-#: Serializes baseline read-modify-write in this process before the sidecar
-#: ``flock``. On Windows ``msvcrt.locking`` raises after a short retry instead
-#: of waiting for another thread of this process, so :func:`file_lock`'s
-#: contract requires a companion thread lock (same pairing as
-#: :func:`rebrew.metadata.locking.file_transaction`).
-_SYNC_BASELINE_THREAD_LOCK = threading.Lock()
+#: Per-baseline-path thread locks paired with the sidecar ``flock``. On Windows
+#: ``msvcrt.locking`` raises after a short retry instead of waiting for another
+#: thread of this process, so :func:`file_lock`'s contract requires a companion
+#: thread lock (same pairing as :func:`rebrew.metadata.locking.file_transaction`
+#: and BinSync repo git locks). Keyed by resolved baseline path so unrelated
+#: peer baselines still acknowledge in parallel.
+_SYNC_BASELINE_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_SYNC_BASELINE_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _sync_baseline_thread_lock(path: Path) -> threading.Lock:
+    """Return the in-process lock that pairs with *path*'s baseline flock."""
+    try:
+        key = str(path.resolve())
+    except OSError:
+        key = str(path)
+    with _SYNC_BASELINE_THREAD_LOCKS_GUARD:
+        lock = _SYNC_BASELINE_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _SYNC_BASELINE_THREAD_LOCKS[key] = lock
+        return lock
 
 
 def acknowledge_sync(
@@ -1033,7 +1055,7 @@ def acknowledge_sync(
     path = sync_baseline_path(cfg, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     binary = binary_identity(cfg)
-    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
+    with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, state_dir, binary_hash=binary)
         changed = False
         for key in local.keys() & remote.keys():
@@ -1078,7 +1100,7 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     present = remote_sync_records(cfg, peer_dir).keys()
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _SYNC_BASELINE_THREAD_LOCK, file_lock(path.with_suffix(".lock")):
+    with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
         baseline = _load_sync_baseline(cfg, peer_dir, binary_hash=binary)
         changed = False
         for key in present & own.keys():
@@ -2292,15 +2314,16 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
         members = {}
         next_offset = 0
         for field in fields:
-            # try_parse_int: a non-integral layout value must not truncate
-            # into a wrong offset/size or raise OverflowError on inf.
             size = (
                 try_parse_int(field.get("size") or 0)
                 or try_parse_int(type_size(str(field["type"])) or 0)
                 or 0
             )
+            # ``try_parse_int(-3) or 0`` keeps -3; a negative size walks
+            # next_offset backwards and invents overlapping members.
+            size = max(size, 0)
             offset = try_parse_int(field.get("offset", next_offset))
-            if offset is None:
+            if offset is None or offset < 0:
                 offset = next_offset
             members[field["name"]] = {"type": field["type"], "offset": offset, "size": size}
             next_offset = offset + size

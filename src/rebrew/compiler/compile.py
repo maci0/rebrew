@@ -189,6 +189,8 @@ lazy from rebrew.config import (
     DEFAULT_COMPILE_TIMEOUT,
     DEFAULT_RECOMPILE_CONCURRENCY,
     DEFAULT_RECOMPILE_RETRIES,
+    MAX_RECOMPILE_CONCURRENCY,
+    MAX_RECOMPILE_RETRIES,
     ConfigError,
     ProjectConfig,
     check_env_job_compile_socket,
@@ -213,6 +215,7 @@ lazy from rebrew.utils import (
     resolved_path,
     safe_shlex_split,
     split_source_lines,
+    try_parse_int,
 )
 lazy from rebrew.workspace.config import config_path
 
@@ -1317,6 +1320,32 @@ def _recompile_http_timeout(cfg: Any, *, empty: float = DEFAULT_COMPILE_TIMEOUT)
     return timeout
 
 
+def _recompile_concurrency(cfg: Any) -> int:
+    """Positive remote-compile concurrency from *cfg*, or the project default.
+
+    ``int(getattr(...))`` truncated ``2.9`` to 2 and turned ``True`` into 1;
+    a mutated ``0`` then raised in :class:`ServiceGate`. Only an integral
+    value in ``1..MAX_RECOMPILE_CONCURRENCY`` is admitted.
+    """
+    parsed = try_parse_int(getattr(cfg, "recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY))
+    if parsed is None or parsed < 1:
+        return DEFAULT_RECOMPILE_CONCURRENCY
+    return min(parsed, MAX_RECOMPILE_CONCURRENCY)
+
+
+def _recompile_retries(cfg: Any) -> int:
+    """Non-negative remote-compile retries from *cfg*, or the project default.
+
+    ``int(getattr(...))`` truncated ``2.9`` to 2 and turned ``True`` into 1;
+    a negative value then raised in :func:`compile_source`. Only an integral
+    value in ``0..MAX_RECOMPILE_RETRIES`` is admitted (0 means one attempt).
+    """
+    parsed = try_parse_int(getattr(cfg, "recompile_retries", DEFAULT_RECOMPILE_RETRIES))
+    if parsed is None or parsed < 0:
+        return DEFAULT_RECOMPILE_RETRIES
+    return min(parsed, MAX_RECOMPILE_RETRIES)
+
+
 def _shared_recompile_client(timeout: float) -> Any:
     """Return the process-wide ``httpx.Client`` for the recompile backend.
 
@@ -1716,7 +1745,7 @@ def remote_installed_compilers(cfg: ProjectConfig) -> frozenset[str] | None:
     if isinstance(client, tuple):
         return None  # the compile reports the misconfigured job transport
     try:
-        concurrency = int(getattr(cfg, "recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY))
+        concurrency = _recompile_concurrency(cfg)
         with _service_gate_scope(url, concurrency) as gate, gate.attempt(deadline, time.sleep):
             return installed_compilers(url, client=client)
     except RecompileError as exc:
@@ -1824,8 +1853,10 @@ def _compile_via_recompile(
     # The service stores flags in NFC and caps that form's UTF-8 bytes, and
     # the job Intent below hashes the flag list.  Normalize once here so the
     # Intent names the compile the service fingerprints, instead of a
-    # decomposed spelling the service rewrites.
-    all_flags = [unicodedata.normalize("NFC", flag) for flag in all_flags]
+    # decomposed spelling the service rewrites. ASCII flags are already NFC.
+    all_flags = [
+        flag if flag.isascii() else unicodedata.normalize("NFC", flag) for flag in all_flags
+    ]
     # A misspelled socket must refuse here rather than route over TCP (the
     # key gate above only runs on some paths). Same parser ``cfg effective``
     # reports, so the two agree.
@@ -1881,7 +1912,7 @@ def _compile_via_recompile(
         remote = current_remote_compiles()
         if remote is not None:
             call = remote.begin()
-        concurrency = int(getattr(cfg, "recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY))
+        concurrency = _recompile_concurrency(cfg)
         with _service_gate_scope(url, concurrency) as gate:
             res = compile_source(
                 url,
@@ -1899,7 +1930,7 @@ def _compile_via_recompile(
                 # `[compiler] recompile_retries` times (default 2), so a deployment
                 # pointing at a slow or flaky service can raise or drop it.  The
                 # job socket's mediator keys each retry as recompile requires.
-                retries=int(getattr(cfg, "recompile_retries", DEFAULT_RECOMPILE_RETRIES)),
+                retries=_recompile_retries(cfg),
                 gate=gate,
                 deadline=None if called_by is None else called_by - timeout,
                 attribution=None if remote is None else remote.attribution,

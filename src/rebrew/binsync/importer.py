@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import logging
 import re
-lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -154,9 +153,6 @@ def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[st
         if value in (None, ""):
             continue
         if field == "size":
-            # try_parse_int: str(16.0) then parse_int_literal rejects an
-            # integral float that TOML/JSON sometimes carries, and bare
-            # int() would truncate 12.9 -> 12 into a wrong global size.
             parsed = try_parse_int(value)
             if parsed is None:
                 raise ValueError(f"BinSync size {value!r} is not an integer")
@@ -190,8 +186,6 @@ def _member_renames(
         out: dict[int, tuple[str, str]] = {}
         for member, fields in definition.items():
             if isinstance(fields, dict) and "offset" in fields:
-                # try_parse_int: bare int() truncates 12.9->12 and accepts True as 1,
-                # so a corrupt remote offset would rename the wrong member.
                 offset = try_parse_int(fields["offset"])
                 if offset is None:
                     continue
@@ -262,16 +256,22 @@ def _global_fields_update(
     fields: dict[str, Any],
     *,
     origin: dict[str, str] | None = None,
+    entry: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Accepted BinSync global *fields* (and origins) as one batched store update.
 
     Returns ``None`` when the store already holds every accepted value.  The
     caller collects the updates so one pull performs one read-modify-write of
     ``rebrew-data.toml`` instead of one per global.
+
+    Pass *entry* when the caller already holds the store row (for example the
+    ``load_data_metadata`` snapshot used by the import loop) so each VA does
+    not re-enter :func:`~rebrew.metadata.data.get_data_entry`.
     """
     from rebrew.metadata.data import get_data_entry
 
-    entry = get_data_entry(metadata_dir, va, module)
+    if entry is None:
+        entry = get_data_entry(metadata_dir, va, module)
     writes = {k: v for k, v in fields.items() if entry.get(k) != v}
     if origin:
         origins = dict(entry.get("origins") or {})
@@ -392,8 +392,11 @@ def normalize_stack_vars(stack_vars: Any) -> dict[str, dict[str, Any]]:
         str(offset): {
             "name": str(value.get("name") or ""),
             "type": str(value.get("type") or ""),
-            # Remote size: bare int() truncates 12.9->12 and raises on inf.
-            "size": try_parse_int(value.get("size") or 0) or 0,
+            # Remote size: bare int() truncates 12.9->12 and raises on inf;
+            # ``try_parse_int(-3) or 0`` keeps -3 and would shrink the frame.
+            "size": (
+                n if (n := try_parse_int(value.get("size") or 0)) is not None and n >= 0 else 0
+            ),
         }
         for offset, value in stack_vars.items()
         if isinstance(value, dict)
@@ -498,7 +501,6 @@ def _inventory_size(cfg: Any, va: int) -> int:
         return 0
     if entry is None:
         return 0
-    # try_parse_int: bare int() truncates 12.9->12; its except missed OverflowError on inf.
     return try_parse_int(entry.get("size") or 0) or 0
 
 
@@ -708,12 +710,13 @@ def import_state(
     # the whole store (doc cache validates by content digest). It stays valid:
     # stub/note writes are queued until after the loop, and the one set_fields
     # write targets the VA just read.
+    from rebrew.metadata.document import nfc_module
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
 
     def _stored_entry(module: str, va: int) -> dict[str, Any]:
-        return function_entries.get((unicodedata.normalize("NFC", module), va), {})
+        return function_entries.get((nfc_module(module), va), {})
 
     def _record_stub(
         path: Path, mod: str, va: int, bs_name: str, bs_proto: str, size_hint: int
@@ -809,7 +812,6 @@ def import_state(
                 log.warning("Cannot read stub %s for VA 0x%x: %s", out_path, va, exc)
                 unfinished = False
             if unfinished and not _stored_entry(mod, va).get("status"):
-                # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
                 size_hint = try_parse_int(getattr(local, "size", 0) or 0) or 0
                 if size_hint <= 0:
                     size_hint = _inventory_size(cfg, va)
@@ -1056,10 +1058,12 @@ def import_state(
             log.warning("skipping global for VA 0x%x: no module", va)
             skipped += 1
             continue
+        store_key = (nfc_module(mod), va)
+        store_entry = data_entries.get(store_key, {})
         if local is not None:
             record = before_sync.get(local_global_keys.get(va, ""), {})
         else:
-            record = dict(data_entries.get((unicodedata.normalize("NFC", mod), va), {}))
+            record = dict(store_entry)
         try:
             changes = _global_changes(record, bs_entry)
         except ValueError as exc:
@@ -1089,7 +1093,9 @@ def import_state(
                 )
                 continue
         try:
-            global_update = _global_fields_update(cfg.metadata_dir, va, mod, changes, origin=origin)
+            global_update = _global_fields_update(
+                cfg.metadata_dir, va, mod, changes, origin=origin, entry=store_entry
+            )
             if global_update is not None:
                 global_updates.append(global_update)
             applied_globals += 1
@@ -1447,7 +1453,6 @@ def _route_comments(
 
     from rebrew.binsync.state import containing_va
 
-    # try_parse_int: bare int() truncates a corrupt float size (12.9 -> 12).
     ranges = [
         (va, try_parse_int(getattr(ann, "size", 0) or 0) or 0) for va, ann in local_by_va.items()
     ]
@@ -1467,7 +1472,12 @@ def _route_comments(
             owner = containing_va(ranges, addr)
         if owner is None:
             candidate = comment.get("func_addr")
-            if not isinstance(candidate, int) or candidate not in local_by_va:
+            # bool is an int subclass; True must not claim ownership of VA 1.
+            if (
+                isinstance(candidate, bool)
+                or not isinstance(candidate, int)
+                or candidate not in local_by_va
+            ):
                 continue
             owner = candidate
         ann = local_by_va.get(owner)

@@ -126,7 +126,7 @@ def _build_win32_simprocs() -> dict[str, type]:
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            bv = self.state.solver.BVS(self._bvs_prefix, 32)  # type: ignore[no-untyped-call]
+            bv = self.state.solver.BVS(self._bvs_prefix, 32)
             if self._constraint_fn is not None:
                 self._constraint_fn(self.state.solver, bv)
             return bv
@@ -350,9 +350,9 @@ def _build_win32_simprocs() -> dict[str, type]:
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            ptr = cast("SimHeapBrk", self.state.heap).allocate(256)  # type: ignore[no-untyped-call]
-            self.state.memory.store(ptr, claripy.BVV(0, 256 * 8))  # type: ignore[no-untyped-call]
-            failed = self.state.solver.BVS("alloc_failed", 1)  # type: ignore[no-untyped-call]
+            ptr = cast("SimHeapBrk", self.state.heap).allocate(256)
+            self.state.memory.store(ptr, claripy.BVV(0, 256 * 8))
+            failed = self.state.solver.BVS("alloc_failed", 1)
             # allocate() returns the break as an int.
             return claripy.If(failed == 1, claripy.BVV(0, 32), claripy.BVV(ptr, 32))
 
@@ -369,8 +369,8 @@ def _build_win32_simprocs() -> dict[str, type]:
             if length is None:
                 _raise_unbounded_copy()
             if length > 0:
-                data = self.state.memory.load(src, length)  # type: ignore[no-untyped-call]
-                self.state.memory.store(dst, data)  # type: ignore[no-untyped-call]
+                data = self.state.memory.load(src, length)
+                self.state.memory.store(dst, data)
             return dst
 
     class SimMemset(angr.SimProcedure):
@@ -387,7 +387,7 @@ def _build_win32_simprocs() -> dict[str, type]:
             if length > 0:
                 byte_val = claripy.Extract(7, 0, val)
                 for i in range(length):
-                    self.state.memory.store(dst + i, byte_val)  # type: ignore[no-untyped-call]
+                    self.state.memory.store(dst + i, byte_val)
             return dst
 
     # Registry: map Win32/CRT names to SimProcedure classes

@@ -32,23 +32,25 @@ lazy from rebrew.utils import file_lock, remove_tree
 
 log = logging.getLogger(__name__)
 
-#: Per-state-dir thread locks paired with the sidecar ``flock`` for checkout
-#: and worktree mutations. On Windows ``msvcrt.locking`` raises after a short
-#: retry instead of waiting for another thread of this process, so
-#: :func:`file_lock`'s contract requires a companion thread lock (same pairing
-#: as BinSync sync baselines and wineprefix init). Keyed by resolved state dir
-#: so unrelated projects still pull in parallel.
-_REPO_GIT_THREAD_LOCKS: dict[str, threading.Lock] = {}
+#: Per-state-dir thread locks paired with the sidecar ``flock`` for checkout,
+#: export writes/commits, and worktree mutations. On Windows ``msvcrt.locking``
+#: raises after a short retry instead of waiting for another thread of this
+#: process, so :func:`file_lock`'s contract requires a companion thread lock
+#: (same pairing as BinSync sync baselines and wineprefix init). Keyed by
+#: resolved state dir so unrelated projects still pull in parallel. Reentrant:
+#: :func:`export.export_state` holds the lock across checkout plus writes and
+#: still calls :func:`checkout_user_branch`.
+_REPO_GIT_THREAD_LOCKS: dict[str, threading.RLock] = {}
 _REPO_GIT_THREAD_LOCKS_GUARD = threading.Lock()
 
 
-def _repo_git_thread_lock(state_dir: Path) -> threading.Lock:
+def _repo_git_thread_lock(state_dir: Path) -> threading.RLock:
     """Return the in-process lock that pairs with *state_dir*'s git flock."""
     key = str(state_dir.resolve())
     with _REPO_GIT_THREAD_LOCKS_GUARD:
         lock = _REPO_GIT_THREAD_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = threading.RLock()
             _REPO_GIT_THREAD_LOCKS[key] = lock
         return lock
 
@@ -67,10 +69,16 @@ def _repo_git_lock_path(state_dir: Path) -> Path:
 
 
 @contextmanager
-def _repo_git_locked(state_dir: Path) -> Generator[None]:
-    """Hold thread + cross-process locks for checkout/worktree mutations on *state_dir*."""
+def repo_git_locked(state_dir: Path) -> Generator[None]:
+    """Hold thread + cross-process locks for checkout, export, and worktree mutations on *state_dir*.
+
+    Export must keep this across checkout, artifact writes, and ``git commit``:
+    releasing after checkout alone let a concurrent export or
+    :func:`peer_snapshot` interleave mid-write and tear the working tree.
+    """
     with _repo_git_thread_lock(state_dir), file_lock(_repo_git_lock_path(state_dir)):
         yield
+
 
 #: The BinSync root branch (upstream resolves the state root from it).
 ROOT_BRANCH = "binsync/__root__"
@@ -173,14 +181,16 @@ def checkout_user_branch(state_dir: Path, user: str) -> None:
 
     A working tree on another branch with uncommitted changes is refused: the
     checkout would carry that user's edits onto rebrew's branch. Serialized
-    with :func:`peer_snapshot` so a concurrent pull cannot remove a worktree
-    or switch the main tree while an export is mid-checkout.
+    with :func:`peer_snapshot` and export writes via :func:`repo_git_locked`
+    so a concurrent pull cannot remove a worktree or switch the main tree
+    while an export holds the lock (checkout through commit). Safe to call
+    while already holding :func:`repo_git_locked` (reentrant thread lock).
 
     Raises:
         ValueError: the tree is dirty on another branch, or git failed.
     """
     own = user_branch(user)
-    with _repo_git_locked(state_dir):
+    with repo_git_locked(state_dir):
         current = current_branch(state_dir)
         if current == own:
             return
@@ -295,7 +305,7 @@ def peer_snapshot(cfg: ProjectConfig, state_dir: Path, peer: str, ref: str) -> G
     """
     path = _peer_dir(cfg, state_dir, peer)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _repo_git_locked(state_dir):
+    with repo_git_locked(state_dir):
         _remove_worktree(state_dir, path)
         added = run_git(state_dir, "worktree", "add", "--detach", "--force", str(path), ref)
         if added.returncode != 0:

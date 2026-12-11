@@ -195,7 +195,10 @@ def tree_digest(root: Path) -> dict[str, str]:
             if path.is_symlink() or not path.is_file():
                 continue
             relative = path.relative_to(root)
-            out[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+            # Stream so a large fixture tree never pins every file's bytes
+            # in memory only to digest them for the before/after compare.
+            with path.open("rb") as stream:
+                out[relative.as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
     return out
 
 

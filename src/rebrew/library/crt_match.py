@@ -270,7 +270,7 @@ class CrtIndex(list[CrtSourceEntry]):
             self._invalidate_hits_locked()
 
     @override
-    def __add__(self, other: list[Any], /) -> CrtIndex:  # type: ignore[override]
+    def __add__(self, other: list[Any], /) -> CrtIndex:
         if isinstance(other, list):
             with self._hits_lock:
                 snapshot = list(self)

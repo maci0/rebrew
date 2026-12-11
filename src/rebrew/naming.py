@@ -258,7 +258,6 @@ def parse_byte_delta(blocker: str) -> int | None:
 
     return None
 
-
 # ---------------------------------------------------------------------------
 # Difficulty estimation
 # ---------------------------------------------------------------------------
@@ -302,7 +301,6 @@ def estimate_difficulty(
     if size < 400:
         return 4, "large function, complex control flow"
     return 5, "very large function, expect significant effort"
-
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -612,8 +610,14 @@ def load_data(
             custom_syntax = bool(getattr(cfg, "address_comments", None))
             from rebrew.config import address_comments_for_file
             from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_RE, parse_address_anchors
+            from rebrew.metadata.bindings import source_bindings as bind_source_text
 
-            anchored_unindexed: list[Path] = []
+            # bind_source_text: this function's ``source_bindings`` parameter
+            # would shadow the binder that joins pre-read text with the store.
+            # Keep pre-read text for files that already parsed: a second
+            # ``iter_source_bindings`` pass would re-read each file from disk.
+            pending: list[tuple[Path, str, Any]] = []
+            parse_failed: list[Path] = []
             for cfile_str in unindexed:
                 cfile = Path(cfile_str)
                 try:
@@ -629,15 +633,16 @@ def load_data(
                         for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
                     ):
                         continue
+                text = raw.decode("utf-8", errors="replace")
+                syntax = address_comments_for_file(
+                    cfile, module=module_name, project_root=project_root
+                )
                 try:
-                    anchors = parse_address_anchors(
-                        raw.decode("utf-8", errors="replace"),
-                        syntax=address_comments_for_file(
-                            cfile, module=module_name, project_root=project_root
-                        ),
-                    )
+                    anchors = parse_address_anchors(text, syntax=syntax)
                 except ValueError:
-                    anchored_unindexed.append(cfile)
+                    # Same refusal path as a full re-read: keep raising via
+                    # ``iter_source_bindings`` so callers still see SourceRefusal.
+                    parse_failed.append(cfile)
                     continue
                 if any(
                     a.kind not in DATA_KINDS
@@ -648,10 +653,35 @@ def load_data(
                     )
                     for a in anchors
                 ):
-                    anchored_unindexed.append(cfile)
-            if anchored_unindexed:
+                    pending.append((cfile, text, syntax))
+            for cfile, text, syntax in pending:
+                entries = bind_source_text(
+                    text,
+                    cfile,
+                    module_name,
+                    src_dir,
+                    metadata_root,
+                    project_root=project_root,
+                    with_prototypes=False,
+                    function_entries=metadata,
+                    data_entries={},
+                    preloaded_data_rows=[],
+                    include_evidence=False,
+                    syntax=syntax,
+                )
+                if not entries:
+                    continue
+                rel_name = _rel_display(cfile, _os.fspath(cfile))
+                for entry in entries:
+                    if entry.is_data or entry.va < floor:
+                        continue
+                    existing[entry.va] = _existing_row(rel_name, entry)
+                    covered_vas[entry.va] = rel_name
+                    if not target_key or _mod_key(entry.module or "") == target_key:
+                        source_vas.add(entry.va)
+            if parse_failed:
                 for cfile, entries in iter_source_bindings(
-                    anchored_unindexed,
+                    parse_failed,
                     target=module_name,
                     metadata_dir=metadata_root,
                     project_root=project_root,
@@ -681,7 +711,7 @@ def load_data(
     if lib_headers:
         for hfile_str in lib_headers:
             res_parent_str, fname = _resolve_parent_str(hfile_str)
-            fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+            fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             proj_rel = (
                 _posix_dir_prefix(res_parent_str, project_root_str, proj_rel_dir_cache) + fname_nfc
             )
@@ -746,26 +776,40 @@ def load_data(
         except OSError, KeyError, ValueError:
             info = None
         if info is not None and info.arch.startswith("x86"):
-            starts = {f.va for f in ghidra_funcs} | existing.keys()
+            # type() rejects bool: isinstance(True, int) would put VA 1 in
+            # starts and treat a corrupt entry as a padding candidate there.
+            starts = {f.va for f in ghidra_funcs if type(f.va) is int} | existing.keys()
             protected = existing.keys() | set(getattr(cfg, "dll_exports", {}) or {})
+            # try_parse_int: bare text_va/text_size can be a corrupt
+            # bool/float; True would invent a 1-byte .text window.
+            # ``try_parse_int(-5) or 0`` keeps -5 (truthy); a negative VA
+            # with a positive size would admit padding candidates outside
+            # the real image, and ``(va + size) % 16`` is non-negative in
+            # Python even when va + size is negative.
+            parsed_text_va = try_parse_int(info.text_va)
+            parsed_text_size = try_parse_int(info.text_size)
+            text_va = parsed_text_va if parsed_text_va is not None and parsed_text_va >= 0 else 0
+            text_size = (
+                parsed_text_size if parsed_text_size is not None and parsed_text_size >= 0 else 0
+            )
+            text_hi = text_va + text_size
             filtered = []
             for func in ghidra_funcs:
                 raw = None
                 # type() rejects bool: ``0 < True < 16`` is true and would
                 # treat a corrupt size as a 1-byte padding candidate.
                 size = func.size if type(func.size) is int else 0
+                va = func.va if type(func.va) is int else None
                 if (
-                    func.va not in protected
-                    and func.name in ("", f"fcn.{func.va:08x}")
+                    va is not None
+                    and va not in protected
+                    and func.name in ("", f"fcn.{va:08x}")
                     and 0 < size < 16
-                    and info.text_va
-                    <= func.va
-                    < func.va + size
-                    <= info.text_va + info.text_size
-                    and (func.va + size) % 16 == 0
-                    and func.va + size in starts
+                    and text_va <= va < va + size <= text_hi
+                    and (va + size) % 16 == 0
+                    and va + size in starts
                 ):
-                    raw = extract_bytes_at_va(info, func.va, size, trim_padding=False)
+                    raw = extract_bytes_at_va(info, va, size, trim_padding=False)
                 if raw is None or len(raw) != size or not is_x86_padding_bytes(raw):
                     filtered.append(func)
             ghidra_funcs = filtered
@@ -780,13 +824,20 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     annotation.  Summing such sizes counted the neighbour's bytes twice, and
     an unmatched neighbour as matched.
     """
-    starts = sorted({f.va for f in funcs}.union(annotated))
+    # type() rejects bool: isinstance(True, int) would sort VA 1 into the
+    # start map and cut a neighbour at the image base.
+    starts = sorted(
+        {f.va for f in funcs if type(f.va) is int}.union(va for va in annotated if type(va) is int)
+    )
     next_start = {starts[i]: starts[i + 1] for i in range(len(starts) - 1)}
     for f in funcs:
         # bool True is an int subclass: max(0, True) is True and would
         # write a 1-byte span (va+True) into the inventory. Non-int or
         # negative sizes are corrupt; treat as unknown extent (0).
         size = f.size if type(f.size) is int and f.size >= 0 else 0
+        if type(f.va) is not int:
+            f.size = 0
+            continue
         nxt = next_start.get(f.va)
         if nxt is not None and f.va + size > nxt:
             size = nxt - f.va
@@ -802,7 +853,8 @@ def inside_annotated_vas(
     pseudo-functions; they are not functions, so neither progress nor
     pending work.  `rebrew status` and `rebrew todo` share this rule.
     """
-    probes = [f.va for f in funcs if f.va not in existing]
+    # type() rejects bool: isinstance(True, int) would probe VA 1.
+    probes = [f.va for f in funcs if type(f.va) is int and f.va not in existing]
     if not probes or not existing:
         return set()
     if len(probes) <= 256:
@@ -815,9 +867,6 @@ def inside_annotated_vas(
         for va, info in existing.items():
             if va > hi_p:
                 continue
-            # try_parse_int: ``isdecimal`` admits non-ASCII digits ``int()``
-            # accepts as a silent wrong extent (e.g. Arabic-Indic ``١٢`` -> 12),
-            # and bare int() truncates a hand-edited float size (12.9 -> 12).
             size = try_parse_int(info.get("size"))
             if size is None or size <= 0:
                 continue
@@ -915,7 +964,6 @@ def external_vas(
             if mkey in modules:
                 out_add(va)
     return out
-
 
 # ---------------------------------------------------------------------------
 # Naming conventions (from skeleton.py)
@@ -1039,7 +1087,13 @@ def find_neighbor_file(
 
     def _is_appendable(name: str) -> bool:
         """A `.c` source, not a `library_*.h` header file."""
-        return Path(name).suffix.casefold() not in (".h", ".hpp")
+        # Basename suffix without Path(): neighbor search walks outward past
+        # headers when skeletoning many VAs, and Path() was pure allocation.
+        base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        dot = base.rfind(".")
+        if dot < 0:
+            return True
+        return base[dot:].casefold() not in (".h", ".hpp")
 
     covered = _sorted_keys if _sorted_keys is not None else sorted(existing_vas)
     idx = bisect.bisect_left(covered, va)
@@ -1088,7 +1142,9 @@ def sanitize_name(ghidra_name: str) -> str:
     yield the same name.  Sharp s expands to ``ss`` (casefold) before
     decomposition, since NFKD leaves ``ß`` intact to be dropped.
     """
-    ghidra_name = unicodedata.normalize("NFC", ghidra_name)
+    # ASCII is already NFC; todo/skeleton call this per inventory row.
+    if not ghidra_name.isascii():
+        ghidra_name = unicodedata.normalize("NFC", ghidra_name)
     if ghidra_name.startswith("FUN_"):
         # FUN_<hex> -> func_<hex>, then the shared pipeline (no consecutive
         # underscores, leading-digit guard, 64-char cap).
@@ -1120,9 +1176,9 @@ def make_filename(
     # characters; a custom name gets the same restriction so it cannot carry
     # path separators or dots into the output path.
     if custom_name:
-        folded = ascii_fold_preserve_case(
-            unicodedata.normalize("NFC", custom_name).replace("ß", "ss").replace("ẞ", "SS")
-        )
+        # ASCII custom names are already NFC (same skip as sanitize_name).
+        custom = custom_name if custom_name.isascii() else unicodedata.normalize("NFC", custom_name)
+        folded = ascii_fold_preserve_case(custom.replace("ß", "ss").replace("ẞ", "SS"))
         base = _SANITIZE_NON_ALNUM_RE.sub("_", folded).strip("_") or "unnamed"
     else:
         base = sanitize_name(ghidra_name)
