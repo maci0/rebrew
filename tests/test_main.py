@@ -398,3 +398,77 @@ class TestSingleDomainSubcommandEntry:
             "rebrew.buildsys.link_sweep",
         ):
             assert sibling not in loaded, f"unexpected sibling module imported: {sibling}"
+
+
+class TestLazyCliSingletonsConcurrent:
+    def test_umbrella_concurrent_first_call_publishes_once(self) -> None:
+        """Workers racing the first umbrella build share one Typer root."""
+        import threading
+
+        from thread_util import join_all
+
+        import rebrew.app.main as main_mod
+
+        with main_mod._UMBRELLA_LOCK:
+            previous = main_mod._UMBRELLA
+            main_mod._UMBRELLA = None
+        seen: list[object] = []
+        errors: list[BaseException] = []
+
+        def _work() -> None:
+            try:
+                seen.append(main_mod._get_umbrella())
+            except BaseException as exc:  # collected, asserted empty below
+                errors.append(exc)
+
+        try:
+            threads = [threading.Thread(target=_work) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+            assert errors == []
+            assert len(seen) == 8
+            assert all(app is seen[0] for app in seen)
+            assert main_mod._UMBRELLA is seen[0]
+        finally:
+            with main_mod._UMBRELLA_LOCK:
+                main_mod._UMBRELLA = previous
+
+    def test_root_group_and_global_options_publish_once(self) -> None:
+        """Concurrent first uses of the root class and callback share one each."""
+        import threading
+
+        from thread_util import join_all
+
+        import rebrew.app.main as main_mod
+
+        with main_mod._ROOT_GROUP_CLS_LOCK:
+            previous_group = main_mod._ROOT_GROUP_CLS
+            main_mod._ROOT_GROUP_CLS = None
+        with main_mod._GLOBAL_OPTIONS_FN_LOCK:
+            previous_options = main_mod._GLOBAL_OPTIONS_FN
+            main_mod._GLOBAL_OPTIONS_FN = None
+        groups: list[type] = []
+        options: list[object] = []
+        errors: list[BaseException] = []
+
+        def _work() -> None:
+            try:
+                groups.append(main_mod._get_root_group_cls())
+                options.append(main_mod._get_global_options_fn())
+            except BaseException as exc:  # collected, asserted empty below
+                errors.append(exc)
+
+        try:
+            threads = [threading.Thread(target=_work) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            join_all(threads)
+            assert errors == []
+            assert all(cls is groups[0] for cls in groups)
+            assert all(fn is options[0] for fn in options)
+        finally:
+            with main_mod._ROOT_GROUP_CLS_LOCK:
+                main_mod._ROOT_GROUP_CLS = previous_group
+            with main_mod._GLOBAL_OPTIONS_FN_LOCK:
+                main_mod._GLOBAL_OPTIONS_FN = previous_options

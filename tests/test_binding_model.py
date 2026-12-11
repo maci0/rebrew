@@ -426,3 +426,45 @@ def test_mixed_code_markers_after_definition_are_separate(tmp_path: Path) -> Non
         metadata_fields={"A.0x1000": {"kind": "FUNCTION"}, "B.0x2000": {"kind": "LIBRARY"}},
     )
     assert [ann.name for ann in read_source_bindings(source)] == ["first", "second"]
+
+
+def test_bh_fast_valid_concurrent_first_call_publishes_statuses_once() -> None:
+    """Workers racing the first binding-history fast path share one status set.
+
+    ``_bh_fast_valid`` memoizes the verification status frozenset; lint and
+    verify workers hit it in parallel. An unlocked check-then-store under
+    free-threading published two frozensets; the lock keeps one object.
+    """
+    import threading
+
+    from thread_util import join_all
+
+    import rebrew.metadata.bindings as bindings
+
+    with bindings._BH_ALL_VERIF_STATUSES_LOCK:
+        previous = bindings._BH_ALL_VERIF_STATUSES
+        bindings._BH_ALL_VERIF_STATUSES = None
+    errors: list[BaseException] = []
+
+    def _work() -> None:
+        try:
+            assert bindings._bh_fast_valid([]) is True
+            assert bindings._BH_ALL_VERIF_STATUSES is not None
+            assert "EXACT" in bindings._BH_ALL_VERIF_STATUSES
+        except BaseException as exc:  # collected, asserted empty below
+            errors.append(exc)
+
+    try:
+        threads = [threading.Thread(target=_work) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert errors == []
+        published = bindings._BH_ALL_VERIF_STATUSES
+        assert published is not None
+        with bindings._BH_ALL_VERIF_STATUSES_LOCK:
+            assert bindings._BH_ALL_VERIF_STATUSES is published
+    finally:
+        with bindings._BH_ALL_VERIF_STATUSES_LOCK:
+            if previous is not None:
+                bindings._BH_ALL_VERIF_STATUSES = previous

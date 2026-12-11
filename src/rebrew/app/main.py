@@ -68,7 +68,13 @@ _STDOUT_CONSOLE: Any = None
 #: register one console, not two that both keep color after ``--no-color``.
 _STDOUT_CONSOLE_LOCK = threading.Lock()
 _ROOT_GROUP_CLS: type[Any] | None = None
+#: Same concurrent-first-use hazard as :data:`_STDOUT_CONSOLE_LOCK`: two
+#: threads materializing a root must share one ``_RootGroup`` class.
+_ROOT_GROUP_CLS_LOCK = threading.Lock()
 _GLOBAL_OPTIONS_FN: Callable[..., None] | None = None
+#: Guards the lazy root callback: parallel first uses would publish two
+#: option closures and register duplicate eager callbacks on separate roots.
+_GLOBAL_OPTIONS_FN_LOCK = threading.Lock()
 
 
 def _get_stdout_console() -> Any:
@@ -86,36 +92,40 @@ def _get_stdout_console() -> Any:
 def _get_root_group_cls() -> type[Any]:
     """Build ``_RootGroup`` on first use so importing ``app.main`` avoids ``rebrew.cli``."""
     global _ROOT_GROUP_CLS
-    if _ROOT_GROUP_CLS is not None:
+    cached = _ROOT_GROUP_CLS
+    if cached is not None:
+        return cached
+    with _ROOT_GROUP_CLS_LOCK:
+        if _ROOT_GROUP_CLS is not None:
+            return _ROOT_GROUP_CLS
+
+        class _RootGroup(VersionedGroup):
+            """Render root help and resolve explicit help paths."""
+
+            @override
+            def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
+                capture_invocation_args(ctx, args)
+                if not ctx.resilient_parsing:
+                    _validate_root_output(args, ctx)
+                    if not args or (_root_command_index(args) is None and _only_root_options(args)):
+                        # Bare root (``rebrew`` or only global options): help on
+                        # stdout, exit 0, in every format; ``-o json`` alone must not
+                        # make it a Missing-command error envelope.
+                        args = [*args, "--help"]
+                    elif (index := _root_command_index(args)) is not None and args[index] == "help":
+                        route = args[index + 1 :]
+                        if route and route[-1] in ("--help", "-h"):
+                            route = route[:-1]
+                        command: TyperGroup | TyperCommand | None = self
+                        for name in route:
+                            command = getattr(command, "commands", {}).get(name)
+                            if command is None or command.hidden:
+                                raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
+                        args = [*route, "--help"]
+                return super().parse_args(ctx, args)
+
+        _ROOT_GROUP_CLS = _RootGroup
         return _ROOT_GROUP_CLS
-
-    class _RootGroup(VersionedGroup):
-        """Render root help and resolve explicit help paths."""
-
-        @override
-        def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
-            capture_invocation_args(ctx, args)
-            if not ctx.resilient_parsing:
-                _validate_root_output(args, ctx)
-                if not args or (_root_command_index(args) is None and _only_root_options(args)):
-                    # Bare root (``rebrew`` or only global options): help on
-                    # stdout, exit 0, in every format; ``-o json`` alone must not
-                    # make it a Missing-command error envelope.
-                    args = [*args, "--help"]
-                elif (index := _root_command_index(args)) is not None and args[index] == "help":
-                    route = args[index + 1 :]
-                    if route and route[-1] in ("--help", "-h"):
-                        route = route[:-1]
-                    command: TyperGroup | TyperCommand | None = self
-                    for name in route:
-                        command = getattr(command, "commands", {}).get(name)
-                        if command is None or command.hidden:
-                            raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
-                    args = [*route, "--help"]
-            return super().parse_args(ctx, args)
-
-    _ROOT_GROUP_CLS = _RootGroup
-    return _ROOT_GROUP_CLS
 
 
 def _accept_output_format(value: str) -> str:
@@ -233,72 +243,76 @@ def _version_callback(value: bool) -> None:
 def _get_global_options_fn() -> Callable[..., None]:
     """Build the root callback lazily so importing ``app.main`` avoids ``typer``."""
     global _GLOBAL_OPTIONS_FN
-    if _GLOBAL_OPTIONS_FN is not None:
+    cached = _GLOBAL_OPTIONS_FN
+    if cached is not None:
+        return cached
+    with _GLOBAL_OPTIONS_FN_LOCK:
+        if _GLOBAL_OPTIONS_FN is not None:
+            return _GLOBAL_OPTIONS_FN
+
+        def _global_options(
+            # --output first and eager: validate before eager --version fires, or
+            # `-o bogus --version` exits 0 ignoring the format (others exit 2).
+            output_format: str = typer.Option(
+                "auto",
+                "--output",
+                "-o",
+                callback=_accept_output_format,
+                is_eager=True,
+                help=_ROOT_OUTPUT_HELP,
+                rich_help_panel="Global options",
+            ),
+            version: bool = typer.Option(
+                False,
+                "--version",
+                "-V",
+                callback=_version_callback,
+                is_eager=True,
+                help=VERSION_HELP,
+                rich_help_panel="Global options",
+            ),
+            verbose: int = typer.Option(
+                0,
+                "--verbose",
+                "-v",
+                count=True,
+                metavar="",
+                show_default=False,
+                help=VERBOSE_HELP,
+                rich_help_panel="Global options",
+            ),
+            # Logging only (default WARNING), so it cancels --verbose. Command tables
+            # stay; `lint --quiet` is a different flag.
+            quiet: bool = typer.Option(
+                False,
+                "--quiet",
+                "-q",
+                help=QUIET_HELP,
+                rich_help_panel="Global options",
+            ),
+            no_input: bool = typer.Option(
+                False,
+                "--no-input",
+                help=NO_INPUT_HELP,
+                rich_help_panel="Global options",
+            ),
+            no_color: bool = typer.Option(
+                False,
+                "--no-color",
+                help=NO_COLOR_HELP,
+                rich_help_panel="Global options",
+            ),
+        ) -> None:
+            """Compiler-in-the-loop decompilation workbench."""
+            del version  # eager callback prints and exits; value unused here
+            del output_format  # read from the click context by cli._apply_output_choice
+            del no_input  # read from the click context by cli.no_input_requested
+            if no_color:
+                disable_color()
+            configure_logging(verbose, quiet=quiet)
+
+        _GLOBAL_OPTIONS_FN = _global_options
         return _GLOBAL_OPTIONS_FN
-
-    def _global_options(
-        # --output first and eager: validate before eager --version fires, or
-        # `-o bogus --version` exits 0 ignoring the format (others exit 2).
-        output_format: str = typer.Option(
-            "auto",
-            "--output",
-            "-o",
-            callback=_accept_output_format,
-            is_eager=True,
-            help=_ROOT_OUTPUT_HELP,
-            rich_help_panel="Global options",
-        ),
-        version: bool = typer.Option(
-            False,
-            "--version",
-            "-V",
-            callback=_version_callback,
-            is_eager=True,
-            help=VERSION_HELP,
-            rich_help_panel="Global options",
-        ),
-        verbose: int = typer.Option(
-            0,
-            "--verbose",
-            "-v",
-            count=True,
-            metavar="",
-            show_default=False,
-            help=VERBOSE_HELP,
-            rich_help_panel="Global options",
-        ),
-        # Logging only (default WARNING), so it cancels --verbose. Command tables
-        # stay; `lint --quiet` is a different flag.
-        quiet: bool = typer.Option(
-            False,
-            "--quiet",
-            "-q",
-            help=QUIET_HELP,
-            rich_help_panel="Global options",
-        ),
-        no_input: bool = typer.Option(
-            False,
-            "--no-input",
-            help=NO_INPUT_HELP,
-            rich_help_panel="Global options",
-        ),
-        no_color: bool = typer.Option(
-            False,
-            "--no-color",
-            help=NO_COLOR_HELP,
-            rich_help_panel="Global options",
-        ),
-    ) -> None:
-        """Compiler-in-the-loop decompilation workbench."""
-        del version  # eager callback prints and exits; value unused here
-        del output_format  # read from the click context by cli._apply_output_choice
-        del no_input  # read from the click context by cli.no_input_requested
-        if no_color:
-            disable_color()
-        configure_logging(verbose, quiet=quiet)
-
-    _GLOBAL_OPTIONS_FN = _global_options
-    return _GLOBAL_OPTIONS_FN
 
 
 # ---------------------------------------------------------------------------
@@ -331,15 +345,25 @@ def _cli_context(root: typer.Typer) -> Context:
 
 #: The umbrella app; :func:`compose` mounts every component on it.
 _UMBRELLA: typer.Typer | None = None
+#: Guards the lazy umbrella: concurrent first uses must share one Typer root
+#: (a second ``_new_root`` would leave an orphaned app that never receives
+#: mounts from :func:`compose`). Separate from :data:`_COMPOSE_LOCK` so
+#: ``__getattr__`` can hold that lock while calling :func:`compose` without
+#: re-entering a non-reentrant lock here.
+_UMBRELLA_LOCK = threading.Lock()
 _COMPOSE_LOCK = threading.Lock()
 
 
 def _get_umbrella() -> typer.Typer:
     """Return the lazily constructed umbrella Typer app."""
     global _UMBRELLA
-    if _UMBRELLA is None:
-        _UMBRELLA = _new_root()
-    return _UMBRELLA
+    cached = _UMBRELLA
+    if cached is not None:
+        return cached
+    with _UMBRELLA_LOCK:
+        if _UMBRELLA is None:
+            _UMBRELLA = _new_root()
+        return _UMBRELLA
 
 
 def compose() -> tuple[Context, CoeffectScope]:

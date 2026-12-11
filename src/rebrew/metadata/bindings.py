@@ -1850,6 +1850,11 @@ _BH_CACHE_OWNER_ID: int = 0
 _BH_CACHE_OWNER_REF: Any = None
 _BH_CACHE_ROWS: dict[int, list[dict[str, Any]]] = {}
 _BH_ALL_VERIF_STATUSES: frozenset[str] | None = None
+#: Guards the lazy status set below: lint / match / verify workers call
+#: :func:`_bh_fast_valid` concurrently, and an unlocked check-then-store
+#: races under free-threaded builds (two frozensets published). Same
+#: discipline as :data:`rebrew.metadata.functions._ALL_VERIF_STATUSES_LOCK`.
+_BH_ALL_VERIF_STATUSES_LOCK = threading.Lock()
 
 
 def _bh_safe_file(value: str) -> bool:
@@ -1867,11 +1872,13 @@ def _bh_fast_valid(raw_hist: Any) -> bool:
         return False
     all_statuses = _BH_ALL_VERIF_STATUSES
     if all_statuses is None:
-        from rebrew.metadata.data import DATA_STATUSES
-        from rebrew.workspace.status import KNOWN_STATUSES
+        with _BH_ALL_VERIF_STATUSES_LOCK:
+            if _BH_ALL_VERIF_STATUSES is None:
+                from rebrew.metadata.data import DATA_STATUSES
+                from rebrew.workspace.status import KNOWN_STATUSES
 
-        all_statuses = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
-        _BH_ALL_VERIF_STATUSES = all_statuses
+                _BH_ALL_VERIF_STATUSES = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
+            all_statuses = _BH_ALL_VERIF_STATUSES
     utc_match = _BH_UTC_RE.match
     hex64_match = _BH_HEX64_RE.match
     for ev in raw_hist:
