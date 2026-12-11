@@ -904,9 +904,7 @@ class ServiceGate:
                 if deadline is None:
                     self._slots.acquire()
                 elif not self._slots.acquire(timeout=max(0.0, deadline - now)):
-                    raise _deadline_refusal(
-                        "no compile slot came free before the call's deadline"
-                    )
+                    raise _deadline_refusal("no compile slot came free before the call's deadline")
                 acquired = True
                 now = max(slept_until, time.monotonic())
                 if deadline is not None and now >= deadline:

@@ -503,9 +503,7 @@ def linker_produced_match(
         matched, _ = compare_file_bytes(memoryview(reference)[:n_built], built)
         return matched, max(_cut_len(n_ref), n_built)
 
-    head_matched, _ = compare_file_bytes(
-        memoryview(reference)[:start], memoryview(built)[:start]
-    )
+    head_matched, _ = compare_file_bytes(memoryview(reference)[:start], memoryview(built)[:start])
     tail_matched, tail_span = compare_file_bytes(
         memoryview(reference)[min(end, n_ref) :],
         memoryview(built)[min(end, n_built) :],
@@ -1711,7 +1709,7 @@ def collect_status(
             else:
                 try:
                     score_value = float(score)
-                except (TypeError, ValueError, OverflowError):
+                except TypeError, ValueError, OverflowError:
                     score_value = math.nan
             if math.isfinite(score_value) and 0.0 <= score_value <= 100.0:
                 similarity_values.setdefault(effective, []).append(score_value)
@@ -1769,9 +1767,7 @@ def collect_status(
     report.matched_bytes = matched_bytes
     report.naked_matched = naked_matched
     report.naked_bytes = naked_bytes
-    report.total_text_bytes = (
-        _text_size if text_section is not None else compute_text_size(cfg)
-    )
+    report.total_text_bytes = _text_size if text_section is not None else compute_text_size(cfg)
     # Functions nobody has started (not pseudo-functions, not library code).
     for va in ghidra_vas - existing.keys() - library_vas - pseudo_vas:
         span_va, size = _span(va, {})
@@ -1988,8 +1984,6 @@ def collect_status(
     if trusted is None:
         sources_arg: Any = source_strs
         report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources_arg)
-        attach_file_similarity(
-            report, cfg, info=loaded[1] if loaded is not None else None
-        )
+        attach_file_similarity(report, cfg, info=loaded[1] if loaded is not None else None)
 
     return report

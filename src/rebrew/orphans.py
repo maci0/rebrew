@@ -484,9 +484,7 @@ def orphan_dicts(
     if fn_entries is None:
         fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False) if fn_orphans else {}
     if data_entries is None:
-        data_entries = (
-            load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
-        )
+        data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False) if data_orphans else {}
     dicts = []
     for module, va, store in fn_orphans + data_orphans:
         entry = (data_entries if store == "rebrew-data.toml" else fn_entries).get((module, va), {})

@@ -953,9 +953,7 @@ def _sign16(word: int) -> int:
     return imm - 0x10000 if imm & 0x8000 else imm
 
 
-def _mips_lo16_after(
-    records: Sequence[CoffRelocRecord], buf_len: int
-) -> list[int | None]:
+def _mips_lo16_after(records: Sequence[CoffRelocRecord], buf_len: int) -> list[int | None]:
     """For each R_MIPS_HI16, index of the next in-prefix same-symbol LO16.
 
     Built once per reloc list (backward pass): each HI16 otherwise walks

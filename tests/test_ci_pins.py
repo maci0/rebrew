@@ -4331,6 +4331,8 @@ class TestCiPins:
         assert 'os.environ["NO_COLOR"]' in text
         assert 'os.environ["TERM"]' in text
         assert 'os.environ["_TYPER_FORCE_DISABLE_TERMINAL"]' in text
+        assert 'os.environ["COLUMNS"]' in text
+        assert '"200"' in text.split('os.environ["COLUMNS"]', 1)[1][:40]
         ini = tomllib.loads(_pyproject_text())
         pytest_ini = ini["tool"]["pytest"]["ini_options"]
         assert "tests" in pytest_ini["pythonpath"]

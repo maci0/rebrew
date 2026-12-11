@@ -2251,13 +2251,13 @@ class TestRefreshAll:
         import threading
         import time
 
+        from thread_util import join_all
+
         from rebrew.compiler.toolchain import (
             TOOLCHAIN_ORIGINS,
             TOOLCHAINS,
             refresh_toolchain_registry,
         )
-
-        from thread_util import join_all
 
         errors: list[BaseException] = []
         errors_lock = threading.Lock()

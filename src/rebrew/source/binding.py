@@ -193,7 +193,7 @@ def _is_call_target(binary: Path, va: int) -> bool:
                 ) & np.uint64(addr_mask)
                 if not np.any(targets == np.uint64(va_masked)):
                     continue
-            except (OverflowError, ValueError, TypeError):
+            except OverflowError, ValueError, TypeError:
                 pass
         # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
         # An undecodable byte ends the section's scan, as one md.disasm pass

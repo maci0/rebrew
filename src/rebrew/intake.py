@@ -768,7 +768,7 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
     # already opened the binary for family/arch evidence.
     try:
         fmt, arch = detect_format_and_arch(binary)
-    except (OSError, ValueError, FileNotFoundError):
+    except OSError, ValueError, FileNotFoundError:
         fmt, arch = None, tc.arch
     if fmt == "ne":
         warn_profile_mismatch(profile, "ne", "x86_16")
@@ -914,7 +914,7 @@ def main(
 
     try:
         fmt, arch = detect_format_and_arch(bin_path)
-    except (OSError, ValueError, FileNotFoundError):
+    except OSError, ValueError, FileNotFoundError:
         fmt, arch = None, None
     if fmt == "ne":
         _set_target_arch(project, target_name, "x86_16", fmt="ne")

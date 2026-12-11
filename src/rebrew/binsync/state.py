@@ -115,9 +115,7 @@ def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
         addr = try_parse_int(comment.addr)
         if addr is None:
             continue
-        func_addr = (
-            try_parse_int(comment.func_addr) if comment.func_addr is not None else None
-        )
+        func_addr = try_parse_int(comment.func_addr) if comment.func_addr is not None else None
         out[addr] = {
             "comment": comment.comment or "",
             "func_addr": func_addr,

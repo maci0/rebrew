@@ -1825,9 +1825,7 @@ def _binding_inputs(
     anchored: list[Any] = []
     for anchor in anchors:
         if anchor.kind == "DATA":
-            anchored.append(
-                data_entries.get((nfc_module(anchor.module), anchor.va))
-            )
+            anchored.append(data_entries.get((nfc_module(anchor.module), anchor.va)))
             continue
         stored = function_entries.get((anchor.module, anchor.va))
         if stored:

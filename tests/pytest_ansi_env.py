@@ -36,9 +36,14 @@ timestamp ``make`` substitutes: a bare run from a non-UTC, non-C-locale shell
 otherwise expands ``__DATE__``/``__TIME__`` in local time and keys compile caches to
 bytes CI never produces. ``0`` would break ``zipfile`` fixture writes, whose
 ``_for_archive`` stamps entries from ``SOURCE_DATE_EPOCH`` and packs a DOS date that
-cannot encode 1970. Explicit caller values win (``monkeypatch.setenv`` in a test
-overrides either way); ``PYTHONHASHSEED`` is not defaulted because it only takes
-effect before interpreter startup, which ``make`` controls and a plugin cannot.
+cannot encode 1970. It forces ``COLUMNS=200`` (like ``NO_COLOR``): a host
+``COLUMNS=0`` or a narrow tty width otherwise makes Rich wrap CliRunner stderr
+mid-phrase and break contiguous substring asserts (``duplicate symbol``,
+``already has a member type``). A test that needs another width sets
+``COLUMNS`` itself. Explicit caller values win for the setdefault trio
+(``monkeypatch.setenv`` in a test overrides either way); ``PYTHONHASHSEED`` is
+not defaulted because it only takes effect before interpreter startup, which
+``make`` controls and a plugin cannot.
 
 It sets ``REBREW_DECOMPME_API`` to a closed loopback port, overriding the caller's value, so
 no test (and no child process a test starts) uploads to or queries the real decomp.me.
@@ -79,6 +84,9 @@ os.environ["REBREW_OPS_STRICT_REPLIES"] = "1"
 os.environ["REBREW_DECOMPME_API"] = "http://127.0.0.1:9"
 os.environ["TERM"] = "dumb"
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
+# Force a wide width: host COLUMNS=0 / a narrow tty otherwise wraps Rich
+# CliRunner stderr mid-phrase. Tests that need another width set COLUMNS.
+os.environ["COLUMNS"] = "200"
 
 # ``python -O`` / ``PYTHONOPTIMIZE=1`` strips every ``assert`` from the
 # suite (and ``__debug__``-guarded production checks): a green run checks
@@ -122,6 +130,7 @@ def pytest_configure(config: Any) -> None:
     os.environ["NO_COLOR"] = "1"
     os.environ["TERM"] = "dumb"
     os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
+    os.environ["COLUMNS"] = "200"
 
 
 def pytest_collection_finish() -> None:

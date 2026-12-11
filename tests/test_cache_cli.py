@@ -246,9 +246,7 @@ class TestStats:
         assert "not attributable" in r.output
         # Session misses against a dead store must not print as a hit rate
         # (the warning may say "disk hits"; the Session line must not).
-        session_line = next(
-            line for line in r.output.splitlines() if line.startswith("Session:")
-        )
+        session_line = next(line for line in r.output.splitlines() if line.startswith("Session:"))
         assert "hit rate" not in session_line.lower()
         assert "misses" not in session_line.lower()
         assert "0 hits" not in r.output

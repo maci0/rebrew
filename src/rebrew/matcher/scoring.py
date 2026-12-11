@@ -975,10 +975,7 @@ def score_candidate(
             t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
             c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
             diff_mask = t_arr != c_arr
-            if reloc_mask is not None:
-                byte_diff = diff_mask & ~reloc_mask
-            else:
-                byte_diff = diff_mask
+            byte_diff = diff_mask & ~reloc_mask if reloc_mask is not None else diff_mask
             prologue_diffs = int(np.count_nonzero(byte_diff[:prologue_len]))
             body_diffs = int(np.count_nonzero(byte_diff[prologue_len:]))
         else:

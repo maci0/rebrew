@@ -382,14 +382,10 @@ class TestScoreCandidate:
                     )
                     masked.update(range(ro, min(ro + width, min_len)))
             prologue_diffs = sum(
-                1
-                for i in range(prologue)
-                if i not in masked and target[i] != cand[i]
+                1 for i in range(prologue) if i not in masked and target[i] != cand[i]
             )
             body_diffs = sum(
-                1
-                for i in range(prologue, min_len)
-                if i not in masked and target[i] != cand[i]
+                1 for i in range(prologue, min_len) if i not in masked and target[i] != cand[i]
             )
             return float(prologue_diffs * 3.0 + body_diffs + abs(len(target) - len(cand)))
 

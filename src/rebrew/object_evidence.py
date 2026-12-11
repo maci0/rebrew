@@ -211,9 +211,7 @@ def _native_span_from(sections: list[Any], data: bytes, va: int, size: int) -> b
     """
     if size <= 0:
         raise ValueError("native span must have a positive extent")
-    candidates = [
-        s for s in sections if s.va <= va and va + size <= s.va + min(s.size, s.raw_size)
-    ]
+    candidates = [s for s in sections if s.va <= va and va + size <= s.va + min(s.size, s.raw_size)]
     if len(candidates) != 1:
         raise ValueError("native span is not inside one file-backed section")
     section = candidates[0]

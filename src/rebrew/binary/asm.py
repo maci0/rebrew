@@ -901,7 +901,7 @@ def _x86_hex_rows(data: bytes, va: int, binary: Path, insn_list: list[Any]) -> l
     # extract_raw_bytes over an unparseable fixture.
     try:
         info = _binary_loader.load_binary(binary)
-    except (OSError, KeyError, ValueError):
+    except OSError, KeyError, ValueError:
         info = None
     read_image: ImageReader = (
         functools.partial(_binary_loader.extract_raw_bytes, binary)
@@ -1202,7 +1202,7 @@ def build_cfg_payload(cfg: ProjectConfig, va_int: int, size: int = 0) -> dict[st
     # patch that helper and leave a truncated fixture on disk).
     try:
         info = _binary_loader.load_binary(cfg.target_binary)
-    except (OSError, KeyError, ValueError):
+    except OSError, KeyError, ValueError:
         info = None
     if info is None:
         code = _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, extent)
@@ -2324,7 +2324,7 @@ def disassemble(
         # extract_raw_bytes remains the fallback for patched/unparseable fixtures.
         try:
             nasm_info = _binary_loader.load_binary(cfg.target_binary)
-        except (OSError, KeyError, ValueError):
+        except OSError, KeyError, ValueError:
             nasm_info = None
         if nasm_info is None:
             code = _binary_loader.extract_raw_bytes(cfg.target_binary, computed_va, effective_size)

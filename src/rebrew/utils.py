@@ -636,7 +636,17 @@ class _LazyConsole:
             if real is not None:
                 return real
             cls = _get_target_safe_console_cls()
-            real = cls(stderr=True, highlight=False)
+            width = _console_width_from_env()
+            real = (
+                cls(
+                    stderr=True,
+                    highlight=False,
+                    width=width,
+                    height=_CONSOLE_ENV_HEIGHT,
+                )
+                if width is not None
+                else cls(stderr=True, highlight=False)
+            )
             for pending in self._pending_themes:
                 real.push_theme(pending() if callable(pending) else pending)
             self._pending_themes.clear()
@@ -722,6 +732,32 @@ _STDOUT_CONSOLES_LOCK = threading.Lock()
 _STDOUT_COLOR_DISABLED = False
 
 
+def _console_width_from_env() -> int | None:
+    """Positive ``COLUMNS`` for Rich, or ``None`` to keep Rich's auto-detect.
+
+    Rich's ``Console(stderr=True)`` ignores ``COLUMNS`` when it believes stderr
+    is a tty and uses the ioctl size instead. A host ``COLUMNS=0`` or a narrow
+    captured tty then wraps error lines mid-phrase. Honour a positive
+    ``COLUMNS`` at construction so tests (and ``COLUMNS``-aware shells) get
+    the width they asked for.
+
+    Callers must also pass ``height`` (Rich's dumb-terminal default is 25):
+    with ``TERM=dumb``, Rich returns 80x25 whenever ``_height`` is unset, even
+    if ``width=`` was given.
+    """
+    raw = os.environ.get("COLUMNS", "")
+    if raw.isdigit():
+        width = int(raw)
+        if width > 0:
+            return width
+    return None
+
+
+#: Height paired with :func:`_console_width_from_env` so Rich honours ``width=``
+#: under ``TERM=dumb`` (see that helper's docstring).
+_CONSOLE_ENV_HEIGHT = 25
+
+
 def make_stdout_console() -> _TargetSafeConsole:
     """A piped-data stdout console with the same color-reset surface as ``console``.
 
@@ -729,7 +765,12 @@ def make_stdout_console() -> _TargetSafeConsole:
     only ``console``) also strips ANSI from piped stdout: ``--version`` and
     ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
     """
-    instance = _get_target_safe_console_cls()(highlight=False)
+    width = _console_width_from_env()
+    instance = (
+        _get_target_safe_console_cls()(highlight=False, width=width, height=_CONSOLE_ENV_HEIGHT)
+        if width is not None
+        else _get_target_safe_console_cls()(highlight=False)
+    )
     with _STDOUT_CONSOLES_LOCK:
         if _STDOUT_COLOR_DISABLED:
             instance.disable_color()
