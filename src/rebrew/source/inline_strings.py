@@ -1375,39 +1375,53 @@ def main(
         )
     token_re = re.compile(rf"\b{re.escape(token_prefix)}[A-Za-z0-9_]+_([0-9a-fA-F]{{6,8}})\b")
 
-    cache: dict[int, bytes | None] = {}
-    # Under --dry-run each pass previews on the text the one before would write.
-    preview: Preview = {}
-    total = 0
-    for f in targets:
-        total += inline_string_uses(f, orig, data_base, token_re, cache, dry_run, preview=preview)
+    # Non-dry runs hold the project lock across every token/g-literal/
+    # define pass (same lock ``_run_named`` takes): each pass reads a
+    # file, decides, then replaces it whole, so a second inline-strings
+    # process — or any rebrew writer under the lock — landing between a
+    # read and its replace would be silently overwritten by a rewrite
+    # built from the older bytes.
+    txn = (
+        contextlib.nullcontext()
+        if dry_run
+        else file_transaction(Path(cfg.root).resolve(), "rebrew-project.toml")
+    )
+    with txn:
+        cache: dict[int, bytes | None] = {}
+        # Under --dry-run each pass previews on the text the one before would write.
+        preview: Preview = {}
+        total = 0
+        for f in targets:
+            total += inline_string_uses(
+                f, orig, data_base, token_re, cache, dry_run, preview=preview
+            )
 
-    g_cache: dict[tuple[int, int | None], bytes | None] = {}
-    g_inlined: dict[str, int] = {}
-    g_skipped: dict[str, str] = {}
-    # One data-store snapshot for the whole pass, shared across target files.
-    g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
-    for f in targets:
-        res = inline_g_literal_uses(
-            f,
-            orig,
-            data_base,
-            cfg.metadata_dir,
-            cfg,
-            dry_run,
-            cache=g_cache,
-            preview=preview,
-            literal_rows_by_name=g_rows,
-        )
-        g_inlined.update(res.inlined)
-        g_skipped.update(res.skipped)
-    total += sum(g_inlined.values())
+        g_cache: dict[tuple[int, int | None], bytes | None] = {}
+        g_inlined: dict[str, int] = {}
+        g_skipped: dict[str, str] = {}
+        # One data-store snapshot for the whole pass, shared across target files.
+        g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
+        for f in targets:
+            res = inline_g_literal_uses(
+                f,
+                orig,
+                data_base,
+                cfg.metadata_dir,
+                cfg,
+                dry_run,
+                cache=g_cache,
+                preview=preview,
+                literal_rows_by_name=g_rows,
+            )
+            g_inlined.update(res.inlined)
+            g_skipped.update(res.skipped)
+        total += sum(g_inlined.values())
 
-    defined = 0
-    if not inline_only:
-        defined = define_remaining_strings(
-            targets, orig, data_base, token_re, dry_run, preview=preview
-        )
+        defined = 0
+        if not inline_only:
+            defined = define_remaining_strings(
+                targets, orig, data_base, token_re, dry_run, preview=preview
+            )
 
     if json_output:
         payload: dict[str, Any] = {

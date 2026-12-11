@@ -1103,7 +1103,17 @@ def _review(
                         required_functions=plan.required,
                     )
                 elif edits:
-                    atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
+                    # Same project lock as skeleton/inline-strings/split: the
+                    # digest guard above is unlocked, so a concurrent
+                    # coordinated writer can land between that check and this
+                    # publish; without the lock the rename would silently
+                    # drop their edit.  Re-check the bytes under the lock.
+                    from rebrew.metadata.locking import file_transaction
+
+                    with file_transaction(Path(project.root).resolve(), "rebrew-project.toml"):
+                        if not file_bytes_equal(source, raw):
+                            raise ValueError("review input or candidate changed")
+                        atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
                 applied = bool(edits)
         # Line numbers: one newline-offset scan answers every cast/copy
         # instead of rescanning ``raw`` from byte zero per item.

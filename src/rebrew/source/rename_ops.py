@@ -2251,25 +2251,49 @@ def apply_rename_plan(cfg: ProjectConfig, plan: RenamePlan) -> int:
     if plan.rows or plan.move or (plan.input_hashes and plan.files):
         return _apply_coordinated_rename(cfg, plan, Path(metadata_dir))
 
+    # Source-only renames (no owner rows / move / digest gate) still share
+    # the project lock with skeleton/inline/split: without it a concurrent
+    # writer can land between the plan's unlocked read and these publishes,
+    # and the later atomic rename silently drops that edit.
+    from rebrew.metadata.locking import file_transaction
+
+    lock_root = getattr(cfg, "root", None)
+    if lock_root is None:
+        lock_root = metadata_dir
     written: list[FileChange] = []
     current: Path | None = None
     try:
-        for change in plan.files:
-            current = change.path
-            atomic_write_text(change.path, change.new_text, encoding=change.encoding)
-            written.append(change)
-        current = Path(metadata_dir) / SOURCE_PROVENANCE_FILENAME
-        rename_source_provenance(
-            metadata_dir,
-            provenance_edits,
-            symbol_rename=symbol_rename,
-        )
-    except (OSError, UnicodeEncodeError, ValueError) as exc:
+        with file_transaction(Path(lock_root).resolve(), "rebrew-project.toml"):
+            for change in plan.files:
+                current = change.path
+                try:
+                    on_disk, _enc = read_source_text(change.path)
+                except OSError as exc:
+                    raise RenameError(
+                        f"rename input unreadable: {change.path} ({exc})",
+                        files=[change.path],
+                    ) from exc
+                if on_disk != change.old_text:
+                    raise RenameError(
+                        "rename input changed; review a new preview",
+                        files=[change.path],
+                    )
+                atomic_write_text(change.path, change.new_text, encoding=change.encoding)
+                written.append(change)
+            current = Path(metadata_dir) / SOURCE_PROVENANCE_FILENAME
+            rename_source_provenance(
+                metadata_dir,
+                provenance_edits,
+                symbol_rename=symbol_rename,
+            )
+    except (RenameError, OSError, UnicodeEncodeError, ValueError) as exc:
         for change in reversed(written):
             try:
                 atomic_write_text(change.path, change.old_text, encoding=change.encoding)
             except OSError, UnicodeEncodeError:
                 logger.exception("could not restore %s after a failed rename", change.path)
+        if isinstance(exc, RenameError):
+            raise
         raise RenameError(
             f"rename of {plan.old_name} to {plan.new_name} failed at {current} ({exc}); "
             "the sources already written were restored and no metadata was changed",
