@@ -8063,12 +8063,14 @@ class TestBenchBuildModeGate:
         r"(bench_\w+\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
         # A shell-``time``/``perf``/``hyperfine`` figure over the shipped
         # C helper names no Python token: ``time cc -O0 …unshare_runner.c``
-        # (or ``make c-unoptimized-check``) read as shipped-mode compile
-        # cost would stand in for the ``-O2``+fortify build in
-        # ``compiler/unshare.py`` / ``c-optimized-check``. Count the
-        # helper source and its gate targets as figure tokens; the
-        # ``-O[01]`` scan below then fails them closed.
-        r"|unshare_runner\b|(?:c-unoptimized-check|c-sanitizer-check)\b"
+        # (or ``make c-unoptimized-check`` / ``make c-fast``) read as
+        # shipped-mode compile cost would stand in for the ``-O2``+fortify
+        # build in ``compiler/unshare.py`` / ``c-optimized-check``. Count
+        # the helper source and its unoptimized gate/edit-loop targets as
+        # figure tokens; the ``-O[01]`` scan below then fails them closed.
+        # ``c-fast`` is the -O0 edit loop: timing it is the same wrong-mode
+        # figure as timing ``c-unoptimized-check``.
+        r"|unshare_runner\b|(?:c-unoptimized-check|c-sanitizer-check|c-fast)\b"
         # ``coverage run`` (the ``coverage`` package's canonical
         # spelling, bare binary or ``-m coverage run``) takes the same
         # figure slipcover does, with no runner refusal between recipe
@@ -8151,7 +8153,7 @@ class TestBenchBuildModeGate:
     _CC_VAR = re.compile(r"\$\{?(?:CC|CXX|CPP)\b|\$\([^)]*\b(?:CC|CXX|CPP)\b")
     _UNSHARE_NAME = re.compile(r"\bunshare_runner\b")
     _CC_SHORT = re.compile(r"\b(?:cc|gcc|clang)\b")
-    _C_GATE = re.compile(r"\b(?:c-unoptimized-check|c-sanitizer-check)\b")
+    _C_GATE = re.compile(r"\b(?:c-unoptimized-check|c-sanitizer-check|c-fast)\b")
     # MSVC optimization tokens: the last one on the command wins, and
     # whole-program optimization (``/GL``) or embedded debug info
     # (``/Zi``/``/Z7``) changes the generated code like a wrong ``-O``.
@@ -8396,10 +8398,10 @@ class TestBenchBuildModeGate:
                 )
                 # A wrapper-first gate target (``hyperfine 'make
                 # c-unoptimized-check'``, ``perf stat -- make
-                # c-sanitizer-check``) matches the wrapper figure
-                # first, never the gate target, so the shapes above
-                # never classified it as a C line and the timed
-                # wrong-mode compile read clean.
+                # c-sanitizer-check`` / ``make c-fast``) matches the
+                # wrapper figure first, never the gate target, so the
+                # shapes above never classified it as a C line and the
+                # timed wrong-mode compile read clean.
                 or self._C_GATE.search(line) is not None
             )
             if _is_c_line:
@@ -8719,6 +8721,7 @@ class TestBenchBuildModeGate:
                     "time cc -Os src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
                     "time gcc -O1 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
                     "time make c-unoptimized-check\n"
+                    "time make c-fast\n"
                     "hyperfine 'cc -O0 src/rebrew/compiler/unshare_runner.c'\n"
                     "perf stat -- cc -O0 src/rebrew/compiler/unshare_runner.c\n"
                     "cc -O0 -ftime-report -c src/rebrew/compiler/unshare_runner.c\n"
@@ -8728,10 +8731,11 @@ class TestBenchBuildModeGate:
                     "hyperfine 'cc -O2 src/rebrew/compiler/unshare_runner.c'\n"
                     "cc -O2 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "make c-unoptimized-check\n"
+                    "make c-fast\n"
                     "cc -O0 -c src/rebrew/compiler/unshare_runner.c -o /tmp/x.o\n"
                     "time cc -O0 -O2 src/rebrew/compiler/unshare_runner.c -o /tmp/x\n"
                 ),
-                9,
+                10,
             ),
             # The last ``-O`` token wins, so a trailing ``-O3``/``-Ofast``/ ``-Og``/bare
             # ``-O`` after a shipped ``-O2`` timed a compile cost nobody ships while the
@@ -8759,11 +8763,13 @@ class TestBenchBuildModeGate:
                 9,
             ),
             # A wrapper-first timing (``hyperfine 'make c-unoptimized-check'``, ``perf
-            # stat -- make c-sanitizer-check``) matched the ``hyperfine``/``perf`` figure
-            # first, never the gate target, so the C-line classification (first figure
-            # token / ``cc`` + source) missed it and a wrong-mode compile cost read clean.
-            # The shipped ``c-optimized-check`` wrapper and the untimed gate runs stay
-            # clean.
+            # stat -- make c-sanitizer-check`` / ``make c-fast``) matched the
+            # ``hyperfine``/``perf`` figure first, never the gate target, so the
+            # C-line classification (first figure token / ``cc`` + source) missed
+            # it and a wrong-mode compile cost read clean. ``c-fast`` is the -O0
+            # edit loop: timing it stood in for shipped ``-O2`` the same way.
+            # The shipped ``c-optimized-check`` wrapper and the untimed gate runs
+            # stay clean.
             pytest.param(
                 "wrapped_wrong_mode_gate_targets",
                 (
@@ -8771,12 +8777,16 @@ class TestBenchBuildModeGate:
                     "hyperfine --runs 1 make c-unoptimized-check\n"
                     "perf stat -e instructions:u -- make c-unoptimized-check\n"
                     "hyperfine 'make c-sanitizer-check'\n"
+                    "hyperfine 'make c-fast'\n"
+                    "time make c-fast\n"
+                    "perf stat -- make c-fast\n"
                     "hyperfine 'make c-optimized-check'\n"
                     "perf stat -- make c-optimized-check\n"
                     "make c-unoptimized-check\n"
                     "make c-sanitizer-check\n"
+                    "make c-fast\n"
                 ),
-                4,
+                7,
             ),
             # CPython reads PYTHONOPTIMIZE with atoi: any non-empty value that is not
             # exactly zeros (optional leading whitespace/sign, nothing trailing)
@@ -9230,6 +9240,20 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 4, offenders
+
+    def test_unoptimized_c_gate_targets_are_figure_tokens(self) -> None:
+        # Every unoptimized C make target in ``_C_GATE`` must also be a
+        # ``_FIGURE`` token: a wrapper-first timing (``hyperfine 'make …'``)
+        # matches the wrapper figure first and needs ``_C_GATE``, while a
+        # bare ``time make …`` needs the target in ``_FIGURE``. A name in
+        # only one of the two left a timed wrong-mode edit-loop or gate
+        # figure reading clean. Shipped ``c-optimized-check`` stays out of
+        # both: timing it is the shipped ``-O2`` mode.
+        for name in ("c-unoptimized-check", "c-sanitizer-check", "c-fast"):
+            assert re.search(rf"\b{re.escape(name)}\b", self._FIGURE.pattern), name
+            assert re.search(rf"\b{re.escape(name)}\b", self._C_GATE.pattern), name
+        assert "c-optimized-check" not in self._FIGURE.pattern
+        assert "c-optimized-check" not in self._C_GATE.pattern
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
