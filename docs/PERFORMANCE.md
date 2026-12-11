@@ -823,9 +823,9 @@ Run from the project root in the development environment.
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_clispec.py tests/test_struct_recover.py tests/test_perf10_matcher.py
-OPENBLAS_NUM_THREADS=1 .venv/bin/python tools/bench_perf10_matcher.py --json
-.venv/bin/python tools/bench_perf10_analysis.py --json
-.venv/bin/python tools/bench_hotpaths.py --json
+PYTHONOPTIMIZE=0 OPENBLAS_NUM_THREADS=1 .venv/bin/python tools/bench_perf10_matcher.py --json
+PYTHONOPTIMIZE=0 .venv/bin/python tools/bench_perf10_analysis.py --json
+PYTHONOPTIMIZE=0 .venv/bin/python tools/bench_hotpaths.py --json
 PYTHONOPTIMIZE=0 hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills list'
 ```
 
