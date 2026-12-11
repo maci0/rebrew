@@ -479,11 +479,14 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     # configure CMake's unoptimized default for a byte-compare build.
     assert 'set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")' in common
     assert "CMAKE_BUILD_TYPE STREQUAL" in common
-    # Reproducible objects: /Brepro in every config, not just Debug /Z7.
+    # Reproducible objects: /Brepro in every config, not just Debug /Z7,
+    # gated on MSVC 19.26+ so the default msvc-6.0 profile (which has no
+    # /Brepro and would fail D8003) never receives it.
     rules = (tmp_path / "rules-rebrew-msvc.cmake").read_text(encoding="utf-8")
-    assert 'set(CMAKE_C_FLAGS_INIT "/Brepro")' in rules
-    assert 'set(CMAKE_C_FLAGS_DEBUG_INIT "/Brepro")' in rules
-    assert 'set(CMAKE_C_FLAGS_RELEASE_INIT "/Brepro")' in rules
+    assert 'CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26"' in rules
+    assert "MINSIZEREL" in rules and "RELWITHDEBINFO" in rules
+    assert 'set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")' in rules
+    assert 'set(CMAKE_C_FLAGS_INIT "/Brepro")' not in rules
 
 
 def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:

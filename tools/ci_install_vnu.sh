@@ -142,7 +142,7 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
       continue
     fi
     mkdir -p -- "${staging}/vnu-runtime-image/bin"
-    tar --no-same-owner --no-same-permissions -xzf "${archive}" -C "${staging}/vnu-runtime-image" --strip-components=3 "${VNU_JAR_MEMBER}"
+    env -u TAR_OPTIONS tar --no-same-owner --no-same-permissions -xzf "${archive}" -C "${staging}/vnu-runtime-image" --strip-components=3 "${VNU_JAR_MEMBER}"
     # The extracted jar must match the in-repo pin before publish: the
     # version string alone does not prove the jar beside the launcher
     # is the jar the verified tarball shipped.

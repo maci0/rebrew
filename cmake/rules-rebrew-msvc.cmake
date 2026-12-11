@@ -2,9 +2,19 @@
 # Reproducibility: /Brepro strips absolute paths and timestamps from
 # objects/PDBs that CMake's MSVC defaults (/Zi, /INCREMENTAL) embed;
 # without it a Debug build from another directory changes the bytes.
-set(CMAKE_C_FLAGS_INIT "/Brepro")
-set(CMAKE_C_FLAGS_DEBUG_INIT "/Brepro")
-set(CMAKE_C_FLAGS_RELEASE_INIT "/Brepro")
+# /Brepro exists only on MSVC 19.26+; every shipped profile is older
+# (msvc-6.0 is the default) and rejects it with D8003, so gate on the
+# stamped CMAKE_C_COMPILER_VERSION like run_toolchain does. All five
+# configs, for C and CXX: an explicit MinSizeRel/RelWithDebInfo build
+# otherwise lost the remap Debug/Release kept.
+if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26")
+  foreach(_rebrew_lang C CXX)
+    set(CMAKE_${_rebrew_lang}_FLAGS_INIT "/Brepro")
+    foreach(_rebrew_config DEBUG RELEASE MINSIZEREL RELWITHDEBINFO)
+      set(CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "/Brepro")
+    endforeach()
+  endforeach()
+endif()
 foreach(rule CREATE_SHARED_LIBRARY CREATE_SHARED_MODULE LINK_EXECUTABLE)
   string(REPLACE "<CMAKE_LINKER>" "<CMAKE_LINKER> build driver link -- /REBREW_TOOLCHAIN:${_rebrew_cmake_profile}"
     CMAKE_C_${rule} "${CMAKE_C_${rule}}")
