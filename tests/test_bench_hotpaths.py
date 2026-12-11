@@ -546,6 +546,41 @@ class TestMeasurement:
         finally:
             pool.shutdown(wait=True)
 
+    def test_measure_refuses_primed_pool_short_handoff(self) -> None:
+        # A ~1 ms spill past the clock read averaged ~0.1 cores over
+        # the old 10 ms settle window -- under the burn share -- so
+        # the handoff timed at ~1/80th of the same burn inline. The
+        # sliced settle probe must refuse it like the long burn above.
+        import queue
+        import threading
+        import time
+
+        jobs: queue.Queue[float | None] = queue.Queue()
+
+        def worker() -> None:
+            while True:
+                seconds = jobs.get()
+                if seconds is None:
+                    return
+                end = time.perf_counter() + seconds
+                while time.perf_counter() < end:
+                    pass
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        time.sleep(0.05)
+
+        def handoff() -> int:
+            jobs.put(0.001)
+            return 42
+
+        try:
+            with pytest.raises(RuntimeError, match="still burning"):
+                bench.measure(handoff, repeat=3)
+        finally:
+            jobs.put(None)
+            thread.join(timeout=5)
+
     def test_native_thread_env_pinned_at_import(self) -> None:
         # Reports claim ``native_threads: 1``; the env vars must hold that
         # value from import, before any workload imports numpy. Set only in

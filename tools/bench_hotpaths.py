@@ -1001,6 +1001,7 @@ def _refuse_unawaited_work(
 #: The poll count bounds the wait when a handed-off burn outlasts it,
 #: and the minimum over the polls taken is the floor either way.
 _SETTLE_SECONDS = 0.01
+_SETTLE_SLICE_SECONDS = 0.001
 _SETTLE_MAX_POLLS = 20
 
 #: A post-read settle rate over the ambient floor by more than this share
@@ -1018,13 +1019,31 @@ def _settle_cpu_rate() -> float:
     The calling thread sleeps, so it burns ~0 CPU itself: any advance is
     a *different* thread still running after the timed clocks stopped.
     Sleeping (not polling) keeps the probe itself out of the figure.
+
+    The rate is the *maximum* per-slice rate over the window, not the
+    window average: a primed-pool handoff that burns ~1 ms past the
+    clock read and then goes idle averaged ~0.1 cores over a 10 ms
+    window (and ~0.2 over its second half), below
+    ``_SETTLE_BURN_SHARE``, so its timed repeat measured at ~1/80th of
+    the same burn inline while the clocks never saw the spill
+    (reproduced). Slicing at 1 ms keeps a still-running worker at ~1
+    core in the slice it occupies -- even a spill straddling a slice
+    boundary holds both neighbours above the share -- while a drained
+    or idle process advances ~0 in every slice. Floor and sample probe
+    identically, so an idle spinner's ambient slice rate cancels the
+    same way on both sides.
     """
-    cpu_start = time.process_time_ns()
-    wall_start = time.perf_counter_ns()
-    time.sleep(_SETTLE_SECONDS)
-    advance = (time.process_time_ns() - cpu_start) / 1e9
-    wall = (time.perf_counter_ns() - wall_start) / 1e9
-    return advance / wall if wall > 0 else 0.0
+    slices = max(1, round(_SETTLE_SECONDS / _SETTLE_SLICE_SECONDS))
+    rate = 0.0
+    for _ in range(slices):
+        cpu_start = time.process_time_ns()
+        wall_start = time.perf_counter_ns()
+        time.sleep(_SETTLE_SLICE_SECONDS)
+        advance = (time.process_time_ns() - cpu_start) / 1e9
+        wall = (time.perf_counter_ns() - wall_start) / 1e9
+        if wall > 0:
+            rate = max(rate, advance / wall)
+    return rate
 
 
 def _settle_floor_rate() -> float:
