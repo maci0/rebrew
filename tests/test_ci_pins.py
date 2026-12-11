@@ -1310,6 +1310,12 @@ class TestCiPins:
         assert text.index('token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"') < text.index(
             "unset GH_TOKEN GITHUB_TOKEN"
         )
+        # Unset must precede every git child, including the local reuse /
+        # primary-sibling rev-parse probes: those never need auth but still
+        # inherit GH_TOKEN into /proc/<pid>/environ if scrubbed only later.
+        assert text.index("unset GH_TOKEN GITHUB_TOKEN") < text.index(
+            'git "${git_safe[@]}" -C "${dest}" rev-parse --is-inside-work-tree'
+        )
         assert text.index("unset GH_TOKEN GITHUB_TOKEN") < text.index("clone --depth 1 --branch")
         assert "core.hooksPath=/dev/null" in text
         assert "core.fsmonitor=" in text
@@ -2741,13 +2747,20 @@ class TestCiPins:
         # panic spans. The wrappers stay pinned empty for the same
         # config-file reason.
         assert "export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=." in text
+        # C path remap matches the Rust one: a Makefile-wide export so a
+        # forgotten recipe cannot embed $(CURDIR) or inherit a caller map.
+        assert "export BUILD_PATH_PREFIX_MAP := $(CURDIR)=." in text
         assert "REBREW_ROOT=$(pwd)" in helper
         assert 'export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."' in helper
+        assert 'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."' in helper
         for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
             assert f"export {name} :=" in text, name
             assert f"export {name}=" in helper, name
         # The helper neutralizes before its sync loop, so no attempt inherits them.
         assert helper.index("export RUSTFLAGS=") < helper.index("uv sync --managed-python")
+        assert helper.index("export BUILD_PATH_PREFIX_MAP=") < helper.index(
+            "uv sync --managed-python"
+        )
 
     def test_every_sync_drops_the_full_ambient_env_list(self) -> None:
         """The sync helper drops every var the Makefile scrubs, no fewer.
@@ -3117,9 +3130,17 @@ class TestCiPins:
         assert "export UV_NO_CONFIG=1" in _ci_uv_sync_text()
         for workflow in (CI_YML, SYNC_YML):
             assert "export UV_NO_CONFIG=1" in _repo_text(workflow)
-        assert (
-            'UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER='
-            in _uv_env_action_text()
+        # Split across lines for the yamllint 120-col gate; every knob
+        # must still appear on the managed-python install env prefix.
+        uv_env = _uv_env_action_text()
+        assert "UV_NO_CONFIG=1 CCACHE_DISABLE=1 SCCACHE_DISABLE=1" in uv_env
+        assert 'RUSTFLAGS="--remap-path-prefix=$PWD=."' in uv_env
+        assert "RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=" in uv_env
+        assert uv_env.index("UV_NO_CONFIG=1") < uv_env.index(
+            'uv python install --managed-python "$PYTHON_VERSION"'
+        )
+        assert uv_env.index('RUSTFLAGS="--remap-path-prefix=$PWD=."') < uv_env.index(
+            'uv python install --managed-python "$PYTHON_VERSION"'
         )
         assert 'UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=' in (
             ROOT / ".pre-commit-config.yaml"

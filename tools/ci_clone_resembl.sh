@@ -11,7 +11,8 @@
 # GITHUB_TOKEN is set, use an Authorization header for authenticated GitHub
 # rate limits. Write it to temporary GIT_CONFIG_GLOBAL under umask 077 to
 # keep the token out of the remote URL, argv (ps/audit logs), and readable
-# temporary files. Unset both variables before invoking git.
+# temporary files. Capture then unset both variables before any git child
+# (including local reuse / primary-sibling rev-parse probes).
 # Disable hooks, fsmonitor, ext:: remotes, and LFS smudge so checkout cannot
 # run programs from the unverified tree. Clone in sibling staging, check SHA,
 # then replace dest. Any failure preserves the existing checkout.
@@ -50,14 +51,44 @@ if ! command -v git >/dev/null 2>&1; then
   exit 1
 fi
 
+# Capture auth then drop the raw token before any git child. The reuse /
+# primary-sibling probes below spawn git for local rev-parse; leaving
+# GH_TOKEN/GITHUB_TOKEN in the environment would expose them via
+# /proc/<pid>/environ (and the fake-git pin test) even though those
+# probes never need network auth. The Authorization header is written
+# to GIT_CONFIG_GLOBAL later, only for the network clone.
+token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+unset GH_TOKEN GITHUB_TOKEN
+
+# Never block the job on an interactive credential prompt (no TTY in CI).
+export GIT_TERMINAL_PROMPT=0
+# git-lfs smudge runs during clone, before the SHA check below. Export
+# before the local probes too so every git child in this script shares
+# the same LFS posture.
+export GIT_LFS_SKIP_SMUDGE=1
+
+# -c outranks repo config and the clone template.  core.hooksPath=/dev/null
+# is not a directory, so git runs no hooks. Apply to every git child
+# below (reuse probes and the network clone), not only the clone loop.
+git_safe=(
+  -c core.fsmonitor=
+  -c core.hooksPath=/dev/null
+  -c protocol.ext.allow=never
+  -c core.sshCommand=ssh
+  -c gpg.program=gpg
+  -c filter.lfs.smudge=
+  -c filter.lfs.process=
+  -c filter.lfs.required=false
+)
+
 # Already installed at the CI pin: skip the network clone. Version alone is
 # no pin (a moved tag can print the same ref); require HEAD == RESEMBL_SHA,
 # matching the post-clone check below and the REUSED-* posture of the
 # biome/bun/vnu helpers. An unreadable or non-git dest falls through to a
 # fresh clone rather than reading as a warm hit.
 if [[ -e "${dest}" || -L "${dest}" ]]; then
-  if git -C "${dest}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    have_sha="$(git -C "${dest}" rev-parse HEAD 2>/dev/null || true)"
+  if git "${git_safe[@]}" -C "${dest}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    have_sha="$(git "${git_safe[@]}" -C "${dest}" rev-parse HEAD 2>/dev/null || true)"
     if [[ "${have_sha}" == "${want_sha}" ]]; then
       echo "REUSED-resembl: ${ref} at ${want_sha} already at ${dest}; clone skipped"
       exit 0
@@ -72,9 +103,9 @@ fi
 # suggest via RESEMBL_DIR, and what the documented `make clone-resembl` step
 # must do when followed literally.
 if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
-  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  common="$(git "${git_safe[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   if [[ -z "${common}" ]]; then
-    common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+    common="$(git "${git_safe[@]}" rev-parse --git-common-dir 2>/dev/null || true)"
     if [[ -n "${common}" && "${common}" != /* ]]; then
       # CDPATH='' (not CDPATH=): shellcheck SC1007 under enable=all.
       common="$(CDPATH='' cd -- "${common}" && pwd)"
@@ -93,7 +124,7 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
     dest_base="$(basename -- "${dest}")"
     dest_abs="$(CDPATH='' cd -- "${dest_dir}" && pwd)/${dest_base}"
     if [[ "${candidate}" != "${dest_abs}" && -e "${candidate}/pyproject.toml" ]]; then
-      head_sha="$(git -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
+      head_sha="$(git "${git_safe[@]}" -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
       if [[ "${head_sha}" == "${want_sha}" ]]; then
         link_dir="$(dirname -- "${dest}")"
         mkdir -p -- "${link_dir}"
@@ -106,24 +137,6 @@ if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
     fi
   fi
 fi
-
-# Never block the job on an interactive credential prompt (no TTY in CI).
-export GIT_TERMINAL_PROMPT=0
-# git-lfs smudge runs during clone, before the SHA check below.
-export GIT_LFS_SKIP_SMUDGE=1
-
-# -c outranks repo config and the clone template.  core.hooksPath=/dev/null
-# is not a directory, so git runs no hooks.
-git_safe=(
-  -c core.fsmonitor=
-  -c core.hooksPath=/dev/null
-  -c protocol.ext.allow=never
-  -c core.sshCommand=ssh
-  -c gpg.program=gpg
-  -c filter.lfs.smudge=
-  -c filter.lfs.process=
-  -c filter.lfs.required=false
-)
 
 # Clone into a sibling so exhausted retries preserve dest and an accepted
 # checkout can be renamed into place. mktemp -d, not a predictable
@@ -162,10 +175,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-# Drop the raw token before any child.  /proc/<pid>/environ would otherwise
-# show it to every process git starts.
-unset GH_TOKEN GITHUB_TOKEN
 if [[ -n "${token}" ]]; then
   # basic = base64("x-access-token:<token>"); tr strips the 76-col wrap base64
   # may add on some platforms (no -w0 on macOS/BSD).

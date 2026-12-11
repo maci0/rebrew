@@ -252,6 +252,13 @@ export UV_NO_CONFIG := 1
 export RUSTFLAGS := --remap-path-prefix=$(CURDIR)=.
 export RUSTC_WRAPPER :=
 export RUSTC_WORKSPACE_WRAPPER :=
+# Same path-remap posture for C (and any tool that honors
+# BUILD_PATH_PREFIX_MAP): without a Makefile-wide pin, a forgotten
+# recipe inherits the caller's map or embeds $(CURDIR) in objects under
+# one uv/ccache key. Per-recipe `BUILD_PATH_PREFIX_MAP=$(CURDIR)=.`
+# lines stay as belt-and-suspenders; `make -C` re-parses so a
+# build-repro tree gets its own CURDIR, not the parent's.
+export BUILD_PATH_PREFIX_MAP := $(CURDIR)=.
 # Rustup honors an ambient RUSTUP_TOOLCHAIN over rust-toolchain.toml and
 # `rustup default`, and auto-installs a missing channel it names. Pin the
 # selection to RUST_VERSION and forbid the fetch here, so every recipe
