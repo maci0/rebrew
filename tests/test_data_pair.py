@@ -68,6 +68,37 @@ def _seed_data(cfg: ProjectConfig, address: int) -> None:
     )
 
 
+@pytest.mark.parametrize("bad_size", [12.9, True])
+def test_pair_rejects_truncated_float_or_bool_function_size(
+    targets, monkeypatch: pytest.MonkeyPatch, bad_size: object
+) -> None:
+    # Without --size, a corrupt float/bool function size must not truncate
+    # (12.9 -> 12) or invent size 1 (True) for the extract window.
+    cfg_a, va_a, _ = targets["A"]
+    _, va_b, _ = targets["B"]
+    monkeypatch.setattr(
+        "rebrew.metadata.functions.load_metadata",
+        lambda *_a, **_k: {(cfg_a.module, va_a): {"size": bad_size, "symbol": "f"}},
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "data",
+            "pair",
+            hex(va_a),
+            hex(va_b),
+            "--from",
+            "A",
+            "--target",
+            "B",
+            "--json",
+        ],
+    )
+    assert result.exit_code != 0, result.output or repr(result.exception)
+    combined = f"{result.output}{result.exception or ''}".lower()
+    assert "no size" in combined or "pass --size" in combined
+
+
 @pytest.mark.parametrize("existing", ["A", "B"])
 def test_pair_writes_the_missing_row_to_its_target_store(targets, existing: str) -> None:
     other = "B" if existing == "A" else "A"

@@ -69,17 +69,22 @@ def pair(
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
     from rebrew.metadata.data import DATA_METADATA_FILENAME, record_data_rows
     from rebrew.metadata.functions import load_metadata
-    from rebrew.utils import parse_int_literal
+    from rebrew.utils import parse_int_literal, try_parse_int
 
     cfg_b = require_config(target=target, json_mode=json_output)
     cfg_a = require_config(target=from_target, json_mode=json_output)
     a_va, b_va = parse_int_literal(va_a), parse_int_literal(va_b)
     mod_a, mod_b = target_module(cfg_a), target_module(cfg_b)
     if size is None:
-        size = int(
-            load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)
-            .get((mod_a, a_va), {})
-            .get("size")
+        # try_parse_int: bare int() truncates a hand-edited float size
+        # (12.9 -> 12) onto a shorter extract, and invents size 1 from bool.
+        size = (
+            try_parse_int(
+                load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)
+                .get((mod_a, a_va), {})
+                .get("size")
+                or 0
+            )
             or 0
         )
     if size <= 0:

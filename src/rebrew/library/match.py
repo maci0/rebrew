@@ -1106,8 +1106,15 @@ def main(
 
         size = native_sizes(cfg).get(va_int, 0)
         if not size:
-            size = int(
-                (get_entry(cfg.metadata_dir, va_int, target_module(cfg)) or {}).get("size") or 0
+            # try_parse_int: bare int() truncates a hand-edited float size
+            # (12.9 -> 12) and invents size 1 from bool True.
+            from rebrew.utils import try_parse_int
+
+            size = (
+                try_parse_int(
+                    (get_entry(cfg.metadata_dir, va_int, target_module(cfg)) or {}).get("size") or 0
+                )
+                or 0
             )
         if not size:
             error_exit(

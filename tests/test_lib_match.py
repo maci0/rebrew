@@ -348,6 +348,27 @@ class TestLibMatch:
         assert res.exit_code == 1, res.output
         assert "_mylibfn" in res.output
 
+    def test_va_rejects_truncated_float_metadata_size(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Inventory absent; metadata size 12.9 must not truncate to 12 and
+        # extract a shorter body (false archive match / wrong mismatch).
+        import rebrew.library.match as lm
+        from rebrew.library.match import app
+
+        pe_path, lib_path, va = _write_project(tmp_path)
+        (tmp_path / "reversed" / "function_structure.json").unlink()
+        _mock_cfg(tmp_path, pe_path, monkeypatch)
+        monkeypatch.setattr(lm, "native_sizes", lambda _cfg: {})
+        monkeypatch.setattr(
+            "rebrew.metadata.functions.get_entry",
+            lambda *_a, **_k: {"size": 12.9},
+        )
+        res = CliRunner().invoke(app, ["--lib", str(lib_path), "--va", f"0x{va:x}", "--json"])
+        assert res.exit_code == 2, res.output
+        combined = f"{res.output}{res.exception or ''}".lower()
+        assert "no native extent" in combined or "extent" in combined
+
     @pytest.mark.parametrize("ambiguous", [False, True])
     def test_address_only_native_match_needs_no_source_claim(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ambiguous: bool

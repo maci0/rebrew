@@ -1817,7 +1817,13 @@ def generate_stubs(
         for name, size in bss_arrays:
             if not is_safe_c_ident(name):
                 continue
-            lines.append(f"char {name}[0x{int(size):x}] = {{0}};")
+            # try_parse_int: bare int() truncates a raw-mapping float size
+            # (12.9 -> 12) and invents 1 from bool True; file loads already
+            # reject those via _is_count.
+            parsed_size = try_parse_int(size)
+            if parsed_size is None or parsed_size < 0:
+                continue
+            lines.append(f"char {name}[0x{parsed_size:x}] = {{0}};")
         lines.append("")
 
     if bss_tail > 0:
