@@ -754,6 +754,9 @@ python-platform = "all"
 extra-paths = ["tests"]
 
 [tool.ty.analysis]
+# ty suppressions are `# ty: ignore[...]` only. `# type: ignore` must not
+# silence ty diagnostics (verified tree-clean with this flag, 2026-12).
+respect-type-ignore-comments = false
 # Optional fuzz/peer environments and external libraries without stubs.
 allowed-unresolved-imports = [
     "angr.**", "atheris", "binsync.**", "brotli.**", "capstone.**", "diskcache.**",
