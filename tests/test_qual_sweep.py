@@ -295,6 +295,92 @@ class TestWinnerIsIndependentOfThreadOrder:
         assert serial_payload["best_matched"] == 90.0
         assert "volatile int a;" in serial_text and "volatile int b;" in serial_text
 
+    def test_banded_sweep_runs_every_candidate_once_for_odd_counts(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Each candidate scores exactly once under a wider pool than the list.
+
+        Odd declaration counts (1, 3, 5) with ``jobs=4``: a silent serial
+        fallback compares the one-worker path with itself, and a dropped or
+        doubled submit can still converge with no moves. Record every
+        candidate temp name; the banded multiset must equal the one-worker
+        multiset and the expected ``{sym}_{k}_volatile.c`` names, and the
+        banded run must really use worker threads when more than one
+        candidate exists. A planted drop of the first name must fail the
+        compare.
+        """
+        from rebrew.utils import filename_component
+
+        main_thread = threading.get_ident()
+        sym = filename_component("_demo@4")
+        for n_decls in (1, 3, 5):
+            decls = "\n".join(f"\tint v{i};" for i in range(n_decls))
+            fixture = SourceFixture(
+                "/* ADDRESS: DEMO 0x10001000 */\nint demo(int arg)\n{\n"
+                + decls
+                + "\n\treturn arg;\n}\n",
+                {"DEMO.0x10001000": {"kind": "FUNCTION"}},
+            )
+            # Decl units sit after the signature unit (index 0), matching the
+            # golden pin in ``test_parallel_sweep_picks_same_winner_as_serial``.
+            expected = [f"{sym}_{k}_volatile.c" for k in range(1, n_decls + 1)]
+            scored: list[str] = []
+            worker_threads: set[int] = set()
+            lock = threading.Lock()
+            src_holder: list[Path] = []
+
+            def score(cfg: object, path: Path, *args: object) -> tuple[float, int]:
+                with lock:
+                    worker_threads.add(threading.get_ident())
+                    if src_holder and path.resolve() != src_holder[0].resolve():
+                        scored.append(path.name)
+                # Never improve on the baseline: one round, every candidate.
+                return (10.0, 12)
+
+            snapshots: dict[int, list[str]] = {}
+            for jobs in (1, 4):
+                scored.clear()
+                worker_threads.clear()
+                src = tmp_path / f"demo_{n_decls}_j{jobs}.c"
+                write_source(src, fixture, encoding="utf-8")
+                src_holder[:] = [src]
+                cfg = SimpleNamespace(root=tmp_path)
+                sel = SimpleNamespace(symbol="_demo@4", size=12)
+                monkeypatch.setattr(
+                    rebrew.matching.qual_sweep, "require_config", lambda **k: cfg
+                )
+                monkeypatch.setattr(
+                    rebrew.matching.qual_sweep,
+                    "select_annotation",
+                    lambda *a, _src=src, _sel=sel, **k: (_src, _sel, 0x10001000),
+                )
+                monkeypatch.setattr(
+                    rebrew.matching.qual_sweep,
+                    "resolve_compile_overrides",
+                    lambda *a, **k: ("msvc-6.0", "/O2"),
+                )
+                monkeypatch.setattr(rebrew.matching.qual_sweep, "score_fn", score)
+                main(
+                    source=str(src),
+                    va=None,
+                    symbol=None,
+                    rounds=1,
+                    jobs=jobs,
+                    dry_run=False,
+                    json_output=True,
+                    target=None,
+                )
+                snapshots[jobs] = list(scored)
+                if jobs > 1 and n_decls > 1:
+                    assert worker_threads - {main_thread}, (
+                        "banded sweep never scored off the main thread"
+                    )
+
+            assert sorted(snapshots[4]) == sorted(snapshots[1]) == sorted(expected)
+            assert len(snapshots[4]) == n_decls
+            # Planted fault: dropping the first serial name must fail equality.
+            assert snapshots[4] != snapshots[1][1:]
+
     def test_interrupted_sweep_restores_the_source(self, monkeypatch, tmp_path) -> None:
         """A round writes its winner straight into the project .c. An
         interrupt partway through used to leave a partially swept
