@@ -14,6 +14,7 @@ lazy from typing import Any
 import pytest
 
 from tools import bench_source_scans as scans
+from tools.bench_hotpaths import runner_fingerprint
 
 
 def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -333,14 +334,11 @@ def test_main_compare_refuses_other_build_mode(
     # benchmark_sha256 and a workloads map; its build_mode must reach that
     # validator at the top level, or an optimized baseline compares as a
     # speedup against a standard run (and vice versa).
-    import hashlib
     import json as json_mod
     import platform
 
     _pin_fixed_hash_seed(monkeypatch)
-    _fp = hashlib.sha256()
-    _fp.update(Path(scans.__file__).read_bytes())
-    _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    runner_sha256 = runner_fingerprint(Path(scans.__file__))
     baseline = {
         "case": "struct_scan",
         "build_mode": "optimized" if scans.BUILD_MODE == "standard" else "standard",
@@ -352,7 +350,7 @@ def test_main_compare_refuses_other_build_mode(
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": "0" * 64,
-        "runner_sha256": _fp.hexdigest(),
+        "runner_sha256": runner_sha256,
         "cpu_seconds": 0.001,
         "wall_seconds": 0.001,
         "cpu_samples": [0.001, 0.001, 0.001],
@@ -374,14 +372,11 @@ def test_main_compare_refuses_wrong_output_before_timing(
     # before timing anything, as the perf10 runners do; without the pin
     # the shared validator skipped it and the refusal came only after a
     # full timed run.
-    import hashlib
     import json as json_mod
     import platform
 
     _pin_fixed_hash_seed(monkeypatch)
-    _fp = hashlib.sha256()
-    _fp.update(Path(scans.__file__).read_bytes())
-    _fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    runner_sha256 = runner_fingerprint(Path(scans.__file__))
     baseline = {
         "case": "struct_scan",
         "build_mode": scans.BUILD_MODE,
@@ -393,7 +388,7 @@ def test_main_compare_refuses_wrong_output_before_timing(
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": "0" * 64,
-        "runner_sha256": _fp.hexdigest(),
+        "runner_sha256": runner_sha256,
         "cpu_seconds": 0.001,
         "wall_seconds": 0.001,
         "cpu_samples": [0.001, 0.001, 0.001],
@@ -423,7 +418,6 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     # Planted slowdown end to end: baseline tight at 1s, timed side
     # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
     # its verdict to exit 0 would pass a doubled median unseen.
-    import hashlib
     import json as _json
     import platform as _platform
     import statistics as _st
@@ -448,9 +442,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "child_cpu_samples": [0.0] * len(tight_new),
         }
 
-    fp = hashlib.sha256()
-    fp.update(Path(scans.__file__).read_bytes())
-    fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    runner_sha256 = runner_fingerprint(Path(scans.__file__))
     baseline = {
         "case": "struct_scan",
         "build_mode": scans.BUILD_MODE,
@@ -462,7 +454,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": output,
-        "runner_sha256": fp.hexdigest(),
+        "runner_sha256": runner_sha256,
         "cpu_seconds": 1.0,
         "wall_seconds": 1.0,
         "cpu_samples": tight_old,
@@ -484,7 +476,6 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
     # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
     # wiring its wall median/samples to the CPU values passes it while a
     # wall-only regression reads inconclusive (exit 0). Pin the veto here.
-    import hashlib
     import json as _json
     import platform as _platform
 
@@ -508,9 +499,7 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
             "child_cpu_samples": [0.0] * len(tight_wall),
         }
 
-    fp = hashlib.sha256()
-    fp.update(Path(scans.__file__).read_bytes())
-    fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    runner_sha256 = runner_fingerprint(Path(scans.__file__))
     baseline = {
         "case": "struct_scan",
         "build_mode": scans.BUILD_MODE,
@@ -522,7 +511,7 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
         "clock": scans.CLOCK,
         "child_cpu_counted": scans._child_cpu_counted(),
         "output_sha256": output,
-        "runner_sha256": fp.hexdigest(),
+        "runner_sha256": runner_sha256,
         "cpu_seconds": 1.0,
         "wall_seconds": 1.0,
         "cpu_samples": tight_old,

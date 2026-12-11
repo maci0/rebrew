@@ -32,7 +32,7 @@ lazy from collections.abc import Mapping
 
 import pytest
 from collect_inventory import start_collect_only
-from parse_util import package_py_files, package_py_text
+from parse_util import package_py_files, package_py_text, read_test_file
 from session_cache import build_once
 from stmt_walk import iter_statements
 
@@ -742,7 +742,7 @@ _GATE_HELPERS = frozenset({"importorskip", "find_spec"})
 @cache
 def _gated_module_names(path: Path) -> frozenset[str]:
     """Module names *path* gates tests on, from ``importorskip``/``find_spec`` literals."""
-    text = path.read_text(encoding="utf-8")
+    text = read_test_file(path)
     if not any(helper in text for helper in _GATE_HELPERS):
         return frozenset()
     found: set[str] = set()
@@ -902,7 +902,7 @@ class TestCollectedTestFiles:
         for path in _tests_py_files():
             if path.name.startswith("test_") or path.name.endswith("_test.py"):
                 continue
-            tree = ast.parse(package_py_text(path), filename=str(path))
+            tree = ast.parse(read_test_file(path), filename=str(path))
             for node in tree.body:
                 if isinstance(
                     node, (ast.FunctionDef, ast.AsyncFunctionDef)

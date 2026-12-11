@@ -12,6 +12,7 @@ from source_util import write_source
 
 from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
+from tools.bench_hotpaths import runner_fingerprint
 lazy from rebrew.config import ProjectConfig
 
 
@@ -107,7 +108,6 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     # Planted slowdown: baseline tight at 1s, current row tight at 2s.
     # ``--compare`` must exit 1, or a doubled median passes unseen. This
     # runner shares the hotpaths verdict code but wires its own exit path.
-    import hashlib
     import platform as _platform
 
     tight_old = [0.9, 1.0, 1.1]
@@ -126,11 +126,9 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
 
     monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
     monkeypatch.setattr(bench, "EXPECTED_DIGEST", {"depgraph_build": output})
-    fp = hashlib.sha256()
-    fp.update(Path(bench.__file__ or "").read_bytes())
-    fp.update(Path(bench.__file__ or "").with_name("bench_hotpaths.py").read_bytes())
+    benchmark_sha256 = runner_fingerprint(Path(bench.__file__ or ""))
     baseline = {
-        "benchmark_sha256": fp.hexdigest(),
+        "benchmark_sha256": benchmark_sha256,
         "build_mode": bench.BUILD_MODE,
         "native_threads": 1,
         "hash_randomization": bench.HASH_RANDOMIZATION,
@@ -163,7 +161,6 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
     # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
     # wiring its wall verdict keys to the CPU values passes it while a
     # wall-only regression reads inconclusive (exit 0). Pin the veto here.
-    import hashlib
     import platform as _platform
 
     tight_old = [0.9, 1.0, 1.1]
@@ -182,11 +179,9 @@ def test_main_compare_exits_nonzero_on_wall_only_slowdown(
 
     monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
     monkeypatch.setattr(bench, "EXPECTED_DIGEST", {"depgraph_build": output})
-    fp = hashlib.sha256()
-    fp.update(Path(bench.__file__ or "").read_bytes())
-    fp.update(Path(bench.__file__ or "").with_name("bench_hotpaths.py").read_bytes())
+    benchmark_sha256 = runner_fingerprint(Path(bench.__file__ or ""))
     baseline = {
-        "benchmark_sha256": fp.hexdigest(),
+        "benchmark_sha256": benchmark_sha256,
         "build_mode": bench.BUILD_MODE,
         "native_threads": 1,
         "hash_randomization": bench.HASH_RANDOMIZATION,

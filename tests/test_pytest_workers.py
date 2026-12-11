@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from parse_util import read_test_file
 from pytest_ansi_env import (
     _selection_paths,
     _warn_missing_test_extras,
@@ -337,7 +338,7 @@ class TestMissingExtrasWarning:
         for path in discover_test_files(_ROOT / "tests"):
             if path.name == Path(__file__).name:
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = read_test_file(path)
             for module in probe.findall(text):
                 expected[module].add(path.stem)
             if "importorskip" not in text:

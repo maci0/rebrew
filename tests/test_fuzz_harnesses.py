@@ -24,6 +24,7 @@ lazy from collections.abc import Callable
 from fuzz_harness import load_harness
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from parse_util import read_test_file
 
 if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_arch_coff import TestOneInput as _ArchCoff
@@ -201,12 +202,15 @@ def test_every_fuzz_harness_has_a_collected_driver() -> None:
 
     driven: set[str] = set()
     for path in discover_test_files(here):
-        text = path.read_text(encoding="utf-8")
-        # One membership sweep per file, not per stem: the old form rescanned
-        # the whole text once for each of the ~50 harness stems.
+        text = read_test_file(path)
+        # One pass per file over the remaining stems: the quoted-name and
+        # import forms are matched against the text once, not per stem.
+        remaining = harnesses - driven
+        if not remaining:
+            break
         driven.update(
             stem
-            for stem in harnesses - driven
+            for stem in remaining
             if f'"{stem}"' in text or f"from {stem} import" in text
         )
     missing = sorted(harnesses - driven)

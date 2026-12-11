@@ -64,3 +64,14 @@ def package_py_files(root: Path = _PACKAGE_ROOT) -> tuple[Path, ...]:
 def package_py_text(path: Path) -> str:
     """Body of one packaged ``*.py`` file; whole-tree scans read each once."""
     return path.read_text(encoding="utf-8")
+
+
+@cache
+def read_test_file(path: Path) -> str:
+    """Body of one ``tests/*.py`` file; whole-tree test scans read each once.
+
+    The collection/gate audits (package metadata, pytest workers, fuzz
+    harnesses) each re-read all ~535 test files; in one process the tree
+    is immutable between them, so one read serves every audit.
+    """
+    return path.read_text(encoding="utf-8")
