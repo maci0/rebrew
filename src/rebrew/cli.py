@@ -674,6 +674,18 @@ _invocation_no_input = False
 #: thread formats help/errors first).
 _invocation_lock = threading.Lock()
 
+
+def _help_unknown_is_json_invocation() -> bool:
+    """Whether the recorded unknown-command help error asked for JSON.
+
+    The pair is published and read under :data:`_invocation_lock` like every
+    other invocation global: two in-process invocations (ops server worker
+    threads) must not read one invocation's flag with the other's choice.
+    """
+    with _invocation_lock:
+        return _invocation_help_unknown and _invocation_help_choice == "json"
+
+
 #: Message of the envelope :func:`run_cli` appends when a JSON-mode command
 #: exits :data:`EXIT_ERROR` after reporting its cause only on stdout.
 _UNREPORTED_FAILURE = "command failed; the JSON document on stdout names the cause"
@@ -825,9 +837,7 @@ def _configure_rich_utils() -> None:
         if not getattr(original_rich, "_rebrew_hook", False):
 
             def rich_show(self: Any) -> None:
-                if json_mode_active(getattr(self, "ctx", None)) or (
-                    _invocation_help_unknown and _invocation_help_choice == "json"
-                ):
+                if json_mode_active(getattr(self, "ctx", None)) or _help_unknown_is_json_invocation():
                     click_mod = sys.modules.get("click.exceptions")
                     click_usage = getattr(click_mod, "UsageError", None) if click_mod else None
                     is_usage = isinstance(self, _TyperUsageError) or (
@@ -862,9 +872,7 @@ def _install_click_error_hook() -> None:
 
     def _make_show(original: Any, usage_original: Any, usage_error: type[Any]) -> Any:
         def show(self: Any, file: Any = None) -> None:
-            if json_mode_active(getattr(self, "ctx", None)) or (
-                _invocation_help_unknown and _invocation_help_choice == "json"
-            ):
+            if json_mode_active(getattr(self, "ctx", None)) or _help_unknown_is_json_invocation():
                 kind = "usage" if isinstance(self, usage_error) else "failure"
                 _write_error(kind, self.format_message(), "")
                 return
@@ -1470,11 +1478,15 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
                 if token in children:
                     return args[index:]
                 global _invocation_help_choice, _invocation_help_unknown
-                _invocation_help_unknown = True
                 # Resolve the format now, from the ctx chain plus the
                 # argv scan, before capture clobbers it: ``text`` stays
                 # text, an explicit ``-o json``/``--json`` becomes JSON.
-                _invocation_help_choice = "json" if _help_unknown_is_json(ctx, args) else "text"
+                # Publish the pair under the invocation lock (see
+                # _help_unknown_is_json_invocation).
+                choice = "json" if _help_unknown_is_json(ctx, args) else "text"
+                with _invocation_lock:
+                    _invocation_help_unknown = True
+                    _invocation_help_choice = choice
                 raise TyperUsageError(_unknown_command_message(cmd, token), ctx)
     return [args[help_index]]
 
