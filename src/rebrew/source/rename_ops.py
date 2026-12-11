@@ -603,7 +603,9 @@ class _Project:
             if self._paths_by_stored is None:
                 self._paths_by_stored = {}
                 for path in self.paths:
-                    self._paths_by_stored.setdefault(self.stored_file(path).replace("\\", "/"), path)
+                    self._paths_by_stored.setdefault(
+                        self.stored_file(path).replace("\\", "/"), path
+                    )
             return self._paths_by_stored.get(stored.replace("\\", "/"))
 
     def modules(self, path: Path) -> frozenset[str] | None:
