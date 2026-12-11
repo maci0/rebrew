@@ -88,8 +88,9 @@ REBREW_ROOT=$(pwd)
 export RUSTFLAGS="--remap-path-prefix=${REBREW_ROOT}=."
 export RUSTC_WRAPPER=
 export RUSTC_WORKSPACE_WRAPPER=
+export RUSTDOCFLAGS=
 unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL
-unset RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
+unset RUSTC RUSTDOC RUSTDOCFLAGS CARGO_HOME RUSTUP_HOME
 
 # Same ownership for the uv/Python/git/C families the Makefile scrubs
 # everywhere else (tests/test_ci_pins.py holds the lists equal): CI
@@ -138,7 +139,7 @@ unset UV_NO_GROUP UV_NO_INSTALL_LOCAL UV_NO_INSTALL_PROJECT
 unset UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OFFLINE
 unset UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND
 unset UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS
-unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
+unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE UV_TOOL_DIR
 
 # Pin the reproducible-build environment like every Makefile artifact
 # recipe (`make setup` passes it caller-side; direct CI steps do not):

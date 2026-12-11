@@ -841,7 +841,7 @@ jobs:
           unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
           unset TARGET_CC TARGET_CXX TARGET_AR HOST_CC HOST_CXX HOST_AR CMAKE_ARGS
           unset CARGO_ENCODED_RUSTFLAGS
-          unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
+          unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC RUSTDOCFLAGS CARGO_HOME RUSTUP_HOME
           for _v in "${!CARGO_PROFILE_@}"; do unset "${_v}"; done
           unset PYTHONPATH PYTHONHOME PYTHONSTARTUP
           unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
@@ -864,7 +864,7 @@ jobs:
           unset UV_NO_INSTALL_WORKSPACE UV_NO_PROGRESS UV_NO_PROJECT UV_NO_SYNC UV_OFFLINE
           unset UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND
           unset UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS
-          unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
+          unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE UV_TOOL_DIR
           export UV_NO_CONFIG=1  # pin off uv.toml discovery (see Makefile)
           export CCACHE_DISABLE=1 SCCACHE_DISABLE=1
           export ZERO_AR_DATE=1
@@ -872,6 +872,7 @@ jobs:
           export RUSTFLAGS="--remap-path-prefix=$PWD=."
           export RUSTC_WRAPPER=
           export RUSTC_WORKSPACE_WRAPPER=
+          export RUSTDOCFLAGS=
           uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
