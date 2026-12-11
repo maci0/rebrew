@@ -2673,9 +2673,7 @@ class TestClipSpan:
         vas = list(range(0, 9000, 2))
         sizes = [10] * len(vas)
         want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
-        with utils._NUMPY_PROBE_LOCK:
-            utils._NUMPY_CHECKED = False
-            utils._NUMPY_MOD = None
+        utils.restore_numpy_module_state((False, None))
         errors: list[BaseException] = []
         errors_lock = threading.Lock()
 
@@ -2691,13 +2689,14 @@ class TestClipSpan:
             thread.start()
         join_all(threads)
         assert errors == []
-        assert utils._NUMPY_CHECKED is True
+        checked, mod = utils.numpy_module_state()
+        assert checked is True
         try:
             import numpy as np
         except ImportError:
-            assert utils._NUMPY_MOD is None
+            assert mod is None
         else:
-            assert utils._NUMPY_MOD is np
+            assert mod is np
 
 
 class TestMergedSpanBytes:

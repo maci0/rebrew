@@ -277,7 +277,9 @@ class TestJsonRequested:
 
         result = CliRunner().invoke(app, ["-o", "json", "test", "--cflags", "--json"])
         assert result.exit_code == 2
-        assert json.loads(result.stderr.strip().splitlines()[-1])["error"]["kind"] == "failure"
+        # ``--cflags`` with no value is a click UsageError, so the JSON
+        # envelope kind is ``usage`` (cli.py error hook), not ``failure``.
+        assert json.loads(result.stderr.strip().splitlines()[-1])["error"]["kind"] == "usage"
 
     def test_usage_error_does_not_append_a_json_envelope(self) -> None:
         import subprocess

@@ -129,7 +129,7 @@ rebrew test src/game/fcn_00401000.c
 | `NEAR_MATCHING` | Use `rebrew diff <file>` and `rebrew diagnose near <file>` to find byte and instruction differences. |
 | `STUB` or `SIZE_MISMATCH` | Recheck the control flow and compare the compiled and original lengths. |
 | `COMPILE_ERROR` or `NOT_RUN` | Read the diagnostics. Use `rebrew doctor` to check the configured compiler and runtime. |
-| `EXTRACT_ERROR` | Use the diagnostic to check the VA, size, and bound symbol. |
+| `EXTRACT_ERROR`, `MISSING_SIZE`, `MISSING_FILE`, `INVALID_VA`, or `INTERNAL_ERROR` | Use the diagnostic to check the VA, size, and bound symbol. |
 
 Edit and retest. If the remaining difference looks like a compiler option, try
 `rebrew match flags <file>`; to search source variants, `rebrew match run

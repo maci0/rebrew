@@ -137,14 +137,18 @@ class TestNeComparison:
         The existing parametrized cases run whichever lane the probe
         selected (numpy here), so they never prove the fallback agrees,
         and a chunk-seam fault in the vector lane would only surface on
-        a machine whose probe cached the other lane.  Seeding the probe
-        cache forces each lane on every run; mismatched lengths exercise
+        a machine whose probe cached the other lane.  ``set_numpy_module``
+        forces each lane on every run; mismatched lengths exercise
         the ``min`` tail and a seam flip pins the chunk boundary.
         """
         import random
 
         import rebrew.utils as utils
         from rebrew.utils import same_byte_count
+
+        saved = utils.numpy_module_state()
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", saved[0], raising=False)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", saved[1], raising=False)
 
         rng = random.Random(23)
         left = rng.randbytes(2000)
@@ -156,18 +160,19 @@ class TestNeComparison:
         longer = right + b"extra"
         want_longer = sum(x == y for x, y in zip(left, longer, strict=False))
 
-        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
-        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
-        assert utils._NUMPY_MOD is None
+        utils.set_numpy_module(None)
+        assert utils.numpy_module_state() == (True, None)
         assert same_byte_count(left, right) == want
         assert same_byte_count(left, longer) == want_longer
 
         import numpy as np
 
-        monkeypatch.setattr(utils, "_NUMPY_MOD", np)
-        assert utils._NUMPY_MOD is np
+        utils.set_numpy_module(np)
+        assert utils.numpy_module() is np
         assert same_byte_count(left, right) == want
         assert same_byte_count(left, longer) == want_longer
+        # ``monkeypatch`` restores the raw pair at teardown; the public
+        # setter above already proved the lane switch without touching it.
 
     def test_empty_image_and_short_batch_never_match(self) -> None:
         """An empty image indexes nothing; a data batch shorter than the

@@ -36,8 +36,8 @@ groups its commonly used helpers by purpose.
   ``rel_display_path``
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
   so target strings are scrubbed once and for all), ``BYTES_PER_MIB``,
-  ``clip_span``,
-  ``merged_span_bytes``, ``same_byte_count``, ``numpy_module``, ``floor_pct``, ``close_response``, ``decode_http_body``,
+  ``clip_span`` / ``clip_spans_batch``,
+  ``merged_span_bytes``, ``same_byte_count``, ``numpy_module`` / ``set_numpy_module`` / ``numpy_module_state`` / ``restore_numpy_module_state``, ``floor_pct``, ``close_response``, ``decode_http_body``,
   ``retry_backoff_delay``, ``retry_log_detail``
   (plus ``RETRYABLE_HTTP_STATUS``, ``RETRY_LOG_MESSAGE_CHARS``)
 
@@ -134,8 +134,39 @@ def publish_process_env(updates: dict[str, str]) -> None:
 #: publishing the flag before the module (or racing two probes) would leave
 #: a peer on the pure-Python lane for the process life, and an unlocked
 #: check-then-read of the pair has the same failure under free-threading.
-#: Tests may preset the pair to force a lane.
+#: Tests preset the pair through :func:`set_numpy_module` to force a lane.
 _NUMPY_PROBE_LOCK = threading.Lock()
+
+
+def set_numpy_module(mod: Any) -> None:
+    """Preset the cached numpy probe result (``None`` forces the pure-Python lane).
+
+    Tests use this to pin a lane without importing numpy; production code
+    reads through :func:`numpy_module`.
+    """
+    global _NUMPY_CHECKED, _NUMPY_MOD
+    with _NUMPY_PROBE_LOCK:
+        _NUMPY_CHECKED = True
+        _NUMPY_MOD = mod
+
+
+def numpy_module_state() -> tuple[bool, Any]:
+    """Return ``(checked, module)`` for the cached probe, read under the probe lock.
+
+    Callers that preset the probe for a lane-pinned run save this pair and
+    restore it with :func:`restore_numpy_module_state`.
+    """
+    with _NUMPY_PROBE_LOCK:
+        return (_NUMPY_CHECKED, _NUMPY_MOD)
+
+
+def restore_numpy_module_state(state: tuple[bool, Any]) -> None:
+    """Restore a pair saved by :func:`numpy_module_state`, unchecked included."""
+    global _NUMPY_CHECKED, _NUMPY_MOD
+    checked, mod = state
+    with _NUMPY_PROBE_LOCK:
+        _NUMPY_CHECKED = checked
+        _NUMPY_MOD = mod
 
 
 def numpy_module() -> Any:

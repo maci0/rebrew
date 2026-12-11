@@ -493,7 +493,7 @@ def _invocation_value_names(ctx: TyperContext | None) -> set[str]:
 _OUTPUT_FORMAT_CHOICES = frozenset({"auto", "text", "json"})
 
 #: Short flags click accepts bundled in one token (``-vq``, ``-vojson``).
-_GLOBAL_SHORT_FLAGS = frozenset("vqhV")
+GLOBAL_SHORT_FLAGS = frozenset("vqhV")
 
 
 def bundled_short(token: str) -> tuple[bool, str | None, bool]:
@@ -517,7 +517,7 @@ def bundled_short(token: str) -> tuple[bool, str | None, bool]:
             else:
                 consumes_next = True
             break
-        if char not in _GLOBAL_SHORT_FLAGS:
+        if char not in GLOBAL_SHORT_FLAGS:
             return (False, None, False)
         if char in "hV":
             break
@@ -2818,6 +2818,7 @@ __all__ = [
     "EXIT_OK",
     "EXIT_SIGPIPE",
     "EXPECTED_DIGEST_HELP",
+    "GLOBAL_SHORT_FLAGS",
     "JOBS_HELP",
     "LINK_MAP_HELP",
     "MIN_STRING_LEN_HELP",

@@ -24,7 +24,13 @@ lazy from rich.text import Text
 
 from rebrew.errors import RebrewError
 from rebrew.utils import floor_places
-lazy from rebrew.utils import TerminalTable, numpy_module
+lazy from rebrew.utils import (
+    TerminalTable,
+    numpy_module,
+    numpy_module_state,
+    restore_numpy_module_state,
+    set_numpy_module,
+)
 
 lazy from .core import Score, StructuralSimilarity
 
@@ -1260,8 +1266,6 @@ if __debug__:
 
         # Numpy bool-mask and scalar set lanes must agree on reloc-masked
         # scores; a clip/width drift would pass GA RELOC gates on one lane only.
-        from rebrew import utils as utils_mod
-
         np_mod = numpy_module()
         if np_mod is not None:
             target = bytes([i & 0xFF for i in range(32)])
@@ -1278,22 +1282,18 @@ if __debug__:
                 ({0: "a", 16: "b"}, {0: 2, 16: 8}),
                 ([-1, 28], None),  # negative dropped; 28 clips
             )
-            # Pair writes go through ``_NUMPY_PROBE_LOCK`` so a concurrent
-            # ``numpy_module`` reader cannot observe CHECKED before MOD (or
-            # the reverse restore). Do not hold the lock across scoring: that
-            # path takes ``_register_mask_insns_lock`` first, and inverting
-            # the order deadlocks with the hot score path.
-            with utils_mod._NUMPY_PROBE_LOCK:
-                prev_checked = utils_mod._NUMPY_CHECKED
-                prev_mod = utils_mod._NUMPY_MOD
+            # Pair writes go through ``set_numpy_module`` (the probe lock in
+            # ``rebrew.utils``) so a concurrent ``numpy_module`` reader cannot
+            # observe CHECKED before MOD (or the reverse restore). Do not hold
+            # the lock across scoring: that path takes
+            # ``_register_mask_insns_lock`` first, and inverting the order
+            # deadlocks with the hot score path.
+            prev_state = numpy_module_state()
             try:
                 for offsets, widths in mask_cases:
-                    with utils_mod._NUMPY_PROBE_LOCK:
-                        utils_mod._NUMPY_CHECKED = True
-                        utils_mod._NUMPY_MOD = np_mod
+                    set_numpy_module(np_mod)
                     numpy_score = score_candidate(target, bytes(cand), offsets, reloc_widths=widths)
-                    with utils_mod._NUMPY_PROBE_LOCK:
-                        utils_mod._NUMPY_MOD = None
+                    set_numpy_module(None)
                     scalar_score = score_candidate(
                         target, bytes(cand), offsets, reloc_widths=widths
                     )
@@ -1314,12 +1314,9 @@ if __debug__:
                     (bytes(range(64)), bytes(range(63, -1, -1))),
                 )
                 for no_reloc_target, no_reloc_cand in no_reloc_cases:
-                    with utils_mod._NUMPY_PROBE_LOCK:
-                        utils_mod._NUMPY_CHECKED = True
-                        utils_mod._NUMPY_MOD = np_mod
+                    set_numpy_module(np_mod)
                     numpy_score = score_candidate(no_reloc_target, no_reloc_cand, None)
-                    with utils_mod._NUMPY_PROBE_LOCK:
-                        utils_mod._NUMPY_MOD = None
+                    set_numpy_module(None)
                     scalar_score = score_candidate(no_reloc_target, no_reloc_cand, None)
                     if numpy_score != scalar_score:
                         raise AssertionError(
@@ -1328,9 +1325,7 @@ if __debug__:
                             f"numpy={numpy_score!r} scalar={scalar_score!r}"
                         )
             finally:
-                with utils_mod._NUMPY_PROBE_LOCK:
-                    utils_mod._NUMPY_CHECKED = prev_checked
-                    utils_mod._NUMPY_MOD = prev_mod
+                restore_numpy_module_state(prev_state)
 
     _check_score_fast_paths_match_full()
 
