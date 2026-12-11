@@ -212,7 +212,17 @@ def _export_hash_from_pe(pe: Any) -> str | None:
         return None
     pairs: list[tuple[int, str]] = []
     for entry in entries:
-        ordinal = int(getattr(entry, "ordinal", 0) or 0)
+        # try_parse_int: bare int() truncates a float ordinal (12.9 -> 12)
+        # and invents ordinal 1 from True. A missing ordinal still hashes
+        # as 0 (the prior ``int(... or 0)`` contract); only a present but
+        # non-integral value is dropped.
+        raw_ordinal = getattr(entry, "ordinal", None)
+        if raw_ordinal is None:
+            ordinal = 0
+        else:
+            ordinal = try_parse_int(raw_ordinal)
+            if ordinal is None or ordinal < 0:
+                continue
         name = str(getattr(entry, "name", "") or "")
         pairs.append((ordinal, name))
     return export_hash_from_pairs(pairs)

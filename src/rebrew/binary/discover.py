@@ -364,12 +364,16 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             if not raw_name:
                 continue
             name = decode_binary_name(raw_name)
-            if name.startswith(".plt") or not (int(section.flags) & exec_flag):
+            # try_parse_int: bare int() truncates a float flags/size/VA
+            # (12.9 -> 12) and OverflowError on ±inf aborted the whole
+            # discoverer before symbols were read.
+            flags = try_parse_int(getattr(section, "flags", None))
+            if name.startswith(".plt") or flags is None or not (flags & exec_flag):
                 continue
-            size = int(section.size)
-            if size <= 0:
+            size = try_parse_int(getattr(section, "size", None))
+            va = try_parse_int(getattr(section, "virtual_address", None))
+            if size is None or size <= 0 or va is None or va < 0:
                 continue
-            va = int(section.virtual_address)
             code_ranges.append((va, va + size))
         if not code_ranges:
             # Match load_binary: sstripped / sectionless images keep code in
@@ -377,13 +381,21 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             for segment in elf.segments:
                 if segment.type != lief.ELF.Segment.TYPE.LOAD:
                     continue
-                if not int(getattr(segment, "flags", 0)) & pf_x:
+                seg_flags = try_parse_int(getattr(segment, "flags", None))
+                if seg_flags is None or not (seg_flags & pf_x):
                     continue
-                size = int(getattr(segment, "physical_size", 0) or 0)
-                if not size:
+                # try_parse_int: same float/±inf contract as section sizes
+                # above; ``or 0`` also treated a legitimate zero extent as
+                # missing and fell through to a truncated virtual_size.
+                size = try_parse_int(getattr(segment, "physical_size", None))
+                if size is None or size <= 0:
                     continue
-                va = int(segment.virtual_address)
-                vsize = int(getattr(segment, "virtual_size", size) or size)
+                va = try_parse_int(getattr(segment, "virtual_address", None))
+                if va is None or va < 0:
+                    continue
+                vsize = try_parse_int(getattr(segment, "virtual_size", None))
+                if vsize is None or vsize <= 0:
+                    vsize = size
                 code_ranges.append((va, va + vsize))
         if not code_ranges:
             return []
@@ -406,9 +418,10 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             if previous is None or (size > previous[0]):
                 found[va] = (size, name)
         return [(va, size, name) for va, (size, name) in sorted(found.items())]
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
         # Same signal as the eh_frame/pdata discoverers: a failure to read
-        # the image must not look like "no ELF symbols".
+        # the image must not look like "no ELF symbols". OverflowError
+        # covers leftover bare int() on enum constants (exec_flag).
         logger.warning("elf symbols discoverer: cannot read %s: %s", binary, exc)
         return []
 
@@ -432,7 +445,11 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
         return []
     if pe is None:
         return []
-    base = pe.optional_header.imagebase
+    # try_parse_int: bare int()/arithmetic truncates a float ImageBase or
+    # RVA (12.9 -> 12) and OverflowError on ±inf aborted the discoverer.
+    base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
+    if base is None or base < 0:
+        return []
     out: list[tuple[int, int, str]] = []
     for entry in pe.exceptions:
         if not isinstance(entry, lief.PE.RuntimeFunctionX64):
@@ -440,9 +457,13 @@ def _discover_pdata(binary: Path) -> list[tuple[int, int, str]]:
         info = entry.unwind_info
         if info is not None and info.chained is not None:
             continue
-        size = entry.rva_end - entry.rva_start
+        rva_start = try_parse_int(getattr(entry, "rva_start", None))
+        rva_end = try_parse_int(getattr(entry, "rva_end", None))
+        if rva_start is None or rva_end is None or rva_start < 0 or rva_end < 0:
+            continue
+        size = rva_end - rva_start
         if size > 0:
-            va = base + entry.rva_start
+            va = base + rva_start
             out.append((va, size, f"fcn.{va:08x}"))
     return sorted(set(out))
 

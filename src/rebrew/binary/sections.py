@@ -15,6 +15,7 @@ lazy import unicodedata
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.utils import try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -220,7 +221,11 @@ def get_text_section_size(bin_path: Path, root: Path | None = None, target: str 
 
         hdr = read_layout_header(root, target, bin_path)
         if hdr is not None:
-            return int(hdr["text_size"])
+            # try_parse_int: bare int() truncates a hand-edited float
+            # text_size (12.9 -> 12) and OverflowError on ±inf crashed
+            # status/coverage callers that expected 0 on bad layout.
+            size = try_parse_int(hdr.get("text_size"))
+            return size if size is not None and size >= 0 else 0
     try:
         from rebrew.formats.binary_loader import load_binary
 
