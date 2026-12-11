@@ -58,54 +58,60 @@ def build_catalog_data(
     # (coverage_pct -> 0.0) and say so. A caller-supplied *bin_info* serves
     # both text_size and the grid parse (get_text_section_size without a
     # layout package parses the whole binary).
-    binary_missing = bin_path is None or not bin_path.is_file()
-    if binary_missing:
+    # cache_pe_layouts(): the text-size read, the grid parse, and the import
+    # stub scan each load the target; the on-disk PE layout cache (the same
+    # scope status/todo enable) lets repeat runs skip the LIEF parse.
+    from rebrew.formats.binary_loader import cache_pe_layouts
+
+    with cache_pe_layouts():
+        binary_missing = bin_path is None or not bin_path.is_file()
+        if binary_missing:
+            if progress:
+                console.print(
+                    f"[yellow]warning:[/yellow] target binary missing ({bin_path}) — "
+                    "text_size=0, identified bytes reported as 0%",
+                    style="dim",
+                )
+            text_size = 0
+        elif bin_info is not None:
+            text_size = bin_info.text_size
+        else:
+            text_size = get_text_section_size(bin_path)
+
+        if not funcs and inventory_path.is_file():
+            # cached_function_list reads a corrupt inventory as empty; re-read it
+            # for the error a coverage export needs.
+            try:
+                load_function_structure(inventory_path)
+            except ValueError as exc:
+                raise ValueError(f"Corrupt {inventory_path}: {exc}") from exc
+        registry = build_function_registry(funcs, cfg, bin_path)
+
+        unique_vas = {e["va"] for e in entries}
+        inventory_count, thunk_count = count_inventory(registry)
         if progress:
             console.print(
-                f"[yellow]warning:[/yellow] target binary missing ({bin_path}) — "
-                "text_size=0, identified bytes reported as 0%",
+                f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
+                f"inventory: {inventory_count} functions (thunks: {thunk_count})",
                 style="dim",
             )
-        text_size = 0
-    elif bin_info is not None:
-        text_size = bin_info.text_size
-    else:
-        text_size = get_text_section_size(bin_path)
-
-    if not funcs and inventory_path.is_file():
-        # cached_function_list reads a corrupt inventory as empty; re-read it
-        # for the error a coverage export needs.
-        try:
-            load_function_structure(inventory_path)
-        except ValueError as exc:
-            raise ValueError(f"Corrupt {inventory_path}: {exc}") from exc
-    registry = build_function_registry(funcs, cfg, bin_path)
-
-    unique_vas = {e["va"] for e in entries}
-    inventory_count, thunk_count = count_inventory(registry)
-    if progress:
-        console.print(
-            f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-            f"inventory: {inventory_count} functions (thunks: {thunk_count})",
-            style="dim",
+        data = (
+            build_coverage_data(
+                entries,
+                funcs,
+                text_size,
+                bin_path,
+                registry,
+                reversed_dir,
+                cfg.root,
+                metadata_dir=cfg.metadata_dir,
+                cfg=cfg,
+                trusted=trusted is not None,
+                bin_info=bin_info,
+            )
+            if with_data
+            else None
         )
-    data = (
-        build_coverage_data(
-            entries,
-            funcs,
-            text_size,
-            bin_path,
-            registry,
-            reversed_dir,
-            cfg.root,
-            metadata_dir=cfg.metadata_dir,
-            cfg=cfg,
-            trusted=trusted is not None,
-            bin_info=bin_info,
-        )
-        if with_data
-        else None
-    )
     if data is not None and trusted is None:
         for entry in entries:
             function = data["functions"].get(f"0x{entry.va:08x}")
