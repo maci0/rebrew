@@ -838,20 +838,20 @@ def write_coverage_toml(
             history = load_status_history(cfg, target_module(cfg))
         # Serialize read-and-replace per target so concurrent exports carry the latest snapshot.
         with _coverage_write_lock(root_dir, target_name):
-            if path.exists():
+            # One parse serves both the rebuild input and the history guard;
+            # a malformed prior still raises before anything is replaced.
+            previous, prior = _validated_previous(path, target_name)
+            if prior is not None and cfg is not None:
                 # Explicit export must not destroy retained evidence from an old view.
-                prior = load_coverage_from(db_directory, target_name)
-                if cfg is not None:
-                    from rebrew.metadata.functions import import_status_history
+                from rebrew.metadata.functions import import_status_history
 
-                    if import_status_history(
-                        cfg, target_module(cfg), [dict(row) for row in prior.history], dry_run=True
-                    ):
-                        raise CoverageTomlError(
-                            f"{path}: history has not been imported; run "
-                            f"rebrew coverage import-history --snapshots '{db_directory}' --target '{target_name}' first"
-                        )
-            previous = _read_previous(path)
+                if import_status_history(
+                    cfg, target_module(cfg), [dict(row) for row in prior.history], dry_run=True
+                ):
+                    raise CoverageTomlError(
+                        f"{path}: history has not been imported; run "
+                        f"rebrew coverage import-history --snapshots '{db_directory}' --target '{target_name}' first"
+                    )
             # Read the verify cache here so render stays a pure function.
             verify_rows = import_verify_rows(
                 root_dir,
@@ -1345,6 +1345,31 @@ def snapshot_from_document(path: Path, doc: dict[str, Any], target: str) -> Cove
         function_stats=_derive_function_stats(functions, sections.get(".text")),
         paths=paths,
     )
+
+
+def _validated_previous(
+    path: Path, target_name: str
+) -> tuple[dict[str, Any], CoverageSnapshot | None]:
+    """Parse *path* once for the writer: raw previous plus its validated snapshot.
+
+    The raw document drives the rebuild; the snapshot, when the file
+    validates, drives the unimported-history guard. Malformed or
+    schema-invalid files raise :class:`CoverageTomlError` exactly as
+    :func:`_read_document` did, so the writer needs no second parse.
+    A missing file yields ``({}, None)``.
+    """
+    if path.is_symlink():
+        raise CoverageTomlError(f"{path}: snapshot is a symlink")
+    try:
+        doc = _load_toml_file(path)
+    except FileNotFoundError:
+        return {}, None
+    except tomllib.TOMLDecodeError as exc:
+        # A file torn by anything other than atomic_write_text lands here too.
+        raise CoverageTomlError(f"{path}: malformed TOML ({exc})") from exc
+    except (OSError, UnicodeError) as exc:
+        raise CoverageTomlError(f"{path}: cannot read ({exc})") from exc
+    return doc, snapshot_from_document(path, doc, target_name)
 
 
 def _read_document(path: Path, target: str) -> CoverageSnapshot:
