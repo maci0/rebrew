@@ -92,10 +92,11 @@ logger = logging.getLogger(__name__)
 
 _NUMPY_CHECKED = False
 _NUMPY_MOD: Any = None
-#: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair: publishing the flag before
-#: the module (or racing two probes) would leave a peer on the pure-Python
-#: lane for the process life, so the probe and both assignments are one
-#: section. Tests may preset the pair to force a lane.
+#: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair on every read and write:
+#: publishing the flag before the module (or racing two probes) would leave
+#: a peer on the pure-Python lane for the process life, and an unlocked
+#: check-then-read of the pair has the same failure under free-threading.
+#: Tests may preset the pair to force a lane.
 _NUMPY_PROBE_LOCK = threading.Lock()
 
 
@@ -105,10 +106,15 @@ def numpy_module() -> Any:
     Imported lazily on first call (numpy costs ~70ms) and probed once;
     a non-``ImportError`` failure propagates without caching, so a later
     call retries instead of freezing the failure for the process life.
+
+    The unlocked ``if _NUMPY_CHECKED: return _NUMPY_MOD`` fast path is
+    intentionally absent: under free-threading that check-then-read can
+    observe ``CHECKED=True`` before ``_NUMPY_MOD`` is visible and pin the
+    pure-Python lane for the process life. Reading both under the probe
+    lock is the barrier; after the first probe the critical section is
+    two loads.
     """
     global _NUMPY_CHECKED, _NUMPY_MOD
-    if _NUMPY_CHECKED:
-        return _NUMPY_MOD
     with _NUMPY_PROBE_LOCK:
         if not _NUMPY_CHECKED:
             try:
@@ -118,7 +124,7 @@ def numpy_module() -> Any:
             else:
                 _NUMPY_MOD = np
             _NUMPY_CHECKED = True
-    return _NUMPY_MOD
+        return _NUMPY_MOD
 
 
 #: Connect-stage ``httpx`` failures, built on first use: resolving the

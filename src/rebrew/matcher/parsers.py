@@ -228,6 +228,11 @@ def _peek_parsed_coff(path_str: str) -> _ParsedCoff | None:
         return None
     stat_key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
     if entry.stat_key != stat_key:
+        with _COFF_MEMO_LOCK:
+            # Drop only the stale entry we rejected; leave a peer's fresher
+            # publish for the next lookup (same shape as walk_up_to_root).
+            if _COFF_MEMO.get(path_str) is entry:
+                del _COFF_MEMO[path_str]
         return None
     if _is_racy_stat(st.st_mtime_ns):
         try:
@@ -235,6 +240,9 @@ def _peek_parsed_coff(path_str: str) -> _ParsedCoff | None:
         except OSError:
             return None
         if entry.data is None or current_bytes != entry.data:
+            with _COFF_MEMO_LOCK:
+                if _COFF_MEMO.get(path_str) is entry:
+                    del _COFF_MEMO[path_str]
             return None
     return entry
 
@@ -420,10 +428,27 @@ def _parse_coff(
         if stat_key is not None:
             parsed = _build_parsed_coff(path_str, coff, stat_key, raw_data)
             with _COFF_MEMO_LOCK:
-                _COFF_MEMO[path_str] = parsed
-                _COFF_MEMO.move_to_end(path_str)
-                while len(_COFF_MEMO) > _COFF_MEMO_MAX:
-                    _COFF_MEMO.popitem(last=False)
+                # Do not clobber a peer's fresher publish: a slow LIEF parse
+                # that started on an older inode can finish after a rewrite
+                # and would otherwise pin the eight-slot memo on stale bytes
+                # until the next successful store (peek would keep missing).
+                try:
+                    st_now = os.stat(path_str)  # ruff: ignore[os-stat] -- publish guard
+                    live_key = (
+                        st_now.st_mtime_ns,
+                        st_now.st_ctime_ns,
+                        st_now.st_size,
+                        st_now.st_ino,
+                    )
+                except OSError:
+                    live_key = None
+                if live_key == stat_key:
+                    existing = _COFF_MEMO.get(path_str)
+                    if existing is None or existing.stat_key != stat_key:
+                        _COFF_MEMO[path_str] = parsed
+                    _COFF_MEMO.move_to_end(path_str)
+                    while len(_COFF_MEMO) > _COFF_MEMO_MAX:
+                        _COFF_MEMO.popitem(last=False)
             return _extract_from_parsed_coff(parsed, symbol)
         return _extract_from_parsed_coff(
             _build_parsed_coff(path_str, coff, (0, 0, 0, 0), None), symbol

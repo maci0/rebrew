@@ -252,7 +252,22 @@ def project_toml(path: Path) -> dict[str, Any]:
     # Retain a private copy: ``load_tomllib`` already returns an owned parse on
     # a TOML-cache miss, and we must not let a caller mutate the memo entry.
     retained: dict[str, Any] = clone_plain(raw)
-    remember_project_cache(PROJECT_TOML, path, (stamp, retained))
+    # Publish only while the stamp still matches disk: a rewrite during the
+    # load would otherwise pair the old stamp with new bytes and clobber a
+    # peer's fresher memo entry (same guard as the COFF / TOML caches).
+    try:
+        st_now = path.stat()
+    except OSError:
+        return raw
+    live: tuple[int, int, int, int, str | None] = (
+        st_now.st_mtime_ns,
+        st_now.st_size,
+        st_now.st_ino,
+        st_now.st_ctime_ns,
+        _content_hash(path) if is_racy_stat(st_now.st_mtime_ns) else None,
+    )
+    if live == stamp:
+        remember_project_cache(PROJECT_TOML, path, (stamp, retained))
     return raw
 
 
@@ -311,7 +326,21 @@ def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
     if layout is not None:
         return layout
     layout = address_comment_layout(root, project_toml(path))
-    remember_project_cache(PROJECT_LAYOUT, path, (stamp, layout))
+    # Same live-stamp guard as :func:`project_toml`: a rewrite during the
+    # layout walk must not pin the old stamp over a peer's fresher entry.
+    try:
+        st_now = path.stat()
+    except OSError:
+        return layout
+    live: tuple[int, int, int, int, str | None] = (
+        st_now.st_mtime_ns,
+        st_now.st_size,
+        st_now.st_ino,
+        st_now.st_ctime_ns,
+        _content_hash(path) if is_racy_stat(st_now.st_mtime_ns) else None,
+    )
+    if live == stamp:
+        remember_project_cache(PROJECT_LAYOUT, path, (stamp, layout))
     return layout
 
 

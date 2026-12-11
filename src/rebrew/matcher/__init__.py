@@ -184,10 +184,16 @@ _LAZY_EXPORT_LOCK = threading.RLock()
 
 
 def _load_mutator_exports() -> None:
-    """Bind packaged ``mut_*`` ops into this package and fold them into ``__all__``."""
+    """Bind packaged ``mut_*`` ops into this package and fold them into ``__all__``.
+
+    Always enters :data:`_LAZY_EXPORT_LOCK` for the loaded check: an unlocked
+    ``if _mutator_loaded: return`` under free-threading can observe the flag
+    before the ``globals()`` batch it guards is visible, so a concurrent
+    ``from rebrew.matcher import mut_*`` would raise ``AttributeError``.
+    The lock release is the barrier that makes the published bindings
+    visible to every waiter.
+    """
     global _mutator_loaded, __all__
-    if _mutator_loaded:
-        return
     with _LAZY_EXPORT_LOCK:
         if _mutator_loaded:
             return
@@ -225,6 +231,17 @@ def __getattr__(name: str) -> Any:
         _load_mutator_exports()
         if name in globals():
             return globals()[name]
+        # Defense in depth: if the batch fill's bindings are not yet visible
+        # on this thread, fetch from the mutator module and publish under the
+        # export lock (same shape as the non-mutator lazy path above).
+        mutator = import_module(".mutator", __name__)
+        try:
+            value = getattr(mutator, name)
+        except AttributeError:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+        with _LAZY_EXPORT_LOCK:
+            globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
