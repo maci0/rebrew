@@ -360,13 +360,20 @@ def is_x86_padding_bytes(raw: bytes | bytearray) -> bool:
     Single-byte INT3/NOP plus Capstone-decoded multi-byte NOP forms; a bare
     ``0x0F`` opcode is a real instruction, never padding.
     """
+    # Long single-byte runs: one C strip decides the all-fill case (empty
+    # remainder iff every byte is 0xCC/0x90). Short buffers keep the scalar
+    # walk's O(1) reject on a leading non-padding byte; the strip is only
+    # taken when the first byte already enters the pad run.
+    if len(raw) >= 256 and raw[0] in _X86_PAD_BYTES and not raw.strip(b"\xcc\x90"):
+        return True
+    n = len(raw)
     i = 0
-    while i < len(raw):
+    while i < n:
         b = raw[i]
         if b in _X86_PAD_BYTES:
             i += 1
             continue
-        if b in (0x0F, 0x66) and i + 1 < len(raw):
+        if b in (0x0F, 0x66) and i + 1 < n:
             nop_len = x86_multibyte_nop_len(raw, i)
             if nop_len:
                 i += nop_len
