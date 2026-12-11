@@ -1446,10 +1446,11 @@ def plan_symbol_rename(
             raise ValueError("scaffold selection requires a guarded data rename")
         root = _root(cfg)
         paths = [resolved_path(p) for p in scaffold_paths]
+        root_resolved = resolved_path(root) if root is not None else None
         if (
-            root is None
+            root_resolved is None
             or len(paths) != len(set(paths))
-            or any(not p.is_relative_to(resolved_path(root)) or not p.is_file() for p in paths)
+            or any(not p.is_relative_to(root_resolved) or not p.is_file() for p in paths)
         ):
             raise ValueError("scaffolds must be distinct files inside the project")
         project_paths = {resolved_path(q) for q in project.paths}
@@ -2170,9 +2171,8 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
         paths.update(move)
         if move[0] == move[1] or move[1].exists() or move[1].is_symlink():
             raise RenameError("rename destination already exists or is unchanged", files=[move[1]])
-        if any(
-            row["file"] == identity_file(move[0], metadata_dir) for row in load_types(metadata_dir)
-        ):
+        move_identity = identity_file(move[0], metadata_dir)
+        if any(row["file"] == move_identity for row in load_types(metadata_dir)):
             raise RenameError(
                 "type-bound source move requires reviewed type rehoming", files=[move[0]]
             )
@@ -2237,9 +2237,7 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
     def validate() -> None:
         if metadata_store(metadata_dir / "rebrew-functions.toml").name not in supported_backends:
             raise ValueError("coordinated rename requires one supported metadata backend")
-        if move and any(
-            row["file"] == identity_file(move[0], metadata_dir) for row in load_types(metadata_dir)
-        ):
+        if move and any(row["file"] == move_identity for row in load_types(metadata_dir)):
             raise ValueError("type-bound source move requires reviewed type rehoming")
         if plan.input_hashes:
             check_rename_inputs(cfg, plan)
@@ -2261,9 +2259,11 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
                 raise ValueError(f"rename input changed during publication: {path}")
         if plan.input_hashes:
             after = set(discovered)
-            if move and resolved_path(move[0]) in after:
-                after.remove(resolved_path(move[0]))
-                after.add(resolved_path(move[1]))
+            if move:
+                move_src = resolved_path(move[0])
+                if move_src in after:
+                    after.remove(move_src)
+                    after.add(resolved_path(move[1]))
             if _current_sources() != after:
                 raise ValueError("rename source discovery changed during publication")
             if root is not None and _current_response_files() != response_files:
