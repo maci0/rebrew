@@ -101,9 +101,7 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
     return sorted(blockers)
 
 
-def _global_name_map(
-    cfg: Any, name_to_va: dict[str, int] | None = None
-) -> dict[int, str]:
+def _global_name_map(cfg: Any, name_to_va: dict[str, int] | None = None) -> dict[int, str]:
     """Build a VA → global-name map (inverse of build_name_to_va).
 
     Pass *name_to_va* when the caller already paid for :func:`build_name_to_va`
@@ -124,6 +122,25 @@ def _global_name_map(
             )
             return {}
     return {v: n for n, v in name_to_va.items() if v}
+
+
+if __debug__:
+
+    def _check_global_name_map_reuses_supplied() -> None:
+        # The reuse path must invert the caller's map bit-for-bit (zero VAs
+        # dropped). A drift here would annotate diffs with different names
+        # than the reloc pass that already paid for the scan.
+        supplied = {"g_a": 0x1000, "g_b": 0x2000, "zero": 0, "g_c": 0x3000}
+        got = _global_name_map(object(), supplied)
+        want = {v: n for n, v in supplied.items() if v}
+        if got != want:
+            raise AssertionError(
+                f"global name map reuse diverged from inverse reference: got={got!r} want={want!r}"
+            )
+        if _global_name_map(object(), {}) != {}:
+            raise AssertionError("empty name_to_va must invert to an empty VA map")
+
+    _check_global_name_map_reuses_supplied()
 
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
