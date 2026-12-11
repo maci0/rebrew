@@ -46,10 +46,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Full history: the C gates below stamp SOURCE_DATE_EPOCH from
-          # `git log -1 --pretty=%ct`; a depth-1 checkout stamps them with
-          # the grafted boundary time instead of HEAD's (same pin as the
-          # package/test jobs).
+          # Full history: ci_uv_sync.sh and the C gates below derive
+          # SOURCE_DATE_EPOCH from `git log -1 --pretty=%ct`; a depth-1
+          # checkout stamps that epoch with the grafted boundary time
+          # instead of HEAD's (package/test jobs pin the same).
           fetch-depth: 0
       - name: Set up uv and the sibling resembl checkout
         # Default python-version is the exact .python-version patch (hermetic
@@ -694,6 +694,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history: ci_uv_sync.sh and the platform-test step derive
+          # SOURCE_DATE_EPOCH from `git log -1 --pretty=%ct`; a depth-1
+          # checkout stamps that epoch with the grafted boundary time
+          # instead of HEAD's (package job pins the same).
+          fetch-depth: 0
       - name: Set up uv and the sibling resembl checkout
         uses: ./.github/actions/uv-env
         with:
