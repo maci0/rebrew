@@ -135,7 +135,8 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
     index = 0
     # Name -> defined symbols once: each literal reloc used to rescan the
     # whole symbol table for the same name. Local spans are filled in the
-    # same pass so the ambiguity check does not walk the table a third time.
+    # same pass; ambiguity then walks only those local names' definitions
+    # instead of a second full table scan.
     by_name: dict[str, list[Any]] = {}
     local_symbols: dict[str, int] = {}
     for s, name in zip(symbols, names, strict=True):
@@ -144,16 +145,17 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
         by_name.setdefault(name, []).append(s)
         if s.section_idx == section_index and start <= s.value < end:
             local_symbols[name] = s.value - start
+    for name, local_off in local_symbols.items():
+        expected = local_off + start
+        for s in by_name.get(name, ()):
+            if s.section_idx > 0 and s.value != expected:
+                raise ValueError("ambiguous object-local symbol")
     relocs: list[CoffRelocRecord] = []
     literals: list[ObjectLiteral] = []
-    for s, name in zip(symbols, names, strict=True):
-        if name in local_symbols and s.section_idx > 0 and s.value != local_symbols[name] + start:
-            raise ValueError("ambiguous object-local symbol")
-    # Reloc addresses per section, sorted once; literal extents probe with
-    # bisect instead of scanning every reloc in the pool section.
+    # Pool reloc addresses sorted on first use; literal extents probe with
+    # bisect instead of scanning every reloc in the pool section. Sections
+    # that never host a literal pay nothing.
     reloc_addrs: dict[int, list[int]] = {}
-    for sec_i, sec in enumerate(sections, start=1):
-        reloc_addrs[sec_i] = sorted(int(r.address) for r in sec.relocations)
     # Pool section bytes by index: many literals share one .rdata/.data, and
     # converting LIEF content per literal was N+1 work on the same buffer.
     pool_bytes: dict[int, bytes] = {}
@@ -185,7 +187,10 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
             a, b = definition.value, definition.value + extent
             if extent <= 0 or b > pool.sizeof_raw_data or pool.offset + b > len(raw):
                 raise ValueError("literal extent is not completely file-backed in the object")
-            addrs = reloc_addrs[pool_idx]
+            addrs = reloc_addrs.get(pool_idx)
+            if addrs is None:
+                addrs = sorted(int(r.address) for r in pool.relocations)
+                reloc_addrs[pool_idx] = addrs
             # A DIR32 covers [address, address+4); overlap with [a, b).
             i = bisect.bisect_left(addrs, a - 3)
             if i < len(addrs) and addrs[i] < b:

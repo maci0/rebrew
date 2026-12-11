@@ -8,6 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+lazy import bisect
 lazy import json
 lazy import logging
 lazy import os
@@ -1239,12 +1240,13 @@ def same_name_overlap(
     That is the same function seen through a sibling pattern loaded beside it (another
     memory model's, D3-data8-059), not a second function.
     """
-    for earlier, earlier_names in reversed(reported):
-        if va - earlier >= _MIN_MATCH_WINDOW:
-            return False
-        if earlier < va and not earlier_names.isdisjoint(names):
-            return True
-    return False
+    if not reported:
+        return False
+    # Address-ordered: only the open window (va - W, va) can overlap. Bisect
+    # the bounds so a dense scan does not walk every earlier hit.
+    lo = bisect.bisect_right(reported, va - _MIN_MATCH_WINDOW, key=lambda row: row[0])
+    hi = bisect.bisect_left(reported, va, key=lambda row: row[0])
+    return any(not reported[i][1].isdisjoint(names) for i in range(lo, hi))
 
 
 def iter_match_offsets(code_size: int, *, stride: int = 16, min_window: int = 32) -> range:
