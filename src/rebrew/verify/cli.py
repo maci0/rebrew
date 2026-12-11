@@ -687,7 +687,12 @@ def diff_reports(
         # Mixed int/str canonical keys must sort without TypeError.
         return (isinstance(k, str), k)
 
-    for va in sorted(current_results, key=_sort_key):
+    # Sort each result set once; the removed-scan below reuses this order
+    # instead of re-sorting the previous keys.
+    sorted_current = sorted(current_results, key=_sort_key)
+    sorted_previous = sorted(previous_results, key=_sort_key)
+
+    for va in sorted_current:
         current_item = current_results[va]
         current_status = str(current_item.get("status", "FAIL"))
 
@@ -772,7 +777,7 @@ def diff_reports(
         else:
             regressions.append(change)
 
-    for va in sorted(previous_results, key=_sort_key):
+    for va in sorted_previous:
         if va in current_results:
             continue
         if scope is not None and _va_display(va) not in scope:
