@@ -36,7 +36,7 @@ lazy from rebrew.compiler.compile import extract_include_dirs
 lazy from rebrew.compiler.toolchain import ToolchainSpec
 lazy from rebrew.compiler.unshare import backend_identity
 lazy from rebrew.config import ConfigError, load_compile_cache_config, source_date_epoch
-lazy from rebrew.utils import atomic_write_bytes, replace_lone_surrogates
+lazy from rebrew.utils import atomic_write_bytes, replace_lone_surrogates, resolved_path
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +135,8 @@ def _ordinary_text(raw: bytes) -> bool:
     """Reject syntax the shared literal include scanner cannot certify."""
     if any(token in raw for token in _UNSAFE_TEXT):
         return False
-    tree, _ = parse_c_source(mask_msvc_syntax(raw.decode("utf-8", errors="surrogateescape")))
+    decoded = raw.decode("utf-8", errors="surrogateescape")
+    tree, _ = parse_c_source(mask_msvc_syntax(decoded))
     if tree.root_node.has_error:
         return False
     specs = []
@@ -159,7 +160,7 @@ def _ordinary_text(raw: bytes) -> bool:
             specs.append(("quote" if path.type == "string_literal" else "angle", name))
         nodes.extend(reversed(node.named_children))
     # AST/scanner disagreement (e.g. a comment between # and include) bypasses.
-    return specs == list(include_specs(raw.decode("utf-8", errors="surrogateescape")))
+    return specs == list(include_specs(decoded))
 
 
 def _snapshot(
@@ -167,11 +168,16 @@ def _snapshot(
 ) -> str | None:
     raw = source.read_bytes()
     text = raw.decode("utf-8", errors="surrogateescape")
+    # One resolve serves the scan root, the contents key, and the cache key;
+    # root_resolved likewise serves the per-header containment check below.
+    # resolved_path() serves repeats from its lstat memo (per-TU replay).
+    source_resolved = resolved_path(source)
+    root_resolved = resolved_path(root)
     contents: dict[str, bytes] = {}
     unresolved: list[tuple[str, tuple[str, ...]]] = []
     paths, fallback, _, consistent = scan_include_closure(
         text,
-        str(source.resolve().parent),
+        str(source_resolved.parent),
         tuple(includes),
         unresolved=unresolved,
         contents=contents,
@@ -185,9 +191,9 @@ def _snapshot(
         for value in contents.values()
     ):
         return None
-    contents[str(source.resolve())] = raw
+    contents[str(source_resolved)] = raw
     if any(
-        not Path(path).is_relative_to(root.resolve()) or not _ordinary_text(value)
+        not Path(path).is_relative_to(root_resolved) or not _ordinary_text(value)
         for path, value in contents.items()
     ):
         return None
@@ -198,7 +204,7 @@ def _snapshot(
         includes,
         image + backend_identity(),
         source.suffix,
-        str(source.resolve().parent),
+        str(source_resolved.parent),
     )
     # ``replace_lone_surrogates`` on every path string: a non-UTF-8 component
     # arrives as surrogateescape code points that ``msgspec`` refuses, and
@@ -206,7 +212,7 @@ def _snapshot(
     payload = {
         "base": replace_lone_surrogates(base),
         "cwd": replace_lone_surrogates(str(Path.cwd())),
-        "root": replace_lone_surrogates(str(root.resolve())),
+        "root": replace_lone_surrogates(str(root_resolved)),
         "argv": [replace_lone_surrogates(arg) for arg in args],
         "spec": asdict(spec),
         "contents": {

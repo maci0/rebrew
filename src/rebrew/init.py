@@ -71,6 +71,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     file_lock,
     read_json_text,
+    resolved_path,
     untrusted_ident,
 )
 
@@ -401,7 +402,7 @@ def _stale_scaffold_files(
     changed since (hand-edited) is reported, never deleted.
     """
     stale: list[tuple[str, str]] = []
-    cwd_resolved = cwd.resolve()
+    cwd_resolved = resolved_path(cwd)
     for rel, digest in sorted(manifest.items()):
         if rel in expected:
             continue
@@ -411,7 +412,7 @@ def _stale_scaffold_files(
         if rel_path.is_absolute() or ".." in rel_path.parts:
             continue
         path = cwd / rel
-        if not path.resolve().is_relative_to(cwd_resolved):
+        if not resolved_path(path).is_relative_to(cwd_resolved):
             continue
         if not rel_path.is_relative_to(Path(".agents/skills")):
             logger.warning("ignored non-skill scaffold manifest entry %r", rel)
@@ -474,7 +475,7 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
         return
 
     dest_skills = dest / ".agents" / "skills"
-    dest_root = dest_skills.resolve()
+    dest_root = resolved_path(dest_skills)
     refused = 0
     planned: list[tuple[Path, Path, bytes]] = []
     for rel, data in files.items():
@@ -485,7 +486,7 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
             console.print(f"[yellow]warning:[/yellow] skipping unsafe skill path {rel!r}")
             refused += 1
             continue
-        out = (dest_skills / rel_path).resolve()
+        out = resolved_path(dest_skills / rel_path)
         if not out.is_relative_to(dest_root):
             console.print(f"[yellow]warning:[/yellow] skipping escaping skill path {rel!r}")
             refused += 1
@@ -1140,9 +1141,9 @@ def _refresh_agents(
     for rel, data_bytes in agent_skill_files(target_name).items():
         expected[f".agents/skills/{rel}"] = data_bytes
 
-    project_root = cwd.resolve()
+    project_root = resolved_path(cwd)
     for rel in expected:
-        if not (cwd / rel).resolve().is_relative_to(project_root):
+        if not resolved_path(cwd / rel).is_relative_to(project_root):
             error_exit(
                 f"cannot refresh {rel}: destination resolves outside project {project_root}",
                 json_mode=json_output,
@@ -1190,7 +1191,7 @@ def _refresh_agents(
             # Resolve first so an in-project symlink's target gets the bytes
             # (external links were refused above). The atomic, fsynced write means
             # a crash cannot truncate AGENTS.md/PRINCIPLES.md behind the manifest.
-            atomic_write_bytes(path.resolve(), data_bytes)
+            atomic_write_bytes(resolved_path(path), data_bytes)
             written += 1
         kept = _prune_stale_scaffold(cwd, stale, owned_digests=manifest)
         rendered = {

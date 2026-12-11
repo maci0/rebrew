@@ -2251,6 +2251,9 @@ def compile_to_obj(
 
     src_name = _cache_src_name(source_path.name)
     local_src = workdir / src_name
+    # One resolve serves the obj-overwrite guard, the context/in-place checks,
+    # and src_parent below; resolved_path() serves it from its lstat memo.
+    source_resolved = resolved_path(source_path)
 
     obj_name = obj_name or (source_path.stem + ".obj")
     if obj_name != Path(obj_name).name:
@@ -2262,7 +2265,7 @@ def compile_to_obj(
             kind="validation",
             name=active,
         )
-    if (workdir / obj_name).resolve() == source_path.resolve():
+    if (workdir / obj_name).resolve() == source_resolved:
         return _not_run(
             backend_errors,
             "Object output would replace the input source",
@@ -2273,7 +2276,7 @@ def compile_to_obj(
         context is not None
         and context.text
         and recompile_url(cfg) is None
-        and local_src.resolve() == source_path.resolve()
+        and local_src.resolve() == source_resolved
     ):
         # Preserve the source's basename for compiler drivers that derive the
         # object name from it. Only the finished object leaves this workdir.
@@ -2344,7 +2347,7 @@ def compile_to_obj(
 
     use_timeout = cfg.compile_timeout
 
-    src_parent = source_path.resolve().parent
+    src_parent = source_resolved.parent
 
     # Per-target version defines (targets.<name>.defines → /DV2 or -DV2)
     # join here via effective_compile_flags so they shape the cache key.
@@ -2483,7 +2486,7 @@ def compile_to_obj(
     # The workdir gets the keyed text, never a second read of *source_path*:
     # a rewrite between the two reads (GA splice, editor save under
     # ``verify --watch``) would store the new object under the old key.
-    in_place = local_src.resolve() == source_path.resolve()
+    in_place = local_src.resolve() == source_resolved
 
     def source_changed() -> bool:
         if not in_place:

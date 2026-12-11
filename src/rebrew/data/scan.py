@@ -44,6 +44,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     replace_lone_surrogates,
+    resolved_path,
     try_parse_int,
 )
 lazy from rebrew.workspace.config import walk_up_to_root
@@ -1008,11 +1009,14 @@ def _collect_scan_file_facts(
             + data_rows
         )
     )
+    # resolved_path() serves repeats from its lstat memo; inactive_sources
+    # holds _resolve_validated_rel outputs (resolved_path-based), so the
+    # membership test compares like with like.
     if (
         not stored_modules
         and not is_header
         and inactive_sources
-        and cfile.resolve() in inactive_sources
+        and resolved_path(cfile) in inactive_sources
     ):
         return {"apply": False}
     try:
