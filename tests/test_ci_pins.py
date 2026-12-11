@@ -1008,6 +1008,10 @@ class TestCiPins:
         # before the loop, the way the apt helper names a missing apt-get.
         assert "git not on PATH" in text
         assert text.index("git not on PATH") < text.index("for ((attempt = 1;")
+        # Linked worktrees reuse a matching primary sibling before mktemp/clone.
+        assert "REUSED-resembl:" in text
+        assert "primary-checkout sibling" in text
+        assert text.index("REUSED-resembl:") < text.index("for ((attempt = 1;")
         # The dest refusal is the stronger guard: a caller that would rm -rf
         # something that is not a resembl checkout is refused whatever the
         # host has installed, so it cannot be pre-empted by a missing binary.
@@ -1948,6 +1952,102 @@ class TestCiPins:
         assert "make setup RESEMBL_DIR=" in result.stderr
         # mktemp's errno is redirected; the named ERROR is what contributors see.
         assert "Permission denied" not in result.stderr
+
+    def test_clone_reuses_primary_checkout_sibling(self, tmp_path: Path) -> None:
+        """``make clone-resembl`` on a linked worktree must link, not re-clone.
+
+        CONTRIBUTING's bootstrap runs ``make clone-resembl`` after ``make
+        doctor``. Doctor already names a matching primary-checkout sibling;
+        following the next documented step must reuse that pin (REUSED-*)
+        instead of cloning a second copy beside the worktree.
+        """
+        primary = tmp_path / "rebrew"
+        primary.mkdir()
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=primary,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        (primary / "README").write_text("primary\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "add", "README"],
+            cwd=primary,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"],
+            cwd=primary,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        sibling = tmp_path / "resembl"
+        sibling.mkdir()
+        (sibling / "pyproject.toml").write_text('version = "2.0.0"\n', encoding="utf-8")
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=sibling,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "add", "pyproject.toml"],
+            cwd=sibling,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "pin"],
+            cwd=sibling,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        want_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=sibling,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        worktrees = tmp_path / "worktrees"
+        worktrees.mkdir()
+        lane = worktrees / "lane"
+        subprocess.run(
+            ["git", "worktree", "add", "--detach", str(lane), "HEAD"],
+            cwd=primary,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        dest = worktrees / "resembl"
+        result = subprocess.run(
+            ["bash", str(ROOT / "tools" / "ci_clone_resembl.sh"), str(dest)],
+            cwd=lane,
+            env={
+                **os.environ,
+                "RESEMBL_REF": "v2.0.0",
+                "RESEMBL_SHA": want_sha,
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "REUSED-resembl:" in result.stdout
+        assert "primary-checkout sibling" in result.stdout
+        assert dest.is_symlink()
+        assert dest.resolve() == sibling.resolve()
+        assert "CLONED-resembl:" not in result.stdout
 
     def test_clone_hides_token_from_git(self, tmp_path: Path) -> None:
         """git's argv and environment must not carry the GitHub token.
@@ -6735,9 +6835,9 @@ unshare() {
         # other native compile that shares the same rule.
         assert "native_compiler_env" in shipped_src
         assert '"TZ": "UTC"' not in shipped_src
-        assert 'env["TZ"] = "UTC0"' in (
-            ROOT / "src/rebrew/compiler/toolchain.py"
-        ).read_text(encoding="utf-8")
+        assert 'env["TZ"] = "UTC0"' in (ROOT / "src/rebrew/compiler/toolchain.py").read_text(
+            encoding="utf-8"
+        )
         # The gate alone fails on warnings: a user's newer gcc or a json-c
         # header outside the system dirs must not fail the shipped build.
         assert "-Werror" in recipe

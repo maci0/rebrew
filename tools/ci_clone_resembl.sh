@@ -50,6 +50,42 @@ if ! command -v git >/dev/null 2>&1; then
   exit 1
 fi
 
+# Linked worktrees default ../resembl beside the worktree, not the primary
+# clone. When dest is empty but the primary checkout's sibling already holds
+# the CI pin, link it (same REUSED-* shape as the install helpers) instead of
+# cloning a second copy — that is what `make doctor` / ensure-resembl already
+# suggest via RESEMBL_DIR, and what the documented `make clone-resembl` step
+# must do when followed literally.
+if [[ ! -e "${dest}" && ! -L "${dest}" ]]; then
+  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  if [[ -z "${common}" ]]; then
+    common="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+    if [[ -n "${common}" && "${common}" != /* ]]; then
+      common="$(CDPATH= cd -- "${common}" && pwd)"
+    fi
+  fi
+  main=""
+  case "${common}" in
+    */.git) main="${common%/.git}" ;;
+  esac
+  if [[ -n "${main}" ]]; then
+    candidate="$(CDPATH= cd -- "${main}/.." && pwd)/resembl"
+    dest_abs="$(CDPATH= cd -- "$(dirname -- "${dest}")" && pwd)/$(basename -- "${dest}")"
+    if [[ "${candidate}" != "${dest_abs}" && -e "${candidate}/pyproject.toml" ]]; then
+      head_sha="$(git -C "${candidate}" rev-parse HEAD 2>/dev/null || true)"
+      if [[ "${head_sha}" == "${want_sha}" ]]; then
+        link_dir="$(dirname -- "${dest}")"
+        mkdir -p -- "${link_dir}"
+        if ln -s "${candidate}" "${dest}"; then
+          echo "REUSED-resembl: ${ref} at ${want_sha} linked ${candidate} -> ${dest} (primary-checkout sibling; skipped second clone)"
+          exit 0
+        fi
+        echo "WARNING: could not link primary-checkout sibling ${candidate} to ${dest}; cloning a second copy." >&2
+      fi
+    fi
+  fi
+fi
+
 # Never block the job on an interactive credential prompt (no TTY in CI).
 export GIT_TERMINAL_PROMPT=0
 # git-lfs smudge runs during clone, before the SHA check below.

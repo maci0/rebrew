@@ -67,7 +67,7 @@ denied namespace (exit 0) and those tests skip there.
 git clone https://github.com/maci0/rebrew.git
 cd rebrew
 make doctor                   # report every missing prerequisite, with the fix for each
-make clone-resembl            # clones sibling resembl pin (tag v7.0.1) into ../resembl
+make clone-resembl            # clones sibling resembl pin (tag v7.0.1) into ../resembl; linked worktrees link a matching primary-checkout sibling instead of a second clone
 make setup                    # uv sync --locked --all-extras --group similarity --group m2c + pre-commit/pre-push hooks
 make vnu                      # optional: the W3C HTML gate skips without it, CI runs it
 make biome                    # optional: the dashboard-JS hook skips without it, CI runs it

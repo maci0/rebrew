@@ -716,7 +716,7 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     prev = root / "prev"
     prev.mkdir()
     (prev / "junit-0.xml").write_text(
-        '<testsuites><testsuite>'
+        "<testsuites><testsuite>"
         '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
         "</testsuite></testsuites>",
         encoding="utf-8",

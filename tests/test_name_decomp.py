@@ -385,7 +385,9 @@ class TestCli:
     def test_decompile_named_via_mocked_backend(self, tmp_path, monkeypatch) -> None:
         import rebrew.app.main as main_mod
 
-        _patch_decompile_cli(monkeypatch, _project_cfg(tmp_path, source=_COMMAND_SRC), _NAMED_DECOMP)
+        _patch_decompile_cli(
+            monkeypatch, _project_cfg(tmp_path, source=_COMMAND_SRC), _NAMED_DECOMP
+        )
         result = CliRunner().invoke(main_mod.app, ["decompile", "0x401000", "--named", "--json"])
         assert result.exit_code == 0, result.output
         data = cli_payload(result)

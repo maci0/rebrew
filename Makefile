@@ -281,7 +281,7 @@ help:
 		'  make doctor             # check setup, test and lint prerequisites' \
 		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
-		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
+		'  make clone-resembl      # clone sibling resembl pin into ../resembl (or link a matching primary-checkout sibling on linked worktrees)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
@@ -338,7 +338,7 @@ help:
 		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
 		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
-		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA) before installing (CI resembl-sha)' \
+		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA); linked worktrees reuse a matching primary-checkout sibling instead of a second clone' \
 		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run work without ../resembl (default groups only) — use make setup for the full gate' \
 		'  Before a PR: make pr-check  # full local CI mirror (all + check + platforms + package gates)'
 
