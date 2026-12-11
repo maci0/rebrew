@@ -202,6 +202,23 @@ class TestCloneRef:
         assert (repo_dir / sdf.FLAGS_PATH).read_text(encoding="utf-8") == "COMMON_MSVC_FLAGS = []\n"
         assert not (repo_dir / "frontend").exists()
 
+    def test_fetch_resolving_a_different_commit_is_refused(
+        self, monkeypatch: Any, tmp_path: Any
+    ) -> None:
+        # A fetch/checkout that lands on a commit other than the requested
+        # --ref must not be stamped or output as that ref (mirror of the
+        # HEAD==pin check in tools/ci_clone_resembl.sh).
+        requested = "a" * 40
+        other = "b" * 40
+
+        def fake_run(command: list[str], **kwargs: Any) -> Any:
+            return subprocess.CompletedProcess(command, 0, stdout="")
+
+        monkeypatch.setattr(sdf, "resolved_commit", lambda _dir: other)
+        monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
+        with pytest.raises(ValueError, match="not requested ref"):
+            sdf.clone_decomp_me(str(tmp_path), requested)
+
     def test_tag_or_branch_ref_is_refused_before_clone(
         self, monkeypatch: Any, tmp_path: Any
     ) -> None:

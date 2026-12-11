@@ -121,6 +121,16 @@ def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
             check=True,
             timeout=GIT_NETWORK_TIMEOUT,
         )
+    # A fetch that resolved a different commit than requested (proxy, server
+    # or filter quirk) must not stamp/output that tree as *ref*: the header
+    # Commit: line and --check would certify the wrong input. Same HEAD==pin
+    # refusal as tools/ci_clone_resembl.sh for the sibling checkout.
+    actual = resolved_commit(repo_dir)
+    if actual != ref:
+        raise ValueError(
+            f"decomp.me fetch resolved {actual}, not requested ref {ref}; "
+            "refusing to sync from a different commit than pinned"
+        )
     return repo_dir
 
 
