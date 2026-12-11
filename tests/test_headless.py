@@ -723,7 +723,7 @@ class TestEnsureXvfb:
         monkeypatch.setattr(headless.subprocess, "Popen", _fake_popen)
         results: list[str | None] = []
         results_lock = threading.Lock()
-        barrier = threading.Barrier(4)
+        barrier = threading.Barrier(4, timeout=30)
 
         def _worker() -> None:
             barrier.wait()

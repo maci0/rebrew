@@ -317,7 +317,7 @@ def test_entry_from_record_field_memo_races_once(monkeypatch: Any) -> None:
         "source_file": "a.c",
         "target": "GAME",
     }
-    barrier = threading.Barrier(8)
+    barrier = threading.Barrier(8, timeout=30)
 
     def worker() -> None:
         barrier.wait()

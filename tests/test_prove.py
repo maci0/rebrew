@@ -375,7 +375,7 @@ class TestWin32SimProcedures:
             sp._WIN32_SIMPROCS = None
             results: list[dict[str, type]] = []
             results_lock = threading.Lock()
-            barrier = threading.Barrier(8)
+            barrier = threading.Barrier(8, timeout=30)
 
             def _worker() -> None:
                 barrier.wait()

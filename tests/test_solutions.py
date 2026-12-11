@@ -250,7 +250,7 @@ class TestLoadSave:
         from thread_util import join_all
 
         n = 16
-        barrier = threading.Barrier(n)
+        barrier = threading.Barrier(n, timeout=30)
 
         def _saver(i: int) -> None:
             barrier.wait()
@@ -281,7 +281,7 @@ class TestLoadSave:
         from rebrew.matcher.solutions import record_ga_run
 
         n = 8
-        barrier = threading.Barrier(n)
+        barrier = threading.Barrier(n, timeout=30)
         # > PIPE_BUF so an unlocked O_APPEND write can interleave mid-record.
         bulky = "x" * 8192
 

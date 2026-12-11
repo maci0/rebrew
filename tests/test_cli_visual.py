@@ -44,7 +44,7 @@ def test_configure_rich_utils_wraps_once_under_concurrency(
     original = ru.rich_format_error
     monkeypatch.setattr(cli, "_rich_utils_configured", False)
     monkeypatch.setattr(ru, "rich_format_error", original, raising=False)
-    barrier = threading.Barrier(16)
+    barrier = threading.Barrier(16, timeout=30)
 
     def run() -> None:
         barrier.wait()

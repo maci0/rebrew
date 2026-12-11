@@ -2713,10 +2713,11 @@ class TestUrlBinaries:
         monkeypatch.setattr(ops, "DNS_TIMEOUT_SECONDS", 0.2)
 
         # Block until the test ends, so the resolver is hung on any machine.
+        # Bounded so a hung worker thread cannot pin the suite forever.
         release = threading.Event()
 
         def _hung(*args: Any, **kwargs: Any) -> Any:
-            release.wait()
+            assert release.wait(10), "hung-resolver stub was never released"
             return []
 
         try:
@@ -2747,7 +2748,7 @@ class TestUrlBinaries:
         def _hung(*args: Any, **kwargs: Any) -> Any:
             calls.append(args[0])
             entered.set()
-            release.wait()
+            assert release.wait(10), "hung-resolver stub was never released"
             return []
 
         monkeypatch.setattr(ops, "DNS_TIMEOUT_SECONDS", 0.05)

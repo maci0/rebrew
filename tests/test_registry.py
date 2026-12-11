@@ -2417,7 +2417,7 @@ class TestConcurrentEntryPoints:
             registry._entry_points_snapshot = None
             results: list[Any] = []
             results_lock = threading.Lock()
-            barrier = threading.Barrier(8)
+            barrier = threading.Barrier(8, timeout=30)
 
             def _worker() -> None:
                 barrier.wait()

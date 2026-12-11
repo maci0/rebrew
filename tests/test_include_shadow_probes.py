@@ -288,7 +288,7 @@ with patch.object(
 
         monkeypatch.setattr(cache, "_include_closure_disk_version", lambda: b"test-version")
         path = tmp_path / "closures.json"
-        barrier = threading.Barrier(5)
+        barrier = threading.Barrier(5, timeout=30)
 
         def worker(index: int) -> None:
             barrier.wait(timeout=10)

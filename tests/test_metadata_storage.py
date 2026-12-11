@@ -1688,7 +1688,7 @@ def test_routed_store_handles_are_single_instance_under_concurrency(
         TomlStore.__init__ = counting_init  # type: ignore[method-assign]
         path = tmp_path / "rebrew-functions.toml"
         routed = RoutedStore(path, tmp_path, ("toml",), ("toml",), {"toml": TomlStore})
-        barrier = threading.Barrier(16)
+        barrier = threading.Barrier(16, timeout=30)
 
         def resolve(_index: int) -> Any:
             barrier.wait()
@@ -1729,7 +1729,7 @@ def test_metadata_store_selection_is_single_instance_under_concurrency(
     monkeypatch.setattr(storage, "RoutedStore", SlowRouted)
     storage._SELECTED_STORES.clear()
     path = tmp_path / "rebrew-functions.toml"
-    barrier = threading.Barrier(8)
+    barrier = threading.Barrier(8, timeout=30)
 
     def resolve(_index: int) -> Any:
         barrier.wait()

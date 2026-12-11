@@ -1450,7 +1450,7 @@ class TestSessionPoolReleaseRace:
         worker.key = object()  # type: ignore[assignment]
         with pool._changed:
             pool._busy.add(worker)
-        barrier = threading.Barrier(2)
+        barrier = threading.Barrier(2, timeout=30)
 
         def release() -> None:
             barrier.wait()
@@ -1503,7 +1503,7 @@ class TestSessionPoolReleaseRace:
         worker._process = _Process()  # type: ignore[assignment]
         worker._bundle = Path("unused")
         monkeypatch.setattr(unshare, "_remove_bundle", lambda _p: None)
-        barrier = threading.Barrier(8)
+        barrier = threading.Barrier(8, timeout=30)
 
         def _stop() -> None:
             barrier.wait()

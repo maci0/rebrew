@@ -466,7 +466,7 @@ class TestConcurrentQueryInit:
             security_scan._call_query = None
             queries: list[ts.Query] = []
             queries_lock = threading.Lock()
-            barrier = threading.Barrier(8)
+            barrier = threading.Barrier(8, timeout=30)
 
             def _worker() -> None:
                 barrier.wait()
