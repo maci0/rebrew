@@ -2063,20 +2063,31 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check (not run by 'make check'; lint job and 'make all' own them)"; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
+	elif ! shellcheck --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-shellcheck: shellcheck launcher present but broken (shell hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: not on PATH (YAML hook skipped; CI installs it)"; \
 	  echo "SKIPPED-yaml-config: not on PATH (yamllint-config hook skipped; CI installs it)"; \
+	elif ! yamllint --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-yaml: yamllint launcher present but broken (YAML hook skipped; CI installs it)"; \
+	  echo "SKIPPED-yaml-config: yamllint launcher present but broken (yamllint-config hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v biome >/dev/null 2>&1; then \
 	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	elif ! biome --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	fi; \
 	case ",$${SKIP:-}," in *",clang-config,"*) ;; *) \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
+	elif ! clang-format --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-clang-format: clang-format launcher present but broken (C format check skipped; CI installs it)"; \
 	fi; \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-tidy: not on PATH (C analysis check skipped; CI installs it)"; \
+	elif ! clang-tidy --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-clang-tidy: clang-tidy launcher present but broken (C analysis check skipped; CI installs it)"; \
 	fi ;; \
 	esac; \
 	if ! command -v unshare >/dev/null 2>&1; then \

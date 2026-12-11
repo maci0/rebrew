@@ -5171,6 +5171,18 @@ class TestCiPins:
             "SKIPPED-diec:",
         ):
             assert skipped in install["run"], skipped
+        # A broken launcher passes ``command -v`` while its tests still
+        # skip (the warn-* probes name this locally): the CI step must
+        # probe ``--version`` too or the absence lines read as coverage.
+        for broken in (
+            "SKIPPED-objconv: objconv launcher present but broken",
+            "SKIPPED-pdbutil: llvm-pdbutil launcher present but broken",
+            "SKIPPED-kuna: kuna launcher present but broken",
+        ):
+            assert broken in install["run"], broken
+        assert "i686-w64-mingw32-gcc --version" in install["run"]
+        assert "x86_64-w64-mingw32-strip --version" in install["run"]
+        assert "diec --version" in install["run"]
         # Kuna skip must name the files warn-kuna names: a bare
         # "Kuna decompiler tests" line hid which suite paths never ran.
         for name in (
@@ -6466,6 +6478,18 @@ unshare() {
         assert "SKIPPED-c-optimized:" not in recipe
         assert "SKIPPED-c-sanitizer:" not in recipe
         assert "SKIPPED-unshare:" in recipe
+        # Broken launchers pass ``command -v`` while their hooks still
+        # skip (the warn-* prerequisites probe ``--version``): the
+        # inline block must name them too or ``make check`` reads green.
+        for broken in (
+            "SKIPPED-shellcheck: shellcheck launcher present but broken",
+            "SKIPPED-yaml: yamllint launcher present but broken",
+            "SKIPPED-yaml-config: yamllint launcher present but broken",
+            "SKIPPED-biome: biome launcher present but broken",
+            "SKIPPED-clang-format: clang-format launcher present but broken",
+            "SKIPPED-clang-tidy: clang-tidy launcher present but broken",
+        ):
+            assert broken in recipe, broken
         # The ty hook hard-fails without the sibling/extras (make types
         # preflights them), so the recipe probes them up front, names the
         # skip with the fix, and adds ty to this run's SKIP instead of
