@@ -433,13 +433,66 @@ def _merge_adjacent_decls(source: str) -> str:
     return "".join(parts)
 
 
+def _strip_block_comments(source: str) -> str:
+    """Drop ``/* ... */`` comments outside strings and regexes.
+
+    Mirrors the tokenizer care of ``_squeeze_script_spaces``: an opener inside
+    a quoted string or a regex literal is content, not a comment, so both
+    probes below pass through untouched. A comment between two word
+    characters leaves one space, as it did for the parser (``return/*x*/1``
+    read back as ``return 1``); everywhere else it leaves nothing. An
+    unterminated comment keeps the source untouched: the client reports the
+    syntax error either way, and guessing an end would hide it.
+    """
+    out: list[str] = []
+    prev = ""
+    mode = ""
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if mode:
+            out.append(char)
+            if char == "\\" and index + 1 < len(source):
+                out.append(source[index + 1])
+                index += 2
+                continue
+            if mode == "regex" and char == "[":
+                mode = "class"
+            elif mode == "class" and char == "]":
+                mode = "regex"
+            elif char == mode or (mode == "regex" and char == "/"):
+                mode = ""
+                prev = char
+            index += 1
+            continue
+        if char in "'\"":
+            mode = char
+        elif char == "/" and index + 1 < len(source) and source[index + 1] == "*":
+            end = source.find("*/", index + 2)
+            if end < 0:
+                return source
+            nxt = source[end + 2] if end + 2 < len(source) else ""
+            if (prev.isalnum() or prev in "_$") and (nxt.isalnum() or nxt in "_$"):
+                out.append(" ")
+            index = end + 2
+            continue
+        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
+            mode = "regex"
+        out.append(char)
+        if not char.isspace():
+            prev = char
+        index += 1
+    return "".join(out)
+
+
 def script_for_wire(source: str) -> str:
     """Drop comments and leading whitespace from a script every cold load downloads.
 
     Comments cost compressed bytes that gate interactivity. Comment-only lines
     go; a trailing ``// ...`` after code is cut (the client has no ``//`` in a
-    string literal; a test pins that the wire copy parses under bun). Kept
-    lines are dedented, safe only without template literals, so a backtick
+    string literal; a test pins that the wire copy parses under bun). Block
+    comments go too (``_strip_block_comments``), strings and regexes aside.
+    Kept lines are dedented, safe only without template literals, so a backtick
     raises instead of changing a string's bytes. Spaces next to punctuation go
     (``_squeeze_script_spaces``), as does the newline after a line ending in
     ``;``, ``{`` or ``,`` (ASI never needs it). Other newlines stay. Adjacent
@@ -468,7 +521,10 @@ def script_for_wire(source: str) -> str:
             parts.append(line)
             prev = line
         wire = "".join(parts)
-    wire = _trim_wire_dead_code(_merge_adjacent_decls(wire))
+    # Block comments strip on the joined wire, after the per-line pass has
+    # dropped ``//`` comments: an apostrophe inside a line comment would
+    # otherwise open a phantom string and swallow a later opener.
+    wire = _trim_wire_dead_code(_merge_adjacent_decls(_strip_block_comments(wire)))
     if source.endswith("\n"):
         return wire + "\n"
     return wire

@@ -2912,7 +2912,7 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 10019 bytes br-11 against 11550 gzip-9. HTML shell and `/app.js` are
+measures 10011 bytes br-11 against 11553 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
@@ -2935,8 +2935,8 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11273 bytes zstd / 10019 br / 11550 gzip, excluding the lazy
-`/views.js` chunk (4305 zstd / 3779 br): the Sections/Globals/History
+totaled 11278 bytes zstd / 10011 br / 11553 gzip, excluding the lazy
+`/views.js` chunk (4280 zstd / 3761 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
 (`renderStatusReference`/`loadStatusReference`: the closed disclosure never
@@ -2957,8 +2957,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11550 of 13600 budgeted body bytes, leaving 2050 (zstd 2327, br
-3581). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11553 of 13600 budgeted body bytes, leaving 2047 (zstd 2322, br
+3589). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total about 13000 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an

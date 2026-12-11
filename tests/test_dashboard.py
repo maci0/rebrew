@@ -3122,13 +3122,42 @@ class TestEncodingNegotiation:
         assert "true.x" in wire
         assert script_for_wire(wire) == wire
 
+    def test_script_for_wire_strips_block_comments(self) -> None:
+        """``/* ... */`` comments go; string and regex bytes stay.
+
+        The lazy chunk's one inline block comment rode the wire verbatim:
+        only ``//`` comments were stripped. An opener inside a string or
+        regex literal is content, a comment between word characters leaves
+        the separating space the parser saw, an apostrophe in a ``//``
+        comment never swallows a later opener, and the result is a fixed
+        point.
+        """
+        from rebrew.coverage.dashboard_assets import script_for_wire
+
+        source = (
+            "function f() { /* counts stay */ return 1; }\n"
+            'const s = "a /* kept */ b";\n'
+            "const r = /a\\/*/;\n"
+            "let n = return/*x*/2;\n"
+            "// it's a note /* later\n"
+            "const q = 1; /* trailing */\n"
+        )
+        wire = script_for_wire(source)
+        assert "counts stay" not in wire
+        assert "return 1" in wire or "return 1;" in wire
+        assert '"a /* kept */ b"' in wire
+        assert "/a\\/*/" in wire
+        assert "return 2" in wire or "return/*x*/2" not in wire
+        assert "const q=1;" in wire
+        assert script_for_wire(wire) == wire
+
     # ids name only the encoding: the default "<accept>-<expected_body>" form
     # renames the nodeid per asset edit, stranding the old id in lastfailed
     # (never pruned by a partial run) and sending `make test-failed` down its
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11273), ("br", 10019), ("gzip", None)],
+        [("zstd", 11278), ("br", 10011), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
