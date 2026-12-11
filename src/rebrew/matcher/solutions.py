@@ -42,6 +42,7 @@ lazy from rebrew.utils import (
     is_racy_stat,
     parse_int_literal,
     replace_lone_surrogates,
+    resolved_path,
     try_parse_int,
 )
 
@@ -410,7 +411,9 @@ def _is_stale(project_root: Path, entry: SolutionEntry) -> bool:
     return bool(current) and current != entry.source_sha
 
 
-def _relative_source(project_root: Path, source_file: str) -> str:
+def _relative_source(
+    project_root: Path, source_file: str, *, _resolved_root: Path | None = None
+) -> str:
     """Normalize *source_file* to a path relative to *project_root*.
 
     Callers pass absolute paths, cwd-relative paths, or paths already relative
@@ -424,12 +427,18 @@ def _relative_source(project_root: Path, source_file: str) -> str:
     p = Path(source_file)
     try:
         resolved = p if p.is_absolute() else (Path.cwd() / p)
-        return resolved.resolve().relative_to(project_root.resolve()).as_posix()
+        root = _resolved_root if _resolved_root is not None else resolved_path(project_root)
+        # Source stays a fresh resolve: resolved_path keys on the final
+        # file's lstat and would miss a parent-symlink retarget to a
+        # hardlink of the same inode.
+        return resolved.resolve().relative_to(root).as_posix()
     except ValueError, OSError:
         return str(p) if p.is_absolute() else source_file
 
 
-def save_solution(project_root: Path, entry: SolutionEntry) -> None:
+def save_solution(
+    project_root: Path, entry: SolutionEntry, *, _resolved_root: Path | None = None
+) -> None:
     """Record a solution win (appended to the GA run log).
 
     A win is one record in ``ga_runs.jsonl`` carrying the full fingerprint —
@@ -448,7 +457,7 @@ def save_solution(project_root: Path, entry: SolutionEntry) -> None:
     """
     if not entry.solved_at:
         entry = dataclasses.replace(entry, solved_at=utc_now_iso())
-    relative = _relative_source(project_root, entry.source_file)
+    relative = _relative_source(project_root, entry.source_file, _resolved_root=_resolved_root)
     record_ga_run(
         project_root,
         target=entry.target,
@@ -479,6 +488,9 @@ def save_solutions(project_root: Path, entries: list[SolutionEntry]) -> None:
     # Total key: two wins for one (target, symbol) sort the same whichever
     # thread finished first. On (target, symbol) alone caller order survives
     # and the log keeps the later one, so -j N timing, not the seed, decided.
+    # One root resolve for the batch: save_solution otherwise re-resolves
+    # the same project root per entry.
+    resolved_root = resolved_path(project_root) if entries else None
     for entry in sorted(
         entries,
         key=lambda e: (
@@ -494,7 +506,7 @@ def save_solutions(project_root: Path, entries: list[SolutionEntry]) -> None:
             e.solved_at,
         ),
     ):
-        save_solution(project_root, entry)
+        save_solution(project_root, entry, _resolved_root=resolved_root)
 
 
 def find_similar(

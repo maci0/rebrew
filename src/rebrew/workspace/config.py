@@ -92,7 +92,11 @@ def walk_up_to_root(start: Path | str) -> Path | None:
     a regular file, so a directory named ``rebrew-project.toml`` does not
     satisfy the search.
     """
-    candidate = Path(start).resolve()
+    # resolved_path memoizes on lstat identity: discovery asks walk_up per
+    # source file (10,900-file trees), and a repeat resolve per file dominated.
+    from rebrew.utils import resolved_path
+
+    candidate = resolved_path(Path(start))
     key = str(candidate)
     # Snapshot under the lock; re-stat the walk *outside* it.  Holding
     # ``_WALK_UP_LOCK`` across ``_walk_up_stamp`` (one stat per ancestor)
@@ -162,7 +166,12 @@ def find_root(start: Path | str | None = None) -> Path:
     Unlike ``rebrew.config.find_root``, which treats an explicit *start* as
     the project root verbatim, this one checks the configuration and walks up.
     """
-    origin = Path.cwd() if start is None else Path(start).resolve()
+    if start is None:
+        origin = Path.cwd()
+    else:
+        from rebrew.utils import resolved_path
+
+        origin = resolved_path(Path(start))
     found = walk_up_to_root(origin)
     if found is None:
         raise WorkspaceNotFound(

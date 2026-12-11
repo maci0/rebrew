@@ -27,6 +27,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     read_toml_text,
+    resolved_path,
     strip_bidi_format,
     try_parse_int,
 )
@@ -127,7 +128,7 @@ def inventory_path_for(reversed_dir: Path | str, cfg: Any = None) -> Path:
     cfg_reversed = getattr(cfg, "reversed_dir", "")
     if override and cfg_reversed:
         try:
-            if rd.resolve() == Path(cfg_reversed).resolve():
+            if resolved_path(rd) == resolved_path(Path(cfg_reversed)):
                 p = config_path(override)
                 root = getattr(cfg, "root", None)
                 return p if p.is_absolute() else (Path(root) / p if root else p)

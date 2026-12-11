@@ -100,8 +100,10 @@ class TrustedCoverage:
         root_key = str(root)
         resolved_root = self._roots.get(root_key)
         if resolved_root is None:
-            resolved_root = self._roots.setdefault(root_key, root.resolve())
-        # A parent symlink can change while the final file's stat stays the same.
+            resolved_root = self._roots.setdefault(root_key, resolved_path(root))
+        # A parent symlink can change while the final file's stat stays the same,
+        # so this stays a fresh resolve: resolved_path keys on the final file's
+        # lstat and would keep serving the pre-retarget spelling.
         source = source.resolve()
         if not source.is_relative_to(resolved_root):
             return None
