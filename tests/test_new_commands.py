@@ -470,6 +470,30 @@ class TestResidueHelpers:
             },
         ]
 
+    def test_residue_report_drops_negative_lo_and_size(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """lo=-1 sorted first and stole every diff; size=-4 invented an empty span."""
+        from rebrew.buildsys.residue import residue_report
+
+        monkeypatch.setattr(
+            "rebrew.buildsys.residue._sections", lambda raw: {".text": (0x1000, 16, 0, 16)}
+        )
+        report = residue_report(
+            b"\x01" * 16,
+            bytes(16),
+            [(-1, 100, "hostile"), (0, -4, "inverted"), (0, 8, "real"), (8, 4, "last")],
+            0x400000,
+        )
+        assert report["text_differing"] == 16
+        assert report["inside_nonmatching"] == 12
+        assert report["outside"] == 4
+        assert [row["name"] for row in report["functions"]] == [
+            "real",
+            "last",
+            "<outside the non-matching functions>",
+        ]
+
     def test_nonmatching_from_cache_parses_entries_and_guards_target(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -509,6 +533,47 @@ class TestResidueHelpers:
         # Outdated schema version returns empty
         cache_data["version"] = 1
         assert _nonmatching_from_cache(cfg, image_base=0x400000, text_rva=0x1000) == []
+
+    def test_nonmatching_from_cache_skips_negative_size_and_offset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``try_parse_int(-8) or 0`` kept -8; a VA below image+text made lo<0."""
+        from types import SimpleNamespace
+
+        from rebrew.buildsys.residue import _nonmatching_from_cache
+
+        cfg = SimpleNamespace(target_name="client")
+        cache_data = {
+            "version": 2,
+            "target": "client",
+            "entries": {
+                "0x00401000": {
+                    "va": "0x00401000",
+                    "size": -8,
+                    "name": "neg_size",
+                    "passed": False,
+                    "delta": 1,
+                },
+                "0x003ffff0": {
+                    "va": "0x003ffff0",
+                    "size": 16,
+                    "name": "below_text",
+                    "passed": False,
+                    "delta": 1,
+                },
+                "0x00401020": {
+                    "va": "0x00401020",
+                    "size": 64,
+                    "name": "ok",
+                    "passed": False,
+                    "delta": 1,
+                },
+            },
+        }
+        monkeypatch.setattr("rebrew.verify.cache.load_verify_cache_raw", lambda _cfg: cache_data)
+        assert _nonmatching_from_cache(cfg, image_base=0x400000, text_rva=0x1000) == [
+            (0x20, 64, "ok")
+        ]
 
 
 class TestCommandWiring:
