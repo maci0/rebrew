@@ -124,8 +124,11 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
             assert (root / "src/add.c").read_text() == "int candidate;\n"
             return dict(_DECOMPME_PREVIEW)
         if args[:2] == ["match", "run"]:
-            best = root / "output/ga_runs/best.c"
-            best.parent.mkdir(parents=True)
+            output = Path(
+                next(arg.removeprefix("--output=") for arg in args if arg.startswith("--output="))
+            )
+            assert output.parent == root and output.is_dir()
+            best = output / "best.c"
             best.write_text("int best;\n")
             return {
                 **_VARIANT_RESULT,

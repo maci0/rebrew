@@ -119,6 +119,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         if req.operation in {"variants", "decompme"}:
             if req.size <= 0:
                 raise invalid("a function extent is required")
+            if req.operation == "variants" and "output/ga_runs/best.c" in retained_paths:
+                raise invalid("variant output conflicts with a retained source file")
             source = checked_path(root, req.source)
             candidate = req.candidate.encode("utf-8")
             if (
