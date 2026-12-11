@@ -114,10 +114,22 @@ _NO_RECURSE = (
     "{arch}",
 )
 
+#: Exact ``norecursedirs`` names (no glob metacharacters): set membership instead
+#: of ``fnmatch`` per directory on every discovery walk. ``.*`` is handled as a
+#: leading-dot prefix check; remaining entries are true globs (``*.egg``).
+_NO_RECURSE_EXACT = frozenset(
+    pattern for pattern in _NO_RECURSE if not any(ch in pattern for ch in "*?[")
+)
+_NO_RECURSE_GLOBS = tuple(
+    pattern for pattern in _NO_RECURSE if pattern not in _NO_RECURSE_EXACT and pattern != ".*"
+)
+
 
 def _is_norecurse_dir(name: str) -> bool:
     """True when *name* matches pytest's default ``norecursedirs`` (plus ``__pycache__``)."""
-    return any(fnmatch.fnmatch(name, pattern) for pattern in _NO_RECURSE)
+    if name in _NO_RECURSE_EXACT or name.startswith("."):
+        return True
+    return any(fnmatch.fnmatch(name, pattern) for pattern in _NO_RECURSE_GLOBS)
 
 
 def discover_test_files(tests_dir: Path) -> list[Path]:
@@ -230,17 +242,29 @@ def _resolve_classname(
     return None
 
 
+#: One-slot reuse for :func:`_known_test_files`: ``main`` resolves classnames
+#: before shards (balancing) and after (proof), against the same ``tests/``
+#: tree. A full ``@cache`` would retain every tmp_path from the unit suite.
+_known_files_slot: tuple[Path, set[Path]] | None = None
+
+
 def _known_test_files(root: Path) -> set[Path]:
     """Existing ``.py`` paths under *root*/tests for classname resolution."""
+    global _known_files_slot
+    if _known_files_slot is not None and _known_files_slot[0] == root:
+        return _known_files_slot[1]
     tests = root / "tests"
     if not tests.is_dir():
-        return set()
-    known: set[Path] = set()
+        known: set[Path] = set()
+        _known_files_slot = (root, known)
+        return known
+    known = set()
     for dirpath, dirs, files in os.walk(tests):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         for name in files:
             if name.endswith(".py"):
                 known.add(Path(dirpath) / name)
+    _known_files_slot = (root, known)
     return known
 
 
