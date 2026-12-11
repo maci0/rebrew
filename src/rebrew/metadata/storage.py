@@ -540,3 +540,17 @@ def toml_fragment_paths(store: MetadataStore) -> tuple[Path, ...]:
 def managed_metadata_filenames() -> frozenset[str]:
     """Return names of logical managed metadata collections."""
     return METADATA_FILENAMES
+
+
+def clear_store_digest_memo() -> None:
+    """Drop the TOML backend's stat-keyed CRC digest memo, if loaded.
+
+    Domain callers clear cold-read memos through here so they never import
+    the file backend module. Only clears when already in sys.modules:
+    a cold clear must not pull the backend in just to empty an empty memo.
+    """
+    import sys
+
+    module = sys.modules.get("rebrew.metadata.files")
+    if module is not None:
+        module.clear_digest_stat_memo()

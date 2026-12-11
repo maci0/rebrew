@@ -254,17 +254,17 @@ def _digest_sidecar_file(path: Path) -> Path:
 
 
 def clear_digest_memo() -> None:
-    """Drop the stat-keyed CRC digest memo (``metadata.files._DIGEST_STAT_MEMO``).
+    """Ask the active store to drop its stat-keyed CRC digest memo.
 
     A cold claimant must not answer its timed digest from this memo, so
     ``clear_metadata_doc_cache(cold=True)`` calls it: leaving it warm turns
     the digest half of a cold read into a stat lookup, passing a
-    digest-regression unseen.
+    digest-regression unseen. Domain code reaches the memo only through the
+    storage layer, never the file backend module itself.
     """
-    from rebrew.metadata.files import _DIGEST_CACHE_LOCK, _DIGEST_STAT_MEMO
+    from rebrew.metadata.storage import clear_store_digest_memo
 
-    with _DIGEST_CACHE_LOCK:
-        _DIGEST_STAT_MEMO.clear()
+    clear_store_digest_memo()
 
 
 def clear_metadata_doc_cache(
