@@ -1201,6 +1201,123 @@ class TestRunAllBatch:
         # same file, so lines follow stub order, not thread completion order.
         assert recorded == ["f1.c", "f2.c", "f3.c"]
 
+    def test_all_targets_banded_matches_serial_and_runs_every_target_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Banded ``--all-targets`` must equal serial, target for target.
+
+        ``run_all`` fans targets over ``interruptible_pool`` (``executor.map``)
+        when ``jobs > 1``; the aggregate JSON is the exact-output contract.
+        Force reverse completion (each target blocks until the next finished)
+        so a dropped or duplicated target -- or a completion-order aggregate
+        -- fails. The banded run must really use worker threads, else it
+        compares the serial path with itself.
+        """
+        import json
+
+        from rebrew.matching import cli as cli_mod
+
+        names = ["T1", "T2", "T3"]
+        finished = {name: threading.Event() for name in names}
+        losses = {name: i for i, name in enumerate(names)}
+        seen: list[str] = []
+        worker_threads: set[int] = set()
+        lock = threading.Lock()
+        main_thread = threading.get_ident()
+        outcomes: dict[int, dict[str, Any]] = {}
+        armed = [False]
+
+        def _fake_run_all(*args: Any, **kwargs: Any) -> tuple[int, int]:
+            cfg = kwargs.pop("cfg") if "cfg" in kwargs else args[0]
+            jobs = kwargs["jobs"]
+            name = cfg.target_name
+            with lock:
+                seen.append(name)
+                worker_threads.add(threading.get_ident())
+            outcomes[id(cfg)] = {"jobs": jobs}
+            idx = names.index(name)
+            if armed[0] and idx + 1 < len(names):
+                later = names[idx + 1]
+                assert finished[later].wait(timeout=10), (
+                    f"target {name} ran before {later} finished: not run in parallel"
+                )
+            finished[name].set()
+            return (1 + idx, idx)
+
+        _cfg_holder: list[Any] = [None]
+        monkeypatch.setattr(cli_mod, "run_all", _fake_run_all)
+        monkeypatch.setattr(cli_mod, "require_config", lambda **_kw: _cfg_holder[0])
+        monkeypatch.setattr(
+            "rebrew.config.load_config",
+            lambda root, target=None: SimpleNamespace(
+                root=root, target_name=target, all_targets=list(names)
+            ),
+        )
+
+        def _run_all_targets(jobs: int) -> dict[str, Any]:
+            seen.clear()
+            worker_threads.clear()
+            for ev in finished.values():
+                ev.clear()
+            # The entry point loads cfg itself; seed the fake require_config
+            # per run via a mutable holder so jobs=1 vs jobs=3 both route here.
+            _cfg_holder[0] = SimpleNamespace(
+                root=tmp_path,
+                target_name=names[0],
+                all_targets=list(names),
+                default_jobs=jobs,
+            )
+            cli_mod.execute_search(
+                jobs=jobs,
+                generations=5,
+                pop_size=4,
+                timeout_min=1,
+                dry_run=True,
+                min_size=0,
+                max_size=None,
+                filter_str="",
+                near_miss=False,
+                improve=False,
+                threshold=10,
+                flag_sweep=False,
+                fix_cflags=False,
+                max_stubs=0,
+                seed_from_solved=False,
+                json_output=True,
+                tier="targeted",
+                flag_sweep_then_ga=False,
+                skip_recent_hours=0,
+                all_targets=True,
+            )
+            return json.loads(capsys.readouterr().out)
+
+        # Serial run first (jobs=1): the reverse-completion gate would deadlock.
+        serial_result = _run_all_targets(1)
+        serial_seen = list(seen)
+        serial_jobs = list(outcomes.values())
+
+        armed[0] = True
+        banded_result = _run_all_targets(3)
+        assert worker_threads - {main_thread}, "banded all-targets run used no worker threads"
+        assert sorted(seen) == sorted(serial_seen) == sorted(names)
+        assert len(seen) == len(set(seen)) == len(names)
+        # Planted fault: dropping the first target must fail the compare.
+        assert sorted(seen) != sorted(names[1:])
+        assert (
+            banded_result
+            == serial_result
+            == {
+                "mode": "all-targets",
+                "targets": names,
+                "matched": sum(1 + losses[n] for n in names),
+                "failed": sum(losses[n] for n in names),
+                "errors": 0,
+                "total": sum(1 + 2 * losses[n] for n in names),
+            }
+        )
+        # Serial passes its one job through unchanged.
+        assert serial_jobs and all(v["jobs"] == 1 for v in serial_jobs)
+
     def test_run_log_is_stamped_from_the_injected_instant(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
