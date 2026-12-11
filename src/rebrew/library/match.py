@@ -49,6 +49,7 @@ from pathlib import Path, PurePosixPath
 from threading import Lock
 lazy import json
 lazy import logging
+lazy import math
 lazy import re
 lazy import subprocess
 lazy import uuid
@@ -91,6 +92,33 @@ MIN_FIXED_FRACTION = 0.5
 PREFIX_BYTES = 32
 
 Index = dict[str, list[tuple[str, bytes, set[int]]]]
+
+
+def _enough_fixed_bytes(fixed_count: int, total: int, fraction: float) -> bool:
+    """True when *fixed_count* / *total* meets *fraction* without float thresholds.
+
+    ``fixed_count >= fraction * total`` used a binary float product: a
+    non-dyadic fraction (``0.85``) can sit just below or above the exact
+    decimal cut at large *total*, and ``0.5 * total`` is a float compared
+    to an int. Cross-multiply in integers against the caller's decimal
+    fraction (same shape as ``library.presence.classify``).
+    """
+    if total <= 0:
+        return False
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+        return False
+    try:
+        if not math.isfinite(fraction) or fraction < 0.0:
+            return False
+    except OverflowError:
+        return False
+    if fraction <= 0.0:
+        return True
+    from fractions import Fraction
+
+    ratio = Fraction(str(float(fraction)))
+    return fixed_count * ratio.denominator >= ratio.numerator * total
+
 
 _FO_OUTPUT_RE = re.compile(r'[/\\]Fo(?::\s*)?(?:"([^"]+)"|([^\s"]+))')
 
@@ -171,7 +199,7 @@ def _record_match(
 
 
 def _matches_fixed(
-    body: bytes, relocs: set[int], data: bytes, d0: int, d1: int, min_fixed: float
+    body: bytes, relocs: set[int], data: bytes, d0: int, d1: int, fraction: float
 ) -> bool:
     """True when *data* equals *body* under *relocs* with enough fixed bytes.
 
@@ -187,7 +215,7 @@ def _matches_fixed(
         return False
     fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
     # A mostly-relocation table trivially matches anything.
-    return fixed_count >= min_fixed
+    return _enough_fixed_bytes(fixed_count, len(data), fraction)
 
 
 def match_bytes(
@@ -209,7 +237,6 @@ def match_bytes(
         return matches
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
-    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
             if len(body) < n_data:
@@ -218,13 +245,13 @@ def match_bytes(
                 if body[:n_data] == data:
                     _record_match(matches, seen, (sym, obj_name))
                 continue
-            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed_fraction):
                 _record_match(matches, seen, (sym, obj_name))
     return matches
 
 
 def _body_matches_complete(
-    body: bytes, relocs: set[int], data: bytes, n_data: int, d0: int, d1: int, min_fixed: float
+    body: bytes, relocs: set[int], data: bytes, n_data: int, d0: int, d1: int, fraction: float
 ) -> bool:
     """True when *body* matches *data* up to trailing 0x90/0xCC padding and reloc mask."""
     if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
@@ -233,7 +260,7 @@ def _body_matches_complete(
         return False
     if not relocs:
         return body[:n_data] == data
-    return _matches_fixed(body, relocs, data, d0, d1, min_fixed)
+    return _matches_fixed(body, relocs, data, d0, d1, fraction)
 
 
 def match_complete_body(
@@ -251,12 +278,11 @@ def match_complete_body(
     seen: set[tuple[str, str]] = set()
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
-    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj, body, relocs in entries:
             if not (n_data <= len(body) <= n_data + 15):
                 continue
-            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed):
+            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed_fraction):
                 _record_match(matches, seen, (sym, obj))
     return matches
 
@@ -302,7 +328,8 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
                     continue
                 if not _equal_under_mask(data, body, relocs):
                     continue
-                matched = n - sum(1 for i in relocs if 0 <= i < n) >= MIN_FIXED_FRACTION * n
+                fixed = n - sum(1 for i in relocs if 0 <= i < n)
+                matched = _enough_fixed_bytes(fixed, n, MIN_FIXED_FRACTION)
             else:
                 matched = body == data[:n]
             if matched:
@@ -408,8 +435,11 @@ def resolve_native_callees(
                         for obj, code, masks in index.get(callee, [])
                         if len(code) >= MIN_BYTES
                         and " -> " not in obj
-                        and len(code) - sum(1 for i in masks if 0 <= i < len(code))
-                        >= MIN_FIXED_FRACTION * len(code)
+                        and _enough_fixed_bytes(
+                            len(code) - sum(1 for i in masks if 0 <= i < len(code)),
+                            len(code),
+                            MIN_FIXED_FRACTION,
+                        )
                     ]
                     if eligible and destination != va and callee != symbol:
                         outcomes: list[bool | None] = []
@@ -540,13 +570,14 @@ def _findings(
             seen_hits: set[tuple[str, str]] = set()
             d0 = data[0] if n_data >= 1 else -1
             d1 = data[1] if n_data >= 2 else -1
-            min_fixed = MIN_FIXED_FRACTION * n_data
             for blen in range(n_data, n_data + 16):
                 bucket = by_len.get(blen)
                 if not bucket:
                     continue
                 for sym, obj, body, relocs in bucket:
-                    if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed):
+                    if _body_matches_complete(
+                        body, relocs, data, n_data, d0, d1, MIN_FIXED_FRACTION
+                    ):
                         _record_match(hit, seen_hits, (sym, obj))
         if hit:
             found.append(

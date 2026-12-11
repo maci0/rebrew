@@ -122,12 +122,17 @@ def inspect_import(member: str, body: bytes) -> dict[str, Any]:
 
 
 def _section_row(index: int, section: Any) -> dict[str, Any]:
-    chars = int(section.characteristics)
+    from rebrew.utils import try_parse_int
+
+    # try_parse_int: bare int() truncates a float characteristics/size and
+    # raises on None/NaN, aborting the archive listing mid-member.
+    chars = try_parse_int(section.characteristics) or 0
     align_bits = (chars >> _SCN_ALIGN_SHIFT) & _SCN_ALIGN_MASK
+    size = try_parse_int(section.sizeof_raw_data)
     return {
         "index": index,
         "name": str(section.name),
-        "size": int(section.sizeof_raw_data),
+        "size": size if size is not None and size >= 0 else 0,
         "align": 1 << (align_bits - 1) if align_bits else None,
         "comdat": bool(chars & _SCN_LNK_COMDAT),
         "uninitialized": bool(chars & _SCN_CNT_UNINITIALIZED_DATA),
@@ -141,6 +146,7 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
 
     from rebrew.formats.coff import load_coff
     from rebrew.library.gen_flirt_pat import parse_coff_aliases
+    from rebrew.utils import try_parse_int
 
     loaded = load_coff(body)
     if loaded is None:
@@ -155,18 +161,30 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
     for sym, name in zip(symbols, names, strict=True):
         if sym.storage_class != external:
             continue
-        index = int(sym.section_idx)
+        # try_parse_int: bare int() truncates a float section index/value
+        # and raises on None/NaN, aborting the archive listing.
+        index = try_parse_int(sym.section_idx)
+        if index is None:
+            continue
         if index > 0:
             section = sections[index - 1]["name"] if index <= len(sections) else None
             defined.append({"name": name, "section": section, "section_index": index})
         elif index == _SYM_ABSOLUTE:
-            defined.append(
-                {"name": name, "section": None, "section_index": index, "value": int(sym.value)}
-            )
+            absolute = try_parse_int(sym.value)
+            row: dict[str, Any] = {
+                "name": name,
+                "section": None,
+                "section_index": index,
+            }
+            if absolute is not None:
+                row["value"] = absolute
+            defined.append(row)
         elif index < 0:
             defined.append({"name": name, "section": None, "section_index": index})
         elif sym.value:
-            common.append({"name": name, "size": int(sym.value)})
+            common_size = try_parse_int(sym.value)
+            if common_size is not None and common_size > 0:
+                common.append({"name": name, "size": common_size})
         elif name not in seen_undefined:
             seen_undefined.add(name)
             undefined.append(name)
