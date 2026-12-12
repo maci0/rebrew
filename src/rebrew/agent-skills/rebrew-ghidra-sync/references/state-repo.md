@@ -2,9 +2,9 @@
 
 For shared Git state directories, or borrowing names and prototypes from a
 related target's state directory. Plain
-`rebrew sync push / rebrew sync pull --state-dir` is in the SKILL.md.
+`rebrew sync push` / `rebrew sync pull` (with `--state-dir`) are in the SKILL.md.
 
-## Git-backed state repo (`rebrew binsync push/pull`)
+## Git-backed state repo (`rebrew binsync push` / `rebrew binsync pull`)
 
 For a shared git state dir, the `rebrew binsync` group wraps the same
 export/import with git. Initialize a repository and its user branch:

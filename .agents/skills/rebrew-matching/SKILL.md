@@ -112,7 +112,7 @@ When no structural diffs remain, `--fix-blocker` clears them, even for a clean
 diff with assembly present; read
 [the test and verify rule for assembly blockers](../rebrew-workflow/references/verify-and-progress.md#core)
 before clearing a note that way.
-**Never hand-edit `rebrew-functions.toml` for BLOCKER: use `rebrew blocker set/clear` or the `--fix-blocker` writers.**
+**Never hand-edit `rebrew-functions.toml` for BLOCKER: use `rebrew blocker set` / `rebrew blocker clear` or the `--fix-blocker` writers.**
 
 ## 2. GA Engine (Single File)
 

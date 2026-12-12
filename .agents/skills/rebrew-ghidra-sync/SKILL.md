@@ -97,7 +97,7 @@ Notes:
 
 ### Git-backed state repo and sibling overlays (`rebrew binsync`)
 
-`rebrew binsync push/pull` wraps the same export/import in git, and
+`rebrew binsync push` / `rebrew binsync pull` wrap the same export/import in git, and
 `rebrew binsync overlay` borrows names and prototypes from a related target's
 state dir. Both take `--dry-run` previews: `references/state-repo.md`.
 

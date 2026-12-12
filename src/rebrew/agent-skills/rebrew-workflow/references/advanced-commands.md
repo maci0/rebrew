@@ -20,7 +20,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew binary xrefs` | Show cross-references (callers/callees) to/from a target address. |
 | `rebrew binary imports list` | List import-table symbols (PE IAT/ELF/NE) and detect import stubs. |
 | `rebrew binary strings` | Extract strings from binary with cross-references (`--xref`, `--section`). |
-| `rebrew binary resource compare/extract` | Byte-compare two PE `.rsrc` sections (`compare` exits 1 on drift) or dump the raw bytes. |
+| `rebrew binary resource compare` / `extract` | Byte-compare two PE `.rsrc` sections (`compare` exits 1 on drift) or dump the raw bytes. |
 
 ## Build and Linkage
 

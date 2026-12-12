@@ -144,7 +144,7 @@ rebrew binary asm show 0x<VA> --size 128 --json # structured JSON output
 
 > [!CAUTION]
 > **Keep function state in managed metadata.** `rebrew test` and `rebrew verify`
-> record byte verdicts, `rebrew prove` records PROVEN, and `rebrew blocker set/clear`
+> record byte verdicts, `rebrew prove` records PROVEN, and `rebrew blocker set` / `rebrew blocker clear`
 > edits blockers. Store ownership, locking, permissions, and migration:
 > [annotation format](references/annotation-format.md).
 
@@ -206,7 +206,7 @@ globals: `rebrew-data-analysis`. SIZE_MISMATCH alignment fields: the diff
 analysis section of `rebrew-matching`.
 
 The rest of the diff surface (`--mismatches-only`, `--register-aware`,
-`--format csv`, `--fix-blocker`, `rebrew blocker set/clear`, the `**`/`RR`/`XX`
+`--format csv`, `--fix-blocker`, `rebrew blocker set` / `rebrew blocker clear`, the `**`/`RR`/`XX`
 marker legend, BLOCKER metadata rules) is in `rebrew-matching` §1 Diff Analysis. Deep
 GA/prove → `rebrew-matching`.
 
