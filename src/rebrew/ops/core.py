@@ -239,6 +239,17 @@ IDEMPOTENCY_HEADER = "Idempotency-Key"
 IDEMPOTENCY_RETENTION_SECONDS = 3600.0
 #: Completed replies retained at most, whatever the window holds.
 IDEMPOTENCY_MAX_ENTRIES = 1024
+#: In-flight claims retained at most. A claim holds a ledger slot from
+#: claim until its reply publishes or the call abandons it; without this
+#: bound a bearer holder opening many slow calls pins one entry each for
+#: the call's lifetime and the ledger grows without bound (completed
+#: entries are capped above, in-flight entries never enter the heap).
+#: ``serve`` refuses a new distinct key past the bound with 409
+#: ``idempotency-key-in-progress`` instead of growing the ledger; a
+#: duplicate of a live key still waits on that entry. Sized at the
+#: completed cap: at most ``concurrency`` calls run at once, so every
+#: running call can hold a claim with headroom to spare.
+IDEMPOTENCY_MAX_INFLIGHT = 1024
 
 #: Seconds of its deadline a child command keeps to finish and print its
 #: report: the call deadline it gets in ``REBREW_CALL_DEADLINE``

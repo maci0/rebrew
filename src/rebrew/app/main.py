@@ -1657,6 +1657,44 @@ def _cache_doc_if_fresh(cache_path: Any, key: dict[str, Any]) -> dict[str, Any] 
         return None
     if not isinstance(doc, dict) or doc.get("key") != key:
         return None
+    stamp = doc.get("stamp")
+    if type(stamp) is not int:
+        # Entries written before the stamp existed (or hand-edited to
+        # drop it) carry no freshness proof.  A stat tuple alone cannot
+        # tell a same-size, same-mtime rewrite apart from the bytes the
+        # entry was computed from, so an unstamped entry is a miss.
+        return None
+    try:
+        import time as _time
+
+        now_ns = _time.time_ns()
+    except Exception:
+        return None
+    # ``stamp`` is the newest watched-input stamp at compute time (for
+    # extra_stats files; status-class keys carry their file stats in
+    # the key itself, scanned below).  An entry computed from inputs
+    # still inside the racy window cannot be trusted yet: miss so the
+    # caller recomputes (and rewrites the entry), rather than serve
+    # bytes a same-stat rewrite may have superseded.  ``stamp == 0``
+    # means no extra file was watched and no key stat was found: fall
+    # through to the stat checks, which still gate the hit.
+    key_stamp = stamp
+    for _k, _v in key.items():
+        _rows: list[Any] = []
+        if _k in ("proj", "inv") and isinstance(_v, list):
+            _rows = [_v]
+        elif isinstance(_v, list):
+            _rows = _v
+        for _row in _rows:
+            if (
+                isinstance(_row, list)
+                and len(_row) >= 3
+                and type(_row[1]) is int
+                and type(_row[2]) is int
+            ):
+                key_stamp = max(key_stamp, _row[1], _row[2])
+    if key_stamp and now_ns - key_stamp < 2_000_000_000:
+        return None
     extra_stats = doc.get("extra_stats")
     if not isinstance(extra_stats, list):
         return None
@@ -1687,13 +1725,19 @@ def _cache_doc_write(
         if st is None:
             return
         extra_stats.append([p, st])
+    watched_max = 0
+    for _path, _stat in extra_stats:
+        if isinstance(_stat, list) and len(_stat) >= 3 and type(_stat[1]) is int:
+            watched_max = max(watched_max, _stat[1], _stat[2] if type(_stat[2]) is int else 0)
     try:
         import json
 
         json.dumps(body, allow_nan=False)
         import msgspec
 
-        payload = msgspec.json.encode({"key": key, "extra_stats": extra_stats, **body})
+        payload = msgspec.json.encode(
+            {"key": key, "extra_stats": extra_stats, "stamp": watched_max, **body}
+        )
         atomic_write_bytes = _load_cmd_main("rebrew.utils", "atomic_write_bytes")
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(cache_path, payload)

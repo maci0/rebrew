@@ -9800,6 +9800,44 @@ class TestCallerOpTable:
             assert server._idempotency_claim("call-39", b"{}") is not None
             assert server._idempotency_claim("call-0", b"{}") is None
 
+    def test_inflight_idempotency_claims_stay_bounded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Distinct in-flight keys past the cap are refused, not retained.
+
+        Completed entries are capped, but a claim holds its slot until
+        its reply publishes or the call abandons it: many slow calls
+        must not grow the ledger without bound.  A refused claim leaves
+        no entry behind (empty key), a duplicate of a live key still
+        answers from that entry, and completing or abandoning a claim
+        frees its slot for a fresh key.
+        """
+        import rebrew.ops.http as http_mod
+
+        monkeypatch.setattr(http_mod, "IDEMPOTENCY_MAX_INFLIGHT", 4)
+        with http_mod.OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
+            for index in range(4):
+                assert server._idempotency_claim(f"run-{index}", b"{}") is None
+            assert len(server._idempotency) == 4
+            assert server._idempotency_inflight == 4
+            refused = server._idempotency_claim("run-overflow", b"{}")
+            assert refused is not None
+            assert refused.key == ""
+            assert len(server._idempotency) == 4
+            # A duplicate of a live key still answers from that entry.
+            assert server._idempotency_claim("run-0", b"{}") is not None
+            # Completing one frees a slot; abandoning another frees one too.
+            server._idempotency_complete(server._idempotency["run-0"], 200, b"{}", {})
+            assert server._idempotency_inflight == 3
+            assert server._idempotency_claim("run-overflow", b"{}") is None
+            server._idempotency_abandon("run-1", server._idempotency["run-1"])
+            assert server._idempotency_inflight == 3
+            assert server._idempotency_claim("run-next", b"{}") is None
+            # run-0 completed (retained for replay), run-1 abandoned,
+            # run-2/run-3 still in flight, run-overflow claimed after
+            # the completion freed a slot, run-next after the abandon.
+            assert len(server._idempotency) == 5
+
     def test_concurrent_duplicate_key_waits_and_replays_without_rerunning(self) -> None:
         """Two same-key requests at once run the op once; the duplicate replays."""
         from thread_util import join_all

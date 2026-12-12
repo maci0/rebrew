@@ -38,6 +38,7 @@ from rebrew.ops.core import (
     IDEMPOTENCY_KEY_IN_PROGRESS,
     IDEMPOTENCY_KEY_REUSED,
     IDEMPOTENCY_MAX_ENTRIES,
+    IDEMPOTENCY_MAX_INFLIGHT,
     IDEMPOTENCY_RETENTION_SECONDS,
     INVALID_REQUEST,
     LATENCY_BUCKETS_MS,
@@ -304,6 +305,10 @@ class OpsServer(ThreadingHTTPServer):
             #: Completed entries currently in the ledger: the cap counts
             # these, not heap rows (stale rows linger until popped).
             self._idempotency_completed = 0
+            #: In-flight entries currently in the ledger (``done`` unset):
+            # the in-flight cap counts these, since completed-entry
+            # eviction never touches a claim still running.
+            self._idempotency_inflight = 0
         except BaseException:
             # TCPServer has already bound and activated its socket. A failure in
             # post-bind setup must not leave that descriptor behind for a caller
@@ -450,8 +455,19 @@ class OpsServer(ThreadingHTTPServer):
                 self._idempotency_completed -= 1
             entry = self._idempotency.get(key)
             if entry is None:
+                if self._idempotency_inflight >= IDEMPOTENCY_MAX_INFLIGHT:
+                    # Ledger full of running claims: refuse to grow it.
+                    # The caller answers 409 in-progress and runs nothing,
+                    # so no reply is ever published for this key and a
+                    # retry after a slot frees owns a fresh run.  Raise
+                    # the sentinel entry's key so the gate can tell a
+                    # cap refusal from a replayable duplicate.
+                    full = _IdempotencyEntry(fingerprint, "")
+                    full.done.set()
+                    return full
                 entry = _IdempotencyEntry(fingerprint, key)
                 self._idempotency[key] = entry
+                self._idempotency_inflight += 1
                 return None
             return entry
 
@@ -468,6 +484,8 @@ class OpsServer(ThreadingHTTPServer):
                         entry.key = known
                         break
             was_completed = entry.when is not None
+            if not was_completed and self._idempotency.get(entry.key) is entry:
+                self._idempotency_inflight -= 1
             entry.status = status
             entry.reply = reply
             entry.headers = dict(headers)
@@ -517,6 +535,8 @@ class OpsServer(ThreadingHTTPServer):
                 del self._idempotency[key]
                 if entry.when is not None and self._idempotency_completed > 0:
                     self._idempotency_completed -= 1
+                elif entry.when is None and self._idempotency_inflight > 0:
+                    self._idempotency_inflight -= 1
             entry.done.set()
 
     def record_request(
@@ -1425,6 +1445,16 @@ class OpsHandler(BaseHTTPRequestHandler):
                         self._idempotency_claim = (key, current)
                         return True
                 continue
+            if not existing.key:
+                # In-flight cap refusal (see ``_idempotency_claim``): the
+                # ledger holds no slot for this new key, so nothing runs
+                # and no entry is left behind to replay later.
+                self._refuse(
+                    IDEMPOTENCY_KEY_IN_PROGRESS,
+                    "too many idempotent calls are already running",
+                    409,
+                )
+                return False
             if existing.fingerprint != fingerprint:
                 self._refuse(
                     IDEMPOTENCY_KEY_REUSED,

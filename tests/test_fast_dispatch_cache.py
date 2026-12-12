@@ -132,3 +132,28 @@ class TestFastDispatchCaches:
         assert app_main._fast_cmake_sources_dry_run("REBREW_SOURCES", None) is True
         cs2 = capsys.readouterr().out
         assert "src/extra2.c" in cs2
+
+    def test_unstamped_cache_entry_is_a_miss_not_a_hit(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """An entry with no freshness stamp recomputes instead of hitting."""
+        import rebrew.app.main as app_main
+
+        root = _make_cached_project(tmp_path, num_sources=4)
+        monkeypatch.chdir(root)
+        monkeypatch.setattr(app_main, "_CMAKE_CACHE_MIN_SOURCES", 1)
+        assert app_main._fast_status_json(None) is True
+        s1 = json.loads(capsys.readouterr().out)
+        cache_path = root / ".rebrew" / "metadata-doc" / "status.game.json"
+        assert cache_path.is_file()
+        doc = json.loads(cache_path.read_text(encoding="utf-8"))
+        assert "stamp" in doc
+        doc.pop("stamp")
+        doc["payload"]["functions"]["total"] = 999
+        cache_path.write_text(json.dumps(doc), encoding="utf-8")
+        assert app_main._fast_status_json(None) is True
+        s2 = json.loads(capsys.readouterr().out)
+        assert s2 == s1
