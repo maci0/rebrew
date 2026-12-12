@@ -2567,6 +2567,13 @@ profile = "msvc-6.0"
         assert cfg.llm_endpoint == ""
         assert cfg.llm_endpoint_from_project is False
 
+    def test_llm_model_empty_env_clears_toml(self, tmp_path: Path, monkeypatch) -> None:
+        toml = self.BASE_TOML + '\n[llm]\nmodel = "toml-model-1"\n'
+        root = _make_project(tmp_path, toml)
+        monkeypatch.setenv("REBREW_LLM_MODEL", "")
+        cfg = load_config(root)
+        assert cfg.llm_model == ""
+
     def test_invalid_container_runtime_env_fails_load(self, tmp_path: Path, monkeypatch) -> None:
         root = _make_project(tmp_path, self.BASE_TOML)
         monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "podamn-typo")

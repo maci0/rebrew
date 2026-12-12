@@ -1578,9 +1578,14 @@ def load_config(
         cfg.llm_api_key = toml_api_key
 
     toml_model = as_str(llm_raw.get("model"), "", "llm.model").strip()
-    if toml_model:
+    if "REBREW_LLM_MODEL" in os.environ and not os.environ["REBREW_LLM_MODEL"].strip():
+        # Set-but-empty clears the TOML pin, as for endpoint/api_key/budgets:
+        # an operator blanking the var (shell profile, CI templating) must
+        # not silently keep billing the project file's model.
+        cfg.llm_model = ""
+    elif toml_model:
         cfg.llm_model = toml_model
-    elif "REBREW_LLM_MODEL" in os.environ and os.environ["REBREW_LLM_MODEL"].strip():
+    elif "REBREW_LLM_MODEL" in os.environ:
         cfg.llm_model = os.environ["REBREW_LLM_MODEL"].strip()
     else:
         cfg.llm_model = ""

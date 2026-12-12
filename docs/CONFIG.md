@@ -569,7 +569,7 @@ with BinSync installed. See the [BinSync integration guide](BINSYNC_INTEGRATION.
 | `[compiler] recompile_url` / `REBREW_RECOMPILE_URL` | Environment when present. An empty value selects the configured local execution backend. Otherwise use TOML. |
 | `[llm] endpoint` / `REBREW_LLM_ENDPOINT` | Environment when present and empty (disables seeding for this run). Otherwise a nonempty TOML endpoint, then a nonempty environment value, then `""`. |
 | `[llm] api_key` / `REBREW_LLM_API_KEY` | Environment when present, including an empty value to clear the key. Otherwise use TOML. |
-| `[llm] model` / `REBREW_LLM_MODEL` | TOML, then environment, then the built-in default. |
+| `[llm] model` / `REBREW_LLM_MODEL` | Environment when present and empty (clears the TOML pin; the built-in default applies). Otherwise TOML, then a nonempty environment value, then the built-in default. |
 | `[llm] max_requests` / `REBREW_LLM_MAX_REQUESTS` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |
 | `[llm] max_tokens` / `REBREW_LLM_MAX_TOKENS` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |
 | `[llm] timeout` / `REBREW_LLM_TIMEOUT` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |
