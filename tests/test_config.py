@@ -2751,6 +2751,32 @@ profile = "msvc-6.0"
         with pytest.raises(ConfigError, match=message):
             cfg.validate()
 
+    @pytest.mark.parametrize(
+        ("field", "value", "message"),
+        [
+            ("default_jobs", True, r"project\.jobs must be an integer, got True"),
+            ("default_jobs", "5", r"project\.jobs must be an integer, got '5'"),
+            ("compile_timeout", "60", r"compiler\.timeout must be an integer, got '60'"),
+            (
+                "lint_max_line_length",
+                "200",
+                r"lint_max_line_length must be an integer, got '200'",
+            ),
+            (
+                "recompile_retries",
+                1.5,
+                r"compiler\.recompile_retries must be an integer, got 1\.5",
+            ),
+        ],
+    )
+    def test_project_config_validate_rejects_non_integer_field(
+        self, tmp_path: Path, field: str, value: Any, message: str
+    ) -> None:
+        cfg = load_config(_make_project(tmp_path, self.BASE_TOML))
+        setattr(cfg, field, value)
+        with pytest.raises(ConfigError, match=message):
+            cfg.validate()
+
     def test_project_config_validate_rejects_bad_link_stack(self, tmp_path: Path) -> None:
         from rebrew.config import LinkConfig
 
@@ -3191,6 +3217,7 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_LLM_MAX_TOKENS": "-5"})
         assert env_knob_errors({"REBREW_LLM_TIMEOUT": "2"})
         assert not env_knob_errors({"REBREW_RECOMPILE_INSECURE_CLUSTER_HOST": "a.svc"})
+
         assert env_knob_errors({"REBREW_OPS_TOKEN": "x" * 32})
         # Byte length, not code-point count: sixteen distinct two-byte
         # chars are 32 bytes and pass.
@@ -3206,6 +3233,18 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_LLM_MODEL": "gpt-4o-mini-2024-07-18"})
         assert not env_knob_errors({"REBREW_LLM_MAX_REQUESTS": ""})
         assert not env_knob_errors({"REBREW_LLM_TIMEOUT": ""})
+
+    def test_columns_and_force_color_knobs_are_reported(self) -> None:
+        from rebrew.config import env_knob_errors
+
+        assert env_knob_errors({"COLUMNS": "120"}) == {}
+        assert env_knob_errors({"COLUMNS": ""}) == {}
+        assert "COLUMNS" in env_knob_errors({"COLUMNS": "wide"})
+        assert "COLUMNS" in env_knob_errors({"COLUMNS": "0"})
+        assert env_knob_errors({"FORCE_COLOR": "1"}) == {}
+        assert env_knob_errors({"FORCE_COLOR": "0"}) == {}
+        assert env_knob_errors({"FORCE_COLOR": "true"}) == {}
+        assert "FORCE_COLOR" in env_knob_errors({"FORCE_COLOR": "flase"})
 
     def test_worker_and_child_knobs_are_reported(self) -> None:
         """Child-command knobs are validated like the operator ones.

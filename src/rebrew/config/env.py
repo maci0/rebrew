@@ -779,6 +779,45 @@ def check_env_ssl_cert_dir(raw: str) -> None:
     )
 
 
+def check_env_columns(raw: str) -> None:
+    """Raise when ``COLUMNS`` is set to a width Rich cannot render.
+
+    ``rebrew.utils._console_width_from_env`` and the CLI sanitizers drop an
+    unusable ``COLUMNS`` silently; reporting it here (via ``env_knob_errors``
+    and ``rebrew cfg effective``) names the typo instead of a mysteriously
+    narrow or ignored terminal. Blank is valid: Rich auto-detects.
+    """
+    if not raw.strip():
+        return
+    significant = raw.lstrip("0") if raw.isascii() else raw
+    if not (
+        raw.isascii()
+        and raw.isdigit()
+        and len(significant) <= 5
+        and 0 < int(significant or "0") <= 10000
+    ):
+        raise ConfigError(f"COLUMNS={raw!r} is not a terminal width (1..10000)")
+
+
+def check_env_force_color(raw: str) -> None:
+    """Raise when ``FORCE_COLOR`` uses a spelling nothing honors as on/off.
+
+    ``cli.honor_force_color_off`` un-forces only ``0``/``false``/``no``/``off``;
+    any other non-empty spelling (``flase``, ``2``) is read by Rich/Typer as
+    force-on, so a typo meant to disable color silently enables it. Blank is
+    valid. Values inside the accepted set (``true``/``yes``/``on``, a bare
+    level ``1``..``3``) pass; ``FORCE_COLOR=0`` also passes as the honored
+    off-spelling.
+    """
+    value = raw.strip().casefold()
+    if not value or value in {"0", "1", "2", "3", "true", "false", "yes", "no", "on", "off"}:
+        return
+    raise ConfigError(
+        f"FORCE_COLOR={raw!r} is not a recognized color setting "
+        "(use 0/1/2/3, true/false, yes/no, or on/off)"
+    )
+
+
 def check_env_xvfb_auth(raw: str) -> None:
     """Raise when ``REBREW_XVFB_AUTH`` is present but not an absolute path.
 
@@ -1030,6 +1069,8 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("SSL_CERT_FILE", check_env_ssl_cert_file),
         ("SSL_CERT_DIR", check_env_ssl_cert_dir),
         ("REBREW_XVFB_AUTH", check_env_xvfb_auth),
+        ("COLUMNS", check_env_columns),
+        ("FORCE_COLOR", check_env_force_color),
     )
 
 

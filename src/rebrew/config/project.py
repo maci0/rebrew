@@ -711,10 +711,23 @@ class ProjectConfig:
             ),
             (self.recompile_retries, 0, MAX_RECOMPILE_RETRIES, "compiler.recompile_retries", ""),
         ):
-            if value is not None and not lo <= value <= hi:
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(f"{label} must be an integer, got {value!r}")
+            if not lo <= value <= hi:
                 raise ConfigError(f"{label} ({value}) must be {lo}..{hi}{suffix}")
-        if self.lint_max_line_length is not None and self.lint_max_line_length < 0:
-            raise ConfigError(f"lint_max_line_length ({self.lint_max_line_length}) must be >= 0")
+        if self.lint_max_line_length is not None:
+            if isinstance(self.lint_max_line_length, bool) or not isinstance(
+                self.lint_max_line_length, int
+            ):
+                raise ConfigError(
+                    f"lint_max_line_length must be an integer, got {self.lint_max_line_length!r}"
+                )
+            if self.lint_max_line_length < 0:
+                raise ConfigError(
+                    f"lint_max_line_length ({self.lint_max_line_length}) must be >= 0"
+                )
         if (
             self.link.stack_reserve is not None
             and self.link.stack_commit is not None
