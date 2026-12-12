@@ -227,6 +227,7 @@ rebrew library remove src/bench/crt                         # drop the override 
 ```
 
 Resolution is most-specific-first: per-function `TOOLCHAIN`/`CFLAGS` in
-`rebrew-functions.toml`, the nearest `rebrew-libraries.toml` (walk-up), then
-the project default. `--library` and `--preset` set the same key and are
+`rebrew-functions.toml`, the nearest `rebrew-libraries.toml` (walk-up), the
+matching per-module `cflags_presets` entry (CFLAGS only), then the project
+default. `--library` and `--preset` set the same key and are
 mutually exclusive; an unknown preset or profile is a hard error.

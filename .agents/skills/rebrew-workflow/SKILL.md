@@ -127,7 +127,8 @@ use it.
 `rebrew skeleton --decomp --decomp-body` validates the complete implementation
 without the extra-seed population limit. Rejected bodies name the failing C
 gate and stay as comments. Additional GA seeds keep their separate
-8K-character budget, which never truncates the user's translation unit.
+8,000-character budget (`MAX_SEED_CHARS`), which never truncates the user's
+translation unit.
 
 ## 3. Review Disassembly
 
