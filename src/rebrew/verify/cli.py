@@ -3330,14 +3330,29 @@ def run_verification(
                     context_hash=context.sha256 if context is not None else "",
                 )
 
-        _batch_objs = precompile_batch(
-            cfg,
-            entries_to_verify,
-            cache=compile_cache,
-            context=context,
-            lasting=batch_dirs,
-            image_receipts=batch_images,
-        )
+        # The batch run is the long silent stretch before the Verifying
+        # bar opens below; name the phase so a TTY user is not staring at
+        # a frozen prompt while containers compile. Skipped for JSON
+        # (like the bar) and single-entry runs (precompile_batch no-ops).
+        if json_output or len(entries_to_verify) < 2:
+            _batch_objs = precompile_batch(
+                cfg,
+                entries_to_verify,
+                cache=compile_cache,
+                context=context,
+                lasting=batch_dirs,
+                image_receipts=batch_images,
+            )
+        else:
+            with console.status("Batch precompiling…"):
+                _batch_objs = precompile_batch(
+                    cfg,
+                    entries_to_verify,
+                    cache=compile_cache,
+                    context=context,
+                    lasting=batch_dirs,
+                    image_receipts=batch_images,
+                )
     except Exception as exc:  # batch is an optimization; never fail the run
         # An abort can leave this pass's group workers (and their lasting
         # dirs) running; leave those dirs to the atexit sweep rather than

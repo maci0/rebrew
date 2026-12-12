@@ -209,6 +209,23 @@ class TestWizardFlow:
         assert 'profile = "msvc-6.0"' in content
         assert 'default_target = "mini_pe"' in content
 
+    def test_missing_flagged_binary_names_skipped_detection(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A --binary typo disables detection silently unless the wizard
+        names it: the profile prompt must say detection was skipped, not
+        present the shipped default as endorsed."""
+        _force_wizard(monkeypatch)
+        image_present(monkeypatch, True)
+        monkeypatch.chdir(tmp_path)
+        # binary flagged (no prompt); profile <enter>, target <enter>,
+        # completions n, confirm y.
+        result = CliRunner().invoke(app, ["--binary", "typo.exe"], input="\n\nn\ny\n")
+        assert result.exit_code == 0, result.output + result.stderr
+        assert "typo.exe not found" in result.stderr
+        assert "skipping toolchain detection" in result.stderr
+        assert "detected binary:" not in result.stderr
+
     def test_typed_profile_overrides_suggestion(self, tmp_path: Path, monkeypatch) -> None:
         """Typing a different known profile wins over the detection
         suggestion (and the suggestion/default difference is shown)."""

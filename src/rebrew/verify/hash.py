@@ -431,7 +431,10 @@ def _scandir_py_entries(pkg_root_str: str) -> list[tuple[str, int, int, int, int
                     if _is_racy(st.st_mtime_ns):
                         try:
                             content = sha256_file(Path(p_str))
-                        except OSError:
+                        except Exception:
+                            # Any hash failure (unreadable, or a stat that
+                            # cannot be taken) keeps the distinct marker:
+                            # "" would read as a stable empty-content file.
                             content = "unreadable"
                     append((p_str, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
         except OSError:

@@ -912,6 +912,14 @@ def _wizard_questions(
     suggestion, summary = _suggested_profile(cwd, binary_name)
     if summary:
         console.print(f"detected {markup_escape(summary)}")
+    elif "compiler_profile" in needed:
+        # A flagged --binary (or a manual entry kept as-is) that does not
+        # exist disables detection; say so before the profile prompt
+        # instead of presenting the shipped default as endorsed.
+        console.print(
+            f"[{RICH_STYLES['yellow']}]binary {markup_escape(binary_name)} not found "
+            f"under original/ — skipping toolchain detection[/]"
+        )
 
     if "compiler_profile" in needed:
         if suggestion and suggestion != compiler_profile:
