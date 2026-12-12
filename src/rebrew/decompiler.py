@@ -51,6 +51,7 @@ lazy from rebrew.utils import (
     binary_fingerprint,
     console,
     process_env_snapshot,
+    remove_tree,
     run_process_group,
     sha256_file,
     split_source_lines,
@@ -226,7 +227,10 @@ def _re_remove_project_dir(proj_dir: str | None) -> None:
     """Delete a project dir, or keep it queued when the tree is still busy."""
     if not proj_dir:
         return
-    shutil.rmtree(proj_dir, ignore_errors=True)
+    try:
+        remove_tree(Path(proj_dir))
+    except OSError as exc:
+        logger.warning("could not remove r2 project dir %s: %s", proj_dir, exc)
     if Path(proj_dir).is_dir():
         with _re_unremoved_lock:
             if proj_dir not in _re_unremoved:

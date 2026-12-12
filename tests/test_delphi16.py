@@ -215,6 +215,40 @@ class TestCompileNe:
         assert len(kept) <= delphi16._SANDBOX_KEEP
         assert not results[0].exe_path.exists()
 
+    def test_sweep_survives_sibling_vanishing_before_stat(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One sibling vanishing between glob and stat must not abort the sweep.
+
+        The sort key stat'ed every sibling inside one ``try``: a peer's
+        concurrent sweep deleting one raised FileNotFoundError there and
+        discarded the whole sweep silently, leaving every stale tree.
+        """
+        import rebrew.compiler.delphi16 as delphi16
+
+        base = tmp_path / "base"
+        base.mkdir()
+        keep = base / "delphi16-build-keep"
+        keep.mkdir()
+        siblings = [base / f"delphi16-build-{i}" for i in range(6)]
+        for sibling in siblings:
+            sibling.mkdir()
+        original_stat = Path.stat
+
+        def flaky_stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self.name == "delphi16-build-2":
+                raise FileNotFoundError("vanished mid-sweep")
+            return original_stat(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", flaky_stat)
+        discarded: list[Path] = []
+        monkeypatch.setattr(delphi16, "_discard_sandbox", discarded.append)
+        delphi16._sweep_stale_sandboxes(base, keep=keep)
+        # Excess over _SANDBOX_KEEP (keep + 4 kept): the vanished sibling
+        # sorts oldest, the next-oldest real one is discarded too.
+        assert len(discarded) == len(siblings) + 1 - delphi16._SANDBOX_KEEP
+        assert keep not in discarded
+
     def test_returned_paths_exist_with_or_without_workdir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

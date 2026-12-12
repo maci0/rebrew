@@ -1,13 +1,16 @@
 """Build complete Delphi 1.0 programs and consistent segment maps."""
 
-lazy import shutil
+lazy import logging
 lazy from pathlib import Path
 
 import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.compiler.delphi16 import Delphi16Error, compile_ne
+lazy from rebrew.compiler.dosbox import remove_sandbox_tree
 lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, safe_shlex_split
+
+log = logging.getLogger(__name__)
 
 app = typer.Typer(
     help="Compile a complete Delphi 1.0 Pascal program through its Docker image.",
@@ -90,7 +93,7 @@ def main(
             atomic_write_text(log_path, result.log, encoding="utf-8")
         finally:
             if workdir is None and result.exe_path.parent.name.startswith("delphi16-build-"):
-                shutil.rmtree(result.exe_path.parent, ignore_errors=True)
+                remove_sandbox_tree(result.exe_path.parent)
     except (OSError, ValueError, Delphi16Error) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:

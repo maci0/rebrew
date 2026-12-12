@@ -97,15 +97,25 @@ def _sweep_stale_sandboxes(base: Path, *, keep: Path) -> None:
     """
     try:
         siblings = [p for p in base.glob("delphi16-build-*") if p.is_dir() and p != keep]
-        excess = len(siblings) + 1 - _SANDBOX_KEEP
-        if excess <= 0:
-            return
-        # mtimes tie on coarse clocks, so order is arbitrary among equals;
-        # that only chooses which retained results go, never whether the
-        # bound holds or the newest (*keep*) survives.
-        siblings.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
     except OSError:
         return
+    excess = len(siblings) + 1 - _SANDBOX_KEEP
+    if excess <= 0:
+        return
+    # mtimes tie on coarse clocks, so order is arbitrary among equals;
+    # that only chooses which retained results go, never whether the
+    # bound holds or the newest (*keep*) survives. A sibling vanishing
+    # between glob and stat reads as oldest (0): it is already gone, so
+    # sorting it first and discarding it is a no-op, and one race must
+    # not abort the whole sweep silently.
+
+    def _mtime_ns(p: Path) -> int:
+        try:
+            return p.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    siblings.sort(key=lambda p: (_mtime_ns(p), p.name))
     for stale in siblings[:excess]:
         _discard_sandbox(stale)
 

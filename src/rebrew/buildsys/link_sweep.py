@@ -27,7 +27,7 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass
-lazy import shutil
+lazy import logging
 lazy import subprocess
 lazy import tempfile
 lazy from pathlib import Path
@@ -41,6 +41,7 @@ lazy from rebrew.formats.pe_image import derive_link_options, parse_pe
 lazy from rebrew.utils import (
     TerminalTable,
     link_command_template,
+    remove_tree,
     run_process_group,
     safe_shlex_split,
     tail_text,
@@ -359,8 +360,18 @@ def main(
     finally:
         # Remove promptly: atexit-only cleanup left the tree for the whole
         # process lifetime and registered one callback per invocation.
+        # A failed delete must be visible, not silent: ``ignore_errors=True``
+        # would strand the scratch tree with no trace. Log and continue so
+        # cleanup never masks the sweep's outcome.
         if not keep:
-            shutil.rmtree(scratch_dir, ignore_errors=True)
+            try:
+                remove_tree(scratch_dir)
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "could not remove link-sweep scratch dir %s (leaving for stale sweep): %s",
+                    scratch_dir,
+                    exc,
+                )
 
 
 def main_entry() -> None:

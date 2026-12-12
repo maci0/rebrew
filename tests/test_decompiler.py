@@ -139,14 +139,23 @@ class TestBackendDispatch:
         yield
         dc._clear_re_projects()
 
-    def test_busy_project_dir_stays_queued(self, tmp_path, monkeypatch) -> None:
-        """A failed project delete stays queued for the next clear."""
+    def test_busy_project_dir_stays_queued(self, tmp_path, monkeypatch, caplog) -> None:
+        """A failed project delete stays queued for the next clear, and warns."""
+        import logging
+
         import rebrew.decompiler as dc
 
         proj = tmp_path / "proj"
         proj.mkdir()
-        monkeypatch.setattr(dc.shutil, "rmtree", lambda path, ignore_errors=True: None)
-        dc._re_remove_project_dir(str(proj))
+
+        def busy_remove(path) -> None:
+            raise PermissionError("device busy")
+
+        monkeypatch.setattr(dc, "remove_tree", busy_remove)
+        with caplog.at_level(logging.WARNING, logger="rebrew.decompiler"):
+            dc._re_remove_project_dir(str(proj))
+        assert "could not remove r2 project dir" in caplog.text
+        assert "device busy" in caplog.text
         assert dc._re_unremoved == [str(proj)]
         assert proj.is_dir()
         monkeypatch.undo()

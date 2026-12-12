@@ -85,6 +85,41 @@ class TestDelphiBuild:
         assert result.exit_code == 2
         assert output.read_bytes() == b"last good build"
 
+    def test_failed_sandbox_cleanup_warns_but_build_stands(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A busy sandbox delete warns instead of silently stranding the tree.
+
+        ``shutil.rmtree(..., ignore_errors=True)`` left a surviving
+        ``delphi16-build-*`` tree with no trace on any path.
+        """
+        import logging
+        import shutil
+
+        _project(tmp_path, monkeypatch)
+        sandbox = tmp_path / "delphi16-build-x"
+        sandbox.mkdir()
+        (sandbox / "HELLO.EXE").write_bytes(b"compiled")
+
+        def build(*_args: object, **_kwargs: object) -> Delphi16Result:
+            return Delphi16Result(sandbox / "HELLO.EXE", log="compiled")
+
+        def busy_rmtree(*_args: object, **_kwargs: object) -> None:
+            raise PermissionError("device busy")
+
+        monkeypatch.setattr("rebrew.buildsys.delphi.compile_ne", build)
+        monkeypatch.setattr(shutil, "rmtree", busy_rmtree)
+        output = tmp_path / "out.exe"
+        with caplog.at_level(logging.WARNING, logger="rebrew.compiler.dosbox"):
+            result = CliRunner().invoke(
+                app,
+                ["build", "delphi", str(tmp_path / "HELLO.DPR"), "--output", str(output), "--json"],
+            )
+        assert result.exit_code == 0, result.output
+        assert output.read_bytes() == b"compiled"
+        assert "could not remove DOSBox sandbox" in caplog.text
+        assert "device busy" in caplog.text
+
     def test_reference_cannot_be_overwritten(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

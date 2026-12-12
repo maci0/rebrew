@@ -79,6 +79,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_source_text,
     rel_display_path,
+    remove_tree,
     source_newline,
     try_parse_int,
     untrusted_ident,
@@ -655,7 +656,15 @@ def _split_definitions(
                 )
             finally:
                 if backups is not None and not keep_backups:
-                    shutil.rmtree(backups, ignore_errors=True)
+                    # Only reached when rollback succeeded (or never ran):
+                    # a failed delete must never strand the only copies of
+                    # previous outputs silently.
+                    try:
+                        remove_tree(backups)
+                    except OSError as exc:
+                        logging.getLogger(__name__).warning(
+                            "split: could not remove backup dir %s: %s", backups, exc
+                        )
 
     if json_output:
         json_print(
