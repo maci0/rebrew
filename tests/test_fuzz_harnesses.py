@@ -35,6 +35,7 @@ if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_coverage_toml import TestOneInput as _CoverageToml
     from fuzz_discover_eh import TestOneInput as _DiscoverEh
     from fuzz_flirt_pat import TestOneInput as _FlirtPat
+    from fuzz_image_headers import TestOneInput as _ImageHeaders
     from fuzz_link_map import TestOneInput as _LinkMap
     from fuzz_lzexe_dfm import TestOneInput as _LzexeDfm
     from fuzz_metadata_doc import TestOneInput as _MetadataDoc
@@ -60,6 +61,7 @@ else:
     _CoverageToml = load_harness("fuzz_coverage_toml").TestOneInput
     _DiscoverEh = load_harness("fuzz_discover_eh").TestOneInput
     _FlirtPat = load_harness("fuzz_flirt_pat").TestOneInput
+    _ImageHeaders = load_harness("fuzz_image_headers").TestOneInput
     _LinkMap = load_harness("fuzz_link_map").TestOneInput
     _LzexeDfm = load_harness("fuzz_lzexe_dfm").TestOneInput
     _MetadataDoc = load_harness("fuzz_metadata_doc").TestOneInput
@@ -84,6 +86,14 @@ _SEEDS: tuple[tuple[str, Callable[[bytes], object], tuple[str, ...]], ...] = (
     ("coverage_toml", _CoverageToml, ("coverage_toml/coverage-server.dll.toml",)),
     ("discover_eh", _DiscoverEh, ("eh_frame/x86_64.eh_frame",)),
     ("flirt_pat", _FlirtPat, ("mini.obj", "mini.lib", "thumb_arm.o", "tg_watcom.o")),
+    (
+        "image_headers",
+        _ImageHeaders,
+        tuple(
+            f"image_headers/{n}"
+            for n in sorted(p.name for p in (_FIXTURES / "image_headers").glob("*.tar"))
+        ),
+    ),
     ("link_map", _LinkMap, ("link_map/server.txt",)),
     ("lzexe_dfm", _LzexeDfm, ("tc16_hello_lzexe.exe", "mini_ne.exe")),
     (

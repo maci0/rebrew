@@ -1385,6 +1385,8 @@ include = [
     "tests/fuzz_link_map.py",
     "tests/fuzz_toolchain_tar.py",
     "tests/fuzz_unshare_tar.py",
+    "tests/fuzz_image_headers.py",
+    "tests/test_property_image_headers.py",
     "tests/fuzz_c_ast.py",
     "tests/fuzz_layout_meta.py",
     "tests/fuzz_residue.py",
