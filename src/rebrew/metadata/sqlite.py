@@ -2032,8 +2032,11 @@ BACKUP_MANIFEST_VERSION = 1
 #: passed forever and a stopped backup job failed silently). It records only
 #: the publish instant and file count (no paths, no secrets); derived state,
 #: never project input, never in a bundle (``extra_durable_sources`` omits
-#: it), so a restored tree inherits no stale receipt. Doctor's freshness test
-#: is receipt age alone, never store mtimes (a checkout touches every mtime).
+#: it), so a restored tree inherits no stale receipt; an in-place restore of
+#: an existing tree invalidates the receipt it displaced (preserved beside
+#: it), since the restored bytes carry no backup of their own. Doctor's
+#: freshness test is receipt age alone, never store mtimes (a checkout
+#: touches every mtime).
 BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 
 #: Age past which doctor calls the last backup stale. One week: the operator
@@ -2453,6 +2456,38 @@ def preserve_displaced(dest: Path, current: bytes, mode: int) -> None:
         from rebrew.utils import atomic_write_bytes
 
         atomic_write_bytes(preserved, current, mode=mode)
+
+
+def _invalidate_backup_receipt(root: Path) -> None:
+    """Drop the in-tree backup receipt after an in-place restore.
+
+    The receipt proves the bytes it predates were published to the
+    recorded bundle; a restore replaces those bytes with the bundle's
+    (older) ones, which no backup of the *current* content covers.
+    Keeping it would let ``rebrew doctor`` read a just-restored tree as
+    freshly backed up while its live state has no backup at all, so the
+    next scheduled backup is the one that must re-earn the receipt.
+    Best-effort like :func:`_record_backup_receipt`: the restore already
+    installed and verified its bytes, so a receipt failure (read-only
+    tree) must not fail it — doctor then reports the stale receipt,
+    bounded by its age, which is the honest state. The displaced
+    receipt bytes are preserved beside it, matching every other restore
+    displacement, so a failed invalidation stays recoverable by hand.
+    """
+    receipt = root / BACKUP_RECEIPT_REL
+    try:
+        current = receipt.read_bytes()
+    except OSError:
+        return
+    mode = receipt.stat().st_mode & 0o777
+    with file_transaction(root, BACKUP_RECEIPT_REL.name):
+        try:
+            if receipt.read_bytes() != current:
+                return
+            preserve_displaced(receipt, current, mode=mode)
+            receipt.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("could not invalidate backup receipt at %s", receipt, exc_info=True)
 
 
 def prune_snapshot_path(root: Path, logical: Path) -> Path:
@@ -3928,6 +3963,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
             _raise_rollback(original_error, _rollback_files(changed, before))
             raise
         _drop_stale_sidecars(installed)
+        _invalidate_backup_receipt(root)
         return tuple(installed)
 
 
@@ -4612,4 +4648,5 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             raise
         # A restored TOML cache invalidates only a sidecar from the previous live tree.
         _drop_stale_sidecars(_installed)
+        _invalidate_backup_receipt(root)
     return location

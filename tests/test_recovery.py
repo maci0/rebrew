@@ -2775,6 +2775,22 @@ class TestRestoreSidecarDurability:
         assert backup_receipt_age(tmp_path) is None
         assert backup_receipt_age(bundle) is None
 
+    def test_restore_invalidates_backup_receipt(self, tmp_path: Path) -> None:
+        # An in-place restore replaces the live bytes a fresh receipt
+        # proved published with the bundle's older bytes; no backup of
+        # the restored content exists, so the receipt must not survive
+        # to read as fresh-backup evidence in doctor. The displaced
+        # receipt bytes ride beside it for hand recovery.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert backup_receipt_age(tmp_path) is not None
+        restore_metadata_toml(bundle, tmp_path)
+        assert backup_receipt_age(tmp_path) is None
+        preserved = tmp_path / ".rebrew" / "backup-receipt.json.before-restore"
+        assert preserved.is_file()
+
     def test_verify_backup_refuses_unmanifested_durable_file(self, tmp_path: Path) -> None:
         # A durable extra present in the bundle but absent from its
         # manifest was never hashed at publish; the drill must fail

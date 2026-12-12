@@ -394,8 +394,10 @@ active one (a pre-migration receipt proves nothing about the current store), so 
 stopped backup job is visible; a fresh receipt for the active backend keeps it at
 `pass`. Only a successful `backup` publish mints a receipt; `verify-backup` (the
 read-only drill) never does, so a drill cannot forge fresh-backup evidence for a
-store changed since the bundle. The receipt is derived state: never bundled or
-restored, so a restored tree needs a new backup before doctor passes. The GA-only
+store changed since the bundle. The receipt is derived state: never bundled,
+and an in-place restore invalidates it (the restored bytes are the bundle's,
+which no backup of the current content covers), so a restored tree needs a
+new backup before doctor passes. The GA-only
 `rebrew match solutions --backup` path deliberately leaves no receipt: it covers
 one file, not the stores doctor checks.
 
