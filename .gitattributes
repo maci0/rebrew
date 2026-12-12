@@ -5,6 +5,10 @@
 # shebangs and Make's recipe parser.
 *.sh text eol=lf
 Makefile text eol=lf
+# Batch files are the inverse: cmd.exe misparses LF-only input (labels and
+# goto break), so checkout must write CRLF while the index stays LF-normalized.
+*.bat text eol=crlf
+*.cmd text eol=crlf
 # SVG is XML text, not a binary asset, and the mark a project commits (logo,
 # og-image) is usually hand-edited or generated next to the token set it draws
 # from.  Left to the heuristic, a CRLF checkout rewrites it and the shipped
