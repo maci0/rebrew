@@ -1984,7 +1984,11 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 spellings |= param_spellings
                 if not param.is_flag and not param.count:
                     value_options |= param_spellings
-            eager = {"--help", "-h", "--version", "-V"}
+            eager = {"--help", "-h"}
+
+            def _is_eager(following: str) -> bool:
+                return following in eager
+
             tokens = iter(enumerate(argv))
             for index, token in tokens:
                 if token == "--":  # ruff: ignore[hardcoded-password-string] -- argv terminator, not a credential
@@ -1992,6 +1996,8 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 if token in value_options:
                     if token in target_option.opts:
                         following = argv[index + 1] if index + 1 < len(argv) else None
+                        if following is not None and _is_eager(following):
+                            return None
                         if following is not None and (
                             following == "--"
                             or (following in spellings and following not in eager)
@@ -2010,6 +2016,20 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             argv = list(args)
             bare_index = None if ctx.resilient_parsing else _bare_target_index(argv)
             if bare_index is not None:
+                following = argv[bare_index + 1] if bare_index + 1 < len(argv) else None
+                if following is not None and (
+                    following in ("--version", "-V")
+                    or (
+                        len(following) > 2
+                        and following[0] == "-"
+                        and following[1] != "-"
+                        and "V" in following[1:]
+                    )
+                ):
+                    # Eager --version keeps priority: drop the bare
+                    # --target so the parser sees --version as an option
+                    # (it would otherwise swallow it as the target value).
+                    return original_parse_args(ctx, argv[:bare_index] + argv[bare_index + 1 :])
                 _list_targets(ctx, argv[:bare_index] + argv[bare_index + 1 :])
             try:
                 return original_parse_args(ctx, args)

@@ -2299,6 +2299,13 @@ def _cache_key_for(
     # one a remote include bundle ships.
     lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs)
     include_dirs = list(dict.fromkeys([*lead, *extract_include_dirs(all_flags, tail=tail)]))
+    # Spec-like objects (tests, plugins) may lack the derived property;
+    # derive the same way ToolchainSpec.effective_arg_style does.
+    effective_arg_style = getattr(spec, "effective_arg_style", None) if spec is not None else None
+    if effective_arg_style is None and spec is not None:
+        effective_arg_style = getattr(spec, "arg_style", None) or (
+            "posix" if getattr(spec, "flags_style", None) == "posix" else "msvc"
+        )
     return compile_cache_key(
         source_content=source_content,
         source_filename=src_name,
@@ -2308,7 +2315,7 @@ def _cache_key_for(
         source_ext=source_ext,
         source_dir=str(src_parent),
         flags_style=spec.flags_style if spec is not None else None,
-        arg_style=spec.effective_arg_style if spec is not None else None,
+        arg_style=effective_arg_style,
     )
 
 

@@ -6,10 +6,10 @@ from dataclasses import dataclass
 lazy import csv
 lazy from bisect import bisect_left, bisect_right
 lazy from collections import Counter, defaultdict
+lazy from difflib import SequenceMatcher
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.compare.alignment import AlignedMatcher as SequenceMatcher
 lazy from rebrew.compare.alignment import floored_dice_percent
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.cross_import.matching import (
