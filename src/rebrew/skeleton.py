@@ -1395,6 +1395,24 @@ def _run_append_mode(
     existing = next((entry for entry in existing_in_file if entry.va == va_int), None)
 
     def _emit_already_present(sym_name: str) -> None:
+        # A crash between the source write and the metadata write left the
+        # definition present but unrecorded; heal that half here so a retry
+        # converges to the state one successful run would leave. The heal
+        # is record_function_rows itself: it fills only missing identity/
+        # size and never overwrites an existing row. Under the project lock
+        # so it cannot race the metadata write of a concurrent run, and
+        # only when the caller is not previewing (dry-run writes nothing).
+        if existing is not None and not dry_run:
+            with _project_source_lock(cfg):
+                _write_skeleton_metadata(
+                    cfg,
+                    append_path,
+                    va_int,
+                    size,
+                    module_val,
+                    sym_name,
+                    overwrite_name=bool(name),
+                )
         rel_path_val = rel_display_path(append_path, root)
         console.print(
             f"[bold]PRESENT[/] in {untrusted_ident(rel_path_val)} "
@@ -1643,6 +1661,21 @@ def _run_single_va_mode(
             with contextlib.suppress(OSError, UnicodeDecodeError):
                 existing_text, _encoding = read_source_text(filepath_val)
         if existing_text == content_val:
+            # A crash between the file write and the metadata write left the
+            # exact bytes present but unrecorded; heal that half here (the
+            # caller already holds the project lock on the non-dry-run path)
+            # so a retry converges instead of reporting success over a
+            # missing row. record_function_rows fills only missing fields.
+            if not dry_run:
+                _write_skeleton_metadata(
+                    cfg,
+                    filepath_val,
+                    va_int,
+                    size,
+                    module_val,
+                    name if name else ghidra_name,
+                    overwrite_name=bool(name),
+                )
             symbol_present = "_" + sanitize_name(name if name else ghidra_name)
             console.print(
                 f"[bold]PRESENT[/] {untrusted_ident(rel_path_val)} "
@@ -1929,6 +1962,40 @@ def main(
     # Already covered by an existing source: refuse unless --force/--append
     if va_int in existing_vas and not force and not append:
         covered_by = existing_vas[va_int]
+        # A crash between the skeleton file write and its metadata write
+        # leaves the VA covered (the source scans by anchor) but unrecorded:
+        # this gate would report success over the missing row forever, and
+        # --force is the only escape. Heal the missing row on this retry
+        # instead: _write_skeleton_metadata fills only missing identity/
+        # size, so a fully recorded VA is left untouched. The covered file
+        # may be a hand-written definition rather than an unedited
+        # skeleton, so derive its name from the scanned binding and only
+        # heal when the row is absent — never rewrite an existing row's
+        # identity here.
+        from rebrew.metadata.functions import get_entry
+
+        if not get_entry(cfg.metadata_dir, va_int, cfg.module):
+            covered_path = src_dir / covered_by
+            try:
+                bindings = read_source_bindings(
+                    covered_path,
+                    target_name=target_module(cfg),
+                    metadata_dir=cfg.metadata_dir,
+                    project_root=getattr(cfg, "root", None),
+                )
+            except OSError, ValueError:
+                bindings = []
+            covered = next((entry for entry in bindings if entry.va == va_int), None)
+            if covered is not None and not dry_run:
+                with _project_source_lock(cfg):
+                    _write_skeleton_metadata(
+                        cfg,
+                        covered_path,
+                        va_int,
+                        size,
+                        cfg.module,
+                        covered.name,
+                    )
         if json_output:
             json_print(
                 {

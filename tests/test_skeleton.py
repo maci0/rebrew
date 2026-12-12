@@ -1564,6 +1564,150 @@ class TestAppendCrlfSource:
         assert len(raw) > len(b"int keep(void) { return 1; }\n")
 
 
+class TestSkeletonRetryHealsMetadata:
+    """A retry after a crash between the source write and the metadata
+    write must heal the missing row, not report success over it.
+
+    The skeleton publish is two writes (``atomic_write_text`` then
+    ``_write_skeleton_metadata``); a crash, kill, or full disk between
+    them leaves the definition present with no metadata row. Every
+    already-present / already-covered gate used to return (or refuse)
+    without recording, so the retry converged on the source bytes while
+    the VA stayed unrecorded forever short of ``--force``.
+    """
+
+    _cfg = staticmethod(_cfg_with_function_list)
+
+    def test_single_va_retry_after_metadata_loss_heals_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        import rebrew.skeleton as sk
+        from rebrew.metadata.functions import get_entry
+
+        cfg = self._cfg(tmp_path)
+        monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
+        runner = CliRunner()
+        assert runner.invoke(sk.app, ["0x10001000"]).exit_code == 0
+        created = cfg.reversed_dir / "fcn_10001000.c"
+        assert created.is_file()
+        before = created.read_bytes()
+        # Crash between the file write and the metadata write: drop the row.
+        store = cfg.metadata_dir / "rebrew-functions.toml"
+        store.chmod(0o644)
+        store.write_text("format = 3\n", encoding="utf-8")
+        assert get_entry(cfg.metadata_dir, 0x10001000, "GAME") == {}
+        # The retry hits the already-covered gate — and must heal the row.
+        result = runner.invoke(sk.app, ["0x10001000"])
+        assert result.exit_code == 0, result.output
+        assert "Already covered by" in result.output
+        assert created.read_bytes() == before
+        entry = get_entry(cfg.metadata_dir, 0x10001000, "GAME")
+        assert entry["kind"] == "FUNCTION"
+        assert entry["name"] == "fcn_10001000"
+        assert entry["symbol"] == "_fcn_10001000"
+        assert entry["size"] == 42
+        assert entry["file"] == "src/fcn_10001000.c"
+
+    def test_single_va_byte_equal_file_heals_before_covered_gate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No metadata row and no anchor scan hit: the byte-equal present
+        path (file exists, VA not yet covered) heals the same way."""
+        from typer.testing import CliRunner
+
+        import rebrew.skeleton as sk
+        from rebrew.metadata.functions import get_entry
+
+        cfg = self._cfg(tmp_path)
+        monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
+        runner = CliRunner()
+        assert runner.invoke(sk.app, ["0x10001000"]).exit_code == 0
+        created = cfg.reversed_dir / "fcn_10001000.c"
+        # Keep the exact skeleton bytes (the byte-equal check needs them)
+        # and drop only the row. Call the single-VA path directly: the
+        # full CLI meets the already-covered gate first, which the
+        # sibling test above covers.
+        store = cfg.metadata_dir / "rebrew-functions.toml"
+        store.chmod(0o644)
+        store.write_text("format = 3\n", encoding="utf-8")
+        before = created.read_bytes()
+        sk._run_single_va_mode(
+            cfg,
+            0x10001000,
+            42,
+            "fcn.10001000",
+            "GAME",
+            None,
+            str(created),
+            False,
+            "",
+            False,
+            "",
+            False,
+        )
+        assert created.read_bytes() == before
+        entry = get_entry(cfg.metadata_dir, 0x10001000, "GAME")
+        assert entry["name"] == "fcn_10001000"
+        assert entry["size"] == 42
+
+    def test_append_retry_after_metadata_loss_heals_row(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import get_entry
+        from rebrew.skeleton import _run_append_mode
+
+        cfg = self._cfg(tmp_path)
+        target = cfg.reversed_dir / "multi.c"
+        target.write_text("int keep(void) { return 1; }\n", encoding="utf-8")
+        args = (
+            cfg,
+            0x10001000,
+            42,
+            "fcn.10001000",
+            "GAME",
+            "multi.c",
+            None,
+            False,
+            False,
+            "",
+            False,
+            "",
+            False,
+        )
+        _run_append_mode(*args)
+        before = target.read_bytes()
+        store = cfg.metadata_dir / "rebrew-functions.toml"
+        store.chmod(0o644)
+        store.write_text("format = 3\n", encoding="utf-8")
+        assert get_entry(cfg.metadata_dir, 0x10001000, "GAME") == {}
+        _run_append_mode(*args)
+        assert target.read_bytes() == before
+        entry = get_entry(cfg.metadata_dir, 0x10001000, "GAME")
+        assert entry["name"] == "fcn_10001000"
+        assert entry["file"] == "src/multi.c"
+        assert entry["size"] == 42
+
+    def test_dry_run_retry_heals_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A dry-run retry must not write the healed row either."""
+        from typer.testing import CliRunner
+
+        import rebrew.skeleton as sk
+        from rebrew.metadata.functions import get_entry
+
+        cfg = self._cfg(tmp_path)
+        monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
+        runner = CliRunner()
+        assert runner.invoke(sk.app, ["0x10001000"]).exit_code == 0
+        store = cfg.metadata_dir / "rebrew-functions.toml"
+        store.chmod(0o644)
+        store.write_text("format = 3\n", encoding="utf-8")
+        result = runner.invoke(sk.app, ["--dry-run", "0x10001000"])
+        assert result.exit_code == 0, result.output
+        assert get_entry(cfg.metadata_dir, 0x10001000, "GAME") == {}
+
+
 class TestInertDecompilerFallback:
     @pytest.mark.parametrize(
         "body",
