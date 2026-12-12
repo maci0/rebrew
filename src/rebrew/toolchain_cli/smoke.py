@@ -2666,7 +2666,12 @@ def declared_target(spec: Any) -> tuple[str, int] | None:
     row = manifest_entry(spec.name)
     arch = row.get("arch") if row is not None else None
     bits = spec.bits if spec.bits is not None else (row.get("bits") if row is not None else None)
-    if not isinstance(arch, str) or not isinstance(bits, int) or arch == "x86_16":
+    if (
+        not isinstance(arch, str)
+        or not isinstance(bits, int)
+        or isinstance(bits, bool)
+        or arch == "x86_16"
+    ):
         return None
     return ARCH_FAMILY.get(arch, arch), bits
 

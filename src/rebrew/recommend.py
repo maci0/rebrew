@@ -1449,6 +1449,8 @@ def _new_twins_path(shared_dir: Path, stem: str, inputs: Sequence[Path] = ()) ->
             return candidate
         candidate = shared_dir / f"{stem}_twins_{n}.c"
         n += 1
+        if n > 1000:
+            raise ValueError(f"no free twins path for {stem!r} in {shared_dir} after 1000 tries")
     return candidate
 
 

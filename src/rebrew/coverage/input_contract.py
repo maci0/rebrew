@@ -373,11 +373,7 @@ def canonical_verification_records(records: Any) -> bytes:
             raise CoverageInputError("RELOC verification requires relocations")
         for field in ("match_count", "total", "obj_size"):
             count = row[field]
-            if (
-                not isinstance(count, int)
-                or type(count) is not int
-                or not 0 <= count <= (1 << 63) - 1
-            ):
+            if type(count) is not int or not 0 <= count <= (1 << 63) - 1:
                 raise CoverageInputError("invalid verification count")
         obj_size, total, matches = row["obj_size"], row["total"], row["match_count"]
         if (

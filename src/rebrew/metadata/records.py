@@ -104,12 +104,22 @@ def metadata_records(doc: Any, path: Path) -> Iterator[tuple[tuple[str, ...], An
     ) -> Iterator[tuple[tuple[str, ...], Any]]:
         if len(keys) == depth:
             yield keys, value
+        elif not isinstance(value, dict):
+            raise MetadataStorageError(
+                f"{name}: expected a table at {'.'.join(keys)}, got {type(value).__name__}"
+            )
         else:
             for key, child in value.items():
                 yield from walk(child, (*keys, key), depth)
 
+    if not isinstance(doc, dict):
+        raise MetadataStorageError(f"{name}: expected a table, got {type(doc).__name__}")
     for key, value in doc.items():
         if key == "source" and is_functions:
+            if not isinstance(value, dict):
+                raise MetadataStorageError(
+                    f"{name}: expected a table at source, got {type(value).__name__}"
+                )
             for kind, records in value.items():
                 yield from walk(records, (key, kind), 5 if kind == "definitions" else 4)
         elif key != "format":

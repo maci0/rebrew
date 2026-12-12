@@ -91,7 +91,7 @@ def _checked_array_size(bounds: tuple[Any, ...], elem_size: int) -> int | None:
     count = 1
     limit = _MAX_OBJECT_BYTES // elem_size
     for bound in bounds:
-        if not isinstance(bound, int) or bound < 0:
+        if isinstance(bound, bool) or not isinstance(bound, int) or bound < 0:
             return None
         count *= bound
         if count > limit:

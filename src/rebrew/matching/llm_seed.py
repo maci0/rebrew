@@ -1416,7 +1416,7 @@ def _http_status(exc: BaseException) -> int | None:
     if resp is None:
         return None
     status = getattr(resp, "status_code", None)
-    return int(status) if isinstance(status, int) else None
+    return int(status) if isinstance(status, int) and not isinstance(status, bool) else None
 
 
 def _accepts_seed(seed: str, expect: tuple[str, str], seen: set[str]) -> bool:
