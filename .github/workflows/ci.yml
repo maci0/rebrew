@@ -457,21 +457,27 @@ jobs:
       # plain gates, including the biome cache-result report, plus the
       # timings uploads' `always() &&` gates). On any other
       # leg they are skipped by the runner before a job starts, which prints
-      # nothing: name the skip and its reason here so a widened matrix cannot
-      # read as having run the coverage gate.
-      - name: Report coverage steps skipped on this matrix leg
+      # nothing. Naming the skip is not enough: the job would still end
+      # green having run no tests, and a widened matrix entry would read as
+      # a passing required check. Fail the leg instead, naming the skip
+      # and its reason, so widening the matrix forces ungating the suite
+      # (or narrowing it back) rather than silently passing.
+      - name: Refuse coverage steps skipped on this matrix leg
         if: matrix.python-version != '3.15.2'
         env:
           MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "SKIPPED-CI-COVERAGE-GATE: twelve steps gated to python 3.15.2"
+          echo "REFUSED-CI-COVERAGE-GATE: twelve steps gated to python 3.15.2"
           echo "(biome cache, its report and install, jq install and per-test timings lookup,"
           echo "timings restore and its report, make coverage, per-test timings"
           echo "upload, fixture freshness, idempotency sweep, test-step timings upload)"
           echo "do not run on python"
-          echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
+          echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them" >&2
+          echo "ERROR: refusing a green test leg that ran no tests;" >&2
+          echo "ungate the suite for this entry or remove it from the matrix" >&2
+          exit 1
       - name: Cache biome
         id: cache-biome
         # Same key as the pre-commit job's biome cache, so both jobs share

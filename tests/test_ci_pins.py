@@ -1954,26 +1954,28 @@ class TestCiPins:
         assert "SKIPPED-clone-resembl:" in notice["run"]
 
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
-        """A leg other than the pinned 3.15.2 must say what it skipped.
+        """A leg other than the pinned 3.15.2 must fail, not pass untested.
 
         Twelve test-job steps carry a ``3.15.2`` leg gate (eleven plain,
         # including the biome cache report, plus
         the timings uploads combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
-        having never run the coverage gate. The notice step is the
+        having never run the coverage gate. Naming the skip in the log is
+        not enough: the job still ends green. The refusal step is the
         complement condition, runs only on those legs, names the skip and
-        the steps it covers, and sits before the first gated step so its
-        line precedes every skip it reports.
+        the steps it covers, exits nonzero, and sits before the first
+        gated step so its line precedes every skip it reports.
         """
 
         job = _ci_yml()["jobs"]["test"]
         steps = job["steps"]
         notice = next(
-            step for step in steps if step["name"].startswith("Report coverage steps skipped")
+            step for step in steps if step["name"].startswith("Refuse coverage steps skipped")
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
-        assert "SKIPPED-CI-COVERAGE-GATE: twelve steps" in notice["run"]
+        assert "REFUSED-CI-COVERAGE-GATE: twelve steps" in notice["run"]
+        assert "exit 1" in notice["run"]
         # The notice must name the restore steps too: a lookup-only list
         # reads as if the restore/report ran on this leg.
         assert "timings restore and its report" in notice["run"]
