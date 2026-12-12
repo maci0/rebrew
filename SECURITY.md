@@ -522,7 +522,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `SSL_CERT_FILE`/`SSL_CERT_DIR` (existing absolute file/directory; blank
   valid); `REBREW_XVFB_AUTH` (absolute path; blank valid);
   `SOURCE_DATE_EPOCH` (ASCII decimal seconds, at most 12 significant
-  digits, in `0..253402300799`); `REBREW_PROGRESS_FD`;
+  digits, in `0..253402300799`; the `Makefile` additionally hard-fails a non-decimal / multi-word / out-of-range value with `$(error)` before any target runs, commit db3c073d9); `REBREW_PROGRESS_FD`;
   `REBREW_CALL_DEADLINE` and `REBREW_CALL_REMAINING` (the monotonic
   remaining-seconds companion, which wins when both are set so a wall-clock
   step cannot shift a child's deadline; `check_env_unix_time` refuses a
@@ -604,8 +604,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   from `[compiler] runner` via `msvc_env_from_config`, never from a forwarded
   process environment or its copy.
 - **Strict JSON and integer parsing.** `json_print` (`src/rebrew/cli.py`)
-  passes `allow_nan=False` on tty and pipe paths, so `NaN`/`Infinity` cannot
-  emit non-strict JSON. `utils.parse_int_literal` reads `010` as decimal ten
+  scrubs non-finite floats to `null` and lone surrogates to U+FFFD before encoding (`_json_safe` in `src/rebrew/cli.py`, commit 15ee3ffca) and passes `allow_nan=False` on tty and pipe paths as the backstop, so `NaN`/`Infinity` can neither emit non-strict JSON nor fail the whole report on one overflowed percent. `utils.parse_int_literal` reads `010` as decimal ten
   by default; `utils.parse_c_integer_literal` follows C and reads octal
   eight. Env decimal knobs use `parse_decimal_int` (refuses `0x`, underscore
   and non-ASCII spellings; commits e5166144d/0b593bf73). Float knobs use
@@ -613,6 +612,26 @@ These are checked behaviors, not guarantees beyond their stated scope.
   underscore spellings and float spellings for integer knobs. Ops wire
   counts past float-exact 2**53 refuse rather than rounding
   (`_finite_count` in `src/rebrew/ops/http.py`, commit 905579f7b).
+- **CSV formula cells neutralized.** Every cell of the CSV exports
+  (`rebrew compare diff --csv`, `rebrew symbol addrs --csv`) passes
+  `csv_safe_cell` in `src/rebrew/utils.py` (commit 86871c118; moved there
+  commit a906a2fef, callers in `src/rebrew/compare/diff.py` and
+  `src/rebrew/symbol_addrs.py`): a leading `=`/`+`/`-`/`@` (optionally after
+  spaces, tab or CR) is single-quote-prefixed, so a binary-derived name
+  cannot open a spreadsheet formula when the analyst opens the export.
+- **Character limits counted in NFC.** `within_char_limit` in
+  `src/rebrew/utils.py` (commit 80289e681) counts the NFC form, so the NFC
+  and NFD spellings of one text pass/fail a character limit (ops
+  file/cflags/address-comment caps, metadata evidence/reason caps)
+  identically; `fold_ident` applies the same discipline to identifiers.
+- **Boundary casts and pointer width validated.** `_hash_str` in
+  `src/rebrew/binary/fingerprints.py` (commit 96c45fb26) declines a backend
+  hash that is not text or ASCII bytes instead of cast-manufacturing a
+  `str`, and `find_dispatch_tables` in `src/rebrew/data/scan.py` resolves an
+  explicit pointer width outside `_PTR_FMT` through the target rather than
+  dividing/unpacking at that stride. Negative `--min-len` refuses at
+  `require_non_negative` in `src/rebrew/binary/strings.py` /
+  `src/rebrew/binary/analyze.py` (commit e2e7e73d7).
 - **Toolchain enum fields fail at construction.** `ToolchainSpec` /
   `ToolchainSource` `__post_init__` in `src/rebrew/compiler/toolchain_spec.py`
   rejects a typo'd `runtime`/`flags_style`/`arg_style`/`layout` or a `bits`
@@ -780,7 +799,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   symbol/module/file/status names through `untrusted_ident` in
   `src/rebrew/utils.py` (markup escaped, invisible/control characters as
   `\xNN`, line breaks escaped so a name cannot fake an extra line); block
-  text uses `untrusted_text`/`untrusted_literal`.
+  text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path which installs it rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run` in `src/rebrew/app/main.py`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal.
 - **Job-compile socket spelling at consumers.** `REBREW_JOB_COMPILE_SOCKET`
   must be exactly `/run/rebrew-job/owner.sock`, checked in `cfg effective`
   (`check_env_job_compile_socket` in `src/rebrew/config/env.py`) and by the
@@ -801,6 +820,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   replacement guards verify-cache writes (`_json_safe_cache_text` in
   `src/rebrew/verify/cache.py`) and CMake `build check` JSON
   (`src/rebrew/buildsys/check.py`).
+- **Append ledgers fsynced before the billed call.** The remote-compile
+  ledger (`RemoteCompiles` in `src/rebrew/compiler/compile.py`, commit
+  90d1bc9f5) terminates a torn tail, fsyncs each begin/record line before
+  returning (so a power loss after the send cannot drop a billed call), and
+  logs a refused fsync instead of failing a call already sent; the GA
+  solutions log (`_append_durable` in `src/rebrew/matcher/solutions.py`)
+  opens `O_NOFOLLOW` so a planted symlink cannot redirect the append outside
+  the project, fsyncs the file, and fsyncs the parent directory on create.
 - **HTTP reply charset decoding.** `decode_http_body` in
   `src/rebrew/utils.py` (commit a6317a076) decodes capped recompile/Ghidra-MCP
   reply bytes with BOM precedence over the declared `charset`, honours a
@@ -818,7 +845,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   non-zero ids; `telemetry.py`), the span id is server-minted — no source,
   token or body crosses. Outbound recompile/ops-staging GETs and supervised
   children propagate the open span's `traceparent` the same way (commit
-  d423e330d); the Ghidra MCP endpoint receives none.
+  d423e330d); the Ghidra MCP endpoint receives none. Dashboard `/api/health` also degrades (HTTP 503, body retained) while telemetry is currently losing spans (`telemetry.export_losing()` in `src/rebrew/telemetry.py`, commit 704b14ba2): spans dropped/failed since the collector last accepted a batch degrade the probe, lifetime totals alone do not.
 - **Backup carry for the include-closure sidecar.** Metadata bundles carry
   `.rebrew/include-closures.json`, validated by its self-check
   (`stamp\nchecksum\nbody`) at `_validate_extra` and restored `0600`
@@ -835,7 +862,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `.rebrew/prune-snapshots/<store path>.before-prune` via
   `preserve_prune_snapshot` (commit 5ae761532) and ride bundles like SQLite
   `.before-prune` snapshots, so a prune mistake is restorable as under
-  `orphans prune`. An absolute `--output` outside the tree remains the
+  `orphans prune`. `--collect-pairs` corpora (.rebrew/*.jsonl) ride beside a nested `metadata_dir` as well as at the root (commit 88463a289, `extra_durable_sources` in `src/rebrew/metadata/sqlite.py`), and a backup/restore listing error propagates instead of reading as empty (commits d5570de25/f1f90c28b). An absolute `--output` outside the tree remains the
   operator's separate copy. Bundle staging fsyncs before rename;
   preserved-copy rotation is bounded at 1024 slots (commit 57f66e065).
 - **Latency, coverage-percent, and token-estimate guards.** Ops and dashboard
@@ -851,7 +878,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   4f99d400d) hashes sorted snapshot names and stat tuples
   (`mtime_ns`/`size`/`ino`/`ctime_ns`), NFC-normalized and encoded with
   `surrogateescape`, so an undecodable filename byte hashes instead of
-  crashing and NFC/NFD spellings of one name share a tag. A retained-coverage
+  crashing and NFC/NFD spellings of one name share a tag. A listing failure other than a missing directory, or a matched file that cannot be stat'ed, raises `CoverageTomlError` instead of hashing as empty / vanishing from the tag (commit f1f90c28b), so a conditional request cannot revalidate 304 against a stale body. A retained-coverage
   `verification_id` (`canonical_verification_records` in
   `src/rebrew/coverage/input_contract.py`, same commit) must be NFC, so an
   NFD spelling cannot mint a second digest.
