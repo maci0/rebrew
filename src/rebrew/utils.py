@@ -4370,7 +4370,9 @@ def decode_http_body(body: bytes, headers: Any) -> str:
     surrogate or control (a header decoded with ``surrogateescape``)
     is unusable and falls back too: ``codecs.lookup`` accepts some
     such names only to raise ``UnicodeEncodeError``/``LookupError``
-    at decode time.
+    at decode time.  Bytes-to-bytes codecs (``base64_codec``, ``rot13``)
+    lookup cleanly but are not text encodings, and a text encoding can
+    still refuse the replacement handler (``idna``); both fall back.
     """
     charset: str | None = None
     get = getattr(headers, "get", None)
@@ -4389,12 +4391,21 @@ def decode_http_body(body: bytes, headers: Any) -> str:
         return body.decode("utf-8-sig", errors="replace")
     if charset and charset.isascii() and charset.isprintable():
         try:
-            codecs.lookup(charset)
+            # ``codecs.lookup`` also accepts bytes-to-bytes codecs
+            # (base64/rot13/hex/...) whose decode is not a text decode;
+            # ``_is_text_encoding`` is the gate ``bytes.decode`` applies.
+            if not codecs.lookup(charset)._is_text_encoding:
+                charset = None
         except LookupError, ValueError:
             charset = None
     else:
         charset = None
-    return body.decode(charset or "utf-8", errors="replace")
+    try:
+        return body.decode(charset or "utf-8", errors="replace")
+    except LookupError, UnicodeError:
+        # A remaining text encoding can still refuse the replacement
+        # handler (idna): fall back to UTF-8 rather than raising.
+        return body.decode("utf-8", errors="replace")
 
 
 def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:

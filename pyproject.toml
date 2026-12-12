@@ -1299,6 +1299,8 @@ include = [
     "tests/test_fuzz_residue.py",
     "tests/test_fuzz_harnesses.py",
     "tests/test_fuzz_pascal_syntax.py",
+    "tests/fuzz_http_body.py",
+    "tests/test_fuzz_http_body.py",
     "tests/fuzz_verify_cache.py",
     "tests/test_fuzz_verify_cache.py",
     "tests/fuzz_metadata_sqlite.py",
