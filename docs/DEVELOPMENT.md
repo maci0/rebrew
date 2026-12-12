@@ -140,7 +140,7 @@ that module.
 - Matching helper and CLI tests can stub compile dependencies. Toolchain
   round-trip tests run the real compile and comparison when the required image
   is available and skip otherwise.
-- `make setup` (`uv sync --locked --all-extras --group similarity --group m2c`)
+- `make setup` (`uv sync --locked --group dev --all-extras --group similarity --group m2c`)
   installs `rebrew[prove]` for real angr tests and the m2c decompiler CI's test
   job uses. Keep ordinary discovery, matching and decompilation independent of
   this extra; gate angr tests on its availability. Proof tests can inject

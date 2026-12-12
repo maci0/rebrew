@@ -56,7 +56,7 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --all-extras)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --group dev --all-extras --group similarity --group m2c', then re-run.",
     ),
     _Group(
         modules=("declib",),
@@ -70,7 +70,7 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --all-extras)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --group dev --all-extras --group similarity --group m2c', then re-run.",
     ),
     _Group(
         modules=("rapidfuzz", "resembl"),
@@ -82,7 +82,7 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --group similarity)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --group dev --all-extras --group similarity --group m2c', then re-run.",
         sibling_hint=" 'make clone-resembl' fetches the pinned ref.",
     ),
     _Group(
@@ -97,7 +97,7 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --group m2c)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --group dev --all-extras --group similarity --group m2c', then re-run.",
         contexts=("test",),
     ),
 )

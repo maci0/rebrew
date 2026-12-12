@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import tomllib
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -1529,7 +1530,7 @@ class TestCiPins:
 
         makefile = _makefile_text()
         assert (
-            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)"
+            "bash tools/ci_uv_sync.sh --locked --group dev --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)"
             in makefile
         )
         assert "UV_SYNC_FLAGS" not in makefile
@@ -8567,7 +8568,7 @@ unshare() {
     def test_pre_commit_job_installs_only_what_its_hooks_need(self) -> None:
         """The extras exist for the ty hook, and this job skips ty.
 
-        ``uv sync --locked --all-extras --group similarity`` installs the
+        ``uv sync --locked --group dev --all-extras --group similarity`` installs the
         ``prove`` extra (angr, claripy, pyvex, the largest tree in the lock)
         and the ``resembl`` path dependency, which the pre-commit job then
         never uses: its ``SKIP`` list removes the ty hook, the only hook
@@ -8585,7 +8586,7 @@ unshare() {
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         installs = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (.*)$", job)
         # Retried by the helper (run 46510346097): still no extra.
-        assert installs == ["--locked"], installs
+        assert installs == ["--locked --group dev"], installs
 
         # The sibling checkout is still cloned: [tool.uv.sources] resolves
         # resembl for any uv command, and the action's own default does it.
@@ -9372,6 +9373,20 @@ class TestCiUvSync:
             assert value is not None and apt_match is not None, name
             assert apt_match.group(1) == value.group(1), name
 
+    def test_locked_syncs_name_the_dev_group(self) -> None:
+        """``default-groups = []`` installs no group unless named, so every gate sync names ``dev``.
+
+        Without it the test job's venv had no slipcover and coverage died with
+        ``No module named slipcover`` on every shard.
+        """
+        pyproject = tomllib.loads(_repo_text(ROOT / "pyproject.toml"))
+        assert pyproject["tool"]["uv"]["default-groups"] == []
+        workflows = _ci_yml_text() + _sync_yml_text()
+        locked = re.findall(r"(?m)^\s*(?:run: )?bash tools/ci_uv_sync\.sh (--locked.*)$", workflows)
+        assert locked, "no locked uv sync step found in the workflows"
+        assert [step for step in locked if "--group dev" not in step] == []
+        assert "bash tools/ci_uv_sync.sh --locked --group dev " in _makefile_text()
+
     @pytest.mark.skipif(shutil.which("make") is None, reason="make not on PATH")
     def test_make_setup_syncs_through_the_helper(self) -> None:
         """A contributor's or a landing script's ``make setup`` meets the same failed download as CI."""
@@ -9389,7 +9404,8 @@ class TestCiUvSync:
         # The setup recipe pins the reproducible env (`env -u ...`), so the
         # helper invocation is a wrapped line, not a line start.
         assert any(
-            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c" in line
+            "bash tools/ci_uv_sync.sh --locked --group dev --all-extras --group similarity --group m2c"
+            in line
             for line in commands
         ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
@@ -9765,7 +9781,10 @@ class TestRequireExtras:
             assert f"{level}: no " in result.stdout
             assert "so the 'prove' and 'binsync'" in result.stdout
             assert "extras, 'similarity' and 'm2c' groups cannot be checked." in result.stdout
-            assert "uv sync --locked --all-extras --group similarity --group m2c" in result.stdout
+            assert (
+                "uv sync --locked --group dev --all-extras --group similarity --group m2c"
+                in result.stdout
+            )
             assert "python3" not in result.stdout
             assert not calls.exists()
             assert not python3_calls.exists()
@@ -9780,7 +9799,7 @@ class TestRequireExtras:
         assert require_extras.main([str(tmp_path / "resembl")]) == 1
         out = capsys.readouterr().out
         assert "'prove' extra" in out
-        assert "uv sync --locked --all-extras" in out
+        assert "uv sync --locked --group dev --all-extras" in out
 
     def test_absent_venv_is_reported_without_probing_the_interpreter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -9793,7 +9812,7 @@ class TestRequireExtras:
         assert require_extras.main() == 1
         out = capsys.readouterr().out
         assert "does not exist" in out
-        assert "uv sync --locked --all-extras" in out
+        assert "uv sync --locked --group dev --all-extras" in out
 
     def test_similarity_failure_names_the_sibling_checkout(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -9903,7 +9922,10 @@ class TestRequireExtras:
             in block
         )
         assert block.count("extras, 'similarity' and 'm2c' groups cannot be checked.") == 3
-        assert block.count("uv sync --locked --all-extras --group similarity --group m2c") == 3
+        assert (
+            block.count("uv sync --locked --group dev --all-extras --group similarity --group m2c")
+            == 3
+        )
         assert block.count("exit 1") == 2
 
     def test_edit_loop_uv_runs_set_no_cache_after_scrub(self) -> None:

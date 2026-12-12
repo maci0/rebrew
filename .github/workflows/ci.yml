@@ -95,7 +95,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
+          bash tools/ci_uv_sync.sh --locked --group dev --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
       # Each gate step below records its wall-clock seconds to the lint
@@ -396,7 +396,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
+          bash tools/ci_uv_sync.sh --locked --group dev --all-extras --group similarity --group m2c
 
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change
@@ -835,7 +835,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked
+          bash tools/ci_uv_sync.sh --locked --group dev
       - name: Run the platform tests
         # Spelled out rather than `make`: the Windows runner has no make.
         # Keep in step with `make platforms`, including the uv flags:
@@ -958,7 +958,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked
+          bash tools/ci_uv_sync.sh --locked --group dev
       - name: Cache pre-commit hook environments
         id: cache-pre-commit
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
@@ -1362,7 +1362,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked
+          bash tools/ci_uv_sync.sh --locked --group dev
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
         shell: bash

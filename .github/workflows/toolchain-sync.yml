@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash tools/ci_uv_sync.sh --locked
+          bash tools/ci_uv_sync.sh --locked --group dev
       - name: Install jq (drift result gate)
         # Install jq explicitly for the result gate. Use the same retrying helper
         # as nasm in tests and shellcheck in pre-commit.
