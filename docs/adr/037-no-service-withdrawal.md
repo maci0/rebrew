@@ -9,7 +9,7 @@
 `rebrew.app.plugin` and made coeffects reactive in both directions: a component
 activated when its needed services appeared and deactivated, reverting its
 effects, when one was withdrawn. Supporting withdrawal took most of
-`plugin.py`, which was 1,320 lines and is 750 without it: `Context.unprovide`,
+`plugin.py`, which was 1,320 lines and is 800 without it: `Context.unprovide`,
 `Context.fork`, `CoeffectScope.remove`, `CoeffectScope.unresolved`,
 component-scoped contexts with committed dependency views, provision
 reservations, ownership-checked withdrawal, and teardown guards.
