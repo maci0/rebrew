@@ -68,8 +68,9 @@ the lint job runs directly. It does not install `clang-format` or
   link+usage run of the unshare helper), `make c-sanitizer-check`
   (ASan/UBSan compile of every shipped C source, usage run of the helper),
   and `make c-compile-cost` (blocks >25% CPU growth of each shipped C source
-  over its same-run baseline copy; refuses unpaired sources and a short
-  source×mode row set). `make all` owns the three compile modes
+  over its same-run baseline copy when the shift also clears both sample
+  spreads and the A/A floor; shifts inside either read inconclusive on
+  stderr and exit 0; refuses unpaired sources and a short source×mode row set). `make all` owns the three compile modes
   and the cost gate; `make check` runs format/tidy and (through the
   clang-config hook) the three compile modes on a shipped C/tool/baseline
   edit, so a local break fails before push; CI's lint job compiles each

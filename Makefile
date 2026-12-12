@@ -355,7 +355,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU at -O0 and shipped -O2 (fortify) to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
+		'  make c-compile-cost      # per-source C compile CPU at -O0 and shipped -O2 (fortify) to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth past both sample spreads and the A/A floor; shifts inside either read inconclusive on stderr, exit 0; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
 		'  make types              # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
