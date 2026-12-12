@@ -3248,7 +3248,19 @@ def _register_batch_obj_atexit() -> None:
     global _BATCH_ATEXIT_REGISTERED
     with _BATCH_OBJ_DIRS_LOCK:
         if not _BATCH_ATEXIT_REGISTERED:
-            atexit.register(_cleanup_at_exit)
+            try:
+                atexit.register(_cleanup_at_exit)
+            except BaseException as exc:
+                # Interpreter shutting down: leave the flag clear so the next
+                # tracked dir retries, and let the caller proceed — the dirs
+                # stay in the capped registry and its overflow drain below
+                # must not be skipped by a registration failure.
+                logging.getLogger(__name__).warning(
+                    "could not register batch-dir cleanup at exit (%s: %s)",
+                    type(exc).__name__,
+                    exc,
+                )
+                return
             _BATCH_ATEXIT_REGISTERED = True
 
 

@@ -161,22 +161,34 @@ def make_sandbox_dir(prefix: str) -> Path:
         raise DosboxError(
             f"temp base directory {str(sandbox)!r} has unsafe characters for a DOSBox conf"
         )
+    register_error: BaseException | None = None
     with _SANDBOX_LOCK:
         # Re-check: another worker may have published the same key while
         # we created a dir; keep theirs and drop the orphan.  The orphan
         # delete happens after the lock is dropped, like the reaper's.
         existing = _SANDBOX_BY_PREFIX.get(cache_key)
         if existing is None or not existing.is_dir():
-            _SANDBOX_BY_PREFIX[cache_key] = sandbox
-            _SANDBOXES.append(sandbox)
             global _SANDBOX_ATEXIT_REGISTERED
             if not _SANDBOX_ATEXIT_REGISTERED:
-                # ignore_errors=True: a still-mounted sandbox ("Device or resource busy")
-                # must not turn interpreter shutdown into a traceback.
-                atexit.register(_cleanup_sandboxes)
-                _SANDBOX_ATEXIT_REGISTERED = True
-            return sandbox
+                try:
+                    # ignore_errors=True: a still-mounted sandbox ("Device or
+                    # resource busy") must not turn interpreter shutdown into
+                    # a traceback.
+                    atexit.register(_cleanup_sandboxes)
+                except BaseException as exc:
+                    # Register before publishing: a failed registration
+                    # (interpreter shutting down) would otherwise leave this
+                    # sandbox tracked with no reaper ever learning about it.
+                    register_error = exc
+                else:
+                    _SANDBOX_ATEXIT_REGISTERED = True
+            if register_error is None:
+                _SANDBOX_BY_PREFIX[cache_key] = sandbox
+                _SANDBOXES.append(sandbox)
+                return sandbox
     shutil.rmtree(sandbox, ignore_errors=True)
+    if register_error is not None:
+        raise register_error
     return existing
 
 

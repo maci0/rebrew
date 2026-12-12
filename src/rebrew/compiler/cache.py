@@ -3102,17 +3102,21 @@ def get_compile_cache(
                 if candidate is existing:
                     candidate_cleanup.pop_all()
                 return existing
+            global _CACHES_ATEXIT_REGISTERED
+            if not _CACHES_ATEXIT_REGISTERED:
+                # Register before evicting/publishing: a failed registration
+                # (interpreter shutting down) must unwind through the armed
+                # ``candidate_cleanup`` instead of stranding the candidate
+                # published with no atexit close ever registered.
+                # cordis-boundary: process lifetime — handles outlive components.
+                atexit.register(close_all_caches)
+                _CACHES_ATEXIT_REGISTERED = True
             while len(_caches) >= _CACHES_MAX:
                 oldest_key = next(iter(_caches))
                 _, old = _caches.pop(oldest_key)
                 retired.append(old)
             _caches[key] = (factory, candidate)
             candidate_cleanup.pop_all()
-            global _CACHES_ATEXIT_REGISTERED
-            if not _CACHES_ATEXIT_REGISTERED:
-                # cordis-boundary: process lifetime — handles outlive components.
-                atexit.register(close_all_caches)
-                _CACHES_ATEXIT_REGISTERED = True
         failed: list[CacheBackend] = []
         try:
             while retired:

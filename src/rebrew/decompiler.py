@@ -538,11 +538,18 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
                         if victim is None:
                             break
                         superseded.append(_re_discard_locked(_RE_PROJECT_DIRS.pop(victim)))
-                    _RE_PROJECT_DIRS[key] = proj_dir
                     global _RE_PROJECT_ATEXIT_REGISTERED
                     if not _RE_PROJECT_ATEXIT_REGISTERED:
-                        atexit.register(_atexit_clear_re_projects)
+                        try:
+                            # Register before publishing: a failed registration
+                            # (interpreter shutting down) must discard this dir
+                            # instead of publishing it with no sweep registered.
+                            atexit.register(_atexit_clear_re_projects)
+                        except BaseException:
+                            superseded.append(_re_discard_locked(proj_dir))
+                            break
                         _RE_PROJECT_ATEXIT_REGISTERED = True
+                    _RE_PROJECT_DIRS[key] = proj_dir
                     published = proj_dir
                     _re_borrow_locked(published)
             # Same reason as the stale drop above: the removals are already

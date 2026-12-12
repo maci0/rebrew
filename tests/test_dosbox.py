@@ -281,6 +281,33 @@ class TestSandboxLifecycle:
         dosbox._cleanup_sandboxes()
         assert not second.exists()
 
+    def test_failed_atexit_registration_removes_sandbox(
+        self, monkeypatch
+    ) -> None:
+        """Registration failure must delete the dir, not strand it untracked.
+
+        Publishing happened before ``atexit.register``; a raise there
+        (interpreter shutting down) left the sandbox in both registries
+        with no reaper, leaking the directory for the process lifetime.
+        """
+        import pytest
+
+        import rebrew.compiler.dosbox as dosbox
+
+        def _broken_register(*_a: object, **_k: object) -> None:
+            raise RuntimeError("shutting down")
+
+        monkeypatch.setattr("rebrew.compiler.dosbox.atexit.register", _broken_register)
+        monkeypatch.setattr(dosbox, "_SANDBOX_ATEXIT_REGISTERED", False)
+        monkeypatch.setattr(dosbox, "_SANDBOXES", [])
+        monkeypatch.setattr(dosbox, "_SANDBOX_BY_PREFIX", {})
+        monkeypatch.setattr(dosbox, "_SANDBOX_OWNER", {})
+        with pytest.raises(RuntimeError, match="shutting down"):
+            make_sandbox_dir("rebrew-test-noregister-")
+        assert dosbox._SANDBOXES == []
+        assert dosbox._SANDBOX_BY_PREFIX == {}
+        assert dosbox._SANDBOX_ATEXIT_REGISTERED is False
+
     def test_untrack_sandbox_drops_registries_without_deleting(
         self, monkeypatch, tmp_path: Path
     ) -> None:
