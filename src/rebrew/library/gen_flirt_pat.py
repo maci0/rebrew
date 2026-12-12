@@ -831,37 +831,43 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
 
     skipped = 0
     weak_skipped = 0
-    for member_name, obj_data in parse_archive(str(lib_file)):
-        if obj_data.startswith(b"\x7fELF"):
-            obj_iter = parse_elf_obj(obj_data)
-        else:
-            obj_iter = parse_coff_obj(obj_data)
-        try:
-            for function in obj_iter:
-                sym_name, code, relocs = function.name, function.code, function.relocations
-                if not sym_name.strip():
-                    # A .pat line's trailing field is the symbol name; a
-                    # nameless line is malformed and poisons the whole file
-                    # for signature parsers (symptom: "corrupt .pat").
-                    skipped += 1
-                    continue
-                if len(code) >= 4:
-                    line = bytes_to_pat_line(sym_name, code, relocs, labels=function.labels)
-                    if line in seen:
+    _flirt_members = parse_archive(str(lib_file))
+    try:
+        for member_name, obj_data in _flirt_members:
+            if obj_data.startswith(b"\x7fELF"):
+                obj_iter = parse_elf_obj(obj_data)
+            else:
+                obj_iter = parse_coff_obj(obj_data)
+            try:
+                for function in obj_iter:
+                    sym_name, code, relocs = function.name, function.code, function.relocations
+                    if not sym_name.strip():
+                        # A .pat line's trailing field is the symbol name; a
+                        # nameless line is malformed and poisons the whole file
+                        # for signature parsers (symptom: "corrupt .pat").
+                        skipped += 1
                         continue
-                    seen.add(line)
-                    if is_weak_signature(line):
-                        # Generic-prolog-only sigs would false-positive across
-                        # the whole binary: drop them rather than emit noise.
-                        weak_skipped += 1
-                        continue
-                    pat_lines.append(line)
-        except OSError, KeyError, ValueError, struct.error:
-            # The member contributed nothing and the .pat is written without
-            # it, so name it: a signature that silently went missing reads as
-            # a library that exports nothing.
-            skipped += 1
-            logger.warning("skipped unparsable archive member %s", member_name, exc_info=True)
+                    if len(code) >= 4:
+                        line = bytes_to_pat_line(sym_name, code, relocs, labels=function.labels)
+                        if line in seen:
+                            continue
+                        seen.add(line)
+                        if is_weak_signature(line):
+                            # Generic-prolog-only sigs would false-positive across
+                            # the whole binary: drop them rather than emit noise.
+                            weak_skipped += 1
+                            continue
+                        pat_lines.append(line)
+            except OSError, KeyError, ValueError, struct.error:
+                # The member contributed nothing and the .pat is written without
+                # it, so name it: a signature that silently went missing reads as
+                # a library that exports nothing.
+                skipped += 1
+                logger.warning("skipped unparsable archive member %s", member_name, exc_info=True)
+    finally:
+        _close = getattr(_flirt_members, "close", None)
+        if _close is not None:
+            _close()
 
     # Publish and empty-unlink are one unit per destination: without the
     # lock an empty run could unlink a peer's fresh patterns (or a writing

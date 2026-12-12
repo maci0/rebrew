@@ -219,6 +219,8 @@ def index_library(path: Path) -> Index:
     aliases: list[tuple[str, str, str]] = []
     try:
         members = parse_archive(str(path))
+        # The generator holds fd+mmap; close it on the error path below
+        # instead of leaving both pinned until collection.
         for member_name, obj in members:
             owner = f"{path.name}:{member_name}"
             loaded = load_coff(obj)
@@ -247,6 +249,9 @@ def index_library(path: Path) -> Index:
                 break
             aliases = pending
     except Exception as exc:  # bad archive / unparsable member
+        _close = getattr(members, "close", None)
+        if _close is not None:
+            _close()
         error_exit(f"cannot index {path}: {exc}", code=EXIT_ERROR)
     return index
 
@@ -481,10 +486,16 @@ def resolve_native_callees(
         if archive.name not in needed_archives:
             continue
         prefix = f"{archive.name}:"
-        for member, data in parse_archive(str(archive)):
-            key = f"{prefix}{member}"
-            if key in needed_owners:
-                contents.setdefault(key, []).append(data)
+        members = parse_archive(str(archive))
+        try:
+            for member, data in members:
+                key = f"{prefix}{member}"
+                if key in needed_owners:
+                    contents.setdefault(key, []).append(data)
+        finally:
+            _close = getattr(members, "close", None)
+            if _close is not None:
+                _close()
     for path in objects:
         if path.name in needed_owners:
             contents.setdefault(path.name, []).append(path.read_bytes())

@@ -109,6 +109,11 @@ def parse_archive(lib_path: str) -> Iterator[tuple[str, bytes]]:
     The file is memory-mapped rather than ``read_bytes``'d: a multi-hundred-MB
     ``.lib`` stays in the page cache instead of a second contiguous Python
     allocation, and a caller that stops early never materializes later members.
+
+    The generator holds the file descriptor and the mmap until it is
+    exhausted or ``close()``d; a consumer that breaks or raises early must
+    call ``close()`` (or exhausts it) rather than dropping the reference,
+    or the two handles stay pinned until collection.
     """
     path = Path(lib_path)
     with path.open("rb") as stream:

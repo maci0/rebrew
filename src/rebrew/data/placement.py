@@ -204,10 +204,16 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
                 add(inside.read_bytes(), selected)
     for library, archive in cached_data_archives(cfg).items():
         members = by_library_member.get(library, {})
-        for member, body in parse_archive(str(archive)):
-            name = fold_ident(PureWindowsPath(member).name)
-            if name in members:
-                add(body, members[name])
+        parsed = parse_archive(str(archive))
+        try:
+            for member, body in parsed:
+                name = fold_ident(PureWindowsPath(member).name)
+                if name in members:
+                    add(body, members[name])
+        finally:
+            close = getattr(parsed, "close", None)
+            if close is not None:
+                close()
     return {name: next(iter(v)) for name, v in values.items() if len(v) == 1}
 
 

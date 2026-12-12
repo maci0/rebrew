@@ -206,13 +206,19 @@ def inspect_archive(
     LIEF.
     """
     rows = []
-    for member, body in parse_archive(str(path)):
-        if wanted and not _member_selected(member, wanted):
-            continue
-        if body[:4] == _IMPORT_SIGNATURE:
-            rows.append(inspect_import(member, body))
-        elif not imports_only:
-            rows.append(inspect_coff(member, body))
+    members = parse_archive(str(path))
+    try:
+        for member, body in members:
+            if wanted and not _member_selected(member, wanted):
+                continue
+            if body[:4] == _IMPORT_SIGNATURE:
+                rows.append(inspect_import(member, body))
+            elif not imports_only:
+                rows.append(inspect_coff(member, body))
+    finally:
+        close = getattr(members, "close", None)
+        if close is not None:
+            close()
     return rows
 
 

@@ -347,27 +347,32 @@ def _common_definitions(
     members_iter = parse_archive(str(archive))
 
     found: dict[str, list[str]] = {}
-    for member, body in members_iter:
-        basename = PureWindowsPath(member).name
-        if fold_ident(basename) not in selected:
-            continue
-        obj = lief.COFF.parse(io.BytesIO(body))
-        if obj is None:
-            continue
-        for symbol in obj.symbols:
-            if symbol.complex_type == lief.COFF.Symbol.COMPLEX_TYPE.FUNCTION:
+    try:
+        for member, body in members_iter:
+            basename = PureWindowsPath(member).name
+            if fold_ident(basename) not in selected:
                 continue
-            if symbol.name not in names or (
-                symbol.storage_class != lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
-                and symbol.name not in static_names
-            ):
+            obj = lief.COFF.parse(io.BytesIO(body))
+            if obj is None:
                 continue
-            # A zero-valued undefined symbol is a reference. Nonzero COMMON
-            # size, or a real section definition, owns storage in this member.
-            if symbol.section_idx > 0 or (symbol.section_idx == 0 and symbol.value > 0):
-                bucket = found.setdefault(symbol.name, [])
-                if basename not in bucket:
-                    bucket.append(basename)
+            for symbol in obj.symbols:
+                if symbol.complex_type == lief.COFF.Symbol.COMPLEX_TYPE.FUNCTION:
+                    continue
+                if symbol.name not in names or (
+                    symbol.storage_class != lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
+                    and symbol.name not in static_names
+                ):
+                    continue
+                # A zero-valued undefined symbol is a reference. Nonzero COMMON
+                # size, or a real section definition, owns storage in this member.
+                if symbol.section_idx > 0 or (symbol.section_idx == 0 and symbol.value > 0):
+                    bucket = found.setdefault(symbol.name, [])
+                    if basename not in bucket:
+                        bucket.append(basename)
+    finally:
+        close = getattr(members_iter, "close", None)
+        if close is not None:
+            close()
     return found
 
 

@@ -6,7 +6,12 @@ lazy from pathlib import Path
 
 import pytest
 
-from rebrew.formats.archives import _resolve_member_name, parse_archive_bytes, stock_lib_valid
+from rebrew.formats.archives import (
+    _resolve_member_name,
+    parse_archive,
+    parse_archive_bytes,
+    stock_lib_valid,
+)
 
 
 def _member(name: bytes, body: bytes, size: bytes | None = None) -> bytes:
@@ -61,6 +66,30 @@ class TestParseArchiveBytes:
     def test_odd_final_member_pad_is_not_a_header(self) -> None:
         data = b"!<arch>\n" + _member(b"a.obj/", b"abc")
         assert list(parse_archive_bytes(data, "odd.lib")) == [("a.obj", b"abc")]
+
+
+class TestParseArchiveClose:
+    def test_close_releases_file_and_mmap(self, tmp_path: Path) -> None:
+        """``close()`` on a partially consumed generator frees its handles at once.
+
+        The fd count drops to baseline without waiting for GC, which is the
+        consumer contract the library/data callers now rely on.
+        """
+        import gc
+        import os
+
+        lib = tmp_path / "t.lib"
+        lib.write_bytes(
+            b"!<arch>\n" + _member(b"a.obj/", b"aaaa") + _member(b"b.obj/", b"bbbb")
+        )
+        proc_fd = Path(f"/proc/{os.getpid()}/fd")
+        before = len(list(proc_fd.iterdir())) if proc_fd.is_dir() else 0
+        members = parse_archive(str(lib))
+        assert next(members) == ("a.obj", b"aaaa")
+        members.close()
+        gc.collect()
+        after = len(list(proc_fd.iterdir())) if proc_fd.is_dir() else 0
+        assert after <= before
 
 
 class TestLongNameRefNonAsciiDigits:
