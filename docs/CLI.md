@@ -2588,8 +2588,8 @@ copy) and `--restore` (replaces the GA log).
 | `--min-size` | int | `0` | Minimum function size |
 | `--max-size` | int | `0` | Maximum function size (0 = no cap) |
 | `--best` | flag | `False` | Show best-known GA score per function (run history) |
-| `--backup` | path | none | Copy the irreplaceable GA log to this directory and verify the copy |
-| `--restore` | path | none | Install a backup file made with --backup as the GA log (current log preserved) |
+| `--backup` | path | none | Copy the irreplaceable GA log (and its pruned-key tombstones) to this directory and verify the copy |
+| `--restore` | path | none | Install a backup file made with --backup as the GA log (tombstones ride if present; current log preserved) |
 | `--limit` | int | none | Maximum rows to list (`0` = none; omitted = unlimited) |
 | `--offset` | int | `0` | Skip this many rows before listing |
 | `--fields` | string | none | Comma-separated JSON output fields to keep (`--json` only) |

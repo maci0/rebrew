@@ -410,7 +410,10 @@ its own fast path: `rebrew match solutions --backup <dir>` copy-verifies it
 byte-for-byte off-tree (refusing an in-tree destination, as
 `rebrew metadata backup` does; repeat backups to one directory rotate the
 previous copy to a `ga_runs.backup.jsonl.1` sibling rather than overwrite the
-only earlier generation). `restore_ga_runs` carries malformed lines as-is with a
+only earlier generation). The pruned-key tombstone sidecar rides beside it as
+`ga_runs.pruned-keys.backup` and restores with the log, displaced tombstones
+preserved like the log; a backup made before the pairing restores the log
+alone and leaves live tombstones in place. `restore_ga_runs` carries malformed lines as-is with a
 warning (a crash mid-append tears the tail; readers skip such lines) and keeps
 the displaced log as `.before-restore`, rotating an older sidecar to a numbered
 sibling (`.before-restore.1`, …) when a later restore displaces different bytes.

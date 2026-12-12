@@ -97,6 +97,48 @@ class TestGaRunsBackup:
         with pytest.raises(FileNotFoundError):
             backup_ga_runs(tmp_path, _off_tree(tmp_path, "off-tree"))
 
+    def test_tombstone_rides_along_and_restores(self, tmp_path: Path) -> None:
+        # The pruned-key tombstone is what keeps a replayed batch from
+        # re-appending pruned losses; a log-only restore resurrected them.
+        log = _seed_log(tmp_path)
+        tombstone = log.with_name("ga_runs.pruned-keys")
+        tombstone.write_text('{"k": "pruned-loss"}\n', encoding="utf-8")
+        handed_off = _off_tree(tmp_path, "off-tree")
+        dest = backup_ga_runs(tmp_path, handed_off)
+        tomb_backup = handed_off / "ga_runs.pruned-keys.backup"
+        assert tomb_backup.read_text(encoding="utf-8") == '{"k": "pruned-loss"}\n'
+        log.unlink()
+        tombstone.unlink()
+        restore_ga_runs(dest, tmp_path)
+        assert tombstone.read_text(encoding="utf-8") == '{"k": "pruned-loss"}\n'
+
+    def test_restore_preserves_displaced_tombstone(self, tmp_path: Path) -> None:
+        log = _seed_log(tmp_path)
+        handed_off = _off_tree(tmp_path, "off-tree")
+        tombstone = log.with_name("ga_runs.pruned-keys")
+        tombstone.write_text('{"k": "first-backup-key"}\n', encoding="utf-8")
+        dest = backup_ga_runs(tmp_path, handed_off)
+        tombstone.write_text('{"k": "live-key"}\n', encoding="utf-8")
+        restore_ga_runs(dest, tmp_path)
+        assert tombstone.read_text(encoding="utf-8") == '{"k": "first-backup-key"}\n'
+        assert (
+            tombstone.with_name(tombstone.name + ".before-restore").read_text(encoding="utf-8")
+            == '{"k": "live-key"}\n'
+        )
+
+    def test_old_backup_without_tombstone_leaves_live_tombstone(self, tmp_path: Path) -> None:
+        # Backups taken before the sidecar rode along must still restore
+        # the log; live tombstones stay (a replay then re-appends, the
+        # pre-pairing behavior, rather than refusing the only copy).
+        log = _seed_log(tmp_path)
+        tombstone = log.with_name("ga_runs.pruned-keys")
+        tombstone.write_text('{"k": "live-key"}\n', encoding="utf-8")
+        old = tmp_path / "old.jsonl"
+        old.write_text('{"ts": "old", "matched": true}\n', encoding="utf-8")
+        restore_ga_runs(old, tmp_path)
+        assert log.read_text(encoding="utf-8") == '{"ts": "old", "matched": true}\n'
+        assert tombstone.read_text(encoding="utf-8") == '{"k": "live-key"}\n'
+
     def test_restore_preserves_current_log(self, tmp_path: Path) -> None:
         log = _seed_log(tmp_path)
         dest = backup_ga_runs(tmp_path, _off_tree(tmp_path, "off-tree"))

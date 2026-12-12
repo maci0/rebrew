@@ -1116,6 +1116,7 @@ def iter_ga_runs(project_root: Path, *, target: str = "") -> Generator[dict[str,
 
 
 GA_BACKUP_FILENAME = "ga_runs.backup.jsonl"
+GA_TOMBSTONE_BACKUP_FILENAME = "ga_runs.pruned-keys.backup"
 
 
 def _require_ga_backup_off_tree(project_root: Path, backup_dir: Path) -> None:
@@ -1156,6 +1157,11 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     overwriting the only earlier generation.  The snapshot is taken
     under the append lock so a concurrent GA winner cannot land between
     the copy and its verification.
+
+    The pruned-key tombstone sidecar rides beside the log as
+    ``ga_runs.pruned-keys.backup``: restoring the log alone would let a
+    replayed batch re-append pruned losses (evicting newer live losses),
+    the same failure the bundle backup already guards by carrying both.
     """
     source = _runs_path(project_root)
     if not source.is_file():
@@ -1163,6 +1169,8 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     _require_ga_backup_off_tree(project_root, backup_dir)
     with _ga_runs_append_lock(source):
         payload = source.read_bytes()
+        tombstone = _tombstone_path(source)
+        tombstone_payload = tombstone.read_bytes() if tombstone.is_file() else None
         dest = backup_dir / GA_BACKUP_FILENAME
         # Hold the destination transaction across rotate-write-verify, else
         # two processes backing up different logs to one directory interleave
@@ -1171,30 +1179,40 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
         from rebrew.metadata.locking import file_transaction
 
         with file_transaction(dest.parent, dest.name):
-            previous = dest.read_bytes() if dest.is_file() else None
-            if previous is not None and previous != payload:
-                # Keep the earlier generation: a scheduled backup to the same
-                # directory must not destroy the previous point-in-time copy.
-                rotated = dest.with_name(dest.name + ".1")
-                if rotated.is_file() and not file_bytes_equal(rotated, previous):
-                    # Bounded rotation search: unbounded, it would run until
-                    # the filesystem rejects an overlong name.
-                    for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
-                        candidate = dest.with_name(f"{dest.name}.{n + 1}")
-                        if not candidate.is_file() or file_bytes_equal(candidate, previous):
-                            rotated = candidate
-                            break
-                    else:
-                        raise ValueError(
-                            f"GA run log backup rotation exhausted at {dest} "
-                            f"({_GA_BACKUP_ROTATION_MAX} generations)"
-                        )
-                if not rotated.is_file() or not file_bytes_equal(rotated, previous):
-                    atomic_write_bytes(rotated, previous, mode=0o644)
-            atomic_write_bytes(dest, payload, mode=0o644)
-            if not file_bytes_equal(dest, payload):
-                raise ValueError(f"GA run log backup verification failed for {dest}")
+            _write_ga_backup_file(dest, payload)
+            if tombstone_payload is None:
+                tomb_dest = backup_dir / GA_TOMBSTONE_BACKUP_FILENAME
+                tomb_dest.unlink(missing_ok=True)
+            else:
+                _write_ga_backup_file(backup_dir / GA_TOMBSTONE_BACKUP_FILENAME, tombstone_payload)
     return dest
+
+
+def _write_ga_backup_file(dest: Path, payload: bytes) -> None:
+    """Rotate-then-write one GA backup file and verify the copy byte-for-byte."""
+    previous = dest.read_bytes() if dest.is_file() else None
+    if previous is not None and previous != payload:
+        # Keep the earlier generation: a scheduled backup to the same
+        # directory must not destroy the previous point-in-time copy.
+        rotated = dest.with_name(dest.name + ".1")
+        if rotated.is_file() and not file_bytes_equal(rotated, previous):
+            # Bounded rotation search: unbounded, it would run until
+            # the filesystem rejects an overlong name.
+            for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
+                candidate = dest.with_name(f"{dest.name}.{n + 1}")
+                if not candidate.is_file() or file_bytes_equal(candidate, previous):
+                    rotated = candidate
+                    break
+            else:
+                raise ValueError(
+                    f"GA run log backup rotation exhausted at {dest} "
+                    f"({_GA_BACKUP_ROTATION_MAX} generations)"
+                )
+        if not rotated.is_file() or not file_bytes_equal(rotated, previous):
+            atomic_write_bytes(rotated, previous, mode=0o644)
+    atomic_write_bytes(dest, payload, mode=0o644)
+    if not file_bytes_equal(dest, payload):
+        raise ValueError(f"GA run log backup verification failed for {dest}")
 
 
 def restore_ga_runs(backup: Path, project_root: Path) -> Path:
@@ -1211,6 +1229,12 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
     :func:`record_ga_run` cannot append to the old inode after the sidecar
     was taken (losing its win) or land between the replace and the
     verification read (failing it).
+
+    A ``ga_runs.pruned-keys.backup`` beside *backup* (written by
+    :func:`backup_ga_runs`) restores as the tombstone sidecar, displaced
+    live tombstones preserved the same way. A backup made before the
+    sidecar rode along restores only the log, leaving live tombstones in
+    place — a replayed pruned loss then re-appends, as before that pairing.
     """
     if not backup.is_file():
         raise FileNotFoundError(f"no GA run log backup at {backup}")
@@ -1235,6 +1259,15 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
         )
     dest = _runs_path(project_root)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tomb_backup = backup.with_name(GA_TOMBSTONE_BACKUP_FILENAME)
+    tomb_raw = tomb_backup.read_bytes() if tomb_backup.is_file() else None
+    if tomb_raw is not None:
+        try:
+            tomb_raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"GA pruned-key backup {tomb_backup} is not UTF-8: {exc}") from exc
+        if b"\x00" in tomb_raw:
+            raise ValueError(f"GA pruned-key backup {tomb_backup}: NUL byte in tombstone file")
     with _ga_runs_append_lock(dest):
         if dest.is_file():
             current = dest.read_bytes()
@@ -1245,6 +1278,17 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
                 from rebrew.metadata.sqlite import preserve_displaced
 
                 preserve_displaced(dest, current, 0o644)
+        if tomb_raw is not None:
+            tomb_dest = _tombstone_path(dest)
+            if tomb_dest.is_file():
+                tomb_current = tomb_dest.read_bytes()
+                if tomb_current != tomb_raw:
+                    from rebrew.metadata.sqlite import preserve_displaced
+
+                    preserve_displaced(tomb_dest, tomb_current, 0o644)
+            atomic_write_bytes(tomb_dest, tomb_raw, mode=0o644)
+            if not file_bytes_equal(tomb_dest, tomb_raw):
+                raise ValueError(f"GA pruned-key restore verification failed for {tomb_dest}")
         atomic_write_bytes(dest, raw, mode=0o644)
         if not file_bytes_equal(dest, raw):
             raise ValueError(f"GA run log restore verification failed for {dest}")
