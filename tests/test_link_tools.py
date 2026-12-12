@@ -294,6 +294,32 @@ def test_find_link_cmd(tmp_path: Path) -> None:
     assert "{options}" in tpl
 
 
+def test_find_link_cmd_refuses_foreign_placeholders(tmp_path: Path) -> None:
+    """A cloned tree's link.txt must not reach ``str.format`` with other fields.
+
+    Callers format the template with only ``out``/``options`` bound; a field
+    like ``{0.__class__}`` would crash that lookup deep in a link attempt.
+    """
+    build = tmp_path / "build" / "CMakeFiles" / "server_dll.dir"
+    build.mkdir(parents=True)
+    (build / "link.txt").write_text(
+        "/nologo /out:/abs/server.dll {0.__class__} a.obj", encoding="utf-8"
+    )
+    from typer import Exit
+
+    with pytest.raises(Exit):
+        find_link_cmd(tmp_path)
+
+
+def test_link_command_template_allows_doubled_braces() -> None:
+    from rebrew.utils import link_command_template
+
+    tpl = link_command_template("/nologo /out:/abs/server.dll {{literal}} a.obj")
+    assert tpl.format(out="x.dll", options="/RELEASE") == (
+        "/nologo /out:x.dll {literal} a.obj /RELEASE"
+    )
+
+
 # ---------------------------------------------------------------------------
 # order-sources CLI
 # ---------------------------------------------------------------------------

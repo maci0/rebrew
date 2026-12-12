@@ -198,7 +198,10 @@ def main(
     if link_cmd:
         cmd_tpl, workdir = link_cmd, (cwd or Path())
     else:
-        found = _discover_link_cmd()
+        try:
+            found = _discover_link_cmd()
+        except ValueError as exc:
+            error_exit(str(exc), json_mode=json_output)
         if found is None:
             error_exit(
                 "no build/CMakeFiles/*/link.txt found — pass --link-cmd",

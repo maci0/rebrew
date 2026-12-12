@@ -120,7 +120,10 @@ def find_link_cmd(
             link_txt = cmake_link_dir([hit.parent for hit in hits], wanted) / "link.txt"
         except (ConfigError, ValueError) as exc:
             error_exit(f"cannot pick the link to calibrate: {exc}", json_mode=json_mode)
-    txt = link_command_template(link_txt.read_text(encoding="utf-8").strip())
+    try:
+        txt = link_command_template(link_txt.read_text(encoding="utf-8").strip())
+    except ValueError as exc:
+        error_exit(str(exc), json_mode=json_mode)
     return root / "build", txt, link_txt.parent
 
 

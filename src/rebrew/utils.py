@@ -79,6 +79,7 @@ lazy import tomllib
 lazy import unicodedata
 lazy import weakref
 lazy from collections.abc import Callable, Generator, Sequence
+lazy from string import Formatter as _StringFormatter
 
 lazy import httpx
 lazy import tomlkit
@@ -1965,10 +1966,24 @@ def link_command_template(command_text: str) -> str:
     Shared by the BSS-calibration and link-sweep link finders so the two
     rewrites cannot drift: both match case-insensitively and append the
     ``{options}`` placeholder the caller substitutes with its probe flags.
+
+    Brace fields other than the two substitution placeholders are refused:
+    callers run ``template.format(out=..., options=...)`` on the result, and
+    a field such as ``{0.__class__}`` (or a stray ``{}``) in a cloned
+    project's ``build/`` tree would otherwise crash that format lookup.
+    Doubled braces stay literal text through ``str.format``.
     """
     text = _LINK_OUT_RE.sub("/out:{out}", command_text)
     text = _LINK_PDB_RE.sub("/pdb:{out}.pdb", text)
-    return f"{text} {{options}}"
+    template = f"{text} {{options}}"
+    fields = {name for _, name, _, _ in _StringFormatter().parse(template) if name is not None}
+    if not fields <= {"out", "options"}:
+        raise ValueError(
+            "link command names unsupported placeholders: "
+            + ", ".join(sorted(fields - {"out", "options"}))
+            + " (only {out} and {options} are substituted; double literal braces)"
+        )
+    return template
 
 
 def _host_absolute(text: str) -> bool:
