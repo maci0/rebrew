@@ -7614,6 +7614,11 @@ class TestStaticBrandAssets:
         # so a <noscript> poster (descriptive alt) replaces hero and toggle.
         assert "<picture" not in html
         assert 'espresso-poster.png" width="1280" height="720" alt=""' in hero.group(1)
+        # The fallback poster defers: it paints only when the SVG object
+        # fails, so its eager fetch would compete with the high-priority
+        # hero for the first window. The noscript poster stays eager (it
+        # is the visible hero without JavaScript).
+        assert 'loading="lazy"' in hero.group(1) and 'fetchpriority="low"' in hero.group(1)
         assert "<noscript>" in html and 'alt="The Rebrew barista' in html
         posters = [t for t in imgs if "espresso-poster" in t]
         gallery = [t for t in imgs if "espresso-poster" not in t]
