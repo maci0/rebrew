@@ -47,10 +47,10 @@ Load only the matching skill and needed references. A `SKILL.md` grants no autho
 
 ## CLI Conventions
 
-Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Register packaged tools in `src/rebrew/app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 037). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
+Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Register packaged tools in `src/rebrew/app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 037, superseding ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027 as amended by ADR 028). Pass compiler flags unchanged after `--`.
 
 - **Shared helpers** from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `require_non_negative()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. Optional config only: `load_config` from `rebrew.config`.
-- **Param order.** Put `--json` before `--target`, both last. Commands with `--all-targets` place it after `--target` and make the two mutually exclusive.
+- **Param order.** Put `--json` before `--target`, both last. Commands with `--all-targets` place it after `--target` and make the two mutually exclusive; `--source-targets` likewise excludes `--target` and `--all-targets`.
 - **Selection flags name one axis each.** `--all` selects every eligible item in the target. `--all-targets` repeats the same item selection across every configured target. `--source-targets` repeats the command across targets bound to one source file. `verify` checks all eligible function bindings in the selected scope. `--no-cache` bypasses saved verdicts but permits compiled-object reuse. `source rename --all-modules` renames module rows, which is neither `--all` nor `--all-targets`. Share `all_items_option`, `AllTargetsOption`, and `SourceTargetsOption`.
 - **Help strings are exact**: `--json` → `"Output results as JSON"`; `--dry-run` → `"Preview changes without writing"`.
 - **Help and layout**: `--help/-h` at every depth. Panels: `--target`/`--root`/`--all-targets` **Project options**, `--json`/`--output`/`--dry-run`/`--apply` **Output options**, shared version/verbosity/no-color/no-input **Global options** (`add_global_options` assigns; `TestMountedHelp` in `tests/test_cli_surfaces.py` pins them). Open with concise purpose. Parent listings and command pages share mounted module help; `CliComponent.help` fallback.
@@ -65,7 +65,7 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Reg
 
 Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN001/002/003/201/202 are per-file-ignored only in the test files that still fire in `pyproject.toml`; existing unannotated test functions predate the convention; do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
-Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` lints the dashboard shell and generated report pages with Biome (`biome-html.jsonc`), skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
+Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` lints the dashboard shell and generated report pages with Biome (`tests/biome-html.jsonc`), skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 
 ## Key Architectural Rules
 
