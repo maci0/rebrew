@@ -104,6 +104,9 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
         font-size: var(--rb-size-code); line-height: 1.4; }
 @media (max-width: 40rem) {
   header, main { padding-inline: 1rem; }
+  /* 2.75rem at the desktop default font is 44px; a smaller text setting
+     shrinks the rem, so touch targets follow at-risk text sizes. */
+  .pager a { min-height: 44px; }
   /* The dashboard's narrow-viewport card rule, so both surfaces reflow alike;
      one card per row pushed the summary seven rows down before the table. */
   .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }
