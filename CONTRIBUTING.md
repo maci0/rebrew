@@ -98,9 +98,18 @@ in `tests/test_packaging.py` fails the suite listing every distribution left
 
 `make help` owns the contributor target list, one-line descriptions, and
 bootstrap steps. Day-to-day Make targets scrub ambient `UV_CACHE_DIR` and set
-`UV_NO_CACHE=1` so they do not need a writable `~/.cache/uv`. `make setup` and
-`make build` still use uv's default cache; set `XDG_CACHE_HOME` to a writable
-directory when that cache is not writable. The edit-test loop:
+`UV_NO_CACHE=1` so they do not need a writable `~/.cache/uv`. But
+`--managed-python` still resolves (and on a fresh host downloads) the pinned
+interpreter under `$HOME/.local/share/uv/python` (or
+`$UV_PYTHON_INSTALL_DIR`); `XDG_CACHE_HOME` does not move it. On a host with
+an unwritable or absent `$HOME` (root-owned home, container, CI sandbox),
+point `UV_PYTHON_INSTALL_DIR` at a writable directory first, e.g.
+`UV_PYTHON_INSTALL_DIR=$PWD/.uv-python make test-one T=tests/test_annotation_roundtrip.py`
+— otherwise every `uv` target dies with
+`failed to create directory $HOME/.local/share/uv/python: Permission denied`
+after any `make doctor` soft-warnings. `make setup` and `make build` still
+use uv's default cache; set `XDG_CACHE_HOME` to a writable directory when
+that cache is not writable. The edit-test loop:
 
 ```bash
 make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop (bare `make test-one` refuses; empty T never runs the suite)

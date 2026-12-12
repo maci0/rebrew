@@ -49,3 +49,6 @@ Makefile text eol=lf
 *.icns binary
 *.mp4 binary
 *.wav binary
+# Length-prefixed http_body fuzz seeds (selector byte + drawn body): a CRLF
+# checkout or text normalization would rewrite the drawn bytes.
+tests/fixtures/http_body/* binary

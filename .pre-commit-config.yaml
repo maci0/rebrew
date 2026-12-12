@@ -26,10 +26,17 @@ repos:
         args: [--maxkb=8192]
       - id: debug-statements
       - id: end-of-file-fixer
+        # http_body seeds: length-prefixed fuzz inputs whose bytes (no
+        # trailing newline, CR, BOM) are the test data; appending "\n"
+        # corrupts the drawn length prefix tests/test_fuzz_http_body.py reads.
+        exclude: ^tests/fixtures/http_body/
       - id: check-merge-conflict
       - id: check-json
         # G-prefixed fuzz seed (selector byte + JSON rows), not a JSON document.
-        exclude: ^tests/fixtures/pdb_catalog/ghidra_data_labels\.json$
+        # http_body .json seeds carry the same length prefix and BOM/UTF-16
+        # encodings the decoder under test must handle, so they are not
+        # plain JSON documents either.
+        exclude: ^(tests/fixtures/pdb_catalog/ghidra_data_labels\.json|tests/fixtures/http_body/)
       - id: check-yaml
         # Binary fuzz seed (NUL/0xFF bytes), not YAML: both check-yaml and
         # yamllint crash on its UTF-8 decode instead of reporting a finding.
@@ -40,6 +47,9 @@ repos:
         exclude: ^(tests/fixtures/metadata_doc/truncated\.toml|tests/fixtures/project_config/garbage\.toml)$
       - id: mixed-line-ending
         args: [--fix=lf]
+        # http_body seeds: bogus_charset.txt carries a bare CR as drawn
+        # bytes; rewriting it to LF changes what the decoder sees.
+        exclude: ^tests/fixtures/http_body/
 
   # ---------- Local tools (use uv-managed versions) ----------
   - repo: local

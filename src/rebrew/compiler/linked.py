@@ -259,9 +259,7 @@ def compile_and_compare_linked(
     try:
         # newline="" keeps CRLF bytes for the shell write below (newline=""
         # there) instead of collapsing them to LF on the default read.
-        source = Path(source_path).read_text(
-            encoding="utf-8", errors="surrogateescape", newline=""
-        )
+        source = Path(source_path).read_text(encoding="utf-8", errors="surrogateescape", newline="")
     except OSError as exc:
         return classify_compare_result(
             False, f"COMPILE_ERROR: cannot read source: {exc}", target_bytes, None, None
