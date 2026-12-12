@@ -209,7 +209,7 @@ class TestListing:
         res = CliRunner().invoke(
             app, ["library", "inspect", str(_write_lib(tmp_path)), "-m", "nope.obj", "--json"]
         )
-        assert res.exit_code != 0
+        assert res.exit_code == 2, res.output  # EXIT_ERROR, as the --refs/--defines gate below
         assert "nope.obj" in cli_payload(res)["error"]
 
 
@@ -283,7 +283,7 @@ class TestConfiguredArchive:
         cfg = SimpleNamespace(root=tmp_path, external_libs={}, compiler_profile="msvc-6.0")
         monkeypatch.setattr("rebrew.library.inspect.require_config", lambda **_: cfg)
         res = CliRunner().invoke(app, ["library", "inspect", "NOPE", "--json"])
-        assert res.exit_code != 0
+        assert res.exit_code == 2, res.output
         assert "external_libs" in cli_payload(res)["error"]
 
 

@@ -350,5 +350,7 @@ class TestOrderSourcesCli:
 
         src = _mk_src(tmp_path, "a.c", 0x1000)
         result = self._run("--json", "--first-va", "nope", str(src))
-        assert result.exit_code != 0
+        # Same EXIT_ERROR as the text-mode sibling above; ``!= 0`` would also
+        # pass on EXIT_MISMATCH (1), blurring error-vs-outcome here.
+        assert result.exit_code == 2
         assert "nope" in cli_payload(result)["error"]

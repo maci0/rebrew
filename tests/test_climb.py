@@ -641,7 +641,11 @@ class TestRestoreOnSignal:
 
         before = signal.getsignal(signal.SIGTERM)
         result = CliRunner().invoke(climb_mod.app, [str(source)])
-        assert result.exit_code != 0  # "nothing to climb"
+        # Pin the refusal itself: any nonzero exit (an earlier crash, a usage
+        # error) would satisfy ``!= 0`` while the handler check below still
+        # passed, so a broken span check could hide behind this test.
+        assert result.exit_code == 2, result.output  # EXIT_ERROR via error_exit
+        assert "nothing to climb: fewer than two top-level statements" in result.output
         assert signal.getsignal(signal.SIGTERM) is before
 
     def test_resolves_per_function_toolchain(self, tmp_path: Path, monkeypatch) -> None:

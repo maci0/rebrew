@@ -2024,7 +2024,15 @@ class TestW021W022:
 
 class TestDuplicateVAMultiBlock:
     """E013 must flag a duplicate VA in a LATER block of a multi-function file
-    (the old i == 0 guard only checked the first block)."""
+    (the old i == 0 guard only checked the first block).
+
+    Within one file the bindings layer pre-empts E013: two anchors at one
+    VA naming different functions refuse as E001 (name conflict), and two
+    naming the same function dedup to one binding.  So a later-block
+    duplicate reaching ``lint_file`` through the shared ``seen_vas`` (the
+    batch shape) is the arm that must emit E013 — pinning only
+    ``{"E001", "E013"}`` here let a dead E013 path pass on the name error.
+    """
 
     def test_duplicate_in_later_block_flagged(self, tmp_path: Path) -> None:
         f = tmp_path / "multi.c"
@@ -2035,7 +2043,22 @@ class TestDuplicateVAMultiBlock:
             metadata_fields={"SERVER.0x10008880": {"kind": "FUNCTION", "status": "EXACT"}},
         )
         result = lint_file(f)
-        assert any((c in {"E001", "E013"} for _, c, _ in result.errors))
+        # Same-file duplicate names refuse at the binding layer (E001), never
+        # reaching the E013 arm; pin that exact refusal instead of accepting
+        # either code.
+        assert [(line, code) for line, code, _ in result.errors] == [(1, "E001")]
+        assert "address anchor names 'first'" in result.errors[0][2]
+
+    def test_duplicate_va_in_second_file_flagged_e013(self, tmp_path: Path) -> None:
+        first = tmp_path / "first.c"
+        second = tmp_path / "second.c"
+        for path in (first, second):
+            path.write_text("/* ADDRESS: SERVER 0x10008880 */\nint f(void) { return 1; }\n")
+        seen: dict[Any, str] = {}
+        assert lint_file(first, seen_vas=seen).errors == []
+        result = lint_file(second, seen_vas=seen)
+        assert [(line, code) for line, code, _ in result.errors] == [(1, "E013")]
+        assert "Duplicate VA 0x10008880" in result.errors[0][2]
 
     def test_same_va_different_module_allowed(self, tmp_path: Path) -> None:
         f = tmp_path / "multi.c"
