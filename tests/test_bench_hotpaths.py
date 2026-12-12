@@ -158,6 +158,8 @@ class TestMeasurement:
                     "native_threads": True,
                     "hash_randomization": bench.HASH_RANDOMIZATION,
                     "hash_seed": bench.HASH_SEED,
+                    "revision": "a" * 40,
+                    "diff_sha256": "b" * 64,
                     "platform": _platform.platform(),
                     "python": sys.version,
                     "workloads": {"unit": {}},
@@ -183,6 +185,8 @@ class TestMeasurement:
                     "native_threads": 1,
                     "hash_randomization": bench.HASH_RANDOMIZATION,
                     "hash_seed": bench.HASH_SEED,
+                    "revision": "a" * 40,
+                    "diff_sha256": "b" * 64,
                     "platform": _platform.platform(),
                     "python": sys.version,
                     "workloads": {"unit": {}},
@@ -266,6 +270,8 @@ class TestMeasurement:
                     "native_threads": 1,
                     "hash_randomization": bench.HASH_RANDOMIZATION,
                     "hash_seed": bench.HASH_SEED,
+                    "revision": "a" * 40,
+                    "diff_sha256": "b" * 64,
                     "child_cpu_counted": bench._child_cpu_counted(),
                     "platform": _platform.platform(),
                     "python": sys.version,
@@ -314,6 +320,8 @@ class TestMeasurement:
                 "native_threads": 1,
                 "hash_randomization": bench.HASH_RANDOMIZATION,
                 "hash_seed": bench.HASH_SEED,
+                "revision": "a" * 40,
+                "diff_sha256": "b" * 64,
                 "platform": _platform.platform(),
                 "python": sys.version,
                 "workloads": {"unit": dict(self_row)},
@@ -362,6 +370,8 @@ class TestMeasurement:
                 "native_threads": 1,
                 "hash_randomization": bench.HASH_RANDOMIZATION,
                 "hash_seed": bad_seed,
+                "revision": "a" * 40,
+                "diff_sha256": "b" * 64,
                 "child_cpu_counted": bench._child_cpu_counted(),
                 "platform": _platform.platform(),
                 "python": sys.version,
@@ -387,6 +397,8 @@ class TestMeasurement:
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
             "hash_seed": "random",
+            "revision": "a" * 40,
+            "diff_sha256": "b" * 64,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -434,6 +446,8 @@ class TestMeasurement:
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
             "hash_seed": bench.HASH_SEED,
+            "revision": "a" * 40,
+            "diff_sha256": "b" * 64,
             "child_cpu_counted": False,
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1437,6 +1451,8 @@ class TestSharedCompareValidator:
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
             "hash_seed": bench.HASH_SEED,
+            "revision": "a" * 40,
+            "diff_sha256": "b" * 64,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1444,6 +1460,43 @@ class TestSharedCompareValidator:
         }
         rows: dict[str, tuple[Any, ...]] = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         return before, rows
+
+    def test_refuses_unusable_provenance(self) -> None:
+        # A baseline stripped of its revision/diff hash (or carrying a
+        # non-hash diff) states no timed code beside its figures, yet
+        # verdicted as any runner save: differing work read as a
+        # regression or speedup of this run's code.
+        before, rows = self._baseline()
+        for tampered in (
+            {},
+            {"revision": "", "diff_sha256": "b" * 64},
+            {"revision": "a" * 40, "diff_sha256": "not-a-hash"},
+            {"revision": "a" * 40, "diff_sha256": "B" * 64},
+        ):
+            baseline = {
+                **before,
+                "revision": tampered.get("revision"),
+                "diff_sha256": tampered.get("diff_sha256"),
+            }
+            with pytest.raises(ValueError, match="no usable provenance"):
+                bench.validate_compare_baseline(
+                    baseline, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+        # Nested ``environment`` provenance (bench_hotpaths' own shape)
+        # is likewise accepted when usable and refused when stripped.
+        nested, nested_rows = self._baseline()
+        for key in ("revision", "diff_sha256"):
+            del nested[key]
+        nested["environment"] = {"revision": "c" * 40, "diff_sha256": "d" * 64}
+        saved = bench.validate_compare_baseline(
+            nested, fingerprint="fp", workload_names=("unit",), rows=nested_rows
+        )
+        assert saved == nested["workloads"]
+        nested["environment"] = {"revision": "c" * 40, "diff_sha256": "short"}
+        with pytest.raises(ValueError, match="no usable provenance"):
+            bench.validate_compare_baseline(
+                nested, fingerprint="fp", workload_names=("unit",), rows=nested_rows
+            )
 
     def test_accepts_matching_baseline(self) -> None:
         before, rows = self._baseline()
@@ -2312,6 +2365,8 @@ class TestCompareVerdict:
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
             "hash_seed": bench.HASH_SEED,
+            "revision": "a" * 40,
+            "diff_sha256": "b" * 64,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -2342,6 +2397,8 @@ class TestCompareVerdict:
             "native_threads": 1,
             "hash_randomization": bench.HASH_RANDOMIZATION,
             "hash_seed": bench.HASH_SEED,
+            "revision": "a" * 40,
+            "diff_sha256": "b" * 64,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,

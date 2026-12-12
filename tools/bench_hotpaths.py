@@ -2940,6 +2940,28 @@ def validate_compare_baseline(
                 f" ({before.get(field)!r} != {current!r});"
                 " re-measure the baseline on this machine and interpreter"
             )
+    # Provenance (revision + diff hash) ties a saved report to the code
+    # it timed; equality across revisions is the point of a compare, so
+    # only its shape is checked. A baseline stripped of it (or carrying
+    # a non-hash diff) states no timed code beside its figures, exactly
+    # like the predating-label reports refused above: refuse it whole.
+    # ``bench_hotpaths`` nests both under ``environment``; sibling
+    # runners stamp them top-level.
+    _env = before.get("environment") if isinstance(before.get("environment"), dict) else {}
+    _revision = before.get("revision", _env.get("revision"))
+    _diff = before.get("diff_sha256", _env.get("diff_sha256"))
+    if (
+        not isinstance(_revision, str)
+        or not _revision
+        or not isinstance(_diff, str)
+        or len(_diff) != 64
+        or any(c not in "0123456789abcdef" for c in _diff)
+    ):
+        raise ValueError(
+            "comparison baseline carries no usable provenance"
+            f" (revision={_revision!r}, diff_sha256={_diff!r});"
+            " re-measure the baseline with this runner"
+        )
     saved = before.get("workloads")
     if not isinstance(saved, dict) or not saved:
         raise ValueError("comparison baseline carries no workload results")
