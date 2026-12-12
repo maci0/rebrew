@@ -176,9 +176,13 @@ log = logging.getLogger(__name__)
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
-#: Query vocabularies of the paged list routes (``docs/dashboard-api.yaml``):
+#: Query vocabularies of the target-scoped routes (``docs/dashboard-api.yaml``):
 #: a name outside its route's vocabulary answers 400 ``invalid_status``,
-#: like a status outside the filter vocabulary.
+#: like a status outside the filter vocabulary. ``/api/summary`` and
+#: ``/api/sections`` declare only ``target``, so ``limit``/``offset`` (and any
+#: typo) are refused there rather than silently ignored.
+_SUMMARY_QUERY_PARAMS = frozenset({"target"})
+_SECTION_QUERY_PARAMS = frozenset({"target"})
 _FUNCTION_QUERY_PARAMS = frozenset({"target", "status", "module", "q", "limit", "offset"})
 _GLOBAL_QUERY_PARAMS = frozenset({"target", "module", "q", "limit", "offset"})
 _HISTORY_QUERY_PARAMS = frozenset({"target", "q", "limit", "offset"})
@@ -1228,8 +1232,12 @@ class Dashboard:
             return True
         target = _opt_query(query, "target") or ""
         if path == "/api/summary":
+            if set(query) - _SUMMARY_QUERY_PARAMS:
+                return False
             return bool(target) and self._summary_lookup(target) is not None
         if not self.target_known(target):
+            return False
+        if path == "/api/sections" and set(query) - _SECTION_QUERY_PARAMS:
             return False
         if path == "/api/functions":
             # A status (or any parameter name) outside the vocabulary answers
@@ -1383,14 +1391,32 @@ class Dashboard:
         with self._snapshot_scope():
             if parsed.path == "/api/summary":
                 # One document read: missing → 404 unknown target, else 200; no
-                # separate target_known probe.
+                # separate target_known probe. Unknown query names answer
+                # 400 ``invalid_status`` like the paged list routes, after
+                # the 404 so an unknown target keeps its documented code.
                 result = self._summary_lookup(target)
                 if result is None:
                     return self._error(404, "unknown_target", f"unknown target {target!r}")
+                unknown = sorted(set(query) - _SUMMARY_QUERY_PARAMS)
+                if unknown:
+                    return self._error(
+                        400,
+                        "invalid_status",
+                        f"unknown query parameter {unknown[0]!r} "
+                        f"(expected one of {sorted(_SUMMARY_QUERY_PARAMS)})",
+                    )
                 return self._json(200, result)
             if not self.target_known(target):
                 return self._error(404, "unknown_target", f"unknown target {target!r}")
             if parsed.path == "/api/sections":
+                unknown = sorted(set(query) - _SECTION_QUERY_PARAMS)
+                if unknown:
+                    return self._error(
+                        400,
+                        "invalid_status",
+                        f"unknown query parameter {unknown[0]!r} "
+                        f"(expected one of {sorted(_SECTION_QUERY_PARAMS)})",
+                    )
                 return self._json(200, self.sections(target))
             q = _opt_query(query, "q")
             limit = _int_param(query, "limit", _DEFAULT_LIMIT)

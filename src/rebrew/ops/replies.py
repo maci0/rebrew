@@ -158,6 +158,8 @@ def reply_schema_error(name: str, reply: bytes) -> str | None:
         return f"$: unknown op {name!r}"
     try:
         decoded = msgspec.json.decode(reply)
+    except RecursionError:
+        return "$: nesting too deep"
     except ValueError:
         return "$: malformed JSON"
     try:

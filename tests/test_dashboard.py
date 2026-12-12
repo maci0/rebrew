@@ -7173,12 +7173,15 @@ module = "SERVER"
         assert "ASCII-only" not in description
         assert "casefold" in description
 
-    def test_unpaged_routes_document_limit_as_ignored(self) -> None:
-        """``/api/targets`` and ``/api/sections`` declare no ``limit``.
+    def test_unpaged_routes_document_limit_as_ignored(self, dashboard: Dashboard) -> None:
+        """``/api/targets`` ignores ``limit``; ``/api/sections`` refuses it.
 
         Neither route pages, so the spec must not promise a parameter it
-        does not declare; the handler ignores a sent ``limit`` and always
-        reports the row count, which is what the operation says.
+        does not declare. ``/api/targets`` is not target-scoped and ignores
+        a sent ``limit``, reporting the row count. ``/api/sections`` is
+        target-scoped, so like the paged list routes it answers 400
+        ``invalid_status`` for a parameter outside its ``target``-only
+        vocabulary, which the operation documents.
         """
         spec = _spec()
         for path in ("/api/targets", "/api/sections"):
@@ -7188,7 +7191,18 @@ module = "SERVER"
                     for p in spec["paths"][path][method].get("parameters", [])
                 ]
                 assert "Limit" not in names and "Offset" not in names, (path, method)
-            assert "ignored" in spec["paths"][path]["get"]["description"], path
+        assert "ignored" in spec["paths"]["/api/targets"]["get"]["description"]
+        assert "invalid_status" in spec["paths"]["/api/sections"]["get"]["description"]
+        for path, query in (
+            ("/api/targets", {"limit": ["1"]}),
+            ("/api/sections", {"target": ["server_dll"], "limit": ["1"]}),
+        ):
+            status, _, body = dashboard.handle("GET", path, query)
+            if path == "/api/targets":
+                assert status == 200, path
+            else:
+                assert status == 400, path
+                assert json.loads(body)["code"] == "invalid_status", path
 
     def test_function_stats_declares_no_extra_keys(self) -> None:
         """``function_stats`` sends exactly its six keys.
@@ -7247,6 +7261,18 @@ module = "SERVER"
             ),
             ("/api/globals", {"target": ["nope"]}, 404, "unknown_target"),
             ("/api/history", {"target": ["server_dll"], "limti": ["10"]}, 400, "invalid_status"),
+            (
+                "/api/summary",
+                {"target": ["server_dll"], "limti": ["10"]},
+                400,
+                "invalid_status",
+            ),
+            (
+                "/api/sections",
+                {"target": ["server_dll"], "bogus": ["1"]},
+                400,
+                "invalid_status",
+            ),
         ):
             answered, _, body = dashboard.handle("GET", path, query)
             assert answered == status, path
@@ -7516,16 +7542,21 @@ class TestSummaryAggregateContract:
         """A route that reads no paging parameter says so in prose.
 
         ``/api/sections`` and ``/api/targets`` answer ``paged: false`` and read
-        no paging parameters; a client that sends one gets it silently ignored
-        and an envelope whose ``limit`` is the row count it never asked to
-        change.  The prose is what tells it not to.
+        no paging parameters. A client that sends one to ``/api/targets``
+        gets it silently ignored and an envelope whose ``limit`` is the row
+        count it never asked to change; sending one to the target-scoped
+        ``/api/sections`` answers 400 ``invalid_status`` like the paged
+        list routes. The prose is what tells it not to.
         """
         spec = _spec()
         for path in ("/api/targets", "/api/sections"):
             operation = spec["paths"][path]["get"]
             description = operation["description"]
             assert "are not parameters here" in description, path
-            assert "ignored" in description, path
+            if path == "/api/targets":
+                assert "ignored" in description, path
+            else:
+                assert "invalid_status" in description, path
             # Only ``target``: the paging parameters every list route declares
             # are refused here, and a spec that listed them would invite the
             # client to send the one its envelope cannot honour.

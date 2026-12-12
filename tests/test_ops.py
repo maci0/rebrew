@@ -6514,7 +6514,7 @@ class TestFailureDetails:
                 {"mismatches": _nested_list(100_000)},
                 None,
                 False,
-                "rebrew.verify_function produced a reply that is not JSON",
+                "rebrew.verify_function produced a reply outside its schema",
             ),
         ],
         ids=("not-json", "oversize", "schema", "strict-projection", "too-deep"),
