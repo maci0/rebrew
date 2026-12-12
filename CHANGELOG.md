@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.149.0] - 2026-12-12
+
+- Publish the current core after verifying the Python suite. The release retains the 6.148.2 API.
+
 ## [6.148.2] - 2026-12-12
 
 - **Fixed:** FLIRT reads Recondb schema 4 indexes alongside schema 3. Signature selection uses the current architecture recorded for each file.
