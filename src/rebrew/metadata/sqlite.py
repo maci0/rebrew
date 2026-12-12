@@ -1616,7 +1616,10 @@ class SqliteStore:
         # ending ``/name`` (plus root-level ``path = name``) via the path-tail
         # index, and names with ``%``/``_`` or case variants no longer
         # over-match. Only the four managed names (``_TAIL_LENGTHS``) have an
-        # index; others keep the scan with bound parameters, no formatted SQL.
+        # index; other names keep the scan with bound parameters, no formatted
+        # SQL. The scan below is covering: the planner rides
+        # ``metadata_documents_path_sha`` (``(path, content_sha256)``) instead
+        # of visiting the table, so it reads no ``content`` overflow page.
         # Every matched row's content is hashed in one batched IN lookup
         # (not N+1) and the stored digest kept only when it equals that
         # hash: the v9 CHECK admits any lowercase hex, so a hand-written

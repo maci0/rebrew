@@ -1282,6 +1282,31 @@ class TestBackendContract:
             "weird_name.toml",
         ]
 
+    def test_named_digests_fallback_scan_is_covering(self, tmp_path: Path) -> None:
+        # The non-managed-name fallback has no tail index (it cannot: the
+        # name is not one of the four managed ones), so its scan must ride
+        # the covering ``(path, content_sha256)`` index and never visit the
+        # table -- reading ``content`` overflow pages is what the scan is
+        # still allowed to avoid even though it cannot seek.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            plan = " ".join(
+                str(row[3])
+                for row in connection.execute(
+                    "EXPLAIN QUERY PLAN "
+                    "SELECT path, content_sha256 FROM metadata_documents WHERE path = ? "
+                    "UNION ALL "
+                    "SELECT path, content_sha256 FROM metadata_documents "
+                    "WHERE substr(path, -(length(?)+1)) = ? ORDER BY path",
+                    ("weird_name.toml", "weird_name.toml", "/weird_name.toml"),
+                )
+            )
+        assert "COVERING INDEX metadata_documents_path_sha" in plan
+
     def test_documents_filters_in_sql_and_validates_returned_paths(self, tmp_path: Path) -> None:
         # ``documents`` filters by parent in SQL; paths outside the parent
         # are not returned (and not validated), paths inside it are.
