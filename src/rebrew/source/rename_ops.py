@@ -1692,7 +1692,8 @@ def _rename_source_inputs(project: _Project, plan: RenamePlan) -> dict[str, str]
             for c in plan.files
         }
     )
-    return inputs
+    # Discovery order is not stable across processes; the plan publishes these keys in order.
+    return dict(sorted(inputs.items()))
 
 
 def check_rename_inputs(cfg: ProjectConfig, plan: RenamePlan) -> None:
