@@ -65,9 +65,19 @@ def matched_reloc_count(ref_raw: bytes, cand: bytes, relocs: set[int], size: int
     or past EOF yields a short *ref_raw*, and indexing it at the candidate's
     offsets raised ``IndexError`` instead of reporting the overlap that does
     exist.
+
+    Equal bytes are the zero bytes of the XOR, counted in C words; reloc
+    positions that differ still count, so the XOR total gains back the
+    differing reloc slots. Relocs outside ``[0, limit)`` are ignored, as
+    the per-byte walk ignored them.
     """
     limit = min(size, len(cand), len(ref_raw))
-    return sum(1 for i in range(limit) if (i in relocs or ref_raw[i] == cand[i]))
+    if limit <= 0:
+        return 0
+    xor = int.from_bytes(ref_raw[:limit], "little") ^ int.from_bytes(cand[:limit], "little")
+    equal = xor.to_bytes(limit, "little").count(0)
+    differing_relocs = sum(1 for i in relocs if 0 <= i < limit and ref_raw[i] != cand[i])
+    return equal + differing_relocs
 
 
 @app.callback(invoke_without_command=True)

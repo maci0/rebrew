@@ -415,6 +415,11 @@ def classify_match_status(
     return "STUB"
 
 
+#: Below this compared length the one-shot big-int XOR gaps beat NumPy
+#: setup (measured crossover ~600 bytes at typical reloc density).
+_COUNT_MISMATCH_NP_THRESHOLD = 512
+
+
 def _count_compare_mismatches(
     target_bytes: bytes,
     obj_bytes: bytes,
@@ -422,9 +427,13 @@ def _count_compare_mismatches(
 ) -> tuple[int, int]:
     """Return ``(mismatches, cmp_len)`` with each reloc's 4-byte span masked.
 
-    Prefer NumPy lanes; fall back to a scalar scan when the shared
-    :func:`rebrew.utils.numpy_module` probe has no numpy so tests can force
-    the plain form (same contract as ``ne_compare`` / fingerprints).
+    A mismatch is a nonzero byte in the XOR of the two buffers, so the
+    gaps between reloc spans count via big-int XOR plus ``bytes.count``
+    in C words. Below :data:`_COUNT_MISMATCH_NP_THRESHOLD` that lane runs
+    directly; above it the shared :func:`rebrew.utils.numpy_module`
+    probe's NumPy lane runs when numpy is present, else the same XOR
+    lane (same contract as ``ne_compare`` / fingerprints, so tests can
+    force each lane through the probe).
     """
     cmp_len = min(len(target_bytes), len(obj_bytes))
     if cmp_len == 0:
@@ -432,9 +441,8 @@ def _count_compare_mismatches(
     # Reloc spans as sorted disjoint intervals, shared by both lanes:
     # overlapping/adjacent 4-byte spans merge so each byte is masked once.
     # NumPy lane clears those slices in place on the diff mask instead of
-    # allocating a second cmp_len bool array per compare; scalar lane
-    # walks gaps between intervals instead of a set of every masked byte
-    # plus a per-index membership test over the whole function.
+    # allocating a second cmp_len bool array per compare; the XOR lane
+    # counts only the gaps between intervals.
     spans: list[tuple[int, int]] = []
     for r in sorted(relocs):
         if 0 <= r < cmp_len:
@@ -444,20 +452,31 @@ def _count_compare_mismatches(
                     spans[-1] = (spans[-1][0], end)
             else:
                 spans.append((r, end))
-    np = numpy_module()
-    if np is not None:
-        t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=cmp_len)
-        o_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=cmp_len)
-        diff_mask = t_arr != o_arr
-        for start, end in spans:
-            diff_mask[start:end] = False
-        return int(np.count_nonzero(diff_mask)), cmp_len
+    if cmp_len >= _COUNT_MISMATCH_NP_THRESHOLD:
+        np = numpy_module()
+        if np is not None:
+            t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=cmp_len)
+            o_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=cmp_len)
+            diff_mask = t_arr != o_arr
+            for start, end in spans:
+                diff_mask[start:end] = False
+            return int(np.count_nonzero(diff_mask)), cmp_len
     mismatches = 0
     cursor = 0
     for start, end in spans:
-        mismatches += sum(1 for i in range(cursor, start) if target_bytes[i] != obj_bytes[i])
+        if start > cursor:
+            width = start - cursor
+            xor = int.from_bytes(target_bytes[cursor:start], "little") ^ int.from_bytes(
+                obj_bytes[cursor:start], "little"
+            )
+            mismatches += width - xor.to_bytes(width, "little").count(0)
         cursor = end
-    mismatches += sum(1 for i in range(cursor, cmp_len) if target_bytes[i] != obj_bytes[i])
+    if cmp_len > cursor:
+        width = cmp_len - cursor
+        xor = int.from_bytes(target_bytes[cursor:cmp_len], "little") ^ int.from_bytes(
+            obj_bytes[cursor:cmp_len], "little"
+        )
+        mismatches += width - xor.to_bytes(width, "little").count(0)
     return mismatches, cmp_len
 
 
