@@ -458,14 +458,16 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
                 "commit with a correct date.",
             )
         if age > _BINSYNC_STALE_AFTER:
-            # Whole days flat-truncate the lag (``age.days`` and
-            # ``total_seconds() // 86400`` both floor a 14d23h age to
-            # 14); report fractional days, like the backup-receipt age.
+            # Fractional days floored to 0.1 like every progress figure:
+            # nearest rounding states a 14.04-day lag as "14.0 days" past
+            # the stale bound, and ``age.days`` would flat-truncate it.
+            from rebrew.utils import floor_places
+
             return CheckResult(
                 name="BinSync sync",
                 status=WARN,
                 message=f"BinSync state dir {state} has not been committed in "
-                f"{age.total_seconds() / 86400:.1f} days — the BinSync Ghidra plugin may not be "
+                f"{floor_places(age.total_seconds() / 86400, 1):.1f} days — the BinSync Ghidra plugin may not be "
                 "relaying (Ghidra will not see exports)",
                 fix="Check that the BinSync Ghidra plugin is installed and "
                 "watching this state dir.",

@@ -1417,13 +1417,19 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             )
             receipt_stale = True
         elif _age > BACKUP_RECEIPT_STALE_SECONDS:
+            # Floor like every progress figure: nearest rounding states a
+            # 6.96-day backup as "7.0 day(s) old" past the stale bound.
+            from rebrew.utils import floor_places
+
             receipt_note = (
-                f" Last recorded backup is {_age / 86400:.1f} day(s) old "
+                f" Last recorded backup is {floor_places(_age / 86400, 1):.1f} day(s) old "
                 f"(.rebrew/backup-receipt.json); RPO is bounded by that age."
             )
             receipt_stale = True
         else:
-            receipt_note = f" Last backup recorded {_age / 3600:.1f} hour(s) ago."
+            from rebrew.utils import floor_places
+
+            receipt_note = f" Last backup recorded {floor_places(_age / 3600, 1):.1f} hour(s) ago."
 
     # ``skipped_*`` already probed above (it raises on an unreadable
     # config, handled there); reuse those values here.
