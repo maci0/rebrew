@@ -1877,10 +1877,23 @@ class SqliteStore:
                     finally:
                         connections.pop(self.location, None)
             finally:
-                if not existed and not committed:
-                    self.location.unlink(missing_ok=True)
-                elif self.location.exists():
-                    Path(self.location).chmod(0o444)
+                # Cleanup must not mask the body's outcome: a chmod failure
+                # here would replace the caller's error (or falsely fail a
+                # committed write). Log it instead; the next transaction
+                # re-chmods writable, and a still-writable DB stays usable.
+                try:
+                    if not existed and not committed:
+                        self.location.unlink(missing_ok=True)
+                    elif self.location.exists():
+                        Path(self.location).chmod(0o444)
+                except OSError as exc:
+                    logger.warning(
+                        "%s: transaction cleanup failed (committed=%s): %s: %s",
+                        self.location,
+                        committed,
+                        type(exc).__name__,
+                        exc,
+                    )
 
     def remove(self) -> None:
         """Remove this logical store without affecting other documents."""
@@ -4373,7 +4386,18 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     f"restore ({exc}); move it aside to restore over it"
                 ) from exc
             finally:
-                Path(location).chmod(0o444)
+                # Must not mask the preserve-read outcome above (including
+                # its MetadataStorageError): log a chmod failure instead.
+                # The next operation re-chmods writable as needed.
+                try:
+                    Path(location).chmod(0o444)
+                except OSError as exc:
+                    logger.warning(
+                        "%s: could not restore read-only mode before restore: %s: %s",
+                        location,
+                        type(exc).__name__,
+                        exc,
+                    )
             preserved_content = _snapshot_file(preserved) if preserved.is_file() else None
             backup_content = _snapshot_file(backup)
             # A rerun finds the backup's content already live; preserving

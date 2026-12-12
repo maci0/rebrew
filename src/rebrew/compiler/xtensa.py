@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+lazy import logging
 lazy import shutil
 lazy from dataclasses import dataclass, replace
 lazy from pathlib import Path
@@ -23,6 +24,25 @@ lazy from rebrew.formats.xtensa import find_elf_symbol, xtensa_symbol_relocation
 
 _NAME = re.compile(r"[A-Za-z_.$][A-Za-z0-9_.$-]*\Z")
 _DISASM_LINE = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+)\s+(.+)")
+logger = logging.getLogger(__name__)
+
+
+def _remove_xtensa_temp(directory: Path) -> None:
+    """Remove a scratch dir without masking the caller outcome.
+
+    Cleanup runs in finally after the linked/decoded result is computed,
+    so a removal failure must neither replace a returned result nor hide the
+    body error. Log it: the sweep in temp_dirs reclaims stragglers.
+    """
+    try:
+        shutil.rmtree(directory)
+    except OSError as exc:
+        logger.warning(
+            "could not remove Xtensa temp dir %s (leaving for sweep): %s: %s",
+            directory,
+            type(exc).__name__,
+            exc,
+        )
 
 
 def link_xtensa_function(
@@ -232,7 +252,7 @@ def link_xtensa_function(
     except ToolchainError as exc:
         raise ValueError(f"native Xtensa linker unavailable: {exc}") from exc
     finally:
-        shutil.rmtree(directory)
+        _remove_xtensa_temp(directory)
 
 
 @dataclass(slots=True)
@@ -331,4 +351,4 @@ def disassemble_xtensa(
     except ToolchainError as exc:
         raise ValueError(f"native Xtensa disassembler unavailable: {exc}") from exc
     finally:
-        shutil.rmtree(directory)
+        _remove_xtensa_temp(directory)

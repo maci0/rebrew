@@ -246,13 +246,25 @@ def report_skipped_records() -> Generator[None]:
             # Temp+rename: a child killed mid-write must not leave a truncated
             # JSON file the parent then parses (or fails to) as skipped keys.
             # The collector snapshots reads itself; no lock needed here.
-            skipped_keys = sorted([m, va] for m, va in skipped)
-            atomic_write_text(
-                Path(target),
-                json.dumps(skipped_keys),
-                encoding="utf-8",
-                durable=False,
-            )
+            # A write failure must not mask the command's own outcome: the
+            # parent tolerates a missing file as "no skipped records", so log
+            # the loss instead of replacing the body's result or error.
+            try:
+                skipped_keys = sorted([m, va] for m, va in skipped)
+                atomic_write_text(
+                    Path(target),
+                    json.dumps(skipped_keys),
+                    encoding="utf-8",
+                    durable=False,
+                )
+            except OSError as exc:
+                logger.warning(
+                    "could not write skipped-records file %s (%s: %s); "
+                    "parent will see no skipped records",
+                    target,
+                    type(exc).__name__,
+                    exc,
+                )
 
 
 def note_skipped_records(keys: Iterable[tuple[str, int]]) -> None:

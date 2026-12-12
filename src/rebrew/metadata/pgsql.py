@@ -597,11 +597,19 @@ class PgsqlStore:
                     pooled = None
                 if pooled is None:
                     pooled = driver.connect(self.dsn, connect_timeout=30, autocommit=True)
-                    # statement_timeout bounds one statement; idle_in_transaction
-                    # bounds a writer stuck on an advisory lock (which
-                    # statement_timeout cannot: no statement runs while waiting).
-                    pooled.execute("SET statement_timeout = '30s'")
-                    pooled.execute("SET idle_in_transaction_session_timeout = '30s'")
+                    try:
+                        # statement_timeout bounds one statement; idle_in_transaction
+                        # bounds a writer stuck on an advisory lock (which
+                        # statement_timeout cannot: no statement runs while waiting).
+                        pooled.execute("SET statement_timeout = '30s'")
+                        pooled.execute("SET idle_in_transaction_session_timeout = '30s'")
+                    except BaseException:
+                        # A half-set-up pooled connection must not leak its
+                        # socket or enter the pool: close it here (the
+                        # non-pooled branch below closes via ``with``).
+                        with contextlib.suppress(Exception):
+                            pooled.close()
+                        raise
                     readers[self.identity] = pooled
                 yield cast("Connection[tuple[str | int, ...]]", pooled)
                 return
