@@ -11,7 +11,7 @@ Externals (the only allowed imports from other Rebrew packages): `compare.coff_r
 
 - **Commands live outside.** `rebrew cache` (`cache_cli.py`) and `rebrew toolchain` (`toolchain_cli/`) live elsewhere; nothing here builds a Typer app.
 - **One admitted image id.** A local compile's cache key, `docker run`, and publish share one full `sha256:` + 64 hex image id (`toolchain.image_content_id`). Independent compile boundaries refresh the tag's id so external retags show; a batch admits once and reuses it. A missing or malformed id compiles against the tag, bypassing the cache. Remote results are never cached (the response carries no image id).
-- **Compile runs never pull.** `run_toolchain` passes `--pull=never` and `--network=none`; a missing image is a local error, not a fetch. Build and pull stay explicit (`rebrew toolchain build` / `pull`). Every `docker run` uses `docker_hardening_args()` (`--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=256`, `--memory=2g`, `--cpus=2`); `--read-only` stays off because every compile writes a wineprefix under `/opt/wineprefix` and `$HOME`.
+- **Compile runs never pull.** `run_toolchain` passes `--pull=never` and `--network=none`; a missing image is a local error, not a fetch. Build and pull stay explicit (`rebrew toolchain build` / `pull`). Every `docker run` uses `docker_hardening_args()` (`--pull=never`, `--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=256`, `--memory=2g`, `--cpus=2`); `--read-only` stays off because every compile writes a wineprefix under `/opt/wineprefix` and `$HOME`.
 - **Remote compiles are counted per op call.** Before sending,
   `_compile_via_recompile` records the call in the op's `RemoteCompiles` ledger
   and sends its `Attribution`. The ledger is a context variable in-process
@@ -26,8 +26,7 @@ Externals (the only allowed imports from other Rebrew packages): `compare.coff_r
   compiler (`CompilerNotOffered`, `compiler_not_offered`) when the registry
   sets `ToolchainSpec.withdrawn` or the service lists the profile as not
   installed; `run_toolchain` also refuses withdrawn profiles. Toolchain sweeps
-  exclude unavailable profiles from search and count
-  (`matching.sweep._installed_toolchains`).
+  exclude unavailable profiles from search and count.
 - **Remote compiler listing.** `remote_installed_compilers` reads
   `GET /api/v1/compilers` through the service gate within the call's deadline
   (`LISTING_TIMEOUT_SECONDS`), caching 30 s. For a job, the
