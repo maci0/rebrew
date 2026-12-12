@@ -122,7 +122,7 @@ git_safe=(
 # Already installed at the CI pin: skip the network clone. Version alone is
 # no pin (a moved tag can print the same ref); require HEAD == RESEMBL_SHA,
 # matching the post-clone check below and the REUSED-* posture of the
-# biome/bun/vnu helpers. An unreadable or non-git dest falls through to a
+# biome/bun helpers. An unreadable or non-git dest falls through to a
 # fresh clone rather than reading as a warm hit.
 if [[ -e "${dest}" || -L "${dest}" ]]; then
   if git "${git_safe[@]}" -C "${dest}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then

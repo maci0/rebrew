@@ -2,7 +2,7 @@
 # Install missing CI host tools and native capabilities without an apt round trip
 # when all are available. Retry transient mirror errors as in tools/ci_clone_resembl.sh.
 # Packages: nasm (assembly tests), patch (vendoring), build-essential (python-flirt),
-# pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck,
+# pkg-config and libjson-c-dev (native runner tests), shellcheck,
 # yamllint, clang-format and clang-tidy (pre-commit / make check; lint job for both), jq (nightly drift checks, coverage-timings lookup), gh (coverage-timings lookup),
 # cmake and ninja-build (generated-toolchain tests), binutils (objdump COFF-parse test), openssl (ops TLS tests).
 #
@@ -11,7 +11,7 @@
 # Bare names resolve through APT_PINS (noble, ubuntu-24.04) so a mirror update
 # cannot silently move the host toolchain; `pkg=version` overrides the pin.
 # Several pins are metapackages whose payload floats under a fixed version
-# (`default-jdk`, `build-essential`, `clang`, `clang-format`, `clang-tidy`,
+# (`build-essential`, `clang`, `clang-format`, `clang-tidy`,
 # `pkg-config`, `cmake`, `binutils`, `jq`, `libjson-c-dev`): their
 # APT_PINS_EXTRA rows expand to the payload packages at exact versions and
 # APT_PINS_VERIFIED names the payload dpkg-query must confirm, so the named
@@ -21,15 +21,14 @@ set -euo pipefail
 shopt -s inherit_errexit
 declare -A APT_PINS=(
   [nasm]=2.16.01-1build1 [patch]=2.7.6-7build3 [build-essential]=12.10ubuntu1
-  [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1 [default-jdk]=2:1.21-75+exp1
+  [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1
   [clang]=1:18.0-59~exp2 [clang-format]=1:18.0-59~exp2 [clang-tidy]=1:18.0-59~exp2
   [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.3 [gh]=2.45.0-1ubuntu0.3
   [ant]=1.10.14-1 [cmake]=3.28.3-1build7 [binutils]=2.42-4ubuntu2.11
   [openssl]=3.0.13-0ubuntu3.18 [ninja-build]=1.11.1-2
 )
 # Metapackage pins: the named package at its APT_PINS pin plus these exact
-# payload versions, one install of the same request. openjdk-21-jdk depends
-# on its headless/JRE payloads at the same version; build-essential pulls
+# payload versions, one install of the same request. build-essential pulls
 # gcc/g++ (themselves metapackages over gcc-13/g++-13) and libc6-dev for the
 # python-flirt and unshare builds; clang/clang-format/clang-tidy are
 # metapackages over the clang-*-18 payloads; pkg-config is a wrapper over
@@ -37,7 +36,6 @@ declare -A APT_PINS=(
 # arch payload; jq and libjson-c-dev pull same-version libraries.
 # Bump payload and metapackage together.
 declare -A APT_PINS_EXTRA=(
-  [default-jdk]="openjdk-21-jdk=21.0.13.1+2-1~24.04.1 openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1 openjdk-21-jre=21.0.13.1+2-1~24.04.1"
   [build-essential]="gcc-13=13.3.0-6ubuntu2~24.04.1 g++-13=13.3.0-6ubuntu2~24.04.1 libc6-dev=2.39-0ubuntu8.12"
   [clang]="clang-18=1:18.1.3-1ubuntu1"
   [clang-format]="clang-format-18=1:18.1.3-1ubuntu1"
@@ -49,7 +47,6 @@ declare -A APT_PINS_EXTRA=(
   [libjson-c-dev]="libjson-c5=0.17-1build1"
 )
 declare -A APT_PINS_VERIFIED=(
-  [default-jdk]="openjdk-21-jdk"
   [build-essential]="gcc-13"
   [clang]="clang-18"
   [clang-format]="clang-format-18"
@@ -139,7 +136,6 @@ package_available() {
   case "$1" in
     binutils) command -v objdump >/dev/null 2>&1 && command -v nm >/dev/null 2>&1 && command -v strip >/dev/null 2>&1 ;;
     build-essential) command -v cc >/dev/null 2>&1 && command -v make >/dev/null 2>&1 ;;
-    default-jdk) command -v javac >/dev/null 2>&1 && command -v java >/dev/null 2>&1 ;;
     libjson-c-dev) command -v pkg-config >/dev/null 2>&1 && pkg-config --exists json-c ;;
     ninja-build) command -v ninja >/dev/null 2>&1 ;;
     *) command -v "$1" >/dev/null 2>&1 ;;
@@ -159,8 +155,8 @@ version_matches_pin() {
   have="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null)" || return 1
   [[ "${want}" == "${pkg}=${have}" ]] || return 1
   # A metapackage request is only at its pin when its payload is too:
-  # default-jdk at 2:1.21-75+exp1 floats openjdk-21-jdk from 21.0.3 to
-  # 21.0.13.1 without moving, so the payload row decides. Bare requests
+  # clang at 1:18.0-59~exp2 floats clang-18 without moving, so the
+  # payload row decides. Bare requests
   # verify against APT_PINS_EXTRA; an explicit `pkg=version` has no extra.
   if [[ "${spec}" != *=* ]] && [[ -n "${APT_PINS_VERIFIED[${pkg}]:-}" ]]; then
     verify="${APT_PINS_VERIFIED[${pkg}]}"
@@ -267,7 +263,7 @@ if command -v dpkg-query >/dev/null 2>&1; then
 fi
 
 for pkg in "${bare[@]}"; do
-  # Payload packages (openjdk-21-jdk for default-jdk) provide no namesake
+  # Payload packages (gcc-13 for build-essential) provide no namesake
   # executable; the requested package was checked above.
   case " ${*:--} " in *" ${pkg} "*) ;; *) continue ;; esac
   # This predicate intentionally returns false for an unavailable capability.

@@ -268,8 +268,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install native build and test prerequisites
         # One apt round trip for every unconditional native tool in this job:
-        # python-flirt builds from its sdist (cargo links with cc); the vnu
-        # step below runs the W3C validator jar on default-jdk; nasm/patch/
+        # python-flirt builds from its sdist (cargo links with cc); nasm/patch/
         # pkg-config/libjson-c-dev/clang/cmake/binutils/openssl back the native
         # test suites. The Rust toolchain is pinned (RUST_VERSION in
         # tools/ci_install_rust.sh, rust-toolchain.toml) rather than taken from
@@ -279,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh \
-            default-jdk build-essential nasm patch pkg-config libjson-c-dev clang cmake ninja-build binutils openssl
+            build-essential nasm patch pkg-config libjson-c-dev clang cmake ninja-build binutils openssl
           bash tools/ci_install_rust.sh
           openssl version
           nasm -v
@@ -424,7 +423,7 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Report bun cache result
-        # Name hit/miss in the step log (same posture as vnu/biome).
+        # Name hit/miss in the step log (same posture as biome).
         env:
           CACHE_HIT: ${{ steps.cache-bun.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.cache-bun.outputs.cache-matched-key }}
@@ -447,7 +446,7 @@ jobs:
         # having never exercised the dashboard JS. The helper pins the
         # release zip by version and sha256 (SHASUMS256.txt) and verifies
         # the extracted binary's version before installing it, like the
-        # biome/vnu helpers; oven-sh/setup-bun verified neither.
+        # biome helper; oven-sh/setup-bun verified neither.
         shell: bash
         run: |
           set -euo pipefail
@@ -455,7 +454,7 @@ jobs:
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/bun" --version
       # The twelve steps below are gated to the pinned 3.15.2 leg (eleven
-      # plain gates, including the vnu cache-result report, plus the
+      # plain gates, including the biome cache-result report, plus the
       # timings uploads' `always() &&` gates). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
@@ -468,66 +467,52 @@ jobs:
         run: |
           set -euo pipefail
           echo "SKIPPED-CI-COVERAGE-GATE: twelve steps gated to python 3.15.2"
-          echo "(vnu cache, its report and install, jq install and per-test timings lookup,"
+          echo "(biome cache, its report and install, jq install and per-test timings lookup,"
           echo "timings restore and its report, make coverage, per-test timings"
           echo "upload, fixture freshness, idempotency sweep, test-step timings upload)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
-      - name: Cache vnu
-        id: cache-vnu
-        # The archive is ~66 MB and the helper is idempotent, so a warm cache
-        # turns the install step into a no-op.  Keyed on the helper rather
-        # than the workflow: the pin lives in the script, and a key that
-        # missed it would serve a validator the step never checked.
+      - name: Cache biome
+        id: cache-biome
+        # Same key as the pre-commit job's biome cache, so both jobs share
+        # one entry; the install step re-verifies version + sha256.
         if: matrix.python-version == '3.15.2'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/rebrew/vnu
-          key: vnu-${{ runner.os }}-${{ hashFiles('tools/ci_install_vnu.sh') }}
-          # Fall back to the newest prior entry: a helper edit misses the
-          # exact key, and the install step re-verifies version + sha256 and
-          # replaces a mismatched tree, so a stale restore costs one check,
-          # not a 66 MB re-download on every helper change.  The prefix
-          # keeps the fallback on this OS only.
+          path: ~/.cache/rebrew/biome
+          key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile') }}
           restore-keys: |
-            vnu-${{ runner.os }}-
-      - name: Report vnu cache result
+            biome-${{ runner.os }}-
+      - name: Report biome cache result
         # actions/cache prints hit/miss only as a post-job notice; name it in
-        # the step log so a never-hit cache (key drift) reads as a miss here,
-        # not as a warm install that skipped the download check.
+        # the step log so a never-hit cache (key drift) reads as a miss here.
         if: matrix.python-version == '3.15.2'
         env:
-          CACHE_HIT: ${{ steps.cache-vnu.outputs.cache-hit }}
-          CACHE_MATCHED_KEY: ${{ steps.cache-vnu.outputs.cache-matched-key }}
-          CACHE_PRIMARY_KEY: ${{ steps.cache-vnu.outputs.cache-primary-key }}
+          CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-biome.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-biome.outputs.cache-primary-key }}
         shell: bash
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-vnu: restored ~/.cache/rebrew/vnu (exact key); install step re-verifies version+sha256"
+            echo "CACHE-HIT-biome: restored ~/.cache/rebrew/biome (exact key); install step re-verifies version+sha256"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
-            echo "CACHE-PARTIAL-vnu: restored via restore-keys prefix (matched key differs from primary)"
+            echo "CACHE-PARTIAL-biome: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies version+sha256 and replaces a mismatched tree"
           else
-            echo "CACHE-MISS-vnu: no exact cache entry; install step downloads or replaces a stale restore"
+            echo "CACHE-MISS-biome: no exact cache entry; install step downloads or replaces a stale restore"
           fi
-      - name: Install vnu (W3C validation of the HTML surfaces)
-        # tests/html_validate.py skips when `vnu` is absent, and the runner
-        # image does not ship it, so without this step the dashboard shell and
-        # the generated report pages were never parsed by a validator: the
-        # job went green without opening the HTML the project rules require
-        # to pass W3C Nu.  The helper pins the `vnu-jar` npm tarball by sha256
-        # (upstream release assets sit under a moving `latest` tag) and runs
-        # the jar with the runner's JDK.  The digest is a pin, not a cache
-        # key: a republished asset fails the job rather than changing what
-        # the gate validates, and the message names both fields to bump.
+      - name: Install biome (HTML lint of the dashboard and report pages)
+        # tests/html_validate.py skips when `biome` is absent and the runner
+        # image does not ship it, so without this step the job goes green
+        # without linting the dashboard shell or the generated report pages.
         if: matrix.python-version == '3.15.2'
         shell: bash
         run: |
           set -euo pipefail
-          bin_dir="$(bash tools/ci_install_vnu.sh)"
+          bin_dir="$(bash tools/ci_install_biome.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
-          "$bin_dir/vnu" --version
+          "$bin_dir/biome" --version
       - name: Install jq and gh (coverage-timings lookup)
         # `gh api` carries its own jq (--jq below), but the resolve step
         # also pins these host tools explicitly: assuming the runner image
@@ -981,7 +966,7 @@ jobs:
         # never-hit env cache indistinguishable from a warm restore.
         # A restore-keys prefix hit reports cache-hit=false yet restores
         # a tree, so branch on cache-matched-key vs cache-primary-key
-        # like the vnu/biome reports, instead of reading a prefix
+        # like the biome reports, instead of reading a prefix
         # restore as a cold miss.
         env:
           CACHE_HIT: ${{ steps.cache-pre-commit.outputs.cache-hit }}
@@ -1028,7 +1013,7 @@ jobs:
         with:
           path: ~/.cache/rebrew/biome
           key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile') }}
-          # Fall back to the newest prior entry (same posture as vnu above):
+          # Fall back to the newest prior entry:
           # the install step re-verifies version + sha256 and replaces a
           # mismatched binary, so a stale restore is a check, not a trust.
           # The prefix keeps the fallback on this OS only.

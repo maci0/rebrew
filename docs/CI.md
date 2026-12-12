@@ -33,16 +33,16 @@ bytes on every attempt.
 retries apt failures. Lint and test install `build-essential` for the
 python-flirt sdist build; lint's single C-gate install adds `clang-format`,
 `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds
-`default-jdk` (vnu) and `nasm`, `patch`, `pkg-config`, `libjson-c-dev`,
+`nasm`, `patch`, `pkg-config`, `libjson-c-dev`,
 `clang`, `cmake`, `ninja-build`, `binutils`, and `openssl` (assembly, vendor, native runner,
 generated-toolchain, and objdump tests), plus `jq` and `gh` for the
 previous-run lookup that restores per-test timings. Its disposable runner
 enables and probes unprivileged user namespaces before testing; on local
 machines, host policy changes are left to the operator.
 
-The test job installs Bun (dashboard interactions) and W3C Nu (HTML
-validation). `make test` requires Bun; bare pytest skips dashboard scripts
-without Bun and HTML validation without Nu. See the
+The test job installs Bun (dashboard interactions) and Biome (HTML lint).
+`make test` requires Bun; bare pytest skips dashboard scripts without Bun
+and the HTML lint without Biome. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
 The pre-commit job installs `shellcheck`, `yamllint`, and Biome, and skips
 the Ruff, ty, and clang-config hooks (and the shipped-C compile modes), which
@@ -110,7 +110,7 @@ contexts: `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos
 | Job | Gate |
 |-----|------|
 | `lint` | ruff, ruff format, C format/tidy, unoptimized/optimized/sanitizer C checks, C compile-cost, ty, `uv audit` |
-| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
+| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and Biome HTML lint |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |

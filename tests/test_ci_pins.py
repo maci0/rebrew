@@ -965,7 +965,7 @@ class TestCiPins:
                 "lint",
                 20,
             ),  # uv sync --all-extras installs angr, then uv audit queries PyPI
-            ("ci.yml", "test", 30),  # full suite + coverage gate, vnu cache cold path
+            ("ci.yml", "test", 30),  # full suite + coverage gate, biome cache cold path
             ("ci.yml", "platforms", 20),  # three OS legs, each a cold sync + platform tests
             ("ci.yml", "pre-commit", 15),  # cold pre-commit env install plus make check
             ("ci.yml", "package", 30),  # five build/resolve cycles plus a clean-venv smoke install
@@ -1095,7 +1095,7 @@ class TestCiPins:
     def test_uv_env_names_uv_cache_results(self) -> None:
         """setup-uv hit/miss must read in the step log, not only in outputs.
 
-        The vnu, biome and pre-commit caches each gained a report step
+        The bun, biome and pre-commit caches each gained a report step
         for this; the uv and managed-CPython caches in the shared
         action — the largest caches in every job — named nothing, so a
         drifted key (lock, Rust pin, suffix) read as a warm restore
@@ -1455,7 +1455,7 @@ class TestCiPins:
         assert "git not on PATH" in text
         assert text.index("git not on PATH") < text.index("for ((attempt = 1;")
         # Matching dest and primary-checkout sibling reuse print REUSED-*
-        # before any network clone (biome/bun/vnu posture); a silent
+        # before any network clone (biome/bun posture); a silent
         # re-clone would hide that the pin was already present.
         assert "REUSED-resembl:" in text
         assert "primary-checkout sibling" in text
@@ -1577,7 +1577,7 @@ class TestCiPins:
         assert "--junitxml=" in shards
         assert "junit-{index}.xml" in shards
         # `-rs` names every skip reason; without it a shard that skipped
-        # vnu/nasm/angr tests still logs a bare count and reads as a full run.
+        # biome/nasm/angr tests still logs a bare count and reads as a full run.
         assert '"-rs"' in shards, "coverage shards must report skip reasons (-rs)"
         # Discovery must mirror pytest collection (recursive test_*.py /
         # *_test.py), or a nested test file runs under `make test` while
@@ -1867,7 +1867,7 @@ class TestCiPins:
         hashes .python-version: its saved envs embed the interpreter,
         so restoring them across a Python bump is a stale reuse, not a
         hit.  A restore-keys prefix hit reports cache-hit=false yet
-        restores a tree, so the vnu/biome reports branch on
+        restores a tree, so the biome reports branch on
         cache-matched-key vs cache-primary-key and name the partial
         restore instead of reading it as a cold miss.
         """
@@ -1883,9 +1883,9 @@ class TestCiPins:
             ),
             (
                 "test",
-                "cache-vnu",
-                "CACHE-HIT-vnu:",
-                "CACHE-MISS-vnu:",
+                "cache-biome",
+                "CACHE-HIT-biome:",
+                "CACHE-MISS-biome:",
                 "matrix.python-version == '3.15.2'",
             ),
             (
@@ -1910,13 +1910,12 @@ class TestCiPins:
                 assert report.get("if") == leg_gate, cache_id
         # Partial restores (restore-keys prefix) must not read as cold
         # misses: the report compares matched vs primary key.
-        for cache_id, label in (
-            ("cache-bun", "bun"),
-            ("cache-vnu", "vnu"),
-            ("cache-pre-commit", "pre-commit"),
-            ("cache-biome", "biome"),
+        for job_name, cache_id, label in (
+            ("test", "cache-bun", "bun"),
+            ("test", "cache-biome", "biome"),
+            ("pre-commit", "cache-pre-commit", "pre-commit"),
+            ("pre-commit", "cache-biome", "biome"),
         ):
-            job_name = "test" if cache_id in {"cache-bun", "cache-vnu"} else "pre-commit"
             steps = ci["jobs"][job_name]["steps"]
             cache_index = next(i for i, step in enumerate(steps) if step.get("id") == cache_id)
             report = steps[cache_index + 1]
@@ -1958,7 +1957,7 @@ class TestCiPins:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
         Twelve test-job steps carry a ``3.15.2`` leg gate (eleven plain,
-        # including the vnu cache report, plus
+        # including the biome cache report, plus
         the timings uploads combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
@@ -1990,255 +1989,23 @@ class TestCiPins:
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
-        """The W3C gate must run in the test job, not skip there.
+        """The HTML lint must run in the test job, not skip there.
 
-        ``tests/html_validate.py`` skips when ``vnu`` is off PATH, and the
-        runner image does not ship it, so without an install step the
-        dashboard shell and every generated report page were never parsed by
-        a validator: the job reported green without opening the HTML the
-        project rules require to pass W3C Nu.  A skip is the right behavior
-        for a contributor without the tool, so the gate is enforced by
-        installing it, not by turning the skip into a failure.
+        ``tests/html_validate.py`` skips when ``biome`` is off PATH, and the
+        runner image does not ship it, so without an install step the job
+        reports green without linting the dashboard shell or any generated
+        report page.  A skip is right for a contributor without the tool,
+        so the gate is enforced by installing it.
         """
-        ci = _ci_yml_text()
-        assert "bash tools/ci_install_vnu.sh" in ci
-        assert '>> "$GITHUB_PATH"' in ci
-        # One matrix entry, like the coverage floor and the fixture sweep:
-        # the two tests read the checked-in tree, so the 3.15 baseline agrees.
-        step = ci.split("- name: Install vnu", 1)[1].split("- name:", 1)[0]
+        test_job = _ci_yml_text().split("\n  test:\n", 1)[1].split("\n  platforms:\n", 1)[0]
+        step = test_job.split("- name: Install biome", 1)[1].split("- name:", 1)[0]
+        assert "bash tools/ci_install_biome.sh" in step
+        assert '>> "$GITHUB_PATH"' in step
+        # One matrix entry, like the coverage floor and the fixture sweep.
         assert "if: matrix.python-version == '3.15.2'" in step
-        # The cache must restore before the install that reads it, and its
-        # key has to cover the pin, which lives in the helper rather than
-        # the workflow: a key missing it serves a validator never checked.
-        assert ci.index("- name: Cache vnu") < ci.index("- name: Install vnu")
-        cache = ci.split("- name: Cache vnu", 1)[1].split("- name:", 1)[0]
-        assert "hashFiles('tools/ci_install_vnu.sh')" in cache
-        # The fallback prefix must be a prefix of the saved key: an
-        # inserted ${{ runner.arch }} segment never matched any saved
-        # entry, so a helper edit re-downloaded the 66 MB archive.
-        assert "vnu-${{ runner.os }}-" in cache
-        assert "runner.arch" not in cache
-        # Only the helper may fetch it, so the URL is not restated in a
-        # workflow that would drift from the pin beside it.
-        assert "registry.npmjs.org/vnu-jar" not in ci
-
-    def test_vnu_install_helper_pins_and_verifies(self) -> None:
-        """The validator archive is verified before it can run the gate.
-
-        The ``vnu-jar`` npm tarball is fetched from a version-pinned URL and
-        verified by sha256: a republished or tampered archive fails the job
-        instead of changing what the HTML is validated against.  The reported
-        version is a second check on the same bytes, so a digest match with
-        an unexpected version still fails.  The URL must not use the moving
-        ``latest`` release: two runs on different days could then fetch
-        different bytes and neither names which.
-        """
-        helper = ROOT / "tools" / "ci_install_vnu.sh"
-        assert helper.is_file()
-        text = _repo_text(helper)
-        digest = re.search(r'(?m)^VNU_SHA256="([0-9a-f]{64})"$', text)
-        assert digest is not None, "VNU_SHA256 must be a 64-hex-char pin"
-        version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', text)
-        assert version is not None
-        assert "releases/download/latest" not in text
-        assert 'VNU_URL="https://registry.npmjs.org/vnu-jar/-/vnu-jar-${VNU_VERSION}.tgz"' in text
-        assert f'VNU_SHA256="{digest.group(1)}"' in text
-        # Retry policy named, not a bare literal: the apt and clone helpers
-        # state the same two values and their docstrings point at each other.
-        apt = _ci_apt_install_text()
-        for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value_match = _shell_assign_value_re(name).search(text)
-            apt_match = _shell_assign_value_re(name).search(apt)
-            assert value_match is not None and apt_match is not None, name
-            assert apt_match.group(1) == value_match.group(1), name
-        # A missing curl/tar/java fails every attempt identically, so the loop
-        # would name a dead mirror for a host that cannot fetch at all.
-        assert "not on PATH, so vnu cannot be installed" in text
-        assert text.index("not on PATH, so vnu cannot be installed") < text.index(
-            "curl --disable --proto"
-        )
-        # The digest is checked before the archive is unpacked, and the
-        # version after, so a mismatch never leaves a usable install behind.
-        assert text.index('got="$(sha256_of') < text.index("tar --no-same-owner")
-        assert 'have="$("${bin_dir}/vnu" --version' in text
-        # Idempotent: a warm cache must not re-download (the point of
-        # ci.yml's actions/cache step). The fast path checks the jar digest
-        # (recorded at install) beside the launcher, not just its printed
-        # version, or a replaced jar under a correct launcher runs unchecked.
-        assert "Already installed and matching both pins" in text
-        assert 'echo "REUSED-vnu:' in text
-        # Cold install must name itself too: CACHE-MISS alone left a fresh
-        # download reading as an unnamed success beside the REUSED path.
-        assert 'echo "INSTALLED-vnu:' in text
-        jar_digest = re.search(r'(?m)^VNU_JAR_SHA256="([0-9a-f]{64})"$', text)
-        assert jar_digest is not None, "VNU_JAR_SHA256 must be a 64-hex-char pin"
-        # The fast path recomputes the jar digest against the in-repo pin:
-        # an in-tree ".vnu-jar.sha256" record self-matches a swapped jar
-        # under a correct launcher, so neither side may read or write one.
-        assert ".vnu-jar.sha256" not in text
-        assert '"${jar_sha}" == "${VNU_JAR_SHA256}"' in text
-        assert text.index('VNU_JAR_SHA256="') < text.index("tar --no-same-owner")
-        assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
-        # Prints the bin dir for the caller's PATH; the workflow depends on it.
-        assert 'echo "${bin_dir}"' in text
-
-    def test_vnu_install_replaces_an_unpinned_tree(self, tmp_path: Path) -> None:
-        """A cached install of another version is replaced, not trusted.
-
-        The actions/cache key covers the helper, so a pin bump misses the
-        cache.  A cache hit restored from a key that predates the pin check
-        would still land here, and a ``vnu --version`` that disagrees with
-        the pin must not be the one that validates the HTML.
-        """
-        dest = tmp_path / "vnu"
-        launcher = dest / "vnu-runtime-image" / "bin"
-        launcher.mkdir(parents=True)
-        fake = launcher / "vnu"
-        fake.write_text('#!/usr/bin/env bash\necho "20.6.30 (old)"\n', encoding="utf-8")
-        fake.chmod(0o755)
-        # A corrupt local response exercises the real checksum refusal after eviction.
-        curl = tmp_path / "curl"
-        curl.write_text(
-            '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
-            'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"\n',
-            encoding="utf-8",
-        )
-        curl.chmod(0o755)
-        # Stub the retry backoff: the real helper sleeps 5s+10s between
-        # attempts, which dominated this file's runtime (cf. the sleep
-        # stubs in the apt/uv-sync tests below).
-        nap = tmp_path / "sleep"
-        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nap.chmod(0o755)
-        for prerequisite in ("tar", "java"):
-            (tmp_path / prerequisite).symlink_to("/bin/false")
-        env = {
-            **os.environ,
-            "REBREW_VNU_DIR": str(dest),
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        }
-        result = subprocess.run(
-            [ROOT / "tools/ci_install_vnu.sh"], env=env, capture_output=True, text=True, check=False
-        )
-        assert result.returncode == 1
-        assert "replacing vnu 20.6.30" in result.stderr
-        assert "vnu archive sha256" in result.stderr
-        assert not dest.exists()
-        # A corrupt download is retried like a failed fetch, so all
-        # MAX_ATTEMPTS fetches happen before the pin is named.
-        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
-
-    def test_vnu_install_replaces_a_tree_without_a_recorded_digest(self, tmp_path: Path) -> None:
-        """A version-matching tree whose jar misses the pin is replaced.
-
-        A cache restored from an entry saved before the jar pin existed
-        (or a hand-placed tree) prints the pinned version while the jar
-        beside the launcher is unchecked bytes. The fast path must
-        require the recomputed jar digest to match the in-repo pin, so
-        such a tree is evicted and re-downloaded like any other mismatch.
-        """
-        helper = _repo_text(ROOT / "tools" / "ci_install_vnu.sh")
-        version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', helper)
-        assert version is not None
-        dest = tmp_path / "vnu"
-        launcher = dest / "vnu-runtime-image" / "bin"
-        launcher.mkdir(parents=True)
-        fake = launcher / "vnu"
-        fake.write_text(
-            f'#!/usr/bin/env bash\necho "{version.group(1)} (fake)"\n', encoding="utf-8"
-        )
-        fake.chmod(0o755)
-        (dest / "vnu-runtime-image" / "vnu.jar").write_bytes(b"unchecked jar bytes")
-        # Legacy trees carry an in-tree digest record; it must be ignored,
-        # not trusted (see the self-matching-record test below).
-        (dest / ".vnu-jar.sha256").write_text(
-            hashlib.sha256(b"unchecked jar bytes").hexdigest() + "\n", encoding="utf-8"
-        )
-        curl = tmp_path / "curl"
-        curl.write_text(
-            '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
-            'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"\n',
-            encoding="utf-8",
-        )
-        curl.chmod(0o755)
-        # Stub the retry backoff, as above: 5s+10s of real sleeps per run.
-        nap = tmp_path / "sleep"
-        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nap.chmod(0o755)
-        for prerequisite in ("tar", "java"):
-            (tmp_path / prerequisite).symlink_to("/bin/false")
-        env = {
-            **os.environ,
-            "REBREW_VNU_DIR": str(dest),
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        }
-        result = subprocess.run(
-            [ROOT / "tools/ci_install_vnu.sh"], env=env, capture_output=True, text=True, check=False
-        )
-        assert result.returncode == 1
-        assert "replacing vnu" in result.stderr
-        assert "vnu archive sha256" in result.stderr
-        assert not dest.exists()
-        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
-
-    def test_vnu_install_ignores_a_self_matching_in_tree_jar_record(self, tmp_path: Path) -> None:
-        """A jar record inside the trusted tree cannot vouch for its own jar.
-
-        The old fast path compared the recomputed jar digest with a record
-        file written into the tree by the same helper, so a swapped jar
-        plus a rewritten record under a launcher printing the pinned
-        version reused as verified and validated HTML with unchecked
-        bytes. The record is now ignored: a tree whose jar misses the
-        in-repo pin is evicted and re-downloaded.
-        """
-        helper = _repo_text(ROOT / "tools" / "ci_install_vnu.sh")
-        version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', helper)
-        jar_pin = re.search(r'(?m)^VNU_JAR_SHA256="([0-9a-f]{64})"$', helper)
-        assert version is not None and jar_pin is not None
-        dest = tmp_path / "vnu"
-        launcher = dest / "vnu-runtime-image" / "bin"
-        launcher.mkdir(parents=True)
-        fake = launcher / "vnu"
-        fake.write_text(
-            f'#!/usr/bin/env bash\necho "{version.group(1)} (fake)"\n', encoding="utf-8"
-        )
-        fake.chmod(0o755)
-        forged = b"forged jar bytes"
-        (dest / "vnu-runtime-image" / "vnu.jar").write_bytes(forged)
-        (dest / ".vnu-jar.sha256").write_text(
-            hashlib.sha256(forged).hexdigest() + "\n", encoding="utf-8"
-        )
-        assert hashlib.sha256(forged).hexdigest() != jar_pin.group(1)
-        curl = tmp_path / "curl"
-        curl.write_text(
-            '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
-            'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"\n',
-            encoding="utf-8",
-        )
-        curl.chmod(0o755)
-        nap = tmp_path / "sleep"
-        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nap.chmod(0o755)
-        for prerequisite in ("tar", "java"):
-            (tmp_path / prerequisite).symlink_to("/bin/false")
-        env = {
-            **os.environ,
-            "REBREW_VNU_DIR": str(dest),
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        }
-        result = subprocess.run(
-            [ROOT / "tools" / "ci_install_vnu.sh"],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 1
-        assert "REUSED-vnu" not in result.stderr
-        assert "replacing vnu" in result.stderr
-        assert "vnu archive sha256" in result.stderr
-        assert not dest.exists()
-        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
+        assert test_job.index("- name: Cache biome") < test_job.index("- name: Install biome")
+        cache = test_job.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
+        assert "hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile')" in cache
 
     def test_biome_install_helper_pins_and_verifies(self) -> None:
         """The linter binary is verified before it can run the gate.
@@ -2300,7 +2067,7 @@ class TestCiPins:
         assert ci.index("- name: Cache biome") < ci.index("- name: Install biome")
         cache = ci.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
         assert "hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile')" in cache
-        # Same fallback-prefix rule as the vnu cache above.
+        # The fallback prefix must be a prefix of the saved key.
         assert "biome-${{ runner.os }}-" in cache
         assert "runner.arch" not in cache
         assert "npm install" not in ci
@@ -2310,14 +2077,13 @@ class TestCiPins:
     def test_install_helpers_refuse_non_install_dest(self, tmp_path: Path) -> None:
         """``rm -rf`` must not run against a path that is not the tool's install dir.
 
-        The biome/vnu helpers take dest from an argv placeholder or a
+        The biome/bun helpers take dest from an argv placeholder or a
         REBREW_*_DIR env var and ``rm -rf`` it on a stale cache. A typo
         there (or $HOME itself) would delete the caller's tree, the same
         hazard the clone helper guards. A wrong-basename dest is refused
         before any download.
         """
         for helper, env_name, tool in (
-            ("tools/ci_install_vnu.sh", "REBREW_VNU_DIR", "vnu"),
             ("tools/ci_install_biome.sh", "REBREW_BIOME_DIR", "biome"),
             ("tools/ci_install_bun.sh", "REBREW_BUN_DIR", "bun"),
         ):
@@ -2344,12 +2110,11 @@ class TestCiPins:
 
         The helpers stage beside dest and rename into place. A predictable
         ``"<dest>.incoming.$$"`` name lets another local user pre-plant a
-        symlink there (PIDs are guessable), so the verified binary/jar or
-        the tar extraction lands outside dest and cleanup cannot undo it.
+        symlink there (PIDs are guessable), so the verified binary or
+        the extraction lands outside dest and cleanup cannot undo it.
         """
         for helper, marker in (
             ("tools/ci_install_biome.sh", ".biome.incoming.XXXXXX"),
-            ("tools/ci_install_vnu.sh", ".vnu.incoming.XXXXXX"),
             ("tools/ci_install_bun.sh", ".bun.incoming.XXXXXX"),
             ("tools/ci_clone_resembl.sh", ".resembl.clone.XXXXXX"),
         ):
@@ -2369,7 +2134,6 @@ class TestCiPins:
         timeout is the only failure signal.
         """
         for helper in (
-            "tools/ci_install_vnu.sh",
             "tools/ci_install_biome.sh",
             "tools/ci_install_bun.sh",
         ):
@@ -2414,7 +2178,6 @@ class TestCiPins:
         for helper in (
             "tools/ci_install_biome.sh",
             "tools/ci_install_bun.sh",
-            "tools/ci_install_vnu.sh",
         ):
             text = _repo_text(ROOT / helper)
             assert fetch in text, helper
@@ -2604,7 +2367,7 @@ class TestCiPins:
 
         ``make clone-resembl`` is documented as safe to re-run; wiping and
         re-cloning a matching pin every time hides the warm hit the
-        biome/bun/vnu helpers name as REUSED-*.
+        biome/bun helpers name as REUSED-*.
         """
         dest = tmp_path / "resembl"
         dest.mkdir()
@@ -3950,7 +3713,6 @@ class TestCiPins:
             "tools/ci_apt_install.sh",
             "tools/ci_install_biome.sh",
             "tools/ci_install_bun.sh",
-            "tools/ci_install_vnu.sh",
             "tools/ci_clone_resembl.sh",
             # check_shell_syntax.py is the shell-syntax gate's parser.
             "tools/check_shell_syntax.py",
@@ -5213,7 +4975,7 @@ class TestCiPins:
             "tools/ci_install_bun.sh must pin the extracted bun binary sha256"
         )
         # Warm and cold paths both name their verdict (same posture as
-        # biome/vnu): a never-hit cache must not read as a silent no-op.
+        # biome): a never-hit cache must not read as a silent no-op.
         assert 'echo "REUSED-bun:' in helper
         assert 'echo "INSTALLED-bun:' in helper
         # The bun cache key must hash both pin copies: a Makefile-only
@@ -5312,7 +5074,7 @@ class TestCiPins:
         assert "Point RUSTUP_HOME at a writable directory" in helper
         assert 'echo "REUSED-rust:' in helper
         assert 'echo "already present:' not in helper
-        # Cold install uses the same INSTALLED-* token as bun/biome/vnu:
+        # Cold install uses the same INSTALLED-* token as bun/biome:
         # bare "installed:" left a fresh download reading as unnamed.
         assert 'echo "INSTALLED-rust:' in helper
         assert 'echo "installed: rustc' not in helper
@@ -5883,218 +5645,6 @@ unshare() {
         ]
         assert offenders == []
 
-    def test_vnu_is_preflighted_and_installable_locally(self) -> None:
-        """The W3C skip must be visible on the dev path, and its fix runnable.
-
-        The CI side of this gate is already pinned by
-        ``test_html_surfaces_are_validated_in_ci``: the job installs the
-        validator, so it never skips.  Locally ``tests/html_validate.py``
-        skips when ``vnu`` is off PATH and nothing said so: ``make doctor``
-        checked the other host deps, ``make test`` ran the suite and reported
-        green, and the two HTML surfaces the project rules require to validate
-        were never opened.  A warn-level preflight costs a contributor without
-        the jar nothing, and names the one command that closes the gap.
-        """
-        text = _makefile_text()
-        assert "command -v vnu" in text
-        assert "warn-vnu" in _makefile_prereqs("test")
-        assert "warn-vnu" in _makefile_prereqs("coverage")
-        # A launcher on PATH whose jar is gone (symlink to the cache
-        # install, jar removed) passes ``command -v`` while every HTML
-        # test still skips: warn-vnu must probe it runs, not just exists.
-        warn_vnu = text.split("\nwarn-vnu:\n", 1)[1].split("\n\n", 1)[0]
-        assert "vnu --version" in warn_vnu, "warn-vnu must probe a present launcher runs"
-        assert "SKIPPED-vnu:" in warn_vnu
-        assert "broken" in warn_vnu
-        # `make test` and `make coverage` are full-suite gates: the
-        # multi-arch assemblies skip without clang, so the same
-        # warn-level preflight names that skip there too (test-one
-        # already warns; see test_one's prereqs).
-        assert "warn-clang" in _makefile_prereqs("test")
-        assert "warn-clang" in _makefile_prereqs("coverage")
-        # The warn line must name every file a missing clang skips:
-        # test_drop_dead_casts is whole-module skipif'd on clang, so
-        # naming only test_multi_arch_p0 read as that file ran.
-        warn_clang = text.split("\nwarn-clang:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_drop_dead_casts.py" in warn_clang
-        assert "tests/test_multi_arch_p0.py" in warn_clang
-        # The OMF-to-COFF tests skip without objconv in every gate (CI
-        # installs none; the vendored binary is gitignored), so every gate
-        # names that skip up front like warn-vnu/warn-clang instead of
-        # leaving only the -rs line at the bottom of a long log.
-        assert "warn-objconv" in _makefile_prereqs("test")
-        assert "warn-objconv" in _makefile_prereqs("coverage")
-        assert "warn-objconv" in _makefile_prereqs("test-one")
-        # The other optional host tools the suite skipif-gates on
-        # (llvm-pdbutil, kuna, MinGW gcc, openssl, diec) get the same
-        # full-suite naming, and stay out of the soft single-file loop.
-        for warn in ("warn-pdbutil", "warn-kuna", "warn-mingw", "warn-openssl", "warn-diec"):
-            assert warn in _makefile_prereqs("test"), warn
-            assert warn in _makefile_prereqs("coverage"), warn
-            assert warn not in _makefile_prereqs("test-one"), warn
-        # warn-pdbutil must name only the file that actually skips:
-        # test_pdb_info.py monkeypatches shutil.which, so listing it as
-        # skipping read green while its fakes ran (and blurred which
-        # coverage a missing llvm-pdbutil really removes).
-        warn_pdbutil = text.split("\nwarn-pdbutil:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_pdb_export.py" in warn_pdbutil
-        assert "tests/test_pdb_info.py monkeypatches" in warn_pdbutil
-        # warn-kuna and the CI install step name the same three files:
-        # a bare "Kuna decompiler tests" line hid which suite paths
-        # never ran (mingw/toolchains already pin their paths in CI).
-        warn_kuna = text.split("\nwarn-kuna:\n", 1)[1].split("\n\n", 1)[0]
-        ci_text = _ci_yml_text()
-        for name in (
-            "tests/test_named_snapshot.py",
-            "tests/test_decompiler.py",
-            "tests/test_ne_decompile.py",
-        ):
-            assert name in warn_kuna, name
-            assert name in ci_text, name
-            assert (ROOT / name).is_file(), name
-        # Each MinGW-dependent test gates on a different binary set, so
-        # warn-mingw names its skip per test: a joint "no gcc" line
-        # stayed silent when one gcc was present and the other test
-        # (or the gcc+nm+strip discovery test) still skipped.
-        warn_mingw = text.split("\nwarn-mingw:\n", 1)[1].split("\n\n", 1)[0]
-        assert "i686-w64-mingw32-gcc" in warn_mingw
-        assert "tests/test_data_layout.py" in warn_mingw
-        assert "x86_64-w64-mingw32-gcc" in warn_mingw
-        assert "tests/test_native_strict_dispatch.py" in warn_mingw
-        assert "x86_64-w64-mingw32-nm" in warn_mingw
-        assert "x86_64-w64-mingw32-strip" in warn_mingw
-        assert "tests/test_discover.py" in warn_mingw
-        assert "tests/test_data_layout.py) skips in this job" in ci_text
-        assert "tests/test_native_strict_dispatch.py) skips in this job" in ci_text
-        assert "tests/test_discover.py) skips in this job" in ci_text
-        # The sibling recompile-toolchains checkout gates the same way:
-        # the catalog cases skip without it (tests/test_toolchain.py),
-        # the vendored Turbo C++ 3.1 case skips without its media
-        # (tests/test_borland31_roundtrip.py), the Delphi case without
-        # its image (tests/test_delphi16.py) and the Quantum decoder
-        # cases without pak_extract.py (tests/test_pak_extract.py). Full
-        # gates name that skip up front (CI names it too; see the
-        # SKIPPED-toolchains pin below), and the single-file loop stays
-        # soft like diec.
-        assert "warn-toolchains" in _makefile_prereqs("test")
-        assert "warn-toolchains" in _makefile_prereqs("coverage")
-        assert "warn-toolchains" not in _makefile_prereqs("test-one")
-        warn_toolchains = text.split("\nwarn-toolchains:\n", 1)[1].split("\n\n", 1)[0]
-        for name in (
-            "tests/test_toolchain.py",
-            "tests/test_borland31_roundtrip.py",
-            "tests/test_delphi16.py",
-            "tests/test_pak_extract.py",
-        ):
-            assert name in warn_toolchains
-            assert name in ci_text
-            assert (ROOT / name).is_file(), name
-        assert "SKIPPED-toolchains:" in ci_text
-        assert "pak_extract" in warn_toolchains
-        assert "pak_extract" in ci_text
-        # The sibling rebrew-test-projects notepad.exe gates the same way:
-        # the analysis-identity case skips without it
-        # (tests/test_analysis_capture_inventory.py). Full gates name that
-        # skip up front (CI names it too); the single-file loop stays soft.
-        assert "warn-test-projects" in _makefile_prereqs("test")
-        assert "warn-test-projects" in _makefile_prereqs("coverage")
-        assert "warn-test-projects" not in _makefile_prereqs("test-one")
-        warn_test_projects = text.split("\nwarn-test-projects:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_analysis_capture_inventory.py" in warn_test_projects
-        assert "tests/test_analysis_capture_inventory.py" in ci_text
-        assert "SKIPPED-test-projects:" in warn_test_projects
-        assert "SKIPPED-test-projects:" in ci_text
-        assert "notepad.exe" in warn_test_projects
-        assert "notepad.exe" in ci_text
-        # Single-file loop stays soft, like nasm and bun: the HTML tests skip
-        # on their own, so unrelated work does not need the jar.
-        assert "warn-vnu" not in _makefile_prereqs("test-one")
-        # The BinSync files skipif on git whole-module; every suite gate
-        # names that skip up front instead of leaving only the -rs line.
-        assert "warn-git" in _makefile_prereqs("test")
-        assert "warn-git" in _makefile_prereqs("coverage")
-        assert "warn-git" in _makefile_prereqs("test-one")
-        warn_git = text.split("\nwarn-git:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_binsync_cli.py" in warn_git
-        assert "tests/test_binsync_init.py" in warn_git
-        # Presence alone is not the probe: a broken launcher on PATH
-        # (wrapper stub, missing runtime) passes ``command -v`` while
-        # the gated tests/hooks still skip or fail unseen, so the
-        # warn- probes for git/shellcheck/yamllint must run them.
-        assert "git --version" in warn_git, "warn-git must probe a present git runs"
-        assert "broken" in warn_git
-        # Same probe for the other optional host tools: their tests skip
-        # on ``shutil.which`` alone, so a broken stub on PATH read as
-        # present while every gated test skipped unnamed. openssl has
-        # no ``--version`` (it prints usage, rc 0 either way), so its
-        # probe is ``openssl version``.
-        for warn, probe in (
-            ("warn-pdbutil", "llvm-pdbutil --version"),
-            ("warn-kuna", "kuna --version"),
-            ("warn-mingw", "x86_64-w64-mingw32-gcc --version"),
-            ("warn-openssl", "openssl version"),
-            ("warn-diec", "diec --version"),
-        ):
-            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
-            assert probe in recipe, f"{warn} must probe a present binary runs"
-            assert "broken" in recipe, warn
-        for warn, probe in (
-            ("warn-shellcheck", "shellcheck --version"),
-            ("warn-yamllint", "yamllint --version"),
-        ):
-            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
-            assert probe in recipe, f"{warn} must probe a present binary runs"
-            assert "broken" in recipe, warn
-        # Doctor names it too, beside the hard ensure-git failure.
-        assert "warn-git" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
-        # The drift-gate case skips without jq (CI installs it); name it
-        # in every suite gate and in doctor the same way.
-        assert "warn-jq" in _makefile_prereqs("test")
-        assert "warn-jq" in _makefile_prereqs("coverage")
-        assert "warn-jq" in _makefile_prereqs("test-one")
-        warn_jq = text.split("\nwarn-jq:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_ci_pins.py" in warn_jq
-        # Presence alone is not the probe: a broken jq on PATH (wrapper
-        # stub, missing runtime) passes ``command -v`` while the
-        # drift-gate case still cannot run it, so warn-jq must run it
-        # and name the broken launcher, like warn-git.
-        assert "jq --version" in warn_jq, "warn-jq must probe a present jq runs"
-        assert "broken" in warn_jq
-        assert "warn-jq" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
-        # The warning has to end in something runnable, and the pins live in
-        # the CI helper, so the local target wraps it rather than restating
-        # the URL and sha256 the helper already asserts.
-        recipe = text.split("\nvnu:", 1)[1].split("\n# ", 1)[0]
-        assert "tools/ci_install_vnu.sh" in recipe
-        assert "vnu.linux.zip" not in text
-        # Nothing installs implicitly: a preflight is read-only, and the
-        # target only runs when a contributor asks for it by name.
-        assert "vnu" not in _makefile_prereqs("setup")
-
-    def test_java_is_preflighted_for_make_vnu(self) -> None:
-        """``make vnu`` needs a JDK; doctor/setup must name it before the install.
-
-        CONTRIBUTING lists ``java`` as the prerequisite for ``make vnu``
-        and the W3C gate, and the CI test job installs a JDK for exactly
-        that. Locally nothing checked it: ``make doctor`` reported a host
-        ready for every other documented step, ``make setup`` stayed
-        silent, and the first mention of java was the helper failing
-        mid-install. Like the other warn-level host tools, a missing JDK
-        warns (the HTML tests skip without vnu) but doctor names it.
-        """
-        text = _makefile_text()
-        assert "command -v java" in text
-        assert "warn-java" in _makefile_prereqs("vnu")
-        assert "warn-java" in _makefile_prereqs("setup")
-        assert "warn-java" in text.split("for check in", 1)[1].split("do \\", 1)[0]
-        # Presence alone is not the pin: a drifted JDK runs the pinned
-        # vnu jar with different behaviour while every read stays green,
-        # so warn-java names the CI openjdk-21 payload like warn-clang.
-        recipe = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
-        assert "java -version" in recipe
-        assert "openjdk-21" in recipe
-        assert "WARNING:" in recipe
-
     def test_clang_family_warns_on_version_drift(self) -> None:
         """warn-clang/-format/-tidy name the CI payload, not just presence.
 
@@ -6122,12 +5672,6 @@ unshare() {
             # Empty version output is a broken launcher, not drift-free:
             # the ``""`` branch must name the skip, not pass silently.
             assert "launcher present but broken" in recipe, target
-        # warn-java reads ``java -version`` the same way: empty output
-        # names the broken launcher instead of passing silently.
-        warn_java = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
-        assert "launcher present but broken" in warn_java
-        assert "align via 'make setup'" not in warn_java
-        assert "make setup does not install" in warn_java
         # warn-cmake/warn-ninja/warn-objdump only checked ``command -v``; a broken
         # stub passed that while the gated tests still skipped unnamed.
         for target, probe in (
@@ -6206,27 +5750,22 @@ unshare() {
     def test_git_and_curl_are_preflighted(self) -> None:
         """git/curl are bootstrap prerequisites doctor must name up front.
 
-        ``make clone-resembl`` shells out to git and ``make biome``/``make
-        vnu`` download with curl, but neither appeared in ``make doctor``
+        ``make clone-resembl`` shells out to git and ``make biome``
+        downloads with curl, but neither appeared in ``make doctor``
         or the CONTRIBUTING table: a minimal host learned about git from
         the clone retry loop and about curl only after ``make setup``
-        succeeded. Same shape as the bash/JDK preflights.
+        succeeded. Same shape as the bash preflight.
         """
         text = _makefile_text()
         assert "command -v git" in text
         assert "command -v curl" in text
-        assert "command -v tar" in text
         assert "ensure-git" in _makefile_prereqs("clone-resembl")
         assert "ensure-git" in _makefile_prereqs("setup")
         assert "warn-curl" in _makefile_prereqs("biome")
-        assert "warn-curl" in _makefile_prereqs("vnu")
         assert "warn-curl" in _makefile_prereqs("setup")
-        assert "warn-tar" in _makefile_prereqs("vnu")
-        assert "warn-tar" in _makefile_prereqs("setup")
         doctor_line = next(line for line in text.splitlines() if "for check in" in line)
         assert "ensure-git" in doctor_line
         assert "warn-curl" in doctor_line
-        assert "warn-tar" in doctor_line
 
     def test_gcc_is_preflighted_for_the_sanitizer_check(self) -> None:
         """``make c-sanitizer-check`` compiles with gcc, not cc: it skips
@@ -6820,7 +6359,11 @@ unshare() {
         rules_match = re.search(r"(?m)^\s+files: (.+)$", rules_hook)
         assert rules_match is not None, "shellcheck-rules hook must declare a files: pattern"
         rules_files = rules_match.group(1)
-        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
+        for consumer in (
+            "tools/ci_install_bun.sh",
+            "tools/ci_install_biome.sh",
+            "scripts/helper.sh",
+        ):
             assert re.match(rules_files, consumer), consumer
         # The apt pin carrier is already matched by the shell glob;
         # named so a tools/-only narrowing cannot drop it silently:
@@ -6849,7 +6392,11 @@ unshare() {
         rc_match = re.search(r"(?m)^\s+files: (.+)$", rc_hook)
         assert rc_match is not None, "shellcheckrc hook must declare a files: pattern"
         rc_files = rc_match.group(1)
-        for consumer in ("tools/ci_install_bun.sh", "tools/ci_install_vnu.sh", "scripts/helper.sh"):
+        for consumer in (
+            "tools/ci_install_bun.sh",
+            "tools/ci_install_biome.sh",
+            "scripts/helper.sh",
+        ):
             assert re.match(rc_files, consumer), consumer
         assert "pass_filenames: false" in rc_hook and ".shellcheckrc || true" in rc_hook, (
             "shellcheckrc hook must read the fixed .shellcheckrc, not $@,"
@@ -8738,24 +8285,6 @@ class TestCiAptInstall:
         assert "apt lists fresh (<60 min): reusing without update" in text
         assert "-mmin -60" in text
 
-    def test_default_jdk_pin_covers_the_openjdk_payload(self) -> None:
-        """default-jdk is a metapackage: its pin alone floats the payload.
-
-        ``default-jdk=2:1.21-75+exp1`` resolves openjdk-21-jdk at whatever
-        noble-updates is current (21.0.3 -> 21.0.13.1 without the pin
-        moving), so the helper must install and verify the payload
-        packages at exact versions and refuse the available fast path when
-        the payload row is off-pin.
-        """
-        text = _repo_text(self.HELPER)
-        assert "[default-jdk]=2:1.21-75+exp1" in text
-        assert "openjdk-21-jdk=21.0.13.1+2-1~24.04.1" in text
-        assert "openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1" in text
-        assert "openjdk-21-jre=21.0.13.1+2-1~24.04.1" in text
-        assert '[default-jdk]="openjdk-21-jdk"' in text
-        assert "APT_PINS_EXTRA" in text
-        assert "pinned_specs" in text
-
     def test_every_metapackage_pin_covers_its_payload(self) -> None:
         """Every metapackage pin names its payload packages.
 
@@ -8764,7 +8293,7 @@ class TestCiAptInstall:
         ``libjson-c-dev`` resolve their payloads (``gcc-13``, ``clang-18``,
         ``cmake-data``, ``pkgconf`` …) at whatever noble-updates is
         current, so a compiler or helper bump moved the build with every
-        pin green -- the same drift the default-jdk payload pin closed.
+        pin green.
         Each row must expand (APT_PINS_EXTRA) and verify
         (APT_PINS_VERIFIED) at exact versions.
         """
@@ -8893,7 +8422,6 @@ class TestCiAptInstall:
             "pkg-config",
             "libjson-c-dev",
             "build-essential",
-            "default-jdk",
             "jq",
             "gh",
         ):
@@ -8968,7 +8496,7 @@ class TestCiAptInstall:
         assert "apt-get ran" not in result.stderr
 
     @pytest.mark.parametrize(
-        "package", ["build-essential", "libjson-c-dev", "shellcheck", "ant", "default-jdk", "gh"]
+        "package", ["build-essential", "libjson-c-dev", "shellcheck", "ant", "gh"]
     )
     @pytest.mark.parametrize("capability", ["present", "installed", "missing"])
     def test_packages_check_provided_capabilities_after_apt_success(
@@ -8983,7 +8511,6 @@ class TestCiAptInstall:
             "libjson-c-dev": (),
             "shellcheck": ("shellcheck",),
             "ant": ("ant",),
-            "default-jdk": ("javac", "java"),
             "gh": ("gh",),
         }[package]
         for command in ("env", "seq"):
@@ -9013,22 +8540,13 @@ class TestCiAptInstall:
                 "libjson-c-dev": "0.17-1build1",
                 "shellcheck": "0.9.0-1",
                 "ant": "1.10.14-1",
-                "default-jdk": "2:1.21-75+exp1",
                 "gh": "2.45.0-1ubuntu0.3",
             }
             dpkg = bindir / "dpkg-query"
-            # Metapackages (default-jdk, build-essential, libjson-c-dev):
+            # Metapackages (build-essential, libjson-c-dev):
             # the helper also verifies the payload row at its pinned
             # version, so the stub answers per-package.
             payloads = {
-                "default-jdk": (
-                    (
-                        "openjdk-21-jdk",
-                        "openjdk-21-jdk-headless",
-                        "openjdk-21-jre",
-                    ),
-                    "21.0.13.1+2-1~24.04.1",
-                ),
                 "build-essential": (
                     ("gcc-13", "g++-13"),
                     "13.3.0-6ubuntu2~24.04.1",
