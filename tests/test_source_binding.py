@@ -1933,3 +1933,20 @@ def test_line_signatures_match_both_parenthesis_spellings() -> None:
     assert prototypes._line_signature("spaced") == "int spaced (int a)"
     assert prototypes._line_signature("tight") == "int tight(void)"
     assert prototypes._line_signature("absent") == ""
+
+
+def test_unreadable_binary_call_target_warns_not_silent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unreadable binary must warn that no call targets were found.
+
+    Silence would read as "no call targets", letting a generated-name
+    refusal pass on a binary that was never scanned.
+    """
+    import logging
+
+    from rebrew.source.binding import _is_call_target
+
+    with caplog.at_level(logging.WARNING, logger="rebrew.source.binding"):
+        assert not _is_call_target(Path("/nonexistent/rebrew-absent.exe"), 0x403000)
+    assert "call-target scan failed" in caplog.text

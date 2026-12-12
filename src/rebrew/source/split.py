@@ -11,6 +11,7 @@ annotation block is read.
 from __future__ import annotations
 
 lazy import bisect
+lazy import logging
 lazy import os
 lazy import shutil
 lazy import tempfile
@@ -743,6 +744,15 @@ def _defines_function(path: Path, names: set[str]) -> bool:
         text, _encoding = read_source_text(path)
         _raw, spans = source_layout(text)
     except OSError, ValueError, ImportError:
+        # WARNING, not DEBUG (dropped by default): answering False for an
+        # unreadable .bak would read as "already split did not consume it"
+        # and divert a rerun into the wrong error. The False answer stands.
+        logging.getLogger(__name__).warning(
+            "could not read split backup %s; treating as not defining %s",
+            path,
+            sorted(names),
+            exc_info=True,
+        )
         return False
     return any(span.kind == "function" and span.name in names for span in spans)
 
@@ -768,6 +778,14 @@ def _already_split_all(
         text, _encoding = read_source_text(bak_path)
         _raw, spans = source_layout(text)
     except OSError, ValueError, ImportError:
+        # WARNING, not DEBUG (dropped by default): falling through to the
+        # normal path would report "Source file not found" for a backup that
+        # exists but is unreadable, hiding the real cause. None still stands.
+        logging.getLogger(__name__).warning(
+            "could not read split backup %s; already-split rerun check skipped",
+            bak_path,
+            exc_info=True,
+        )
         return None
     functions = [span for span in spans if span.kind == "function"]
     if len(functions) < 2:

@@ -598,3 +598,22 @@ class TestHighHalfTableVa:
         insn = next(md.disasm(code, 0x401000))
         assert insn.operands[0].mem.disp < 0
         assert dispatch_operand_insn(insn, 4) == ("edx", 0x81234567)
+
+
+class TestUnreadableTableWarns:
+    def test_unreadable_table_load_warns_not_debug_only(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A failed table load must warn at the default level.
+
+        A DEBUG-only record is dropped at WARNING, so an unreadable binary
+        read as a dispatch table with no entries — a negative that never ran.
+        """
+        import logging
+
+        from rebrew.binary.switch import _read_table
+
+        cfg = _cfg(tmp_path / "absent.exe")
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.switch"):
+            assert _read_table(cfg, TEXT_VA, 3) == []
+        assert "switch table load failed" in caplog.text

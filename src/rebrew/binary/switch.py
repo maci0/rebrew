@@ -293,8 +293,13 @@ def _read_table(
         try:
             info = load_binary(cfg.target_binary)
         except Exception:  # unreadable binary → no table
-            logging.getLogger(__name__).debug(
-                "switch table load failed for %s", cfg.target_binary, exc_info=True
+            # WARNING, not DEBUG (dropped by default): otherwise an unreadable
+            # binary looks like a table with no entries. The empty result stands.
+            logging.getLogger(__name__).warning(
+                "switch table load failed for %s at 0x%x; reporting no entries",
+                cfg.target_binary,
+                table_va,
+                exc_info=True,
             )
             return []
     raw = extract_bytes_at_va(info, table_va, count * entry_width, trim_padding=False) or b""
@@ -457,7 +462,9 @@ def main(
     try:
         func_lookup: dict[int, tuple[str, str]] | None = build_function_lookup(cfg)
     except Exception:  # best-effort naming
-        logging.getLogger(__name__).debug(
+        # WARNING, not DEBUG (dropped by default): a failed lookup must not
+        # read as "handlers genuinely unnamed". Dispatch data still prints.
+        logging.getLogger(__name__).warning(
             "function lookup build failed; handler names unresolved", exc_info=True
         )
         func_lookup = None

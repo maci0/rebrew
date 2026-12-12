@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TypedDict
 lazy import hashlib
 lazy import json
@@ -199,6 +200,14 @@ def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
     try:
         info = load_binary(binary)
     except OSError, ValueError:
+        # WARNING, not DEBUG (dropped by default): an unreadable binary must
+        # not read as "no call targets", or a generated-name refusal is
+        # silently skipped. The False answer stands (fail closed below).
+        logging.getLogger(__name__).warning(
+            "call-target scan failed for %s; treating as no call targets",
+            binary,
+            exc_info=True,
+        )
         return None
     arch_str = str(info.arch)
     if not arch_str.startswith("x86"):

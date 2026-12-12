@@ -1492,3 +1492,27 @@ class TestMarkerlessSplit:
         assert "int _foo(void) { return 2; }" in body
         assert "int foo(void)" not in body
         assert "int foo(void) { return 3; }" in src.read_text(encoding="utf-8")
+
+
+class TestUnreadableBackupWarns:
+    def test_unreadable_backup_warns_not_silent(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An unreadable ``.bak`` must warn, not read as "defines nothing".
+
+        Silence would divert an already-split rerun into the wrong error
+        ("Source file not found") with no hint the backup was unreadable.
+        """
+        import logging
+
+        from rebrew.source.split import _defines_function
+
+        bak = tmp_path / "multi.c.bak"
+        bak.write_bytes(b"int func_a(void) { return 1; }\n")
+        bak.chmod(0)
+        try:
+            with caplog.at_level(logging.WARNING, logger="rebrew.source.split"):
+                assert not _defines_function(bak, {"func_a"})
+        finally:
+            bak.chmod(0o644)
+        assert "could not read split backup" in caplog.text

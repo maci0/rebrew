@@ -432,6 +432,14 @@ def lazy_metadata_entries(cfg: Any, filepath: Path) -> dict[tuple[str, int], dic
         directory = resolve_metadata_dir(cfg.metadata_dir if cfg else filepath.parent)
         return load_metadata(directory, deepcopy=False)
     except OSError, ValueError:
+        # WARNING, not DEBUG (dropped by default): lint treating unreadable
+        # metadata as empty would silently skip every metadata rule for the
+        # file. The None answer stands; callers already handle it.
+        log.warning(
+            "metadata rows unavailable for %s; lint rules needing metadata skipped",
+            filepath,
+            exc_info=True,
+        )
         return None
 
 

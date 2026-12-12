@@ -164,3 +164,28 @@ class TestLintStoreCacheWriteFailure:
         with caplog.at_level("DEBUG"):
             _save_cached_store_lint(path, _Store(), ["w031"], ["w034"])
         assert "lint store cache write skipped" in caplog.text
+
+
+class TestLazyMetadataEntriesWarns:
+    def test_unreadable_metadata_warns_not_silent(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Unreadable metadata must warn, not read as an empty row set.
+
+        Silence would let a lint run skip every metadata rule for the file
+        with no hint why.
+        """
+        import logging
+        from types import SimpleNamespace
+
+        from rebrew.lint.source_rules import lazy_metadata_entries
+
+        cfg = SimpleNamespace(metadata_dir=tmp_path / "absent-meta")
+        # A missing directory is a legitimately empty store ({}), so force
+        # the unreadable path: a ``metadata_dir`` that is a file, not a dir.
+        blocker = tmp_path / "blocker"
+        blocker.write_text("not a directory")
+        cfg = SimpleNamespace(metadata_dir=blocker)
+        with caplog.at_level(logging.WARNING, logger="rebrew.lint.source_rules"):
+            assert lazy_metadata_entries(cfg, tmp_path / "x.c") is None
+        assert "metadata rows unavailable" in caplog.text
