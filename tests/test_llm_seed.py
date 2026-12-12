@@ -1615,14 +1615,14 @@ class TestSeedCache:
         claim_lock = threading.Lock()
         real_claim = rebrew.matching.llm_seed._claim_seed_request
 
-        def _claim_counting(key: str) -> bool | None:
+        def _claim_counting(key: str, clock=None) -> bool | None:  # type: ignore[no-untyped-def]
             nonlocal claim_calls
             with claim_lock:
                 claim_calls += 1
                 is_second = claim_calls == 2
             if is_second:
                 second_at_gate.set()
-            return real_claim(key)
+            return real_claim(key, clock)
 
         monkeypatch.setattr(rebrew.matching.llm_seed, "_claim_seed_request", _claim_counting)
 
@@ -1665,14 +1665,14 @@ class TestSeedCache:
         claim_lock = threading.Lock()
         real_claim = rebrew.matching.llm_seed._claim_seed_request
 
-        def _claim_counting(key: str) -> bool | None:
+        def _claim_counting(key: str, clock=None) -> bool | None:  # type: ignore[no-untyped-def]
             nonlocal claim_calls
             with claim_lock:
                 claim_calls += 1
                 is_second = claim_calls == 2
             if is_second:
                 second_at_gate.set()
-            return real_claim(key)
+            return real_claim(key, clock)
 
         monkeypatch.setattr(rebrew.matching.llm_seed, "_claim_seed_request", _claim_counting)
 
@@ -1914,6 +1914,41 @@ class TestSeedUsage:
         assert usage.prompt_version == _PROMPT_VERSION
         assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (11, 22, 33)
         assert usage.duration_s >= 0.0 and math.isfinite(usage.duration_s)
+
+    def test_virtual_clock_makes_duration_replayable(self) -> None:
+        """Two replays under one virtual clock record byte-identical durations.
+
+        A clock advancing 5s inside the request yields duration_s == 5.0 on
+        both runs; the wall clock made each replay's summary differ.
+        """
+        payload = {
+            "choices": [{"message": {"content": "```c\nint f(void) { return 0; }\n```"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }
+        durations: list[float] = []
+        for _ in range(2):
+            rebrew.matching.llm_seed._seed_cache.clear()
+            rebrew.matching.llm_seed._usage_tls.value = None
+            counter = [0]
+
+            def clock(counter=counter) -> float:  # bind per-run counter
+                counter[0] += 1
+                # Reads in order: claim deadline, _started, _send_seeds
+                # started, _request t0, body check, duration. Jump last.
+                return 100.0 if counter[0] <= 5 else 105.0
+
+            seeds = request_seeds(
+                _cfg("https://llm/v1"),
+                "int f(void){return 0;}",
+                client=_FakeClient(payload),
+                clock=clock,
+                sleep=lambda _s: None,
+            )
+            assert seeds
+            usage = seed_usage_total()
+            assert usage is not None
+            durations.append(usage.duration_s)
+        assert durations == [5.0, 5.0]
 
     def test_recorded_even_when_no_seed_survives_the_c_gate(self) -> None:
         client = _FakeClient(
@@ -2519,6 +2554,19 @@ class TestLoadResponseJson:
         resp = _FakeResponse(payload)
         assert _load_response_json(resp, deadline_s=time.monotonic() + 60.0) == payload
 
+    def test_virtual_clock_deadline_read_in_virtual_units(self) -> None:
+        """A replay's deadline is compared against its own clock, not the wall.
+
+        Deadline 90 on a clock frozen at 0 must load; the same deadline read
+        against the real monotonic clock (>>90) would abort every chunk.
+        """
+        payload = {"choices": [{"message": {"content": "ok"}}]}
+        resp = _FakeResponse(payload)
+        assert _load_response_json(resp, deadline_s=90.0, clock=lambda: 0.0) == payload
+        resp = _FakeResponse(payload)
+        with pytest.raises(TimeoutError, match="time budget"):
+            _load_response_json(resp, deadline_s=90.0, clock=lambda: 91.0)
+
     def test_underlying_response_closed_on_every_path(self) -> None:
         """read_capped_body closes the adapter; it must forward to the real response."""
 
@@ -2564,9 +2612,15 @@ class TestRequestDeadline:
             ) -> Generator[_FakeResponse]:
                 real_load = rebrew.matching.llm_seed._load_response_json
 
-                def _record(resp: object, *, deadline_s: float | None = None) -> object:
+                def _record(
+                    resp: object,
+                    *,
+                    deadline_s: float | None = None,
+                    clock: object = None,
+                ) -> object:
                     seen["deadline_s"] = deadline_s
-                    return real_load(resp, deadline_s=deadline_s)
+                    seen["clock"] = clock
+                    return real_load(resp, deadline_s=deadline_s, clock=clock)
 
                 monkeypatch.setattr(rebrew.matching.llm_seed, "_load_response_json", _record)
                 with super().stream(
@@ -2581,6 +2635,7 @@ class TestRequestDeadline:
         deadline = seen["deadline_s"]
         assert deadline is not None
         assert before + 599.0 <= deadline <= time.monotonic() + 600.0
+        assert seen["clock"] is not None
 
 
 class TestMatchGlue:
@@ -2605,11 +2660,14 @@ class TestMatchGlue:
             def close(self) -> None:
                 return None
 
+        clock_calls: dict[str, object] = {}
+
+        def _fake_seeds(cfg, source, *, clock=None, **_kw) -> list[str]:  # type: ignore[no-untyped-def]
+            clock_calls["clock"] = clock
+            return ["int f(void) { return 42; }"]
+
         monkeypatch.setattr(match_mod, "BinaryMatchingGA", _FakeGA)
-        monkeypatch.setattr(
-            "rebrew.matching.llm_seed.request_seeds",
-            lambda cfg, source: ["int f(void) { return 42; }"],
-        )
+        monkeypatch.setattr("rebrew.matching.llm_seed.request_seeds", _fake_seeds)
 
         p = NS(
             cfg=NS(
@@ -2632,6 +2690,10 @@ class TestMatchGlue:
             va_int=0x1000,
             target_size=5,
         )
+
+        def virtual() -> float:
+            return 0.0
+
         match_mod.run_single_ga(
             p,
             str(tmp_path / "out"),
@@ -2646,8 +2708,10 @@ class TestMatchGlue:
             None,
             False,
             llm_seed=True,
+            clock=virtual,
         )
         assert "int f(void) { return 42; }" in captured["extra_seeds"]
+        assert clock_calls["clock"] is virtual
 
     def test_llm_seeded_run_reports_the_billed_cost(
         self, tmp_path: Path, monkeypatch, capsys
@@ -2673,7 +2737,7 @@ class TestMatchGlue:
         monkeypatch.setattr(match_mod, "BinaryMatchingGA", _FakeGA)
         monkeypatch.setattr(
             "rebrew.matching.llm_seed.request_seeds",
-            lambda cfg, source: ["int f(void) { return 42; }"],
+            lambda cfg, source, *, clock=None: ["int f(void) { return 42; }"],
         )
         monkeypatch.setattr(
             "rebrew.matching.llm_seed.seed_usage_total",

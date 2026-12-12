@@ -151,9 +151,11 @@ def run_single_ga(
 ) -> None:
     """Run the full GA matching engine for a single source file.
 
-    *clock* is the time source the GA loop reads (the default is the wall
-    clock), so an injected virtual clock makes ``elapsed_sec`` and the
-    generation count a function of the seed alone.  Without an injected
+    *clock* is the time source the GA loop and LLM seeding read (the
+    default is the real monotonic clock), so an injected virtual clock
+    makes ``elapsed_sec``, the generation count, and every LLM retry /
+    deadline decision and recorded duration a function of the seed alone.
+    Without an injected
     clock, ``elapsed_sec`` is the measured duration, also under
     ``SOURCE_DATE_EPOCH`` (a duration does not depend on the epoch), so a
     seed + epoch replay matches the JSON payload in every field but
@@ -235,7 +237,7 @@ def run_single_ga(
                 )
                 console.print("\n[dim]Dry run: prompt only — no LLM request and no GA run.[/dim]")
                 return
-            llm_snippets = request_seeds(p.cfg, p.seed_src)
+            llm_snippets = request_seeds(p.cfg, p.seed_src, clock=clock)
             if llm_snippets:
                 console.print(
                     f"[dim]LLM seeding:[/dim] {len(llm_snippets)} valid alternative "

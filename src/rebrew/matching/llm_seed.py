@@ -1225,7 +1225,7 @@ def _cached_seeds(key: str) -> list[str] | None:
         return list(cached) if cached is not None else None
 
 
-def _claim_seed_request(key: str) -> bool | None:
+def _claim_seed_request(key: str, clock: Callable[[], float] | None = None) -> bool | None:
     """Become the one caller that asks the endpoint for *key*.
 
     Returns True after publishing this caller's in-flight event, False when a
@@ -1238,7 +1238,8 @@ def _claim_seed_request(key: str) -> bool | None:
     event is set the next caller may retry.  A terminal outcome that may have
     been billed is cached, including an empty list, and every waiter reuses it.
     """
-    deadline = time.monotonic() + _request_timeout() * 2 + _SINGLEFLIGHT_HEADROOM_S
+    now = clock if clock is not None else time.monotonic
+    deadline = now() + _request_timeout() * 2 + _SINGLEFLIGHT_HEADROOM_S
     while True:
         with _cache_lock:
             if key in _seed_cache:
@@ -1247,7 +1248,7 @@ def _claim_seed_request(key: str) -> bool | None:
             if event is None:
                 _seed_inflight[key] = threading.Event()
                 return True
-        remaining = deadline - time.monotonic()
+        remaining = deadline - now()
         if remaining <= 0:
             return None
         event.wait(timeout=remaining)
@@ -1339,7 +1340,13 @@ def _warn_on_substituted_model(served: Any, requested: str) -> None:
 class _CappedStreamAdapter:
     """Adapt an HTTP response for :func:`read_capped_body` with a monotonic deadline."""
 
-    def __init__(self, resp: Any, deadline_s: float | None) -> None:
+    def __init__(
+        self,
+        resp: Any,
+        deadline_s: float | None,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._clock = clock if clock is not None else time.monotonic
         raw_headers = getattr(resp, "headers", None) or {}
         cl_raw = (
             raw_headers.get("content-length") or raw_headers.get("Content-Length")
@@ -1354,7 +1361,7 @@ class _CappedStreamAdapter:
 
     def iter_bytes(self) -> Iterator[bytes]:
         for chunk in self._resp.iter_bytes():
-            if self._deadline_s is not None and time.monotonic() > self._deadline_s:
+            if self._deadline_s is not None and self._clock() > self._deadline_s:
                 raise TimeoutError("LLM response body exceeded the per-request time budget")
             if not isinstance(chunk, bytes):
                 raise TypeError(f"LLM response chunk must be bytes, not {type(chunk).__name__}")
@@ -1371,7 +1378,9 @@ class _CappedStreamAdapter:
                 close()
 
 
-def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
+def _load_response_json(
+    resp: Any, *, deadline_s: float | None = None, clock: Callable[[], float] | None = None
+) -> Any:
     """Parse the HTTP body with a hard size ceiling before ``json.loads``.
 
     An unbounded provider payload would otherwise allocate and parse first,
@@ -1379,12 +1388,15 @@ def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
     The body is capped while streaming, so a hostile or buggy endpoint cannot
     buffer megabytes before the size check runs.
 
-    *deadline_s* is a :func:`time.monotonic` instant checked after each
-    received chunk. This limits streaming that would otherwise keep resetting
-    the per-operation timeout. A blocking read can overshoot the deadline.
-    Direct callers with a body already in hand may omit it.
+    *deadline_s* is a :func:`time.monotonic` instant (in *clock*'s units)
+    checked after each received chunk. This limits streaming that would
+    otherwise keep resetting the per-operation timeout. A blocking read can
+    overshoot the deadline. Direct callers with a body already in hand may
+    omit it. *clock* defaults to :func:`time.monotonic`; a replay passes
+    its virtual clock so the deadline is read in the same units it was
+    stamped in.
     """
-    adapter = _CappedStreamAdapter(resp, deadline_s)
+    adapter = _CappedStreamAdapter(resp, deadline_s, clock)
     content = read_capped_body(cast("httpx.Response", adapter), _MAX_HTTP_BODY_BYTES)
     if content is None:
         cl_raw = adapter.headers.get("content-length", "")
@@ -1434,6 +1446,7 @@ def _request(
     *,
     model: str = _DEFAULT_MODEL,
     billed_ceiling: int,
+    clock: Callable[[], float] | None = None,
 ) -> list[str]:
     """POST the prompt and return validated C seeds.
 
@@ -1443,6 +1456,10 @@ def _request(
 
     Raises on HTTP/parse failure — the no-raise guarantee for the GA is
     enforced by the caller :func:`request_seeds`.
+
+    *clock* (default :func:`time.monotonic`) stamps the body deadline and
+    the recorded ``duration_s``, so a replayed seed reads both in virtual
+    time instead of the wall clock.
     """
     headers = {"Content-Type": "application/json"}
     if conf.get("api_key"):
@@ -1459,15 +1476,16 @@ def _request(
         # Token SSE is off; client.stream only caps the HTTP body byte size.
         "stream": False,
     }
-    t0 = time.monotonic()
+    now = clock if clock is not None else time.monotonic
+    t0 = now()
     timeout = _request_timeout()
     with client.stream(
         "POST", conf["endpoint"], json=payload, headers=headers, timeout=timeout
     ) as resp:
         resp.raise_for_status()
         # Check elapsed time between chunks because each read has its own timeout.
-        data = _load_response_json(resp, deadline_s=t0 + timeout)
-    duration_s = time.monotonic() - t0
+        data = _load_response_json(resp, deadline_s=t0 + timeout, clock=now)
+    duration_s = now() - t0
     _warn_on_substituted_model(data.get("model") if isinstance(data, dict) else None, model)
     text = _parse_response(data)
     # Drop whitespace-insensitive repeats: duplicates waste population slots.
@@ -1558,7 +1576,14 @@ def _send_seeds(
         )
         with cm as http:
             return _request(
-                http, conf, source, count, expect, model=model, billed_ceiling=billed_ceiling
+                http,
+                conf,
+                source,
+                count,
+                expect,
+                model=model,
+                billed_ceiling=billed_ceiling,
+                clock=now,
             )
 
     def _should_retry(exc: BaseException) -> bool:
@@ -1589,7 +1614,13 @@ def _send_seeds(
 
 
 def request_seeds(
-    cfg: Any, source: str, count: int = _DEFAULT_COUNT, *, client: Any | None = None
+    cfg: Any,
+    source: str,
+    count: int = _DEFAULT_COUNT,
+    *,
+    client: Any | None = None,
+    clock: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> list[str]:
     """Ask the configured LLM for alternative C implementations of *source*.
 
@@ -1616,6 +1647,11 @@ def request_seeds(
     (``REBREW_LLM_MAX_TOKENS``). Token estimates are reserved atomically so
     parallel workers cannot reuse the same headroom. Reported usage is charged
     as-is and can exceed the estimate and the configured token budget.
+
+    *clock* / *sleep* (defaults :func:`time.monotonic` / :func:`time.sleep`)
+    drive every deadline, retry window, singleflight wait, and recorded
+    duration, so a replayed seed bounded by virtual time makes the same
+    retry/deadline decisions and reports the same ``duration_s``.
     """
     try:
         conf = llm_config(cfg)
@@ -1661,13 +1697,13 @@ def request_seeds(
         # once.  False means a terminal outcome is cached; None means this
         # waiter's bounded wait expired, so returning no seeds is safer than
         # becoming a second sender for a prompt the leader may have billed.
-        claim = _claim_seed_request(key)
+        claim = _claim_seed_request(key, clock)
         if claim is None:
             return []
         if claim:
             break
     try:
-        return _request_seed_answer(conf, model, source, count, expect, key, client)
+        return _request_seed_answer(conf, model, source, count, expect, key, client, clock, sleep)
     finally:
         _finish_seed_request(key)
 
@@ -1680,6 +1716,8 @@ def _request_seed_answer(
     expect: tuple[str, str],
     key: str,
     client: Any | None,
+    clock: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> list[str]:
     """Send one request for *key* and cache seeds or an empty, potentially billed terminal outcome."""
     # Reserve an estimated cost before sending; cached prompts never reach here.
@@ -1704,9 +1742,12 @@ def _request_seed_answer(
             _max_requests(),
         )
         return []
-    _started = time.monotonic()
+    now = clock if clock is not None else time.monotonic
+    _started = now()
     try:
-        seeds = _send_seeds(client, conf, source, count, expect, model, billed_ceiling)
+        seeds = _send_seeds(
+            client, conf, source, count, expect, model, billed_ceiling, sleep=sleep, clock=now
+        )
     except Exception as exc:  # LLM availability must never break the GA
         if never_sent(exc):
             # Every connect-stage attempt failed before the prompt left the
@@ -1717,7 +1758,7 @@ def _request_seed_answer(
             # The provider may already have billed this request.  Record the
             # uncertain spend and retain the empty terminal outcome so a rerun
             # or a singleflight waiter cannot buy the same prompt again.
-            _record_attempt(model, time.monotonic() - _started, billed_ceiling=billed_ceiling)
+            _record_attempt(model, now() - _started, billed_ceiling=billed_ceiling)
             _cache_seeds(key, [])
         # --seed-llm was requested; warn so a misconfigured endpoint/key is
         # not hidden (still return []: the GA runs unchanged).
