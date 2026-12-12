@@ -40,7 +40,7 @@ from types import MappingProxyType
 TOKENS = MappingProxyType(
     {
         # text
-        "ink": "#2a201a",
+        "ink": "#251814",
         "muted": "#3b322b",
         "faint": "#544940",
         "nav": "#cdc6bd",
@@ -53,7 +53,7 @@ TOKENS = MappingProxyType(
         # Busy veil under white loading text: .65 is the lightest alpha whose
         # composite over the lightest ground beneath it (surface white) still
         # clears 4.5:1 for that text (WCAG 1.4.3); .55 measured 3.7:1.
-        "veil": "rgba(42,32,26,.65)",
+        "veil": "rgba(37,24,20,.65)",
         "note-bg": "#fff7ed",
         # lines
         "line": "#767676",
