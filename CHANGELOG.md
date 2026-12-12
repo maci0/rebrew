@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.148.2] - 2026-12-12
+
 - **Fixed:** FLIRT reads Recondb schema 4 indexes alongside schema 3. Signature selection uses the current architecture recorded for each file.
 
 ## [6.148.1] - 2026-12-12
