@@ -27,6 +27,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import (
+    CONFLICTING_EXTERNS_KIND,
     EXPECTED_DIGEST_HELP,
     TargetOption,
     confirm_abort,
@@ -1125,7 +1126,7 @@ def _refuse_prototype_conflicts(conflicts: dict[str, list[str]], *, json_output:
         f"Cannot merge: conflicting extern/prototype declarations for {detail}. "
         "Nothing was written. Fix the declarations or merge with --consolidate.",
         json_mode=json_output,
-        kind="conflicting_externs",
+        kind=CONFLICTING_EXTERNS_KIND,
         hint="Fix one declaration per symbol, then rerun the dry run.",
     )
 

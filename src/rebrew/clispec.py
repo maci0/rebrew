@@ -19,6 +19,7 @@ lazy from rebrew.cli import (
     BINDING_CONFLICT_KIND,
     CACHE_STATS_FIELDS,
     COMPILER_NOT_OFFERED_KIND,
+    CONFLICTING_EXTERNS_KIND,
     DECOMPILER_NOT_AVAILABLE_KIND,
     DECOMPME_CONTEXT_CHANGED_KIND,
     NO_COLOR_HELP,
@@ -398,6 +399,16 @@ def build_schema(
                 "exit_code": 2,
                 "retryable": False,
                 "description": "A confirmation prompt had no terminal. The hint names the bypass flag.",
+            },
+            {
+                "kind": CONFLICTING_EXTERNS_KIND,
+                "exit_code": 2,
+                "retryable": False,
+                "description": (
+                    "A plain source merge was refused because the merged output "
+                    "would carry incompatible prototype declarations for one "
+                    "symbol. Nothing was written."
+                ),
             },
             {
                 "kind": TTY_REQUIRED_KIND,

@@ -1098,6 +1098,11 @@ NO_FUNCTIONS_KIND = "no_functions"
 #: The JSON error kind of a command that cannot run without a terminal.
 TTY_REQUIRED_KIND = "tty_required"
 
+#: The ``error_exit`` kind of a plain ``source merge`` refused because the
+#: merged output would carry incompatible prototype declarations for one
+#: symbol; nothing was written.
+CONFLICTING_EXTERNS_KIND = "conflicting_externs"
+
 
 class CommandExit(typer.Exit):
     """The exit :func:`error_exit` raises: its JSON error *kind* and *message* ride along.
@@ -2800,6 +2805,7 @@ __all__ = [
     "CACHE_STATS_FIELDS",
     "CFLAGS_HELP",
     "COMPILER_NOT_OFFERED_KIND",
+    "CONFLICTING_EXTERNS_KIND",
     "CREATE_MISSING_HELP",
     "DECOMPILER_NOT_AVAILABLE_KIND",
     "DECOMPME_CONTEXT_CHANGED_KIND",

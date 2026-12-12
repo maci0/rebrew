@@ -26,7 +26,7 @@ lazy from typing import TYPE_CHECKING, Any
 lazy from rebrew import __version__, telemetry
 lazy from rebrew.binary.cfg_ged import ImageReader
 lazy from rebrew.call_progress import PROGRESS_FD_ENV, ProgressPipe
-lazy from rebrew.cli import EXIT_ERROR
+lazy from rebrew.cli import CONFLICTING_EXTERNS_KIND, EXIT_ERROR
 lazy from rebrew.compiler.compile import (
     current_remote_compiles,
 )
@@ -957,7 +957,7 @@ def run_intake(binary: Path, project: Path, target: str) -> dict[str, Any]:
 
 #: Child refusal kinds that refuse the caller's request (400 ``invalid-request``): clispec
 #: ``usage``, and ``source merge``'s conflicting declarations, which the person resolves.
-_REQUEST_REFUSAL_KINDS = frozenset({"usage", "conflicting_externs"})
+_REQUEST_REFUSAL_KINDS = frozenset({"usage", CONFLICTING_EXTERNS_KIND})
 
 
 def run_rebrew(
