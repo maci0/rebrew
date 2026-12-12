@@ -105,7 +105,11 @@ Operators control these trust boundaries.
   (`tracked_sandbox_paths` in `src/rebrew/compiler/dosbox.py`) are held out
   as live and untracked on release, while a hard-killed process's sandboxes
   leave no registry entry and revert to the mtime rule; a sweep failure is
-  logged at WARNING, not DEBUG.
+  logged at WARNING, not DEBUG. Since commit c3d207509 a broken live-sandbox
+  registry aborts the sweep with `OSError` and leaves the base unclaimed for
+  a retry instead of sweeping with an empty held-out set, and DOSBox sandbox
+  deletes (`remove_sandbox_tree` in `src/rebrew/compiler/dosbox.py`, also
+  `compiler/delphi16.py`) warn at WARNING when a tree survives deletion.
   Project sweeps in `.rebrew/climb` and `.rebrew/qualsweep` derive a confined
   prefix from the function's symbol. Eligibility uses the newest subtree
   mtime, a 24-hour age threshold (`STALE_TEMP_DIR_AGE_S` in
@@ -637,8 +641,13 @@ These are checked behaviors, not guarantees beyond their stated scope.
   Windows-spelled flag paths instead of rewriting the argv. `argv_operand`
   in `src/rebrew/utils.py` `./`-prefixes a dash-leading relative path
   reaching a host tool (rizin, kuna, objconv, llvm-pdbutil, 7z, diec,
-  `patch`) (commit 7237d6bde); container callers pass `--` before the
-  image/target, `make -q` gets `--` before its objects, and `ToolchainSpec`
+  `patch`, and since commit 583430851 the clang source operand in
+  `src/rebrew/source/dead_casts.py` `_clang_ast`) (commit 7237d6bde);
+  binary-derived label/comment/bookmark/C-definition text reaching the
+  ghidra-cli subprocess is refused outright when dash-led rather than
+  `./`-prefixed (`_op_to_args` in `src/rebrew/ghidra/cli_backend.py`,
+  commit 583430851; the `--comment-type` enum is operator-set);
+  container callers pass `--` before the image/target, `make -q` gets `--` before its objects, and `ToolchainSpec`
   in `src/rebrew/compiler/toolchain_spec.py` refuses a dash-leading
   toolchain image.
   `pe_runner_name` in `src/rebrew/config/env.py` recognizes `wine.exe` /
@@ -820,7 +829,23 @@ These are checked behaviors, not guarantees beyond their stated scope.
   reply-schema validator `reply_schema_error` in
   `src/rebrew/ops/replies.py`: malformed JSON, an unknown op name and
   too-deep nesting answer as a violation string, never an exception past
-  the refusal path, commit 5e61876a8), and `tests/fuzz_toolchain_detect.py`
+  the refusal path, commit 5e61876a8),
+  `tests/fuzz_ne_segment_loader.py` (NE segment loader `load_ne_segment`
+  in `src/rebrew/formats/ne_relocations.py`: documented `NeParseError`
+  only; seed corpus `tests/fixtures/ne_segment_loader/`, commit 9d98c9ea7),
+  `tests/fuzz_source_encoding.py` (`detect_source_encoding` in
+  `src/rebrew/utils.py`: returned name strict-decodes the exact input,
+  BOM+legacy payload included; seed corpus
+  `tests/fixtures/source_encoding/`, commit 9d98c9ea7),
+  `tests/fuzz_binary_loader.py` (unified `load_binary` sniff-and-dispatch,
+  commit c68c18757), `tests/fuzz_flirt_sig.py` (FLIRT `.sig`/`.pat`
+  parser, commit dd4bd4b31), `tests/fuzz_metadata_sqlite.py` (isolated
+  metadata SQLite reader, commit d8b7aa527),
+  `tests/fuzz_pascal_syntax.py` (Delphi scanner + anchor binder, commit
+  a0905a563), `tests/fuzz_resource.py` / `tests/fuzz_skills_frontmatter.py`
+  (PE `.rsrc` extraction; SKILL.md frontmatter, commit dbade27a4), and
+  `tests/fuzz_review_fixes.py` (review-fix tidy/patch proposals, commit
+  d2f0ded1d). `tests/fuzz_toolchain_detect.py`
   (whole-file toolchain detection `detect_toolchain` in
   `src/rebrew/toolchain_detect/__init__.py`: crafted headers keep the documented
   never-raises verdict and answer identically on re-detection, commit
