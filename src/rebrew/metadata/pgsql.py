@@ -203,8 +203,13 @@ _PRIOR_REVISION_CHECKS = (("rebrew_metadata_documents_pre_cap_revision_check", "
 _PRIOR_CONTENT_CHECKS = (
     ("rebrew_metadata_documents_pre_empty_content_check", "typeof(content) = 'text'"),
 )
+# ``attgenerated`` pins the digest column as server-computed: a plain
+# ``content_sha256 TEXT`` column has the same name/type/notnull tuple, and
+# without it ``_present`` would accept a table where the writers (which
+# never name the column) leave it NULL and a hand UPDATE can pair content
+# with a decoy digest the readers then trust as the generated one.
 _COLUMNS_SQL = (
-    "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute "
+    "SELECT attname, format_type(atttypid, atttypmod), attnotnull, attgenerated FROM pg_attribute "
     "WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped "
     "ORDER BY attnum"
 )
@@ -677,8 +682,9 @@ class PgsqlStore:
         added under the same name in the same transaction.  A CHECK under
         one of these names with any other definition is drift this upgrade
         does not own, and is refused.  Missing ``DEFAULT 1`` values on
-        ``revision``/``schema_version`` are restored, and the indexes are
-        ensured (see :func:`_ensure_prefix_index`).
+        ``revision``/``schema_version`` are restored, a plain (non-generated)
+        ``content_sha256`` column is replaced by the generated one, and the
+        indexes are ensured (see :func:`_ensure_prefix_index`).
         """
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (_DDL_LOCK,))
         try:
@@ -690,6 +696,19 @@ class PgsqlStore:
             # a table predating it gains it in place; the server computes
             # every existing row's value from its own content, so no row
             # can fail it. IF NOT EXISTS keeps a current table a no-op.
+            # A plain (non-generated) digest column is drift ``_present``
+            # refuses: drop and re-add it generated, which loses nothing --
+            # its values are recomputable from ``content`` and the server
+            # recomputes them. CASCADE drops the path-tail indexes that
+            # INCLUDE it; ``_ensure_prefix_index`` below recreates them.
+            digest_generated = {
+                str(name): str(generated)
+                for name, _type, _notnull, generated in connection.execute(
+                    _COLUMNS_SQL, (_TABLE,)
+                ).fetchall()
+            }
+            if digest_generated.get("content_sha256", "s") != "s":
+                connection.execute(f"ALTER TABLE {_TABLE} DROP COLUMN content_sha256 CASCADE")
             connection.execute(
                 f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS content_sha256 "
                 f"TEXT GENERATED ALWAYS AS ({_SHA256_GENERATED}) STORED"

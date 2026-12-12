@@ -648,12 +648,12 @@ class _FakeCatalog:
                 words[5],
                 {
                     "columns": [
-                        ("project", "text", True),
-                        ("path", "text", True),
-                        ("content", "text", True),
-                        ("revision", "bigint", True),
-                        ("schema_version", "integer", True),
-                        ("content_sha256", "text", False),
+                        ("project", "text", True, ""),
+                        ("path", "text", True, ""),
+                        ("content", "text", True, ""),
+                        ("revision", "bigint", True, ""),
+                        ("schema_version", "integer", True, ""),
+                        ("content_sha256", "text", False, "s"),
                     ],
                     "defaults": {"revision": "1", "schema_version": "1"},
                     "pk": ["project", "path"],
@@ -674,7 +674,7 @@ class _FakeCatalog:
             table["indexes"].setdefault(index_name, (unique, sql.split(words[offset], 1)[1]))
             return _Rows([])
         if sql.startswith("DROP INDEX IF EXISTS public."):
-            del self.public()["indexes"][words[4].removeprefix("public.")]
+            self.public()["indexes"].pop(words[4].removeprefix("public."), None)
             return _Rows([])
         if sql.startswith("DROP TABLE "):
             del self.tables[words[2]]
@@ -692,10 +692,16 @@ class _FakeCatalog:
                 del table["checks"][words[5]]
             elif words[3:5] == ["VALIDATE", "CONSTRAINT"]:
                 table["checks"][words[5]][1] = True
+            elif words[3:5] == ["DROP", "COLUMN"]:
+                table["columns"] = [c for c in table["columns"] if c[0] != words[5]]
+                if sql.endswith("CASCADE"):
+                    for index in [n for n, s in table["indexes"].items() if words[5] in s[1]]:
+                        del table["indexes"][index]
             elif words[3:6] == ["ADD", "COLUMN", "IF"]:
                 # ADD COLUMN IF NOT EXISTS <name> ...: a no-op when present.
+                # The only column this store adds is the generated digest.
                 if all(c[0] != words[8] for c in table["columns"]):
-                    table["columns"].append((words[8], "text", False))
+                    table["columns"].append((words[8], "text", False, "s"))
             else:
                 raise AssertionError(sql)
             return _Rows([])
@@ -800,13 +806,27 @@ _DRIFTS = [
     pytest.param(lambda t: t.update(pk=["path", "project"]), False, id="primary-key-order"),
     pytest.param(lambda t: t.update(pk_valid=False), False, id="invalid-primary-key"),
     pytest.param(lambda t: t["defaults"].pop("revision"), True, id="missing-revision-default"),
-    pytest.param(lambda t: t["columns"].append(("extra", "text", False)), False, id="extra-column"),
+    pytest.param(
+        lambda t: t["columns"].append(("extra", "text", False, "")), False, id="extra-column"
+    ),
     # A table predating the stored generated digest column: readers refuse
     # it (exact-shape parity), a writer adds it in place.
     pytest.param(
-        lambda t: t["columns"].pop(t["columns"].index(("content_sha256", "text", False))),
+        lambda t: t["columns"].pop(t["columns"].index(("content_sha256", "text", False, "s"))),
         True,
         id="missing-digest-column",
+    ),
+    # A hand-made plain digest column: same name/type/notnull as the
+    # generated one, so only ``attgenerated`` distinguishes it. Readers
+    # refuse it; a writer replaces it generated (values recomputed
+    # from ``content``; the CASCADE rebuilds the tail indexes).
+    pytest.param(
+        lambda t: t["columns"].__setitem__(
+            t["columns"].index(("content_sha256", "text", False, "s")),
+            ("content_sha256", "text", False, ""),
+        ),
+        True,
+        id="plain-digest-column",
     ),
 ]
 
