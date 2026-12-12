@@ -177,7 +177,10 @@ def _i386_function_starts(
                     base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
                     is_call = base_mnem in ("call", "lcall")
                     if is_call:
-                        if in_place and op_str and (op_str.startswith("0x") or op_str[0].isdigit()):
+                        if in_place and op_str and (
+                            op_str.startswith("0x")
+                            or (op_str[0].isascii() and op_str[0].isdigit())
+                        ):
                             try:
                                 target = int(op_str, 0)
                             except ValueError:
@@ -193,7 +196,10 @@ def _i386_function_starts(
                                 or base_mnem.startswith("loop")
                                 or base_mnem == "ljmp"
                             )
-                            and (op_str.startswith("0x") or op_str[0].isdigit())
+                            and (
+                                op_str.startswith("0x")
+                                or (op_str[0].isascii() and op_str[0].isdigit())
+                            )
                         ):
                             try:
                                 target = int(op_str, 0)

@@ -271,7 +271,13 @@ def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
                 # ``0x``); the NumPy prefilter already matches those VAs as
                 # integers, so the verify pass must parse the same forms or
                 # a low call target that passed the lane hint is dropped.
-                if mnem == "call" and op_str and (op_str.startswith("0x") or op_str[0].isdigit()):
+                # ASCII digit only: Arabic-Indic digits parse under int()
+                # to a phantom target Capstone never printed (same guard as
+                # binary.analysis reachable code).
+                if mnem == "call" and op_str and (
+                    op_str.startswith("0x")
+                    or (op_str[0].isascii() and op_str[0].isdigit())
+                ):
                     try:
                         target = int(op_str, 0) & addr_mask
                     except ValueError:

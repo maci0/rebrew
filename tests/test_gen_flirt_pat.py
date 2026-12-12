@@ -355,6 +355,50 @@ class TestElfFixupWidth:
         assert _elf_fixup_width(self._reloc("X86_64_RELATIVE", float("nan"))) == 4
 
 
+class TestI386FunctionStartsNonAsciiTarget:
+    """Non-ASCII-digit branch/call operands must not admit phantom targets.
+
+    Same guard as ``binary.analysis``: ``int("٥", 0) == 5`` and
+    ``"٥".isdigit()`` is true, but Capstone never prints Arabic-Indic
+    digits, so offset 5 is not called/reached by such an operand.
+    """
+
+    def _starts(
+        self, monkeypatch: pytest.MonkeyPatch, insns: list[tuple[int, int, str, str]]
+    ) -> set[int]:
+        from rebrew.library.gen_flirt_pat import _i386_function_starts
+
+        class _StubMd:
+            def disasm_lite(self, data: Any, addr: int) -> Any:
+                yield from (i for i in insns if addr <= i[0] < addr + len(data))
+
+        monkeypatch.setattr(
+            "rebrew.formats.binary_loader.capstone_handle", lambda *a, **k: _StubMd()
+        )
+        # Candidates: 0 (external, always a start) and 5 (static label).
+        # Offset 5 starts only if reached/called from 0's code; the stub
+        # yields exactly the insns at the given addrs on every descend pass,
+        # so a phantom target 5 makes 5 called/reached.
+        return _i386_function_starts(0, b"\x90" * 10, [(0, True), (5, False)], set(), {}, {})
+
+    def test_call_arabic_digit_does_not_call(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Fall-through reaches 5 (insn at 5 is yielded along the way), so a
+        # genuine call to 5 would make it a start and no call leaves it a
+        # reached, unstarted label inside function 0.
+        starts = self._starts(
+            monkeypatch, [(0, 5, "call", "\u0665"), (5, 1, "ret", "")]
+        )
+        assert starts == {0}
+
+    def test_jmp_arabic_digit_does_not_reach(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A genuine jmp to 5 would reach it (no start); the phantom operand
+        # must leave 5 unreached, hence its own start.
+        starts = self._starts(
+            monkeypatch, [(0, 2, "jmp", "\u0665"), (5, 1, "ret", "")]
+        )
+        assert starts == {0, 5}
+
+
 class TestBytesToPatLine:
     """Tests for bytes_to_pat_line()."""
 

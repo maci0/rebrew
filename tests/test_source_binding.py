@@ -747,6 +747,42 @@ class TestRebindRejectingControls:
         monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
         assert not _is_call_target(Path("x.exe"), 0x403000)
 
+    def test_non_ascii_digit_call_target_is_not_a_call(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Arabic-Indic digits parse under ``int()`` to a phantom target.
+
+        Same guard as ``binary.analysis`` reachable code: ``"٥".isdigit()``
+        is true and ``int("٥", 0) == 5``, but Capstone never prints
+        non-ASCII digits, so VA 5 must not read as call-proven.
+        """
+        from types import SimpleNamespace
+
+        import rebrew.utils as utils
+        from rebrew.source.binding import _is_call_target
+
+        va = 0x401000
+        code = b"\xe8\x00\x00\x00\x00\xc3"
+        text = SimpleNamespace(
+            name=".text",
+            va=va,
+            size=len(code),
+            file_offset=0,
+            raw_size=len(code),
+            is_code_section=True,
+        )
+        info = SimpleNamespace(arch="x86_32", sections={".text": text}, data=code)
+        monkeypatch.setattr("rebrew.formats.binary_loader.load_binary", lambda path: info)
+        monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
+        monkeypatch.setattr(utils, "_NUMPY_MOD", None)
+
+        class _StubMd:
+            def disasm_lite(self, _data: Any, _addr: int) -> Any:
+                yield (va, 5, "call", "\u0665")
+
+        monkeypatch.setattr("rebrew.binary.analysis.capstone_handle", lambda *a, **k: _StubMd())
+        assert not _is_call_target(Path("x.exe"), 5)
+
     def test_undiscoverable_destination_is_rejected(self, tmp_path: Path) -> None:
         from rebrew.source.binding import app
 
