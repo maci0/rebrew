@@ -56,3 +56,10 @@ Makefile text eol=lf
 # Length-prefixed http_body fuzz seeds (selector byte + drawn body): a CRLF
 # checkout or text normalization would rewrite the drawn bytes.
 tests/fixtures/http_body/* binary
+# NUL-bearing fixtures whose LF bytes a CRLF checkout would expand if the
+# text=auto sniff ever missed them (NUL past the sniff window, heuristic
+# change): the .eh_frame section dump, the qualified-name NUL Pascal seed,
+# and the garbage-YAML seed.
+tests/fixtures/eh_frame/x86_64.eh_frame binary
+tests/fixtures/pascal_syntax/qualified_name_nul.pas binary
+tests/fixtures/review_fixes/garbage.yaml binary

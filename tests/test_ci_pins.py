@@ -570,6 +570,52 @@ def _lock_resembl_version() -> str:
 
 
 class TestCiPins:
+    def test_nul_bearing_fixtures_are_pinned_binary_in_gitattributes(self) -> None:
+        """A NUL-bearing fixture must not rely on the ``text=auto`` sniff.
+
+        Git sniffs text vs binary from the first 8000 bytes; a CRLF checkout
+        (``core.autocrlf=true`` on Windows) expands bare LF bytes in any file
+        it reads as text, corrupting byte-exact seeds. Three committed
+        fixtures carry NULs plus LFs (the .eh_frame section dump, the
+        qualified-name NUL Pascal seed, the garbage-YAML seed) and were
+        pinned ``binary`` individually. This scan keeps the next such
+        fixture from regressing to sniff-only coverage: every tracked file
+        with a NUL in its first 8000 bytes must match a ``binary`` pattern.
+        """
+        attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        patterns = [
+            line.split()[0]
+            for line in attributes.splitlines()
+            if line.strip() and not line.lstrip().startswith("#") and " binary" in line
+        ]
+        assert patterns, ".gitattributes must pin binary fixtures explicitly"
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout.split("\0")
+        unpinned: list[str] = []
+        for rel in tracked:
+            if not rel:
+                continue
+            path = ROOT / rel
+            try:
+                head = path.read_bytes()[:8000]
+            except OSError:
+                continue
+            if b"\x00" not in head:
+                continue
+            name = Path(rel).name
+            covered = any(
+                Path(rel).match(pattern) or name == pattern or rel.endswith("/" + pattern)
+                for pattern in patterns
+            )
+            # Directory patterns (``tests/fixtures/http_body/*``) match via
+            # Path.match above; extension patterns (``*.exe``) via name.
+            if not covered:
+                unpinned.append(rel)
+        assert unpinned == [], (
+            f"NUL-bearing tracked files not pinned binary in .gitattributes: {unpinned}"
+        )
+
     def test_uv_version_pinned_once(self) -> None:
         """One pin site (the composite action), mirrored by the Makefile."""
         assert _uv_env_defaults()["uv-version"] == _makefile_uv_version()
