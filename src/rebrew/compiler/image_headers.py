@@ -143,6 +143,11 @@ class ImageHeaders:
             # refuses to unlink under a bare rmtree.
             remove_tree(root)
         root.mkdir(parents=True, exist_ok=True)
+        # Resolved once outside the tar loop: root is fresh under temp.name,
+        # so its spelling cannot gain a symlink mid-extraction (entries are
+        # refused when a parent is a symlink). The per-entry checks below
+        # still resolve each destination parent against this fixed base.
+        resolved_root = root.resolve()
         manifest: dict[str, str] = {}
         directories: set[str] = set()
         try:
@@ -159,7 +164,7 @@ class ImageHeaders:
                             if dir_target.exists() and dir_target.is_symlink():
                                 raise ValueError("unsafe image header path")
                             dir_target.mkdir(parents=True, exist_ok=True)
-                            if not dir_target.resolve().is_relative_to(root.resolve()):
+                            if not dir_target.resolve().is_relative_to(resolved_root):
                                 raise ValueError("unsafe image header path")
                         continue
                     if not entry.isfile() or not path.parts or entry.size > 100_000_000:
@@ -182,7 +187,7 @@ class ImageHeaders:
                     # A hostile image can plant a symlink as a parent via a
                     # directory member's later alias; resolve before writing
                     # so the bytes cannot land outside the fresh tree.
-                    if not destination.parent.resolve().is_relative_to(root.resolve()):
+                    if not destination.parent.resolve().is_relative_to(resolved_root):
                         raise ValueError("unsafe image header path")
                     destination.write_bytes(data)
         except (OSError, tarfile.TarError) as exc:

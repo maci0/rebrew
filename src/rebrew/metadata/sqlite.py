@@ -4308,14 +4308,23 @@ def prune_backup_generations(
         # fills until the next backup fails.
         logger.warning("could not list backup generations in %s: %s", dest_dir, exc)
         return []
-    generations: list[Path] = [
+    # Resolve each kept candidate once: the exclusion test and the
+    # protected-set test below both compared resolved spellings, paying a
+    # filesystem walk per generation per test.
+
+    def _resolved(child: Path) -> Path:
+        try:
+            return child.resolve()
+        except OSError:
+            return child
+
+    candidates = [
         child
         for child in children
-        if child.name.startswith(prefix)
-        and child.is_dir()
-        and not child.is_symlink()
-        and exclude != child.resolve()
+        if child.name.startswith(prefix) and child.is_dir() and not child.is_symlink()
     ]
+    resolved_by_child = {child: _resolved(child) for child in candidates}
+    generations: list[Path] = [child for child in candidates if exclude != resolved_by_child[child]]
 
     def newest_first(path: Path) -> tuple[int, str]:
         try:
@@ -4356,8 +4365,8 @@ def prune_backup_generations(
                 break
             if _generation_usable(candidate):
                 keep_verified.append(candidate)
-    protected = {path.resolve() for path in keep_verified}
-    removable = [gen for gen in generations if gen.resolve() not in protected]
+    protected = {resolved_by_child[path] for path in keep_verified}
+    removable = [gen for gen in generations if resolved_by_child[gen] not in protected]
     removed: list[Path] = []
     for stale in reversed(removable):
 
