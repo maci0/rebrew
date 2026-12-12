@@ -220,6 +220,23 @@ endif
 # vary with extraction time instead of content.
 SOURCE_DATE_EPOCH ?= $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE git log -1 --pretty=%ct 2>/dev/null)
 override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
+# Fail loud at parse time on a set-but-invalid epoch: normalize_sdist.py and
+# generate_sbom.py already reject non-decimal / out-of-range values, but only
+# after `make build` has run the full uv build, and `verify-dist` would then
+# compare the same bad string on both sides and pass. Validate here (decimal,
+# 0..253402300799) so every target refuses before doing work.
+_SOURCE_DATE_EPOCH_STRIPPED := $(shell printf '%s' '$(SOURCE_DATE_EPOCH)' | sed 's/^0*//')
+_SOURCE_DATE_EPOCH_BAD := $(shell printf '%s' '$(SOURCE_DATE_EPOCH)' | tr -d '0123456789' | wc -c)
+ifneq ($(_SOURCE_DATE_EPOCH_BAD),0)
+$(error SOURCE_DATE_EPOCH must be decimal seconds in 0..253402300799, got '$(SOURCE_DATE_EPOCH)')
+endif
+ifneq ($(words $(SOURCE_DATE_EPOCH)),1)
+$(error SOURCE_DATE_EPOCH must be decimal seconds in 0..253402300799, got '$(SOURCE_DATE_EPOCH)')
+endif
+_SOURCE_DATE_EPOCH_GT := $(shell test '$(_SOURCE_DATE_EPOCH_STRIPPED)' -gt 253402300799 2>/dev/null && echo 1)
+ifneq ($(_SOURCE_DATE_EPOCH_GT),)
+$(error SOURCE_DATE_EPOCH must be decimal seconds in 0..253402300799, got '$(SOURCE_DATE_EPOCH)')
+endif
 
 # The tools/ helpers run on the pinned interpreter, never an ambient one.
 # `uv run --no-project` otherwise takes the first interpreter it discovers: an
@@ -2588,6 +2605,26 @@ verify-dist: require-dist ensure-uv
 	rustup_recorded_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
 	if [ -n "$$rustup_recorded_ver" ] && [ "$$rustup_recorded_ver" != n/a ] && [ "$$rustup_recorded_ver" != "$(RUSTUP_VERSION)" ]; then \
 	  echo "ERROR: rustup: buildinfo records $$rustup_recorded_ver, pin RUSTUP_VERSION=$(RUSTUP_VERSION)" >&2; exit 1; \
+	fi; \
+	rec rustc; \
+	rustc_recorded=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	if [ -n "$$rustc_recorded" ] && [ "$$rustc_recorded" != n/a ] && [ "$$rustc_recorded" != "$(RUST_VERSION)" ]; then \
+	  echo "ERROR: rustc: buildinfo records $$rustc_recorded, pin RUST_VERSION=$(RUST_VERSION)" >&2; exit 1; \
+	fi; \
+	rec cargo; \
+	cargo_recorded=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	if [ -n "$$cargo_recorded" ] && [ "$$cargo_recorded" != n/a ] && [ "$$cargo_recorded" != "$(RUST_VERSION)" ]; then \
+	  echo "ERROR: cargo: buildinfo records $$cargo_recorded, pin RUST_VERSION=$(RUST_VERSION)" >&2; exit 1; \
+	fi; \
+	rec maturin; \
+	maturin_recorded=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	if [ -n "$$maturin_recorded" ] && [ "$$maturin_recorded" != n/a ] && [ "$$maturin_recorded" != "$(MATURIN_VERSION)" ]; then \
+	  echo "ERROR: maturin: buildinfo records $$maturin_recorded, pin MATURIN_VERSION=$(MATURIN_VERSION)" >&2; exit 1; \
+	fi; \
+	rec python; \
+	python_recorded=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	if [ -n "$$python_recorded" ] && [ "$$python_recorded" != n/a ] && [ "$$python_recorded" != "$(PYTHON_PIN)" ]; then \
+	  echo "ERROR: python: buildinfo records $$python_recorded, pin PYTHON_PIN=$(PYTHON_PIN)" >&2; exit 1; \
 	fi; \
 	rec uv; \
 	installed_uv=$$(uv --version | cut -d' ' -f2); \

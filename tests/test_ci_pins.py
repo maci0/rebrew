@@ -4368,6 +4368,43 @@ class TestCiPins:
         for name in ("GIT_DIR", "GIT_WORK_TREE", "PYTHONPATH"):
             assert name in build[:unset_at], name
 
+    def test_makefile_rejects_invalid_source_date_epoch_at_parse_time(self) -> None:
+        """A set-but-invalid SOURCE_DATE_EPOCH must fail before any build work.
+
+        Previously ``make build`` accepted e.g. ``SOURCE_DATE_EPOCH=abc``:
+        the full uv build ran, then normalize_sdist.py rejected it deep in
+        the recipe, and ``verify-dist`` comparing the same bad string on
+        both sides would pass. The Makefile now validates decimal/range at
+        parse time (the same 0..253402300799 bound the tools enforce), so
+        every target refuses immediately with a named error.
+        """
+        text = _makefile_text()
+        assert "_SOURCE_DATE_EPOCH_BAD" in text
+        assert "253402300799" in text.split("_SOURCE_DATE_EPOCH_GT", 1)[0].rsplit("SOURCE_DATE_EPOCH", 1)[0] or "_SOURCE_DATE_EPOCH_GT" in text
+
+        def run(epoch: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["make", "-n", "build", f"SOURCE_DATE_EPOCH={epoch}"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=ROOT,
+                timeout=60,
+                check=False,
+            )
+
+        for bad in ("abc", "-1", "12.5", "2026-01-01", "253402300800", "999999999999999999"):
+            result = run(bad)
+            assert result.returncode != 0, (bad, result.stdout + result.stderr)
+            assert "SOURCE_DATE_EPOCH must be decimal seconds" in result.stderr, (
+                bad,
+                result.stdout + result.stderr,
+            )
+        for good in ("0", "1", "253402300799", "0007"):
+            result = run(good)
+            assert result.returncode == 0, (good, result.stdout + result.stderr)
+
     def test_epoch_resolution_unsets_ambient_git_env(self) -> None:
         """The parse-time epoch `git log` must drop ambient GIT_* too.
 
@@ -4505,6 +4542,8 @@ class TestCiPins:
             f"python-version=3.15.2\npython-zlib={zlib.ZLIB_VERSION}\n"
             f"uv-version=0.13.10\nuv={uv_line}\n"
             "rust-version=1.99.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
+            "rustc=rustc 1.99.1 x\ncargo=cargo 1.99.1 x\n"
+            "maturin=maturin 1.15.0 x\npython=Python 3.15.2\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
             f"sbom-sha256={digest(sbom)}\n"
@@ -4593,6 +4632,10 @@ class TestCiPins:
             ("rust-version", "rust-version=0.0.0"),
             ("maturin-version", "maturin-version=0.0.0"),
             ("rustup", "rustup=rustup 0.0.0 x"),
+            ("rustc", "rustc=rustc 0.0.0 x"),
+            ("cargo", "cargo=cargo 0.0.0 x"),
+            ("maturin", "maturin=maturin 0.0.0 x"),
+            ("python", "python=Python 0.0.0"),
             ("python-zlib", "python-zlib=0.0.0"),
         ):
             restored = [bad if line.startswith(key + "=") else line for line in good_lines]
