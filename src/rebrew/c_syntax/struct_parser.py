@@ -42,6 +42,13 @@ _STRUCT_BODY_SCAN_RE = re.compile(
 )
 
 
+#: Bounds the blanked-bytes memo: the separate extractors each re-walk a file,
+#: so the same bytes blank identically per call. Small because keys and values
+#: both retain a full source copy; a miss only re-runs the scan.
+_BLANK_BODIES_CACHE_MAX = 16
+
+
+@lru_cache(maxsize=_BLANK_BODIES_CACHE_MAX)
 def _blank_bodies_bytes_inplace(code_bytes: bytes) -> bytes | None:
     """Blank top-level function bodies and large initializers in-place with spaces.
 

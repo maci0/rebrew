@@ -185,6 +185,14 @@ def _sig_queries() -> tuple[Any, Any]:
     return _sig_queries_for_lang(pair[1])
 
 
+#: Bounds the blanked-skeleton memo: the signature and prototype extractors
+#: each re-parse a file, so the same source blanks identically per pass.
+#: Small because keys and values both retain a full source copy; a miss
+#: only re-runs the scan.
+_BLANK_SIGNATURES_CACHE_MAX = 16
+
+
+@lru_cache(maxsize=_BLANK_SIGNATURES_CACHE_MAX)
 def _blank_bodies_for_signatures(source: str) -> str | None:
     """Blank top-level function bodies and large initializers while keeping headers/prototypes intact."""
     ranges = top_level_body_ranges(source)

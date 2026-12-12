@@ -920,20 +920,15 @@ def _collect_hygiene(
     shared_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = data_entries
     #: Prefer the caller's slim function snapshot; lint loads slim when absent.
     shared_function_metadata: dict[tuple[str, int], dict[str, Any]] | None = function_entries
-    #: Source bodies shared by twins and missing-externs: both lanes walk the
-    #: same tree, and a cold extern stamp cache would otherwise re-read every
-    #: file twins just opened.
-    source_text_cache: dict[Path, str] = {}
 
     def _source_text(cfile: Path) -> str | None:
-        cached = source_text_cache.get(cfile)
-        if cached is not None:
-            return cached
+        # read_source_text memoizes on stat identity with a byte-bounded
+        # LRU, so twins and missing-externs share bodies across lanes
+        # without retaining every source for the whole walk.
         try:
             text, _ = read_source_text(cfile)
         except OSError:
             return None
-        source_text_cache[cfile] = text
         return text
 
     with _lane("link-order"):
