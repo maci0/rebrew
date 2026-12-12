@@ -53,6 +53,7 @@ from tools.bench_hotpaths import (
     _refuse_unawaited_work,
     _self_cpu_ns,
     _settle_floor_rate,
+    _settle_hot_exc,
     _unwaited_child_count,
     check_timed_medians,
     clock_label,
@@ -131,6 +132,7 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
+        _settle_hot: RuntimeError | None = None
         for sample_index in range(SAMPLES):
             before()
             w0 = time.perf_counter_ns()
@@ -140,9 +142,16 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
-            _refuse_unawaited_work(
-                thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
-            )
+            try:
+                _refuse_unawaited_work(
+                    thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
+                )
+            except RuntimeError as exc:
+                if _settle_hot_exc(exc) is None:
+                    raise
+                if _settle_hot is not None:
+                    raise
+                _settle_hot = exc
     del kept
     # Child CPU beside self CPU, never summed into the window figure
     # (see ``bench_hotpaths._child_cpu_ns``: cumulative deltas attribute

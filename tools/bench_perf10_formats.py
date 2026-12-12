@@ -49,6 +49,7 @@ from tools.bench_hotpaths import (
     _refuse_unawaited_work,
     _self_cpu_ns,
     _settle_floor_rate,
+    _settle_hot_exc,
     _unwaited_child_count,
     check_timed_medians,
     clock_label,
@@ -287,26 +288,36 @@ def _measure(
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
+        _settle_hot: RuntimeError | None = None
         for sample_index in range(_SAMPLES):
-            sample_cpu = 0.0
-            sample_child = 0.0
-            sample_wall = 0.0
+            # Outer clocks bracket the whole sample (see
+            # ``bench_hotpaths.measure``): paired CPU/wall samples are
+            # one physical run, and the wall-spread verdict reads the
+            # same work the CPU figure read. Summing per-inner slices
+            # recorded wall with untimed reset between slices, a timing
+            # no run ever made.
+            if reset is not None:
+                reset()
+            w0 = time.perf_counter_ns()
+            c0 = _self_cpu_ns()
+            k0 = _child_cpu_ns()
             for _ in range(inner):
                 if reset is not None:
                     reset()
-                w0 = time.perf_counter_ns()
-                c0 = _self_cpu_ns()
-                k0 = _child_cpu_ns()
                 kept[0] = fn()
-                sample_cpu += (_self_cpu_ns() - c0) / 1e9
-                sample_child += (_child_cpu_ns() - k0) / 1e9
-                sample_wall += (time.perf_counter_ns() - w0) / 1e9
+            cpu.append((_self_cpu_ns() - c0) / 1e9)
+            child_cpu.append((_child_cpu_ns() - k0) / 1e9)
+            wall.append((time.perf_counter_ns() - w0) / 1e9)
+            try:
                 _refuse_unawaited_work(
                     thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
                 )
-            cpu.append(sample_cpu)
-            child_cpu.append(sample_child)
-            wall.append(sample_wall)
+            except RuntimeError as exc:
+                if _settle_hot_exc(exc) is None:
+                    raise
+                if _settle_hot is not None:
+                    raise
+                _settle_hot = exc
     del kept
     # Child CPU beside self CPU, never summed into the window figure
     # (see ``bench_hotpaths._child_cpu_ns``).

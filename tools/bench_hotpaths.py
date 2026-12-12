@@ -1063,7 +1063,15 @@ def _refuse_unawaited_work(
     at warm-up and still legitimately held is not growth; growth means
     this sample spawned without waiting.
     """
-    _refuse_unawaited_threads(baseline_threads, settle_floor_rate, sample_index=sample_index)
+    try:
+        _refuse_unawaited_threads(baseline_threads, settle_floor_rate, sample_index=sample_index)
+    except RuntimeError as exc:
+        # Settle-burn evidence only (see ``_refuse_unawaited_threads``):
+        # tag it so ``measure`` can require two hot samples. Thread
+        # growth stays an immediate refusal.
+        if "still burning" in str(exc):
+            exc.add_note("settle_hot")
+        raise
     children = _unwaited_child_count()
     if children > baseline_children:
         raise RuntimeError(
@@ -1072,6 +1080,17 @@ def _refuse_unawaited_work(
             " refusing a rate over work handed off past the clock read"
             " — wait for child processes inside the timed call"
         )
+
+
+def _settle_hot_exc(exc: RuntimeError) -> RuntimeError | None:
+    """The tagged settle-burn refusal in *exc*, else ``None``.
+
+    ``_refuse_unawaited_work`` tags its settle-burn refusal (see
+    ``_refuse_unawaited_threads``) so every ``measure`` loop can apply
+    the two-hot-samples rule without string-matching the message:
+    one hot sample is stashed as evidence, a second refuses.
+    """
+    return exc if "settle_hot" in getattr(exc, "__notes__", ()) else None
 
 
 #: Settle window for the unawaited-work check in ``measure``: after the
@@ -1166,6 +1185,17 @@ def _refuse_unawaited_threads(
     ambient rate, by more than half the window, refuses. A primed
     worker that finished its handed-off burn inside the window settles
     at the ambient rate and measures normally.
+
+    A hot probe alone never convicts on its own sample: background
+    work crossing the probe -- a GC, a thread finishing teardown
+    from an earlier timed call -- spikes one 10 ms window and then
+    settles, so a single-window refusal failed an unchanged build
+    (A/A, ``waited`` sample 2 at 0.54 cores with no worker alive).
+    The caller (:func:`measure`) therefore requires *two* hot
+    samples before refusing: each timed sample submits fresh work,
+    so a handed-off spill re-fires sample after sample, while a
+    transient crosses one sample at most. A single hot sample
+    raises here and ``measure`` catches it as evidence, not verdict.
     """
     live = threading.active_count()
     if live > baseline:
@@ -1234,6 +1264,11 @@ def measure(
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
+        # Settle-burn evidence (see ``_refuse_unawaited_threads``):
+        # one hot sample may be background work crossing the probe;
+        # two hot samples are this workload handing work past its
+        # clocks on every call. Keep the second refusal's message.
+        _settle_hot: RuntimeError | None = None
         for sample_index in range(repeat):
             if reset is not None:
                 reset()
@@ -1244,9 +1279,16 @@ def measure(
             cpu.append((_self_cpu_ns() - c0) / 1e9)
             child_cpu.append((_child_cpu_ns() - k0) / 1e9)
             wall.append((time.perf_counter_ns() - w0) / 1e9)
-            _refuse_unawaited_work(
-                thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
-            )
+            try:
+                _refuse_unawaited_work(
+                    thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
+                )
+            except RuntimeError as exc:
+                if _settle_hot_exc(exc) is None:
+                    raise
+                if _settle_hot is not None:
+                    raise
+                _settle_hot = exc
     del kept
     # Self CPU decides; child CPU is reported beside it, never summed
     # into the window figure (see ``_child_cpu_ns``: a cumulative
