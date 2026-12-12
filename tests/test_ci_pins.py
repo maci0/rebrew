@@ -4945,6 +4945,26 @@ class TestCiPins:
         assert {"ensure-resembl", "warn-nasm"} <= _makefile_prereqs("setup")
         assert "Before a PR: make pr-check" in text
 
+    def test_contributing_unwritable_home_route_survives_the_scrub(self) -> None:
+        """The documented unwritable-`$HOME` remedy must reach `uv` through `make`.
+
+        CONTRIBUTING told contributors to set `UV_PYTHON_INSTALL_DIR`
+        before `make test-one`, but every scrubbed recipe drops that knob
+        (`env -u ... -u UV_PYTHON_INSTALL_DIR`), so the documented command
+        still died creating `$HOME/.local/share/uv/python`. The verified
+        route is `XDG_DATA_HOME`: no recipe scrubs it, and uv resolves the
+        managed interpreter under `$XDG_DATA_HOME/uv/python`. Pin both
+        halves: the doc names the surviving knob (and warns the scrubbed
+        one does not relocate), and no Makefile scrub line drops
+        `XDG_DATA_HOME`.
+        """
+        contributing = _repo_text(ROOT / "CONTRIBUTING.md")
+        assert "XDG_DATA_HOME=$PWD/.uv-data make test-one" in contributing
+        assert "scrubbed Make recipes drop `UV_PYTHON_INSTALL_DIR`" in contributing
+        for line in _makefile_text().splitlines():
+            if "-u PYTHONPATH" in line:
+                assert "-u XDG_DATA_HOME" not in line, line.strip()[:120]
+
     def test_makefile_add_dep_caps_new_floors(self) -> None:
         """`uv add` default writes an uncapped floor (`name>=X`), which
         `test_package_metadata` then rejects; `--bounds major` writes the

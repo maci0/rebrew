@@ -100,11 +100,14 @@ in `tests/test_packaging.py` fails the suite listing every distribution left
 bootstrap steps. Day-to-day Make targets scrub ambient `UV_CACHE_DIR` and set
 `UV_NO_CACHE=1` so they do not need a writable `~/.cache/uv`. But
 `--managed-python` still resolves (and on a fresh host downloads) the pinned
-interpreter under `$HOME/.local/share/uv/python` (or
-`$UV_PYTHON_INSTALL_DIR`); `XDG_CACHE_HOME` does not move it. On a host with
-an unwritable or absent `$HOME` (root-owned home, container, CI sandbox),
-point `UV_PYTHON_INSTALL_DIR` at a writable directory first, e.g.
-`UV_PYTHON_INSTALL_DIR=$PWD/.uv-python make test-one T=tests/test_annotation_roundtrip.py`
+interpreter under `$XDG_DATA_HOME/uv/python` (default
+`$HOME/.local/share/uv/python`); `XDG_CACHE_HOME` does not move it, and the
+scrubbed Make recipes drop `UV_PYTHON_INSTALL_DIR`, so that knob alone does
+not relocate it for `make` targets. On a host with an unwritable or absent
+`$HOME` (root-owned home, container, CI sandbox), point `XDG_DATA_HOME` at a
+writable directory first (sync the pinned interpreter there once with
+`make setup` under the same `XDG_DATA_HOME`), e.g.
+`XDG_DATA_HOME=$PWD/.uv-data make test-one T=tests/test_annotation_roundtrip.py`
 — otherwise every `uv` target dies with
 `failed to create directory $HOME/.local/share/uv/python: Permission denied`
 after any `make doctor` soft-warnings. `make setup` and `make build` still
