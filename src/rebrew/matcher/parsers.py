@@ -762,7 +762,9 @@ def _parse_xtensa_symbol(
     if end > len(data):
         raise ValueError("Xtensa function extends outside its section")
     records = [
-        CoffRelocRecord(offset, kind, name, "elf-xtensa", addend, local)
+        CoffRelocRecord(
+            offset, kind, name, "elf-xtensa", addend, addend_explicit=True, local_offset=local
+        )
         for offset, kind, name, addend, local in xtensa_symbol_relocations(elf, target)
     ]
     return data[start:end], {}, records

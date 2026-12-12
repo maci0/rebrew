@@ -68,7 +68,7 @@ class TestXtensa:
     def test_addend_and_zero_address(self) -> None:
         rec = CoffRelocRecord(0, 1, "global", "elf-xtensa", 7)
         assert apply_coff_relocations(b"\0" * 4, [rec], lambda _: 0, section_va=0) == b"\7\0\0\0"
-        rec = CoffRelocRecord(0, 1, "", "elf-xtensa", 7, 0)
+        rec = CoffRelocRecord(0, 1, "", "elf-xtensa", 7, local_offset=0)
         assert apply_coff_relocations(b"\0" * 4, [rec], lambda _: None, section_va=0) == b"\7\0\0\0"
 
     def test_xtensa_match_count_matches_scalar_at_large_and_edges(self) -> None:
