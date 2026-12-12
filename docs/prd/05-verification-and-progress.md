@@ -175,7 +175,7 @@ Covered by `verify`, `status`, `source graph`, `cache`, and `build round-trip`.
 ### Story 3: Visualising progress
 
 1. `rebrew source graph --format mermaid --output docs/graph.md`.
-2. Nodes are colored by STATUS from `status_style.STATUS_HEX` (EXACT green,
+2. Nodes are colored by STATUS from `rebrew.status_style.STATUS_HEX` (EXACT green,
    RELOC blue, NEAR_MATCHING amber, STUB slate, machine verdicts such as
    COMPILE_ERROR red) with call edges, making missing pieces obvious.
 3. Focus a subtree: `rebrew source graph --focus _Init --depth 2`.
