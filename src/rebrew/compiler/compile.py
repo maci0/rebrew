@@ -3294,6 +3294,8 @@ def _precompile_delphi(cfg: ProjectConfig, entries: list[Any]) -> dict[int, str]
     """Build each Delphi program once and hand its NE to every entry whose unit it contains.
 
     A failed build leaves its entries absent, so the per-entry path reports the compile error.
+    The failure is cached per key, so entries sharing a broken program do
+    not each retry the same build before falling back.
     """
     from rebrew.compiler.delphi_compare import program_source
     from rebrew.compiler.overrides import resolve_compile_overrides
@@ -3317,17 +3319,21 @@ def _precompile_delphi(cfg: ProjectConfig, entries: list[Any]) -> dict[int, str]
             continue
         try:
             key = (program_source(cfile), cflags)
-            if key not in builds:
-                builds[key] = None
-                builds[key] = str(build_program(cfg, cfile, safe_shlex_split(cflags)))
         except (Delphi16Error, OSError) as exc:
-            # shortcut: each entry of a failed build recompiles on its own; cache the failure
-            # if broken Delphi builds become common.
             log.warning("Delphi batch build skipped for %s: %s", cfile.name, exc)
             continue
-        built = builds[key]
-        if built is not None:
-            out[id(e)] = built
+        if key in builds:
+            if (built := builds[key]) is not None:
+                out[id(e)] = built
+            continue
+        try:
+            built = str(build_program(cfg, cfile, safe_shlex_split(cflags)))
+        except (Delphi16Error, OSError) as exc:
+            builds[key] = None
+            log.warning("Delphi batch build skipped for %s: %s", cfile.name, exc)
+            continue
+        builds[key] = built
+        out[id(e)] = built
     return out
 
 

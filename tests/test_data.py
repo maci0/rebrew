@@ -886,7 +886,10 @@ class TestEstimateTypeSize:
         assert type_size("char[sizeof(int (*[4]))]") == 16
 
     def test_win32_names_have_a_declared_extent(self) -> None:
-        """Fixed-size Win32 names and, on x86_32, pointer-sized ones need no explicit SIZE."""
+        """Fixed-size Win32 names and pointer-sized ones need no explicit SIZE.
+
+        Pointer elements size by arch; scalar elements stay x86_32-only.
+        """
         from rebrew.data.layout import data_symbol_size
 
         assert data_symbol_size({"type": "UINT[3]"}) == 12
@@ -894,7 +897,9 @@ class TestEstimateTypeSize:
         assert data_symbol_size({"type": "uint16_t[2]"}) == 4
         assert data_symbol_size({"type": "HANDLE[2]"}) == 8
         assert data_symbol_size({"type": "WPARAM"}) == 4
-        assert data_symbol_size({"type": "HANDLE"}, arch="x86_64") == 0
+        assert data_symbol_size({"type": "HANDLE"}, arch="x86_64") == 8
+        assert data_symbol_size({"type": "HANDLE[2]"}, arch="x86_64") == 16
+        assert data_symbol_size({"type": "int[4]"}, arch="x86_64") == 0
 
     def test_bool_array_bound_does_not_multiply_as_one(self) -> None:
         """``True`` is an ``int`` subclass; a bool bound must not count as width 1."""

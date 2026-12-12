@@ -2606,7 +2606,8 @@ class TestLongLongSize:
             assert c_type_size(spelling) == 2
             assert data_symbol_size({"type": f"{spelling}[2 + 2]"}) == 8
         assert data_symbol_size({"type": "const unsigned long int[3]"}) == 12
-        assert data_symbol_size({"type": "void*"}, arch="x86_64") == 0
+        assert data_symbol_size({"type": "void*"}, arch="x86_64") == 8
+        assert data_symbol_size({"type": "int[4]"}, arch="x86_64") == 0
         assert data_symbol_size({"type": "void*", "size": 8}, arch="x86_64") == 8
 
 

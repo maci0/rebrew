@@ -1540,19 +1540,27 @@ def _is_pointer_type(ctype: str) -> bool:
 
 
 @functools.lru_cache(maxsize=_TYPE_SIZE_CACHE_ENTRIES)
-def _infer_x86_32_type_size(type_str: str) -> int:
-    """Infer byte size of a fixed-size C declaration on x86_32, or 0 if unknown."""
+def _infer_type_size(type_str: str, pointer_width: int) -> int:
+    """Infer byte size of a fixed-size C declaration, or 0 if unknown.
+
+    Pointer elements take *pointer_width*. Scalar base types keep their
+    fixed widths (:data:`_TYPE_SIZES` is the 32-bit model) only when
+    *pointer_width* is the x86_32 width; on another ABI ``int``/``long``
+    widths differ (16-bit ``int``, LP64 ``long``), so scalar elements stay
+    unknown and need explicit SIZE.
+    """
     # ``T (*)[N]`` is one pointer. Parentheses must not hide the extent, and
     # reading ``[N]`` as a dimension would make it N pointers.
     # A ``(*)`` inside the bound, as in ``int[sizeof(char (*)[4])]``, is not
     # this symbol's declarator.
     if is_pointer_to_array(type_str):
-        return 4
+        return pointer_width
     # ``T (*[N])`` is N pointers. The brackets sit inside the parentheses, so
-    # the plain array shape would report the extent as unknown instead of N * 4.
+    # the plain array shape would report the extent as unknown instead of
+    # N pointers.
     abstract = abstract_pointer_array_dimensions(type_str)
     if abstract is not None:
-        return _multiply_bounds(4, abstract)
+        return _multiply_bounds(pointer_width, abstract)
     base, dimensions = array_type_shape(type_str)
     if "[" in type_str and not dimensions:
         return 0
@@ -1561,16 +1569,18 @@ def _infer_x86_32_type_size(type_str: str) -> int:
     # pointer (``void (*)(int)``) has no array dimension and stays
     # unknown.
     if is_pointer_to_array(base):
-        return _multiply_bounds(4, dimensions)
+        return _multiply_bounds(pointer_width, dimensions)
     base = " ".join(word for word in base.split() if word not in _NON_TYPE_WORDS)
     if "(" in base or ")" in base:
         return 0
-    # shortcut: type inference uses the 32-bit model. Other ABIs need explicit SIZE.
-    width = (
-        _POINTER_WIDTHS["x86_32"]
-        if base.endswith("*") or base in _POINTER_TYPEDEFS or base in _POINTER_SIZED_INTS
-        else _TYPE_SIZES.get(base, 0)
-    )
+    if base.endswith("*") or base in _POINTER_TYPEDEFS or base in _POINTER_SIZED_INTS:
+        width = pointer_width
+    elif pointer_width == _POINTER_WIDTHS["x86_32"]:
+        width = _TYPE_SIZES.get(base, 0)
+    else:
+        # Scalar widths are the 32-bit model above; another ABI sizes
+        # ``int``/``long`` differently, so only pointer elements are known.
+        width = 0
     return _multiply_bounds(width, dimensions)
 
 
@@ -1580,8 +1590,9 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     An invalid explicit SIZE stays unknown rather than being truncated or
     replaced by an estimate. Unresolved bounds, structs, and unknown typedefs
     need explicit SIZE; a guessed prefix cannot prove the complete symbol.
-    Zero is an unspecified size. Type inference uses the existing x86_32
-    model; other architectures need explicit SIZE.
+    Zero is an unspecified size. Pointer elements size by *arch* (via
+    :func:`rebrew.config.arch_pointer_size`); an arch with no preset falls
+    back to the x86_32 width there.
     """
     raw_size = fields.get("size")
     if raw_size is not None:
@@ -1601,12 +1612,12 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
                 return 0
             if size:
                 return size
-    if arch != "x86_32":
-        return 0
     type_str = fields.get("type")
     if not type_str or not isinstance(type_str, str):
         return 0
-    return _infer_x86_32_type_size(type_str)
+    from rebrew.config import arch_pointer_size
+
+    return _infer_type_size(type_str, arch_pointer_size(arch))
 
 
 def _multiply_bounds(width: int, bounds: Sequence[Any]) -> int:
