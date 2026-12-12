@@ -77,6 +77,7 @@ lazy import subprocess
 lazy import time
 lazy import tomllib
 lazy import unicodedata
+lazy import weakref
 lazy from collections.abc import Callable, Generator, Sequence
 
 lazy import httpx
@@ -861,9 +862,13 @@ class _LazyConsole:
 console: Any = _LazyConsole()
 
 
-#: Every stdout console ``make_stdout_console`` handed out, so one
-#: ``disable_color`` call silences color on stderr and stdout together.
-STDOUT_CONSOLES: list[Any] = []
+#: Every stdout console ``make_stdout_console`` handed out that is still
+#: alive, so one ``disable_color`` call silences color on stderr and stdout
+#: together. Weak: a strong list here pinned every short-lived console a
+#: caller built and dropped (``--version`` per invocation in a long-lived
+#: host) for the process life, growing without bound. A console a caller
+#: still holds stays registered and is silenced; a dropped one is gone.
+STDOUT_CONSOLES: weakref.WeakSet[Any] = weakref.WeakSet()
 
 #: Guards :data:`STDOUT_CONSOLES` registration against a concurrent
 #: ``disable_color`` walk: a console registered mid-walk would otherwise
@@ -924,7 +929,7 @@ def make_stdout_console() -> _TargetSafeConsole:
     with _STDOUT_CONSOLES_LOCK:
         if _STDOUT_COLOR_DISABLED:
             instance.disable_color()
-        STDOUT_CONSOLES.append(instance)
+        STDOUT_CONSOLES.add(instance)
     return instance
 
 

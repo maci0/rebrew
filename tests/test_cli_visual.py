@@ -16,6 +16,27 @@ from rich.console import Console
 from rebrew.present import BAR_WIDTH, bar_plain, count_column, filled_cells, ratio_bar
 
 
+def test_stdout_console_registry_releases_dropped_consoles() -> None:
+    # A long-lived host drives --version/listing repeatedly; each call built
+    # a console the strong registry pinned forever. Dropped consoles must
+    # leave the registry while a held one stays registered (and silenced).
+    import gc
+    import weakref
+
+    from rebrew.utils import STDOUT_CONSOLES, make_stdout_console, snapshot_stdout_consoles
+
+    refs = []
+    for _ in range(8):
+        transient = make_stdout_console()
+        refs.append(weakref.ref(transient))
+        del transient
+    gc.collect()
+    assert all(ref() is None for ref in refs)
+    held = make_stdout_console()
+    assert held in STDOUT_CONSOLES
+    assert held in snapshot_stdout_consoles()
+
+
 def test_no_color_disables_stdout_consoles() -> None:
     # --no-color/NO_COLOR strips ANSI from piped stdout (--version, skills
     # show) and stderr; otherwise screen readers get escape codes.
