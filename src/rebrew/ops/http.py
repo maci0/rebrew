@@ -297,6 +297,12 @@ class OpsServer(ThreadingHTTPServer):
             self._connections = 0
             self._connections_lock = threading.Lock()
             self._draining = False
+            # Exemplar for the latency histogram: trace/span ids of the
+            # slowest measured request, set while its span is open (the
+            # caller records after the span closes).  Prometheus text
+            # exemplars ride the bucket lines, so a latency alert pivots
+            # to that request's trace instead of guessing by timestamp.
+            self._slowest_exemplar: tuple[str, str] = ("", "")
             self._idle = threading.Condition()
             self.allowed_hosts = (
                 ops_binding("allowed_hosts_for", allowed_hosts_for)(
@@ -552,7 +558,14 @@ class OpsServer(ThreadingHTTPServer):
                     self._idempotency_completed -= 1
             entry.done.set()
 
-    def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
+    def record_request(
+        self,
+        code: int,
+        elapsed_ms: float,
+        op: str = "/unknown",
+        *,
+        exemplar: tuple[str, str] = ("", ""),
+    ) -> None:
         """Record one answered request; bad latencies count as zero."""
         # A non-finite or negative latency poisons every aggregate (NaN
         # average is invalid JSON and Prometheus text, ``max`` keeps NaN
@@ -618,6 +631,8 @@ class OpsServer(ThreadingHTTPServer):
                     self._slow_requests += 1
                     entry["slow_requests"] += 1
                 self._latency_ns_total += elapsed_ns
+                if elapsed_ms > self._latency_ms_max:
+                    self._slowest_exemplar = exemplar
                 self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
                 for index, bound in enumerate(LATENCY_BUCKETS_MS):
                     if elapsed_ms <= bound:
@@ -712,7 +727,7 @@ class OpsServer(ThreadingHTTPServer):
 
     def metrics_snapshot(
         self,
-    ) -> tuple[dict[str, float | int], list[int], dict[str, dict[str, float]]]:
+    ) -> tuple[dict[str, Any], list[int], dict[str, dict[str, float]]]:
         """Metrics snapshot: counters, connection gauge, per-op latencies."""
         # ``_active`` is written under ``_idle`` by the admission/release
         # paths, not under ``_metrics_lock``; read it under its own lock
@@ -739,7 +754,7 @@ class OpsServer(ThreadingHTTPServer):
             # by _request_count dilutes it with unmeasured 0.0 stand-ins
             # (and timeouts/unhandled never reach record_request).
             measured_samples = sum(self._latency_ms_buckets)
-            snapshot: dict[str, float | int] = {
+            snapshot: dict[str, Any] = {
                 "request_count": self._request_count,
                 "error_count": self._error_count,
                 "server_error_count": self._server_error_count,
@@ -757,6 +772,7 @@ class OpsServer(ThreadingHTTPServer):
                 "unhandled_errors": self._unhandled_errors,
                 "timeouts": self._timeouts,
                 "uptime_seconds": uptime,
+                "latency_exemplar": self._slowest_exemplar,
             }
             if uptime_unreliable:
                 snapshot["uptime_decides_nothing"] = 1
@@ -1033,7 +1049,15 @@ class OpsHandler(BaseHTTPRequestHandler):
             # The span route (_route) names /health and /metrics apart;
             # folding them into /unknown here would lump the probes into the
             # unknown-op bucket and hide a slow or failing probe in it.
-            server.record_request(code, float("nan") if unmeasured else elapsed_ms, self._route())
+            _ctx = telemetry.current_span_context()
+            server.record_request(
+                code,
+                float("nan") if unmeasured else elapsed_ms,
+                self._route(),
+                exemplar=(
+                    (_ctx.get("trace_id", ""), _ctx.get("span_id", "")) if _ctx else ("", "")
+                ),
+            )
         self.log_request(code, getattr(self, "_response_size", "-"))
         opened = telemetry.current()
         if opened is not None and opened.kind == telemetry.KIND_SERVER:
@@ -1761,10 +1785,18 @@ class OpsHandler(BaseHTTPRequestHandler):
                 f"rebrew_ops_trace_spans_queued {_export_stats['queued']}",
                 "# HELP rebrew_ops_latency Latency of answered ops requests, in milliseconds.",
                 "# TYPE rebrew_ops_latency histogram",
-                # The last bound is infinity, written +Inf as the exposition format spells it: one +Inf bucket.
+                # Exemplar: the slowest measured request's trace/span ids
+                # on the +Inf bucket, so a latency alert pivots to one
+                # trace.  Omitted when no spanned request was measured.
                 *(
                     f'rebrew_ops_latency_bucket{{le="{"+Inf" if bound == float("inf") else int(bound)}"}} '
                     f"{_cumulative[i] if i < len(_cumulative) else _running}"
+                    + (
+                        f' # {{trace_id="{snapshot.get("latency_exemplar", ("", ""))[0]}",'
+                        f'span_id="{snapshot.get("latency_exemplar", ("", ""))[1]}"}} {snapshot["latency_ms_max"]:.3f}'
+                        if bound == float("inf") and snapshot.get("latency_exemplar", ("", ""))[0]
+                        else ""
+                    )
                     for i, bound in enumerate(LATENCY_BUCKETS_MS)
                 ),
                 f"rebrew_ops_latency_count {snapshot['request_count']}",

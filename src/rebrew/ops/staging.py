@@ -309,12 +309,12 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
     try:
         # One client span per download, so a slow, denied, or truncated
         # presigned-URL fetch is attributable (the op span ends at the worker
-        # boundary). Like the recompile client spans, it joins the caller's
-        # trace through context alone; the URL is never an attribute (its
-        # query is a credential). An OpsError refusal is re-raised after the span
-        # closes so a caller refusal (expired URL, caller gone) does not fail
-        # it; only an upstream 5xx does. Transport failures fail the span and
-        # land in the except below.
+        # boundary). Sends the span's traceparent like the recompile POST;
+        # the URL is never an attribute (its query is a credential). An
+        # OpsError refusal is re-raised after the span closes so a caller
+        # refusal (expired URL, caller gone) does not fail it; only an
+        # upstream 5xx does. Transport failures fail the span and land in
+        # the except below.
         with telemetry.span("ops.url_download", kind=telemetry.KIND_CLIENT) as opened:
             opened.set("http.request.method", "GET")
             opened.set("http.route", "/download")
@@ -329,7 +329,7 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
                     _http.stream(
                         "GET",
                         fetch_url,
-                        headers=fetch_headers or None,
+                        headers={"traceparent": opened.traceparent, **fetch_headers},
                         extensions=fetch_extensions or None,
                     ) as response,
                     into.open("wb") as out,

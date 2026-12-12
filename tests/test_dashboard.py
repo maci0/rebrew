@@ -5936,6 +5936,25 @@ class TestHealthRoute:
         assert "# TYPE rebrew_dashboard_latency histogram" in body
         assert "rebrew_dashboard_latency_count " in body
 
+    def test_metrics_exemplar_names_the_slowest_request_trace(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The +Inf bucket carries the slowest measured request's ids."""
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        monkeypatch.setattr(_Handler, "_slowest_ms", 41.26)
+        monkeypatch.setattr(_Handler, "_slowest_exemplar", ("a" * 32, "b" * 16))
+        served = Dashboard(dashboard.source, served=served_totals, snapshots=True)
+        status, _content_type, body = served.handle("GET", "/api/metrics", {})
+        assert status == 200
+        inf_line = next(
+            line
+            for line in body.splitlines()
+            if line.startswith('rebrew_dashboard_latency_bucket{le="+Inf"}')
+        )
+        assert f'# {{trace_id="{"a" * 32}",span_id="{"b" * 16}"}}' in inf_line
+
     def test_metrics_404_off_the_server(self, dashboard: Dashboard) -> None:
         """Without wired totals there is nothing truthful to expose."""
         status, _, _ = dashboard.handle("GET", "/api/metrics", {})

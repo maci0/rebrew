@@ -839,8 +839,9 @@ def test_compile_reads_export_client_spans_under_the_caller(
     Only the compile POST was spanned, so a remote call that failed in its
     second half (the artifact download after a billed 200, or the feature
     probe gating the POST) left a trace with a hole where the dependency
-    failed.  The reads join the caller's trace by context and send no
-    traceparent of their own.
+    failed.  The reads join the caller's trace by context and send the
+    client span's traceparent, like the compile POST, so the service
+    joins the trace on the download and discovery legs too.
     """
     sent: list[dict[str, Any]] = []
 
@@ -901,7 +902,9 @@ def test_compile_reads_export_client_spans_under_the_caller(
     assert artifact["parentSpanId"] == server_span["spanId"]
     assert features["parentSpanId"] == server_span["spanId"]
     assert _attributes(artifact)["http.route"] == "/api/v1/artifacts"
-    assert all("traceparent" not in (entry["headers"] or {}) for entry in sent)
+    for entry in sent:
+        sent_parent = (entry["headers"] or {}).get("traceparent", "")
+        assert sent_parent.startswith(f"00-{TRACE_ID}-") and sent_parent.endswith("-01")
 
 
 def test_ops_health_request_is_a_span_in_the_callers_trace(

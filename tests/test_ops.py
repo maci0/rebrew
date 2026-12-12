@@ -7933,7 +7933,10 @@ class TestHttpTransport:
             # one bucket is +Inf, equal to _count.
             assert "# TYPE rebrew_ops_latency histogram" in text
             buckets = [
-                line.split(" ")
+                # A bucket line may carry a Prometheus exemplar
+                # (`` # {trace_id="...",span_id="..."} <value>``); the
+                # sample value is the field before it.
+                line.split(" # ")[0].split(" ")
                 for line in text.splitlines()
                 if line.startswith("rebrew_ops_latency_bucket{")
             ]
@@ -10427,6 +10430,28 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         assert metrics["latency_ms_max"] == 10.0
         assert buckets[0] == 1
         assert sum(buckets) == 1
+    finally:
+        server.server_close()
+
+
+def test_slowest_request_exemplar_rides_the_latency_histogram(tmp_path: Path) -> None:
+    """The slowest measured request's trace/span ids are the exemplar.
+
+    A latency alert must pivot to a trace, not a timestamp guess: the
+    exemplar names the slowest measured request, and a later faster
+    request never replaces it.
+    """
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        server.record_request(200, 5.0, "/ping", exemplar=("a" * 32, "b" * 16))
+        server.record_request(200, 50.0, "/ping", exemplar=("c" * 32, "d" * 16))
+        server.record_request(200, 1.0, "/ping", exemplar=("e" * 32, "f" * 16))
+        metrics, _buckets, _per_op = server.metrics_snapshot()
+        assert metrics["latency_exemplar"] == ("c" * 32, "d" * 16)
     finally:
         server.server_close()
 

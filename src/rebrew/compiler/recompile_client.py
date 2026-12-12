@@ -1068,14 +1068,18 @@ def _download_artifact(
         # A client span like the compile POST's: the artifact GET is the
         # other half of the remote call, and a slow or denied download
         # retried after a billed 200 would otherwise leave no span saying
-        # which half failed.  No traceparent is sent: the resolved URL's
-        # origin is the service's own, and the span joins the caller's
-        # trace through context alone, as the features/compilers reads do.
+        # which half failed.  Sends the span's traceparent like the POST,
+        # so the service joins this trace on the download leg too.
         with telemetry.span("recompile.artifact", kind=telemetry.KIND_CLIENT) as sent:
             sent.set("http.request.method", "GET")
             sent.set("http.route", "/api/v1/artifacts")
             art = _read_capped(
-                http, "GET", resolved, _MAX_ARTIFACT_BYTES, headers=auth_headers, timeout=timeout
+                http,
+                "GET",
+                resolved,
+                _MAX_ARTIFACT_BYTES,
+                headers={"traceparent": sent.traceparent, **(auth_headers or {})},
+                timeout=timeout,
             )
             sent.set("http.response.status_code", art.status_code)
             if art.status_code >= 500:
@@ -1269,9 +1273,9 @@ def _fetch_discovery_json(
 ) -> tuple[bool, Any]:
     """GET a discovery JSON endpoint; returns ``(found, parsed_json)`` (``(False, None)`` on 404)."""
     try:
-        # A client span, without a sent traceparent: the reply's headers
-        # go to the caller as data, and the span joins the caller's trace
-        # through context so a failing discovery probe is pivotable.
+        # A client span sending traceparent like the compile POST: the
+        # span joins the caller's trace, and the service joins it too,
+        # so a failing discovery probe is pivotable end to end.
         with telemetry.span(span_name, kind=telemetry.KIND_CLIENT) as sent:
             sent.set("http.request.method", "GET")
             sent.set("http.route", path)
@@ -1280,6 +1284,7 @@ def _fetch_discovery_json(
                 "GET",
                 f"{url}{path}",
                 max_bytes,
+                headers={"traceparent": sent.traceparent},
                 timeout=_DISCOVERY_TIMEOUT_SECONDS,
             )
             sent.set("http.response.status_code", reply.status_code)

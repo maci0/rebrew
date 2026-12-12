@@ -1931,6 +1931,9 @@ class _Handler(BaseHTTPRequestHandler):
     #: which one outlier in ``_slowest_ms`` cannot show.
     _slow_requests: ClassVar[int] = 0
     _slowest_ms: ClassVar[float] = 0.0
+    #: Exemplar for the latency histogram: trace/span ids of the slowest
+    #: measured request (see ops server's ``_slowest_exemplar``).
+    _slowest_exemplar: ClassVar[tuple[str, str]] = ("", "")
     #: Sum of handler latency in integer ns (float ms only at snapshot; a float
     #: sum drifts). The mean ``/api/health`` reports divides by the measured
     #: sample count (sum of ``_latency_ms_buckets``), not ``_requests``: busy
@@ -1965,6 +1968,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._busy_refusals = 0
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
+            cls._slowest_exemplar = ("", "")
             cls._latency_ns_total = 0
             cls._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             cls._unmeasured_latency_count = 0
@@ -2415,6 +2419,11 @@ class _Handler(BaseHTTPRequestHandler):
                 # own outcome rather than lost in the 200s they avoided.
                 type(self)._not_modified += 1
             if not unmeasured:
+                if elapsed_ms > type(self)._slowest_ms:
+                    _ctx = telemetry.current_span_context()
+                    type(self)._slowest_exemplar = (
+                        (_ctx.get("trace_id", ""), _ctx.get("span_id", "")) if _ctx else ("", "")
+                    )
                 type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
                 type(self)._latency_ns_total += elapsed_ns
                 for _index, _bound in enumerate(LATENCY_BUCKETS_MS):
@@ -2623,6 +2632,7 @@ def served_totals() -> dict[str, Any]:
             "busy_refusals": _Handler._busy_refusals,
             "slow_requests": _Handler._slow_requests,
             "slowest_ms": _finite_ms(_Handler._slowest_ms),
+            "latency_exemplar": _Handler._slowest_exemplar,
             "latency_ms_total": _finite_ms(latency_ms_total),
             "latency_ms_avg": _latency_avg_ms(latency_ms_total, measured_samples),
             "latency_buckets": list(_Handler._latency_ms_buckets),
@@ -2801,6 +2811,12 @@ def _metrics_text(totals: dict[str, Any]) -> str:
             *(
                 f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else int(bound)}"}} '
                 f"{_cumulative[i] if i < len(_cumulative) else _running}"
+                + (
+                    f' # {{trace_id="{totals.get("latency_exemplar", ("", ""))[0]}",'
+                    f'span_id="{totals.get("latency_exemplar", ("", ""))[1]}"}} {totals["slowest_ms"]:.1f}'
+                    if bound == float("inf") and totals.get("latency_exemplar", ("", ""))[0]
+                    else ""
+                )
                 for i, bound in enumerate(LATENCY_BUCKETS_MS)
             ),
             f"rebrew_dashboard_latency_count {_latency_count}",
