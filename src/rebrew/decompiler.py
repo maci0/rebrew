@@ -338,6 +338,11 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
         warnings.warn(f"{tool} could not stamp project dir {proj_dir}: {e}", stacklevel=3)
         _re_remove_project_dir(proj_dir)
         return None
+    except BaseException:
+        # A non-OSError stamp failure (e.g. ValueError from stat on a hostile
+        # path) must not leak the analyzed dir: no caller owns it yet.
+        _re_remove_project_dir(proj_dir)
+        raise
     return proj_dir
 
 

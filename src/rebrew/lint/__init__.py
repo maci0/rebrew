@@ -1257,58 +1257,63 @@ if __debug__:
 
     _w031_selfcheck_dir = _tempfile.mkdtemp(prefix="rebrew-lint-w031-")
     _w031_selfcheck_root = Path(_w031_selfcheck_dir)
-    (_w031_selfcheck_root / "rebrew-functions.toml").write_text(
-        'format = 3\n["SERVER.0x1000"]\nfile = "/etc/passwd"\nstatus = "TYPO"\nsize = -1\n',
-        encoding="utf-8",
-    )
-    _w031_selfcheck_cfg: Any = _SimpleNamespace(
-        metadata_dir=_w031_selfcheck_root, root=_w031_selfcheck_root
-    )
-    _w031_inline_raw: dict[Path, Any] = {}
-    _w031_inline_cache: dict[Path, Any] = {}
-    _w031_inline = check_W031_metadata_store(
-        _w031_selfcheck_cfg, raw_docs=_w031_inline_raw, store_lint_cache=_w031_inline_cache
-    )
-    _w031_helper_raw: dict[Path, Any] = {}
-    _w031_helper_cache: dict[Path, Any] = {}
-    _w031_helper = check_W031_metadata_store(
-        _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
-    )
-
-    def _w031_warn_sig(results: Any) -> list[tuple[int, str, str]]:
-        return [(w[0], w[1], w[2]) for r in results for w in r.warnings]
-
-    _w031_inline_sig = _w031_warn_sig(_w031_inline)
-    _w031_helper_sig = _w031_warn_sig(_w031_helper)
-    assert _w031_inline_sig, "W031 selfcheck produced no warnings"
-    assert _w031_helper_sig == _w031_inline_sig, (
-        f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
-    )
-    assert _w031_helper_raw == _w031_inline_raw, (
-        "W031 memo fold-back diverged: "
-        f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
-        f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
-    )
-    assert _w031_helper_cache == _w031_inline_cache, (
-        "W031 memo fold-back diverged: "
-        f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
-        f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
-    )
-    _w034_inline_sig = _w031_warn_sig(
-        check_W034_identity_paths(
+    try:
+        (_w031_selfcheck_root / "rebrew-functions.toml").write_text(
+            'format = 3\n["SERVER.0x1000"]\nfile = "/etc/passwd"\nstatus = "TYPO"\nsize = -1\n',
+            encoding="utf-8",
+        )
+        _w031_selfcheck_cfg: Any = _SimpleNamespace(
+            metadata_dir=_w031_selfcheck_root, root=_w031_selfcheck_root
+        )
+        _w031_inline_raw: dict[Path, Any] = {}
+        _w031_inline_cache: dict[Path, Any] = {}
+        _w031_inline = check_W031_metadata_store(
             _w031_selfcheck_cfg, raw_docs=_w031_inline_raw, store_lint_cache=_w031_inline_cache
         )
-    )
-    _w034_helper_sig = _w031_warn_sig(
-        check_W034_identity_paths(
+        _w031_helper_raw: dict[Path, Any] = {}
+        _w031_helper_cache: dict[Path, Any] = {}
+        _w031_helper = check_W031_metadata_store(
             _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
         )
-    )
-    assert _w034_inline_sig, "W034 selfcheck produced no warnings"
-    assert _w034_helper_sig == _w034_inline_sig, (
-        f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
-    )
-    _shutil.rmtree(_w031_selfcheck_dir, ignore_errors=True)
+
+        def _w031_warn_sig(results: Any) -> list[tuple[int, str, str]]:
+            return [(w[0], w[1], w[2]) for r in results for w in r.warnings]
+
+        _w031_inline_sig = _w031_warn_sig(_w031_inline)
+        _w031_helper_sig = _w031_warn_sig(_w031_helper)
+        assert _w031_inline_sig, "W031 selfcheck produced no warnings"
+        assert _w031_helper_sig == _w031_inline_sig, (
+            f"W031 helper/inline diverged: helper={_w031_helper_sig!r} inline={_w031_inline_sig!r}"
+        )
+        assert _w031_helper_raw == _w031_inline_raw, (
+            "W031 memo fold-back diverged: "
+            f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
+            f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
+        )
+        assert _w031_helper_cache == _w031_inline_cache, (
+            "W031 memo fold-back diverged: "
+            f"helper_raw={_w031_helper_raw!r} inline_raw={_w031_inline_raw!r} "
+            f"helper_cache={_w031_helper_cache!r} inline_cache={_w031_inline_cache!r}"
+        )
+        _w034_inline_sig = _w031_warn_sig(
+            check_W034_identity_paths(
+                _w031_selfcheck_cfg, raw_docs=_w031_inline_raw, store_lint_cache=_w031_inline_cache
+            )
+        )
+        _w034_helper_sig = _w031_warn_sig(
+            check_W034_identity_paths(
+                _w031_selfcheck_cfg, raw_docs=_w031_helper_raw, store_lint_cache=_w031_helper_cache
+            )
+        )
+        assert _w034_inline_sig, "W034 selfcheck produced no warnings"
+        assert _w034_helper_sig == _w034_inline_sig, (
+            f"W034 fold-back diverged: helper={_w034_helper_sig!r} inline={_w034_inline_sig!r}"
+        )
+    finally:
+        # A failed assert (or check raising) must not orphan the mkdtemp dir:
+        # an embedder catching the ImportError and retrying would accumulate
+        # one per attempt, outside every swept cache base.
+        _shutil.rmtree(_w031_selfcheck_dir, ignore_errors=True)
     del (
         _shutil,
         _tempfile,
