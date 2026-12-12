@@ -148,11 +148,9 @@ def collect_all(
     from rebrew.workspace.status import effective_status
 
     def _probe_angr() -> bool:
-        if "rebrew.matching.prove" in sys.modules:
-            return bool(sys.modules["rebrew.matching.prove"].angr_available())
-        import importlib.util
+        from rebrew.angr_analysis import angr_available
 
-        return importlib.util.find_spec("angr") is not None
+        return bool(angr_available())
 
     def _infer_module(name: str, mod: str) -> str:
         if "rebrew.library.identify" not in sys.modules:

@@ -4,7 +4,7 @@ Action dashboard (`rebrew todo`): ranks verify cache verdicts, coverage status, 
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `catalog`, `cli`, `compiler.compile`, `config`, `data.layout`, `formats.binary_loader`, `library.identify`, `library.match`, `matching.prove`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status`, `status_style`, `utils`, `verify.cache`, `workspace.status`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `angr_analysis`, `c_syntax.parser`, `catalog`, `cli`, `compiler.compile`, `config`, `data.layout`, `formats.binary_loader`, `library.identify`, `library.match`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status`, `status_style`, `utils`, `verify.cache`, `workspace.status`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

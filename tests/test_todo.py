@@ -14,11 +14,11 @@ from cache_util import cache_text
 from cli_json import cli_payload
 from source_util import write_store_fixture
 
+from rebrew import angr_analysis as _angr_analysis_for_patch
 from rebrew import status as status_cmd
 from rebrew.catalog import FunctionEntry
 from rebrew.library import identify
 from rebrew.library import match as library_match
-from rebrew.matching import prove
 from rebrew.todo import (
     CAT_COMPILE_ERROR,
     CAT_DOCUMENTED,
@@ -54,7 +54,7 @@ from rebrew.todo.collectors import (
 def _status_fns() -> dict[str, Any]:
     return {
         "effective_status_fn": status_cmd.effective_status,
-        "prover_available_fn": prove.angr_available,
+        "prover_available_fn": _angr_analysis_for_patch.angr_available,
     }
 
 
@@ -603,7 +603,7 @@ class TestCollectors:
         command, not the prover lane."""
         from rebrew.metadata.functions import GA_CEILING_PREFIX
 
-        monkeypatch.setattr("rebrew.matching.prove.angr_available", lambda: False)
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: False)
         existing = {
             0x1000: {
                 "status": "NEAR_MATCHING",
@@ -620,7 +620,7 @@ class TestCollectors:
     def test_ga_ceiling_with_angr_routes_to_prover(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.metadata.functions import GA_CEILING_PREFIX
 
-        monkeypatch.setattr("rebrew.matching.prove.angr_available", lambda: True)
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: True)
         existing = {
             0x1000: {
                 "status": "NEAR_MATCHING",
@@ -716,7 +716,7 @@ class TestCollectors:
         assert "0B diff" not in item.description
         assert "byte_delta" not in item.to_dict()
         if cached:
-            monkeypatch.setattr("rebrew.matching.prove.angr_available", lambda: True)
+            monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: True)
             assert _collect_prover_candidates(existing, {0x1000: 33}, entries) == []
 
     @pytest.mark.parametrize(
@@ -978,7 +978,7 @@ class TestCollectors:
         its blocker, never re-routed to `rebrew prove` or a flag sweep."""
         from rebrew.metadata.functions import GA_CEILING_PREFIX
 
-        monkeypatch.setattr("rebrew.matching.prove.angr_available", lambda: has_angr)
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: has_angr)
         blocker = GA_CEILING_PREFIX + " register-only delta"
         existing = {
             0x3000: {
@@ -2871,7 +2871,7 @@ class TestGaCeilingRouting:
     def test_ceiling_not_fix_delta(
         self, monkeypatch: pytest.MonkeyPatch, has_angr: bool, category: str, command: str
     ) -> None:
-        monkeypatch.setattr("rebrew.matching.prove.angr_available", lambda: has_angr)
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: has_angr)
         existing = {
             0x1000: {
                 "status": "NEAR_MATCHING",

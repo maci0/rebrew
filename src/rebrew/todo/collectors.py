@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any
-lazy import importlib.util
 lazy import math
 lazy import sys
 lazy from collections.abc import Callable, Sequence
@@ -78,18 +77,15 @@ _BINARY_UNSET: Any = object()
 
 
 def _default_angr_available() -> bool:
-    """Fallback ``find_spec`` probe matching ``rebrew.angr_analysis.angr_available``.
+    """Fallback probe delegating to the owner, ``rebrew.angr_analysis``.
 
-    Importing that module here is a layering violation (undeclared package
-    external), and ``rebrew.matching.prove`` is a command module, so the
-    6-line probe is duplicated deliberately; keep the two in step.
+    ``collectors`` stays import-free of the command ``__init__`` that injects
+    the real probe via ``prover_available_fn``; this fallback reaches the
+    library owner directly instead of duplicating its ``find_spec`` probe.
     """
-    if "angr" in sys.modules:
-        return sys.modules["angr"] is not None
-    try:
-        return importlib.util.find_spec("angr") is not None
-    except ImportError, ValueError:
-        return False
+    from rebrew.angr_analysis import angr_available
+
+    return angr_available()
 
 
 def collect_setup_steps(
@@ -967,7 +963,6 @@ def zero_fill_tail_checker(
     wrongly skipping a symbol would hide real work.  *binary_info* reuses a
     shared parse from :func:`collect_all` when several lanes already paid for it.
     """
-    import sys
 
     target_binary = getattr(cfg, "target_binary", None)
     if (
