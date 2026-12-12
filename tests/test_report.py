@@ -207,7 +207,7 @@ class TestReportCli:
         # The description names the verdicts in the mark's voice, not a stock
         # crawler "welcome". No og/twitter block: its relative og:image was
         # ignored by scrapers, so it was dead weight on every page.
-        assert "<meta name='description' content='0x " in index
+        assert "<meta name='description' content='server " in index
         assert "byte-matched function verdicts" in index
         assert "property='og:" not in index
         assert "name='twitter:" not in index
@@ -917,6 +917,11 @@ class TestReportPayloadShape:
         assert "Stub0000" in pages["import-stubs.html"]
         assert "Stub0250" in pages["import-stubs-p2.html"]
         assert "Back to imported APIs" in pages["import-stubs.html"]
+        # Stub pages are not the Imports section: no nav link claims current
+        # (the pager's own page marker is separate).
+        assert "class='active' aria-current='page'>Imports</a>" not in pages["import-stubs.html"]
+        assert "class='active' aria-current='page'>Imports</a>" not in pages["import-stubs-p2.html"]
+        assert pages["imports.html"].count("class='active' aria-current='page'>Imports</a>") == 2
         assert pages["import-stubs.html"].count("<tr>") < _TABLE_PAGE_SIZE + 5
 
     def test_stub_only_long_list_stays_reachable_from_imports_page(

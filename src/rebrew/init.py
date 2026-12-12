@@ -919,6 +919,15 @@ def _wizard_questions(
                 f"  [{RICH_STYLES['yellow']}]hint:[/] detection suggests [bold]{suggestion}[/bold] "
                 f"(the default is {compiler_profile})"
             )
+        # Probe hint before the first ask: the reprompt below already names
+        # known profiles, but a first-time user who types "msvc" or "gcc"
+        # should not have to guess wrong once to learn the spellings.
+        probe = "msvc-"
+        console.print(
+            f"  {markup_escape(profile_hint(probe))} "
+            f"Run 'rebrew toolchain list' for all; press Enter for "
+            f"{markup_escape(suggestion or compiler_profile)}."
+        )
         answer = Prompt.ask(
             "Compiler profile", default=suggestion or compiler_profile, console=console
         )

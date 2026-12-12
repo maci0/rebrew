@@ -1452,11 +1452,16 @@ def _paginate_rows(
     continued_heading: str,
     extra_first: str = "",
     extra_all: str = "",
+    active: str | None = None,
 ) -> list[tuple[str, str]]:
     """One HTML page per ``_TABLE_PAGE_SIZE`` chunk of import or stub rows.
 
     *extra_first* goes on page 1, *extra_all* (a link to a table that did not
     fit) on every page. Each row starts with its address for the pager.
+    *active* is the top-nav href marked current; it defaults to the section
+    page (``<stem>.html``) so continuation pages of one table read as that
+    table, not as a new section. Stub pages pass ``import-stubs.html``: that
+    href is not a nav item, so no nav link claims current there.
     """
     total = len(rows)
     if total == 0:
@@ -1484,7 +1489,13 @@ def _paginate_rows(
         pages.append(
             (
                 _paged_href(stem, page_num),
-                _page(page_title, target, "imports.html", body, imports_only=True),
+                _page(
+                    page_title,
+                    target,
+                    active if active is not None else f"{stem}.html",
+                    body,
+                    imports_only=True,
+                ),
             )
         )
     return pages
@@ -1589,6 +1600,7 @@ def _render_imports(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
             ),
             continued_heading="Import stubs (continued)",
             extra_all="<p><a href='imports.html'>Back to imported APIs</a>.</p>",
+            active="import-stubs.html",
         )
 
     if not import_rows:
