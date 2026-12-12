@@ -225,9 +225,9 @@ class TestReportCli:
         assert "<footer><nav aria-label='Report pages, footer'>" in index
         graph = (site / "graph.html").read_text(encoding="utf-8")
         assert "<h2>Call graph</h2>" in graph
-        assert "<h3>" not in graph
-        assert "<h2 id='mermaid-heading'>Mermaid source</h2>" in graph
-        assert "<h3 id='mermaid-heading'>Mermaid source (opening lines)</h3>" not in graph
+        # Subsection under the page h2, not a second page-level heading.
+        assert "<h3 id='mermaid-heading'>Mermaid source</h3>" in graph
+        assert "<h2 id='mermaid-heading'>" not in graph
         imports_html = (site / "imports.html").read_text(encoding="utf-8")
         assert "<h2>Imports</h2>" in imports_html
         assert "<h3>" not in imports_html
@@ -1361,9 +1361,9 @@ class TestChromeTokens:
         assert "pre.mermaid{" in graph
         assert ".mermaid-scroll{" in graph
         assert ".table-scroll" not in graph
-        # The graph body renders no h3, note, or code element (its failure
-        # placeholder takes the note stylesheet), so those rules go too.
-        assert "h3{" not in graph
+        # The graph body renders an h3 (Mermaid source under the page h2),
+        # so its rule stays; note/code rules go (see the note stylesheet).
+        assert "h3{" in graph
         assert ".note{" not in graph
         assert "code{" not in graph
 
@@ -1639,8 +1639,8 @@ class TestGeneratedMarkup:
         assert "<thead>" in (site / "imports.html").read_text(encoding="utf-8")
         assert "aria-label='Next page of functions'" in index
         spilled = (site / "graph-spilled.html").read_text(encoding="utf-8")
-        assert "<h2 id='mermaid-heading'>Mermaid source (opening lines)</h2>" in spilled
-        assert "<h3 id='mermaid-heading'>" not in spilled
+        assert "<h3 id='mermaid-heading'>Mermaid source (opening lines)</h3>" in spilled
+        assert "<h2 id='mermaid-heading'>" not in spilled
         (site / "strings-disclosure.html").write_text(_strings_page(), encoding="utf-8")
         assert_valid([*pages, site / "strings-disclosure.html"])
 

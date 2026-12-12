@@ -247,7 +247,6 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".card",
     *_TABLE_CSS_PREFIXES,
     "code",
-    "h3",
     ".note",
     ".legend",
     ".s-",

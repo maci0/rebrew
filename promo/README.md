@@ -7,9 +7,9 @@
   <img src="espresso.svg" alt="The Rebrew barista pulls a shot of espresso into a 0x cup." width="800">
 </picture>
 
-[Silent 10-second loop](espresso.svg) · [Watch with sound](espresso-cartoon.mp4) · [Still image](espresso-poster.png)
+[Silent 10-second loop](espresso.svg) · [Still image](espresso-poster.png)
 
-The SVG includes all artwork and uses system monospace lettering for the hopper and tagline.
+The SVG includes all artwork and uses system monospace lettering for the hopper and tagline. The cartoon has no speech or captions track; on-screen text appears in the still image and SVG.
 
 ## Blender
 

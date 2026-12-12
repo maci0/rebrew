@@ -234,15 +234,18 @@ __STATUS_FORCED__
 </div>
 <div id="filter-q">
 <label for="q">Search name, symbol, or address</label>
-<input id="q" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off">
+<input id="q" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off" aria-describedby="q-hint">
+<p class="visually-hidden" id="q-hint">Results update as you type. Press Escape to clear search and filters.</p>
 </div>
 <div id="filter-gq" hidden>
 <label for="gq">Search name or address</label>
-<input id="gq" type="search" size="24" disabled placeholder="e.g. g_flag or 0x401000" autocomplete="off">
+<input id="gq" type="search" size="24" disabled placeholder="e.g. g_flag or 0x401000" autocomplete="off" aria-describedby="gq-hint">
+<p class="visually-hidden" id="gq-hint">Results update as you type. Press Escape to clear the search.</p>
 </div>
 <div id="filter-hq" hidden>
 <label for="hq">Search name, address, or status</label>
-<input id="hq" type="search" size="24" disabled placeholder="e.g. EXACT or WinMain" autocomplete="off">
+<input id="hq" type="search" size="24" disabled placeholder="e.g. EXACT or WinMain" autocomplete="off" aria-describedby="hq-hint">
+<p class="visually-hidden" id="hq-hint">Results update as you type. Press Escape to clear the search.</p>
 </div>
 </div>
 <div id="filter-actions" hidden>

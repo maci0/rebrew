@@ -1121,6 +1121,11 @@ class TestHandle:
         assert "empty-r-boot" in body
         assert "esc(target)" not in body and "esc(error)" not in body
         assert '<label for="hq">Search name, address, or status</label>' in body
+        # Live-typing + Escape-clear is keyboard-only behavior: name it in
+        # each search box's description (WCAG 3.3.2, 2.1.1).
+        for hint_id in ("q-hint", "gq-hint", "hq-hint"):
+            assert f'aria-describedby="{hint_id}"' in body, hint_id
+            assert f'id="{hint_id}"' in body, hint_id
         assert "try another query" in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
         assert "<noscript><style>#boot-status{display:none}</style></noscript>" in body
@@ -3194,7 +3199,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11378), ("br", 10100), ("gzip", None)],
+        [("zstd", 11458), ("br", 10168), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
