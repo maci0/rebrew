@@ -186,9 +186,16 @@ def follow_candidate_name(
     Answers the registry's snapshot-relative path and its bytes after the rename, which the
     caller checks again after the run, or ``("", None)`` when nothing changed.
     """
-    if not module or (not always and _registry_name(cfg, module, va) == name):
+    if not module:
         return "", None
-    _refuse_taken_name(cfg, module, va, name, symbol)
+    # One slim load serves both the registry-name check and the taken-name
+    # scan; ``get_entry`` alone would resolve the store a second time.
+    from rebrew.metadata.functions import load_metadata
+
+    entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    if not always and str(entries.get((module, va), {}).get("name", "")) == name:
+        return "", None
+    _refuse_taken_name(entries, module, va, name, symbol)
     if cfg.metadata_dir.resolve() != root:
         raise invalid_request("the retained project keeps its function registry outside its root")
     registry = _applied_registry(root, list(staged))
@@ -196,18 +203,10 @@ def follow_candidate_name(
     return registry, project_file(root, registry, "function registry").read_bytes()
 
 
-def _registry_name(cfg: Any, module: str, va: int) -> str:
-    """The name the snapshot's registry holds for the function at *va*; empty for none."""
-    from rebrew.metadata.functions import get_entry
-
-    return str(get_entry(cfg.metadata_dir, va, module).get("name", ""))
-
-
-def _refuse_taken_name(cfg: Any, module: str, va: int, name: str, symbol: str) -> None:
+def _refuse_taken_name(
+    entries: dict[tuple[str, int], dict[str, Any]], module: str, va: int, name: str, symbol: str
+) -> None:
     """Refuse a candidate naming its function as another function of *module* is named, or by its symbol."""
-    from rebrew.metadata.functions import load_metadata
-
-    entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for (other_module, other_va), entry in sorted(entries.items()):
         if other_module != module or other_va == va:
             continue
