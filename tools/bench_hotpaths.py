@@ -747,6 +747,17 @@ def check_timed_medians(
     cpu: list[float], wall: list[float], *, label: str = "", message: str | None = None
 ) -> tuple[float, float]:
     """Median-check *cpu*/*wall* samples; refuse a non-positive or non-finite rate."""
+    # ``statistics.median`` on an empty list raises ``StatisticsError``
+    # before the guard below can refuse it as the RuntimeError callers
+    # (and the matcher wrapper's except) expect; refuse emptiness first
+    # so a zero-sample run fails closed with the refusal, never a traceback.
+    if not cpu or not wall:
+        prefix = f"{label}: " if label else ""
+        raise RuntimeError(
+            message
+            or f"{prefix}non-positive or non-finite timed median (cpu={cpu!r}, wall={wall!r}); "
+            "refusing to report a rate"
+        )
     cpu_median = statistics.median(cpu)
     wall_median = statistics.median(wall)
     if (

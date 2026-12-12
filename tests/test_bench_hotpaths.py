@@ -611,6 +611,14 @@ class TestMeasurement:
         with pytest.raises(RuntimeError, match="refusing to report a rate"):
             bench.measure(lambda: None, repeat=3)
 
+    def test_check_timed_medians_refuses_empty_samples_without_traceback(self) -> None:
+        # statistics.median([]) raises StatisticsError before the guard
+        # can refuse as RuntimeError; an empty sample list must fail
+        # closed with the refusal every caller catches, never a traceback.
+        for cpu, wall in (([], []), ([], [0.1] * 5), ([0.1] * 5, [])):
+            with pytest.raises(RuntimeError, match="refusing to report a rate"):
+                bench.check_timed_medians(cpu, wall)
+
     def test_json_is_a_complete_report_and_can_be_compared(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
