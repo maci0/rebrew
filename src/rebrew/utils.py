@@ -2829,16 +2829,36 @@ def filename_component(name: str) -> str:
     a symbol or module called ``NUL`` would make the write succeed and discard
     the bytes.  A caller appending its own suffix (``{symbol}.best.c``) does
     not clear the reservation, so the check belongs here, not at each writer.
+
+    A mixed-case name also gets a short digest suffix: C symbols are
+    case-sensitive, but a case-insensitive volume folds ``Foo.best.c`` and
+    ``FOO.best.c`` to one file, so two symbols differing only by case would
+    overwrite each other's per-symbol output there.  All-lowercase names
+    keep their bare spelling.
     """
     if not name.isascii():
         name = unicodedata.normalize("NFC", name)
     cleaned = _FILENAME_COMPONENT_RE.sub("_", name).lstrip(".-")
     cleaned = cleaned[:_FILENAME_COMPONENT_MAX_CHARS].rstrip("._-")
-    if cleaned.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS:
+    reserved_escaped = cleaned.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS
+    if reserved_escaped:
         cleaned = f"_{cleaned}"
     if not cleaned:
         digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:16]
         return f"sym_{digest}"
+    if not reserved_escaped and any("A" <= char <= "Z" for char in cleaned):
+        # C symbols are case-sensitive (``Foo`` and ``FOO`` are two
+        # functions), but a case-insensitive volume (default macOS, Windows)
+        # maps both spellings to one file, so a batch writing
+        # ``{symbol}.best.c`` per symbol silently overwrites one champion
+        # with the other there.  A short digest of the (NFC) original keeps
+        # mixed-case names distinct on every filesystem; the all-lowercase
+        # spelling -- the name a case-folding lookup lands on -- needs no
+        # suffix, and every caller derives the name through this one
+        # function, so readers and writers agree.
+        digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+        suffix = f"-{digest}"
+        cleaned = cleaned[: _FILENAME_COMPONENT_MAX_CHARS - len(suffix)].rstrip("._-") + suffix
     return cleaned
 
 

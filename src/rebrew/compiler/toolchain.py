@@ -1514,6 +1514,17 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
 #: reaching the compile-cache key.
 _NATIVE_COMPILER_ENV = frozenset({"PATH", "HOME", "TMPDIR", "TEMP", "TMP"})
 
+#: Windows-only host variables an image-less compiler needs to run at all:
+#: ``SystemRoot`` loads side-by-side assemblies, ``USERPROFILE``/``LOCALAPPDATA``
+#: anchor ``Path.home()``/cache lookups (a Windows host has no ``HOME``), and
+#: ``ComSpec``/``PATHEXT`` resolve .bat/.cmd tool shims.  Windows environment
+#: lookup is case-insensitive, so each name is matched case-folded below
+#: rather than by one canonical spelling (``SYSTEMROOT`` vs ``SystemRoot``).
+_WINDOWS_COMPILER_ENV = frozenset(
+    name.casefold()
+    for name in ("SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ComSpec", "PATHEXT")
+)
+
 
 def native_compiler_env(
     source: Mapping[str, str],
@@ -1547,10 +1558,18 @@ def native_compiler_env(
     compile-cache key (same hole ``tools/c_compile_cost.py`` closes).
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
-    if os.name == "nt":
-        # Windows needs SystemRoot to load side-by-side assemblies.
-        names |= {"SYSTEMROOT"}
     env = {name: value for name, value in source.items() if name in names}
+    if os.name == "nt":
+        # Case-folded match: Windows stores the same variable under any
+        # spelling, and a snapshot keyed ``SystemRoot`` must not miss a
+        # ``SYSTEMROOT`` allow-list entry (and vice versa).
+        env.update(
+            {
+                name: value
+                for name, value in source.items()
+                if name not in env and name.casefold() in _WINDOWS_COMPILER_ENV
+            }
+        )
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC0"
     env["ZERO_AR_DATE"] = "1"

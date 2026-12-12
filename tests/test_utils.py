@@ -471,12 +471,30 @@ def test_filename_component_escapes_dos_device_stems() -> None:
     assert filename_component("con.json") == "_con.json"
     assert filename_component("Com1.best.c") == "_Com1.best.c"
     assert filename_component("lpt9") == "_lpt9"
-    assert filename_component("CONSOLE") == "CONSOLE"
-    assert filename_component("COM10") == "COM10"
+    # Not device stems, but mixed-case: each carries the case-collision
+    # digest, never the device underscore.
+    assert filename_component("CONSOLE").startswith("CONSOLE-")
+    assert filename_component("COM10").startswith("COM10-")
+    assert filename_component("console") == "console"
+    assert filename_component("com10") == "com10"
 
 
 def test_filename_component_keeps_distinct_names_distinct() -> None:
     assert filename_component("Café") != filename_component("Cafe")
+
+
+def test_filename_component_case_variants_do_not_collide() -> None:
+    # C symbols are case-sensitive (Foo and FOO are two functions), but a
+    # case-insensitive volume folds Foo.best.c and FOO.best.c to one file,
+    # so a per-symbol batch overwrote one champion with the other there.
+    # Mixed-case names carry a digest; the folded spelling stays bare.
+    assert filename_component("Foo") != filename_component("FOO")
+    assert filename_component("Foo").casefold() != filename_component("FOO").casefold()
+    assert filename_component("foo") == "foo"
+    assert filename_component("my_func") == "my_func"
+    assert filename_component("Frame1").casefold() != filename_component("frame1").casefold()
+    # Reserved stems keep the underscore escape with no digest suffix.
+    assert filename_component("NUL") == "_NUL"
 
 
 def test_library_header_name_is_one_name_per_module() -> None:

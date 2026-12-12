@@ -51,6 +51,7 @@ lazy from pathlib import Path
 import typer
 lazy import msgspec
 lazy import tenacity
+lazy from rich.text import Text
 
 from rebrew.cli import (
     CFLAGS_HELP,
@@ -1341,13 +1342,18 @@ def main(
             }
         )
         return
+    # The claim URL must print whole: the shared console redacts URL queries
+    # from untrusted text, which would strip ``?token=`` and leave a URL that
+    # cannot claim the scratch.  Slug/token/api are validated above
+    # (``_REPLY_ID_RES`` / ``validate_http_url``), so the URL carries no markup
+    # or control characters; a ``Text`` object reaches the terminal verbatim.
     if reused is not None:
-        console.print(f"[green]Existing scratch:[/green] {url}")
+        console.print(Text(f"Existing scratch: {url}", style="green"))
         console.print(
             "[dim]Identical payload was already uploaded; pass --reupload to create a new one.[/dim]"
         )
         return
-    console.print(f"[green]Scratch created:[/green] {url}")
+    console.print(Text(f"Scratch created: {url}", style="green"))
     console.print("[dim]Open the claim URL to keep the scratch; share it for collaboration.[/dim]")
 
 

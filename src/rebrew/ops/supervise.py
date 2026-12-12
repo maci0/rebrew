@@ -110,6 +110,14 @@ CHILD_ENVIRONMENT = frozenset(
         OTLP_ENDPOINT_ENV,
         telemetry.TRACEPARENT_ENV,
         "HOME",
+        # Windows home/cache anchors: a Windows host has no HOME, and
+        # Path.home()/cache lookups read USERPROFILE/LOCALAPPDATA instead.
+        # SystemRoot loads side-by-side assemblies a child command may need.
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "SystemRoot",
+        "SYSTEMROOT",
         "LANG",
         "LANGUAGE",
         "LOGNAME",

@@ -65,6 +65,58 @@ def test_native_toolchain_runs_with_its_platform_environment(tmp_path: Path) -> 
     assert result.stdout.strip() == (os.environ["SYSTEMROOT"] if os.name == "nt" else "unset")
 
 
+def test_native_compiler_env_keeps_windows_host_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Windows image-less compiler needs its host variables to run at all.
+
+    ``SystemRoot`` loads side-by-side assemblies and ``USERPROFILE`` /
+    ``LOCALAPPDATA`` anchor ``Path.home()`` (a Windows host has no ``HOME``);
+    the POSIX-only allow-list dropped all of them.  Windows lookup is
+    case-insensitive, so either spelling of ``SystemRoot`` must pass, while
+    a compiler-affecting variable (``INCLUDE``) stays dropped on any host.
+    """
+    from rebrew.compiler.toolchain import native_compiler_env
+
+    source = {
+        "PATH": r"C:\bin",
+        "HOME": r"C:\Users\a",
+        "USERPROFILE": r"C:\Users\a",
+        "LOCALAPPDATA": r"C:\Users\a\AppData\Local",
+        "SystemRoot": r"C:\Windows",
+        "ComSpec": r"C:\Windows\system32\cmd.exe",
+        "PATHEXT": ".EXE;.BAT",
+        "INCLUDE": r"C:\inc",
+        "SECRET": "x",
+    }
+    monkeypatch.setattr("rebrew.compiler.toolchain.os.name", "nt")
+    env = native_compiler_env(source)
+    for name in ("USERPROFILE", "LOCALAPPDATA", "SystemRoot", "ComSpec", "PATHEXT"):
+        assert env.get(name) == source[name], name
+    assert "INCLUDE" not in env
+    assert "SECRET" not in env
+    # The upper-case spelling of the same variable passes too.
+    upper = native_compiler_env({"SYSTEMROOT": r"C:\Windows"})
+    assert upper.get("SYSTEMROOT") == r"C:\Windows"
+    # POSIX hosts keep the old behavior exactly.
+    monkeypatch.setattr("rebrew.compiler.toolchain.os.name", "posix")
+    assert "USERPROFILE" not in native_compiler_env(source)
+    assert "SystemRoot" not in native_compiler_env(source)
+
+
+def test_child_environment_keeps_windows_home_variables() -> None:
+    """A supervised child on Windows keeps the variables ``Path.home()`` reads.
+
+    The scrub keeps ``HOME``/``TMP``/``TEMP`` but dropped ``USERPROFILE`` /
+    ``LOCALAPPDATA`` / ``SystemRoot``, so any op resolving its home or cache
+    through ``Path.home()`` on a Windows worker read the child-process
+    default instead of the worker's account.
+    """
+    from rebrew.ops.supervise import CHILD_ENVIRONMENT
+
+    for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA", "SystemRoot", "SYSTEMROOT"):
+        assert name in CHILD_ENVIRONMENT, name
+    assert "REBREW_OPS_TOKEN" not in CHILD_ENVIRONMENT
+
+
 def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
     """``file_handle_lock(shared=True)`` must not silently take ``LK_LOCK``.
 
