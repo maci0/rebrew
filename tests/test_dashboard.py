@@ -384,7 +384,7 @@ class TestQueryLayer:
                     {"va": 3, "name": "last", "markerType": "FUNCTION"},
                     {"va": 1, "name": "first", "markerType": "FUNCTION"},
                     {"va": 2, "name": "data", "markerType": "GLOBAL"},
-                    {"va": 1, "name": "second", "markerType": "FUNCTION"},
+                    {"va": 4, "name": "second", "markerType": "FUNCTION"},
                 ],
             },
             "t",
@@ -396,8 +396,8 @@ class TestQueryLayer:
         for _ in range(3):
             page = dashboard.functions("t", limit=2)
             assert page["total"] == 3
-            assert [row[1] for row in page["functions"]] == ["first", "second"]
-        assert dashboard.functions("t", offset=2)["functions"][0][1] == "last"
+            assert [row[1] for row in page["functions"]] == ["first", "last"]
+        assert dashboard.functions("t", offset=2)["functions"][0][1] == "second"
         assert dashboard.functions("t", q="data")["total"] == 0
         assert scans == 0
 
@@ -428,7 +428,7 @@ class TestQueryLayer:
                 "globals": [
                     {"va": 30, "name": "last"},
                     {"va": 10, "name": "first"},
-                    {"va": 10, "name": "second"},
+                    {"va": 15, "name": "second"},
                     {"va": 20, "name": "middle"},
                 ],
             },

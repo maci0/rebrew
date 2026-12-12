@@ -167,6 +167,9 @@ _GLOBAL_COLUMNS: tuple[str, ...] = (
 #: writing; function and global rows hold native values already.
 _JSON_COLUMNS: frozenset[str] = frozenset({"functions"})
 
+#: History fields the writer emits (``va`` plus the status-history event).
+_HISTORY_COLUMNS: tuple[str, ...] = ("va", "old_status", "new_status", "changed_at", "updated_by")
+
 #: Verification fields in the order returned by import_verify_rows.
 _VERIFY_RESULTS_COLUMNS: tuple[str, ...] = (
     "va",
@@ -1122,6 +1125,98 @@ def _freeze(value: Any) -> Any:
     return value
 
 
+def _check_unknown_keys(
+    row: dict[str, Any], allowed: frozenset[str], what: str, path: Path, index: int | None = None
+) -> None:
+    """Refuse keys the writer never emits, so a typo cannot fall back silently."""
+    unknown = sorted(set(row) - allowed)
+    if unknown:
+        where = f"{what}[{index}]" if index is not None else what
+        raise CoverageTomlError(f"{path}: {where} has unknown key(s) {', '.join(unknown)}")
+
+
+def _required_int(row: dict[str, Any], key: str, what: str, path: Path) -> int:
+    """A present, non-bool int column, or a refusal naming what and key."""
+    value = row.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CoverageTomlError(f"{path}: {what} {key} is {value!r}, expected an integer")
+    return value
+
+
+def _nonneg_int_field(row: dict[str, Any], key: str, what: str, path: Path, *, absent: int) -> int:
+    """Key as a non-negative int; empty/missing (writer absent) reads absent."""
+    if key not in row or row[key] == "":
+        return absent
+    value = _required_int(row, key, what, path)
+    if value < 0:
+        raise CoverageTomlError(f"{path}: {what} {key} is {value}, expected non-negative")
+    return value
+
+
+def _opt_nonneg_field(row: dict[str, Any], key: str, what: str, path: Path) -> int | None:
+    """Optional non-negative int: empty/missing/None (in-memory writer) reads None."""
+    if key not in row or row[key] == "" or row[key] is None:
+        return None
+    value = _required_int(row, key, what, path)
+    if value < 0:
+        raise CoverageTomlError(f"{path}: {what} {key} is {value}, expected non-negative")
+    return value
+
+
+def _text_field(row: dict[str, Any], key: str, what: str, path: Path) -> str:
+    """A text column: missing reads empty; a non-string value is refused, never coerced."""
+    if key not in row or row[key] is None:
+        return ""
+    value = row[key]
+    if not isinstance(value, str):
+        raise CoverageTomlError(f"{path}: {what} {key} is {value!r}, expected a string")
+    return value
+
+
+def _str_list_field(row: dict[str, Any], key: str, what: str, path: Path) -> tuple[str, ...]:
+    """A list-of-strings column; missing reads empty tuple. Other shapes refused."""
+    if key not in row or row[key] is None:
+        return ()
+    value = row[key]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise CoverageTomlError(f"{path}: {what} {key} is {value!r}, expected a list of strings")
+    return tuple(value)
+
+
+def _cell_functions_field(row: dict[str, Any], what: str, path: Path) -> tuple[str, ...]:
+    """The ``cells.functions`` column as the writer emits it.
+
+    :func:`rebrew.coverage.db.normalize_cell_row` stores one cell's functions
+    as JSON (``[268439552]`` for a single int VA; the list itself otherwise),
+    and ``_rows_from`` carries that string into the document. On disk the
+    column is therefore a JSON string; the in-memory document carries the
+    raw list. Both stringify through the same ``_str_tuple`` coercion the
+    reader always applied -- a non-list, non-string shape is refused.
+    """
+    if "functions" not in row or row["functions"] is None:
+        return ()
+    value = row["functions"]
+    if isinstance(value, str):
+        return _str_tuple(value)
+    if isinstance(value, list):
+        return tuple(str(item) for item in value)
+    raise CoverageTomlError(
+        f"{path}: {what} functions is {value!r}, expected a list or JSON string"
+    )
+
+
+def _similarity_field(row: dict[str, Any], what: str, path: Path) -> float | None:
+    """A [0, 1] score or absent (empty/missing/None); refuse anything else."""
+    if "similarity" not in row or row["similarity"] in ("", None):
+        return None
+    scored = strict_unit_interval(row["similarity"])
+    if scored is None or scored != row["similarity"]:
+        raise CoverageTomlError(
+            f"{path}: {what} similarity is {row['similarity']!r}, expected a number in [0, 1]"
+        )
+    return scored
+
+
 def _table_rows(value: Any, what: str, path: Path) -> list[dict[str, Any]]:
     """*value* as a list of tables, or a ``CoverageTomlError`` naming it."""
     if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
@@ -1136,106 +1231,126 @@ def _table(value: Any, what: str, path: Path) -> dict[str, Any]:
     return value
 
 
-def _cell(row: dict[str, Any]) -> Cell:
+def _cell(row: dict[str, Any], path: Path, *, what: str = "cells") -> Cell:
+    start = _nonneg_int_field(row, "start", what, path, absent=0)
+    end = _nonneg_int_field(row, "end", what, path, absent=0)
+    if end < start:
+        raise CoverageTomlError(f"{path}: {what} end {end} precedes start {start}")
     return Cell(
-        start=_int(row.get("start"), 0),
-        end=_int(row.get("end"), 0),
-        span=_int(row.get("span"), 1),
-        state=_text(row.get("state")),
-        functions=_str_tuple(row.get("functions")),
-        label=_text(row.get("label")),
-        parent_function=_text(row.get("parent_function")),
+        start=start,
+        end=end,
+        span=_nonneg_int_field(row, "span", what, path, absent=1),
+        state=_text_field(row, "state", what, path),
+        functions=_cell_functions_field(row, what, path),
+        label=_text_field(row, "label", what, path),
+        parent_function=_text_field(row, "parent_function", what, path),
     )
 
 
 def _section(name: str, table: dict[str, Any], path: Path) -> Section:
-    # Non-negative byte/count fields: a hand-edited negative size must not
-    # flow into ``total_bytes`` denominators or served section JSON, and a
-    # negative va is a signed address. Writer emits size>=0, unitBytes in
-    # {16,64,4096}, columns=64 (catalog.grid guards unit<=0/columns<=0).
-    def _nonneg(value: Any) -> int:
-        return max(0, _int(value, 0))
-
-    def _opt_nonneg(value: Any) -> int | None:
-        raw = _opt_int(value)
-        return None if raw is None else max(0, raw)
-
+    _check_unknown_keys(table, frozenset(_SECTION_COLUMNS) | {"cells"}, f'sections."{name}"', path)
+    what = f'sections."{name}"'
+    cell_what = f'cells of sections."{name}"'
+    cell_rows = _table_rows(table.get("cells", []), f"cells of {name}", path)
+    for index, row in enumerate(cell_rows):
+        _check_unknown_keys(row, frozenset(_CELL_COLUMNS), cell_what, path, index)
     return Section(
         name=name,
-        va=_opt_nonneg(table.get("va")),
-        size=_nonneg(table.get("size")),
-        file_offset=_opt_nonneg(table.get("fileOffset")),
-        unit_bytes=_nonneg(table.get("unitBytes")),
-        columns=_nonneg(table.get("columns")),
-        cells=tuple(
-            _cell(row) for row in _table_rows(table.get("cells", []), f"cells of {name}", path)
-        ),
+        va=_opt_nonneg_field(table, "va", what, path),
+        size=_nonneg_int_field(table, "size", what, path, absent=0),
+        file_offset=_opt_nonneg_field(table, "fileOffset", what, path),
+        unit_bytes=_nonneg_int_field(table, "unitBytes", what, path, absent=0),
+        columns=_nonneg_int_field(table, "columns", what, path, absent=0),
+        cells=tuple(_cell(row, path, what=cell_what) for row in cell_rows),
     )
 
 
-def _normalize_verify_result(row: dict[str, Any]) -> dict[str, Any]:
-    """Keep ``verify_results.similarity`` on the document's ``[0, 1]`` scale.
+def _normalize_verify_result(row: dict[str, Any], path: Path, *, what: str) -> dict[str, Any]:
+    """Validate ``verify_results.similarity`` stays on the ``[0, 1]`` scale.
 
-    A hand-edited percent (``85.5``) must not survive as an out-of-range score
-    that sorts and displays as if it were 8550%. Absent / refused → ``""``.
+    A percent-scale (``85.5``) or non-finite hand-edit is refused, never
+    clipped or blanked: blanking would let a rejected row load as if it had
+    no score. Absent (``""``/missing) stays absent.
     """
-    raw = row.get("similarity", "")
-    if not raw:
+    if "similarity" not in row or row["similarity"] in ("", None):
         return row
-    scored = strict_unit_interval(raw)
-    if scored == raw:
-        return row
-    out = dict(row)
-    out["similarity"] = scored if scored is not None else ""
-    return out
+    scored = strict_unit_interval(row["similarity"])
+    if scored is None or scored != row["similarity"]:
+        raise CoverageTomlError(
+            f"{path}: {what} similarity is {row['similarity']!r}, expected a number in [0, 1]"
+        )
+    return row
 
 
-def _function(row: dict[str, Any], path: Path) -> Function:
+def _function(row: dict[str, Any], path: Path, *, what: str = "functions") -> Function:
+    va = _required_int(row, "va", what, path)
+    if va < 0:
+        raise CoverageTomlError(f"{path}: {what} va is {va}, expected non-negative")
+    cflags_raw = row.get("cflags")
+    if cflags_raw is None:
+        cflags: Any = ""
+    elif isinstance(cflags_raw, str | list):
+        cflags = _freeze(cflags_raw)
+    else:
+        raise CoverageTomlError(
+            f"{path}: {what} cflags is {cflags_raw!r}, expected a string or list"
+        )
+    size_by_tool_raw = row.get("size_by_tool", {})
+    if size_by_tool_raw is None:
+        size_by_tool_raw = {}
     return Function(
-        va=_int(row.get("va"), 0),
-        name=_text(row.get("name")),
-        vaStart=_text(row.get("vaStart")),
-        size=_opt_int(row.get("size")),
-        fileOffset=_opt_int(row.get("fileOffset")),
-        status=_text(row.get("status")),
-        module=_text(row.get("module")),
-        cflags=_freeze(row.get("cflags") if row.get("cflags") is not None else ""),
-        symbol=_text(row.get("symbol")),
-        markerType=_text(row.get("markerType")),
-        ghidra_name=_text(row.get("ghidra_name")),
-        list_name=_text(row.get("list_name")),
-        is_thunk=_int(row.get("is_thunk"), 0),
-        is_export=_int(row.get("is_export"), 0),
-        sha256=_text(row.get("sha256")),
-        files=_str_tuple(row.get("files")),
-        detected_by=_str_tuple(row.get("detected_by")),
-        size_by_tool=_freeze(_table(row.get("size_by_tool", {}), "size_by_tool", path)),
-        textOffset=_opt_int(row.get("textOffset")),
-        blocker=_text(row.get("blocker")),
-        blockerDelta=_opt_int(row.get("blockerDelta")),
-        size_reason=_text(row.get("size_reason")),
-        # Document contract is ``[0, 1]``; refuse a percent-scale hand-edit
-        # (``85.5``) instead of treating it as a score or clipping to ``1.0``.
-        similarity=strict_unit_interval(row.get("similarity")),
-        updated_by=_text(row.get("updated_by")),
-        updated_at=_text(row.get("updated_at")),
+        va=va,
+        name=_text_field(row, "name", what, path),
+        vaStart=_text_field(row, "vaStart", what, path),
+        size=_opt_nonneg_field(row, "size", what, path),
+        fileOffset=_opt_nonneg_field(row, "fileOffset", what, path),
+        status=_text_field(row, "status", what, path),
+        module=_text_field(row, "module", what, path),
+        cflags=cflags,
+        symbol=_text_field(row, "symbol", what, path),
+        markerType=_text_field(row, "markerType", what, path),
+        ghidra_name=_text_field(row, "ghidra_name", what, path),
+        list_name=_text_field(row, "list_name", what, path),
+        is_thunk=_nonneg_int_field(row, "is_thunk", what, path, absent=0),
+        is_export=_nonneg_int_field(row, "is_export", what, path, absent=0),
+        sha256=_text_field(row, "sha256", what, path),
+        files=_str_list_field(row, "files", what, path),
+        detected_by=_str_list_field(row, "detected_by", what, path),
+        size_by_tool=_freeze(_table(size_by_tool_raw, "size_by_tool", path)),
+        textOffset=_opt_nonneg_field(row, "textOffset", what, path),
+        blocker=_text_field(row, "blocker", what, path),
+        blockerDelta=_opt_nonneg_field(row, "blockerDelta", what, path),
+        size_reason=_text_field(row, "size_reason", what, path),
+        similarity=_similarity_field(row, what, path),
+        updated_by=_text_field(row, "updated_by", what, path),
+        updated_at=_text_field(row, "updated_at", what, path),
     )
 
 
-def _global(row: dict[str, Any]) -> Global:
+def _global(row: dict[str, Any], path: Path, *, what: str = "globals") -> Global:
+    va = _required_int(row, "va", what, path)
+    if va < 0:
+        raise CoverageTomlError(f"{path}: {what} va is {va}, expected non-negative")
+    declared = row.get("declared_in", row.get("files"))
+    if "declared_in" in row:
+        declared_in = _str_list_field(row, "declared_in", what, path)
+    elif isinstance(declared, list):
+        declared_in = _str_list_field({"declared_in": declared}, "declared_in", what, path)
+    else:
+        declared_in = ()
     return Global(
-        va=_int(row.get("va"), 0),
-        name=_text(row.get("name")),
-        decl=_text(row.get("decl")),
-        files=_str_tuple(row.get("files")),
-        module=_text(row.get("module")),
-        size=_int(row.get("size"), 0),
-        status=_text(row.get("status")),
-        owners=_str_tuple(row.get("owners")),
-        referenced_in=_str_tuple(row.get("referenced_in")),
-        declared_in=_str_tuple(row.get("declared_in", row.get("files"))),
-        storage_kind=_text(row.get("storage_kind")) or "object",
-        backing=_text(row.get("backing")),
+        va=va,
+        name=_text_field(row, "name", what, path),
+        decl=_text_field(row, "decl", what, path),
+        files=_str_list_field(row, "files", what, path),
+        module=_text_field(row, "module", what, path),
+        size=_nonneg_int_field(row, "size", what, path, absent=0),
+        status=_text_field(row, "status", what, path),
+        owners=_str_list_field(row, "owners", what, path),
+        referenced_in=_str_list_field(row, "referenced_in", what, path),
+        declared_in=declared_in,
+        storage_kind=_text_field(row, "storage_kind", what, path) or "object",
+        backing=_text_field(row, "backing", what, path),
     )
 
 
@@ -1321,21 +1436,72 @@ def snapshot_from_document(path: Path, doc: dict[str, Any], target: str) -> Cove
     if doc_target and left != right:
         raise CoverageTomlError(f"{path}: target is {doc_target!r}, expected {target!r}")
 
+    _check_unknown_keys(
+        doc,
+        frozenset(
+            {
+                "version",
+                "target",
+                "functions",
+                "globals",
+                "verify_results",
+                "history",
+                "metadata",
+                "sections",
+            }
+        ),
+        "document",
+        path,
+    )
     sections_doc = _table(doc.get("sections", {}), "sections", path)
     sections = {
         name: _section(name, _table(table, f'sections."{name}"', path), path)
         for name, table in sections_doc.items()
     }
-    functions = tuple(
-        _function(row, path) for row in _table_rows(doc.get("functions", []), "functions", path)
-    )
-    globals_ = tuple(_global(row) for row in _table_rows(doc.get("globals", []), "globals", path))
-    verify_results = tuple(
-        _freeze(_normalize_verify_result(row))
-        for row in _table_rows(doc.get("verify_results", []), "verify_results", path)
-    )
-    history = tuple(_freeze(row) for row in _table_rows(doc.get("history", []), "history", path))
+    fn_rows = _table_rows(doc.get("functions", []), "functions", path)
+    for index, row in enumerate(fn_rows):
+        _check_unknown_keys(row, frozenset(_FUNCTION_COLUMNS), "functions", path, index)
+    functions = tuple(_function(row, path, what=f"functions[{i}]") for i, row in enumerate(fn_rows))
+    seen_fn: set[int] = set()
+    for fn in functions:
+        if fn.va in seen_fn:
+            raise CoverageTomlError(f"{path}: functions duplicate va {fn.va:#x}")
+        seen_fn.add(fn.va)
+    g_rows = _table_rows(doc.get("globals", []), "globals", path)
+    for index, row in enumerate(g_rows):
+        _check_unknown_keys(row, frozenset(_GLOBAL_COLUMNS), "globals", path, index)
+    globals_ = tuple(_global(row, path, what=f"globals[{i}]") for i, row in enumerate(g_rows))
+    seen_g: set[int] = set()
+    for glob in globals_:
+        if glob.va in seen_g:
+            raise CoverageTomlError(f"{path}: globals duplicate va {glob.va:#x}")
+        seen_g.add(glob.va)
+    vr_rows = _table_rows(doc.get("verify_results", []), "verify_results", path)
+    for index, row in enumerate(vr_rows):
+        _check_unknown_keys(row, frozenset(_VERIFY_RESULTS_COLUMNS), "verify_results", path, index)
+        vr_va = _required_int(row, "va", f"verify_results[{index}]", path)
+        if vr_va < 0:
+            raise CoverageTomlError(
+                f"{path}: verify_results[{index}] va is {vr_va}, expected non-negative"
+            )
+        _normalize_verify_result(row, path, what=f"verify_results[{index}]")
+    verify_results = tuple(_freeze(row) for row in vr_rows)
+    hist_rows = _table_rows(doc.get("history", []), "history", path)
+    for index, row in enumerate(hist_rows):
+        _check_unknown_keys(row, frozenset(_HISTORY_COLUMNS), "history", path, index)
+        hist_va = _required_int(row, "va", f"history[{index}]", path)
+        if hist_va < 0:
+            raise CoverageTomlError(
+                f"{path}: history[{index}] va is {hist_va}, expected non-negative"
+            )
+        for key in ("old_status", "new_status", "changed_at", "updated_by"):
+            if key in row and not isinstance(row[key], str):
+                raise CoverageTomlError(
+                    f"{path}: history[{index}] {key} is {row[key]!r}, expected a string"
+                )
+    history = tuple(_freeze(row) for row in hist_rows)
     metadata = _table(doc.get("metadata", {}), "metadata", path)
+    _check_unknown_keys(metadata, frozenset({"paths"}), "metadata", path)
     paths = _freeze(_table(metadata.get("paths", {}), "paths", path))
     return CoverageSnapshot(
         target=doc_target or target,

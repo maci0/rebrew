@@ -1582,6 +1582,58 @@ class TestReaderFailures:
         with pytest.raises(CoverageTomlError, match="version is"):
             load_coverage_from(tmp_path / "db", TARGET)
 
+    @pytest.mark.parametrize(
+        ("text", "match"),
+        [
+            (
+                'version = 1\ntarget = "server.dll"\nfunctions = [{va = 1, nam = "x"}]\n',
+                "unknown key.*nam",
+            ),
+            ('version = 1\ntarget = "server.dll"\nversoin = 1\n', "unknown key.*versoin"),
+            (
+                'version = 1\ntarget = "server.dll"\nfunctions = [{va = 16}, {va = 16}]\n',
+                "duplicate va",
+            ),
+            (
+                'version = 1\ntarget = "server.dll"\nglobals = [{va = 16}, {va = 16}]\n',
+                "duplicate va",
+            ),
+            ('version = 1\ntarget = "server.dll"\nfunctions = [{va = "16"}]\n', "va is '16'"),
+            (
+                'version = 1\ntarget = "server.dll"\nfunctions = [{va = -1}]\n',
+                "expected non-negative",
+            ),
+            (
+                'version = 1\ntarget = "server.dll"\nfunctions = [{va = 16, size = -5}]\n',
+                "size is -5",
+            ),
+            (
+                'version = 1\ntarget = "server.dll"\nfunctions = [{va = 16, similarity = nan}]\n',
+                "similarity is nan",
+            ),
+            (
+                'version = 1\ntarget = "server.dll"\nfunctions = [{va = 16, similarity = 85.5}]\n',
+                "similarity is 85.5",
+            ),
+            (
+                'version = 1\ntarget = "server.dll"\nverify_results = [{va = 1, similarity = 85.5}]\n',
+                "similarity is 85.5",
+            ),
+            (
+                'version = 1\ntarget = "server.dll"\n[sections.text]\nsize = 100\ncells = [{start = 10, end = 5}]\n',
+                "end 5 precedes start 10",
+            ),
+        ],
+    )
+    def test_handwritten_refusals(self, text: str, match: str, tmp_path: Path) -> None:
+        """Hand-written documents the reader must refuse, never load typo-coerced."""
+        import tomllib
+
+        from rebrew.coverage.toml import snapshot_from_document
+
+        with pytest.raises(CoverageTomlError, match=match):
+            snapshot_from_document(tmp_path / "coverage-t.toml", tomllib.loads(text), TARGET)
+
     def test_malformed_toml_raises(self, tmp_path: Path) -> None:
         (tmp_path / "db").mkdir()
         (tmp_path / "db" / f"coverage-{TARGET}.toml").write_text(
