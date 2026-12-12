@@ -637,7 +637,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   characters in target names (NFC-normalized, collisions refused, commit
   25c3bbeb5); `portable_path_parts` in `src/rebrew/utils.py` refuses any
   metadata identity path part with such a character, so
-  `validate_identity_file` refuses it at every binder sink.
+  `validate_identity_file` refuses it at every binder sink. That validator
+  also refuses, per path component, a Windows DOS-device stem
+  (`CON`/`PRN`/`AUX`/`NUL`/`COM1`-`9`/`LPT1`-`9`, case-insensitive with
+  extension stripped), a component ending in a dot or space, and any
+  `<>:"|?*` character (`_WIN_RESERVED_STEMS` in
+  `src/rebrew/metadata/source_schema.py`, commit 52dd4f957), so an
+  identity that passes names the same file on every claimed host;
+  `console.c` still passes.
   `safe_shlex_split` in `src/rebrew/utils.py` keeps backslashes in
   Windows-spelled flag paths instead of rewriting the argv. `argv_operand`
   in `src/rebrew/utils.py` `./`-prefixes a dash-leading relative path
@@ -647,7 +654,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
   binary-derived label/comment/bookmark/C-definition text reaching the
   ghidra-cli subprocess is refused outright when dash-led rather than
   `./`-prefixed (`_op_to_args` in `src/rebrew/ghidra/cli_backend.py`,
-  commit 583430851; the `--comment-type` enum is operator-set);
+  commit 583430851; since commit e1e1170b8 the refusal covers every
+  `_op_to_args` operand, operator-set `--comment-type` value and
+  `define_symbol` address/name slots included, via `_dash_led_operand`);
   container callers pass `--` before the image/target, `make -q` gets `--` before its objects, and `ToolchainSpec`
   in `src/rebrew/compiler/toolchain_spec.py` refuses a dash-leading
   toolchain image.
@@ -656,7 +665,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   binary text is refused at the ghidra-cli translator (`_op_to_args` in
   `src/rebrew/ghidra/cli_backend.py` returns `None`, counted as an op
   error, for a dash-led create-label label, set-comment comment,
-  set-bookmark text, or parse-c-structure definition; commit 583430851),
+  set-bookmark text, or parse-c-structure definition; commit 583430851;
+  since commit e1e1170b8 every `_op_to_args` operand is refused when
+  dash-led, the operator-set `--comment-type` value and the
+  `define_symbol` address/name slots included),
   and a dash-led relative source name reaches clang via `argv_operand`
   in `_clang_ast` (`src/rebrew/source/dead_casts.py`), so a crafted
   symbol/comment cannot be parsed as a ghidra-cli option.
@@ -696,14 +708,24 @@ These are checked behaviors, not guarantees beyond their stated scope.
   underscore spellings and float spellings for integer knobs. Ops wire
   counts past float-exact 2**53 refuse rather than rounding
   (`_finite_count` in `src/rebrew/ops/http.py`, commit 905579f7b).
+  Operator numeric cuts refuse the same class at the CLI surface:
+  `--min-score` (`src/rebrew/compare/similar.py`), `--min-confidence`
+  (`src/rebrew/recommend.py`), and `--min-table-len`/`--max-pointer-stride`
+  in dispatch mode (`src/rebrew/data/cli.py`, `src/rebrew/depgraph.py`)
+  answer a non-finite or below-minimum value as a `kind="usage"` error in
+  every mode instead of silently widening the result (commit cd3882de2);
+  the library helpers stay total for corrupt in-memory values.
 - **CSV formula cells neutralized.** Every cell of the CSV exports
   (`rebrew diff --format csv`, `rebrew export symbols --csv`) passes
   `csv_safe_cell` in `src/rebrew/utils.py` (commit 86871c118; moved there
   commit a906a2fef, callers in `src/rebrew/compare/diff.py` and
   `src/rebrew/symbol_addrs.py`): a leading `=`/`+`/`-`/`@` after any Unicode
   whitespace or format character (NBSP, BOM, zero-width space included,
-  commit 5ce46391e) is single-quote-prefixed, so a binary-derived name
-  cannot open a spreadsheet formula when the analyst opens the export.
+  commit 5ce46391e; the skip set is now the explicit `_CSV_LEADING_SKIP`
+  in `src/rebrew/utils.py`, commit 01ab01a64, whose `_csv_skips` test
+  round-trips symbol names verbatim) is single-quote-prefixed, so a
+  binary-derived name cannot open a spreadsheet formula when the analyst
+  opens the export.
 - **Character limits counted in NFC.** `within_char_limit` in
   `src/rebrew/utils.py` (commit 80289e681) counts the NFC form, so the NFC
   and NFD spellings of one text pass/fail a character limit (ops
@@ -855,7 +877,15 @@ These are checked behaviors, not guarantees beyond their stated scope.
   a0905a563), `tests/fuzz_resource.py` / `tests/fuzz_skills_frontmatter.py`
   (PE `.rsrc` extraction; SKILL.md frontmatter, commit dbade27a4), and
   `tests/fuzz_review_fixes.py` (review-fix tidy/patch proposals, commit
-  d2f0ded1d). `tests/fuzz_toolchain_detect.py`
+  d2f0ded1d), `tests/fuzz_checkpoint.py` (checkpoint child/evidence
+  parsers in `src/rebrew/verify/checkpoint.py`: deeply-nested JSON/TOML
+  fails `ValueError` only, never `RecursionError`; seed corpus
+  `tests/fixtures/checkpoint/`, commit 890cc0a5a), and
+  `tests/fuzz_llm_seed.py` (LLM provider response / seed extraction in
+  `src/rebrew/matching/llm_seed.py`: hostile envelopes and streamed
+  chunks yield the empty seed list, never an unhandled exception; seed
+  corpus `tests/fixtures/llm_seed/`, commit 29c803046).
+  `tests/fuzz_toolchain_detect.py`
   (whole-file toolchain detection `detect_toolchain` in
   `src/rebrew/toolchain_detect/__init__.py`: crafted headers keep the documented
   never-raises verdict and answer identically on re-detection, commit
@@ -920,7 +950,13 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `re.IGNORECASE`, so `HTTP://…`/`hTtPs://user:pass@…` strip the same);
   POSIX (`/home/<user>/…`, `/Users/…`, `~`) and Windows
   (`C:\Users\<user>\…`, UNC `\\server\share\home\<user>\…`) home
-  paths lose the user-name component; a chained `a@b@evil` tail and a
+  paths lose the user-name component; the home segment matches
+  case-insensitively (`C:\users\<user>\…`, `/HOME/<user>/…`), a prefixed
+  absolute home (`/var/home/<user>/…`) loses its user segment too, and a
+  `~/home/<user>/…` form takes the home arm — while a bare relative
+  `home/<word>` (`docs/home/guide.md`) names a directory, not a person,
+  and stays (commit 23e39d64b, `re.IGNORECASE` in `_LOG_HOME_PATH_RE`);
+  a chained `a@b@evil` tail and a
   `user@[ipv6]` literal are replaced with the email, and `/users/<name>/`
   plus `/~<name>/` segments (with query/fragment) drop from any URL token,
   including non-http(s) ones (commit cb1f0e3c7). `retry_log_detail` and the LLM
