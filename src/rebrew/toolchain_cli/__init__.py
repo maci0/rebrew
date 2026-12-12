@@ -893,8 +893,14 @@ def build_cmd(
                 error_exit(msg, json_mode=json_output)
             break
         bases.append((base_from, dependency))
+    # Every image built here carries a local ``rebrew/`` tag, so no build
+    # may pull: ``--pull=false`` makes a missing local base fail the build
+    # instead of fetching a same-tag image from a registry (or reusing a
+    # stale local base built from another checkout). The digest-pinned
+    # distribution base at the bottom of the chain is the one exception
+    # and is pulled by the Dockerfile's FROM, not by this flag.
     for base_tag, base_dir in reversed(bases):
-        rc, log = smoke.docker_build(base_tag, base_dir, stream=not json_output)
+        rc, log = smoke.docker_build(base_tag, base_dir, stream=not json_output, pull=False)
         if rc != 0:
             msg = f"docker build {base_tag} failed: {smoke.build_failure(rc, log)}"
             error_exit(msg, json_mode=json_output)
@@ -903,7 +909,7 @@ def build_cmd(
     # on success, and a failed build leaves the previous image under the tag —
     # the swap verifies that and restores it if the tag was ever left dangling.
     def _build_image() -> None:
-        rc, log = smoke.docker_build(image, build_dir, stream=not json_output)
+        rc, log = smoke.docker_build(image, build_dir, stream=not json_output, pull=False)
         if rc != 0:
             raise ToolchainError(
                 f"docker build {image} failed: {smoke.build_failure(rc, log)}", kind="docker"

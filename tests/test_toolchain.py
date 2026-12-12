@@ -3760,6 +3760,33 @@ class TestDockerBuildProcessGroup:
         assert ("--provenance=false" in calls[0]) is attestation_flags
         assert ("--sbom=false" in calls[0]) is attestation_flags
 
+    @pytest.mark.parametrize("runtime", ["docker", "podman", "nerdctl"])
+    def test_pull_false_reaches_every_runtime(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
+    ) -> None:
+        """`pull=False` is the local-chain build: `--pull=false` on every
+        runtime (podman's bare `--pull` means ``always``), never a bare
+        `--pull`, while the default keeps the pull-on-missing path the
+        digest-pinned distribution base needs."""
+        from rebrew.toolchain_cli import smoke
+
+        calls: list[list[str]] = []
+
+        def _run(argv: list[str], **_kwargs: Any) -> _FakeProc:
+            calls.append(argv)
+            return _FakeProc(0)
+
+        monkeypatch.setattr(smoke, "run_process_group", _run)
+        smoke.docker_build(
+            "rebrew/base:1.0", tmp_path, stream=True, pull=False, runtime_fn=lambda: runtime
+        )
+        assert calls[0][:2] == [runtime, "build"]
+        assert "--pull=false" in calls[0]
+        assert "--pull" not in calls[0]
+        smoke.docker_build("rebrew/base:1.0", tmp_path, stream=True, runtime_fn=lambda: runtime)
+        assert "--pull=false" not in calls[1]
+        assert "--pull" not in calls[1]
+
 
 class TestGeneratedBaseDependency:
     @pytest.mark.parametrize("base", ["base", "base-noble", "base-dosemu"])
@@ -3787,14 +3814,16 @@ class TestGeneratedBaseDependency:
         monkeypatch.setattr(tc, "require_toolchains_repo", lambda: tmp_path)
         monkeypatch.setattr(tc, "swap_toolchain_image", lambda image, build: build())
 
-        def build(tag: str, path: Path, *, stream: bool) -> tuple[int, str]:
-            calls.append((tag, path))
+        def build(tag: str, path: Path, *, stream: bool, pull: bool = True) -> tuple[int, str]:
+            calls.append((tag, path, pull))
             return 0, ""
 
         monkeypatch.setattr("rebrew.toolchain_cli.smoke.docker_build", build)
         cli.build_cmd("clock", json_output=True)
-        assert calls == [(f"rebrew/{item}:1.0", tmp_path / item) for item in chain] + [
-            (spec.image, directory)
+        # Every build in the local chain — bases and target alike — is
+        # pull=False: no same-tag image is ever fetched from a registry.
+        assert calls == [(f"rebrew/{item}:1.0", tmp_path / item, False) for item in chain] + [
+            (spec.image, directory, False)
         ]
 
 
@@ -3802,8 +3831,10 @@ class TestBuildPullPolicy:
     """`rebrew toolchain build` never fetches a `rebrew/` base from a registry.
 
     `docker build --pull` is boolean ("always pull"); Docker's parser refuses
-    `--pull=never`. The command passes no pull flag and checks that a
-    `rebrew/` base it does not build is present locally.
+    `--pull=never`, so the command passes `--pull=false` (podman's bare
+    `--pull` means ``always``; the explicit ``=false`` is the only spelling
+    all three runtimes read as never-pull) and checks that a `rebrew/`
+    base it does not build is present locally.
     """
 
     @staticmethod
@@ -3841,7 +3872,7 @@ class TestBuildPullPolicy:
         return result, argvs, inspected
 
     @pytest.mark.parametrize("runtime", ["docker", "podman"])
-    def test_build_passes_no_pull_policy(
+    def test_build_passes_pull_false(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
     ) -> None:
         result, argvs, inspected = self._invoke(tmp_path, monkeypatch, runtime, present=True)
@@ -3849,7 +3880,11 @@ class TestBuildPullPolicy:
         assert cli_payload(result) == {"built": "rebrew/msvc:clock-win32"}
         (argv,) = argvs
         assert argv[:2] == [runtime, "build"]
-        assert not [word for word in argv if word.startswith("--pull")]
+        # The explicit ``=false`` spelling: bare ``--pull`` is boolean
+        # ``always`` on docker and podman alike, and ``--pull=never`` is
+        # refused by docker build's parser.
+        assert "--pull=false" in argv
+        assert "--pull" not in argv
         assert inspected == ["rebrew/base:1.0"]
 
     def test_missing_unbuilt_base_is_refused_before_building(

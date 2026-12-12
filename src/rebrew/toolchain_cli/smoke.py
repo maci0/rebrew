@@ -2504,6 +2504,7 @@ def docker_build(
     context: Path,
     *,
     stream: bool,
+    pull: bool = True,
     run_fn: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
     runtime_fn: Callable[[], str] | None = None,
 ) -> tuple[int, str]:
@@ -2532,12 +2533,19 @@ def docker_build(
     collation into the layers, and ``docker build`` does not forward the
     caller's environment on its own.
 
-    No pull flag: ``docker build --pull`` is a boolean ("always pull") and
-    refuses a ``never`` policy, and the default uses a base present
-    locally. The caller builds the ``rebrew/`` base chain oldest-first and
-    checks a ``rebrew/`` base it does not build for local presence, so none
-    is fetched from a registry under the same tag; the digest-pinned
-    distribution base at the bottom of the chain may be pulled.
+    Pull policy: ``docker build --pull`` is a boolean ("always pull") and
+    refuses a ``never`` policy, so the default (:data:`pull` true) passes
+    no flag and a missing base is fetched — the path the digest-pinned
+    distribution base at the bottom of a ``rebrew/`` chain needs.
+    *pull* false passes ``--pull=false`` instead: a local base must
+    resolve locally. Docker accepts it; podman needs the explicit
+    ``=false`` (a bare ``--pull`` there means ``always``) and nerdctl
+    takes the same boolean spelling. The caller passes *pull* false for
+    every build whose chain contains a locally built ``rebrew/`` image
+    (including the target itself): those images have no registry to
+    fetch a same-tag image from, and a stale local base must fail the
+    build here rather than be pulled fresh under the tag or silently
+    reused from another checkout's build.
 
     ``--provenance=false --sbom=false``: BuildKit's default provenance/SBOM
     attestations embed builder id, timestamps and input digests that vary
@@ -2554,9 +2562,11 @@ def docker_build(
     runtime = get_runtime()
     docker = Path(runtime).stem == "docker"
     attestation = ["--provenance=false", "--sbom=false"] if docker else []
+    pull_flag = [] if pull else ["--pull=false"]
     argv = [
         runtime,
         "build",
+        *pull_flag,
         *attestation,
         "--build-arg",
         f"SOURCE_DATE_EPOCH={epoch}",

@@ -664,8 +664,12 @@ target architecture live in the subdirectory and tag, so `msvc/6.0-win32/`,
 **Base images.** `rebrew toolchain build` resolves the Dockerfile's `FROM`
 (including a default `ARG BASE_IMAGE`) and builds local Rebrew bases oldest
 first. A `rebrew/` base with no Dockerfile in the checkout must already exist
-locally; the build refuses to pull it under that tag. `docker build --pull` is
-a boolean, so no pull flag is passed. `rebrew/base:1.0` supplies Wine, Wine32,
+locally; the build refuses to pull it under that tag. Every build the command
+runs passes `--pull=false` (`docker build --pull` is a boolean, so that is
+the spelling every runtime reads as never-pull): a missing local base fails
+the build instead of being fetched under the tag, and a stale local base is
+not silently reused. The digest-pinned distribution base at the bottom of
+the chain is still pulled by its Dockerfile `FROM`. `rebrew/base:1.0` supplies Wine, Wine32,
 DOSBox, download tools, `WINEDEBUG=-all`, `WINEPREFIX=/opt/wineprefix`, and
 `SDL_VIDEODRIVER=dummy`; toolchain images add compiler and wrapper. Vendored
 files sit at the version directory's top level so host and image share the
