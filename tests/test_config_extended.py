@@ -23,9 +23,9 @@ class TestParseHelpers:
         assert as_str("", "def", "x") == ""
         assert as_str("ok", "def", "x") == "ok"
 
-    def test_as_str_bad_type_warns(self) -> None:
-        with pytest.warns(UserWarning, match="Expected string for x"):
-            assert as_str(99, "def", "x") == "def"
+    def test_as_str_bad_type_raises(self) -> None:
+        with pytest.raises(ConfigError, match="Expected string for x"):
+            as_str(99, "def", "x")
 
     def test_parse_int_list_invalid_string_raises(self) -> None:
         with pytest.raises(ConfigError, match="invalid integer"):
@@ -51,31 +51,30 @@ class TestParseHelpers:
 
     def test_parse_source_ext_defaults(self) -> None:
         assert parse_source_ext(None) == ".c"
-        with pytest.warns(ConfigWarning, match="Expected non-empty source_ext"):
-            assert parse_source_ext("") == ".c"
-        with pytest.warns(ConfigWarning, match="Expected non-empty source_ext"):
-            assert parse_source_ext(".") == ".c"
+        with pytest.raises(ConfigError, match="Expected non-empty source_ext"):
+            parse_source_ext("")
+        with pytest.raises(ConfigError, match="Expected non-empty source_ext"):
+            parse_source_ext(".")
         with pytest.warns(ConfigWarning, match="missing a leading dot"):
             assert parse_source_ext("cpp") == ".cpp"
         assert parse_source_ext(".c") == ".c"
 
-    def test_parse_source_ext_invalid_warns(self) -> None:
-        with pytest.warns(UserWarning, match="source_ext"):
-            assert parse_source_ext("a/b") == ".c"
-        with pytest.warns(UserWarning, match="Expected string"):
-            assert parse_source_ext(5) == ".c"
+    def test_parse_source_ext_invalid_raises(self) -> None:
+        with pytest.raises(ConfigError, match="source_ext"):
+            parse_source_ext("a/b")
+        with pytest.raises(ConfigError, match="Expected string"):
+            parse_source_ext(5)
 
-    def test_parse_source_ext_bare_dot_entry_dropped(self) -> None:
-        # A lone "." is no extension (source_glob would emit "*." / "*.{,c}");
-        # among valid entries it is dropped.
-        with pytest.warns(ConfigWarning, match="empty extension"):
-            assert parse_source_ext(".,.c") == ".c"
-        with pytest.warns(ConfigWarning, match="Expected non-empty source_ext"):
-            assert parse_source_ext(".,.") == ".c"
+    def test_parse_source_ext_bare_dot_raises(self) -> None:
+        # A lone "." is no extension (source_glob would emit "*." / "*.{,c}").
+        with pytest.raises(ConfigError, match="empty extension"):
+            parse_source_ext(".,.c")
+        with pytest.raises(ConfigError, match="Expected non-empty source_ext"):
+            parse_source_ext(".,.")
 
-    def test_parse_optional_int_invalid_warns(self) -> None:
-        with pytest.warns(UserWarning, match="Invalid integer"):
-            assert parse_optional_int("abc", "test") is None
+    def test_parse_optional_int_invalid_raises(self) -> None:
+        with pytest.raises(ConfigError, match="Invalid integer"):
+            parse_optional_int("abc", "test")
 
     def test_as_table_raises_on_non_dict(self) -> None:
         with pytest.raises(ValueError, match="must be a TOML table"):

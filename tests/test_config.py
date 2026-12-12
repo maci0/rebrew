@@ -528,9 +528,8 @@ binary = "test.exe"
 stack_reserve = true
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="stack_reserve"):
-            cfg = load_config(root)
-        assert cfg.link.stack_reserve is None
+        with pytest.raises(ConfigError, match="stack_reserve"):
+            load_config(root)
 
     def test_link_u32_overflow_raises(self, tmp_path: Path) -> None:
         toml = """\
@@ -699,7 +698,7 @@ binary = "test.exe"
         with pytest.raises(ConfigError, match=r"dll_exports\[0x1000\].*expected string value"):
             load_config(root)
 
-    def test_wrong_crt_sources_type_falls_back(self, tmp_path: Path) -> None:
+    def test_wrong_crt_sources_type_fails_fast(self, tmp_path: Path) -> None:
         toml = """\
 [project]
 default_target = "main"
@@ -709,15 +708,13 @@ binary = "test.exe"
 crt_sources = "toolchain/msvc/6.0-win32/VC98/CRT/SRC"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="Expected mapping for crt_sources"):
-            cfg = load_config(root)
-        assert cfg.crt_sources == {}
+        with pytest.raises(ConfigError, match="crt_sources"):
+            load_config(root)
 
     @pytest.mark.parametrize(
         ("source_ext", "expected", "warning"),
         [
             ("cpp", ".cpp", "missing a leading dot"),
-            ("src/*.c", ".c", "source_ext must be a file extension"),
             (".c,.cpp", ".c,.cpp", None),
         ],
     )
@@ -1298,11 +1295,10 @@ recompile_retries = -1
 binary = "test.exe"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(
-            UserWarning, match=r"Expected non-negative integer for compiler\.recompile_retries"
+        with pytest.raises(
+            ConfigError, match=r"Expected non-negative integer for compiler\.recompile_retries"
         ):
-            cfg = load_config(root)
-        assert cfg.recompile_retries == 2  # DEFAULT_RECOMPILE_RETRIES
+            load_config(root)
 
     def test_recompile_retries_clamps_above_ceiling(self, tmp_path: Path) -> None:
         """A mistyped retry count must clamp, not multiply into a multi-hour build.
@@ -1764,7 +1760,7 @@ binary = "test.exe"
         with pytest.raises(ValueError, match="default_target must not be empty"):
             load_config(root)
 
-    def test_non_string_cflags_falls_back(self, tmp_path: Path) -> None:
+    def test_non_string_cflags_fails_fast(self, tmp_path: Path) -> None:
         toml = """\
 [project]
 default_target = "main"
@@ -1776,9 +1772,8 @@ binary = "test.exe"
 cflags = 42
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match=r"Expected string for compiler.cflags"):
-            cfg = load_config(root)
-        assert cfg.cflags == ""
+        with pytest.raises(ConfigError, match=r"Expected string for compiler.cflags"):
+            load_config(root)
 
     def test_msvc400_profile_is_known(self, tmp_path: Path) -> None:
         toml = """\
@@ -1795,7 +1790,7 @@ profile = "msvc-4.0"
         cfg = load_config(root)
         assert cfg.compiler_profile == "msvc-4.0"
 
-    def test_non_positive_jobs_and_timeout_default(self, tmp_path: Path) -> None:
+    def test_non_positive_jobs_and_timeout_fail_fast(self, tmp_path: Path) -> None:
         toml = """\
 [project]
 default_target = "main"
@@ -1808,10 +1803,8 @@ binary = "test.exe"
 timeout = -1
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning):
-            cfg = load_config(root)
-        assert cfg.default_jobs == 4
-        assert cfg.compile_timeout == 60
+        with pytest.raises(ConfigError, match=r"project\.jobs"):
+            load_config(root)
 
     def test_content_window_reads_target_and_defaults_when_absent(self, tmp_path: Path) -> None:
         toml = '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\ncontent_window = {}\n'
@@ -1849,7 +1842,7 @@ timeout = -1
         assert cfg.compiler_runner == runner
 
     @pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
-    def test_non_finite_jobs_and_timeout_default(self, tmp_path: Path, value: str) -> None:
+    def test_non_finite_jobs_and_timeout_fail_fast(self, tmp_path: Path, value: str) -> None:
         toml = f"""\
 [project]
 default_target = "main"
@@ -1862,13 +1855,8 @@ binary = "test.exe"
 timeout = {value}
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning) as warnings:
-            cfg = load_config(root)
-        assert cfg.default_jobs == 4
-        assert cfg.compile_timeout == 60
-        messages = [str(warning.message) for warning in warnings]
-        assert any("Expected integer for project.jobs" in message for message in messages)
-        assert any("Expected integer for compiler.timeout" in message for message in messages)
+        with pytest.raises(ConfigError, match=r"project\.jobs"):
+            load_config(root)
 
     def test_jobs_clamped_to_affinity_cpus(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A pinned process loads at most as many default bands as CPUs it may run on."""
@@ -2140,18 +2128,18 @@ class TestParseStrList:
 
         assert parse_str_list(["a", "b"], "x") == ["a", "b"]
 
-    def test_non_string_skipped(self) -> None:
-        from rebrew.config import parse_str_list
+    def test_non_string_raises(self) -> None:
+        from rebrew.config import ConfigError, parse_str_list
 
-        with pytest.warns(UserWarning):
-            assert parse_str_list(["a", 3], "x") == ["a"]
+        with pytest.raises(ConfigError, match="expected string"):
+            parse_str_list(["a", 3], "x")
 
     def test_none_and_non_list(self) -> None:
-        from rebrew.config import parse_str_list
+        from rebrew.config import ConfigError, parse_str_list
 
         assert parse_str_list(None, "x") == []
-        with pytest.warns(UserWarning):
-            assert parse_str_list("str", "x") == []
+        with pytest.raises(ConfigError, match="must be a list"):
+            parse_str_list("str", "x")
 
 
 class TestSafeInt:
@@ -2160,28 +2148,28 @@ class TestSafeInt:
 
         assert safe_int("42", 0, "x") == 42
 
-    def test_invalid_uses_default(self) -> None:
-        from rebrew.config import safe_int
+    def test_invalid_raises(self) -> None:
+        from rebrew.config import ConfigError, safe_int
 
-        with pytest.warns(UserWarning, match="Expected integer"):
-            assert safe_int("abc", 7, "x") == 7
+        with pytest.raises(ConfigError, match="Expected integer"):
+            safe_int("abc", 7, "x")
 
-    def test_non_integral_float_uses_default(self) -> None:
-        from rebrew.config import safe_int
+    def test_non_integral_float_raises(self) -> None:
+        from rebrew.config import ConfigError, safe_int
 
-        with pytest.warns(UserWarning, match="Expected integer"):
-            assert safe_int(3.9, 7, "x") == 7
+        with pytest.raises(ConfigError, match="Expected integer"):
+            safe_int(3.9, 7, "x")
 
     def test_integral_float_accepted(self) -> None:
         from rebrew.config import safe_int
 
         assert safe_int(4.0, 0, "x") == 4
 
-    def test_bool_uses_default(self) -> None:
-        from rebrew.config import safe_int
+    def test_bool_raises(self) -> None:
+        from rebrew.config import ConfigError, safe_int
 
-        with pytest.warns(UserWarning, match="Expected integer"):
-            assert safe_int(True, 7, "x") == 7
+        with pytest.raises(ConfigError, match="Expected integer"):
+            safe_int(True, 7, "x")
 
 
 class TestPositiveInt:
@@ -2190,11 +2178,11 @@ class TestPositiveInt:
 
         assert positive_int(4, 1, "x") == 4
 
-    def test_zero_uses_default(self) -> None:
-        from rebrew.config import positive_int
+    def test_zero_raises(self) -> None:
+        from rebrew.config import ConfigError, positive_int
 
-        with pytest.warns(UserWarning, match="positive"):
-            assert positive_int(0, 1, "x") == 1
+        with pytest.raises(ConfigError, match="positive"):
+            positive_int(0, 1, "x")
 
 
 class TestParseOptionalInt:
@@ -2205,19 +2193,19 @@ class TestParseOptionalInt:
         assert parse_optional_int(5, "x") == 5
         assert parse_optional_int("0x10", "x") == 16
 
-    def test_invalid_returns_none(self) -> None:
-        from rebrew.config import parse_optional_int
+    def test_invalid_raises(self) -> None:
+        from rebrew.config import ConfigError, parse_optional_int
 
-        with pytest.warns(UserWarning):
-            assert parse_optional_int("zzz", "x") is None
-        with pytest.warns(UserWarning):
-            assert parse_optional_int(3.5, "x") is None
+        with pytest.raises(ConfigError, match="Invalid integer"):
+            parse_optional_int("zzz", "x")
+        with pytest.raises(ConfigError, match="Expected integer"):
+            parse_optional_int(3.5, "x")
 
-    def test_bool_ignored(self) -> None:
-        from rebrew.config import parse_optional_int
+    def test_bool_raises(self) -> None:
+        from rebrew.config import ConfigError, parse_optional_int
 
-        with pytest.warns(UserWarning, match="Expected integer"):
-            assert parse_optional_int(True, "link.stack_reserve") is None
+        with pytest.raises(ConfigError, match="Expected integer"):
+            parse_optional_int(True, "link.stack_reserve")
 
     def test_out_of_range_raises(self) -> None:
         from rebrew.config import ConfigError, parse_optional_int
@@ -2235,17 +2223,17 @@ class TestParseStrDict:
         assert parse_str_dict({"a": "b"}, "x") == {"a": "b"}
 
     def test_none_and_non_mapping(self) -> None:
-        from rebrew.config import parse_str_dict
+        from rebrew.config import ConfigError, parse_str_dict
 
         assert parse_str_dict(None, "x") == {}
-        with pytest.warns(UserWarning):
-            assert parse_str_dict("str", "x") == {}
+        with pytest.raises(ConfigError, match="must be a table"):
+            parse_str_dict("str", "x")
 
-    def test_non_string_pair_skipped(self) -> None:
-        from rebrew.config import parse_str_dict
+    def test_non_string_pair_raises(self) -> None:
+        from rebrew.config import ConfigError, parse_str_dict
 
-        with pytest.warns(UserWarning):
-            assert parse_str_dict({"a": 1}, "x") == {}
+        with pytest.raises(ConfigError, match="expected string entry"):
+            parse_str_dict({"a": 1}, "x")
 
 
 class TestPosixStyleProfiles:

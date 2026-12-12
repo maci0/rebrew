@@ -557,6 +557,44 @@ def check_env_rebrew_executable(raw: str) -> None:
     )
 
 
+def check_env_cache_home(raw: str, *, name: str) -> None:
+    """Raise when a cache-home knob (``XDG_CACHE_HOME``/``LOCALAPPDATA``) is relative.
+
+    ``utils.xdg_cache_home`` silently ignores a relative value and falls
+    back to ``~/.cache``, so a mistyped export lands scratch in the home
+    directory the operator meant to leave alone. Blank is valid: the next
+    source in the chain wins.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    if not Path(value).expanduser().is_absolute():
+        raise ConfigError(f"{name}={value!r} must be an absolute path")
+
+
+def check_env_display_name(raw: str) -> None:
+    """Raise when ``DISPLAY`` is present but not a local ``:N`` display.
+
+    Same shape as :func:`check_env_display`: the headless resolver only
+    ever matches a local display, so ``host:0`` can never be adopted.
+    Blank is valid (the resolver picks one itself).
+    """
+    value = raw.strip()
+    if value and not ENV_DISPLAY_RE.fullmatch(value):
+        raise ConfigError(f"DISPLAY={value!r} is not a local X display (use :N, e.g. :99)")
+
+
+def check_env_toolchains_dir(raw: str) -> None:
+    """Raise when ``REBREW_TOOLCHAINS_DIR`` names no directory.
+
+    ``compiler.toolchain_paths.toolchains_repo`` returns the value as-is,
+    so a relative or missing override resolves Dockerfiles against the
+    cwd and fails later with a missing-file error that names neither knob.
+    Blank is valid: the sibling checkout wins.
+    """
+    check_env_dir("REBREW_TOOLCHAINS_DIR", raw)
+
+
 def check_env_positive_int(raw: str, *, name: str, maximum: int | None = None) -> None:
     """Raise when the named env value is present but not a positive integer.
 
@@ -1016,7 +1054,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         (REBREW_PROJECTS_ROOT_ENV, partial(check_env_dir, REBREW_PROJECTS_ROOT_ENV)),
         (REBREW_SKILLS_DIR_ENV, partial(check_env_dir, REBREW_SKILLS_DIR_ENV)),
         (TOOLCHAIN_OVERLAY_ENV, partial(check_env_dir, TOOLCHAIN_OVERLAY_ENV)),
-        (TOOLCHAINS_DIR_ENV, partial(check_env_dir, TOOLCHAINS_DIR_ENV)),
+        (TOOLCHAINS_DIR_ENV, check_env_toolchains_dir),
+        ("XDG_CACHE_HOME", partial(check_env_cache_home, name="XDG_CACHE_HOME")),
+        ("LOCALAPPDATA", partial(check_env_cache_home, name="LOCALAPPDATA")),
+        ("DISPLAY", check_env_display_name),
         ("REBREW_WINEPREFIX", check_env_wineprefix),
         ("REBREW_RUNNER", _check_pe_runner),
         ("SOURCE_DATE_EPOCH", check_env_source_date_epoch),

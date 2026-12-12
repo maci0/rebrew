@@ -243,24 +243,23 @@ DEFINE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:=[^\s]*)?$")
 def parse_defines(values: Any, field_name: str) -> list[str]:
     """Parse compile-time defines from a TOML array.
 
-    An unset setting returns an empty list. A non-array setting warns and
-    returns an empty list. Trim string entries, drop blank entries, and warn
-    and drop non-string entries (``str(None)`` would become ``-DNone``).
-    A nonempty string must be ``NAME`` or ``NAME=value`` with no whitespace,
-    or parsing raises ``ConfigError``. For example, ``defines = ["CLIENT=1"]``
-    is valid.
+    An unset setting returns an empty list. Trim string entries and drop
+    blank entries. A non-array setting, a non-string entry (``str(None)``
+    would become ``-DNone``), or a nonempty string that is not ``NAME`` or
+    ``NAME=value`` with no whitespace raises ``ConfigError``. For example,
+    ``defines = ["CLIENT=1"]`` is valid.
     """
     if not isinstance(values, list):
         if values is not None:
-            config_warn(
-                f"Expected list for {field_name}, got {type(values).__name__}; ignoring",
+            raise ConfigError(
+                f"rebrew-project.toml {field_name} must be a list of defines, "
+                f"got {type(values).__name__}"
             )
         return []
     out: list[str] = []
     for v in values:
         if not isinstance(v, str):
-            config_warn(f"{field_name}: non-string define {v!r} ignored")
-            continue
+            raise ConfigError(f"rebrew-project.toml {field_name}: non-string define {v!r}")
         name = v.strip()
         if not name:
             continue
@@ -304,37 +303,42 @@ def parse_hex_dict(mapping: dict[str, Any] | None) -> dict[int, str]:
 
 
 def parse_str_list(values: list[Any] | None, field_name: str) -> list[str]:
-    """Read a list of strings, warning and skipping non-string items."""
+    """Read a list of strings, refusing the load on a malformed entry.
+
+    These lists name exclusions (``library_modules``, ``ignored_symbols``):
+    dropping a mistyped entry would silently count excluded bytes as project
+    work, like the VA lists beside this parser.
+    """
     if values is None:
         return []
     if not isinstance(values, list):
-        config_warn(
-            f"Expected list for {field_name}, got {type(values).__name__}; using empty list",
+        raise ConfigError(
+            f"rebrew-project.toml {field_name} must be a list of strings, "
+            f"got {type(values).__name__}"
         )
-        return []
     result: list[str] = []
     for v in values:
         if isinstance(v, str):
             result.append(v)
         else:
-            config_warn(f"Skipping non-string {field_name} value: {v!r}")
+            raise ConfigError(f"rebrew-project.toml {field_name}: expected string, got {v!r}")
     return result
 
 
 def safe_int(value: Any, default: int, field_name: str = "integer") -> int:
-    """Convert *value* to int, returning *default* on failure.
+    """Convert *value* to int, raising on a present-but-malformed value.
 
-    ``None`` (not set) returns *default* silently — matching ``as_str`` —
-    so absent optional keys never warn on an otherwise valid config.
-    Non-integral floats (``3.9``) are rejected rather than truncated: bare
-    ``int(3.9)`` would silently store ``3`` for timeouts/jobs/limits.
+    ``None`` (not set) returns *default* silently, so absent optional keys
+    never warn on an otherwise valid config. Non-integral floats (``3.9``)
+    are rejected rather than truncated: bare ``int(3.9)`` would silently
+    store ``3`` for timeouts/jobs/limits, and falling back to *default*
+    would run with a budget nobody wrote.
     """
     if value is None:
         return default
     parsed = try_parse_int(value)
     if parsed is None:
-        config_warn(f"Expected integer for {field_name}, got {value!r}; using default {default}")
-        return default
+        raise ConfigError(f"Expected integer for {field_name}, got {value!r}")
     return parsed
 
 
@@ -349,10 +353,7 @@ def _bounded_int(
 ) -> int:
     parsed = safe_int(value, default, field_name)
     if parsed < minimum:
-        config_warn(
-            f"Expected {kind} integer for {field_name}, got {value!r}; using default {default}"
-        )
-        return default
+        raise ConfigError(f"Expected {kind} integer for {field_name}, got {value!r}")
     if maximum is not None and parsed > maximum:
         config_warn(
             f"Expected at most {maximum} for {field_name}, got {value!r}; clamping to {maximum}"
@@ -399,30 +400,27 @@ def parse_optional_int(value: Any, field_name: str) -> int | None:
     ``None`` means unset. Decimal and ``0x`` strings are accepted, and an
     integral float (``1048576.0``) matches :func:`safe_int` /
     :func:`parse_int_list`. A bool is not an integer here (``True`` would
-    become stack reserve 1). A non-integral float (``3.5``) is ignored
+    become stack reserve 1). A non-integral float (``3.5``) is refused
     rather than truncated. Values outside ``0 .. 0xFFFFFFFF`` raise
     :class:`ConfigError` instead of being truncated when the header is
-    patched. Unparseable values warn and are treated as unset.
+    patched. Unparseable values raise the same way.
     """
     if value is None:
         return None
     if isinstance(value, bool):
-        config_warn(f"Expected integer for {field_name}, got {value!r}; ignoring")
-        return None
+        raise ConfigError(f"Expected integer for {field_name}, got {value!r}")
     if isinstance(value, str):
         try:
             parsed = parse_int_literal(value)
         except ValueError:
-            config_warn(f"Invalid integer {value!r} for {field_name}; ignoring")
-            return None
+            raise ConfigError(f"Invalid integer {value!r} for {field_name}") from None
     else:
         # Integral floats (1048576.0) match safe_int/parse_int_list; a
-        # non-integral float (3.5) or wrong type is ignored rather than
+        # non-integral float (3.5) or wrong type is refused rather than
         # truncated (int(3.5) -> 3) or treated as unset PE headers.
         parsed = try_parse_int(value)
         if parsed is None:
-            config_warn(f"Expected integer for {field_name}, got {value!r}; ignoring")
-            return None
+            raise ConfigError(f"Expected integer for {field_name}, got {value!r}")
     if parsed < 0 or parsed > _PE_U32_MAX:
         raise ConfigError(
             f"rebrew-project.toml {field_name} = {value!r} is outside "
@@ -433,19 +431,25 @@ def parse_optional_int(value: Any, field_name: str) -> int | None:
 
 
 def parse_str_dict(value: Any, field_name: str) -> dict[str, str]:
-    """Parse a string-to-string mapping from config."""
+    """Parse a string-to-string mapping from config, refusing a malformed entry.
+
+    Values name link inputs and source directories (``external_libs``,
+    ``crt_sources``): skipping a mistyped row would silently leave those
+    bytes in the project's work accounting, like :func:`parse_hex_dict`.
+    """
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        config_warn(
-            f"Expected mapping for {field_name}, got {type(value).__name__}; using empty mapping"
+        raise ConfigError(
+            f"rebrew-project.toml {field_name} must be a table of strings, "
+            f"got {type(value).__name__}"
         )
-        return {}
     result: dict[str, str] = {}
     for key, item in value.items():
         if not isinstance(key, str) or not isinstance(item, str):
-            config_warn(f"Skipping non-string {field_name} entry: {key!r} = {item!r}")
-            continue
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: expected string entry, got {key!r} = {item!r}"
+            )
         result[key] = item
     return result
 
@@ -459,20 +463,16 @@ def parse_source_ext(value: Any) -> str:
     if value is None:
         return ".c"
     if not isinstance(value, str):
-        config_warn(f"Expected string for source_ext, got {type(value).__name__}; using default .c")
-        return ".c"
+        raise ConfigError(f"Expected string for source_ext, got {type(value).__name__}")
     exts = [part.strip() for part in value.split(",") if part.strip()]
     if not exts or all(ext == "." for ext in exts):
-        config_warn("Expected non-empty source_ext; using default .c")
-        return ".c"
+        raise ConfigError("Expected non-empty source_ext")
     normalized: list[str] = []
     for ext in exts:
         if ext == ".":
-            config_warn("source_ext has an empty extension '.'; ignoring it")
-            continue
+            raise ConfigError("source_ext has an empty extension '.'")
         if "/" in ext or "\\" in ext:
-            config_warn(f"source_ext must be a file extension, got {value!r}; using default .c")
-            return ".c"
+            raise ConfigError(f"source_ext must be a file extension, got {value!r}")
         if not ext.startswith("."):
             config_warn(f"source_ext {ext!r} is missing a leading dot; using .{ext}")
             ext = f".{ext}"
@@ -570,20 +570,17 @@ def project_default_target(raw: Mapping[str, Any]) -> str | None:
 
 
 def as_str(value: Any, default: str, field_name: str) -> str:
-    """Return a string config value, warning and using *default* on bad types.
+    """Return a string config value, raising on a present non-string.
 
     Distinguishes "not set" (``None`` → *default* silently) from "set to a
-    non-string" (warn + *default*). Empty string is preserved when present so
+    non-string" (raise). Empty string is preserved when present so
     callers can treat "" as intentionally empty.
     """
     if value is None:
         return default
     if isinstance(value, str):
         return value
-    config_warn(
-        f"Expected string for {field_name}, got {type(value).__name__}; using default {default!r}",
-    )
-    return default
+    raise ConfigError(f"Expected string for {field_name}, got {type(value).__name__}")
 
 
 #: Longest derived file name a target spells: ``coverage-<target>.toml.lock``

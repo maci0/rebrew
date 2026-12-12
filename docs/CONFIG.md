@@ -110,8 +110,13 @@ command), where 6.116.0 warned and dropped the entry: an `external_ranges`
 band that is not `"0xLO-0xHI"` or ends before it starts, an `iat_thunks` or
 `r2_bogus_vas` entry that is not an integer (a boolean, a float, unparseable
 text), a `dll_exports` key that is not hex or a value that is not a string,
-and a `size_limit_mib` under `[cache]` that is not an integer (see
-[Compile Cache Backend](#compile-cache-backend)). Correct or remove the entry.
+a `size_limit_mib` under `[cache]` that is not an integer (see
+[Compile Cache Backend](#compile-cache-backend)), a non-string entry in
+`ignored_symbols` / `library_modules` / `defines`, a non-string entry in
+`external_libs` / `crt_sources`, a non-integer `jobs` / `timeout` /
+`recompile_*` / `max_line_length` (a value over its ceiling still clamps with
+a warning), a non-string scalar such as `cflags`, a malformed `source_ext`,
+and a non-integer `link` PE field. Correct or remove the entry.
 
 Every target's `reversed_dir` and the enabled `[project].shared_dir` must
 resolve inside the selected `metadata_dir`. This includes inactive targets and
@@ -705,7 +710,12 @@ which is where these are usually written, so the literal string is what
 rebrew receives.
 
 - `REBREW_TOOLCHAINS_DIR`: path to the sibling `recompile-toolchains` checkout
-  (Dockerfiles / wrappers). Default: sibling of this install.
+  (Dockerfiles / wrappers). Default: sibling of this install. A value that
+  is not an existing directory is reported by `rebrew cfg effective` instead
+  of resolving Dockerfiles against the cwd.
+- `XDG_CACHE_HOME` / `LOCALAPPDATA`: user cache directory (then `~/.cache`).
+  A relative value is ignored by the runtime resolver and reported by
+  `rebrew cfg effective`.
 - `REBREW_TOOLCHAIN_OVERLAY_DIR`: directory of extra toolchain TOML overlays
   (plugin-style profiles without editing host source).
 - `REBREW_GHIDRA_MCP_ENDPOINT`: the ReVa MCP endpoint of a Ghidra the `ghidra`
@@ -796,6 +806,8 @@ rebrew receives.
   `XAUTHORITY`, which travels to the wine children with the display.  That
   file holds a real MIT-MAGIC-COOKIE-1 xauth record, so the started
   display refuses clients without the cookie; see `docs/THREAT_MODEL.md`.
+- `DISPLAY`: ambient X display the headless resolver ignores unless it is
+  a local `:N`; `rebrew cfg effective` reports a remote spelling (`host:0`).
 - `REBREW_XVFB_AUTH`: path of the `-auth` file the Xvfb started by rebrew
   was launched with.  rebrew writes it into the spawned server's own
   environment, not its own; a later process reads it from the server's

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from source_util import write_source
 
-from rebrew.config import ConfigWarning, ProjectConfig
+from rebrew.config import ProjectConfig
 
 CC = b"\xcc"
 
@@ -98,16 +98,12 @@ class TestConfig:
         assert load_config(tmp_path, target="V1").shared_dir is None
 
     def test_defines_reject_non_string(self, tmp_path: Path) -> None:
-        """Non-string define entries are dropped with a warning, str(None)
+        """Non-string define entries fail the load, str(None)
         would otherwise become a garbage -DNone flag."""
-        from rebrew.config import parse_defines
+        from rebrew.config import ConfigError, parse_defines
 
-        with pytest.warns(ConfigWarning, match="non-string define") as caught:
-            assert parse_defines(["V2", None, 42, "", "  DEBUG  "], "targets.X.defines") == [
-                "V2",
-                "DEBUG",
-            ]
-        assert len(caught) == 2
+        with pytest.raises(ConfigError, match="non-string define"):
+            parse_defines(["V2", None, 42, "", "  DEBUG  "], "targets.X.defines")
 
     def test_base_cflags_default_per_profile(self, tmp_path: Path) -> None:
         """A posix profile (mingw-16.2.0) must NOT default to the MSVC glue
