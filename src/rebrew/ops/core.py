@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     sha256_file,
     strip_bidi_format,
     truncate_text,
+    within_char_limit,
 )
 lazy from rebrew.utils import escape_log_text as escape_log_text
 
@@ -520,7 +521,9 @@ class OpsError(RebrewError):
         # a path that redaction or bidi stripping would change is left out, not rewritten.
         if file is not None and (
             redact_log_personal_data(strip_bidi_format(file)) == file
-            and len(file) <= SOURCE_FILE_MAX_CHARS
+            # Counted in NFC code points like every other character limit:
+            # an NFD path otherwise loses its file name at half the length.
+            and within_char_limit(file, SOURCE_FILE_MAX_CHARS)
             and not has_lone_surrogate(file)
             and re.fullmatch(SOURCE_FILE_PATTERN, file)
         ):
@@ -684,7 +687,7 @@ def apply_project_cflags(root: Path, target_name: str, flags: str) -> tuple[int,
 
 def checked_cflags(text: str) -> str:
     """The flag string, normalized to single spaces, or a 400 naming the bad token."""
-    if len(text) > CFLAGS_MAX_CHARS:
+    if not within_char_limit(text, CFLAGS_MAX_CHARS):
         raise invalid_request(f"invalid-cflags: longer than {CFLAGS_MAX_CHARS} characters")
     tokens = text.split()
     for token in tokens:

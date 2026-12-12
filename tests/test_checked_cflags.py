@@ -125,6 +125,16 @@ def test_over_the_bound_is_refused() -> None:
         checked_cflags("/O1 " * (CFLAGS_MAX_CHARS // 4 + 1))
 
 
+def test_the_bound_counts_nfc_characters() -> None:
+    """An NFD spelling at the NFC limit is not over-long; past it, it is."""
+    at_limit = "/D" + "e\u0301" * 254
+    assert len(at_limit) > CFLAGS_MAX_CHARS
+    with pytest.raises(OpsError, match="is not a plain option token"):
+        checked_cflags(at_limit)
+    with pytest.raises(OpsError, match="longer than"):
+        checked_cflags("/D" + "e\u0301" * 255)
+
+
 @given(st.text(max_size=400))
 def test_fuzz_an_accepted_string_is_stable_plain_tokens(text: str) -> None:  # type: ignore[misc]
     try:

@@ -348,6 +348,7 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
     from rebrew.c_syntax.parser import comment_nodes, find_c_function_definitions, parse_c_source
     from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS
     from rebrew.metadata.anchors import address_comment, comment_body
+    from rebrew.utils import within_char_limit
 
     tree, raw = parse_c_source(candidate)
     removals = []
@@ -356,7 +357,7 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
         body = comment_body(comment)
         if not body.startswith("ADDRESS:"):
             continue
-        if len(body) > ADDRESS_COMMENT_BODY_MAX_CHARS:
+        if not within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS):
             raise address_comment_refused("invalid candidate ADDRESS comment")
         match = _DEFAULT_ANCHOR_BODY_RE.fullmatch(body)
         if match is None:

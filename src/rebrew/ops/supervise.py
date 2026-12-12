@@ -799,7 +799,10 @@ def _stop_call_processes(call_dir: Path) -> None:
     call's process or the worker holds that ``TMPDIR``.  A process still found after
     :data:`SWEEP_ROUNDS` rounds is logged with its pid; the call is answered.
     """
-    marker = f"TMPDIR={call_dir / CALL_TMP_DIR}".encode()
+    # Explicit encoding: a call dir under a non-UTF-8 disk name carries
+    # surrogateescape code points, which a bare .encode() refuses; the
+    # /proc environ bytes hold the same raw bytes.
+    marker = f"TMPDIR={call_dir / CALL_TMP_DIR}".encode("utf-8", errors="surrogateescape")
     for _round in range(SWEEP_ROUNDS):
         found = _call_processes(marker)
         if not found:

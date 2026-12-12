@@ -33,7 +33,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.pascal import pascal_syntax
-lazy from rebrew.utils import split_source_lines
+lazy from rebrew.utils import split_source_lines, within_char_limit
 
 _VA_RE = re.compile(r"0x[0-9a-fA-F]+")
 
@@ -346,7 +346,13 @@ def _scan_anchor_comments(
         if comment.startswith("//"):
             comment = comment.removesuffix("\r")
         body = comment_body(comment)
-        match = pattern.fullmatch(body) if len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS else None
+        # Counted in NFC code points: an NFD body otherwise reads as twice
+        # its character count and is refused as over-long.
+        match = (
+            pattern.fullmatch(body)
+            if within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS)
+            else None
+        )
         if match is None and not body.startswith("ADDRESS:"):
             continue
         line = line_number
@@ -507,7 +513,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             body = raw_line[2:].strip()
         else:
             return None
-        if len(body) > ADDRESS_COMMENT_BODY_MAX_CHARS:
+        if not within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS):
             return None
         parts = body.split()
         if (

@@ -325,9 +325,12 @@ def _snapshot_destination(
                     for path, content in conn.execute(
                         "SELECT path, content FROM metadata_documents ORDER BY path"
                     ):
-                        digest.update(str(path).encode())
+                        # Explicit encoding: a stored path/content may carry
+                        # surrogateescape code points for non-UTF-8 disk
+                        # bytes, which a bare .encode() refuses.
+                        digest.update(str(path).encode("utf-8", errors="surrogateescape"))
                         digest.update(b"\0")
-                        digest.update(str(content).encode())
+                        digest.update(str(content).encode("utf-8", errors="surrogateescape"))
                         digest.update(b"\0")
             except sqlite3.Error as exc:
                 # An unreadable snapshot must not silently read as absent

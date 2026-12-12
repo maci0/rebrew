@@ -2901,6 +2901,15 @@ class TestWithinCharLimit:
         assert within_char_limit("x" * 2000, 2000)
         assert not within_char_limit("x" * 2001, 2000)
 
+    def test_ops_file_limit_is_spelling_independent(self) -> None:
+        """OpsError keeps an NFD file name at the same NFC length as NFC."""
+        from rebrew.ops.core import SOURCE_FILE_MAX_CHARS, OpsError
+
+        nfd = "e\u0301" * 600 + ".c"
+        assert len(nfd) > SOURCE_FILE_MAX_CHARS
+        assert OpsError("x", file=nfd).file == nfd
+        assert getattr(OpsError("x", file="e\u0301" * 1100 + ".c"), "file", None) is None
+
 
 class TestUntrustedIdent:
     """An identifier printed in a one-line verdict stays one line."""

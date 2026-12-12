@@ -263,6 +263,8 @@ def require_toolchains_repo() -> Path:
                 timeout=30,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             pinned = result.stdout.strip() if result.returncode == 0 else ""
             head = ""
@@ -272,6 +274,8 @@ def require_toolchains_repo() -> Path:
                     timeout=30,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 )
                 head = head_result.stdout.strip() if head_result.returncode == 0 else ""
         except OSError, subprocess.SubprocessError:

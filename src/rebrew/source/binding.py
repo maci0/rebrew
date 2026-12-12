@@ -503,8 +503,14 @@ def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
     from rebrew.compiler.cache import include_specs
     from rebrew.source.discovery import iter_sources_and_headers, source_exts
 
+    # Casefold alone misses NFC/NFD pairs (an NFD spelling from a macOS
+    # volume vs the NFC ``path.name``): fold_ident NFC-normalizes first.
+    from rebrew.utils import fold_ident
+
+    target_name = fold_ident(path.name)
+
     def names_it(spelling: str) -> bool:
-        return spelling.replace("\\", "/").rsplit("/", 1)[-1].casefold() == path.name.casefold()
+        return fold_ident(spelling.replace("\\", "/").rsplit("/", 1)[-1]) == target_name
 
     cmake = cfg.root / "CMakeLists.txt"
     if cmake.is_file():

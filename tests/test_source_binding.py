@@ -79,6 +79,21 @@ def _host_cc_compile(
     return str(output), ""
 
 
+class TestNamedByBuild:
+    def test_nfd_name_matches_nfc_include_spelling(self, tmp_path: Path) -> None:
+        """An NFD on-disk name is named by an NFC #include spelling (and vice versa)."""
+        from rebrew.source.binding import _named_by_build
+
+        cfg = _project(tmp_path)
+        target = cfg.reversed_dir / "cafe\u0301.c"
+        target.write_text("int cafe(void) { return 1; }\n", encoding="utf-8")
+        includer = cfg.reversed_dir / "main.c"
+        includer.write_text(
+            '#include "caf\u00e9.c"\nint main(void) { return 0; }\n', encoding="utf-8"
+        )
+        assert _named_by_build(cfg, target)
+
+
 class TestSourceBindingHistory:
     def test_batch_rebind_checks_review_then_uses_normal_writers(self, tmp_path: Path) -> None:
         from rebrew.source.binding import app
