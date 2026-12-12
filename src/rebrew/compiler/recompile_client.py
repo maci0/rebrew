@@ -45,6 +45,7 @@ lazy from rebrew.utils import (
     close_response,
     decode_http_body,
     read_capped_body,
+    redact_log_personal_data,
     retry_backoff_delay,
     retry_log_detail,
     truncate_text,
@@ -1121,7 +1122,7 @@ def _download_artifact(
             retryable=True,
         ) from exc
     if art.status_code != 200:
-        detail = art.text
+        detail = redact_log_personal_data(art.text)
         if auth_headers:
             detail = detail.replace(
                 auth_headers["Authorization"].removeprefix("Bearer "), "[redacted]"
@@ -1751,7 +1752,9 @@ def compile_source(
                         code = resp.error_code()
                         rule = _answer_rule("compile", resp.status_code, code)
                         read(rule)
-                        detail = resp.text.replace(api_key, "[redacted]") if api_key else resp.text
+                        detail = redact_log_personal_data(resp.text)
+                        if api_key:
+                            detail = detail.replace(api_key, "[redacted]")
                         raise _answered(
                             f"recompile service returned HTTP {resp.status_code}"
                             f"{f' ({code})' if code else ''}: {detail[:300]}",
@@ -1802,7 +1805,7 @@ def compile_source(
                             retryable=True,
                         )
                     if status != "ok":
-                        failure_log = str(body.get("log", ""))
+                        failure_log = redact_log_personal_data(str(body.get("log", "")))
                         if api_key:
                             failure_log = failure_log.replace(api_key, "[redacted]")
                         code = body.get("error_code")
@@ -1863,16 +1866,23 @@ def compile_source(
             result = _download_artifact(
                 http, url, body, artifact_url, auth_headers, timeout=timeout
             )
+            log_text = redact_log_personal_data(result.log)
+            version_text = (
+                redact_log_personal_data(result.compiler_version)
+                if result.compiler_version is not None
+                else None
+            )
             if api_key:
+                log_text = log_text.replace(api_key, "[redacted]")
+                version_text = (
+                    version_text.replace(api_key, "[redacted]") if version_text else version_text
+                )
+            if log_text != result.log or version_text != result.compiler_version:
                 result = RecompileResult(
                     ok=result.ok,
                     obj_bytes=result.obj_bytes,
-                    log=result.log.replace(api_key, "[redacted]"),
-                    compiler_version=(
-                        result.compiler_version.replace(api_key, "[redacted]")
-                        if result.compiler_version is not None
-                        else None
-                    ),
+                    log=log_text,
+                    compiler_version=version_text,
                     execution=result.execution,
                 )
             return result
@@ -1884,8 +1894,12 @@ def compile_source(
             return False
         exc.cost = cost
         then = exc.then or ("retry" if exc.retryable else "final")
+        # Redact personal data from the remote-derived message whether or
+        # not a key is configured: the log line below already redacts via
+        # retry_log_detail, but the exception itself is re-raised to callers.
+        exc.args = (redact_log_personal_data(str(exc)),)
         if api_key:
-            exc.args = (str(exc).replace(api_key, "[redacted]"),)
+            exc.args = (str(exc.args[0]).replace(api_key, "[redacted]"),)
             exc.__cause__ = None
             exc.__context__ = None
             exc.__suppress_context__ = True

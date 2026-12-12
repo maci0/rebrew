@@ -334,6 +334,36 @@ class TestCompileSource:
         assert ei.value.status_code == 500
         assert ei.value.retryable is True
 
+    def test_remote_body_personal_data_is_redacted(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The reply body is third-party text reaching a retained error and
+        # the re-raised exception: an email, a home path, or a URL query in
+        # it must not survive verbatim (key redaction alone left them).
+        _patch(
+            monkeypatch,
+            _Resp(
+                500,
+                text="failed for john.smith@example.com at /home/alice/f.c "
+                "https://h/p?token=secret",
+            ),
+        )
+        with pytest.raises(RecompileError, match="HTTP 500") as ei:
+            compile_source("http://svc", "msvc-6.0", "int f(void){}", [])
+        message = str(ei.value)
+        assert "john.smith" not in message
+        assert "/home/alice" not in message
+        assert "token=secret" not in message
+        # A failed compile's log field is the same egress.
+        body = {
+            "status": "error",
+            "error_code": "toolchain_failure",
+            "log": "see john.smith@example.com /home/alice/f.c",
+        }
+        _patch(monkeypatch, _Resp(200, json_body=body))
+        res = compile_source("http://svc", "msvc-6.0", "bad", [])
+        assert res.ok is False
+        assert "john.smith" not in res.log
+        assert "/home/alice" not in res.log
+
     def test_http_4xx_is_not_retryable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(monkeypatch, _Resp(422, text="bad flags"))
         with pytest.raises(RecompileError) as ei:

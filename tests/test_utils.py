@@ -3619,6 +3619,40 @@ class TestRedactLogPersonalData:
         assert "frag" not in out
         assert "hTtPs://H/P" in out
 
+    def test_chained_and_bracketed_email_forms(self) -> None:
+        # A second ``@host`` tail and a literal-IP host kept the personal
+        # half verbatim before: the email pattern stopped at the first host.
+        assert redact_log_personal_data("alice@example.com@evil.com") == "[redacted-email]"
+        assert redact_log_personal_data("bob@[127.0.0.1]") == "[redacted-email]"
+        # Decorated x86 symbols are not addresses and stay whole.
+        assert redact_log_personal_data("_WndProc@16") == "_WndProc@16"
+        assert redact_log_personal_data("?f@@YAHH@Z") == "?f@@YAHH@Z"
+
+    def test_non_http_url_query_and_profile_segments(self) -> None:
+        # Query/fragment stripping was http(s)-only: an ftp/file URL kept
+        # ``?q=1#f``, and a ``/users/<name>/`` or ``/~<name>/`` profile
+        # segment named a person in any scheme's URL.
+        out = redact_log_personal_data("ftp://host/home/alice/x?q=1#frag")
+        assert "alice" not in out
+        assert "q=1" not in out
+        assert "frag" not in out
+        assert "ftp://host/x" in out
+        out = redact_log_personal_data("https://h.test/users/alice/profile")
+        assert "alice" not in out
+        assert "https://h.test/profile" in out
+        out = redact_log_personal_data("https://h.test/~alice/profile")
+        assert "alice" not in out
+        assert "https://h.test/profile" in out
+        # A bare collection path names nobody and stays.
+        assert redact_log_personal_data("https://h.test/users/") == "https://h.test/users"
+
+    def test_unc_home_path(self) -> None:
+        # ``\\server\share\home\<user>\...``: the segment rules look behind
+        # for a non-separator, so the user name after ``\share\`` survived.
+        out = redact_log_personal_data(r"\\server\share\home\alice\proj\f.c")
+        assert "alice" not in out
+        assert r"\\server\share\proj\f.c" in out
+
 
 class TestBinaryFingerprint:
     """The change detector the analysis caches and the IAT-region cache key on."""

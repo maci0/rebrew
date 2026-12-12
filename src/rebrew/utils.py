@@ -396,10 +396,12 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 #: and ``bob@127.0.0.1`` name a person/host pair a retained log must not keep.
 #: A decorated x86 symbol is not: an all-digit "host" (stdcall ``_WndProc@16``,
 #: fastcall ``@f@8``, also before a ``.`` or ``-`` ending the token) or a name
-#: after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``).
+#: after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``). A chained ``a@b@evil`` tail
+#: (folded into the pattern below) and a ``user@[ipv6]`` literal stay personal too.
 _LOG_EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+\-?@])[A-Za-z0-9._%+\-]+@(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
     r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
+    r"(?:@[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?)*"
 )
 # Schemes are case-insensitive (RFC 3986 section 3.1), so ``HTTP://`` must
 # take the same query/userinfo stripping as ``http://``.
@@ -409,6 +411,10 @@ _LOG_HOME_PATH_RE = re.compile(
     r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\(?:home|Users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
     r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
     r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
+    # UNC tail: ``\\server\share\home\<user>\...`` — the segment rules above
+    # look behind for a non-separator, so a home segment after ``\share\``
+    # never matched and the user name survived verbatim.
+    r"|\\(?:home|Users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
 )
 
 
@@ -431,19 +437,37 @@ def _bare_url(match: re.Match[str]) -> str:
 
 
 def _home_repl(match: re.Match[str]) -> str:
-    return match.group(1) or match.group(2) or match.group(3) or match.group(4) or "[redacted-home]"
+    return (
+        match.group(1)
+        or match.group(2)
+        or match.group(3)
+        or match.group(4)
+        or match.group(5)
+        or "[redacted-home]"
+    )
 
 
-_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users)/[^/\s'\"\\]+")
-_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users)\\[^\\\s'\"]+")
+_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users|users)/[^/\s'\"\\?#]+")
+_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users|users)\\[^\\\s'\"]+")
+_LOG_URL_TILDE_RE = re.compile(r"/~[^/\s'\"\\?#]+")
 _LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
+# A ``user@[ipv6]`` literal host has no valid host chars after ``@`` for the
+# email pattern, so ``bob@[127.0.0.1]`` kept the personal half verbatim.
+_LOG_EMAIL_BRACKET_RE = re.compile(r"[A-Za-z0-9._%+\-]+@\[[^\]\s'\"]+\]")
 
 
 def _redact_home_in_url(match: re.Match[str] | str) -> str:
     url = match if isinstance(match, str) else match.group(0)
     # ``file:///home/<user>/...`` and ``https://h/home/<user>/...``: the
-    # lookbehind path rules miss a home segment preceded by ``/``.
+    # lookbehind path rules miss a home segment preceded by ``/``. A
+    # ``/users/<name>/`` profile segment and a ``/~<name>/`` segment name a
+    # person the same way, so they drop with the home segment; a bare
+    # ``/users/`` with nothing after it names nobody and stays. Trailing
+    # ``?query``/``#fragment`` text (personal data, e.g. a search term) drops
+    # here too, for every scheme, not only http(s).
+    url = url.split("?", 1)[0].split("#", 1)[0]
     url = _LOG_URL_HOME_RE.sub("", url)
+    url = _LOG_URL_TILDE_RE.sub("", url)
     return _LOG_URL_HOME_WIN_RE.sub("", url)
 
 
@@ -461,6 +485,7 @@ def redact_log_personal_data(text: str) -> str:
     # Each guard names a literal every pattern it skips requires.
     if "://" in text or "@" in text:
         text = _LOG_URL_RE.sub(_bare_url, text)
+        text = _LOG_EMAIL_BRACKET_RE.sub("[redacted-email]", text)
         text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
         text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
         # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
