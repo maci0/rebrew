@@ -15,7 +15,7 @@
 - PROVEN yields to the next byte verdict. The verify overlay, `is_status_sticky`, `is_stale_proven` and `PROVEN_COMPATIBLE_STATUSES` are removed; the next `rebrew test` / `rebrew verify` records the byte result over PROVEN. The `should_promote_status` gate preserves earned statuses on tooling failures or `MISSING_SIZE`. SKIP stays parked.
 - `rebrew prove` still writes PROVEN (blocker kept). Status and todo read a metadata PROVEN over a cached verdict, since prove compiles after it.
 - PROVEN is shown on its own: a status row and bucket, and `rebrew todo` improve-match items, never again a `rebrew prove` item.
-- Sites protecting earned work rather than claiming a match test the shared `EARNED_STATUSES` set (byte-matched statuses plus `PROVEN`) instead of naming one status: orphan hold-back, lint E017 (STUB marker on a proven function), W028 and the `--fix-sizes` guard (prove compiled and compared at the annotated VA and size). Amended: W028 no longer names PROVEN; it skips byte-matched markers and markers whose annotated neighbour tiles a merged inventory entry.
+- Sites protecting earned work rather than claiming a match test the shared `EARNED_STATUSES` set (byte-matched statuses plus `PROVEN`) instead of naming one status: orphan hold-back, lint E017 (STUB marker on a proven function) and the `--fix-sizes` guard (prove compiled and compared at the annotated VA and size). W028 is not one of them: it tests `MATCHED_STATUSES` only, so a PROVEN annotation inside a merged inventory span still warns; it skips byte-matched markers and markers whose annotated neighbour tiles a merged inventory entry.
 
 ## Consequences
 

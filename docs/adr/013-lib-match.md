@@ -1,6 +1,8 @@
 # ADR-013: Byte-level library detection against linked archives
 
-- **Status**: Amended by [ADR-028](028-cli-domains-and-explicit-operations.md)
+- **Status**: Amended by [ADR-028](028-cli-domains-and-explicit-operations.md);
+  stock-archive currency is a SHA-256 digest sidecar, not the md5 check
+  recorded below (see Decision)
 - **Date**: 2026-09
 
 > [ADR 028](028-cli-domains-and-explicit-operations.md) moved the command to
@@ -24,7 +26,7 @@ Comparing each whole function body from the target byte for byte against the arc
 Add `rebrew library match`, which:
 
 - takes one or more `--lib PATH` archives (`.lib`/`.a`);
-- can instead (or also) take `--stock-lib NAME`, a stock archive the project toolchain ships, extracted from the profile's image into `.scratch/` on first use. The cached copy is refused when its md5 differs from the image's, so a hand-edited archive (objects stripped to make a link succeed) cannot quietly redefine "library code". The image tag and in-image `Lib` path both come from the toolchain registry, so a service pack that moves its tree cannot leave the check pointing at an absent directory;
+- can instead (or also) take `--stock-lib NAME`, a stock archive the project toolchain ships, extracted from the profile's image into `.scratch/` on first use. The cached copy is refused when its SHA-256 differs from the digest recorded under the current image id (at acceptance an md5 sidecar check; the digest is now SHA-256, keyed by image id, in-image `Lib` path and archive name), so a hand-edited archive (objects stripped to make a link succeed) or one extracted from a previous image under the same tag cannot quietly redefine "library code". The image tag and in-image `Lib` path both come from the toolchain registry, so a service pack that moves its tree cannot leave the check pointing at an absent directory;
 - can index objects built from a source-vendored subtree: a library vendored as source (built from a `references/` tree) ships no `.LIB`, so its objects come from the build database (`build/compile_commands.json`, `--compile-commands`), not a glob, which would also pick up stale objects;
 - indexes every code symbol, **including COFF storage-class-3 (static) symbols**: MSVC marks CRT helpers such as `_initterm` and `_parse_cmdline` static, so an external-only index reports them absent, the wrong answer to "should I reverse this?";
 - compares each reversed function's bytes (from the target binary) against every indexed body, treating the body's recorded relocation offsets as don't-care;

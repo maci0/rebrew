@@ -22,12 +22,13 @@ source tree.
 On re-discovery, intake prunes stale stubs after documenting the new list:
 
 - A file is pruned only when its content **exactly matches the auto-stub
-  pattern** (`// STUB: <marker> 0x<va>` + `void fcn_<va>(void) { ... }`)
+  pattern** (at acceptance `// STUB: <marker> 0x<va>` + `void fcn_<va>(void) { ... }`;
+  the current pattern is one ADDRESS anchor, a blank line, the generated
+  `void fcn_<va>(void)` signature and body comment, and the closing brace)
   and its VA is absent from the new function list. Edited, renamed, or
   user-written sources survive untouched.
-- A pruned VA's metadata entry is deleted with the file (new
-  `delete_metadata_entry` in `rebrew.metadata`), so a progressed function
-  (source renamed/edited, thus not pruned) never loses metadata.
+- A pruned VA's metadata entry is deleted with the file, so a progressed
+  function (source renamed/edited, thus not pruned) never loses metadata.
 - Pruning runs only on an existing project (fresh onboarding has nothing
   stale) and reports the count as an intake note.
 
