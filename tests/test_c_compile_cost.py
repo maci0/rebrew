@@ -187,6 +187,44 @@ def test_growth_report_tight_spread_under_aa_floor_is_inconclusive(
     assert "A/A floor" in err
 
 
+def test_growth_report_flat_min_over_shifted_median_is_inconclusive(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The deciding min is flat (one fast round), but every other round
+    # costs +50% with tight spreads: the median shift clears both
+    # spreads and the A/A floor while the min hides it. Return empty
+    # silently and main prints within-budget over rounds that never
+    # cleared; name it inconclusive on stderr, still blocking nothing.
+    bimodal = {
+        "source": "src/x.c",
+        "mode": "-O2",
+        "baseline_cpu_seconds": 1.0,
+        "cpu_seconds": 1.0,
+        "baseline_cpu_samples_seconds": [1.0] * 5,
+        "cpu_samples_seconds": [1.0, 1.5, 1.5, 1.5, 1.5],
+    }
+    assert growth_report([bimodal]) == []
+    err = capsys.readouterr().err
+    assert "inconclusive: src/x.c @ -O2" in err
+    assert "min decides nothing about the median" in err
+
+
+def test_growth_report_flat_min_and_median_stays_silent(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Flat min and flat median: nothing regressed, nothing to name.
+    flat = {
+        "source": "src/x.c",
+        "mode": "-O2",
+        "baseline_cpu_seconds": 1.0,
+        "cpu_seconds": 1.0,
+        "baseline_cpu_samples_seconds": [1.0] * 5,
+        "cpu_samples_seconds": [1.0] * 5,
+    }
+    assert growth_report([flat]) == []
+    assert capsys.readouterr().err == ""
+
+
 def test_compiler_identity_warns_when_unreadable(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

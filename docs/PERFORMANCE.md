@@ -832,7 +832,11 @@ PYTHONOPTIMIZE=0 hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills 
 The regression tests allow zero reflected unrelated explicitly named
 commands, at most eight selected syntax nodes on the fixed large fixture,
 and zero difflib indexes on a repetitive scoring input. Wall time is
-reported apart from these CI gates.
+reported apart from these CI gates. The hyperfine line above is a
+wall-time reproduce recipe only: no budget or gate reads it, hyperfine
+times its sides in separate processes (no interleaving), and a wall
+delta there decides nothing; verdicts come from the runners' CPU
+medians under `--compare`, which carry the spread rule.
 
 The largest remaining measured costs are large-table layout and static
 report compression. Row windowing needs keyboard, focus, find-in-page and

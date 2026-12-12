@@ -579,6 +579,31 @@ def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH)
             samples_key="cpu_samples_seconds",
         )
         if current <= base:
+            # The deciding min can stay flat while most rounds regress
+            # (host noise only adds time, so the min is the figure; but
+            # a bimodal slowdown — say three of five rounds at double
+            # cost — never reaches it). Name that on stderr: a flat min
+            # over a shifted median is no verdict this round, not a
+            # within-budget pass, mirroring the spread/floor lines
+            # below. ``main`` still exits as the min decides.
+            base_median = sorted(row["baseline_cpu_samples_seconds"])[_ROUNDS // 2]
+            current_median = sorted(row["cpu_samples_seconds"])[_ROUNDS // 2]
+            if current_median > base_median:
+                median_shift = (current_median - base_median) / base_median
+                base_spread = _trimmed_spread(row["baseline_cpu_samples_seconds"], base)
+                current_spread = _trimmed_spread(row["cpu_samples_seconds"], current)
+                if median_shift > MIN_VERDICT_SHIFT and (
+                    median_shift > base_spread and median_shift > current_spread
+                ):
+                    pct = (current_median / base_median - 1) * 100
+                    print(
+                        f"c-compile-cost: inconclusive: {row['source']} @ {row['mode']}"
+                        f" cpu min {base:.3f}s -> {current:.3f}s flat but median"
+                        f" {base_median:.3f}s -> {current_median:.3f}s (+{pct:.1f}% past"
+                        " both spreads; min decides nothing about the median this"
+                        " round, not a within-budget pass)",
+                        file=sys.stderr,
+                    )
             continue
         shift = (current - base) / base
         base_spread = _trimmed_spread(row["baseline_cpu_samples_seconds"], base)
