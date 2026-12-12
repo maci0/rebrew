@@ -3449,55 +3449,47 @@ class TestW031MetadataStore:
         warnings = self._warnings(self._cfg(tmp_path))
         assert "could not be parsed" in warnings
 
-    def test_unknown_field_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-data.toml",
-            'format = 2\n["SERVER.0x1000"]\nname = "g"\nbogus = 1\n',
-            encoding="utf-8",
-        )
-        assert "unknown field 'bogus'" in self._warnings(self._cfg(tmp_path))
-
-    def test_function_store_unknown_field_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x1000"]\nblocked = "typo"\n',
-            encoding="utf-8",
-        )
-        assert "unknown field 'blocked'" in self._warnings(self._cfg(tmp_path))
-
-    def test_marker_identity_fields_are_known(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x1000"]\nfile = "a.c"\nsymbol = "_f"\nname = "f"\nkind = "FUNCTION"\n',
-            encoding="utf-8",
-        )
-        assert self._warnings(self._cfg(tmp_path)) == ""
-
-    def test_non_verdict_status_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-data.toml",
-            'format = 2\n["SERVER.0x1000"]\nstatus = "RELOC"\n',
-            encoding="utf-8",
-        )
-        assert "not one of DISPLACED, DRIFT, EXACT, UNCHECKED, VERIFIED" in self._warnings(
-            self._cfg(tmp_path)
-        )
-
-    def test_half_a_provenance_pair_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-data.toml",
-            'format = 2\n["SERVER.0x1000"]\nstatus = "VERIFIED"\nupdated_by = "verify"\n',
-            encoding="utf-8",
-        )
-        assert "half a provenance pair" in self._warnings(self._cfg(tmp_path))
-
-    def test_unknown_provenance_tag_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x1000"]\nupdated_by = "my-tool"\nupdated_at = "2026-01-01T00:00:00+00:00"\n',
-            encoding="utf-8",
-        )
-        assert "unknown provenance tag 'my-tool'" in self._warnings(self._cfg(tmp_path))
+    @pytest.mark.parametrize(
+        "filename, body, needle",
+        [
+            (
+                "rebrew-data.toml",
+                'format = 2\n["SERVER.0x1000"]\nname = "g"\nbogus = 1\n',
+                "unknown field 'bogus'",
+            ),
+            (
+                "rebrew-functions.toml",
+                'format = 3\n["SERVER.0x1000"]\nblocked = "typo"\n',
+                "unknown field 'blocked'",
+            ),
+            (
+                "rebrew-functions.toml",
+                'format = 3\n["SERVER.0x1000"]\nfile = "a.c"\nsymbol = "_f"\nname = "f"\nkind = "FUNCTION"\n',
+                "",
+            ),
+            (
+                "rebrew-data.toml",
+                'format = 2\n["SERVER.0x1000"]\nstatus = "RELOC"\n',
+                "not one of DISPLACED, DRIFT, EXACT, UNCHECKED, VERIFIED",
+            ),
+            (
+                "rebrew-data.toml",
+                'format = 2\n["SERVER.0x1000"]\nstatus = "VERIFIED"\nupdated_by = "verify"\n',
+                "half a provenance pair",
+            ),
+            (
+                "rebrew-functions.toml",
+                'format = 3\n["SERVER.0x1000"]\nupdated_by = "my-tool"\nupdated_at = "2026-01-01T00:00:00+00:00"\n',
+                "unknown provenance tag 'my-tool'",
+            ),
+        ],
+    )
+    def test_store_finding_is_reported(
+        self, tmp_path: Path, filename: str, body: str, needle: str
+    ) -> None:
+        write_store_fixture(tmp_path / filename, body, encoding="utf-8")
+        warnings = self._warnings(self._cfg(tmp_path))
+        assert needle in warnings if needle else warnings == ""
 
     def test_missing_and_foreign_format_stamps_are_reported(self, tmp_path: Path) -> None:
         write_store_fixture(
@@ -3877,45 +3869,42 @@ class TestW034IdentityPaths:
 
         return "\n".join(m for res in check_W034_identity_paths(cfg) for _, _, m in res.warnings)
 
-    def test_relative_path_is_silent(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x1000"]\nfile = "src/a.c"\n',
-            encoding="utf-8",
-        )
-        assert self._warnings(self._cfg(tmp_path)) == ""
-
-    def test_absolute_path_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x1000"]\nfile = "/etc/passwd"\n',
-            encoding="utf-8",
-        )
-        assert "must be relative to the project" in self._warnings(self._cfg(tmp_path))
-
-    def test_parent_escape_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-functions.toml",
-            'format = 3\n["SERVER.0x1000"]\nfile = "../../secret.c"\n',
-            encoding="utf-8",
-        )
-        assert "must not escape the project" in self._warnings(self._cfg(tmp_path))
-
-    def test_absolute_path_in_the_data_store_is_reported(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-data.toml",
-            'format = 2\n["SERVER.0x1000"]\nfile = "/etc/passwd"\n',
-            encoding="utf-8",
-        )
-        assert "must be relative to the project" in self._warnings(self._cfg(tmp_path))
-
-    def test_relative_data_path_is_silent(self, tmp_path: Path) -> None:
-        write_store_fixture(
-            tmp_path / "rebrew-data.toml",
-            'format = 2\n["SERVER.0x1000"]\nfile = "src/SERVER/a.c"\n',
-            encoding="utf-8",
-        )
-        assert self._warnings(self._cfg(tmp_path)) == ""
+    @pytest.mark.parametrize(
+        "filename, body, needle",
+        [
+            (
+                "rebrew-functions.toml",
+                'format = 3\n["SERVER.0x1000"]\nfile = "src/a.c"\n',
+                "",
+            ),
+            (
+                "rebrew-functions.toml",
+                'format = 3\n["SERVER.0x1000"]\nfile = "/etc/passwd"\n',
+                "must be relative to the project",
+            ),
+            (
+                "rebrew-functions.toml",
+                'format = 3\n["SERVER.0x1000"]\nfile = "../../secret.c"\n',
+                "must not escape the project",
+            ),
+            (
+                "rebrew-data.toml",
+                'format = 2\n["SERVER.0x1000"]\nfile = "/etc/passwd"\n',
+                "must be relative to the project",
+            ),
+            (
+                "rebrew-data.toml",
+                'format = 2\n["SERVER.0x1000"]\nfile = "src/SERVER/a.c"\n',
+                "",
+            ),
+        ],
+    )
+    def test_identity_path_is_reported(
+        self, tmp_path: Path, filename: str, body: str, needle: str
+    ) -> None:
+        write_store_fixture(tmp_path / filename, body, encoding="utf-8")
+        warnings = self._warnings(self._cfg(tmp_path))
+        assert needle in warnings if needle else warnings == ""
 
 
 class TestW035UnknownModules:

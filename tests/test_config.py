@@ -2496,12 +2496,29 @@ profile = "msvc-6.0"
         cfg = load_config(root)
         assert cfg.recompile_url == ""
 
-    def test_recompile_url_invalid_env_raises(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        "env_name, env_value, pattern",
+        [
+            (
+                "REBREW_RECOMPILE_URL",
+                "ftp://invalid",
+                r"REBREW_RECOMPILE_URL must be an http\(s\) URL",
+            ),
+            ("REBREW_LLM_MAX_REQUESTS", "-5", r"REBREW_LLM_MAX_REQUESTS='-5' must be >= 0"),
+            ("REBREW_LLM_MAX_TOKENS", "-5", r"REBREW_LLM_MAX_TOKENS='-5' must be >= 0"),
+        ],
+    )
+    def test_invalid_env_raises(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        env_name: str,
+        env_value: str,
+        pattern: str,
     ) -> None:
         root = _make_project(tmp_path, self.BASE_TOML)
-        monkeypatch.setenv("REBREW_RECOMPILE_URL", "ftp://invalid")
-        with pytest.raises(ConfigError, match=r"REBREW_RECOMPILE_URL must be an http\(s\) URL"):
+        monkeypatch.setenv(env_name, env_value)
+        with pytest.raises(ConfigError, match=pattern):
             load_config(root)
 
     def test_llm_env_precedence(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2598,14 +2615,6 @@ profile = "msvc-6.0"
         assert "REBREW_LLM_ALLOW_PROJECT_ENDPOINT" in message
         assert "not the transport" in message
 
-    def test_llm_max_requests_invalid_env_raises(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        root = _make_project(tmp_path, self.BASE_TOML)
-        monkeypatch.setenv("REBREW_LLM_MAX_REQUESTS", "-5")
-        with pytest.raises(ConfigError, match=r"REBREW_LLM_MAX_REQUESTS='-5' must be >= 0"):
-            load_config(root)
-
     def test_llm_max_requests_clamps_and_defaults(self) -> None:
         assert llm_max_requests("") == DEFAULT_LLM_MAX_REQUESTS
         assert llm_max_requests("  ") == DEFAULT_LLM_MAX_REQUESTS
@@ -2676,14 +2685,6 @@ profile = "msvc-6.0"
 
         root = _make_project(tmp_path, self.BASE_TOML + "\n[llm]\nmax_tokens = true\n")
         with pytest.raises(ConfigError, match=r"\[llm\]\.max_tokens must be an integer"):
-            load_config(root)
-
-    def test_llm_max_tokens_invalid_env_raises(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        root = _make_project(tmp_path, self.BASE_TOML)
-        monkeypatch.setenv("REBREW_LLM_MAX_TOKENS", "-5")
-        with pytest.raises(ConfigError, match=r"REBREW_LLM_MAX_TOKENS='-5' must be >= 0"):
             load_config(root)
 
     def test_llm_budget_clamps_into_the_config(
