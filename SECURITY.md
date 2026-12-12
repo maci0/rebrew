@@ -724,6 +724,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   dividing/unpacking at that stride. Negative `--min-len` refuses at
   `require_non_negative` in `src/rebrew/binary/strings.py` /
   `src/rebrew/binary/analyze.py` (commit e2e7e73d7).
+- **Data symbol extent sizes pointers by arch.** `data_symbol_size` in
+  `src/rebrew/data/layout.py` (commit c1524ccfa) sizes pointer elements
+  through `arch_pointer_size` (`src/rebrew/config/constants.py`, preset
+  `x86_16`=2 / 32-bit arches=4 / 64-bit arches=8, unknown arch falls back to
+  the x86_32 width) instead of a hard-coded 4-byte pointer, and refuses
+  scalar widths on a non-32-bit ABI, so a mislabelled `x86_64` reference
+  cannot invent a 4-byte pointer extent. The initializer writers still emit
+  pointer initializers only for `x86_32` (`_POINTER_WIDTHS`).
 - **Toolchain enum fields fail at construction.** `ToolchainSpec` /
   `ToolchainSource` `__post_init__` in `src/rebrew/compiler/toolchain_spec.py`
   rejects a typo'd `runtime`/`flags_style`/`arg_style`/`layout` or a `bits`
