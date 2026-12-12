@@ -43,7 +43,7 @@ lazy from rebrew.binary.analysis import (
     iter_instructions,
     scan_references,
 )
-lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.formats.binary_loader import load_binary, parse_branch_immediate
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import parse_import_table
 lazy from rebrew.utils import TerminalTable
@@ -206,8 +206,10 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
         if op.startswith("dword ptr [0x"):
             slot = int(op[op.index("[") + 1 : op.index("]")], 16)
             record(imports.get(slot, f"[{slot:#x}]"), ins.va)
-        elif op.startswith("0x"):
-            record(op, ins.va)
+        elif (target := parse_branch_immediate(op)) is not None:
+            # Canonical hex name: the ``0x…`` form above, also for the
+            # decimal targets Capstone prints below 10 (``call 5``).
+            record(f"{target:#x}", ins.va)
         elif ins.va in held:
             record(imports.get(held[ins.va], f"[{held[ins.va]:#x}]"), ins.va)
         else:

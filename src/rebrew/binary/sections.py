@@ -80,13 +80,13 @@ def has_back_jumps(
     if not _RELATIVE_JUMP_OPCODE.search(data):
         return False
     from rebrew.binary.analysis import capstone_for
+    from rebrew.formats.binary_loader import parse_branch_immediate
 
     for _addr, _size, mnemonic, op_str in capstone_for(detail=False).disasm_lite(data, base_offset):
         if not mnemonic.startswith("j") or mnemonic in _NOT_A_BACK_JUMP:
             continue
-        try:
-            imm = int(op_str, 0)  # Capstone prints targets of 9 or less in decimal.
-        except ValueError:  # An indirect or far target is not a relative jump.
+        # An indirect or far target is not a relative jump.
+        if (imm := parse_branch_immediate(op_str)) is None:
             continue
         if func_start_off <= imm < func_end_off:
             return True

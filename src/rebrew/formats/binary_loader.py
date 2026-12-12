@@ -1463,10 +1463,7 @@ def function_extent_from_bytes(
                 if is_x86 and mnem not in jmps:
                     base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
                     if base_mnem in X86_COND_JUMPS:
-                        try:
-                            target = int(op_str, 0)
-                        except ValueError:
-                            target = None
+                        target = parse_branch_immediate(op_str)
                         if target is not None:
                             if target >= va + total_len:
                                 return None

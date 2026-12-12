@@ -1019,6 +1019,7 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         import capstone
 
         from rebrew.binary.analysis import capstone_handle
+        from rebrew.formats.binary_loader import parse_branch_immediate
 
         md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False)
     except Exception:
@@ -1031,13 +1032,12 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         md = None
     if md is not None:
         for _addr, _size, mnem, op_str in md.disasm_lite(raw, va_base):
-            if mnem == "call" and op_str.startswith("0x"):
-                try:
-                    tgt = int(op_str, 16)
-                except ValueError:
-                    continue
-                if va_base <= tgt < va_base + n:
-                    starts.add(tgt)
+            if (
+                mnem == "call"
+                and (tgt := parse_branch_immediate(op_str)) is not None
+                and va_base <= tgt < va_base + n
+            ):
+                starts.add(tgt)
 
     # Sizes: extent up to the next candidate (linear-sweep convention);
     # the last candidate runs to the end of the code region.

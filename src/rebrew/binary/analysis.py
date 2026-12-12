@@ -476,17 +476,19 @@ DIRECT_JUMP_MNEMONICS = frozenset({"jmp", "b", "j", "bra"})
 
 
 def _immediate_address(op_str: str) -> int | None:
-    """Absolute address printed as ``0xNNNN`` or ``#0xNNNN``, or None."""
+    """Absolute address printed as ``0xNNNN``/``#0xNNNN`` or below 10, or None.
+
+    Capstone prints immediates of 9 or less in decimal (``5``, ARM ``#4``),
+    so the sole token goes through :func:`parse_branch_immediate`; a
+    comma-separated operand is not an immediate address.
+    """
     op = op_str.strip()
     if op.startswith("#"):
         op = op[1:].strip()
     token = op.split(",", 1)[0].strip()
-    if not token.startswith("0x"):
+    if op != token:
         return None
-    try:
-        return int(token, 16)
-    except ValueError:
-        return None
+    return parse_branch_immediate(token)
 
 
 def direct_call_target(mnemonic: str, op_str: str) -> int | None:
