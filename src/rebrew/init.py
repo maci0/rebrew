@@ -69,6 +69,7 @@ lazy from rebrew.utils import (
     ascii_slug,
     atomic_write_bytes,
     atomic_write_text,
+    file_bytes_equal,
     file_lock,
     read_json_text,
     resolved_path,
@@ -511,7 +512,7 @@ def _copy_agent_skills(dest: Path, target_name: str, *, json_output: bool = Fals
             # Skip byte-equal files so reruns keep mtimes and report no false
             # regeneration. Atomic + durable: a crash must not truncate a skill
             # the manifest still claims.
-            if not out.is_file() or out.read_bytes() != data:
+            if not out.is_file() or not file_bytes_equal(out, data):
                 atomic_write_bytes(out, data)
                 written += 1
             rendered[rel_path.as_posix()] = data
@@ -1158,7 +1159,7 @@ def _refresh_agents(
             path = cwd / rel
             if not path.is_file():
                 drift.append({"path": rel, "reason": "missing"})
-            elif path.read_bytes() != want:
+            elif not file_bytes_equal(path, want):
                 drift.append({"path": rel, "reason": "differs"})
         drift += [{"path": rel, "reason": reason} for rel, reason in stale]
         if json_output:
@@ -1186,7 +1187,7 @@ def _refresh_agents(
         written = 0
         for rel, data_bytes in expected.items():
             path = cwd / rel
-            if path.is_file() and path.read_bytes() == data_bytes:
+            if path.is_file() and file_bytes_equal(path, data_bytes):
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             # Resolve first so an in-project symlink's target gets the bytes

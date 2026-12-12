@@ -55,6 +55,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
     """Execute one bounded operation without exposing the published worktree."""
     from rebrew import ops
     from rebrew.config import load_config
+    from rebrew.utils import file_bytes_equal
     from rebrew.workspace import read_config, target_binary, targets_table
 
     def invalid(detail: str) -> ops.OpsError:
@@ -294,12 +295,12 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             binary.is_symlink()
             or not binary.resolve().is_relative_to(root)
             or digest_file(binary) != req.sha256
-            or (root / "rebrew-project.toml").read_bytes() != project
+            or not file_bytes_equal(root / "rebrew-project.toml", project)
         ):
             raise invalid("target binary or project configuration changed")
         result = _declared_result(req, root, result, invalid)
         if req.operation in {"variants", "decompme"}:
-            if renamed is not None and checked_path(root, registry).read_bytes() != renamed:
+            if renamed is not None and not file_bytes_equal(checked_path(root, registry), renamed):
                 raise invalid("retained source changed during execution")
             _skip_paths = {req.source, registry}
             for entry in req.files:

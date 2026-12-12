@@ -81,6 +81,7 @@ lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.utils import (
     atomic_write_text,
     c_comment_safe,
+    file_bytes_equal,
     fold_ident,
     is_safe_c_ident,
     preset_module_key,
@@ -818,7 +819,7 @@ def import_state(
         if create_missing and not dry_run:
             out_path, stub, mod = _stub_text(cfg, va, bs_name, bs_proto)
             try:
-                unfinished = out_path.is_file() and out_path.read_bytes() == stub.encode("utf-8")
+                unfinished = out_path.is_file() and file_bytes_equal(out_path, stub.encode("utf-8"))
             except OSError as exc:
                 log.warning("Cannot read stub %s for VA 0x%x: %s", out_path, va, exc)
                 unfinished = False

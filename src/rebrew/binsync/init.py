@@ -30,7 +30,7 @@ from rebrew.binsync.repo import (
 )
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.binsync.git import one_line, run_git
-lazy from rebrew.utils import atomic_write_text, md5_file
+lazy from rebrew.utils import atomic_write_text, file_bytes_equal, md5_file
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,9 @@ def _foreign_content(directory: Path, digest: str) -> str:
             )
     for name, content in own.items():
         path = directory / name
-        if path.exists() and (not path.is_file() or path.read_bytes() != content.encode("utf-8")):
+        if path.exists() and (
+            not path.is_file() or not file_bytes_equal(path, content.encode("utf-8"))
+        ):
             return (
                 f"refusing to initialize {directory}: its {name} would be replaced by the "
                 "BinSync root commit's; move it or name a new directory"

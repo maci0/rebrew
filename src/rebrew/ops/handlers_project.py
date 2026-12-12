@@ -87,7 +87,13 @@ lazy from rebrew.ops.staging import (
     target_config,
     target_options,
 )
-lazy from rebrew.utils import atomic_write_text, resolved_path, sha256_file, split_source_lines
+lazy from rebrew.utils import (
+    atomic_write_text,
+    file_bytes_equal,
+    resolved_path,
+    sha256_file,
+    split_source_lines,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 
@@ -485,13 +491,14 @@ def _run_candidate(
             outcome_exit=True,
         )
         if sha256_file(destination) != req.sha256 or (
-            not apply and source.read_bytes() != candidate.encode("utf-8", errors="surrogateescape")
+            not apply
+            and not file_bytes_equal(source, candidate.encode("utf-8", errors="surrogateescape"))
         ):
             raise invalid_request("snapshot candidate or binary changed during verification")
         if (
             not apply
             and renamed is not None
-            and project_file(root, registry, "function registry").read_bytes() != renamed
+            and not file_bytes_equal(project_file(root, registry, "function registry"), renamed)
         ):
             raise invalid_request("snapshot source changed during verification")
         _skip_paths = {req.source, registry}
