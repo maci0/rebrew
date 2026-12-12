@@ -7440,9 +7440,10 @@ class TestStaticBrandAssets:
         )
         imgs = re.findall(r"<img [^>]*>", html)
         assert imgs
-        # Hero (espresso.svg) is eager; every gallery image defers.
+        # Hero (espresso.svg) is eager at high priority; every gallery image defers.
         eager = [t for t in imgs if 'loading="lazy"' not in t]
         assert len(eager) == 1 and "espresso.svg" in eager[0]
+        assert 'fetchpriority="high"' in eager[0]
         for tag in imgs:
             assert 'decoding="async"' in tag
             assert 'width="' in tag and 'height="' in tag
