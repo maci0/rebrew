@@ -2026,7 +2026,7 @@ class TestBackendIntegration:
             move_data_entry(tmp_path, "GAME", 0x4000, 0x5000, dry_run=dry_run)
         assert database.read_bytes() == old
 
-    def test_data_move_replay_is_refused_without_rewriting(self, tmp_path: Path) -> None:
+    def test_data_move_replay_converges_without_rewriting(self, tmp_path: Path) -> None:
         from rebrew.metadata.data import move_data_entry, set_data_fields_batch
 
         _project(tmp_path, "sqlite")
@@ -2044,13 +2044,48 @@ class TestBackendIntegration:
         assert first["to"] == "0x5000"
         database = tmp_path / DATABASE_FILENAME
         before = database.read_bytes()
-        # Nothing records where the row at 0x5000 came from: a replay is a typo.
-        with pytest.raises(ValueError, match="no data row"):
-            move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
+        # The failed reply's retry: the row records moved_from=0x4000, so the
+        # replay converges on the landed move instead of failing on the
+        # vanished source — and writes nothing.
+        replay = move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
+        assert replay["to"] == "0x5000"
+        assert replay["name"] == "g_count"
         assert database.read_bytes() == before
         assert get_data_entry(tmp_path, 0x5000, "GAME")["name"] == "g_count"
+        assert get_data_entry(tmp_path, 0x5000, "GAME")["moved_from"] == "0x4000"
+        # A different old VA is a mistype, not a replay: still refused.
         with pytest.raises(ValueError, match="no data row"):
             move_data_entry(tmp_path, "GAME", 0x4000, 0x6000)
+        with pytest.raises(ValueError, match="no data row"):
+            move_data_entry(tmp_path, "GAME", 0x3000, 0x5000)
+
+    def test_data_move_replay_refuses_an_unstamped_occupant(self, tmp_path: Path) -> None:
+        from rebrew.metadata.data import move_data_entry, set_data_fields_batch
+
+        _project(tmp_path, "sqlite")
+        set_data_fields_batch(
+            tmp_path,
+            [
+                {
+                    "module": "GAME",
+                    "va": 0x4000,
+                    "fields": {"name": "g_count", "size": 4, "section": ".data"},
+                },
+                {
+                    "module": "GAME",
+                    "va": 0x5000,
+                    "fields": {"name": "g_other", "size": 4, "section": ".data"},
+                },
+            ],
+        )
+        # No row records a move from 0x4000: the mistype guard still refuses,
+        # and neither row moves.
+        with pytest.raises(ValueError, match="already holds"):
+            move_data_entry(tmp_path, "GAME", 0x4000, 0x5000)
+        with pytest.raises(ValueError, match="no data row"):
+            move_data_entry(tmp_path, "GAME", 0x3000, 0x5000)
+        assert get_data_entry(tmp_path, 0x4000, "GAME")["name"] == "g_count"
+        assert get_data_entry(tmp_path, 0x5000, "GAME")["name"] == "g_other"
 
     def test_sqlite_previews_do_not_create_or_touch_storage(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

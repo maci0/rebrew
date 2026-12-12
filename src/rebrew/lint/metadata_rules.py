@@ -745,6 +745,7 @@ def check_W031_metadata_store(
             "note",
             "link_symbol",
             "backing",
+            "moved_from",
             "source",
             "updated_by",
             "symbol",

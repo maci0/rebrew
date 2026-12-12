@@ -105,7 +105,10 @@ declarations are declarations or users, not storage owners.
 commands own edits. Definition, identity, placement and classification changes
 invalidate the current verdict but keep historical comparison evidence; no-op
 edits and notes preserve it. `rebrew data move` changes a row's address and drops
-its verdict, keeping the previous comparison evidence. Update or remove a
+its verdict, keeping the previous comparison evidence, and stamps
+`moved_from` with the source address so a rerun of the same move converges
+instead of failing on the vanished row (a move whose `moved_from` names a
+different address is refused as a mistype). Update or remove a
 conflicting ADDRESS anchor before moving the row.
 
 Data verification has its own verdicts (EXACT, VERIFIED, DISPLACED, DRIFT,

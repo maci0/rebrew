@@ -250,6 +250,7 @@ DATA_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "storage_kind": str,
     "backing": str,
     "link_symbol": str,
+    "moved_from": str,
 }
 DATA_METADATA_FIELDS = frozenset(key.upper() for key in DATA_METADATA_FIELD_TYPES)
 _SORTED_DATA_METADATA_FIELDS_LOWER: list[str] = sorted(k.lower() for k in DATA_METADATA_FIELDS)
@@ -306,6 +307,7 @@ _CANONICAL_ORDER = [
     "storage_kind",
     "backing",
     "link_symbol",
+    "moved_from",
     "note",
     "status",
     "updated_by",
@@ -997,7 +999,11 @@ def move_data_entry(
     ``rebrew verify --data`` measures the new one.  The ``verification``
     table stays as the record of that last measurement; its
     ``definition_hash`` names the old VA, so a reader comparing it with the
-    row sees it is stale.  The move stamps ``updated_by = "data"``.
+    row sees it is stale.  The move stamps ``updated_by = "data"`` and
+    records ``moved_from = "0x<old_va>"`` on the row: that stamp is the
+    dedup token a replay checks, so a rerun converges while a mistyped
+    *old_va* aimed at an unrelated row at *new_va* still refuses.  A later
+    move overwrites the stamp with its own source.
 
     Raises :class:`ValueError` when the VAs are equal, no row is at
     *old_va*, a row already holds *new_va*, or the row's ``file`` still
@@ -1006,10 +1012,10 @@ def move_data_entry(
     ``{module, from, to, name, status_was}``; *dry_run* checks without writing.
 
     A rerun after the move already landed (lost reply, job retry) converges:
-    no row at *old_va* with a row already at *new_va* returns that move
-    without writing, so a replay succeeds instead of failing on the
-    vanished source.  The returned ``status_was`` is the row's current
-    status, which the first move already dropped.
+    no row at *old_va* with a row at *new_va* whose ``moved_from`` names
+    *old_va* returns that move without writing.  The returned
+    ``status_was`` is the row's current status, which the first move
+    already dropped.
     """
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.bindings import address_pairs
@@ -1032,9 +1038,19 @@ def move_data_entry(
         index = build_metadata_key_index(doc)
         old_key = index.get((module, old_va))
         new_key = index.get((module, new_va))
-        # Moves record no source address, so a replayed move is
-        # indistinguishable from a mistyped old_va hitting an occupied address.
         if old_key is None or old_key not in doc:
+            # Replay only when the row at new_va records this move as its
+            # origin; an unstamped occupant is a mistype, not a retry.
+            if new_key is not None and new_key in doc and isinstance(doc[new_key], dict):
+                dest = doc[new_key]
+                if str(dest.get("moved_from") or "").casefold() == f"0x{old_va:x}":
+                    return {
+                        "module": module,
+                        "from": f"0x{old_va:x}",
+                        "to": f"0x{new_va:x}",
+                        "name": dest.get("name"),
+                        "status_was": dest.get("status"),
+                    }
             raise ValueError(f"no data row at {module}.0x{old_va:x}")
         if new_key is not None and new_key in doc:
             raise ValueError(f"{new_key} already holds a data row")
@@ -1069,6 +1085,8 @@ def move_data_entry(
             return moved
         fields = entry.unwrap() if hasattr(entry, "unwrap") else dict(entry)
         fields.pop("status", None)
+        # Dedup token for a replayed move; see the docstring.
+        fields["moved_from"] = f"0x{old_va:x}"
         del doc[old_key]
         table = tomlkit.table()
         for key in _CANONICAL_ORDER:
