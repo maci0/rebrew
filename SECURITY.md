@@ -55,7 +55,11 @@ manifest (never hashed at publish) by name, and `rebrew doctor`
 verifies the bundle the backup receipt records, so a fresh receipt over
 a since-damaged bundle reads stale instead of ready (commit 1bca11126,
 `verify_backup_bundle` / `backup_receipt_bundle` in
-`src/rebrew/metadata/sqlite.py`). On a PostgreSQL-backed project
+`src/rebrew/metadata/sqlite.py`); an in-place restore also invalidates
+the in-tree receipt (`_invalidate_backup_receipt`, displaced receipt
+preserved beside it, commit 6b801ddb4), because the receipt proves the
+pre-restore bytes were backed up while the live tree afterwards holds
+older bundle bytes no backup covers — the next backup re-earns it. On a PostgreSQL-backed project
 `rebrew metadata backup` refuses instead of exiting 0 over a TOML/SQLite
 tree-scan guess (commit b7d28ec8c), and a drill of such a bundle refuses
 instead of passing. The recovery guide lists what the bundle covers and
@@ -181,7 +185,11 @@ channel) by hand; the attestation identifies what CI built. See the
 - No claim that "docker-only" covers toolchains registered by an entry point
   or a `REBREW_TOOLCHAIN_OVERLAY_DIR` TOML file: a spec without `image` runs
   its `binary` on the host with only `PATH`, `HOME`, `TMPDIR`, `TEMP`, and
-  `TMP` from the environment, always-pinned `LC_ALL=C` and `TZ=UTC0`, and
+  `TMP`, plus on Windows only the host-binary essentials (`SystemRoot`,
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ComSpec`, `PATHEXT`, `WINDIR`,
+  `ProgramFiles` and kin, iterated case-insensitively,
+  `_WINDOWS_COMPILER_ENV` in `src/rebrew/compiler/toolchain.py`, commit
+  ff255863d), from the environment, always-pinned `LC_ALL=C` and `TZ=UTC0`, and
   `SOURCE_DATE_EPOCH` when a build epoch is configured
   (`native_compiler_env` in `src/rebrew/compiler/toolchain.py`).
 - No claim that optional wibo / toolchain-media downloads are attested
@@ -571,7 +579,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   bearer does not clear the count, failures expire by window only, commit
   514336f90). Tenant-parsing ops run in supervised forkserver children with
   per-op CPU/address-space ceilings and an allow-listed environment (no
-  `REBREW_OPS_TOKEN`/API/job keys); a host that cannot supervise answers 501
+  `REBREW_OPS_TOKEN`/API/job keys; on Windows only the host-binary
+  essentials — `SystemRoot`, `ComSpec`, `PATHEXT`, `WINDIR`,
+  `NUMBER_OF_PROCESSORS`, `ProgramFiles` and kin, case-insensitive,
+  `CHILD_ENVIRONMENT` in `src/rebrew/ops/supervise.py`, commit ff255863d);
+  a host that cannot supervise answers 501
   instead of running the op in-process (`src/rebrew/ops/supervise.py`,
   ADR-036). The dispatch schema digest is `DISPATCH_SCHEMA_SHA256` in
   `src/rebrew/ops/core.py` (refreshed with the schema in commit a781e0ad5).
