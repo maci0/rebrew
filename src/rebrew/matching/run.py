@@ -499,13 +499,13 @@ def _save_solution(
     *mutations* are the ``mut_*`` operators the winning GA run applied (see
     ``SolutionEntry.mutations``) — the cross-function learning signal.
 
-    With *collect_out* set, the entry is appended to that list instead of
-    written immediately. The batch GA driver collects one entry per matched stub
-    and calls ``save_solutions`` once to append them in deterministic order.
-    The list must belong to a single caller: the batch driver gives every
-    worker its own and concatenates them in stub order, so the flushed file is
-    a function of the stubs and their seeds rather than of which worker won
-    the race.
+    With *collect_out* set, the entry is appended to that worker-private list
+    instead of written immediately. The batch driver banks (fsyncs) each
+    stub's entries the moment the stub returns, under a persist lock, so an
+    interrupt mid-batch keeps every earlier win; leftover entries from a
+    failed bank are flushed once at the end in stub order. Log line order
+    follows completion order -- record dedup is content-based, so same-seed
+    outcomes are unaffected.
 
     *now* is the wall-clock source of ``solved_at`` (the default is the
     current UTC instant), so a replayed batch writes the same
@@ -1461,9 +1461,18 @@ def run_all(
     # parallelism comes from the executor below, never from inside a GA.
     intra_jobs = 1
 
-    # Collect solutions per stub and append them in one batch. Stub order
-    # keeps concurrent completion order out of the log.
+    # Collect solutions per stub and bank each stub's win as it finishes.
+    # ``_persist_lock`` serializes the per-stub appends so a Ctrl+C
+    # mid-batch keeps every earlier win.  Deferring all saves to the end of
+    # a multi-hour batch was an ack-before-persist window: matches scored
+    # but never fsynced, lost on interrupt, power loss, or a later stub
+    # raising.  ``solutions_out`` holds banked entries (completion order;
+    # record dedup is content-based, so same-seed outcomes are unaffected)
+    # and is never re-saved -- re-append would duplicate log lines.  The
+    # stub-ordered outcome list carries only un-banked leftovers to the
+    # final flush.
     solutions_out: list[SolutionEntry] = []
+    _persist_lock = threading.Lock()
 
     def _run_stub(
         stub: StubInfo,
@@ -1569,9 +1578,6 @@ def run_all(
                 f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
             )
             return stub, False, f"error: {exc.__class__.__name__}: {exc}", None, []
-        # The outcome is recorded by the caller, in stub order: appending
-        # from the worker would put thread completion order into the log, so
-        # the same --seed replays to a different ga_runs.jsonl.
         # The stamp is taken here, where the run just finished.  A batch
         # appends after the last stub returns, so a stamp taken there would
         # date a 30-hour batch's 500 records to one hour-30 instant.
@@ -1585,6 +1591,42 @@ def run_all(
             rng_seed=used_seed,
             ts=_utc_now_iso(now),
         )
+        # Bank this stub's win and run record now, under the persist lock.
+        # ``record_ga_run`` / ``save_solutions`` each take the metadata write
+        # lock and fsync before returning, so a win ack'd here survives the
+        # process (Ctrl+C, kill, power loss).  On success the entries move
+        # to ``solutions_out`` (completion order) and ``stub_solutions`` is
+        # cleared; on failure they stay in ``stub_solutions`` for the final
+        # flush to retry.
+        with _persist_lock:
+            if record is not None:
+                try:
+                    from rebrew.matcher import record_ga_run
+
+                    record_ga_run(cfg.root, **record._asdict())
+                except Exception as exc:
+                    log.warning("GA run record failed for %s", stub.symbol, exc_info=True)
+                    if not json_output:
+                        console.print(
+                            f"  [yellow]warning:[/yellow] GA run record failed for "
+                            f"{untrusted_ident(stub.symbol)}: "
+                            f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                        )
+            if stub_solutions:
+                try:
+                    from rebrew.matcher import save_solutions
+
+                    save_solutions(cfg.root, list(stub_solutions), now=_now_instant(now))
+                except Exception as exc:
+                    log.warning("Batch solution save failed", exc_info=True)
+                    if not json_output:
+                        console.print(
+                            f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                            f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                        )
+                else:
+                    solutions_out.extend(stub_solutions)
+                    stub_solutions = []
         return stub, matched, output_summary, record, stub_solutions
 
     if jobs > 1 and len(stubs) > 1:
@@ -1605,28 +1647,18 @@ def run_all(
             )
         ]
 
-    # Persist the outcomes for cross-run progress tracking (append-only log).
-    # Stub order, never completion order: the log is the replay record, and
-    # --skip-recent / match history read it back.
-    for outcome_stub, _matched, _summary, record, stub_solutions in outcomes:
-        if record is not None:
-            try:
-                from rebrew.matcher import record_ga_run
-
-                record_ga_run(cfg.root, **record._asdict())
-            except Exception as exc:
-                # A failed record makes --skip-recent re-run this stub next batch
-                # (hours of GA).  Visible at WARNING and on the console, not
-                # swallowed at DEBUG: a log line an operator never sees (the
-                # batch shell captures stdout) reads as a clean run.
-                log.warning("GA run record failed for %s", outcome_stub.symbol, exc_info=True)
-                if not json_output:
-                    console.print(
-                        f"  [yellow]warning:[/yellow] GA run record failed for "
-                        f"{untrusted_ident(outcome_stub.symbol)}: "
-                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
-                    )
-        solutions_out.extend(stub_solutions)
+    # Run records and wins were banked per stub in ``_run_stub`` as each
+    # stub finished.  Rebuild stub-ordered leftovers (incremental save
+    # failed) for the final flush below, which retries them once.
+    # ``solutions_out`` (banked, completion order) is never re-saved.
+    # Records whose incremental append failed are not retried here:
+    # re-appending would duplicate the log row once the original write
+    # partially landed, and the failure was already surfaced on the
+    # console at bank time (--skip-recent re-runs that one stub next
+    # batch, the safe direction).
+    pending_solutions: list[SolutionEntry] = []
+    for _outcome_stub, _matched, _summary, _record, stub_solutions in outcomes:
+        pending_solutions.extend(stub_solutions)
 
     for stub, matched, output_summary, _record, _stub_solutions in outcomes:
         result_entry = _stub_row(stub, matched=matched)
@@ -1660,13 +1692,13 @@ def run_all(
         )
         console.print(f"[bold]{'=' * 60}[/]")
 
-    # Append the collected solutions in one batch (see
-    # solutions_out): mirrors the batch flag-sweep path.
-    if solutions_out:
+    # Flush any solutions whose incremental per-stub save failed, in stub
+    # order: mirrors the batch flag-sweep path.
+    if pending_solutions:
         try:
             from rebrew.matcher import save_solutions
 
-            save_solutions(cfg.root, solutions_out, now=_now_instant(now))
+            save_solutions(cfg.root, pending_solutions, now=_now_instant(now))
         except Exception as exc:
             # The matches above are real, but the solution log --seed-solved
             # reads back is now missing them; say so where the operator is
@@ -1723,7 +1755,11 @@ def _run_batch_flag_sweep(
     from rebrew.utils import rel_display_path
 
     reversed_dir = cfg.reversed_dir
-    # Collect solved entries in sweep order for a single batch append.
+    # Bank each confirmed solution as its stub finishes, in sweep order.
+    # Deferring to one end-of-batch append was an ack-before-persist window:
+    # STATUS/CFLAGS were already durable per stub, but the solution log was
+    # lost on interrupt.  ``solved_entries`` holds un-banked leftovers for
+    # one final retry.
     solved_entries: list[SolutionEntry] = []
     console.print(
         f"\n[bold green]Running {mode_label} flag sweep for {len(stubs)} NEAR_MATCHING functions with {jobs} workers...[/bold green]"
@@ -1913,18 +1949,26 @@ def _run_batch_flag_sweep(
                 # Keep status/todo in sync with the fresh metadata (the
                 # verify cache may hold a stale NEAR_MATCHING entry).
                 _patch_verify_cache_best_effort(cfg, stub, verdict, measured_inputs)
-            solved_entries.append(
-                SolutionEntry(
-                    symbol=stub.symbol,
-                    cflags=best_flags,
-                    size=stub.size,
-                    source_file=str(stub.filepath),
-                    target=cfg.target_name,
-                    score=0.0,
-                    solved_at=_utc_now_iso(now),
-                    generations=1,
-                )
+            entry = SolutionEntry(
+                symbol=stub.symbol,
+                cflags=best_flags,
+                size=stub.size,
+                source_file=str(stub.filepath),
+                target=cfg.target_name,
+                score=0.0,
+                solved_at=_utc_now_iso(now),
+                generations=1,
             )
+            try:
+                save_solutions(cfg.root, [entry], now=_now_instant(now))
+            except Exception as exc:
+                log.warning("Batch solution save failed (metadata-only)", exc_info=True)
+                if not json_output:
+                    console.print(
+                        f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    )
+                solved_entries.append(entry)
 
         if math.isfinite(best_score):
             improved_count += 1
@@ -1954,7 +1998,7 @@ def _run_batch_flag_sweep(
 
         sweep_results.append(result_entry)
 
-    # Append the solved entries in one batch (see solved_entries).
+    # Retry any per-stub saves that failed (see solved_entries).
     # save_solutions is append-only to ga_runs.jsonl (metadata-only); a
     # failure is logged but must not abort the batch sweep.
     if solved_entries:

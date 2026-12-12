@@ -1168,7 +1168,7 @@ class TestRunAllBatch:
                 # above compares two paths, not the serial path with itself.
                 assert worker_threads - {main_thread}
 
-    def test_parallel_run_log_is_written_in_stub_order(
+    def test_parallel_run_log_is_banked_as_stubs_finish(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
 
@@ -1197,9 +1197,12 @@ class TestRunAllBatch:
         )
         matched, failed = self._run(self._cfg(tmp_path), jobs=3, json_output=True)
         assert (matched, failed) == (3, 0)
-        # ga_runs.jsonl is the replay record: the same --seed must produce the
-        # same file, so lines follow stub order, not thread completion order.
-        assert recorded == ["f1.c", "f2.c", "f3.c"]
+        # Records are banked (fsynced) as each stub finishes, so log line
+        # order follows completion order.  Record dedup/replay is
+        # content-based (``_volatile`` fields aside), and an interrupt
+        # mid-batch keeps every finished stub -- durability beats line
+        # order.  Same-seed determinism of the *outcomes* is unchanged.
+        assert recorded == ["f3.c", "f2.c", "f1.c"]
 
     def test_all_targets_banded_matches_serial_and_runs_every_target_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -1453,7 +1456,7 @@ class TestRunAllBatch:
         monkeypatch.delenv("SOURCE_DATE_EPOCH")
         assert _payload()["elapsed_sec"] == 12.34
 
-    def test_parallel_solutions_are_flushed_in_stub_order(
+    def test_parallel_solutions_are_banked_per_stub_without_reflush(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
 
@@ -1462,9 +1465,9 @@ class TestRunAllBatch:
         finished = [threading.Event() for _ in stubs]
 
         def _fake_ga(stub, cfg, gens, pop, jobs, timeout, seeds, solutions_out=None, **_kw):
-            # Block so completion order is the opposite of stub order; the
-            # flushed file must not follow it.  Events, not a sleep gap: a
-            # tied gap leaves the property untested rather than failing.
+            # Block so completion order is the opposite of stub order.
+            # Events, not a sleep gap: a tied gap leaves the property
+            # untested rather than failing.
             i = int(stub.symbol[1])
             if i < 3:
                 assert finished[i].wait(timeout=10), (
@@ -1490,10 +1493,46 @@ class TestRunAllBatch:
         )
         matched, failed = self._run(self._cfg(tmp_path), jobs=3, json_output=True)
         assert (matched, failed) == (3, 0)
-        # The solutions file seeds later runs (--seed-from-solved, find_similar),
-        # so the same --seed must write it in stub order: per-worker lists
-        # concatenated by the driver, not one shared list ordered by the race.
-        assert saved == [["f1.c", "f2.c", "f3.c"]]
+        # Each win is banked as its stub finishes (completion order), and
+        # the end-of-batch flush must not re-save banked entries: a
+        # re-append duplicates log lines.  Durability beats log line order;
+        # record dedup is content-based, so same-seed replay is unaffected.
+        assert saved == [["f3.c"], ["f2.c"], ["f1.c"]]
+        assert sorted(sym for call in saved for sym in call) == ["f1.c", "f2.c", "f3.c"]
+
+    def test_interrupted_batch_keeps_banked_wins(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A Ctrl+C mid-batch must not lose earlier wins.
+
+        Wins used to be held in memory until every stub finished, so an
+        interrupt (or power loss) in a multi-hour batch discarded every
+        match found so far.  Each stub's win and run record are now fsynced
+        as the stub returns.
+        """
+        from rebrew.matcher.solutions import iter_ga_runs, load_solutions
+
+        stubs = [self._stub(f"f{i}.c", f"0x1000{i:04x}") for i in range(1, 4)]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+
+        def _fake_ga(stub, cfg, gens, pop, jobs, timeout, seeds, solutions_out=None, **_kw):
+            if solutions_out is not None:
+                from rebrew.matcher import SolutionEntry
+
+                solutions_out.append(
+                    SolutionEntry(
+                        symbol=stub.symbol, cflags="/O2", size=stub.size, source_file=stub.symbol
+                    )
+                )
+            if stub.symbol == "f2.c":
+                raise KeyboardInterrupt
+            return True, "MATCHED", 0.0, 3, 7
+
+        monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
+        with pytest.raises(KeyboardInterrupt):
+            self._run(self._cfg(tmp_path), jobs=1, json_output=True)
+        assert [e.symbol for e in load_solutions(tmp_path)] == ["f1.c"]
+        assert [r["symbol"] for r in iter_ga_runs(tmp_path, target="T")] == ["f1.c"]
 
     def test_failed_run_record_and_solution_flush_surface_on_console(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -2164,6 +2203,79 @@ class TestFlagSweepMatchValidation:
         assert exact == 1
         assert not_exact == 0
         assert calls == []  # nothing promoted without --fix-cflags
+
+    def test_interrupted_sweep_keeps_banked_solution(self, tmp_path, monkeypatch) -> None:
+        """A Ctrl+C mid-sweep must not lose an earlier confirmed solution."""
+        from rebrew.matcher.solutions import load_solutions
+        from rebrew.matching.run import _run_batch_flag_sweep
+
+        cfg = self._cfg(tmp_path)
+        src_dir = tmp_path / "src" / "T"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        stubs = []
+        for i, name in enumerate(("near", "other")):
+            va = f"0x1000100{i}"
+            f = src_dir / f"{name}.c"
+            write_source(
+                f,
+                f"/* ADDRESS: SERVER {va} */\n\nint {name}(void) {{ return 0; }}\n",
+                encoding="utf-8",
+                metadata_fields={f"SERVER.{va}": {"kind": "FUNCTION"}},
+            )
+            stubs.append(
+                StubInfo(
+                    filepath=f,
+                    va=va,
+                    size=64,
+                    symbol=name,
+                    cflags="/O2",
+                    status="NEAR_MATCHING",
+                    module="SERVER",
+                )
+            )
+
+        def _sweep(stub, cfg, tier="targeted", jobs=1, **_kw):
+            return 0.0, "/O1", [(0.0, "/O1")]
+
+        def _compare(cfg, source, symbol, target_bytes, cflags, **kw):
+            from rebrew.compiler.compile import CompareResult
+
+            return CompareResult(
+                matched=True,
+                status="EXACT",
+                match_percent=100.0,
+                delta=0,
+                obj_bytes=b"\x90" * 64,
+                reloc_offsets=[],
+                message="EXACT MATCH",
+            )
+
+        def _sweep_then_crash(stub, *a, **k):
+            if stub.symbol == "other":
+                raise KeyboardInterrupt
+            return _sweep(stub, *a, **k)
+
+        monkeypatch.setattr("rebrew.matching.run.run_flag_sweep", _sweep_then_crash)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_and_compare", _compare)
+        monkeypatch.setattr(
+            "rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **k: b"\x90" * 64
+        )
+        monkeypatch.setattr("rebrew.metadata.functions.update_source_status", lambda *a, **k: True)
+        monkeypatch.setattr("rebrew.verify.cache.patch_verify_cache_entries", lambda *a, **k: None)
+        monkeypatch.setattr("rebrew.matching.run.update_cflags_annotation", lambda *a, **k: True)
+
+        with pytest.raises(KeyboardInterrupt):
+            _run_batch_flag_sweep(
+                stubs,
+                cfg,
+                "targeted",
+                1,
+                fix_cflags=True,
+                json_output=True,
+                mode_label="sweep",
+                name_to_va={"near": 0x10001000, "other": 0x10001001},
+            )
+        assert [e.symbol for e in load_solutions(tmp_path)] == ["near"]
 
 
 class TestFindSizeMismatch:
