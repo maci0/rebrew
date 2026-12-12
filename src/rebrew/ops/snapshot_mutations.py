@@ -112,8 +112,16 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         if req.generations < 1 or req.population < 1 or req.seed < 0:
             raise invalid("invalid variant search bounds")
         for name, cap, limit in (
-            ("generations", "VARIANT_MAX_GENERATIONS", ops_binding("VARIANT_MAX_GENERATIONS", VARIANT_MAX_GENERATIONS)),
-            ("population", "VARIANT_MAX_POPULATION", ops_binding("VARIANT_MAX_POPULATION", VARIANT_MAX_POPULATION)),
+            (
+                "generations",
+                "VARIANT_MAX_GENERATIONS",
+                ops_binding("VARIANT_MAX_GENERATIONS", VARIANT_MAX_GENERATIONS),
+            ),
+            (
+                "population",
+                "VARIANT_MAX_POPULATION",
+                ops_binding("VARIANT_MAX_POPULATION", VARIANT_MAX_POPULATION),
+            ),
         ):
             if (value := getattr(req, name)) > limit:
                 raise invalid(f"{name} must be at most {cap} ({limit}), got {value}")
@@ -187,7 +195,10 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     str(source),
                 ]
                 result = run_rebrew(
-                    arguments, root, ops_binding("SEARCH_TIMEOUT_SECONDS", SEARCH_TIMEOUT_SECONDS), outcome_exit=True
+                    arguments,
+                    root,
+                    ops_binding("SEARCH_TIMEOUT_SECONDS", SEARCH_TIMEOUT_SECONDS),
+                    outcome_exit=True,
                 )
             else:
                 result = run_rebrew(
@@ -260,7 +271,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             if not options:
                 raise invalid("data set requires at least one field")
             result = run_rebrew(
-                ["data", "set", "--json", *options, *dry, target], root, ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS)
+                ["data", "set", "--json", *options, *dry, target],
+                root,
+                ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
             )
         elif req.operation == "rename":
             selector = ops_binding("RENAME_KINDS", RENAME_KINDS).get(req.kind)
@@ -289,9 +302,15 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             if not req.dry_run:
                 # split's --force also overwrites existing outputs: refuse what the
                 # preview refuses before confirming with it.
-                run_rebrew([*split, "--dry-run", *operands], root, ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS))
+                run_rebrew(
+                    [*split, "--dry-run", *operands],
+                    root,
+                    ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
+                )
             result = run_rebrew(
-                [*split, *confirmed, *operands], root, ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS)
+                [*split, *confirmed, *operands],
+                root,
+                ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
             )
         else:
             if len(req.sources) < 2 or len(req.sources) > 1024:
@@ -341,7 +360,11 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         total = 0
         for directory, dirs, files in os.walk(root, followlinks=False):
             # Engine state (caches, backups, run logs) is not part of a proposal.
-            dirs[:] = [name for name in dirs if name not in ops_binding("ENGINE_STATE_DIRS", ENGINE_STATE_DIRS)]
+            dirs[:] = [
+                name
+                for name in dirs
+                if name not in ops_binding("ENGINE_STATE_DIRS", ENGINE_STATE_DIRS)
+            ]
             for name in dirs:
                 path = Path(directory) / name
                 if path.is_symlink() or name in {".git", ".hg", ".jj"}:

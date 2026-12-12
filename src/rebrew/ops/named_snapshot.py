@@ -171,9 +171,8 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
         raise _CaptureRefusal("invalid capture metadata")
     else:
         canonical = {"backend": "sqlite", "path": DATABASE_FILENAME}
-    if (
-        type(value["documents"]) is not list
-        or not 1 <= len(value["documents"]) <= ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
+    if type(value["documents"]) is not list or not 1 <= len(value["documents"]) <= ops_binding(
+        "MAX_READSET_FILES", MAX_READSET_FILES
     ):
         raise _CaptureRefusal("invalid capture metadata")
     documents = []
@@ -235,7 +234,9 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             or type(capture["entries"]) is not list
             # One stub per discovered function: the bound rebrew's own capture
             # (``ops.capture_fresh_analysis``) and the backend store use.
-            or not 1 <= len(capture["entries"]) <= ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
+            or not 1
+            <= len(capture["entries"])
+            <= ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
             or not _HEX32_RE.fullmatch(req.generation)
         ):
             raise _CaptureRefusal("invalid capture")
@@ -318,7 +319,9 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             path = capture[field]
             if type(path) is not str or not _valid_path(path):
                 raise _CaptureRefusal("invalid selected capture path")
-            if field == "report_path" and path != ops_binding("ANALYSIS_REPORT_PATH", ANALYSIS_REPORT_PATH):
+            if field == "report_path" and path != ops_binding(
+                "ANALYSIS_REPORT_PATH", ANALYSIS_REPORT_PATH
+            ):
                 raise _CaptureRefusal("invalid captured report path")
             item = reserved.get(path)
             if item is None or item["kind"] != "file" or item.get("role") != "analysis":
@@ -397,7 +400,9 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                 attested_store = entry
             selected[entry.path] = entry
         for entry in req.analysis_files:
-            with ops_binding("binary_file", binary_file)(config, entry.key, entry.url, entry.digest, "key") as source:
+            with ops_binding("binary_file", binary_file)(
+                config, entry.key, entry.url, entry.digest, "key"
+            ) as source:
                 with source.open("rb") as handle:
                     data = handle.read(entry.size + 1)
                 if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
@@ -453,7 +458,9 @@ def retained_snapshot(
         raise invalid_request("invalid worker scratch directory")
     merged, binary_path, binary_size = _capture_files(config, req)
     snapshot = ops_binding("retained_target_snapshot", retained_target_snapshot)
-    with snapshot(config, merged, req.rebrew_target, req.sha256, req.binary_key, req.binary_url) as root:
+    with snapshot(
+        config, merged, req.rebrew_target, req.sha256, req.binary_key, req.binary_url
+    ) as root:
         cfg = load_config(root, target=req.rebrew_target)
         ops_binding("confined_snapshot_config", confined_snapshot_config)(cfg, root)
         if (

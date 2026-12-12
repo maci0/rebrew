@@ -480,7 +480,6 @@ ignore = ["E501"]
 "tests/test_data_mark_literals.py" = ["TC002"]
 "tests/test_data_status.py" = ["TC002"]
 "tests/test_delphi_build.py" = ["TC002"]
-"tests/test_detect_cycles_unit.py" = ["TC002"]
 "tests/test_idempotency.py" = ["TC002"]
 "tests/test_inline_strings.py" = ["TC002"]
 "tests/test_link_anchors.py" = ["TC002"]
@@ -502,7 +501,6 @@ ignore = ["E501"]
 "tests/fuzz_binary_imports.py" = ["PTH108"]
 "tests/fuzz_binary_loader.py" = ["PT017"]
 "tests/fuzz_binsync_serial.py" = ["PTH108"]
-"tests/fuzz_binsync_state.py" = ["PTH108"]
 "tests/fuzz_coverage_toml.py" = ["PT017"]
 "tests/fuzz_flirt_pat.py" = ["PTH108"]
 "tests/fuzz_layout_meta.py" = ["PT017"]
@@ -649,7 +647,6 @@ ignore = ["E501"]
 "tests/test_progress_svg.py" = ["PT006"]
 "tests/test_property_arch_coff.py" = ["PTH108"]
 "tests/test_property_binsync_serial.py" = ["PTH108"]
-"tests/test_property_binsync_state.py" = ["PTH108"]
 "tests/test_property_data_layout_literals.py" = ["PT017"]
 "tests/test_property_metadata_doc.py" = ["PT006"]
 "tests/test_property_ne_analysis.py" = ["PT019"]
@@ -1389,6 +1386,10 @@ include = [
     "tests/fuzz_pe_symbols.py",
     "tests/fuzz_c_parser.py",
     "tests/fuzz_link_map.py",
+    "tests/fuzz_ne_segment_loader.py",
+    "tests/fuzz_recompile_discovery.py",
+    "tests/fuzz_source_encoding.py",
+    "tests/fuzz_vendor_manifest.py",
     "tests/fuzz_toolchain_tar.py",
     "tests/fuzz_unshare_tar.py",
     "tests/fuzz_image_headers.py",

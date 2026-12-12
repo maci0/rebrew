@@ -203,9 +203,14 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
     for ctype, payload in _png_chunks(data):
         if ctype == b"tEXt":
             key = payload.split(b"\x00", 1)[0]
-            assert key not in {b"File", b"Date", b"Time", b"date:create", b"date:modify", b"date:timestamp"}, (
-                f"{where}: ships author-path/timestamp tEXt {key!r}"
-            )
+            assert key not in {
+                b"File",
+                b"Date",
+                b"Time",
+                b"date:create",
+                b"date:modify",
+                b"date:timestamp",
+            }, f"{where}: ships author-path/timestamp tEXt {key!r}"
             assert b"/home/" not in payload and b"\\Users\\" not in payload, (
                 f"{where}: tEXt {key!r} embeds an author path"
             )
