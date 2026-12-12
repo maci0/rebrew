@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Breaking:** Import `capstone_mode_for_arch` from `rebrew.formats.binary_loader`. The name is no longer available from `rebrew.compare.diff`.
+
 ## [6.147.0] - 2026-12-12
 
 - **Fixed:** `make setup` and every locked CI sync (`.github/workflows/ci.yml`, `toolchain-sync.yml`) pass `--group dev`: with `default-groups = []` recorded in `uv.lock`, a plain locked sync installed no dev group, so the CI test job had no slipcover (every coverage shard failed with `No module named slipcover`) and a fresh `make setup` had no pytest or ruff. The `make setup` hints in `tools/require_extras.py` and `tests/pytest_ansi_env.py` name the group too. Pinned in `tests/test_ci_pins.py::TestCiUvSync::test_locked_syncs_name_the_dev_group`.

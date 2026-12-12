@@ -2864,7 +2864,13 @@ class TestEntryHeadersFp:
         beside.write_text("int func(void){return 1;}\n", encoding="utf-8")
         seen: dict[str, list[str]] = {}
 
-        def capture(content: str, source_dir: str | None, include_dirs: list[str]) -> str:
+        def capture(
+            content: str,
+            source_dir: str | None,
+            include_dirs: list[str],
+            *,
+            flags_style: str | None,
+        ) -> str:
             seen["dirs"] = list(include_dirs)
             return "digest"
 

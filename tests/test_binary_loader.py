@@ -1000,8 +1000,6 @@ class TestFunctionExtentFromDisasm:
         )
 
     def _run(self, monkeypatch, text: bytes, tmp_path: Path) -> int | None:
-        from types import SimpleNamespace as NS
-
         import rebrew.formats.binary_loader as bl
 
         exe = tmp_path / "x.exe"
@@ -1009,7 +1007,7 @@ class TestFunctionExtentFromDisasm:
         monkeypatch.setattr(
             bl,
             "load_binary",
-            lambda *a, **k: NS(text_va=0x1000, text_size=len(text), data=text),
+            lambda *a, **k: BinaryInfo(exe, "pe", arch="x86"),
         )
         monkeypatch.setattr(
             bl,
@@ -1091,9 +1089,7 @@ class TestFunctionExtentFromDisasm:
         jmp_text = bytes.fromhex("b9 d8 d9 03 01 e9 8a 0f 00 00")
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.load_binary",
-            lambda *a, **k: type(
-                "I", (), {"text_va": 0x1000, "text_size": len(ret_text), "data": ret_text}
-            )(),
+            lambda *a, **k: BinaryInfo(exe, "pe", arch="x86"),
         )
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.extract_bytes_at_va",
