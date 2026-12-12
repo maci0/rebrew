@@ -19,6 +19,12 @@ Discovery mirrors pytest collection (``testpaths = ["tests"]``, default
 recursively, skipping pytest's default ``norecursedirs``. A non-recursive
 glob would drop nested files from this gate while ``make test`` still ran
 them, so coverage could pass a suite it never measured.
+``test_platforms.py`` is the one exception: ``make platforms`` and the CI
+platforms job run it alone on every OS, so sharding it here too paid its
+~12 s twice per push on the ubuntu leg for no new verdict. It stays in
+:func:`discover_test_files` (the collection audits still prove pytest
+collects it); only the shard list below drops it, and the junit proof
+follows that same list.
 
 Each shard also writes ``junit-{index}.xml`` (per-test times) beside its
 coverage JSON, kept even when the shard fails; CI uploads them (see
@@ -737,7 +743,12 @@ def main() -> int:
     # untouched.
     if timings_dir == out_dir:
         (out_dir / "junit-test.xml").unlink(missing_ok=True)
-    files = discover_test_files(root / "tests")
+    # ``test_platforms.py`` runs only under ``make platforms`` / the CI
+    # platforms job (every OS); sharding it here ran it twice per push on
+    # ubuntu. ``discover_test_files`` keeps it for the collection audits;
+    # the junit proof below takes this same filtered list as ``expected``,
+    # so the exclusion is visible, not a silent skip.
+    files = [p for p in discover_test_files(root / "tests") if p.name != "test_platforms.py"]
     shards = partition(files, args.shards, weights or None)
     if weights:
         covered = sum(1 for path in files if path in weights)
