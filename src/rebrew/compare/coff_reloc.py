@@ -48,7 +48,28 @@ _MIPS_LINKED_KINDS = {_R_MIPS_26: "mips26", _R_MIPS_HI16: "mips_hi16", _R_MIPS_L
 #: Kind names for :data:`_MIPS_LINKED_KINDS` — a frozenset so per-reloc
 #: ``kind in …values()`` / set-literal rebuilds do not allocate on every record.
 _MIPS_LINKED_KIND_NAMES = frozenset(_MIPS_LINKED_KINDS.values())
-_SUPPORTED_LINK_KINDS = frozenset({"abs32", "rel32"}) | _MIPS_LINKED_KIND_NAMES
+# R_PPC_REL24: ``apply_coff_relocations`` links the 24-bit field, so binding
+# evidence and known-binding validation must link it too (a closed kind set;
+# ``smart_reloc_compare``'s PPC field-mask arm would otherwise mask a branch
+# to the wrong callee under ``check_known_bindings`` and reject a correct
+# branch under ``strict``).
+_R_PPC_REL24 = 10
+_SUPPORTED_LINK_KINDS = frozenset({"abs32", "rel32", "ppc_rel24"}) | _MIPS_LINKED_KIND_NAMES
+
+
+def _ppc_rel24_expected(word: int, target_va: int, eff_addend: int, pc: int) -> int:
+    """The linked ``R_PPC_REL24`` word: opcode/hint/LK bits kept, delta re-filled."""
+    delta = (target_va + eff_addend - pc) & 0x03FFFFFC
+    return (word & 0xFC000003) | delta
+
+
+def _ppc_rel24_eff_addend(word: int, record: CoffRelocRecord) -> int:
+    """Effective addend of an ``R_PPC_REL24`` record, as ``apply_coff_relocations`` reads it."""
+    imm26 = word & 0x03FFFFFC
+    inline_addend = (imm26 - 0x04000000) if (imm26 & 0x02000000) else imm26
+    return record.addend if record.addend or record.addend_explicit else inline_addend
+
+
 # GP-, GOT-, literal- and PC-relative fixups that patch an instruction's low 16
 # bits: GPREL16, LITERAL, GOT16, PC16, CALL16, GOT_DISP, GOT_PAGE, GOT_OFST,
 # GOT_HI16, GOT_LO16, CALL_HI16, CALL_LO16.
@@ -838,15 +859,12 @@ def apply_coff_relocations(
                 relocs, idx, buf, rec_struct, target_va, lo16_after=mips_lo16_after
             )
         elif kind == "ppc_rel24":
-            imm26 = addend & 0x03FFFFFC
-            inline_addend = (imm26 - 0x04000000) if (imm26 & 0x02000000) else imm26
             # RELA records carry the addend explicitly: 0 is a real addend,
             # not "fall back to the inline field" (an explicit-0 RELA jump
             # to section_va read the slot's placeholder 0x400 as +0x400).
-            eff_addend = r.addend if r.addend or r.addend_explicit else inline_addend
-            pc = section_va + r.offset
-            delta = (target_va + eff_addend - pc) & 0x03FFFFFC
-            value = (addend & 0xFC000003) | delta
+            value = _ppc_rel24_expected(
+                addend, target_va, _ppc_rel24_eff_addend(addend, r), section_va + r.offset
+            )
         else:
             raise NotImplementedError(f"reloc kind {kind!r} not supported")
 
@@ -1208,6 +1226,8 @@ def relocation_binding_evidence(
                     if rec.format == "coff-i386"
                     else _RELOC_TABLES["elf-i386"].get(rec.type, "unsupported")
                     if rec.format == "elf-i386"
+                    else _RELOC_TABLES["elf-ppc"].get(rec.type, "unsupported")
+                    if rec.format == "elf-ppc"
                     else "unsupported"
                 ),
                 rec.symbol,
@@ -1243,7 +1263,7 @@ def relocation_binding_evidence(
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
-            own_format = record is not None and (mips or record.format == "elf-i386")
+            own_format = record is not None and (mips or record.format in {"elf-i386", "elf-ppc"})
             fmt = record.format if own_format and record is not None else reloc_table
             rec_struct = _reloc_struct(fmt)
             addend = rec_struct.unpack_from(obj_bytes, offset)[0]
@@ -1252,14 +1272,25 @@ def relocation_binding_evidence(
                 row["local_offset"] = record.local_offset
                 bound = None if section_va is None else section_va + record.local_offset
             row.update({"addend": addend, "bound_va": bound, "byte_order": reloc_byte_order(fmt)})
+            if kind == "ppc_rel24" and record is not None:
+                row["record_addend"] = record.addend
+                row["addend_explicit"] = record.addend_explicit
             if (
                 bound is not None
                 and bound != AMBIGUOUS_VA
                 and (kind != "rel32" or section_va is not None)
+                and (kind != "ppc_rel24" or section_va is not None)
             ):
                 expected = (bound + addend) & 0xFFFFFFFF
                 if kind == "rel32" and section_va is not None:
                     expected = (expected - section_va - offset - _rel32_pc_bias(fmt)) & 0xFFFFFFFF
+                if kind == "ppc_rel24" and section_va is not None and record is not None:
+                    expected = _ppc_rel24_expected(
+                        addend,
+                        bound,
+                        _ppc_rel24_eff_addend(addend, record),
+                        section_va + offset,
+                    )
                 if kind in _MIPS_LINKED_KIND_NAMES:
                     expected = _mips_linked_word(
                         cast("Sequence[CoffRelocRecord]", coff_relocs),
@@ -1278,7 +1309,7 @@ def relocation_binding_evidence(
             row["native_value"] = actual
             if kind == "abs32" and iat_region and actual in iat_region:
                 row["status"] = "IAT_POLICY"
-            elif bound is None or (kind == "rel32" and section_va is None):
+            elif bound is None or (kind in {"rel32", "ppc_rel24"} and section_va is None):
                 row["status"] = "UNRESOLVED"
             elif bound == AMBIGUOUS_VA:
                 row["status"] = "AMBIGUOUS"
@@ -1640,7 +1671,7 @@ def smart_reloc_compare(
 
     valid_relocs: list[int] = []
     invalid_relocs: list[int] = []
-    mips_jump_conflict = False
+    branch_conflict = False
     is_dict = isinstance(coff_relocs, dict)
 
     # Set for absolute-address validation, memoised per ``name_to_va`` object
@@ -1703,7 +1734,7 @@ def smart_reloc_compare(
                         and (rec.local_offset is None or section_va is not None)
                     ):
                         valid = actual == linked
-                        mips_jump_conflict |= not valid
+                        branch_conflict |= not valid
                     else:
                         # Only the relocated field is masked. Like a DIR32, a known
                         # binding must agree under strict or check_known_bindings; a
@@ -1723,6 +1754,41 @@ def smart_reloc_compare(
                     original = unpack(obj_bytes, r)[0]
                     actual = unpack(target_bytes, r)[0]
                     valid = not strict and not (original ^ actual) & ~0xFFFF
+                elif rec.format == "elf-ppc" and rec.type == _R_PPC_REL24:
+                    # A bound REL24 branch must reach its callee, like the MIPS
+                    # jump above; an unbound one masks only its field.
+                    unpack = _reloc_struct(rec.format).unpack_from
+                    original = unpack(obj_bytes, r)[0]
+                    actual = unpack(target_bytes, r)[0]
+                    bound = (
+                        _resolve_exact_then_stripped(name_to_va or {}, rec.symbol)
+                        if section_va is not None
+                        else None
+                    )
+                    linked = (
+                        None
+                        if bound is None or bound < 0
+                        else _ppc_rel24_expected(
+                            original,
+                            bound,
+                            _ppc_rel24_eff_addend(original, rec),
+                            section_va + r,
+                        )
+                    )
+                    if linked is not None:
+                        # Like a DIR32: a known binding must agree under strict
+                        # or check_known_bindings; otherwise only the field masks.
+                        valid = (actual == linked or not (strict or check_known_bindings)) and (
+                            not (original ^ actual) & ~0x03FFFFFC
+                        )
+                        if strict or check_known_bindings:
+                            branch_conflict |= not valid
+                    else:
+                        valid = (
+                            not strict
+                            and not (original ^ actual) & ~0x03FFFFFC
+                            and (rec.symbol in (name_to_va or {}) or not map_unusable)
+                        )
                 elif ppc_field is not None:
                     # Nothing binds the field: mask it only when every other bit agrees.
                     unpack = _reloc_struct(rec.format).unpack_from
@@ -1894,7 +1960,7 @@ def smart_reloc_compare(
         not has_mismatch
         and obj_len == target_len
         and not ((strict or ambiguous_offsets) and invalid_relocs)
-        and not mips_jump_conflict
+        and not branch_conflict
     )
     return masked_match, match_count, max_len, valid_relocs, invalid_relocs
 
