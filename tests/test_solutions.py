@@ -220,6 +220,23 @@ class TestLoadSave:
         save_solutions(project_root, [])
         assert load_solutions(project_root) == []
 
+    def test_resaving_same_entries_replays_without_duplicating(self, project_root: Path) -> None:
+        """A crash-retry re-saving the batch it already persisted must not
+        append second wins: the log's consumer folds by (target, symbol)
+        with last-wins, so a duplicate would churn the stored order and
+        inflate ``match history`` counts even though the solution set
+        reads the same."""
+        entries = [
+            SolutionEntry(symbol="_b", cflags="/O2", size=64, source_file="mod/_b.c"),
+            SolutionEntry(symbol="_a", cflags="/O2", size=64, source_file="mod/_a.c"),
+        ]
+        save_solutions(project_root, entries)
+        first_log = (project_root / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8")
+        save_solutions(project_root, entries)
+        save_solutions(project_root, entries)
+        assert (project_root / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8") == first_log
+        assert [e.symbol for e in load_solutions(project_root)] == ["_a", "_b"]
+
     def test_malformed_json_returns_empty(self, project_root: Path) -> None:
         p = project_root / ".rebrew" / "ga_runs.jsonl"
         p.write_text("not json!", encoding="utf-8")
