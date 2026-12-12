@@ -40,7 +40,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matching.sweep import print_structural_similarity
-lazy from rebrew.symbol_addrs import csv_safe_cell
+lazy from rebrew.utils import csv_safe_cell
 
 # ---------------------------------------------------------------------------
 # Blocker classification

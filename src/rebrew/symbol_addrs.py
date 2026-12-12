@@ -60,6 +60,7 @@ lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
+    csv_safe_cell,
     parse_int_literal,
     try_parse_int,
     untrusted_text,
@@ -219,29 +220,6 @@ def _parse_int_or_none(text: str) -> int | None:
         return parse_int_literal(text)
     except ValueError:
         return None
-
-
-#: First characters a spreadsheet reads as a formula (OWASP CSV-injection):
-#: ``=``, ``+``, ``-``, ``@``, tab and CR, optionally after spaces. A symbol
-#: or caller name from an untrusted binary must stay inert text in the dump.
-_CSV_FORMULA_PREFIXES = "=+-@\t\r"
-
-
-def csv_safe_cell(value: str) -> str:
-    """*value* neutralized against spreadsheet formula execution.
-
-    A leading formula trigger (after any leading spaces, which spreadsheets
-    strip) gets a single-quote prefix -- the conventional CSV-injection
-    defense: the cell displays the quote plus the original text and never
-    evaluates. Applied to every cell, not just names, so a caller list or a
-    kind token cannot smuggle the trigger in either. Non-string input (a
-    numeric index) passes through unchanged.
-    """
-    if isinstance(value, str) and value:
-        stripped = value.lstrip(" \t\r")
-        if stripped[:1] in "=+-@" or value[:1] in "\t\r":
-            return "'" + value
-    return value
 
 
 def format_csv(rows: list[SymbolRow], references: dict[int, list[str]]) -> str:

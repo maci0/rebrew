@@ -3,7 +3,7 @@
 This module depends only on ``rebrew.errors`` within Rebrew. The map below
 groups its commonly used helpers by purpose.
 
-- **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``strip_body``,
+- **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``csv_safe_cell``, ``strip_body``,
   ``strip_comment_blocks``, ``strip_generated_timestamp``, ``filename_component``,
   ``is_safe_c_ident``, ``within_char_limit``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
   ``ascii_slug``, ``preset_module_key``, ``toml_safe``,
@@ -480,6 +480,29 @@ def escape_log_text(text: str) -> str:
     paths) is redacted first so it never reaches the retained log.
     """
     return strip_bidi_format(redact_log_personal_data(text)).translate(_LOG_CONTROL_CHARS)
+
+
+#: First characters a spreadsheet reads as a formula (OWASP CSV-injection):
+#: ``=``, ``+``, ``-``, ``@``, tab and CR, optionally after spaces. A name
+#: from an untrusted binary must stay inert text in a CSV cell.
+_CSV_FORMULA_PREFIXES = "=+-@\t\r"
+
+
+def csv_safe_cell(value: str) -> str:
+    """*value* neutralized against spreadsheet formula execution.
+
+    A leading formula trigger (after any leading spaces, which spreadsheets
+    strip) gets a single-quote prefix -- the conventional CSV-injection
+    defense: the cell displays the quote plus the original text and never
+    evaluates. Applied to every cell, not just names, so a caller list or a
+    kind token cannot smuggle the trigger in either. Non-string input (a
+    numeric index) passes through unchanged.
+    """
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" \t\r")
+        if stripped[:1] in "=+-@" or value[:1] in "\t\r":
+            return "'" + value
+    return value
 
 
 #: C0/C1 controls except tab and newline, rendered as ``\xNN``.  Error text

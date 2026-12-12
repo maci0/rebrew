@@ -448,7 +448,8 @@ class TestParseRejectsNegativeVaAndSize:
         binary; opened in a spreadsheet they must not evaluate as formulas.
         Empty and ordinary cells pass through untouched.
         """
-        from rebrew.symbol_addrs import csv_safe_cell, format_bare_csv
+        from rebrew.symbol_addrs import format_bare_csv
+        from rebrew.utils import csv_safe_cell
 
         for name in ('=HYPERLINK("http://evil","x")', "+2+2", "-2+2", "@SUM(A1)", "  =x", "\t=x"):
             assert csv_safe_cell(name).startswith("'")
