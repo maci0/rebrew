@@ -10,7 +10,7 @@ description: >-
   "run match batch", "statement search", "qualifier sweep",
   "compare toolchains", "climb this function", "rebrew match run/flags/",
   "qualifiers", "angr", "symbolic equivalence", "library flag override",
-  "how close to exact", "bytes still differ".
+  "bytes still differ".
   Use only after ordinary C edits stop improving a match; for the routine
   edit/test/diff loop use rebrew-workflow, for onboarding rebrew-intake.
 license: MIT
@@ -210,10 +210,8 @@ extra: [proof details](references/prove.md).
 
 ## 7. End-to-End Round-Trip
 
-Once a swept or GA'd function reaches EXACT/RELOC, splice it back with
-`rebrew build round-trip --json` (`--dry-run` previews). Splice rules, resolution
-fallbacks, and `compile_drift` / `catalog_resolution_drift` triage:
-`rebrew-workflow/references/round-trip.md`. Use in CI with `verify --compare`.
+Once a swept or GA'd function reaches EXACT/RELOC:
+`rebrew-workflow/references/round-trip.md`.
 
 ## 8. Library Flag Overrides
 

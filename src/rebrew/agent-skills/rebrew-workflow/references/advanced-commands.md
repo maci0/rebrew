@@ -34,7 +34,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew build link-stubs` | Generate a BSS placeholder TU from data metadata. Default output is `src/link_stubs.c`. |
 | `rebrew build sweep-link-flags` | Sweep LINK options to reproduce the reference PE header (find stamp-only fields). |
 | `rebrew build cmake-toolchain` | Write a CMake toolchain file that calls `rebrew build driver` with the configured backend. |
-| `rebrew build warm-sessions` | Run a build command (`rebrew build warm-sessions -- cmake --build build`) so its unshare `build driver` runs reuse warm Wine sessions instead of booting one each; objects stay byte-identical. |
+| `rebrew build warm-sessions` | Run a build command (`rebrew build warm-sessions -- cmake --build build`) so its unshare `build driver` runs reuse a persistent Wine sandbox per identical input set instead of booting one each (docs/TOOLCHAIN.md, Warm Wine sessions). |
 | `rebrew build cmake-flags` | Write per-file CFLAGS from `rebrew-functions.toml` as a CMake include. |
 | `rebrew build cmake-sources` | Write the target's metadata-selected source list as a CMake include. |
 | `rebrew build check` | Verify `build/` still matches what CMake generated (catches a hand-edited `build.make`). |

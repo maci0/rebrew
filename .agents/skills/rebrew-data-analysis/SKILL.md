@@ -11,7 +11,8 @@ description: >-
   "verify data bytes", "data verdict", "duplicate storage",
   "header consolidation", "one owner per global", "rebrew data",
   "rebrew verify --data", "rebrew data audit-literals/resolve/pair/dispatch",
-  "global variables".
+  "global variables", "globals", "extern", "static variable",
+  "where should this global be declared/defined", "declared vs defined".
   Already-onboarded targets only; use rebrew-intake for onboarding,
   rebrew-ghidra-sync for external data imports, rebrew-workflow for bodies.
 license: MIT
