@@ -119,7 +119,6 @@ class TestSuiteWorkers:
             "4",
             "--dist",
             "worksteal",
-            "--output-sync=target",
             "tests/",
             "-v",
             "--tb=short",
@@ -132,7 +131,7 @@ class TestSuiteWorkers:
         monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 8)
         args = ["-q"]
         pytest_load_initial_conftests(_early([]), None, args)
-        assert args == ["-n", "10", "--dist", "worksteal", "--output-sync=target", "-q"]
+        assert args == ["-n", "10", "--dist", "worksteal", "-q"]
 
     def test_unknown_cpu_count_falls_back_to_auto(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import pytest_ansi_env
@@ -141,7 +140,7 @@ class TestSuiteWorkers:
         monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 0)
         args = ["-q"]
         pytest_load_initial_conftests(_early([]), None, args)
-        assert args == ["-n", "auto", "--dist", "worksteal", "--output-sync=target", "-q"]
+        assert args == ["-n", "auto", "--dist", "worksteal", "-q"]
 
     def test_file_node_collect_and_coverage_stay_serial(
         self, monkeypatch: pytest.MonkeyPatch
@@ -452,3 +451,47 @@ def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 passed" in result.stdout, result.stdout
     assert "nanobind: leaked" not in result.stdout + result.stderr, result.stderr
+
+
+def test_injected_worker_args_parse_in_a_real_run(tmp_path: Path) -> None:
+    """The full-suite injection yields arguments pytest and xdist accept.
+
+    The unit tests above compare the injected list; only a real parse catches
+    an option no installed plugin registers, which fails every ``make test``
+    with a usage error before any test runs.
+    """
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_one.py").write_text(
+        "def test_nothing() -> None:\n    pass\n", encoding="utf-8"
+    )
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"PYTEST_XDIST_WORKER", "PYTEST_XDIST_TESTRUNUID", "SLIPCOVER_ENABLED"}
+    }
+    # Two CPUs, so the injection starts four workers instead of one per host CPU plus two.
+    env["PYTHON_CPU_COUNT"] = "2"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-c",
+            str(_ROOT / "pyproject.toml"),
+            "--rootdir",
+            str(_ROOT),
+            "tests",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=_CHILD_HANG_BOUND_SECONDS,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "bringing up nodes" in result.stdout, result.stdout
+    assert "1 passed" in result.stdout, result.stdout
