@@ -195,8 +195,13 @@ channel) by hand; the attestation identifies what CI built. See the
   trusted. `docker_hardening_args()` sets `--network=none`, `--cap-drop=ALL`,
   `--security-opt=no-new-privileges`, `--pids-limit=256`, `--memory=2g` and
   `--cpus=2`. Compile, compile-only (`pull` keyword dropped), and CMake
-  bridge runs and the containerd shims always add `--pull=never`; build/pull
-  stays explicit. A profile requesting KVM passes `--device /dev/kvm` when
+  bridge runs and the containerd shims always add `--pull=never`;
+  `rebrew toolchain build` passes `--pull=false` on every build it runs
+  (commit 84d16e2ff, `docker_build(..., pull=False)` in
+  `src/rebrew/toolchain_cli/__init__.py` / `smoke.py`), so a `rebrew/` base
+  must resolve locally and a stale local base is not silently reused — the
+  digest-pinned distribution base at the chain bottom is still pulled by
+  its Dockerfile `FROM`; `rebrew toolchain pull` stays explicit. A profile requesting KVM passes `--device /dev/kvm` when
   available. Experimental `edera` and `sbx` select their shim with
   `--runtime` and use `offline-vm-seccomp.json`; `sbx` also sets
   `--snapshotter=erofs`. Other container backends can select a registered
@@ -313,11 +318,15 @@ channel) by hand; the attestation identifies what CI built. See the
   forbidden compiler keys) and in-tree paths govern later ops on that
   project. It arrives by filestore key or presigned URL like any other ops
   binary input, under the same bearer token and workspace confinement.
-- `REBREW_RUNNER` accepts only `wine`, `wibo`, and `zine` (`PE_RUNNERS` in
-  `src/rebrew/config/env.py`). Windows-spelled or vendored spellings
-  (`wine.exe`, `tools\wibo`) name the same runner (`pe_runner_name` there
-  normalizes separators, case and a trailing `.exe`), so they stay
-  recognised as PE loaders. For an image-backed toolchain the value goes
+- `REBREW_RUNNER` accepts only the bare names `wine`, `wibo`, and `zine`
+  (`PE_RUNNERS` in `src/rebrew/config/env.py`): a `/`- or `\`-spelled path
+  (`tools\wibo`) is refused rather than basename-extracted, because this
+  knob names a loader choice, never a host executable, while case/`.exe`
+  spellings (`WINE`, `wine.exe`) normalize to the bare name
+  (`pe_runner_override` / `_check_pe_runner` there, commit 5495a2e33).
+  Separately, `pe_runner_name` recognition elsewhere still normalizes
+  separators, case and a trailing `.exe`, so vendored spellings stay
+  recognised as PE loaders at those sites. For an image-backed toolchain the value goes
   into the container and cache identity, never executed on the host. The
   separate `[compiler] runner` project setting names the host runner for
   image-less compiles, as above; a bare value naming no PE loader and no
@@ -629,7 +638,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `merge.<name>.driver`: sender-chosen names no `-c` pin can cover) is
   refused before the command runs (`_git_driver_refusal` in
   `src/rebrew/utils.py`, listing config with the same pinned argv, commit
-  c44a6d85f). A BinSync peer name must be one plain path component under
+  c44a6d85f). The state-repo guard probes themselves fail closed
+  (commit 53667e96b, `_program_settings` in `src/rebrew/binsync/git.py`):
+  a `git config` listing or `rev-parse` that never ran (timeout kill,
+  spawn failure) refuses the command instead of reading as no program
+  settings; only the exit-1-with-no-output no-repository case passes. A BinSync peer name must be one plain path component under
   the peers root (`_peer_dir` in `src/rebrew/binsync/repo.py`).
 - **Target names, identity paths and flag splitting.** `validate_target_name` in
   `src/rebrew/config/schema.py` refuses DOS-device stems, trailing dots,
