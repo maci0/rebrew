@@ -510,6 +510,13 @@ class TestJsonPrint:
         captured = capsys.readouterr()
         assert json.loads(captured.out) == {}
 
+    def test_non_finite_becomes_null(self, capsys: pytest.CaptureFixture[str]) -> None:
+        # NaN/inf have no JSON form and allow_nan=False raises: a computed
+        # overflow (e.g. inf percent) must read as absent, not abort.
+        json_print({"pct": float("inf"), "nested": [float("nan"), {"x": float("-inf")}]})
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"pct": None, "nested": [None, {"x": None}]}
+
     def test_lone_surrogate_becomes_replacement_char(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:

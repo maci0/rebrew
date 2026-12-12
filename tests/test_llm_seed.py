@@ -2095,6 +2095,27 @@ class TestSeedUsage:
         assert "infs" not in usage.describe()
         assert "nans" not in usage.describe()
 
+    def test_merge_usage_huge_int_duration_does_not_raise(self) -> None:
+        # Adding a huge int to a float raises OverflowError before any
+        # cleaner sees it; merge must clean each operand first.
+        huge = SeedUsage(
+            model="m",
+            prompt_version=_PROMPT_VERSION,
+            prompt_tokens=1,
+            completion_tokens=2,
+            total_tokens=3,
+            duration_s=10**400,  # type: ignore[arg-type]
+        )
+        normal = SeedUsage(
+            model="m",
+            prompt_version=_PROMPT_VERSION,
+            prompt_tokens=1,
+            completion_tokens=2,
+            total_tokens=3,
+            duration_s=1.5,
+        )
+        assert merge_usage(huge, normal).duration_s == 1.5
+
     def test_describe_cleans_hand_built_duration(self) -> None:
         """A hand-built record bypassing the producers must not print infs/-5.0s."""
         for bad in (float("inf"), float("nan"), -5.0):

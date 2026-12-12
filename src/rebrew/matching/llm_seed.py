@@ -396,7 +396,12 @@ def merge_usage(into: SeedUsage, other: SeedUsage) -> SeedUsage:
         prompt_tokens=_sum_known(into.prompt_tokens, other.prompt_tokens),
         completion_tokens=_sum_known(into.completion_tokens, other.completion_tokens),
         total_tokens=_sum_known(into.total_tokens, other.total_tokens),
-        duration_s=_clean_duration(into.duration_s + other.duration_s),
+        # Clean each operand before adding: a huge-int duration beside a
+        # float raises OverflowError on the add itself, before
+        # _clean_duration can read it as unmeasured.
+        duration_s=_clean_duration(
+            _clean_duration(into.duration_s) + _clean_duration(other.duration_s)
+        ),
         requests=into.requests + other.requests,
         unreported=into.unreported + other.unreported,
         seeds=into.seeds + other.seeds,

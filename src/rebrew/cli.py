@@ -1212,15 +1212,25 @@ def error_exit(
 
 
 def _json_safe(value: Any) -> Any:
-    """*value* with lone surrogates in every string replaced by U+FFFD."""
+    """*value* JSON-safe: surrogates replaced, non-finite floats -> None.
+
+    JSON cannot represent inf/nan and :func:`json_print` forbids them
+    (``allow_nan=False``): a computed NaN/inf (overflowed percent, corrupt
+    cache row) must read as absent, not raise ``ValueError`` and lose the
+    whole report, matching ``rebrew.errors._json_safe``.
+    """
     if type(value) is str:
         return replace_lone_surrogates(value)
+    if isinstance(value, float):
+        import math
+
+        return value if math.isfinite(value) else None
     if isinstance(value, dict):
         return {
             (replace_lone_surrogates(k) if type(k) is str else k): _json_safe(v)
             for k, v in value.items()
         }
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple, set, frozenset)):
         return [_json_safe(item) for item in value]
     return value
 
