@@ -71,6 +71,7 @@ lazy from rebrew.utils import (
     resolved_path,
     split_source_lines,
     try_parse_int,
+    untrusted_text,
 )
 
 _EXTERN_CHAR_RE = re.compile(r"^(\s*)extern\s+(?:char|unsigned char)\s+")
@@ -238,9 +239,9 @@ class NamedInline:
 def _report_inline_result(path: Path, result: GLiteralResult | NamedInline) -> None:
     """Print per-name inlined counts and skip reasons for one file."""
     for name, n in result.inlined.items():
-        console.print(f"  {path}: {name} inlined at {n} use(s)")
+        console.print(f"  {path}: {untrusted_text(name)} inlined at {n} use(s)")
     for name, why in result.skipped.items():
-        console.print(f"  [yellow]{path}: {name} skipped: {why}[/yellow]")
+        console.print(f"  [yellow]{path}: {untrusted_text(name)} skipped: {untrusted_text(why)}[/yellow]")
 
 
 def _rel_of(metadata_dir: Any, path: Path) -> str:

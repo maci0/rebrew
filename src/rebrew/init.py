@@ -484,12 +484,16 @@ def _copy_agent_skills(dest: Path, target_name: str, *, json_output: bool = Fals
         # ``..`` so a hostile tree cannot write outside ``.agents/skills``.
         rel_path = Path(rel)
         if rel_path.is_absolute() or ".." in rel_path.parts:
-            console.print(f"[yellow]warning:[/yellow] skipping unsafe skill path {rel!r}")
+            console.print(
+                f"[yellow]warning:[/yellow] skipping unsafe skill path {markup_escape(repr(rel))}"
+            )
             refused += 1
             continue
         out = resolved_path(dest_skills / rel_path)
         if not out.is_relative_to(dest_root):
-            console.print(f"[yellow]warning:[/yellow] skipping escaping skill path {rel!r}")
+            console.print(
+                f"[yellow]warning:[/yellow] skipping escaping skill path {markup_escape(repr(rel))}"
+            )
             refused += 1
             continue
         planned.append((rel_path, out, data))
@@ -621,7 +625,7 @@ def _link_toolchain(
     target = cwd / "toolchain" / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or target.exists():
-        console.print(f"[yellow]toolchain/{rel} already exists; leaving it as-is[/]")
+        console.print(f"[yellow]toolchain/{markup_escape(str(rel))} already exists; leaving it as-is[/]")
         return target
 
     try:
@@ -639,7 +643,7 @@ def _link_toolchain(
             json_mode=json_output,
         )
     if not json_output:
-        console.print(f"[green]Linked toolchain/{rel} -> {source}[/]")
+        console.print(f"[green]Linked toolchain/{markup_escape(str(rel))} -> {markup_escape(str(source))}[/]")
     return target
 
 
