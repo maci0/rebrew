@@ -2791,6 +2791,22 @@ class TestRestoreSidecarDurability:
         preserved = tmp_path / ".rebrew" / "backup-receipt.json.before-restore"
         assert preserved.is_file()
 
+    def test_corrupt_receipt_bundle_read_warns_not_silent(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # backup_receipt_bundle mirrors backup_receipt_age: a present but
+        # corrupt receipt must warn (doctor then reports age only), not
+        # silently read as "no bundle recorded".
+        from rebrew.metadata.sqlite import BACKUP_RECEIPT_REL
+
+        receipt = tmp_path / BACKUP_RECEIPT_REL
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text("{not json", encoding="utf-8")
+        with caplog.at_level("WARNING"):
+            assert backup_receipt_bundle(tmp_path) is None
+        assert "unreadable" in caplog.text
+        assert "backup-receipt.json" in caplog.text
+
     def test_verify_backup_refuses_unmanifested_durable_file(self, tmp_path: Path) -> None:
         # A durable extra present in the bundle but absent from its
         # manifest was never hashed at publish; the drill must fail

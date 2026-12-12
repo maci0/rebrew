@@ -144,6 +144,17 @@ def test_list_obj_symbols(tmp_path: Path) -> None:
     assert "_myfunc" in names
 
 
+def test_list_obj_symbols_unparseable_coff_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A truncated COFF object warns instead of silently listing no symbols."""
+    obj_path = tmp_path / "test.obj"
+    obj_path.write_bytes(b"hello world this is not an object file at all......")
+    with caplog.at_level("WARNING"):
+        assert list_obj_symbols(obj_path) == []
+    assert "cannot detect object format" in caplog.text
+
+
 def test_parse_coff_obj_trims_padding(tmp_path: Path) -> None:
     """Test that trailing 0xCC/0x90 is trimmed but not 0x00."""
     code = b"\x55\x8b\xec\xc2\x0c\x00\xcc\xcc\x90"

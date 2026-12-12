@@ -2135,17 +2135,23 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
 def backup_receipt_bundle(root: Path) -> Path | None:
     """Published bundle path recorded by the last backup receipt, or ``None``.
 
-    Receipts written before the bundle path was recorded (or unreadable
-    receipts) return ``None``: doctor then reports age only, as before.
+    Receipts written before the bundle path was recorded return ``None``;
+    a present-but-unreadable receipt logs a warning (as in
+    :func:`backup_receipt_age`) and also returns ``None``: doctor then
+    reports age only, as before.
     """
     import json as _json
 
     receipt = root / BACKUP_RECEIPT_REL
     try:
         parsed = _json.loads(receipt.read_bytes())
-    except OSError, ValueError:
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("backup receipt at %s unreadable, treating as no backup: %s", receipt, exc)
         return None
     if not isinstance(parsed, dict):
+        logger.warning("backup receipt at %s is not an object, treating as no backup", receipt)
         return None
     bundle = parsed.get("bundle")
     if not isinstance(bundle, str) or not bundle:

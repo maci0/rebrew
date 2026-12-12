@@ -1,5 +1,6 @@
 """Metadata store, path identity, data extent, provenance, type, and scaffold lint rules."""
 
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ lazy from rebrew.utils import (
     within_char_limit,
 )
 lazy from rebrew.workspace.status import EARNED_STATUSES, KNOWN_STATUSES
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "METADATA_TO_FOUND",
@@ -605,8 +608,10 @@ def _save_cached_store_lint(path: Path, store: Any, w031: list[str], w034: list[
             }
         )
         atomic_write_text(cache_path, encoded.decode("utf-8"), encoding="utf-8")
-    except OSError:
-        pass
+    except OSError as exc:
+        # Best-effort cache: a failed write only costs the next lint its
+        # re-derivation, but the failure must stay diagnosable.
+        log.debug("lint store cache write skipped for %s: %s", cache_path, exc)
 
 
 def _w034_problems_for_doc(doc: dict[str, Any]) -> list[str]:

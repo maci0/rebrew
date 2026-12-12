@@ -581,6 +581,7 @@ def _list_coff_symbols(obj_path: str) -> list[str]:
 
     coff = lief.COFF.parse(str(obj_path))
     if coff is None:
+        log.warning("cannot parse COFF object %s; listing no symbols", obj_path)
         return []
 
     return [
@@ -775,6 +776,7 @@ def _list_elf_symbols(obj_path: str) -> list[str]:
 
     elf = lief.ELF.parse(str(obj_path))
     if elf is None:
+        log.warning("cannot parse ELF object %s; listing no symbols", obj_path)
         return []
 
     return [
@@ -908,9 +910,11 @@ def _list_macho_symbols(obj_path: str) -> list[str]:
 
     fat = lief.MachO.parse(str(obj_path))
     if fat is None:
+        log.warning("cannot parse Mach-O object %s; listing no symbols", obj_path)
         return []
     binary = fat.at(0)
     if binary is None:
+        log.warning("Mach-O object %s has no binaries; listing no symbols", obj_path)
         return []
 
     symbols = []
@@ -977,6 +981,7 @@ def list_obj_symbols(obj_path: str | Path) -> list[str]:
         return _list_elf_symbols(path_str)
     if fmt == "macho":
         return _list_macho_symbols(path_str)
+    log.warning("cannot detect object format of %s; listing no symbols", obj_path)
     return []
 
 

@@ -4,6 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+lazy import pytest
+
 from rebrew.lint.metadata_rules import (
     LintResult,
     check_E001_kind,
@@ -134,3 +136,31 @@ class TestW023DefaultFunctionNames:
 
     def test_not_pedantic_is_silent(self, tmp_path: Path) -> None:
         assert self._warnings(tmp_path, "int fcn(void) { return 0; }\n", pedantic=False) == []
+
+
+class TestLintStoreCacheWriteFailure:
+    def test_failed_cache_write_logs_debug_not_silent(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # The W031/W034 sidecar is best-effort: a failed write must not
+        # raise into lint, but the failure stays diagnosable at debug.
+        from rebrew.lint.metadata_rules import (
+            _LINT_STORE_CACHE_MIN_BYTES,
+            _lint_store_cache_path,
+            _save_cached_store_lint,
+        )
+
+        class _Store:
+            def fingerprint(self) -> tuple[tuple[str, int, int, int, int], ...]:
+                return (("store", 0, 0, _LINT_STORE_CACHE_MIN_BYTES, 1),)
+
+            def cache_digest(self) -> str:
+                return "digest"
+
+        path = tmp_path / "rebrew-functions.toml"
+        path.write_text("x", encoding="utf-8")
+        cache_path = _lint_store_cache_path(path)
+        cache_path.mkdir(parents=True)  # a directory blocks the atomic write
+        with caplog.at_level("DEBUG"):
+            _save_cached_store_lint(path, _Store(), ["w031"], ["w034"])
+        assert "lint store cache write skipped" in caplog.text
