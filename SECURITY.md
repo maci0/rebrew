@@ -448,9 +448,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **PostgreSQL schema validation.** `PgsqlStore._present` requires the
   columns (in order), `revision`/`schema_version` defaults, `(project,
   path)` primary key and validated CHECKs (`_PATH_CHECK` on `path`,
-  `revision > 0 AND revision < 9223372036854775807` (capped below signed-64
-  max; the pre-cap form is replaced in place under the DDL lock, commit
-  89ed00adc), `schema_version = 1`) to equal what PostgreSQL reports for
+  nonempty `content`, `revision > 0 AND revision < 9223372036854775807`
+  (capped below signed-64 max; the pre-cap form is replaced in place
+  under the DDL lock, commit 89ed00adc), `schema_version = 1`) to equal
+  what PostgreSQL reports for
   a copy built from the same DDL in `pg_temp` and dropped in the same
   transaction (`_reference` in `src/rebrew/metadata/pgsql.py`, once per
   process, DSN and server version), so no expected text depends on a server
@@ -460,7 +461,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
   path CHECK under the same name, adds any missing CHECK `NOT VALID` and
   validates it in the same transaction (a violating row rolls back the
   upgrade), and refuses a same-name CHECK with another expression. Queries
-  have a 30-second statement timeout; diagnostics are redacted. The prefix,
+  have a 30-second `statement_timeout` and `idle_in_transaction_session_timeout`
+  (commit f9703602d); diagnostics are redacted. The prefix,
   root-partial and `(project, (right(path, N)))` path-tail indexes
   (`_INDEXES`) are compared with the reference copy's (validity, access
   method, each key's definition and operator class, predicate); a differing
@@ -488,7 +490,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   rebuild's `backup_table` name (interpolated into SQL) is allowlisted to
   `_BACKUP_TABLES` (`metadata_documents_v3/v4/v5/v7/v8/v12/v13/v14`) by a
   real check in `_rebuild_metadata_schema`, not `assert`, which an optimized
-  interpreter would strip (commit b00a4f6b1).
+  interpreter would strip (commit b00a4f6b1). Every connection also carries
+  a 30-second per-statement budget (`apply_statement_budget` in
+  `src/rebrew/metadata/sqlite.py`, commits fcd70c434/
+  681db3a9b): a progress handler interrupts a runaway statement instead of
+  hanging unbounded.
 - **Host header folding.** Both sides of the Host allow-list comparison go
   through `fold_host` (`src/rebrew/utils.py`): NFC, then
   `strip_bidi_format`, then casefold/IDNA, so spelling variants cannot
