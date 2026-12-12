@@ -1,26 +1,52 @@
+// HTML lint config for tests/html_validate.py. Not named biome.json: Biome
+// rejects a second root config beside the repository's own.
 {
+	"$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+	"formatter": {
+		"enabled": false
+	},
 	"html": {
-		"experimentalFullSupportEnabled": true
+		"experimentalFullSupportEnabled": true,
+		"linter": {
+			"enabled": true
+		}
 	},
 	"linter": {
 		"rules": {
 			"preset": "recommended",
-			"a11y": {
-				// The named scroll regions are keyboard-focusable, and their
-				// role and labelling are covered by the surface tests.
-				"noNoninteractiveTabindex": "off",
-				"useSemanticElements": "off",
-				// The dashboard is formless and its CSP forbids form submission.
-				"useButtonType": "off"
-			},
-			"complexity": {
-				// [hidden] must override the dashboard's display styles.
-				"noImportantStyles": "off"
-			},
-			"style": {
-				// The dashboard's more specific text selectors take precedence.
-				"noDescendingSpecificity": "off"
+			"a11y": "error"
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["**"],
+			"linter": {
+				"rules": {
+					"a11y": {
+						// Scrollable table and graph regions take tabindex="0" so
+						// keyboard users can scroll them (WCAG 2.1.1).
+						"noNoninteractiveTabindex": "off",
+						// role="group"/"region" on a div is valid ARIA; <fieldset>
+						// brings a border and min-inline-size: min-content that
+						// break the flex filters and the scroll containers.
+						"useSemanticElements": "off",
+						// The dashboard is formless (form-action 'none'), so its
+						// buttons omit the redundant type="button" to save entry
+						// bytes (tests/test_dashboard.py pins it).
+						"useButtonType": "off"
+					},
+					"complexity": {
+						// [hidden] must beat display:flex on the filter controls
+						// (tests/test_dashboard.py pins it).
+						"noImportantStyles": "off"
+					},
+					"style": {
+						// The one flagged pair (.label after button.card.active .label)
+						// sets disjoint properties, so their order changes nothing.
+						"noDescendingSpecificity": "off"
+					}
+				}
 			}
 		}
-	}
+	]
 }

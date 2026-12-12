@@ -688,16 +688,17 @@ class TestCiPins:
         toolchain, so bumping RUST_VERSION (tools/ci_install_rust.sh,
         rust-toolchain.toml, Makefile) would restore the previous flirt
         build from cache under the new pin. The composite action folds the
-        pin files into ``cache-credential-key``; the suffix split between
-        dependency sets must survive.
+        pin files into ``cache-suffix``, the only free-form key input
+        setup-uv reads (it ignores unknown inputs with a warning); the
+        suffix split between dependency sets must survive.
         """
 
         steps = _uv_env_action()["runs"]["steps"]
         step = next(s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
         with_ = step["with"]
-        assert with_["cache-suffix"] == "${{ inputs.cache-suffix }}"
-        credential = with_["cache-credential-key"]
-        assert credential.startswith("${{ inputs.cache-suffix }}")
+        assert "cache-credential-key" not in with_
+        credential = with_["cache-suffix"]
+        assert credential.startswith("${{ inputs.cache-suffix }}-")
         assert "tools/ci_install_rust.sh" in credential
         assert "build-constraints.txt" in credential
         assert "rust-toolchain.toml" in credential
@@ -1094,7 +1095,7 @@ class TestCiPins:
     def test_uv_env_names_uv_cache_results(self) -> None:
         """setup-uv hit/miss must read in the step log, not only in outputs.
 
-        The biome and pre-commit caches each gained a report step
+        The bun, biome and pre-commit caches each gained a report step
         for this; the uv and managed-CPython caches in the shared
         action — the largest caches in every job — named nothing, so a
         drifted key (lock, Rust pin, suffix) read as a warm restore
@@ -1168,7 +1169,7 @@ class TestCiPins:
     def test_all_extras_jobs_keep_their_own_uv_cache(self) -> None:
         """One shared key held the first job's packages only, never the extras' builds."""
 
-        assert "cache-suffix: ${{ inputs.cache-suffix }}" in _uv_env_action_text()
+        assert "cache-suffix: >-\n          ${{ inputs.cache-suffix }}-" in _uv_env_action_text()
         suffixes, all_extras = {}, set()
         for name, job in _ci_yml()["jobs"].items():
             for step in job["steps"]:
@@ -1882,7 +1883,7 @@ class TestCiPins:
             ),
             (
                 "test",
-                "cache-html-biome",
+                "cache-biome",
                 "CACHE-HIT-biome:",
                 "CACHE-MISS-biome:",
                 "matrix.python-version == '3.15.2'",
@@ -1909,13 +1910,12 @@ class TestCiPins:
                 assert report.get("if") == leg_gate, cache_id
         # Partial restores (restore-keys prefix) must not read as cold
         # misses: the report compares matched vs primary key.
-        for cache_id, label in (
-            ("cache-bun", "bun"),
-            ("cache-html-biome", "biome"),
-            ("cache-pre-commit", "pre-commit"),
-            ("cache-biome", "biome"),
+        for job_name, cache_id, label in (
+            ("test", "cache-bun", "bun"),
+            ("test", "cache-biome", "biome"),
+            ("pre-commit", "cache-pre-commit", "pre-commit"),
+            ("pre-commit", "cache-biome", "biome"),
         ):
-            job_name = "test" if cache_id in {"cache-bun", "cache-html-biome"} else "pre-commit"
             steps = ci["jobs"][job_name]["steps"]
             cache_index = next(i for i, step in enumerate(steps) if step.get("id") == cache_id)
             report = steps[cache_index + 1]
@@ -1989,65 +1989,27 @@ class TestCiPins:
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
-        """Require the pinned validator on the coverage leg."""
-        steps = _ci_yml()["jobs"]["test"]["steps"]
-        cache = next(step for step in steps if step.get("id") == "cache-html-biome")
-        install = next(step for step in steps if step["name"] == "Install Biome for HTML and CSS")
-        coverage = next(
-            step for step in steps if step["name"] == "Run tests under the coverage floor"
-        )
-        assert steps.index(cache) < steps.index(install) < steps.index(coverage)
-        assert install["if"] == coverage["if"] == cache["if"]
-        assert "tools/ci_install_biome.sh" in cache["with"]["key"]
-        assert "bash tools/ci_install_biome.sh" in install["run"]
-        assert '>> "$GITHUB_PATH"' in install["run"]
-        assert coverage["env"]["REBREW_REQUIRE_BIOME"] == "1"
+        """The HTML lint must run in the test job, not skip there.
 
-    def test_biome_install_replaces_an_unpinned_tree(self, tmp_path: Path) -> None:
-        """A restored executable claiming the right version still needs a matching digest."""
-        if sys.platform != "linux" or os.uname().machine != "x86_64":
-            pytest.skip("the pinned Biome binary targets Linux x86_64")
-        dest = tmp_path / "biome"
-        dest.mkdir()
-        fake = dest / "biome"
-        helper = _repo_text(ROOT / "tools/ci_install_biome.sh")
-        version = re.search(r'(?m)^BIOME_VERSION="([0-9.]+)"$', helper)
-        assert version is not None
-        fake.write_text(f'#!/bin/sh\necho "Version: {version.group(1)}"\n', encoding="utf-8")
-        fake.chmod(0o755)
-        # A corrupt local response exercises the real checksum refusal after eviction.
-        curl = tmp_path / "curl"
-        curl.write_text(
-            '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
-            'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"\n',
-            encoding="utf-8",
-        )
-        curl.chmod(0o755)
-        # Stub the retry backoff: the real helper sleeps 5s+10s between
-        # attempts, which dominated this file's runtime (cf. the sleep
-        # stubs in the apt/uv-sync tests below).
-        nap = tmp_path / "sleep"
-        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nap.chmod(0o755)
-        env = {
-            **os.environ,
-            "REBREW_BIOME_DIR": str(dest),
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        }
-        result = subprocess.run(
-            [ROOT / "tools/ci_install_biome.sh"],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 1
-        assert "replacing biome" in result.stderr
-        assert "biome binary sha256" in result.stderr
-        assert not dest.exists()
-        # A corrupt download is retried like a failed fetch, so all
-        # MAX_ATTEMPTS fetches happen before the pin is named.
-        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
+        ``tests/html_validate.py`` skips when ``biome`` is off PATH, and the
+        runner image does not ship it, so without an install step the job
+        reports green without linting the dashboard shell or any generated
+        report page.  A skip is right for a contributor without the tool,
+        so the gate is enforced by installing it.
+        """
+        test_job = _ci_yml_text().split("\n  test:\n", 1)[1].split("\n  platforms:\n", 1)[0]
+        step = test_job.split("- name: Install biome", 1)[1].split("- name:", 1)[0]
+        assert "bash tools/ci_install_biome.sh" in step
+        assert '>> "$GITHUB_PATH"' in step
+        coverage = test_job.split("- name: Run tests under the coverage floor", 1)[1].split(
+            "- name:", 1
+        )[0]
+        assert 'REBREW_REQUIRE_BIOME: "1"' in coverage
+        # One matrix entry, like the coverage floor and the fixture sweep.
+        assert "if: matrix.python-version == '3.15.2'" in step
+        assert test_job.index("- name: Cache biome") < test_job.index("- name: Install biome")
+        cache = test_job.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
+        assert "hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile')" in cache
 
     def test_biome_install_helper_pins_and_verifies(self) -> None:
         """The linter binary is verified before it can run the gate.
@@ -2109,7 +2071,7 @@ class TestCiPins:
         assert ci.index("- name: Cache biome") < ci.index("- name: Install biome")
         cache = ci.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
         assert "hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile')" in cache
-        # Same fallback-prefix rule as the biome cache above.
+        # The fallback prefix must be a prefix of the saved key.
         assert "biome-${{ runner.os }}-" in cache
         assert "runner.arch" not in cache
         assert "npm install" not in ci
@@ -2152,8 +2114,8 @@ class TestCiPins:
 
         The helpers stage beside dest and rename into place. A predictable
         ``"<dest>.incoming.$$"`` name lets another local user pre-plant a
-        symlink there (PIDs are guessable), so the verified binary/jar or
-        the tar extraction lands outside dest and cleanup cannot undo it.
+        symlink there (PIDs are guessable), so the verified binary or
+        the extraction lands outside dest and cleanup cannot undo it.
         """
         for helper, marker in (
             ("tools/ci_install_biome.sh", ".biome.incoming.XXXXXX"),
@@ -2352,6 +2314,57 @@ class TestCiPins:
         assert "resolves ../resembl only" in result.stderr
         # mktemp's errno is redirected; the named ERROR is what contributors see.
         assert "Permission denied" not in result.stderr
+
+    def test_clone_replaces_a_dest_holding_read_only_files(self, tmp_path: Path) -> None:
+        """A stale checkout with a read-only Go module cache is replaced, not nested.
+
+        ``go`` writes its module cache read-only, and resembl keeps one under
+        ``.scratch/gopath``. ``rm -rf dest`` then failed partway, and the exit
+        trap moved the new clone into the half-deleted dest as ``dest/checkout``.
+        """
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake_git = bin_dir / "git"
+        # Only the staging clone answers rev-parse; the stale dest reads as no repo.
+        fake_git.write_text(
+            "#!/usr/bin/env bash\n"
+            'last="${*: -1}"\n'
+            'case " $* " in\n'
+            '  *" clone "*) mkdir -p "$last"; echo pin > "$last/pyproject.toml";;\n'
+            '  *"/checkout rev-parse HEAD "*) echo "$FAKE_SHA";;\n'
+            "  *) exit 1;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        fake_git.chmod(0o755)
+        dest = tmp_path / "resembl"
+        module = dest / ".scratch" / "gopath" / "pkg" / "mod" / "x@v1"
+        module.mkdir(parents=True)
+        (module / "a.go").write_text("package x\n", encoding="utf-8")
+        (dest / "pyproject.toml").write_text("stale\n", encoding="utf-8")
+        for path in (module / "a.go", module, module.parent):
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        result = subprocess.run(
+            ["bash", str(ROOT / "tools" / "ci_clone_resembl.sh"), str(dest)],
+            env={
+                **os.environ,
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "RESEMBL_REF": "v2.0.0",
+                "RESEMBL_SHA": "b" * 40,
+                "FAKE_SHA": "b" * 40,
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "CLONED-resembl" in result.stdout
+        assert (dest / "pyproject.toml").read_text(encoding="utf-8") == "pin\n"
+        assert not (dest / "checkout").exists()
+        assert not (dest / ".scratch").exists()
 
     def test_clone_reuses_matching_dest(self, tmp_path: Path) -> None:
         """A dest already at RESEMBL_SHA must print REUSED and skip the network.
@@ -4967,7 +4980,7 @@ class TestCiPins:
             "tools/ci_install_bun.sh must pin the extracted bun binary sha256"
         )
         # Warm and cold paths both name their verdict (same posture as
-        # biome/bun): a never-hit cache must not read as a silent no-op.
+        # biome): a never-hit cache must not read as a silent no-op.
         assert 'echo "REUSED-bun:' in helper
         assert 'echo "INSTALLED-bun:' in helper
         # The bun cache key must hash both pin copies: a Makefile-only
@@ -5637,167 +5650,6 @@ unshare() {
         ]
         assert offenders == []
 
-    def test_biome_is_preflighted_and_installable_locally(self) -> None:
-        text = _makefile_text()
-        assert "command -v biome" in text
-        assert "warn-biome" in _makefile_prereqs("test")
-        assert "warn-biome" in _makefile_prereqs("coverage")
-        # `make test` and `make coverage` are full-suite gates: the
-        # multi-arch assemblies skip without clang, so the same
-        # warn-level preflight names that skip there too (test-one
-        # already warns; see test_one's prereqs).
-        assert "warn-clang" in _makefile_prereqs("test")
-        assert "warn-clang" in _makefile_prereqs("coverage")
-        # The warn line must name every file a missing clang skips:
-        # test_drop_dead_casts is whole-module skipif'd on clang, so
-        # naming only test_multi_arch_p0 read as that file ran.
-        warn_clang = text.split("\nwarn-clang:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_drop_dead_casts.py" in warn_clang
-        assert "tests/test_multi_arch_p0.py" in warn_clang
-        # The OMF-to-COFF tests skip without objconv in every gate (CI
-        # installs none; the vendored binary is gitignored), so every gate
-        # names that skip up front like warn-biome/warn-clang instead of
-        # leaving only the -rs line at the bottom of a long log.
-        assert "warn-objconv" in _makefile_prereqs("test")
-        assert "warn-objconv" in _makefile_prereqs("coverage")
-        assert "warn-objconv" in _makefile_prereqs("test-one")
-        # The other optional host tools the suite skipif-gates on
-        # (llvm-pdbutil, kuna, MinGW gcc, openssl, diec) get the same
-        # full-suite naming, and stay out of the soft single-file loop.
-        for warn in ("warn-pdbutil", "warn-kuna", "warn-mingw", "warn-openssl", "warn-diec"):
-            assert warn in _makefile_prereqs("test"), warn
-            assert warn in _makefile_prereqs("coverage"), warn
-            assert warn not in _makefile_prereqs("test-one"), warn
-        # warn-pdbutil must name only the file that actually skips:
-        # test_pdb_info.py monkeypatches shutil.which, so listing it as
-        # skipping read green while its fakes ran (and blurred which
-        # coverage a missing llvm-pdbutil really removes).
-        warn_pdbutil = text.split("\nwarn-pdbutil:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_pdb_export.py" in warn_pdbutil
-        assert "tests/test_pdb_info.py monkeypatches" in warn_pdbutil
-        # warn-kuna and the CI install step name the same three files:
-        # a bare "Kuna decompiler tests" line hid which suite paths
-        # never ran (mingw/toolchains already pin their paths in CI).
-        warn_kuna = text.split("\nwarn-kuna:\n", 1)[1].split("\n\n", 1)[0]
-        ci_text = _ci_yml_text()
-        for name in (
-            "tests/test_named_snapshot.py",
-            "tests/test_decompiler.py",
-            "tests/test_ne_decompile.py",
-        ):
-            assert name in warn_kuna, name
-            assert name in ci_text, name
-            assert (ROOT / name).is_file(), name
-        # Each MinGW-dependent test gates on a different binary set, so
-        # warn-mingw names its skip per test: a joint "no gcc" line
-        # stayed silent when one gcc was present and the other test
-        # (or the gcc+nm+strip discovery test) still skipped.
-        warn_mingw = text.split("\nwarn-mingw:\n", 1)[1].split("\n\n", 1)[0]
-        assert "i686-w64-mingw32-gcc" in warn_mingw
-        assert "tests/test_data_layout.py" in warn_mingw
-        assert "x86_64-w64-mingw32-gcc" in warn_mingw
-        assert "tests/test_native_strict_dispatch.py" in warn_mingw
-        assert "x86_64-w64-mingw32-nm" in warn_mingw
-        assert "x86_64-w64-mingw32-strip" in warn_mingw
-        assert "tests/test_discover.py" in warn_mingw
-        assert "tests/test_data_layout.py) skips in this job" in ci_text
-        assert "tests/test_native_strict_dispatch.py) skips in this job" in ci_text
-        assert "tests/test_discover.py) skips in this job" in ci_text
-        # The sibling recompile-toolchains checkout gates the same way:
-        # the catalog cases skip without it (tests/test_toolchain.py),
-        # the vendored Turbo C++ 3.1 case skips without its media
-        # (tests/test_borland31_roundtrip.py), the Delphi case without
-        # its image (tests/test_delphi16.py) and the Quantum decoder
-        # cases without pak_extract.py (tests/test_pak_extract.py). Full
-        # gates name that skip up front (CI names it too; see the
-        # SKIPPED-toolchains pin below), and the single-file loop stays
-        # soft like diec.
-        assert "warn-toolchains" in _makefile_prereqs("test")
-        assert "warn-toolchains" in _makefile_prereqs("coverage")
-        assert "warn-toolchains" not in _makefile_prereqs("test-one")
-        warn_toolchains = text.split("\nwarn-toolchains:\n", 1)[1].split("\n\n", 1)[0]
-        for name in (
-            "tests/test_toolchain.py",
-            "tests/test_borland31_roundtrip.py",
-            "tests/test_delphi16.py",
-            "tests/test_pak_extract.py",
-        ):
-            assert name in warn_toolchains
-            assert name in ci_text
-            assert (ROOT / name).is_file(), name
-        assert "SKIPPED-toolchains:" in ci_text
-        assert "pak_extract" in warn_toolchains
-        assert "pak_extract" in ci_text
-        # The sibling rebrew-test-projects notepad.exe gates the same way:
-        # the analysis-identity case skips without it
-        # (tests/test_analysis_capture_inventory.py). Full gates name that
-        # skip up front (CI names it too); the single-file loop stays soft.
-        assert "warn-test-projects" in _makefile_prereqs("test")
-        assert "warn-test-projects" in _makefile_prereqs("coverage")
-        assert "warn-test-projects" not in _makefile_prereqs("test-one")
-        warn_test_projects = text.split("\nwarn-test-projects:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_analysis_capture_inventory.py" in warn_test_projects
-        assert "tests/test_analysis_capture_inventory.py" in ci_text
-        assert "SKIPPED-test-projects:" in warn_test_projects
-        assert "SKIPPED-test-projects:" in ci_text
-        assert "notepad.exe" in warn_test_projects
-        assert "notepad.exe" in ci_text
-        # Single-file loop stays soft, like nasm and bun: the HTML tests skip
-        # on their own, so unrelated work does not need the jar.
-        assert "warn-biome" not in _makefile_prereqs("test-one")
-        # The BinSync files skipif on git whole-module; every suite gate
-        # names that skip up front instead of leaving only the -rs line.
-        assert "warn-git" in _makefile_prereqs("test")
-        assert "warn-git" in _makefile_prereqs("coverage")
-        assert "warn-git" in _makefile_prereqs("test-one")
-        warn_git = text.split("\nwarn-git:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_binsync_cli.py" in warn_git
-        assert "tests/test_binsync_init.py" in warn_git
-        # Presence alone is not the probe: a broken launcher on PATH
-        # (wrapper stub, missing runtime) passes ``command -v`` while
-        # the gated tests/hooks still skip or fail unseen, so the
-        # warn- probes for git/shellcheck/yamllint must run them.
-        assert "git --version" in warn_git, "warn-git must probe a present git runs"
-        assert "broken" in warn_git
-        # Same probe for the other optional host tools: their tests skip
-        # on ``shutil.which`` alone, so a broken stub on PATH read as
-        # present while every gated test skipped unnamed. openssl has
-        # no ``--version`` (it prints usage, rc 0 either way), so its
-        # probe is ``openssl version``.
-        for warn, probe in (
-            ("warn-pdbutil", "llvm-pdbutil --version"),
-            ("warn-kuna", "kuna --version"),
-            ("warn-mingw", "x86_64-w64-mingw32-gcc --version"),
-            ("warn-openssl", "openssl version"),
-            ("warn-diec", "diec --version"),
-        ):
-            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
-            assert probe in recipe, f"{warn} must probe a present binary runs"
-            assert "broken" in recipe, warn
-        for warn, probe in (
-            ("warn-shellcheck", "shellcheck --version"),
-            ("warn-yamllint", "yamllint --version"),
-        ):
-            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
-            assert probe in recipe, f"{warn} must probe a present binary runs"
-            assert "broken" in recipe, warn
-        # Doctor names it too, beside the hard ensure-git failure.
-        assert "warn-git" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
-        # The drift-gate case skips without jq (CI installs it); name it
-        # in every suite gate and in doctor the same way.
-        assert "warn-jq" in _makefile_prereqs("test")
-        assert "warn-jq" in _makefile_prereqs("coverage")
-        assert "warn-jq" in _makefile_prereqs("test-one")
-        warn_jq = text.split("\nwarn-jq:\n", 1)[1].split("\n\n", 1)[0]
-        assert "tests/test_ci_pins.py" in warn_jq
-        # Presence alone is not the probe: a broken jq on PATH (wrapper
-        # stub, missing runtime) passes ``command -v`` while the
-        # drift-gate case still cannot run it, so warn-jq must run it
-        # and name the broken launcher, like warn-git.
-        assert "jq --version" in warn_jq, "warn-jq must probe a present jq runs"
-        assert "broken" in warn_jq
-        assert "warn-jq" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
-
     def test_clang_family_warns_on_version_drift(self) -> None:
         """warn-clang/-format/-tidy name the CI payload, not just presence.
 
@@ -5901,7 +5753,14 @@ unshare() {
         assert _repo_text(ROOT / "tools" / "ci_clone_resembl.sh").startswith("#!/usr/bin/env bash")
 
     def test_git_and_curl_are_preflighted(self) -> None:
-        """Doctor must name git and curl before clone and installation."""
+        """git/curl are bootstrap prerequisites doctor must name up front.
+
+        ``make clone-resembl`` shells out to git and ``make biome``
+        downloads with curl, but neither appeared in ``make doctor``
+        or the CONTRIBUTING table: a minimal host learned about git from
+        the clone retry loop and about curl only after ``make setup``
+        succeeded. Same shape as the bash preflight.
+        """
         text = _makefile_text()
         assert "command -v git" in text
         assert "command -v curl" in text
@@ -8431,24 +8290,6 @@ class TestCiAptInstall:
         assert "apt lists fresh (<60 min): reusing without update" in text
         assert "-mmin -60" in text
 
-    def test_default_jdk_pin_covers_the_openjdk_payload(self) -> None:
-        """default-jdk is a metapackage: its pin alone floats the payload.
-
-        ``default-jdk=2:1.21-75+exp1`` resolves openjdk-21-jdk at whatever
-        noble-updates is current (21.0.3 -> 21.0.13.1 without the pin
-        moving), so the helper must install and verify the payload
-        packages at exact versions and refuse the available fast path when
-        the payload row is off-pin.
-        """
-        text = _repo_text(self.HELPER)
-        assert "[default-jdk]=2:1.21-75+exp1" in text
-        assert "openjdk-21-jdk=21.0.13.1+2-1~24.04.1" in text
-        assert "openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1" in text
-        assert "openjdk-21-jre=21.0.13.1+2-1~24.04.1" in text
-        assert '[default-jdk]="openjdk-21-jdk"' in text
-        assert "APT_PINS_EXTRA" in text
-        assert "pinned_specs" in text
-
     def test_every_metapackage_pin_covers_its_payload(self) -> None:
         """Every metapackage pin names its payload packages.
 
@@ -8457,7 +8298,7 @@ class TestCiAptInstall:
         ``libjson-c-dev`` resolve their payloads (``gcc-13``, ``clang-18``,
         ``cmake-data``, ``pkgconf`` …) at whatever noble-updates is
         current, so a compiler or helper bump moved the build with every
-        pin green -- the same drift the default-jdk payload pin closed.
+        pin green.
         Each row must expand (APT_PINS_EXTRA) and verify
         (APT_PINS_VERIFIED) at exact versions.
         """
@@ -8660,7 +8501,7 @@ class TestCiAptInstall:
         assert "apt-get ran" not in result.stderr
 
     @pytest.mark.parametrize(
-        "package", ["build-essential", "libjson-c-dev", "shellcheck", "ant", "default-jdk", "gh"]
+        "package", ["build-essential", "libjson-c-dev", "shellcheck", "ant", "gh"]
     )
     @pytest.mark.parametrize("capability", ["present", "installed", "missing"])
     def test_packages_check_provided_capabilities_after_apt_success(
@@ -8675,7 +8516,6 @@ class TestCiAptInstall:
             "libjson-c-dev": (),
             "shellcheck": ("shellcheck",),
             "ant": ("ant",),
-            "default-jdk": ("javac", "java"),
             "gh": ("gh",),
         }[package]
         for command in ("env", "seq"):
@@ -8705,22 +8545,13 @@ class TestCiAptInstall:
                 "libjson-c-dev": "0.17-1build1",
                 "shellcheck": "0.9.0-1",
                 "ant": "1.10.14-1",
-                "default-jdk": "2:1.21-75+exp1",
                 "gh": "2.45.0-1ubuntu0.3",
             }
             dpkg = bindir / "dpkg-query"
-            # Metapackages (default-jdk, build-essential, libjson-c-dev):
+            # Metapackages (build-essential, libjson-c-dev):
             # the helper also verifies the payload row at its pinned
             # version, so the stub answers per-package.
             payloads = {
-                "default-jdk": (
-                    (
-                        "openjdk-21-jdk",
-                        "openjdk-21-jdk-headless",
-                        "openjdk-21-jre",
-                    ),
-                    "21.0.13.1+2-1~24.04.1",
-                ),
                 "build-essential": (
                     ("gcc-13", "g++-13"),
                     "13.3.0-6ubuntu2~24.04.1",

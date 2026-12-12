@@ -423,7 +423,7 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Report bun cache result
-        # Name hit/miss in the step log (same posture as Biome).
+        # Name hit/miss in the step log (same posture as biome).
         env:
           CACHE_HIT: ${{ steps.cache-bun.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.cache-bun.outputs.cache-matched-key }}
@@ -446,7 +446,7 @@ jobs:
         # having never exercised the dashboard JS. The helper pins the
         # release zip by version and sha256 (SHASUMS256.txt) and verifies
         # the extracted binary's version before installing it, like the
-        # Biome helpers; oven-sh/setup-bun verified neither.
+        # biome helper; oven-sh/setup-bun verified neither.
         shell: bash
         run: |
           set -euo pipefail
@@ -472,8 +472,10 @@ jobs:
           echo "upload, fixture freshness, idempotency sweep, test-step timings upload)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
-      - name: Cache HTML Biome
-        id: cache-html-biome
+      - name: Cache biome
+        id: cache-biome
+        # Same key as the pre-commit job's biome cache, so both jobs share
+        # one entry; the install step re-verifies version + sha256.
         if: matrix.python-version == '3.15.2'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -483,13 +485,12 @@ jobs:
             biome-${{ runner.os }}-
       - name: Report biome cache result
         # actions/cache prints hit/miss only as a post-job notice; name it in
-        # the step log so a never-hit cache (key drift) reads as a miss here,
-        # not as a warm install that skipped the download check.
+        # the step log so a never-hit cache (key drift) reads as a miss here.
         if: matrix.python-version == '3.15.2'
         env:
-          CACHE_HIT: ${{ steps.cache-html-biome.outputs.cache-hit }}
-          CACHE_MATCHED_KEY: ${{ steps.cache-html-biome.outputs.cache-matched-key }}
-          CACHE_PRIMARY_KEY: ${{ steps.cache-html-biome.outputs.cache-primary-key }}
+          CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-biome.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-biome.outputs.cache-primary-key }}
         shell: bash
         run: |
           set -euo pipefail
@@ -501,7 +502,10 @@ jobs:
           else
             echo "CACHE-MISS-biome: no exact cache entry; install step downloads or replaces a stale restore"
           fi
-      - name: Install Biome for HTML and CSS
+      - name: Install biome (HTML lint of the dashboard and report pages)
+        # tests/html_validate.py skips when `biome` is absent and the runner
+        # image does not ship it, so without this step the job goes green
+        # without linting the dashboard shell or the generated report pages.
         if: matrix.python-version == '3.15.2'
         shell: bash
         run: |
@@ -964,7 +968,7 @@ jobs:
         # never-hit env cache indistinguishable from a warm restore.
         # A restore-keys prefix hit reports cache-hit=false yet restores
         # a tree, so branch on cache-matched-key vs cache-primary-key
-        # like the Biome reports, instead of reading a prefix
+        # like the biome reports, instead of reading a prefix
         # restore as a cold miss.
         env:
           CACHE_HIT: ${{ steps.cache-pre-commit.outputs.cache-hit }}
@@ -1011,7 +1015,7 @@ jobs:
         with:
           path: ~/.cache/rebrew/biome
           key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile') }}
-          # Fall back to the newest prior entry (same as the test job):
+          # Fall back to the newest prior entry:
           # the install step re-verifies version + sha256 and replaces a
           # mismatched binary, so a stale restore is a check, not a trust.
           # The prefix keeps the fallback on this OS only.

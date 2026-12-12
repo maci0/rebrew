@@ -12,7 +12,7 @@ patch. Release-contract tests need the test job's full Git history and tags.
 ### Dependencies and host tools
 
 The [uv setup action](../.github/actions/uv-env/action.yml) pins uv, Python,
-and the sibling Resembl checkout (`v7.0.1` at a checked commit); advance the
+and the sibling Resembl checkout (`v8.0.0` at a checked commit); advance the
 pin in the action, Makefile, and lock together. The sibling clone checks the
 commit before replacing an existing checkout and retries transient failures.
 Both workflows can be dispatched manually after an outage.
@@ -40,8 +40,12 @@ previous-run lookup that restores per-test timings. Its disposable runner
 enables and probes unprivileged user namespaces before testing; on local
 machines, host policy changes are left to the operator.
 
-The test job installs Bun (dashboard interactions) and Biome (generated HTML and CSS linting). `make test` requires Bun; bare pytest skips dashboard scripts
-without Bun and HTML validation without Biome. Biome checks syntax and selected lint rules. Full HTML conformance and CSS value validation remain outside its coverage. See the
+The test job installs Bun (dashboard interactions) and Biome (HTML lint).
+`make test` requires Bun; bare pytest skips dashboard scripts without Bun
+and the HTML lint without Biome. CI sets `REBREW_REQUIRE_BIOME=1` so a missing
+binary fails the coverage job. The tests also catch selected browser repairs
+such as implicitly closed paragraphs. Biome does not check full HTML
+conformance or every CSS property value. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
 The pre-commit job installs `shellcheck`, `yamllint`, and Biome, and skips
 the Ruff, ty, and clang-config hooks (and the shipped-C compile modes), which
@@ -109,7 +113,7 @@ contexts: `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos
 | Job | Gate |
 |-----|------|
 | `lint` | ruff, ruff format, C format/tidy, unoptimized/optimized/sanitizer C checks, C compile-cost, ty, `uv audit` |
-| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
+| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and Biome HTML lint |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |

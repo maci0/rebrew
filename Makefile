@@ -89,8 +89,8 @@ RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # distro/container images) silently replaced the pin and was recorded in
 # dist/rebrew.buildinfo as rust-version while rustc reported the real pin.
 # Command-line overrides (make FOO=bar) still win over these plain `=`.
-RESEMBL_REF = v7.0.1
-RESEMBL_SHA = 2fc84c4823ddf945e99b04673078d9f216ef16df
+RESEMBL_REF = v8.0.0
+RESEMBL_SHA = 9dcc79f0ef4e5e31ee3b5a34683c1e38c0637dac
 # Vendored objconv (OMF-to-COFF converter): a bare upstream clone URL with
 # no recorded commit compiled whatever a fresh clone carries, under flags
 # copied into warn-objconv/CONTRIBUTING prose. Pin the checkout dir (an
@@ -363,7 +363,7 @@ help:
 		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version ($(PYTHON_PIN)), nasm + bun on PATH,' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
 		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
-		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome). The Biome installer prints its PATH setting.' \
+		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome, also the HTML lint tests) — prints its export PATH= line.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
 		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA); linked worktrees reuse a matching primary-checkout sibling instead of a second clone' \
 		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run --frozen work without ../resembl (no default groups) — use make setup for the full gate' \
@@ -771,7 +771,7 @@ warn-bun:
 # without it sees `make check` pass and CI (which installs shellcheck) fail.
 # A broken binary on PATH (wrapper stub, missing runtime) reads the same
 # way: `command -v` passes while the hook's real run errors or skips, so
-# probe that it runs, like warn-biome.
+# probe that it runs.
 warn-shellcheck:
 	@set -eu; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
@@ -1044,17 +1044,18 @@ warn-test-projects:
 	  echo "SKIPPED-test-projects: no rebrew-test-projects notepad.exe at $$np (notepad analysis-identity test skips; tests/test_analysis_capture_inventory.py)"; \
 	fi
 
-# The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
+# The dashboard JavaScript hook and the HTML lint tests (tests/html_validate.py)
+# skip when Biome is absent.
 # A broken binary on PATH passes ``command -v`` while the hook's real run
 # errors, so probe that it runs, like warn-shellcheck.
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome not on PATH (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
-	  echo "CI's pre-commit job installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook and HTML lint tests skipped; CI installs it)"; \
+	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	elif ! biome --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome launcher present but broken (dashboard JS and HTML checks skipped; CI installs it)"; \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook and HTML lint tests skipped; CI installs it)"; \
 	  echo "CI installs a working biome, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
@@ -1070,7 +1071,7 @@ rust: ensure-bash
 biome: ensure-bash warn-curl
 	@set -eu; \
 	dir=$$(bash tools/ci_install_biome.sh); \
-	echo "biome installed; add this to your shell to run the dashboard JS and HTML checks:"; \
+	echo "biome installed; add this to your shell to run the dashboard-JS and HTML gates:"; \
 	echo "  export PATH=\"$$dir:\$$PATH\""
 
 # tools/ci_clone_resembl.sh and tools/ci_uv_sync.sh are bash (${var:?}, bash-only options, (( )) loops).
@@ -1124,13 +1125,13 @@ warn-jq:
 	fi
 
 # curl downloads the pinned Biome binary (make biome).
-# Warn only: the installers hard-fail naming curl themselves; this
+# Warn only: the installer hard-fails naming curl itself; this
 # preflight moves the message to the first documented step (doctor/setup).
 warn-curl:
 	@set -eu; \
 	if ! command -v curl >/dev/null 2>&1; then \
 	  echo "WARNING: curl not on PATH; 'make biome' downloads the pinned binary with it."; \
-	  echo "Install it before those targets: e.g. apt install curl / pacman -S curl / dnf install curl"; \
+	  echo "Install it before that target: e.g. apt install curl / pacman -S curl / dnf install curl"; \
 	fi
 
 # Clone sibling resembl pin matching CI and uv.lock into ../resembl.
@@ -1336,7 +1337,7 @@ doctor:
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup; skipped on wheel-qualified hosts)' ;; \
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
 	    warn-yamllint) label='yamllint on PATH (pre-commit YAML and yamllint-config hooks)' ;; \
-	    warn-biome) label='biome on PATH (dashboard JS and HTML checks)' ;; \
+	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook, HTML lint tests)' ;; \
 	    warn-clang) label='clang on PATH (multi-arch fixture assembly)' ;; \
 	    warn-cmake) label='cmake on PATH (generated-toolchain tests)' ;; \
 	    warn-ninja) label='ninja on PATH (generated-toolchain Ninja-generator tests)' ;; \
@@ -1698,9 +1699,9 @@ format-check: warn-resembl ensure-uv
 biome-check: warn-biome
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: not on PATH (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	elif ! biome --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome launcher present but broken (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	else \
 	  biome check; \
 	fi
@@ -2110,9 +2111,9 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	  echo "SKIPPED-yaml-config: yamllint launcher present but broken (yamllint-config hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: not on PATH (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	elif ! biome --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome launcher present but broken (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	fi; \
 	case ",$${SKIP:-}," in *",clang-config,"*) ;; *) \
 	if ! command -v clang-format >/dev/null 2>&1; then \

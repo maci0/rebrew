@@ -836,13 +836,12 @@ rebrew receives.
   `rebrew cfg effective` reports a malformed value. An ops worker passes its
   value to each supervised op child, so the ops decompme upload goes there too.
 - `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py` (default: parent of this install).
-- `REBREW_REQUIRE_BIOME=1` makes missing Biome fail generated markup tests in CI.
-- `REBREW_BIOME_DIR` / `REBREW_BUN_DIR`: install
-  destination for `tools/ci_install_biome.sh` / `tools/ci_install_bun.sh` (explicit positional argument wins). Defaults:
-  `~/.cache/rebrew/biome` and `~/.cache/rebrew/bun`
-  respectively. The value must end in `/biome` or `/bun` and must
-  not be `/` or `$HOME`; anything else is refused before the script's
-  `rm -rf` replacement. Only the CI/`make biome` installers
+- `REBREW_BIOME_DIR` / `REBREW_BUN_DIR`: install destination for
+  `tools/ci_install_biome.sh` / `tools/ci_install_bun.sh` (explicit
+  positional argument wins). Defaults: `~/.cache/rebrew/biome` and
+  `~/.cache/rebrew/bun` respectively. The value must end in `/biome` or
+  `/bun` and must not be `/` or `$HOME`; anything else is refused before the
+  script's `rm -rf` replacement. Only the CI/`make biome` installers
   read these (bun is CI-only; there is no `make bun` target); the `rebrew`
   package binary never does.
 - `REBREW_LOG_LEVEL`: base log level for a run that passes no `-v` / `-q`:

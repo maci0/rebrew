@@ -26,7 +26,7 @@ PATH_OR_GIT_LICENSES = {
     "atheris": "Apache-2.0",
     "m2c": "GPL-3.0-only",
     "python-flirt": "License :: OSI Approved :: Apache Software License",
-    # resembl 7.0.1: License-Expression GPL-3.0-only (PEP 639), no License field.
+    # resembl 8.0.0: License-Expression GPL-3.0-only (PEP 639), no License field.
     "resembl": "GPL-3.0-only",
 }
 

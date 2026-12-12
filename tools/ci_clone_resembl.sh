@@ -198,7 +198,8 @@ cleanup() {
   if [[ -n "${git_config_tmp}" && -f "${git_config_tmp}" ]]; then
     rm -f -- "${git_config_tmp}"
   fi
-  if [[ "${_publish_displaced}" -eq 1 && -n "${staging:-}" && -e "${staging}" ]]; then
+  # Only into an absent dest: mv into a half-removed one nests the clone.
+  if [[ "${_publish_displaced}" -eq 1 && -n "${staging:-}" && -e "${staging}" && ! -e "${dest}" ]]; then
     mv -- "${staging}" "${dest}" 2>/dev/null || true
   fi
   release_resembl_lock
@@ -237,6 +238,8 @@ for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
       exit 1
     fi
     _publish_displaced=1
+    # Go writes its module cache read-only (resembl keeps one in .scratch/).
+    chmod -R u+w -- "${dest}" 2>/dev/null || true
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
     _publish_displaced=0

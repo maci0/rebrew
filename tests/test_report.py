@@ -1588,7 +1588,7 @@ class TestGeneratedMarkup:
     """The pages a reader's browser parses, checked by a parser."""
 
     def test_every_page_validates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """One site covering every page shape, checked by Biome and browser tree assertions.
+        """One site covering every page shape, linted by Biome.
 
         The other assertions match source text, so a misnested table, stray
         attribute or broken inline stylesheet passes them yet changes the

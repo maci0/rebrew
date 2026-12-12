@@ -685,8 +685,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `idempotency-key-in-progress` forever.
 - **CI installer pins and stalls.** `tools/ci_apt_install.sh` resolves bare
   apt names through the `APT_PINS` noble pins (commit 10553b16d);
-  `tools/ci_install_biome.sh` refuses a dest not ending
-  `/biome` before `rm -rf` and passes curl `--speed-time 30
+  `tools/ci_install_biome.sh`/`ci_install_bun.sh` refuse a dest not ending
+  `/biome` resp. `/bun` before `rm -rf` and pass curl `--speed-time 30
   --speed-limit 10240` so a stalled mirror fails fast (commit ca4e673fd).
 - **Ops caller cflags gate.** `checked_cflags` in `src/rebrew/ops/core.py`
   refuses a bearer-supplied flag string that names a file, path or output,

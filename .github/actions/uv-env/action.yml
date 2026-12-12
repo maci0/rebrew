@@ -19,13 +19,13 @@ inputs:
   resembl-ref:
     description: Tag of maci0/resembl to clone into ../resembl (must match uv.lock).
     required: false
-    default: "v7.0.1"
+    default: "v8.0.0"
   resembl-sha:
     description: >-
       Commit the resembl-ref tag must resolve to. A retargeted tag fails the
       clone instead of silently changing the path dependency.
     required: false
-    default: "2fc84c4823ddf945e99b04673078d9f216ef16df"
+    default: "9dcc79f0ef4e5e31ee3b5a34683c1e38c0637dac"
   clone-resembl:
     description: >-
       Clone the sibling resembl checkout. Set to "false" for jobs whose sync
@@ -94,14 +94,14 @@ runs:
         # The resembl checkout is a path dependency whose source uv builds
         # and caches too, but its pin lives only in this action's inputs (the
         # Makefile mirrors it), so a resembl-ref/sha bump must miss as well:
-        # fold both inputs in beside the python/uv versions.
-        cache-credential-key: >-
+        # fold both inputs in beside the python/uv versions. cache-suffix is
+        # the only free-form key part setup-uv reads.
+        cache-suffix: >-
           ${{ inputs.cache-suffix }}-rust-${{ hashFiles('tools/ci_install_rust.sh',
           'tools/ci_uv_sync.sh',
           'rust-toolchain.toml', 'Makefile', '.python-version', 'build-constraints.txt') }}-${{
           inputs.python-version }}-${{ inputs.uv-version }}-${{
           inputs.resembl-ref }}-${{ inputs.resembl-sha }}
-        cache-suffix: ${{ inputs.cache-suffix }}
         # Also cache the managed CPython itself (cache-python, off by default).
         # The interpreter is pinned to an exact patch, so the cached install is
         # byte-identical to the download it replaces, and every job in both

@@ -1,4 +1,9 @@
-"""Lint generated HTML and guard against selected browser tree repairs."""
+"""Lint the dashboard shell and generated reports with Biome.
+
+Biome parses the HTML (unclosed and mismatched tags) and lints it and its
+inline ``<style>`` CSS with every rule in ``tests/biome-html.jsonc``.
+Local tests skip when the ``biome`` launcher is absent from PATH.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +18,10 @@ lazy from collections.abc import Sequence
 import pytest
 
 _CONFIG = Path(__file__).with_name("biome-html.jsonc")
+#: Seconds one lint run may take; Biome checks a whole report site in well under one.
+_TIMEOUT_S = 60
+
+
 _VOID = {
     "area",
     "base",
@@ -127,11 +136,21 @@ def assert_valid(paths: Sequence[Path]) -> None:
         pytest.skip(f"SKIPPED-biome: {message}")
 
     result = subprocess.run(
-        [biome, "lint", "--config-path", str(_CONFIG), "--error-on-warnings", *map(str, paths)],
+        [
+            biome,
+            "lint",
+            f"--config-path={_CONFIG}",
+            "--error-on-warnings",
+            "--max-diagnostics=none",
+            "--colors=off",
+            *[str(path) for path in paths],
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=180,
+        errors="replace",
+        timeout=_TIMEOUT_S,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    report = result.stdout + result.stderr
+    assert result.returncode == 0, f"biome exited {result.returncode}:\n{report}"
