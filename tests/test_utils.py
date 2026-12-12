@@ -2925,6 +2925,17 @@ class TestUntrustedIdent:
 
         assert untrusted_ident("sub_\nFAKE") == r"sub_\x0aFAKE"
 
+    def test_untrusted_text_redacts_personal_data(self) -> None:
+        from rebrew.utils import untrusted_ident, untrusted_literal, untrusted_text
+
+        out = untrusted_text("/home/alice/proj jane@example.com https://h/p?q=secret")
+        assert "alice" not in out
+        assert "jane@" not in out
+        assert "q=secret" not in out
+        assert untrusted_literal("a[i] /home/alice/x") == "a[i] /x"
+        # Decorated x86 symbols are not addresses and stay whole.
+        assert untrusted_ident("_WndProc@16") == "_WndProc@16"
+
 
 class TestTruncateText:
     def test_nonpositive_limit_yields_empty(self) -> None:

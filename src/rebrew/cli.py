@@ -1453,6 +1453,32 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                 handler.setFormatter(
                     _RedactingFormatter(formatter._fmt, datefmt=formatter.datefmt, style=style)
                 )
+    # ``warnings.warn`` prints through ``warnings.showwarning`` straight to
+    # stderr, bypassing the redacting formatter above: a library warning
+    # interpolating a home path, email, or URL query from a binary/remote
+    # name survived verbatim in retained output. Route it through the same
+    # escape so the warning stream carries the same redaction as logs.
+    # Idempotent per process: re-installing would wrap the wrapper.
+    if getattr(warnings.showwarning, "_rebrew_redacting", False) is not True:
+
+        def _redacting_showwarning(
+            message: Warning | str,
+            category: type[Warning],
+            filename: str,
+            lineno: int,
+            file: Any = None,
+            line: str | None = None,
+        ) -> None:
+            out = file if file is not None else sys.stderr
+            # Escape parts, not the joined text: structural newlines stay
+            # real, only carried text collapses to one safe line.
+            text = f"{escape_log_text(f'{filename}:{lineno}: ')}{escape_log_text(f'{category.__name__}: {message}')}\n"
+            if line:
+                text += f"  {escape_log_text(line)}\n"
+            out.write(text)
+
+        _redacting_showwarning._rebrew_redacting = True  # ty: ignore[missing-attribute]
+        warnings.showwarning = _redacting_showwarning  # ty: ignore[invalid-assignment]
 
 
 def _apply_verbose(ctx: TyperContext, _param: TyperParameter, value: int) -> None:

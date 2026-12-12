@@ -548,8 +548,13 @@ def untrusted_literal(value: object) -> str:
     ``\\xNN``) but without Rich markup escaping, for a block printed with
     ``markup=False``: an LLM prompt preview or a C snippet, where ``a[i]`` and
     ``[bold]`` are the text under review and escaping them would misreport it.
+    Personal data (emails, URL queries, home paths) is redacted first:
+    terminal output is routinely captured and retained, so a binary- or
+    remote-derived name must not carry it verbatim there either.
     """
-    return strip_bidi_format(str(value)).translate(_TERMINAL_CONTROL_CHARS)
+    return strip_bidi_format(redact_log_personal_data(str(value))).translate(
+        _TERMINAL_CONTROL_CHARS
+    )
 
 
 #: Line separators and tab, rendered as ``\xNN`` on top of

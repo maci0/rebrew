@@ -88,6 +88,38 @@ class TestVerbosity:
             root.setLevel(saved_level)
             logging.basicConfig = saved_basic
 
+    def test_warning_lines_redact_personal_data(self, capsys: pytest.CaptureFixture[str]) -> None:
+        """``warnings.warn`` egress redacts like log lines, not verbatim stderr."""
+        import logging
+        import warnings
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        saved_showwarning = warnings.showwarning
+        root.handlers.clear()
+        try:
+            cli_mod.reset_verbosity()
+            cli_mod.configure_logging(0)
+            with warnings.catch_warnings():
+                warnings.simplefilter("always")
+                warnings.warn(
+                    "failed at /home/alice/proj/src/f.c john@example.com "
+                    "https://x/p?token=secret\nforged line",
+                    stacklevel=2,
+                )
+            out = capsys.readouterr().err
+            assert "alice" not in out
+            assert "john@" not in out
+            assert "token=secret" not in out
+            assert "/proj/src/f.c" in out
+            assert "\nforged line" not in out
+            assert "\\x0a" in out
+        finally:
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            warnings.showwarning = saved_showwarning
+
     def test_log_lines_escape_forged_newlines(self, capsys: pytest.CaptureFixture[str]) -> None:
         """A newline/ESC in a warning argument cannot forge a second log line."""
         import logging
