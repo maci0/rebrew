@@ -4264,13 +4264,35 @@ class TestCiPins:
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
         text = _makefile_text()
         assert "dist/rebrew.buildinfo" in text
-        assert "rm -rf build rebrew.egg-info" in text
+        assert "rm -rf build .venv-buildseed rebrew.egg-info" in text
         # Clean before building too: setuptools packs leftover build/lib files
         # into the wheel.
-        assert text.index("rm -rf build rebrew.egg-info") < text.index(
+        assert text.index("rm -rf build .venv-buildseed rebrew.egg-info") < text.index(
             "uv build --sdist --managed-python --python $(PYTHON_PIN) --offline"
             " --no-sources --no-create-gitignore --out-dir dist"
         )
+        # Cold-cache seeding (mirrors the package job's two-step install):
+        # `uv build --offline` cannot fetch the managed interpreter or the
+        # pinned backend, so a fresh clone's `make build` failed with
+        # "No interpreter found" unless setup had warmed the default cache.
+        # The seed installs build-constraints by hash once, then proves the
+        # same install succeeds offline, before either `uv build` line.
+        seed = "uv venv --managed-python --python $(PYTHON_PIN) --clear .venv-buildseed"
+        assert seed in text
+        assert (
+            "uv pip install --python .venv-buildseed/bin/python"
+            " --default-index https://pypi.org/simple --require-hashes"
+            " -r build-constraints.txt" in text
+        )
+        assert "uv pip install --offline --reinstall" in text
+        assert "rm -rf .venv-buildseed" in text
+        assert text.index(seed) < text.index(
+            "uv build --sdist --managed-python --python $(PYTHON_PIN) --offline"
+        )
+        # The seed runs under the same scrubbed env as the builds:
+        # UV_CACHE_DIR unset, so it populates the default cache the
+        # offline builds read (verified in the /tmp cold-tree build).
+        assert text.count("env -u CPATH") >= 3
         # setuptools pin must be read from pyproject.toml, not hardcoded;
         # otherwise bumping build-system.requires leaves a lying buildinfo.
         assert "setuptools=80.10.2" not in text
