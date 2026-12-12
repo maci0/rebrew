@@ -232,6 +232,31 @@ class TestPrecompileBatch:
         assert {id(e) for e in entries} == set(out)
         assert Path(out[id(entries[0])]).read_bytes() == _ne()
 
+    def test_batch_sandbox_is_owned_by_scoped_cleanup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A default-base sandbox subdir is swept from its parent only after
+        # _SANDBOX_KEEP newer builds and fully only by the 24 h stale sweep;
+        # a long-lived verify loop would leak one tree per program. The
+        # batch path must register it so ``cleanup_batch_obj_dirs(only=...)``
+        # (verify's scoped cleanup) removes it.
+        from rebrew.compiler.compile import cleanup_batch_obj_dirs
+
+        cfg, unit = _project(tmp_path, _ne())
+        (unit.parent / "UNIT2.PAS").write_text("unit Unit2; interface implementation end.")
+        _fake_dcc(monkeypatch, _ne())
+        entries = [
+            SimpleNamespace(filepath=name, toolchain="", cflags="", module="GAME")
+            for name in ("UNIT1.PAS", "UNIT2.PAS")
+        ]
+        lasting: list[Path] = []
+        out = precompile_batch(cast("ProjectConfig", cfg), entries, lasting=lasting)
+        sandbox = Path(out[id(entries[0])]).parent
+        assert sandbox in lasting
+        assert sandbox.is_dir()
+        cleanup_batch_obj_dirs(only=lasting)
+        assert not sandbox.exists()
+
 
 class TestInputFingerprint:
     def test_any_unit_edit_changes_every_entry_fingerprint(self, tmp_path: Path) -> None:

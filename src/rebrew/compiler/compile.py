@@ -3290,7 +3290,34 @@ def _register_batch_obj_atexit() -> None:
             _BATCH_ATEXIT_REGISTERED = True
 
 
-def _precompile_delphi(cfg: ProjectConfig, entries: list[Any]) -> dict[int, str]:
+def _track_delphi_build(sandbox: Path, lasting: list[Path] | None) -> None:
+    """Hand a Delphi batch sandbox to the batch-dir cleanup registry.
+
+    A default-base sandbox subdir is swept from its parent only after
+    :data:`rebrew.compiler.delphi16._SANDBOX_KEEP` newer builds, so a
+    long-lived verify loop leaks one tree per program until then (and
+    forever across distinct programs; only the 24 h stale sweep reclaims
+    it). Registering the sandbox as a lasting root bounds it by the same
+    scoped cleanup and atexit sweep that own batch ``.obj`` dirs.
+    """
+    with _BATCH_OBJ_DIRS_LOCK:
+        _BATCH_LASTING_DIRS.append(sandbox)
+        # Bound the lasting list too: overflow releases the oldest tracked
+        # roots to the stale sweep (never this run's sandbox, appended
+        # last) rather than deleting them under a peer run.
+        while len(_BATCH_LASTING_DIRS) > _BATCH_OBJ_DIRS_MAX:
+            _BATCH_LASTING_DIRS.pop(0)
+        overflow = len(_BATCH_OBJ_DIRS) > _BATCH_OBJ_DIRS_MAX
+    if lasting is not None:
+        lasting.append(sandbox)
+    _register_batch_obj_atexit()
+    if overflow:
+        cleanup_batch_obj_dirs()
+
+
+def _precompile_delphi(
+    cfg: ProjectConfig, entries: list[Any], lasting: list[Path] | None = None
+) -> dict[int, str]:
     """Build each Delphi program once and hand its NE to every entry whose unit it contains.
 
     A failed build leaves its entries absent, so the per-entry path reports the compile error.
@@ -3332,6 +3359,7 @@ def _precompile_delphi(cfg: ProjectConfig, entries: list[Any]) -> dict[int, str]
             builds[key] = None
             log.warning("Delphi batch build skipped for %s: %s", cfile.name, exc)
             continue
+        _track_delphi_build(Path(built).parent, lasting)
         builds[key] = built
         out[id(e)] = built
     return out
@@ -3373,7 +3401,7 @@ def precompile_batch(
     ):
         return {}
     if is_delphi(cfg):
-        return _precompile_delphi(cfg, entries)
+        return _precompile_delphi(cfg, entries, lasting)
     try:
         spec_profile = getattr(cfg, "compiler_profile", "")
         base_spec = toolchain_registry.TOOLCHAINS.get(spec_profile) if spec_profile else None
