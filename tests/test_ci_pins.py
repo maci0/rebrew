@@ -1080,11 +1080,11 @@ class TestCiPins:
         # and every CARGO_PROFILE_RELEASE_* override, so a workflow-exported
         # knob reached `uv python install` under the recorded pin.
         _mk_scrub = next(
-            re.findall(r"-u ([A-Z][A-Z0-9_]*)", line)
+            scrub
             for line in _makefile_text().splitlines()
-            if len(re.findall(r"-u ([A-Z][A-Z0-9_]*)", line)) >= 40
+            if len(scrub := _ENV_UNSET_FLAG_RE.findall(line)) >= 40
         )
-        _uv_env_scrub = re.findall(r"-u ([A-Z][A-Z0-9_]*)", install_run)
+        _uv_env_scrub = _ENV_UNSET_FLAG_RE.findall(install_run)
         assert _uv_env_scrub == _mk_scrub, (
             f"uv-env scrub drifted from Makefile: missing={sorted(set(_mk_scrub) - set(_uv_env_scrub))} "
             f"extra={sorted(set(_uv_env_scrub) - set(_mk_scrub))}"
@@ -6143,11 +6143,7 @@ unshare() {
         text = _makefile_text()
         assert "ensure-bash" in _makefile_prereqs("clone-resembl")
         assert "command -v bash" in text
-        assert (
-            (ROOT / "tools" / "ci_clone_resembl.sh")
-            .read_text(encoding="utf-8")
-            .startswith("#!/usr/bin/env bash")
-        )
+        assert _repo_text(ROOT / "tools" / "ci_clone_resembl.sh").startswith("#!/usr/bin/env bash")
 
     def test_git_and_curl_are_preflighted(self) -> None:
         """git/curl are bootstrap prerequisites doctor must name up front.

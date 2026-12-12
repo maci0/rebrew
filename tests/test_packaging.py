@@ -138,6 +138,16 @@ def _manifest_text() -> str:
     return MANIFEST.read_text(encoding="utf-8")
 
 
+@cache
+def _python_version_text() -> str:
+    return (ROOT / ".python-version").read_text(encoding="utf-8")
+
+
+@cache
+def _build_constraints_text() -> str:
+    return (ROOT / "build-constraints.txt").read_text(encoding="utf-8")
+
+
 _BREAKING_PREFIX = "- **Breaking:** "
 
 CHANGELOG_GROUPS = ("Breaking", "Added", "Changed", "Removed", "Fixed", "Performance")
@@ -782,7 +792,7 @@ class TestPackagingMetadata:
 
     def test_requires_python_matches_ci_floor(self) -> None:
         assert _project()["requires-python"] == ">=3.15"
-        python_version = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        python_version = _python_version_text().strip()
         assert re.fullmatch(r"3\.15\.\d+", python_version)
         # The package job takes the shared action's default python-version.
         workflow = _pkg_file_text(ROOT / ".github/workflows/ci.yml")
@@ -803,7 +813,7 @@ class TestPackagingMetadata:
         requires = data["build-system"]["requires"]
         assert requires == ["setuptools==84.2.1"], requires
         assert data["build-system"]["build-backend"] == "setuptools.build_meta"
-        constraints = (ROOT / "build-constraints.txt").read_text(encoding="utf-8")
+        constraints = _build_constraints_text()
         st_ver = requires[0].removeprefix("setuptools==")
         assert f"setuptools=={st_ver} " in constraints, (
             f"build-constraints.txt missing setuptools=={st_ver} pin from pyproject.toml"

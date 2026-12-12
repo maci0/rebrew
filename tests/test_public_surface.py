@@ -43,6 +43,18 @@ def _dashboard_source() -> str:
     return (PKG / "coverage" / "dashboard.py").read_text(encoding="utf-8")
 
 
+@cache
+def _changelog_text() -> str:
+    """Full ``CHANGELOG.md`` body; ``_unreleased`` slices it per gate."""
+    return CHANGELOG.read_text(encoding="utf-8")
+
+
+@cache
+def _python_api_guide() -> str:
+    """``docs/PYTHON_API.md`` body; signature gate reads it once."""
+    return (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+
+
 #: Shortest symbol name worth matching against a note: a one-letter name
 #: would match any prose.
 _MIN_LEAF = 4
@@ -69,7 +81,7 @@ def _unreleased() -> str:
     """
     from rebrew import __version__
 
-    text = CHANGELOG.read_text(encoding="utf-8")
+    text = _changelog_text()
     notes = _section(text, "## [Unreleased]")
     heading = f"## [{__version__}]"
     if heading in text and not _released_on_this_history(f"v{__version__}"):
@@ -107,7 +119,9 @@ def _released_on_this_history(tag: str) -> bool:
     return ancestor.returncode == 0
 
 
+@cache
 def _last_tag() -> str:
+    """Newest ``v*`` tag at HEAD; surface/route gates spawn one ``git describe`` per call."""
     proc = subprocess.run(
         ["git", "describe", "--tags", "--abbrev=0"],
         cwd=ROOT,
@@ -130,7 +144,7 @@ class TestSurfaceGate:
 
         signature = "(display_name: str) -> str"
         assert str(inspect.signature(target_name, eval_str=True)) == signature
-        guide = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+        guide = _python_api_guide()
         assert f"`target_name{signature}`" in guide
 
     def test_broken_symbols_are_flagged_and_named(self) -> None:
