@@ -170,9 +170,28 @@ def live_commit_sha(owner: str, repo: str, branch: str) -> str:
     having moved. A non-retryable status (404, 403) is raised on the first
     attempt, so a wrong repository still reports itself.
     """
+    # Quote each segment (the branch keeps its slashes: GitHub takes the
+    # remainder as the ref): a ``..``/``?``/``#`` in a manifest-sourced
+    # owner/repo/branch must not escape this path and carry GH_TOKEN to
+    # another api.github.com endpoint. ``quote`` leaves ``.`` unescaped,
+    # so the dot segments that traversal needs are refused outright.
+    from urllib.parse import quote
+
     import httpx
 
-    url = f"https://api.github.com/repos/{owner}/{repo}/commits/{branch}"
+    for label, value in (("owner", owner), ("repo", repo), ("branch", branch)):
+        if (
+            not value
+            or any(part in ("", ".", "..") for part in value.split("/"))
+            or any(ord(char) <= 32 or ord(char) == 127 for char in value)
+        ):
+            raise ToolchainError(
+                f"GitHub API {label} is not a safe path segment: {value!r}", kind="validation"
+            )
+    url = (
+        f"https://api.github.com/repos/{quote(owner, safe='')}/"
+        f"{quote(repo, safe='')}/commits/{quote(branch, safe='/')}"
+    )
 
     def _is_retryable(exc: BaseException) -> bool:
         # A non-retryable status (404, 403) is an answer, not a blip: tenacity

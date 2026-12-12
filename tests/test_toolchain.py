@@ -3246,6 +3246,55 @@ class TestLiveCommitShaReply:
             live_commit_sha("o", "r", "master")
         assert pulled == MAX_LIVE_SHA_BYTES // chunk + 1
 
+    def test_traversal_ref_is_refused_before_any_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A ``..`` branch/owner would otherwise normalize out of
+        ``/repos/<owner>/<repo>/commits/`` and carry GH_TOKEN to a different
+        api.github.com endpoint; the request must never be made."""
+        import httpx
+
+        from rebrew.toolchain_cli.updates import ToolchainError, live_commit_sha
+
+        calls = 0
+
+        def _get(*args: object, **kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(
+                200, content=b"a" * 40, request=httpx.Request("GET", "https://api.github.com/")
+            )
+
+        monkeypatch.setattr(httpx, "stream", _streamed(_get))
+        for owner, repo, branch in (
+            ("o", "r", "../../user/repos/evil"),
+            ("o/../evil", "r", "master"),
+            ("o", "r", "master\ninjected"),
+        ):
+            with pytest.raises(ToolchainError, match="not a safe path segment"):
+                live_commit_sha(owner, repo, branch)
+        assert calls == 0
+
+    def test_query_chars_in_ref_are_quoted_not_injected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``?``/``#`` in a ref is percent-encoded into the one path segment,
+        never a query/fragment splice, while a ``feat/x`` branch keeps its
+        slash GitHub reads as the remainder."""
+        import httpx
+
+        from rebrew.toolchain_cli.updates import live_commit_sha
+
+        seen: list[str] = []
+
+        def _get(url: str, **_kw: object) -> object:
+            seen.append(url)
+            return httpx.Response(200, content=b"a" * 40, request=httpx.Request("GET", url))
+
+        monkeypatch.setattr(httpx, "stream", _streamed(_get))
+        assert live_commit_sha("o", "r", "feat/x?y=1#z") == "a" * 40
+        assert seen == ["https://api.github.com/repos/o/r/commits/feat/x%3Fy%3D1%23z"]
+
 
 class TestVendorRetryAfterPartialFailure:
     """A failed ``vendor`` leaves the tree retryable: an empty or binary-less
