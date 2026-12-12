@@ -34,6 +34,7 @@ from rebrew.cli import (
     require_config,
     require_non_negative,
     select_output_fields,
+    untrusted_ident,
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
@@ -423,12 +424,12 @@ def main(
         )
         return
     console.print(
-        f"{object_path.name}: {counts['present']} present, {counts['absent']} absent, "
+        f"{untrusted_ident(object_path.name)}: {counts['present']} present, {counts['absent']} absent, "
         f"{counts['unknown']} unknown"
     )
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for row in paged:
-        detail = row["symbol"]
+        detail = untrusted_ident(row["symbol"])
         if row["va"]:
             detail += f"  {row['va']}  {row['fixed_matched']}/{row['fixed_total']}"
         console.print(f"  {row['verdict']:8} {detail}")

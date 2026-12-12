@@ -1256,6 +1256,45 @@ class TestApplyCommandsViaMcp:
         # B and C resolve on retry passes; A permanently fails.
         assert (success, errors) == (2, 1)
 
+    def test_permanent_fail_definition_is_literal_not_markup(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A cDefinition is built from struct names, which a binary or PDB can
+        # supply: ``[bold]`` in one must print literally, as the remote error
+        # beside it already does, not restyle the terminal.
+        from rebrew.ghidra.client import apply_commands_via_mcp
+
+        markup_defn = "struct [bold red]Evil[/bold red] { int x; };"
+        script: list[object] = [
+            _FakeResp(headers={"Mcp-Session-Id": "s1"}),
+            _ok_rpc(),
+            # pass 0: all three fail
+            _err_rpc("bad struct"),
+            _err_rpc("bad struct"),
+            _err_rpc("bad struct"),
+            # retry pass 1: B resolves (keeps the loop alive)
+            _err_rpc("bad struct"),
+            _ok_rpc(),
+            _err_rpc("bad struct"),
+            # retry pass 2: C resolves
+            _err_rpc("bad struct"),
+            _ok_rpc(),
+            # retry pass 3 (last): markup struct fails → PERMANENT FAIL
+            _err_rpc("bad struct"),
+        ]
+        monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
+        cmds = [
+            self._cmd("parse-c-structure", address="0x1", cDefinition=markup_defn),
+            self._cmd("parse-c-structure", address="0x2", cDefinition="struct B { int y; };"),
+            self._cmd("parse-c-structure", address="0x3", cDefinition="struct C { int z; };"),
+        ]
+        result = apply_commands_via_mcp(cmds)
+        assert (result.success, result.errors) == (2, 1)
+        captured = capsys.readouterr()
+        out = captured.out + captured.err
+        assert "PERMANENT FAIL" in out
+        assert "[bold red]Evil[/bold red]" in out
+
     def test_metadata_next_start_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """No nextStartIndex in metadata → advances by batch_size and stops at total."""
         from rebrew.ghidra.client import fetch_all_symbols
