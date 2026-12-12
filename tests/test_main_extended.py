@@ -202,9 +202,9 @@ class TestArgvFormatChoice:
         ],
     )
     def test_root_format_choice(self, argv: list[str], expected: str | None) -> None:
-        from rebrew.cli import _argv_format_choice
+        from rebrew.cli import argv_format_choice
 
-        assert _argv_format_choice(argv) == expected
+        assert argv_format_choice(argv) == expected
 
     @pytest.mark.parametrize(
         ("argv", "json_output"),

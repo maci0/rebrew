@@ -49,7 +49,7 @@ lazy from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
-    _argv_format_choice,
+    argv_format_choice,
     attached_output_value,
     bundled_short,
     capture_invocation_args,
@@ -131,7 +131,7 @@ def _get_root_group_cls() -> type[Any]:
                         _root_command_index(args) is None
                         and _only_root_options(args)
                         and not _root_help_requested(list(args))
-                        and _argv_format_choice(args) != "json"
+                        and argv_format_choice(args) != "json"
                     ):
                         # Bare root (``rebrew`` or only global options): help on
                         # stdout, exit 0 -- except an explicit JSON request
@@ -145,7 +145,7 @@ def _get_root_group_cls() -> type[Any]:
                         and _only_root_options(args)
                         and not _root_help_requested(list(args))
                         and not _asks_only_version(list(args))
-                        and _argv_format_choice(args) == "json"
+                        and argv_format_choice(args) == "json"
                     ):
                         # Report it here, not via click's missing-command
                         # path: ``super().parse_args`` would re-append
@@ -689,7 +689,7 @@ def _asks_only_root_help(argv: list[str]) -> bool:
     """
     if not argv:
         return True
-    if not _root_help_requested(list(argv)) and _argv_format_choice(list(argv)) == "json":
+    if not _root_help_requested(list(argv)) and argv_format_choice(list(argv)) == "json":
         return False
     asked = False
     tokens = iter(argv)

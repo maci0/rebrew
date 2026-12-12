@@ -577,7 +577,7 @@ def _only_global_tokens(args: list[str]) -> bool:
     return True
 
 
-def _argv_format_choice(
+def argv_format_choice(
     argv: list[str] | None = None, *, ctx: TyperContext | None = None
 ) -> str | None:
     """Format selected before the subcommand, from argv when click has no context.
@@ -689,7 +689,7 @@ def json_mode_active(ctx: TyperContext | None = None) -> bool:
             choice = captured_root_choice
             found_format = True
     elif not found_format:
-        argv_choice = _argv_format_choice(ctx=scan_ctx)
+        argv_choice = argv_format_choice(ctx=scan_ctx)
         if argv_choice is not None:
             choice = argv_choice
     if choice == "json":
@@ -823,7 +823,7 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
         if is_root and _invocation_root_seen and _invocation_root_ctx is ctx:
             _invocation_value_options = frozenset(_value_option_names(ctx))
             return
-    root_choice = _argv_format_choice(list(args), ctx=ctx) if is_root else None
+    root_choice = argv_format_choice(list(args), ctx=ctx) if is_root else None
     args_json = _json_requested(list(args), ctx=ctx)
     if not is_root and not args_json:
         # The root scan cannot see this leaf's value options (``--cflags
@@ -1242,7 +1242,7 @@ def select_output_fields(
         with _invocation_lock:
             root_choice = _invocation_root_choice
         if root_choice is None:
-            root_choice = _argv_format_choice()
+            root_choice = argv_format_choice()
         hint = "Pass --json." if root_choice != "text" else "Remove -o text to use --fields."
         error_exit("--fields requires JSON output", kind="usage", hint=hint)
     selected = tuple(field.strip() for field in fields.split(",") if field.strip())
@@ -1569,7 +1569,7 @@ def _help_unknown_is_json(ctx: TyperContext, args: list[str]) -> bool:
     root_ctx = ctx
     while root_ctx.parent is not None:
         root_ctx = root_ctx.parent
-    argv_choice = _argv_format_choice(ctx=root_ctx)
+    argv_choice = argv_format_choice(ctx=root_ctx)
     root_param = (root_ctx.params or {}).get("output_format")
     if argv_choice == "text" or root_param == "text":
         return False
@@ -1961,7 +1961,7 @@ class VersionedGroup(TyperGroup):
         root_ctx = ctx
         while root_ctx.parent is not None:
             root_ctx = root_ctx.parent
-        choice = _argv_format_choice(ctx=root_ctx)
+        choice = argv_format_choice(ctx=root_ctx)
         if choice is not None:
             return choice
         param = (root_ctx.params or {}).get("output_format")
@@ -2846,6 +2846,7 @@ __all__ = [
     "add_global_options",
     "all_items_option",
     "all_targets_run",
+    "argv_format_choice",
     "attached_output_value",
     "bundled_short",
     "capture_invocation_args",

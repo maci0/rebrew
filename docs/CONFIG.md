@@ -665,9 +665,11 @@ by the CLI layer and win for that invocation.
   characters. Give the backend the same value
   (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
 - `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
-  ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on every request except the liveness probes;
-  it refuses to start with a token shorter than 32 bytes, with fewer than
-  eight distinct characters, or with control or bidi-format characters.
+  ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on
+  every request except the liveness probes. The owner itself refuses only a
+  token shorter than 32 bytes. Rebrew's own config check is stricter: it
+  also refuses fewer than eight distinct characters and control or
+  bidi-format characters, so a token rebrew accepts can start the owner.
   Distinct from `REBREW_OPS_TOKEN`.
 - `REBREW_JOBS_ADDR`: bind `host:port` for `rebrew-jobs`. Default
   `127.0.0.1:8089`. Only a loopback `host:port` (an IP-literal loopback
