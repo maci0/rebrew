@@ -280,7 +280,6 @@ def build_graph(
     # Uses iter_source_bindings(inventory_only=True) first so files belonging to
     # other targets in a multi-target tree are skipped without disk reads or AST parses.
     import os
-    import time
     import unicodedata
 
     from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
@@ -331,7 +330,6 @@ def build_graph(
         with extern_cache["lock"]:
             files_snapshot = dict(extern_cache["files"])
     snapshot_get = files_snapshot.get
-    safe_cutoff_ns = time.time_ns() - 10_000_000_000
 
     # Lightweight tuple for bound function rows: (va, symbol, name, status, size)
     type _FnRow = tuple[int | None, str, str, str, int]
@@ -386,7 +384,9 @@ def build_graph(
             if (
                 hit is not None
                 and hit["stamp"] == stamp
-                and (stamp[0] < safe_cutoff_ns or not is_racy_stat(stamp[0]))
+                # Wall age alone certifies a fresh file after a forward
+                # clock step; only the monotonic-anchored check decides.
+                and not is_racy_stat(stamp[0])
             ):
                 cached_externs = [n for n in hit["names"] if n not in _NOISE_CALLEES]
         idx = len(file_records)

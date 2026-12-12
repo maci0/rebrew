@@ -267,7 +267,10 @@ def metadata_cache_digest(path: Path) -> str | None:
         total_size += st.st_size
         max_ts = max(max_ts, st.st_mtime_ns)
         max_ts = max(max_ts, st.st_ctime_ns)
-    racy_clean = max_ts < time.time_ns() - _DIGEST_RACY_MARGIN_NS
+    # Wall age alone certifies a same-tick rewrite after a forward
+    # NTP/manual step (+1h ages a fresh stamp past the margin); the
+    # monotonic anchor in ``is_racy_stat`` keeps post-step stamps racy.
+    racy_clean = max_ts < time.time_ns() - _DIGEST_RACY_MARGIN_NS and not is_racy_stat(max_ts)
     memo_key = (os.fspath(path), tuple(stat_rows))
     if racy_clean:
         cached = DIGEST_STAT_MEMO.get(memo_key)

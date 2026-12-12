@@ -4212,14 +4212,13 @@ def watch_files(
         it readable still changes the key.
         """
         out: dict[str, tuple[int, int, int, int, str]] = {}
-        safe_cutoff_ns = time.time_ns() - 10_000_000_000
         for p in _current_paths():
             try:
                 st = p.stat()
             except OSError:
                 continue
             content = ""
-            if st.st_mtime_ns >= safe_cutoff_ns and is_racy_stat(st.st_mtime_ns):
+            if is_racy_stat(st.st_mtime_ns):
                 try:
                     content = sha256_file(p)
                 except OSError:

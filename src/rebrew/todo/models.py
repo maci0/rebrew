@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 lazy import json
 lazy import math
-lazy import time
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -760,8 +759,6 @@ def caller_counts(
     base_prefix = f"{base_root}/" if (os.sep == "/" and base_root) else ""
     base_prefix_len = len(base_prefix)
     snapshot_get = files_snapshot.get
-    # Racy-stat window is a few seconds; files older than 10s cannot be racy.
-    safe_cutoff_ns = time.time_ns() - 10_000_000_000
     is_posix = os.sep == "/"
     os_stat = os.stat
     counts_get = counts.get
@@ -789,7 +786,9 @@ def caller_counts(
             stamp is not None
             and entry is not None
             and entry["stamp"] == stamp
-            and (stamp[0] < safe_cutoff_ns or not is_racy_stat(stamp[0]))
+            # Wall age alone certifies a fresh file after a forward
+            # clock step; only the monotonic-anchored check decides.
+            and not is_racy_stat(stamp[0])
         ):
             names = entry["names"]
         else:

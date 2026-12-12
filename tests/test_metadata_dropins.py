@@ -20,7 +20,9 @@ from rebrew.metadata.data import (
     set_data_field,
 )
 from rebrew.metadata.files import (
+    clear_digest_stat_memo,
     metadata_bytes,
+    metadata_cache_digest,
     metadata_digest,
     metadata_fingerprint,
     metadata_paths,
@@ -153,6 +155,40 @@ class TestQualifiedDropins:
         assert set(load_metadata(tmp_path)) == {("S", 1)}
         first.unlink()
         assert load_metadata(tmp_path) == {}
+
+    def test_cache_digest_forward_clock_step_does_not_certify_fresh_rewrite(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A +1h wall step must not age a same-tick rewrite past the racy margin.
+
+        ``metadata_cache_digest`` trusted the wall-clock age alone: after a
+        forward NTP/manual step a just-written store read as settled, so the
+        stat-keyed memo served the pre-rewrite digest.  The monotonic anchor
+        in ``is_racy_stat`` keeps post-step stamps racy, forcing a re-read.
+        """
+        import time as _time
+
+        from rebrew import utils as _utils
+
+        save_metadata(tmp_path, {("S", 1): {"size": 4}})
+        main = tmp_path / "rebrew-functions.toml"
+        clear_digest_stat_memo()
+        # Prime the memo with the settled (backdated) store.
+        old_ns = _time.time_ns() - 3600 * 10**9
+        os.utime(main, ns=(old_ns, old_ns))
+        digest_before = metadata_cache_digest(main)
+        assert digest_before == metadata_cache_digest(main)
+        # Same-stat rewrite with a fresh wall stamp, then a +1h step: the
+        # wall age now exceeds the margin, but the anchor must refuse.
+        save_metadata(tmp_path, {("S", 1): {"size": 8}})
+        fresh_ns = main.stat().st_mtime_ns
+        base_wall, base_mono = _time.time_ns(), _time.monotonic_ns()
+        monkeypatch.setattr(_utils, "_RACY_ANCHOR", (base_wall, base_mono))
+        real_time_ns = _time.time_ns
+        monkeypatch.setattr(_time, "time_ns", lambda: real_time_ns() + 3600 * 10**9)
+        assert _utils.is_racy_stat(fresh_ns)
+        digest_after = metadata_cache_digest(main)
+        assert digest_after != digest_before
 
     @pytest.mark.parametrize("alias", ["S.0x00001000", "S.0x1000"])
     def test_duplicate_identity_refuses_reads_and_writes(self, tmp_path: Path, alias: str) -> None:
