@@ -28,6 +28,24 @@ def test_build_once_reuses_published_result(tmp_path_factory: pytest.TempPathFac
     assert (first_dir / "artifact").read_text(encoding="utf-8") == "ok"
 
 
+def test_build_once_reuses_a_none_result(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """A published ``null`` is a result: rebuilding it removes files a reader holds."""
+    builds = 0
+
+    def build(directory: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (directory / "artifact").write_text("ok", encoding="utf-8")
+
+    first_dir, _ = build_once(tmp_path_factory, "none-result", build)
+    held = first_dir / "artifact"
+    second_dir, value = build_once(tmp_path_factory, "none-result", build)
+    assert second_dir == first_dir
+    assert value is None
+    assert builds == 1
+    assert held.read_text(encoding="utf-8") == "ok"
+
+
 def test_build_once_rebuilds_after_truncated_done_marker(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:

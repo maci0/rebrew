@@ -27,6 +27,10 @@ except ImportError:  # Windows: no fcntl; msvcrt locking below takes over.
 
 _DONE = "session-cache.json"
 
+#: :func:`_load_done` result for a missing or unreadable marker; ``None`` is a
+#: valid published result.
+_UNUSABLE = object()
+
 #: Same-process waiters per cache name; Windows ``msvcrt.locking`` fails
 #: instead of waiting for another thread in this process, so callers pair the
 #: file lock with one of these. Distinct names stay independent.
@@ -104,14 +108,14 @@ def _publish_done(done: Path, value: Any) -> None:
         raise
 
 
-def _load_done(done: Path) -> Any | None:
-    """Return the stored JSON value, or ``None`` when the marker is unusable."""
+def _load_done(done: Path) -> Any:
+    """Return the stored JSON value, or :data:`_UNUSABLE` when the marker is unusable."""
     try:
         return json.loads(done.read_text(encoding="utf-8"))
     except OSError, UnicodeError, json.JSONDecodeError:
         with contextlib.suppress(OSError):
             done.unlink()
-        return None
+        return _UNUSABLE
 
 
 def build_once(
@@ -136,7 +140,7 @@ def build_once(
     ):
         if done.is_file():
             value = _load_done(done)
-            if value is not None:
+            if value is not _UNUSABLE:
                 return directory, value
         if directory.exists():  # a build that died without its result
             shutil.rmtree(directory)
