@@ -631,7 +631,9 @@ def gen_globals_header(
     is_identical = False
     if out.exists():
         try:
-            existing = out.read_text(encoding="utf-8")
+            # newline="": universal-newline translation would collapse CRLF
+            # on Windows, hiding a real line-ending change from the compare.
+            existing = out.read_text(encoding="utf-8", newline="")
             is_identical = strip_generated_timestamp(existing) == strip_generated_timestamp(content)
         except OSError, UnicodeDecodeError:
             existing = ""

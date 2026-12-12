@@ -653,3 +653,43 @@ def test_source_selection_read_preserves_crlf(tmp_path: Path) -> None:
     source = tmp_path / "game.c"
     source.write_bytes(b"int a;\r\nint b;\r\n")
     assert _read(source) == "int a;\r\nint b;\r\n"
+
+
+def test_windows_link_check_accepts_file_without_posix_exec_bit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows, os.access X_OK is always False for a plain file.
+
+    reviewed_link_check must gate on existence alone there, or every
+    --link-check script is refused on the claimed Windows host.
+    """
+    from rebrew.source.rewrite_gate import reviewed_link_check
+
+    script = tmp_path / "check.cmd"
+    script.write_text("@exit /b 0\r\n")
+    monkeypatch.setattr("rebrew.source.rewrite_gate.os.name", "nt")
+    monkeypatch.setattr("rebrew.source.rewrite_gate.os.access", lambda *args: False)
+    resolved, digest = reviewed_link_check(tmp_path, script, True) or (None, None)
+    assert resolved == script.resolve()
+    assert digest
+
+
+def test_windows_ghidra_cli_fallback_accepts_extensionless_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tools/ghidra-cli must resolve on Windows despite no execute bit.
+
+    The vendored fallback is the only resolution when the binary is not on
+    PATH; X_OK there is always False, so the fallback never fired.
+    """
+    from types import SimpleNamespace
+
+    from rebrew.ghidra.cli_backend import resolve_ghidra_cli
+
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "ghidra-cli").write_text("stub")
+    monkeypatch.setattr("rebrew.ghidra.cli_backend.shutil.which", lambda name: None)
+    monkeypatch.setattr("rebrew.ghidra.cli_backend.os.name", "nt")
+    monkeypatch.setattr("rebrew.ghidra.cli_backend.os.access", lambda *args: False)
+    assert resolve_ghidra_cli(SimpleNamespace(root=tmp_path)) == str(tools / "ghidra-cli")

@@ -34,11 +34,10 @@ def reviewed_link_check(root: Path, path: Path | None, verify: bool) -> tuple[Pa
     if not verify:
         raise ValueError("--link-check requires --verify")
     script = (root / path).resolve()
-    if (
-        not script.is_relative_to(root.resolve())
-        or not script.is_file()
-        or not os.access(script, os.X_OK)
-    ):
+    # Windows has no execute bit: os.access(..., X_OK) is always False there.
+    # Gate on existence only; the run below surfaces a non-executable name.
+    executable = os.name == "nt" or os.access(script, os.X_OK)
+    if not script.is_relative_to(root.resolve()) or not script.is_file() or not executable:
         raise ValueError("--link-check requires an executable file inside the project")
     return script, sha256_file(script)
 

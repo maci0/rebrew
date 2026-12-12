@@ -224,6 +224,9 @@ def resolve_ghidra_cli(cfg: Any) -> str | None:
     if which_bin:
         return which_bin
     tools_bin = cfg.root / "tools" / "ghidra-cli"
-    if tools_bin.is_file() and os.access(tools_bin, os.X_OK):
+    if tools_bin.is_file() and (os.name == "nt" or os.access(tools_bin, os.X_OK)):
+        # Windows has no execute bit: os.access(..., X_OK) is always False
+        # there, so gate on existence only and let CreateProcess reject a
+        # non-executable name with its own error.
         return str(tools_bin)
     return None

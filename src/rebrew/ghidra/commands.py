@@ -677,7 +677,8 @@ def pull_data(
     # avoid git churn and mtime-driven rebuilds on every sync pull-data.
     if out_file.exists():
         try:
-            existing = out_file.read_text(encoding="utf-8")
+            # newline="": keep CRLF bytes so the compare below sees them.
+            existing = out_file.read_text(encoding="utf-8", newline="")
         except OSError, UnicodeDecodeError:
             existing = ""
         if existing and strip_generated_timestamp(existing) == strip_generated_timestamp(
