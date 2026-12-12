@@ -33,7 +33,7 @@ from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, u
 lazy from rebrew.binary.analysis import SCAN_FAILED
 lazy from rebrew.config import load_config
 lazy from rebrew.formats.binary_loader import is_ne
-lazy from rebrew.utils import TerminalTable, truncate_text, try_parse_int
+lazy from rebrew.utils import TerminalTable, floor_places, truncate_text, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -799,7 +799,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         for lib in library:
             out.append(
                 f"- `{lib['va']}` — {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
-                f"conf {lib['confidence']:.2f})"
+                f"conf {floor_places(lib['confidence'], 2):.2f})"
             )
 
     flirt_result = dossier["flirt"]
@@ -1052,7 +1052,7 @@ def main(
         for lib in library[:10]:
             console.print(
                 f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
-                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {lib['confidence']:.2f})"
+                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {floor_places(lib['confidence'], 2):.2f})"
             )
 
     flirt_result = dossier["flirt"]

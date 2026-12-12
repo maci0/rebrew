@@ -505,6 +505,49 @@ class TestLibrarySection:
             }
         ]
 
+    def test_render_floors_or_zeroes_confidence(self) -> None:
+        # ``{:.2f}`` rounds 0.8499 up to the 0.85 auto-write gate the JSON
+        # row floors below, and renders inf/nan verbatim (or raises on a
+        # huge int). Text/Markdown must read the floored finite value.
+        from rebrew.binary.analyze import _render_markdown
+
+        base = {
+            "binary": "b.exe",
+            "meta": {
+                "format": "PE",
+                "image_base": 0x400000,
+                "text_va": 0x1000,
+                "text_size": 1,
+                "sections": [],
+            },
+            "toolchain": None,
+            "unread": [],
+            "strings": None,
+            "imports": None,
+            "references": None,
+            "functions": None,
+            "dispatch_tables": [],
+            "flirt": None,
+        }
+        for conf, shown in (
+            (0.8499, "conf 0.84"),
+            (float("inf"), "conf 0.00"),
+            (10**400, "conf 0.00"),
+        ):
+            dossier = {
+                **base,
+                "library": [
+                    {
+                        "va": "0x1000",
+                        "name": "x",
+                        "module": "M",
+                        "kind": "crt",
+                        "confidence": conf,
+                    }
+                ],
+            }
+            assert shown in _render_markdown(dossier, None)
+
 
 class TestFarCalls:
     """_collect_far_calls catalogs distinct lcall targets for NE binaries."""
