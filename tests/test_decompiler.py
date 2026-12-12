@@ -662,7 +662,12 @@ class TestGhidraBackend:
             program_path=None,
         )
 
-    def test_dispatch_does_not_pass_endpoint_for_r2(self) -> None:
+    def test_dispatch_forwards_endpoint_to_every_backend(self) -> None:
+        # fetch_decompilation forwards endpoint/program_path uniformly;
+        # only fetch_ghidra consumes endpoint (others take **_kwargs), so
+        # r2ghidra must also receive it. A dispatcher that special-cased
+        # r2 to drop kwargs would fail here — and only here; the r2ghidra
+        # backend itself is covered through _fetch_re/fetch_r2ghidra tests.
         mock_fn = MagicMock(return_value="int y;")
         with patch.dict("rebrew.decompiler._BACKEND_MAP", {"r2ghidra": mock_fn}):
             code, name = fetch_decompilation(

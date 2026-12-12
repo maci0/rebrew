@@ -1057,7 +1057,14 @@ class TestScoringFuzzing:
                 sim.exact + sim.reloc_only + sim.register_only + sim.structural == sim.total_insns
             ), sim
             if b1 == b2 and b1:
-                assert sim.mnemonic_match_ratio == 1.0 or sim.total_insns == 0, sim
+                # Identical buffers: every decoded instruction is exact, and
+                # the mnemonic ratio is 1.0 iff anything decoded (0.0 for
+                # undecodable bytes, where total_insns is also 0). The
+                # disjunction must not hide both wrong: ratio < 1.0 with
+                # decoded instructions, or ratio == 1.0 with none.
+                assert sim.exact == sim.total_insns, sim
+                assert sim.structural == 0, sim
+                assert (sim.mnemonic_match_ratio == 1.0) == (sim.total_insns > 0), sim
 
     def test_extreme_edge_cases(self) -> None:
         """Test with extreme edge cases (all zeros, all 0xFF, size mismatches)."""

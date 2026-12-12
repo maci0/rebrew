@@ -948,8 +948,20 @@ class TestAggregateSimilarity:
 
         assert got["mean"] == _floored_tenth(exact_mean)
         assert got["median"] == _floored_tenth(exact_median)
+        assert got["overall"] == _floored_tenth(
+            sum(
+                (
+                    Fraction(repr(float(score))) * int(f["size"])
+                    for score, f in zip(want_scores, funcs_a, strict=True)
+                ),
+                Fraction(0),
+            )
+            / sum(int(f["size"]) for f in funcs_a)
+        )
         import math
 
+        assert len(got["buckets"]) == 4, got["buckets"]
+        assert len(got["low"]) == 10, got["low"]
         for bucket in got["buckets"]:
             label = bucket["label"]
             if label.startswith("\u003e= 95"):
