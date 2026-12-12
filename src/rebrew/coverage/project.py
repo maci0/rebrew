@@ -376,7 +376,13 @@ def _target_view(
     # Never publish a frame assembled across an input change. One retry covers
     # an ordinary atomic metadata replacement; a busy writer stays explicit.
     for attempt in range(2):
-        cfg = load_config(cfg.root, target=cfg.target_name)
+        # Attempt 0 reuses the caller's already-loaded config: load_config
+        # costs ~1ms of TOML parse + clone + validate per target on every
+        # poll, and the caller (load_project_coverage) loaded it moments
+        # ago under the same stat key that gates this rebuild. Attempt 1
+        # (inputs moved under us) reloads so the retry sees fresh config.
+        if attempt > 0:
+            cfg = load_config(cfg.root, target=cfg.target_name)
         if not cfg.target_binary.is_file():
             raise ProjectCoverageError(
                 f"{cfg.target_name}: target binary missing: {cfg.target_binary}"

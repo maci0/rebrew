@@ -2139,10 +2139,72 @@ def find_install_tool(rel: str | Path) -> Path | None:
     return p if p.exists() else None
 
 
+#: Stat-fingerprint memo for :func:`sha256_file`: batch callers hash the
+#: same target binary once per record (type-metadata, native-identity),
+#: re-reading megabytes per row. Keyed on ``(ino, mtime_ns, ctime_ns, size)``
+#: like the TOML memo; inside the racily-clean window (:func:`is_racy_stat`)
+#: a hit is never trusted (the file is re-hashed), so a same-size rewrite
+#: sharing the fingerprint cannot serve stale bytes. Non-racy hits are
+#: trusted without re-reading. Bounded, oldest-first eviction so a
+#: long-lived process cannot grow it without limit.
+_SHA256_FILE_CACHE_MAX = 64
+_SHA256_FILE_CACHE_LOCK = threading.Lock()
+_SHA256_FILE_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], str]] = OrderedDict()
+
+
 def sha256_file(path: Path) -> str:
-    """Streamed SHA-256 hex digest of *path*'s bytes."""
+    """Streamed SHA-256 hex digest of *path*'s bytes.
+
+    Stat-keyed memo: repeat hashes of an unchanged file (the target binary
+    is hashed once per type record / native-identity row) return the memo
+    without re-reading, except inside the racily-clean window where the
+    digest is recomputed and compared. A rewrite (new inode or changed
+    stat) misses. Unreadable paths raise ``OSError`` as before and are
+    never memoized.
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        st = None
+    fingerprint: tuple[int, int, int, int] | None = None
+    if st is not None:
+        fingerprint = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        with _SHA256_FILE_CACHE_LOCK:
+            hit = _SHA256_FILE_CACHE.get(path)
+            if hit is not None and hit[0] != fingerprint:
+                del _SHA256_FILE_CACHE[path]
+                hit = None
+        if hit is not None and not is_racy_stat(fingerprint[1]):
+            with _SHA256_FILE_CACHE_LOCK:
+                # LRU refresh: keep hot binaries resident under churn.
+                if _SHA256_FILE_CACHE.get(path) is hit:
+                    _SHA256_FILE_CACHE.move_to_end(path)
+            return hit[1]
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if fingerprint is not None:
+        # Publish only when the file still carries the fingerprint we
+        # hashed (a concurrent rewrite must not pin stale bytes), and
+        # never publish inside the racy window.
+        try:
+            after = path.stat()
+        except OSError:
+            after = None
+        if (
+            after is not None
+            and (after.st_ino, after.st_mtime_ns, after.st_ctime_ns, after.st_size) == fingerprint
+            and not is_racy_stat(fingerprint[1])
+        ):
+            with _SHA256_FILE_CACHE_LOCK:
+                peer = _SHA256_FILE_CACHE.get(path)
+                if peer is None or peer[0] == fingerprint:
+                    if (
+                        len(_SHA256_FILE_CACHE) >= _SHA256_FILE_CACHE_MAX
+                        and path not in _SHA256_FILE_CACHE
+                    ):
+                        _SHA256_FILE_CACHE.popitem(last=False)
+                    _SHA256_FILE_CACHE[path] = (fingerprint, digest)
+    return digest
 
 
 def sha256_file_or_none(path: Path) -> str | None:

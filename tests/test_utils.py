@@ -2488,6 +2488,70 @@ class TestSha256File:
         sample.write_bytes(payload)
         assert sha256_file(sample) == hashlib.sha256(payload).hexdigest()
 
+    def test_second_hash_of_unchanged_file_does_not_reread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hashlib
+
+        from rebrew.utils import sha256_file
+
+        sample = tmp_path / "data.bin"
+        payload = b"hello world" * 100_000
+        sample.write_bytes(payload)
+        # Age past the racily-clean window so the memo may publish.
+        old_ns = time.time_ns() - 10 * 10**9
+        st = sample.stat()
+        os.utime(sample, ns=(st.st_atime_ns, old_ns))
+        assert sha256_file(sample) == hashlib.sha256(payload).hexdigest()
+        real_open = Path.open
+        opens: list[Path] = []
+
+        def counted(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self == sample:
+                opens.append(self)
+            return real_open(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", counted)
+        assert sha256_file(sample) == hashlib.sha256(payload).hexdigest()
+        assert opens == []
+
+    def test_replace_rereads_but_racy_same_size_rewrite_is_rehashed(self, tmp_path: Path) -> None:
+        import hashlib
+
+        from rebrew.utils import sha256_file
+
+        sample = tmp_path / "data.bin"
+        payload = b"hello world" * 100_000
+        sample.write_bytes(payload)
+        old_ns = time.time_ns() - 10 * 10**9
+        st = sample.stat()
+        os.utime(sample, ns=(st.st_atime_ns, old_ns))
+        assert sha256_file(sample) == hashlib.sha256(payload).hexdigest()
+        # Atomic replace (new inode) must miss the memo.
+        replacement = tmp_path / "replacement.bin"
+        new_payload = b"HELLO WORLD" * 100_000
+        replacement.write_bytes(new_payload)
+        st = replacement.stat()
+        os.utime(replacement, ns=(st.st_atime_ns, old_ns))
+        replacement.replace(sample)
+        assert sha256_file(sample) == hashlib.sha256(new_payload).hexdigest()
+        # In-place same-size rewrite at a fresh mtime: racy, so re-hashed.
+        with sample.open("r+b") as stream:
+            stream.write(payload)
+        assert sha256_file(sample) == hashlib.sha256(payload).hexdigest()
+
+    def test_missing_file_raises_and_is_not_memoized(self, tmp_path: Path) -> None:
+        import hashlib
+
+        from rebrew.utils import sha256_file, sha256_file_or_none
+
+        missing = tmp_path / "missing.bin"
+        with pytest.raises(OSError):
+            sha256_file(missing)
+        assert sha256_file_or_none(missing) is None
+        missing.write_bytes(b"now present")
+        assert sha256_file(missing) == hashlib.sha256(b"now present").hexdigest()
+
 
 class TestMd5File:
     def test_md5_file_usedforsecurity_false(

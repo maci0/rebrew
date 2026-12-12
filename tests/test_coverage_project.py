@@ -456,6 +456,58 @@ class TestLiveProjectCoverage:
         assert set(view.snapshots) == {"good"}
         assert not view.failures
 
+    def test_target_view_first_attempt_reuses_caller_config_without_reload(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _project(tmp_path)
+        from rebrew.config import load_config
+
+        real_load = coverage_project.load_config
+        calls: list[tuple[Any, Any]] = []
+
+        def counted(root: Any, target: Any = None) -> Any:
+            calls.append((root, target))
+            return real_load(root, target=target)
+
+        monkeypatch.setattr(coverage_project, "load_config", counted)
+        cfg = load_config(tmp_path, target="good")
+        calls.clear()
+        view = coverage_project._target_view(cfg, None)
+        assert calls == []
+        assert view.snapshot is not None
+
+    def test_target_view_retry_reloads_config_after_input_change(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _project(tmp_path)
+        from rebrew.config import load_config
+
+        real_load = coverage_project.load_config
+        real_build = coverage_project.build_catalog_data
+        state = {"edited": False}
+
+        def edit_once(cfg: Any, **kwargs: Any) -> dict[str, Any]:
+            result = real_build(cfg, **kwargs)
+            if not state["edited"]:
+                state["edited"] = True
+                source = tmp_path / "src" / "function.c"
+                source.write_text(source.read_text() + "\n/* concurrent edit */\n")
+            return result
+
+        calls: list[Any] = []
+
+        def counted(root: Any, target: Any = None) -> Any:
+            calls.append(target)
+            return real_load(root, target=target)
+
+        monkeypatch.setattr(coverage_project, "build_catalog_data", edit_once)
+        monkeypatch.setattr(coverage_project, "load_config", counted)
+        cfg = load_config(tmp_path, target="good")
+        calls.clear()
+        view = coverage_project._target_view(cfg, None)
+        assert calls == ["good"]
+        assert view.snapshot is not None
+
     def test_failed_refresh_does_not_serve_stale_view(self, tmp_path: Path) -> None:
         _project(tmp_path)
         load_project_coverage(tmp_path)
