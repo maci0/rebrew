@@ -966,9 +966,14 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
 
 
 def _windows_quote(path: Path) -> str:
-    """Path spelled for cmd/PowerShell: double-quoted when it holds a space."""
-    text = str(path)
-    return f'"{text}"' if " " in text else text
+    """Path spelled for cmd/PowerShell: MS C runtime quoting when it needs it.
+
+    A bare double-quote wrap breaks on an embedded ``"`` and on a trailing
+    backslash (the backslash escapes the closing quote under
+    ``CommandLineToArgvW``); :func:`subprocess.list2cmdline` is that rule —
+    the same one ``rebrew.utils.shell_quote`` uses for Windows hints.
+    """
+    return subprocess.list2cmdline([str(path)])
 
 
 def _mkdir_fix(directory: Path, *, prefix: str = "Create the directory: ") -> str:

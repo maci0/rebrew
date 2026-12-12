@@ -516,9 +516,78 @@ def test_shell_quote_matches_host_shell(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr("rebrew.utils.os.name", "nt")
     assert shell_quote(r"C:\Users\Alice Smith\game.exe") == r'"C:\Users\Alice Smith\game.exe"'
     assert shell_quote(r"C:\Users\Alice\game.exe") == r"C:\Users\Alice\game.exe"
+    # MS C runtime quoting: an embedded quote is escaped (a bare wrap parses
+    # as two words) and a trailing backslash doubles so it cannot escape
+    # the closing quote; an empty value must not vanish.
+    assert shell_quote('a"b') == r"a\"b"
+    assert shell_quote("C:\\dir with space\\") == r'"C:\dir with space\\"'
+    assert shell_quote("") == '""'
     monkeypatch.setattr("rebrew.utils.os.name", "posix")
     assert shell_quote("a b") == "'a b'"
     assert shell_quote("plain") == "plain"
+
+
+def test_kill_process_group_windows_kills_the_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows, ``Popen.kill`` reaches only the direct child.
+
+    ``kill_process_group`` must ask ``taskkill /T`` to walk the tree first
+    (grandchildren of a timed-out driver otherwise outlive it, the failure
+    the POSIX group kill prevents), and only then fall back to ``kill()``.
+    """
+    import rebrew.utils as utils
+
+    calls: list[list[str]] = []
+    killed: list[bool] = []
+
+    class FakeProc:
+        pid = 4242
+
+        def kill(self) -> None:
+            killed.append(True)
+
+    def fake_run(argv: list[str], **kwargs: Any) -> None:
+        calls.append(argv)
+        assert kwargs["stdin"] is utils.subprocess.DEVNULL
+        assert kwargs["timeout"] == 10
+
+    monkeypatch.setattr(utils.os, "name", "nt")
+    monkeypatch.setattr(utils.subprocess, "run", fake_run)
+    utils.kill_process_group(FakeProc())  # type: ignore[arg-type]
+    assert calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+    assert killed == [True]
+
+
+def test_run_process_group_windows_uses_new_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Windows child must lead its own process group.
+
+    Without ``CREATE_NEW_PROCESS_GROUP`` the ``taskkill /T`` teardown has
+    no group to mirror and a caller's other creation flags would be lost
+    if the flag replaced them instead of merging.
+    """
+    import rebrew.utils as utils
+
+    seen: dict[str, Any] = {}
+
+    class FakePopen:
+        def __init__(self, argv: list[str], **kwargs: Any) -> None:
+            seen.update(kwargs)
+            seen["argv"] = argv
+            self.args = argv
+            self.returncode = 0
+            self.pid = 4242
+
+        def communicate(
+            self, stdin_data: Any = None, timeout: float | None = None
+        ) -> tuple[Any, Any]:
+            return (None, None)
+
+    monkeypatch.setattr(utils.os, "name", "nt")
+    monkeypatch.setattr(utils.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(utils.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
+    utils.run_process_group(["tool"], timeout=5, creationflags=0x8)
+    assert seen["creationflags"] == 0x208
 
 
 def test_source_selection_read_preserves_crlf(tmp_path: Path) -> None:

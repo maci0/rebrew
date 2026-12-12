@@ -3838,12 +3838,18 @@ def shell_quote(text: str) -> str:
 
     POSIX ``shlex.quote`` wraps a Windows path containing a space in single
     quotes, which cmd does not treat as quoting at all, and a pasted hint
-    then splits the path at the space.  On Windows a value holding a space,
-    tab or double quote is double-quoted (the spelling ``shlex.join``'s
-    Windows-aware callers and ``doctor``'s ``_windows_quote`` already use).
+    then splits the path at the space.  On Windows the spelling is
+    :func:`subprocess.list2cmdline` — the MS C runtime rule native argv
+    parsing uses: a bare wrap breaks on an embedded ``"`` (``a"b`` parses
+    as two words) and on a trailing backslash (``"C:\\dir with space\\"``
+    escapes the closing quote), and an empty value would vanish entirely.
+    ``list2cmdline`` escapes embedded quotes and doubles a backslash run
+    before either a quote or the closing delimiter.  A newline cannot
+    occupy one pasted line, so it stays verbatim (``list2cmdline`` leaves
+    it unquoted too).
     """
     if os.name == "nt":
-        return f'"{text}"' if any(ch in text for ch in (" ", "\t", '"')) else text
+        return subprocess.list2cmdline([text]) if "\n" not in text and "\r" not in text else text
     return shlex.quote(text)
 
 
@@ -3914,14 +3920,34 @@ def holding_signal_exit() -> Generator[Callable[[], None]]:
 
 
 def kill_process_group(proc: subprocess.Popen[Any]) -> None:
-    """Terminate the process group (POSIX) or process (Windows) safely."""
+    """Terminate the process group (POSIX) or the process tree (Windows) safely."""
     pid = getattr(proc, "pid", None)
-    if pid is not None and hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+    if (
+        os.name == "posix"
+        and pid is not None
+        and hasattr(os, "killpg")
+        and hasattr(signal, "SIGKILL")
+    ):
         with contextlib.suppress(ProcessLookupError):
             os.killpg(pid, signal.SIGKILL)
-    else:
-        with contextlib.suppress(ProcessLookupError, OSError):
-            proc.kill()
+        return
+    if os.name == "nt" and pid is not None:
+        # Windows has no killpg/setsid and ``Popen.kill`` reaches only the
+        # direct child, so a timed-out driver's grandchildren (a compiler's
+        # cc1/as, a wrapper's linker) would outlive it — the POSIX group
+        # kill exists to prevent exactly that. ``taskkill /T`` walks the
+        # parent chain instead; its absence or refusal still falls through
+        # to killing the direct child below.
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+    with contextlib.suppress(ProcessLookupError, OSError):
+        proc.kill()
 
 
 def _descendant_pids(pid: int) -> set[int]:
@@ -4010,10 +4036,11 @@ def run_process_group(
     Plain ``subprocess.run`` SIGKILLs only the direct child on timeout, so a
     driver's grandchildren (gcc's ``cc1``/``as``, ``xvfb-run``'s Xvfb and
     wine, a wrapper script's compiler) are orphaned and keep running.  The
-    child here leads its own session; on timeout the group is killed, any
-    descendant that already left the session is signalled from a ``/proc``
-    snapshot, and the child is reaped before :class:`subprocess.TimeoutExpired`
-    is raised.  A writer that still holds a captured pipe cannot pin the
+    child here leads its own session (its own process group on Windows); on
+    timeout the group is killed (the tree, via ``taskkill /T``, on Windows),
+    any descendant that already left the session is signalled from a
+    ``/proc`` snapshot, and the child is reaped before
+    :class:`subprocess.TimeoutExpired` is raised.  A writer that still holds a captured pipe cannot pin the
     caller: the read ends are closed instead of waiting for its EOF.
     ``popen_kwargs`` take ``subprocess.run``'s keywords except ``check`` and
     the shell-switching ``shell``/``executable`` (either raises
@@ -4046,12 +4073,18 @@ def run_process_group(
     # Not a `with`: see the docstring.  Every non-success path below calls
     # `stop_process_tree`, which kills the group and reaps with a bounded
     # wait; the success path is already reaped by `communicate`.
-    # ``start_new_session`` is POSIX-only (``setsid``); on Windows CPython
-    # ignores it, so pass it only where it takes effect instead of silently
-    # promising a session the kill path cannot use.  A caller-supplied
-    # ``start_new_session``/``creationflags`` still wins.
+    # ``start_new_session`` is POSIX-only (``setsid``); on Windows the child
+    # instead leads a new process group (``CREATE_NEW_PROCESS_GROUP``),
+    # which ``taskkill /T`` in :func:`kill_process_group` mirrors when it
+    # kills the tree — ``Popen.kill`` alone reaches only the direct child.
+    # A caller-supplied ``start_new_session``/``creationflags`` still wins;
+    # merging the flag preserves a caller's other creation flags.
     if os.name == "posix":
         popen_kwargs.setdefault("start_new_session", True)
+    elif os.name == "nt":
+        popen_kwargs["creationflags"] = popen_kwargs.get("creationflags", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
     # A signal exit raised before the try below would leave the child running.
     with holding_signal_exit() as release:
         proc = subprocess.Popen(list(cmd), **popen_kwargs)
