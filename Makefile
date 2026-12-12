@@ -226,7 +226,15 @@ override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
 # compare the same bad string on both sides and pass. Validate here (decimal,
 # 0..253402300799) so every target refuses before doing work.
 _SOURCE_DATE_EPOCH_STRIPPED := $(shell printf '%s' '$(SOURCE_DATE_EPOCH)' | sed 's/^0*//')
+# `wc` counts the newline printf omitted: a clean decimal reads 0, any
+# non-digit reads >0. When sed/tr/wc are absent (the PATH-less
+# ensure-local-gates probe) both pipelines print nothing, so the count
+# is empty -- treat that as valid here and let the gate target name the
+# missing tools instead of a misleading epoch error.
 _SOURCE_DATE_EPOCH_BAD := $(shell printf '%s' '$(SOURCE_DATE_EPOCH)' | tr -d '0123456789' | wc -c)
+ifeq ($(_SOURCE_DATE_EPOCH_BAD),)
+_SOURCE_DATE_EPOCH_BAD := 0
+endif
 ifneq ($(_SOURCE_DATE_EPOCH_BAD),0)
 $(error SOURCE_DATE_EPOCH must be decimal seconds in 0..253402300799, got '$(SOURCE_DATE_EPOCH)')
 endif
