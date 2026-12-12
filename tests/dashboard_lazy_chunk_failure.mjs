@@ -58,14 +58,14 @@ assert.match(document.getElementById("rows").innerHTML, /WinMain/);
 // of silently staying empty.
 assert.match(
 	document.getElementById("status-reference-list").innerHTML,
-	/Loading status meanings/,
+	/<dt>Status meanings<\/dt><dd>Loading…<\/dd>/,
 	"status reference waits on intent, not the cold flight",
 );
 document.getElementById("status-reference").ontoggle({ newState: "open" });
 await new Promise((resolve) => setTimeout(resolve, 50));
 assert.match(
 	document.getElementById("status-reference-list").innerHTML,
-	/Status meanings failed to load/,
+	/<dt>Status meanings<\/dt><dd>Failed to load\./,
 	"status reference failure is visible",
 );
 

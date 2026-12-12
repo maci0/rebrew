@@ -214,6 +214,8 @@ class TestSocialCard:
             assert TOKENS[token] in SOCIAL_SVG
         assert 'width="1200" height="630"' in SOCIAL_SVG
         assert "0x" in SOCIAL_SVG and "Rebrew coverage" in SOCIAL_SVG
+        # Standalone file opened directly: role+name so AT announces it (1.1.1).
+        assert 'role="img" aria-label="Rebrew coverage"' in SOCIAL_SVG
 
 
 class TestFavicon:
@@ -223,6 +225,7 @@ class TestFavicon:
         from rebrew.theme import FAVICON_SVG
 
         assert FAVICON_SVG.startswith("<svg ") and FAVICON_SVG.endswith("</svg>")
+        assert 'role="img" aria-label="Rebrew espresso machine with 0x cup"' in FAVICON_SVG
         assert f'fill="{TOKENS["ink"]}"' in FAVICON_SVG
         mark = (Path(__file__).parents[1] / "assets/mark.svg").read_text(encoding="utf-8")
         assert "".join(mark.splitlines()[1:-1]) in FAVICON_SVG

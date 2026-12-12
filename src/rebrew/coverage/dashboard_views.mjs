@@ -19,7 +19,7 @@ function renderStatusReference(byStatus) {
     // Defensive: the core paints this loading row before the chunk lands.
     // A caller reaching here without the meanings keeps the disclosure
     // visible instead of flashing it away.
-    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
+    $("status-reference-list").innerHTML = "<dt>Status meanings</dt><dd>Loading…</dd>";
     $("status-reference").hidden = false;
     return;
   }

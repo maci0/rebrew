@@ -39,6 +39,19 @@ await start();
 
 const el = (id) => document.getElementById(id);
 
+// Escape with filters but an empty box still clears Status/Module (the
+// same reset as Clear filters), so a keyboard user is not left filtering
+// with no search text to clear (WCAG 2.1.1 keyboard parity).
+el("status").value = "EXACT";
+el("q").onkeydown({ key: "Escape", preventDefault() {} });
+assert.equal(el("status").value, "", "Escape clears the Status filter too");
+await new Promise((resolve) => setTimeout(resolve, 50));
+assert.equal(
+	el("clear-filters").disabled,
+	true,
+	"Clear filters disables once Escape has cleared every filter",
+);
+
 // Escape clears the box and reloads. It must not first announce a zero
 // result ("No functions yet") into the polite live region: the reload's
 // real count is the only true message, and announcing the interim zero

@@ -547,7 +547,7 @@ function renderSummary(s) {
   if (globalThis.STATUS_REFERENCE && typeof renderStatusReference === "function") {
     renderStatusReference(byStatus);
   } else if (!globalThis.STATUS_REFERENCE) {
-    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
+    $("status-reference-list").innerHTML = "<dt>Status meanings</dt><dd>Loading…</dd>";
     $("status-reference").hidden = false;
   }
   setStatusOptions(byStatus);
@@ -788,14 +788,18 @@ function bindControls() {
       clearTimeout(searchTimer);
       resetPaging();
       loadFunctions();
-    } else if (ev.key === "Escape" && $("q").value) {
+    } else if (ev.key === "Escape" && ($("q").value || filtersActive("functions"))) {
       if (ev.preventDefault) ev.preventDefault();
+      $("status").value = "";
+      selectAnyModule();
+      pendingStatus = "";
       $("q").value = "";
       clearTimeout(searchTimer);
       resetPaging();
+      syncCardActive();
+      updateFilterActions();
       loadFunctions();
       $("q").focus();
-      updateFilterActions();
     }
   };
   // The gq/hq search bindings ride the lazy chunk (ensureLazyPanels binds
@@ -948,7 +952,7 @@ function bindControls() {
           renderStatusReference(statusReferenceByStatus);
         } else {
           $("status-reference-list").innerHTML =
-            "<dd>Status meanings failed to load. <button id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
+            "<dt>Status meanings</dt><dd>Failed to load. <button id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
         }
       });
     }

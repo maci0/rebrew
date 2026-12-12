@@ -292,11 +292,12 @@ _INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (
 
 #: Extra drops for imports/stub pages (``_paginate_rows``): the disclosure
 #: rules above, plus the ``code`` alternative of ``td.mono,code`` (import
-#: and stub rows render no ``<code>``).
+#: and stub rows render no ``<code>``). The imports page keeps ``h3``: its
+#: inline stub section sits under the page ``h2``.
 _IMPORTS_DROP_PREFIXES: tuple[str, ...] = (*_STRINGS_ONLY_CSS_PREFIXES, "code")
 _IMPORTS_TABLE_DROP_PREFIXES: tuple[str, ...] = (
-    *_PLAIN_TABLE_DROP_PREFIXES,
-    *_IMPORTS_DROP_PREFIXES,
+    tuple(prefix for prefix in _PLAIN_TABLE_DROP_PREFIXES if prefix != "h3")
+    + _IMPORTS_DROP_PREFIXES
 )
 
 #: Selector fragments only ``graph.html`` matches (364 B raw, 42 B gzip /
@@ -1564,7 +1565,7 @@ def _render_imports(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
     extra_all = ""
     stub_pages: list[tuple[str, str]] = []
     if stubs_inline:
-        extra_first = "<h2>Import stubs (jmp [IAT])</h2>" + _data_table(
+        extra_first = "<h3>Import stubs (jmp [IAT])</h3>" + _data_table(
             "Import stubs (jmp [IAT])",
             ["VA", "API"],
             _render_template("stub_rows.html.j2", rows=stub_rows),

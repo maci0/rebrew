@@ -873,7 +873,9 @@ class TestReportPayloadShape:
         pages = dict(report_mod._render_imports(cfg))
         imports_html = pages["imports.html"]
         assert "No import table" in imports_html
-        assert "Import stubs (jmp [IAT])" in imports_html
+        # Subsection under the page h2, not a second page-level heading.
+        assert "<h3>Import stubs (jmp [IAT])</h3>" in imports_html
+        assert "<h2>Import stubs (jmp [IAT])</h2>" not in imports_html
         for i in range(3):
             assert f"Stub{i:02d}" in imports_html
         # The stub table is on this page, so no link sends the reader from
@@ -1421,6 +1423,8 @@ class TestChromeTokens:
         assert "td summary{" not in imports_only
         assert "code{" not in imports_only
         assert "td.mono{" in imports_only
+        # The inline stub subsection keeps its h3 rule on imports pages.
+        assert "h3{" in imports_only
         assert ".legend" not in imports_only
         assert "table{" in imports_only
         assert ".pager{" in imports_only

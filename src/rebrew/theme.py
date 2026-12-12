@@ -167,7 +167,7 @@ _ESPRESSO = (
 
 #: Both HTML surfaces reuse the same cacheable mark in the tab and title band.
 FAVICON_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="16" height="16" viewBox="0 0 16 16">'
+    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="Rebrew espresso machine with 0x cup">'
     "<title>Rebrew espresso machine with 0x cup</title>"
     f'<rect width="16" height="16" rx="{TOKENS["radius"][:-2]}" fill="{TOKENS["ink"]}"/>'
     f"{_ESPRESSO}</svg>"
@@ -180,7 +180,7 @@ FAVICON_SVG = (
 #: pays no bytes for a preview. ``font-family="monospace"`` keeps the card
 #: legible on a crawler with no ``JetBrains Mono`` installed.
 SOCIAL_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630">'
+    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Rebrew coverage">'
     "<title>Rebrew coverage</title>"
     "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
     f'<rect width="1200" height="630" fill="{TOKENS["ink"]}"/>'
