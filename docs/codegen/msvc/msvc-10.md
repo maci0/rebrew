@@ -118,7 +118,39 @@ Small static helpers inline at /O2 and /O1 (VC 7.0+ era marker);
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 allocator/conventions**: `-1` register form; **address-taken params force FOUR callee-saves (ebx/ebp/esi/edi)**, the most of any version.  See RULES.md B7.
+- Probe17 uses the register form for `-1` stores. At `/O2` the `alloc_addr`
+  summation loop saves EBX, EBP, ESI and EDI.
+
+### Probe17 alloc_addr reproduction
+
+This reconstruction takes an array pointer and a count and reproduces all
+63 bytes of the VC 10.0 SP1 `_alloc_addr` corpus row with CL 16.00.40219.01
+for x86 and `cl /c /O2 probe.c`.
+
+```c
+int alloc_addr(int *p, int n)
+{
+    int i, sum = 0;
+    for (i = 0; i < n; ++i)
+        sum += p[i];
+    return sum;
+}
+```
+
+The original probe source has not been recovered. The corpus records `/O2`
+and the emitted bytes show frame-pointer omission, with EBP holding the
+element count. The record does not preserve the full command line or whether
+`/Oy` was explicit.
+
+Adding `/Oy-` to the reproduction keeps the two-way unroll. EBP becomes the
+frame pointer, EDI holds the count and loop bound, and the compiler reloads
+the count after the unrolled loop. EBX, ESI and EDI are saved in addition to
+the frame pointer. The loop bytes are identical with the full reported flags
+`/c /O2 /Oy- /GS /MT /arch:SSE2 /EHsc /D_ITERATOR_DEBUG_LEVEL=1`.
+Under those flags the three [issue #98 probes](https://github.com/maci0/rebrew/issues/98)
+also reproduce byte-for-byte. The control saves ESI beyond the EBP frame
+save. The two probes that pass the address of a parameter use only the EBP
+frame save, including the variant with a local buffer and a `/GS` cookie.
 
 ## Probe22: guild-rule verification (round 19)
 

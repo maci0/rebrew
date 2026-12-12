@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Scope codegen rule B7 to the `alloc_addr` summation loop. Document the VC 10.0 SP1 byte-matching reconstruction, the effect of `/Oy-`, and the address-taking probes from [#98](https://github.com/maci0/rebrew/issues/98).
+
 - **Fixed:** Package provenance verification uses the same managed Python lookup as the build. Package timing logs survive the build-directory cleanup.
 
 - **Fixed:** Package CI seeds the hash-pinned build backend before verifying it can build offline from a cold cache.
