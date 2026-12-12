@@ -270,21 +270,22 @@ class TestSharedOptionHelp:
                 "error": {"kind": "usage", "message": f"{flag} requires --all", "hint": ""}
             }, err
 
-    def test_json_help_is_uniform(self) -> None:
+    @pytest.mark.parametrize(
+        ("option_key", "expected_help", "flag"),
+        [
+            ("json_output", JSON_HELP, "--json"),
+            ("dry_run", DRY_RUN_HELP, "--dry-run"),
+        ],
+    )
+    def test_option_help_is_uniform(
+        self, option_key: str, expected_help: str, flag: str
+    ) -> None:
         bad = []
         for comp, cmd, fn in _command_functions():
-            opt = _options(fn).get("json_output")
-            if opt is not None and (opt.help or "") != JSON_HELP:
+            opt = _options(fn).get(option_key)
+            if opt is not None and (opt.help or "") != expected_help:
                 bad.append((comp, cmd, opt.help))
-        assert not bad, f"--json help drifted from {JSON_HELP!r}: {bad}"
-
-    def test_dry_run_help_is_uniform(self) -> None:
-        bad = []
-        for comp, cmd, fn in _command_functions():
-            opt = _options(fn).get("dry_run")
-            if opt is not None and (opt.help or "") != DRY_RUN_HELP:
-                bad.append((comp, cmd, opt.help))
-        assert not bad, f"--dry-run help drifted from {DRY_RUN_HELP!r}: {bad}"
+        assert not bad, f"{flag} help drifted from {expected_help!r}: {bad}"
 
     def test_target_help_names_the_concept(self) -> None:
         bad = []

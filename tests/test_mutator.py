@@ -905,17 +905,16 @@ class TestReturnGoto:
         )
         assert mut_return_to_goto(result, _rng()) is None
 
-    def test_goto_to_return(self) -> None:
-        src = "int f() {\n  goto ret_false;\nret_false:\n  return FALSE;\n}"
-        result = mut_goto_to_return(src, _rng())
-        assert result is not None
-        assert "goto" not in result
-        assert "ret_false:" not in result
-        assert "return 0;" in result
-
-    def test_goto_to_return_crlf(self) -> None:
-        """Label+newline strip must match CRLF or the label line is left behind."""
-        src = "int f() {\r\n  goto ret_false;\r\nret_false:\r\n  return FALSE;\r\n}"
+    @pytest.mark.parametrize(
+        "src",
+        [
+            "int f() {\n  goto ret_false;\nret_false:\n  return FALSE;\n}",
+            # CRLF: label+newline strip must match CRLF or the label line
+            # is left behind.
+            "int f() {\r\n  goto ret_false;\r\nret_false:\r\n  return FALSE;\r\n}",
+        ],
+    )
+    def test_goto_to_return(self, src) -> None:
         result = mut_goto_to_return(src, _rng())
         assert result is not None
         assert "goto" not in result
