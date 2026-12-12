@@ -121,8 +121,8 @@ Severities:
   (`src/rebrew/coverage/build_db.py` delegates to `coverage/db.py`).
 - **Original proposal:** When the version mismatches, prompt to drop+recreate the DB or
   auto-recreate when `--force` is passed.
-- **Amended (2026-09):** the store this gap is about is gone. `rebrew coverage build`
-  writes one clear-text document per target (`db/coverage-<target>.toml`): no
+- **Amended (2026-09):** the store this gap is about is gone. `rebrew coverage export --output <dir>`
+  writes one clear-text document per target (`<dir>/coverage-<target>.toml`): no
   schema version, `--force` unlink or `_check_db_version`. The fix above applied
   to the SQLite store and stays as its record; the gap cannot arise. See
   [COVERAGE_DOCUMENT.md](../COVERAGE_DOCUMENT.md).
@@ -137,8 +137,8 @@ Severities:
   has no `--csv` option, so there is no destination text to quote.
 - **Original proposal:** Help line should mention the output path.
 - **Later:** moot; `--csv`, the grid JSON and `catalog/export.py` are deleted;
-  `rebrew coverage build` writes `db/coverage-<target>.toml` and `rebrew coverage catalog`
-  writes no artifact.
+  `rebrew coverage export --output <dir>` writes `<dir>/coverage-<target>.toml` and
+  `rebrew coverage catalog` with no export or fix flag writes no artifact.
 - **Current:** [ADR 031](../adr/031-live-coverage-views.md) replaced the
   generated coverage store. To write a portable snapshot, run
   `rebrew coverage export --output <dir>`.

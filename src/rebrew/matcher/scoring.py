@@ -2130,8 +2130,8 @@ def code_similarity(
     and rendered to assembly text, whose tokens are normalized (registers →
     ``REG``, immediates → ``IMM``, memory sizes → ``MEM_SIZE``), shingled,
     and compared as a hybrid of weighted Jaccard (over shingles) and a
-    text-level ratio — exactly this project's customary
-    ``score_hybrid(jaccard, ratio)`` blend.  Normalization makes register and immediate substitutions comparable even
+    text-level ratio, blended by ``score_hybrid(jaccard, ratio, 0.4)``.
+    Normalization makes register and immediate substitutions comparable even
     when the raw bytes differ.
 
     Byte-identical inputs return 100.0 before importing the scorer. Otherwise
