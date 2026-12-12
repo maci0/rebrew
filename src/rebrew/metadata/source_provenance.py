@@ -27,7 +27,9 @@ lazy from rebrew.c_syntax.parser import (
     mask_old_style_parameters,
     mask_va_arg_types,
     parse_c_source,
+    recall_source_value,
     recovered_trees,
+    store_source_value,
 )
 lazy from rebrew.metadata.document import (
     FUNCTION_FORMAT_VERSION,
@@ -150,7 +152,17 @@ def function_definition_hashes(source: str) -> dict[str, str]:
     not by themselves make a definition ambiguous. Two definitions of one
     name, a prototype, or a body or declarator the grammar cannot bound still
     produce no hash. The digest is the original source bytes of the node.
+
+    Memoized per thread by exact source text in the parser's bounded
+    source-value memo (``provenance_hashes_memo``, the slot the lint lanes
+    already populated externally): a batch lint/validate pass asks for the
+    same file text once per record, and the full mask/parse/query/hash walk
+    otherwise reran per ask. Sources over the memo's size cap stay uncached.
+    Callers get a copy; mutating it cannot poison the stored entry.
     """
+    cached = recall_source_value("provenance_hashes_memo", source)
+    if isinstance(cached, dict):
+        return dict(cached)
     from tree_sitter import QueryCursor
 
     masked = mask_msvc_syntax(source)
@@ -206,7 +218,9 @@ def function_definition_hashes(source: str) -> dict[str, str]:
         if name in hashes or not function_definition_bounded(node):
             ambiguous.add(name)
         hashes[name] = hashlib.sha256(raw[node.start_byte : node.end_byte]).hexdigest()
-    return {name: digest for name, digest in hashes.items() if name not in ambiguous}
+    result = {name: digest for name, digest in hashes.items() if name not in ambiguous}
+    store_source_value("provenance_hashes_memo", source, result)
+    return dict(result)
 
 
 _READ_CACHE: dict[
