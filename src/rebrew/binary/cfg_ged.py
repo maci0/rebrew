@@ -949,11 +949,28 @@ def cfg_similarity(
 
     # Floored like every other percent in rebrew (floor_pct): rounding to
     # nearest reads an imperfect match as 100.0 (999999/1000000 -> 100.0).
-    overall_sim = 0.5 * node_sim + 0.5 * edge_sim
+    # The average is taken on the shortest-repr decimals of the two lanes,
+    # not in binary float: ``0.5 * 1.0 + 0.5 * (9 / 25)`` is
+    # 0.6799999999999999 in float and floors to 67.9, while the exact
+    # average of the named shares (1.0 and 0.36) is 0.68 -> 68.0.
+    from decimal import Decimal
+    from fractions import Fraction
+
+    def _overall_units() -> int:
+        if not (math.isfinite(node_sim) and math.isfinite(edge_sim)):
+            return 0
+        exact = (Fraction(Decimal(repr(node_sim))) + Fraction(Decimal(repr(edge_sim)))) / 2
+        if exact < 0:
+            return 0
+        if exact > 1:
+            exact = Fraction(1)
+        scaled = exact * 1000
+        return scaled.numerator // scaled.denominator
+
     return {
         "node_sim": floor_pct(node_sim, 1.0, 1) if math.isfinite(node_sim) else 0.0,
         "edge_sim": floor_pct(edge_sim, 1.0, 1) if math.isfinite(edge_sim) else 0.0,
-        "overall": floor_pct(overall_sim, 1.0, 1) if math.isfinite(overall_sim) else 0.0,
+        "overall": _overall_units() / 10,
         "target_blocks": len(tb),
         "candidate_blocks": len(cb),
         "matched_blocks": len(match_map),

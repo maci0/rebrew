@@ -20,7 +20,7 @@ lazy from rebrew.cross_import.matching import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import floor_places, parse_int_literal, try_parse_int
+lazy from rebrew.utils import parse_int_literal, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
@@ -43,6 +43,25 @@ def _size_within_band(size: int, reference: int) -> bool:
     if reference <= 0 or size <= 0:
         return False
     return 5 * size >= 4 * reference and 4 * size <= 5 * reference
+
+
+def _quick_below(matcher: SequenceMatcher, cut: float) -> bool:
+    """True when the quick-ratio percent is below *cut*, in shortest-repr decimals.
+
+    The float product sits 1 ulp below an exact decimal boundary
+    (100 * 0.575 == 57.49999999999999), pruning a pair whose exact score
+    meets the gate. Decimal(repr(...)) names the decimal each float
+    stands for, the same convention as the gated scores. Callers validate
+    the gates usable (finite), so *cut* is finite here; a non-finite
+    quick ratio prunes nothing.
+    """
+    from decimal import Decimal
+
+    quick = matcher.quick_ratio()
+    try:
+        return Decimal(repr(quick)) * 100 < Decimal(repr(cut))
+    except ValueError, ArithmeticError:
+        return False
 
 
 def _image_probe(image: Any) -> tuple[int, int, int, int, Any]:
@@ -224,18 +243,29 @@ def pairing_candidates(
                 content += decoded.mnemonics
                 # The score is SequenceMatcher(None, content, donor, autojunk=False).ratio().
                 # quick_ratio() bounds it from above, so the prune drops only scores
-                # below min_score, which no item reports.
+                # below min_score, which no item reports. Compared on the
+                # shortest-repr decimals: the float product sits 1 ulp below
+                # an exact boundary (100 * 0.575 == 57.49999999999999) and
+                # would prune a pair whose exact score meets the gate.
                 matcher = SequenceMatcher(None, content, (), autojunk=False)
                 scored: list[tuple[float, int]] = []
                 for source in source_vas:
                     if not _size_within_band(size, donors[source].size):
                         continue
                     matcher.set_seq2(donors[source].mnemonics)
-                    if 100 * matcher.quick_ratio() < min_score:
+                    if _quick_below(matcher, min_score):
                         continue
                     # Floor before the gate so a just-below score cannot pass
                     # as raw float then display as the boundary (round-up).
-                    score = floor_places(100 * matcher.ratio(), 6)
+                    # Integer lane from the matching-block count (like
+                    # ``record_alignment``): ``100 * ratio()`` in float can
+                    # sit 1 ulp below an exact decimal score (23 matches
+                    # over 80 symbols is exactly 57.5, but the float product
+                    # is 57.49999999999999) and floor to 57.499999, failing a
+                    # 57.5 gate its exact score meets.
+                    _matches = sum(block.size for block in matcher.get_matching_blocks())
+                    _total = len(content) + len(donors[source].mnemonics)
+                    score = (200_000_000 * _matches // _total) / 1_000_000 if _total else 0.0
                     scored.append((score, source))
                 ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
@@ -310,11 +340,16 @@ def global_pair_candidates(
         for idx in range(lo_i, hi_i):
             _, destination, right_mnems = dest_by_size[idx]
             matcher.set_seq1(right_mnems)
-            if 100 * matcher.quick_ratio() < min_score - min_gap:
+            if _quick_below(matcher, min_score - min_gap):
                 continue
             # Floor before ranking/gates so the reported score and the
-            # min_score / min_gap decisions share one decimal.
-            score = floor_places(100 * matcher.ratio(), 6)
+            # min_score / min_gap decisions share one decimal. Integer lane
+            # from the matching-block count: the float product sits 1 ulp
+            # below an exact decimal score (57.5 reads 57.49999999999999)
+            # and would floor below a gate its exact score meets.
+            _matches = sum(block.size for block in matcher.get_matching_blocks())
+            _total = len(left.mnemonics) + len(right_mnems)
+            score = (200_000_000 * _matches // _total) / 1_000_000 if _total else 0.0
             by_source[source].append((score, destination))
             by_destination[destination].append((score, source))
     for ranked in (*by_source.values(), *by_destination.values()):

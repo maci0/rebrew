@@ -3007,6 +3007,20 @@ class TestImportSize:
         assert _size_within_band(10**30, 10**30)
         assert not _size_within_band(10**30 * 2, 10**30)
 
+    def test_global_pair_score_exact_at_decimal_boundary(self) -> None:
+        # 23 matching mnemonics over 40+40 symbols is exactly 57.5.
+        # 100 * ratio() in float is 57.49999999999999, floored to
+        # 57.499999, which fails a 57.5 gate the exact score meets.
+        from rebrew.cross_import.evidence import Instructions, global_pair_candidates
+
+        def _insn(mnems: tuple) -> Instructions:
+            return Instructions(tuple(mnems), (), (), len(mnems))
+
+        donor = _insn(tuple(["x"] * 23 + [f"d{i}" for i in range(17)]))
+        dest = _insn(tuple(["x"] * 23 + [f"e{i}" for i in range(17)]))
+        items = global_pair_candidates({0x2000: donor}, {0x1000: dest}, min_score=57.5, min_gap=0.0)
+        assert [item["score"] for item in items] == [57.5]
+
     def test_score_gap_exact_boundary(self) -> None:
         # 9.99983 - 4.99983 is 4.999999999999999 in float, so ``>= 5.0``
         # flipped matched to ambiguous; the decimal gap stays exact.

@@ -319,10 +319,19 @@ def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any
     )
     edge_union = len(tedges) + len(cedges) - edge_matches
     edge_sim = edge_matches / edge_union if edge_union else 1.0
+    # Mirror production: average the shortest-repr decimals, not the
+    # binary-float product (0.5*1.0 + 0.5*(9/25) floors to 67.9, exact 68.0).
+    from decimal import Decimal
+    from fractions import Fraction
+
+    _exact = (Fraction(Decimal(repr(node_sim))) + Fraction(Decimal(repr(edge_sim)))) / 2
+    _exact = min(Fraction(1), max(Fraction(0), _exact))
+    _scaled = _exact * 1000
+    overall = (_scaled.numerator // _scaled.denominator) / 10
     return {
         "node_sim": floor_pct(node_sim, 1.0, 1),
         "edge_sim": floor_pct(edge_sim, 1.0, 1),
-        "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
+        "overall": overall,
         "target_blocks": len(tblocks),
         "candidate_blocks": len(cblocks),
         "matched_blocks": len(match_map),
@@ -560,6 +569,24 @@ class TestCfgSimilarity:
         r = cfg_similarity(LOOP, STRAIGHT, 0x1000)
         assert r["overall"] < 30.0
         assert r["edge_sim"] == 0.0  # the back-edge cannot be matched
+
+    def test_overall_average_of_exact_shares_is_exact(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Node perfect (1.0), edge 9/25 (0.36): exact average 0.68 -> 68.0.
+        # The binary-float average is 0.6799999999999999 and floors to 67.9.
+        import rebrew.binary.cfg_ged as cfg_ged
+
+        blocks = [(i, 1, ["nop"]) for i in range(25)]
+        cfgs = {
+            b"t": {"blocks": blocks, "edges": [(i, 0) for i in range(25)]},
+            b"c": {"blocks": blocks, "edges": [(i, 0) for i in range(9)]},
+        }
+        monkeypatch.setattr(cfg_ged, "build_cfg", lambda code, *_a, **_kw: cfgs[code])
+        r = cfg_similarity(b"t", b"c")
+        assert r["node_sim"] == 100.0
+        assert r["edge_sim"] == 36.0
+        assert r["overall"] == 68.0
 
     def test_register_swap_preserves_structure(self) -> None:
         # Same structure with different registers (mov eax vs mov ecx in the
