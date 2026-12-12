@@ -136,7 +136,9 @@ _PROFILING_TIMED_RE = re.compile(
     r"|\b(?:python3?(?:\.\d+)*\s+-m\s+timeit|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+timeit)\b"
     r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
 )
-_PROFILING_STANDARD_PIN_RE = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
+_PROFILING_STANDARD_PIN_RE = re.compile(
+    r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:-u\s+PYTHONOPTIMIZE\b|--ignore-environment\b|-\S*i\S*(?:\s|$)|-(?:\s|$))"
+)
 _PROFILING_TIMED_HINT_RE = re.compile(
     r"perf|hyperfine|cProfile|py[-_]spy|viztracer|memray|scalene|line_profiler"
     r"|pyinstrument|valgrind|benchmark|slipcover|coverage|(?<![\w.-])time(?![\w.-])|profile"
@@ -7617,7 +7619,7 @@ unshare() {
                     timed_hint.search(line)
                     and timed.search(line)
                     and not (
-                        standard_pin.search(line)
+                        (standard_pin.search(line) and _pythonoptimize_mode(line) != "optimized")
                         or _pythonoptimize_mode(line) == "standard"
                         or exported_standard
                     )
@@ -10064,7 +10066,7 @@ class TestBenchBuildModeGate:
     # command (shell assignments apply left to right); it never excuses
     # an explicit ``-O``, which the interpreter applies regardless.
     _STANDARD_PIN = re.compile(
-        r"(?:env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b|PYTHONOPTIMIZE\s*=\s*0\b|unset\s+PYTHONOPTIMIZE\b)"
+        r"(?:env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:-u\s+PYTHONOPTIMIZE\b|--ignore-environment\b|-\S*i\S*(?:\s|$)|-(?:\s|$))|PYTHONOPTIMIZE\s*=\s*0\b|unset\s+PYTHONOPTIMIZE\b)"
     )
 
     # Object-compile hardening ``compiler/unshare.py`` /
@@ -11682,8 +11684,12 @@ class TestBenchBuildModeGate:
         def _offender(line: str) -> bool:
             if recipe.search(line):
                 return True
+            # ``env -i`` clears PYTHONOPTIMIZE (standard), but an
+            # optimized assignment after it re-optimizes: pin excuses
+            # only when the line's last mode is not optimized.
             return bool(timed.search(line)) and not (
-                standard_pin.search(line) or _pythonoptimize_mode(line) == "standard"
+                (standard_pin.search(line) and _pythonoptimize_mode(line) != "optimized")
+                or _pythonoptimize_mode(line) == "standard"
             )
 
         probe = tmp_path / "probe.sh"
@@ -11734,13 +11740,21 @@ class TestBenchBuildModeGate:
             "`PYTHONOPTIMIZE=0 perf stat -e instructions:u` counted\n"
             "hyperfine 2.0.0 installed\n"
             "command -v time rebrew status\n"
-            "time is a shell keyword\n",
+            "time is a shell keyword\n"
+            # ``env -i`` / ``--ignore-environment`` clear the ambient
+            # PYTHONOPTIMIZE, so they pin standard mode; an optimized
+            # assignment after the clear re-optimizes and offends.
+            "env -i perf stat -- rebrew status --json\n"
+            "env --ignore-environment perf stat -- rebrew status --json\n"
+            "time env -i rebrew status --json\n"
+            "env - perf stat -- rebrew status --json\n"
+            "env -i PYTHONOPTIMIZE=1 perf stat -- rebrew status --json\n",
             encoding="utf-8",
         )
         offenders = [
             line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
         ]
-        assert len(offenders) == 25, offenders
+        assert len(offenders) == 26, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
