@@ -1088,12 +1088,20 @@ def tail_text(text: str, max_chars: int) -> str:
         nxt = text[pos]
         prev = text[pos - 1] if pos else ""
         if "\U0001f1e6" <= nxt <= "\U0001f1ff":
+            if dropped_ri:
+                # The indicator dropped just before completed a pair
+                # whose first half was cut off, so this one starts a
+                # new pair: keep it with its partner when that partner
+                # is in the kept range (a whole flag), else drop the
+                # lone indicator rather than head the tail with it.
+                if pos + 1 < len(text) and "\U0001f1e6" <= text[pos + 1] <= "\U0001f1ff":
+                    break
+                dropped_ri = False
+                pos += 1
+                continue
             # Partial when it pairs with a dropped indicator (odd run
-            # before it) or completes a flag whose first half was
-            # dropped here: the whole broken flag goes.
-            if dropped_ri or (
-                prev and "\U0001f1e6" <= prev <= "\U0001f1ff" and _ri_run(text[:pos]) % 2 == 1
-            ):
+            # before it): the second half of a cut flag goes.
+            if prev and "\U0001f1e6" <= prev <= "\U0001f1ff" and _ri_run(text[:pos]) % 2 == 1:
                 dropped_ri = True
                 pos += 1
                 continue
@@ -4078,7 +4086,7 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
 #: shell quoting (``-DSTR=\"hi\"``, ``\'``, ``\$``, `` \` ``), ``\\`` and
 #: an escaped space or tab. A backslash before anything else is a Windows
 #: path separator and stays.
-_UNQUOTED_ESCAPED = frozenset("\\ \t\"'$`")
+_UNQUOTED_ESCAPED = frozenset("\\ \t\"'$`#")
 
 
 def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) -> list[str]:

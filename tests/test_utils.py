@@ -931,6 +931,16 @@ class TestSafeShlexSplit:
 
         assert safe_shlex_split(command) == shlex.split(command)
 
+    def test_escaped_hash_is_not_a_comment(self) -> None:
+        from rebrew.utils import safe_shlex_split
+
+        # shlex.split(comments=True) parity: an escaped hash is a
+        # literal in the token, not a comment start; an escaped
+        # backslash before a hash still opens the comment.
+        assert safe_shlex_split(r"a\#b", comments=True) == ["a#b"]
+        assert safe_shlex_split(r"a\#b") == ["a#b"]
+        assert safe_shlex_split(r"a\\#b", comments=True) == ["a\\"]
+
     def test_relative_windows_path_keeps_separators(self) -> None:
         from rebrew.utils import safe_shlex_split
 
@@ -3153,6 +3163,16 @@ class TestTailText:
         assert tail_text(text, 12) == "y" * 10
         complete = "xxx\U0001f1e6\U0001f1e7" + "y" * 10
         assert tail_text(complete, 12) == "\U0001f1e6\U0001f1e7" + "y" * 10
+
+    def test_completed_flag_after_partial_pair_kept(self) -> None:
+        from rebrew.utils import tail_text
+
+        # Two complete flags: a tail opening on the first flag's second
+        # indicator drops only that indicator; the second flag is a
+        # whole cluster inside the kept range and must survive.
+        flags = "\U0001f1fa\U0001f1f8\U0001f1e8\U0001f1e6"
+        assert tail_text(flags, 3) == "\U0001f1e8\U0001f1e6"
+        assert tail_text(flags + "x", 4) == "\U0001f1e8\U0001f1e6x"
 
 
 class TestStripBidiFormat:
