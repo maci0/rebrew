@@ -2036,30 +2036,38 @@ def generate_stubs(
 # --- build integration ---------------------------------------------------------
 
 
-def _defined_symbols(text: str) -> set[str]:
-    """Names this stub TU defines (functions and file-scope data definitions)."""
+def _defined_symbols(text: str, extern_vars: typing.Any = None) -> set[str]:
+    """Names this stub TU defines (functions and file-scope data definitions).
+
+    *extern_vars* shares a caller's already-parsed extern walk; computing
+    it here would re-parse *text* (the function_filter keeps
+    find_extern_variables off its memo).
+    """
     from rebrew.c_syntax.parser import find_c_function_definitions
 
     funcs = {name for name, _line in find_c_function_definitions(text)}
-    data_vars = {
-        v.name
-        for v in find_extern_variables(
+    if extern_vars is None:
+        extern_vars = find_extern_variables(
             text, include_definitions=True, function_filter=lambda _line: False
         )
-        if v.is_definition
-    }
+    data_vars = {v.name for v in extern_vars if v.is_definition}
     return funcs | data_vars
 
 
-def _data_definition_texts(text: str) -> dict[str, str]:
-    """Map each file-scope data definition name in *text* to its declaration text."""
+def _data_definition_texts(
+    text: str, extern_vars: typing.Any = None
+) -> dict[str, str]:
+    """Map each file-scope data definition name in *text* to its declaration text.
 
-    return {
-        v.name: v.declaration
-        for v in find_extern_variables(
+    *extern_vars* shares a caller's already-parsed extern walk (see
+    :func:`_defined_symbols`).
+    """
+    if extern_vars is None:
+        extern_vars = find_extern_variables(
             text, include_definitions=True, function_filter=lambda _line: False
         )
-        if v.is_definition and v.declaration
+    return {
+        v.name: v.declaration for v in extern_vars if v.is_definition and v.declaration
     }
 
 
@@ -2626,8 +2634,14 @@ def main(
                         if resolved_row != target_resolved:
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
-                defined = _defined_symbols(content)
-                existing_definitions = _data_definition_texts(content)
+                # One extern walk serves both: _defined_symbols and
+                # _data_definition_texts each re-parsed *content* (the
+                # function_filter keeps find_extern_variables off its memo).
+                _content_vars = find_extern_variables(
+                    content, include_definitions=True, function_filter=lambda _line: False
+                )
+                defined = _defined_symbols(content, _content_vars)
+                existing_definitions = _data_definition_texts(content, _content_vars)
                 # Accumulate suffixes, join once after the loop: ``content +=``
                 # per symbol recopied the whole stub file each time.
                 suffix_parts = [content]

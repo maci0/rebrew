@@ -1,5 +1,6 @@
 """Metadata store, path identity, data extent, provenance, type, and scaffold lint rules."""
 
+import functools
 import logging
 import re
 from collections import Counter
@@ -1265,6 +1266,13 @@ def check_W036_stray_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
 
 def type_spelling(text: str) -> str:
     """*text* with whitespace collapsed and dropped beside punctuation."""
+    # Spellings repeat per row and per source extent; memoize the reduction
+    # so a store-wide lint pays it once per distinct type text.
+    return _type_spelling(text)
+
+
+@functools.lru_cache(maxsize=4096)
+def _type_spelling(text: str) -> str:
     return _TYPE_SPELLING_RE.sub(r"\1", " ".join(text.split()))
 
 
@@ -1390,30 +1398,44 @@ def check_W037_data_definition(
         if extern_variables is not None
         else find_extern_variables(text, include_definitions=True)
     )
-    vars_by_name: dict[str, list[Any]] = {}
     defined: set[str] = set()
     for var in variables:
-        vars_by_name.setdefault(var.name, []).append(var)
         if var.is_definition:
             defined.add(var.name)
     arch = str(getattr(cfg, "arch", "") or "x86_32")
 
+    # Pre-partition declarations once: source_extent runs per data row (and
+    # per tile), re-matching ``extern`` and re-deriving spellings each call.
+    definitions_by_name: dict[str, list[Any]] = {}
+    externs_by_name: dict[str, list[Any]] = {}
+    for var in variables:
+        bucket = externs_by_name if _EXTERN_DECL_RE.match(var.declaration) else definitions_by_name
+        bucket.setdefault(var.name, []).append(var)
+
+    extent_cache: dict[tuple[str, bool], tuple[str, int, int] | None] = {}
+
     def source_extent(name: str, *, span: bool) -> tuple[str, int, int] | None:
         """``(type, bytes, line)`` of *name*'s definition (or span view) here."""
-        named = vars_by_name.get(name, ())
-        externs = [v for v in named if _EXTERN_DECL_RE.match(v.declaration)]
+        cache_key = (name, span)
+        if cache_key in extent_cache:
+            return extent_cache[cache_key]
+        externs = externs_by_name.get(name, [])
         if name in defined:
-            candidates = [v for v in named if v not in externs] or externs
+            candidates = definitions_by_name.get(name) or externs
         elif span:
             candidates = externs
         else:
+            extent_cache[cache_key] = None
             return None
         spellings = {type_spelling(v.type_str) for v in candidates}
         if len(spellings) != 1:
+            extent_cache[cache_key] = None
             return None
         source_type = spellings.pop()
         size = data_symbol_size({"type": source_type}, arch=arch)
-        return (source_type, size, candidates[0].line) if size else None
+        result = (source_type, size, candidates[0].line) if size else None
+        extent_cache[cache_key] = result
+        return result
 
     pieces: dict[tuple[str, str], list[tuple[int, str]]] = {}
     for module, va, entry in rows:
