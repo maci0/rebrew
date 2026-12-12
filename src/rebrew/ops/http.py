@@ -1550,7 +1550,11 @@ class OpsHandler(BaseHTTPRequestHandler):
             REPLY_HEADERS_VAR.reset(replied)
             PROGRESS_VAR.reset(progress)
             CANCELLATION_VAR.reset(token)
-            watcher.join()
+            # Bounded: the watcher polls ``answered`` every
+            # CANCEL_POLL_SECONDS, so it exits promptly once set; an unbounded
+            # join here would park the reply (and the handler thread) forever
+            # if the watcher ever wedged in ``_caller_gone``.
+            watcher.join(timeout=2 * CANCEL_POLL_SECONDS + 1)
         if stream is not None and stream.started:
             stream.finish(status, reply, headers)
         else:

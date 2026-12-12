@@ -1030,15 +1030,18 @@ def _preserve_overwrite(cfg: ProjectConfig, filepath: Path) -> Path | None:
     and the generated skeleton does not carry any of it.  The copy lands in
     the same ``.rebrew/source-backups/`` the in-place sweeps use, and the
     caller prints its path: a recovery copy nothing names is not a recovery
-    path.  ``None`` when there was nothing to preserve or the copy failed.
+    path.  ``None`` when there was nothing to preserve.  A file that exists
+    but cannot be read or copied raises ``OSError`` instead: returning
+    ``None`` there would let the caller overwrite hand-written work it never
+    saw, with no recovery copy (the append-replace caller already refused
+    on ``None``; the batch and single-file callers must refuse too).
     """
     if not filepath.is_file():
         return None
     try:
         text, encoding = read_source_text(filepath)
     except OSError as exc:
-        logger.warning("could not read %s before overwriting it: %s", filepath, exc)
-        return None
+        raise OSError(f"could not read {filepath} before overwriting it: {exc}") from exc
     with source_backup(
         filepath,
         text,
@@ -1047,6 +1050,10 @@ def _preserve_overwrite(cfg: ProjectConfig, filepath: Path) -> Path | None:
         label="pre-skeleton",
         keep=True,
     ) as backup_path:
+        if backup_path is None:
+            raise OSError(
+                f"could not back up {filepath} before overwriting it; refusing to overwrite"
+            )
         return backup_path
 
 
@@ -1216,7 +1223,14 @@ def _run_batch_mode(
                         f"[yellow]SKIP[/] {untrusted_ident(rel_display_path(filepath, root))} (already exists)"
                     )
                     continue
-                backup = _preserve_overwrite(cfg, filepath)
+                try:
+                    backup = _preserve_overwrite(cfg, filepath)
+                except OSError as exc:
+                    error_exit(
+                        f"Could not preserve {rel_display_path(filepath, root)} before "
+                        f"overwriting it; refusing to discard the existing source: {exc}",
+                        json_mode=json_output,
+                    )
                 atomic_write_text(filepath, content, encoding="utf-8")
                 rows.append(
                     _skeleton_metadata_row(
@@ -1549,7 +1563,13 @@ def _run_append_mode(
                     json_mode=json_output,
                 )
             if existing is not None:
-                overwrite_backup = _preserve_overwrite(cfg, append_path)
+                try:
+                    overwrite_backup = _preserve_overwrite(cfg, append_path)
+                except OSError as exc:
+                    error_exit(
+                        f"Could not preserve the existing source; nothing was written: {exc}",
+                        json_mode=json_output,
+                    )
                 if overwrite_backup is None:
                     error_exit(
                         "Could not preserve the existing source; nothing was written",
@@ -1720,7 +1740,13 @@ def _run_single_va_mode(
         with _project_source_lock(cfg):
             if _refuse_or_present_existing():
                 return
-            overwrite_backup = _preserve_overwrite(cfg, filepath_val)
+            try:
+                overwrite_backup = _preserve_overwrite(cfg, filepath_val)
+            except OSError as exc:
+                error_exit(
+                    f"Could not preserve the existing source; nothing was written: {exc}",
+                    json_mode=json_output,
+                )
             atomic_write_text(filepath_val, content_val, encoding="utf-8")
             _write_skeleton_metadata(
                 cfg,
