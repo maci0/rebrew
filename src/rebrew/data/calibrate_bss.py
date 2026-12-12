@@ -38,6 +38,7 @@ lazy from rebrew.utils import (
     read_source_text,
     run_process_group,
     safe_shlex_split,
+    tail_text,
 )
 lazy from rebrew.workspace import walk_up_to_root
 
@@ -154,7 +155,9 @@ def read_data_vs(path: Path) -> int:
 
 def _tail_stderr(exc: subprocess.CalledProcessError) -> str:
     """Return the last 400 chars of a subprocess error's stderr."""
-    return exc.stderr.decode("utf-8", errors="replace")[-400:].strip() if exc.stderr else ""
+    return (
+        tail_text(exc.stderr.decode("utf-8", errors="replace"), 400).strip() if exc.stderr else ""
+    )
 
 
 @app.callback(invoke_without_command=True)

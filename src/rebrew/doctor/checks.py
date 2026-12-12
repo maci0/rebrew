@@ -508,13 +508,15 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                     # A wine/wibo that exits nonzero on a bare CL.EXE proved
                     # nothing reachable; reporting OK hid a broken runner
                     # until the first real compile failed elsewhere.
-                    from rebrew.utils import untrusted_literal
+                    from rebrew.utils import tail_text, untrusted_literal
 
                     raw_detail = smoke.stderr or smoke.stdout or b""
                     detail = (
-                        untrusted_literal(raw_detail)[-400:]
+                        tail_text(untrusted_literal(raw_detail), 400)
                         if isinstance(raw_detail, str)
-                        else untrusted_literal(raw_detail.decode("utf-8", errors="replace"))[-400:]
+                        else tail_text(
+                            untrusted_literal(raw_detail.decode("utf-8", errors="replace")), 400
+                        )
                     ).strip()
                     return CheckResult(
                         name="Compiler",

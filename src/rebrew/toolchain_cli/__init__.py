@@ -61,6 +61,7 @@ lazy from rebrew.utils import (
     remove_tree,
     run_process_group,
     sha256_file,
+    tail_text,
     untrusted_ident,
     untrusted_text,
     xdg_cache_home,
@@ -728,7 +729,7 @@ def smoke_cmd(
                     results[tool] = f"FAIL (could not run {spec.image}: {exc})"
                     infra_ok = False
                     continue
-                detail = (r.stdout + r.stderr)[-120:].strip()
+                detail = tail_text(r.stdout + r.stderr, 120).strip()
                 if r.returncode:
                     results[tool] = f"FAIL (compile exited {r.returncode}: {detail})"
                     infra_ok = False
@@ -743,9 +744,9 @@ def smoke_cmd(
 
                 try:
                     rr = run_toolchain(spec, flags, workdir=workdir, timeout=smoke.SMOKE_TIMEOUT_S)
-                    detail = (rr.stdout + rr.stderr)[-120:].strip()
+                    detail = tail_text(rr.stdout + rr.stderr, 120).strip()
                 except ToolchainError as exc:
-                    results[tool] = "FAIL (" + str(exc)[-120:] + ")"
+                    results[tool] = "FAIL (" + tail_text(str(exc), 120) + ")"
                     infra_ok = False
                     continue
             if not obj.exists():

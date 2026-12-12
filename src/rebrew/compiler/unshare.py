@@ -46,6 +46,7 @@ lazy from rebrew.utils import (
     process_env_snapshot,
     run_process_group,
     sha256_file,
+    tail_text,
 )
 
 __all__ = [
@@ -252,7 +253,7 @@ def _command(
 
 def _require_success(result: subprocess.CompletedProcess[str], what: str) -> None:
     if result.returncode:
-        raise UnshareError(f"{what}: {(result.stderr or result.stdout).strip()[-2000:]}")
+        raise UnshareError(f"{what}: {tail_text((result.stderr or result.stdout).strip(), 2000)}")
 
 
 def _helper(root: Path) -> Path:

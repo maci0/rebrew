@@ -18,6 +18,7 @@ lazy from rebrew.utils import (
     run_process_group,
     sha256_file,
     split_source_lines,
+    truncate_text,
     try_parse_int,
 )
 
@@ -227,7 +228,7 @@ def apply_verified_rewrite(
                     raise ValueError("linked-image check timed out") from exc
                 if result.returncode:
                     detail = (result.stderr or result.stdout).strip().splitlines()
-                    suffix = f": {detail[-1][:300]}" if detail else ""
+                    suffix = f": {truncate_text(detail[-1], 300)}" if detail else ""
                     raise ValueError(
                         f"linked-image check failed (exit {result.returncode}){suffix}"
                     )

@@ -604,7 +604,7 @@ def ghidra_outage(exc: Exception) -> OpsError:
         "%s ghidra endpoint failed trace_id=%s: %s",
         request_id(),
         trace_id(),
-        escape_log_text(str(exc))[:200],
+        truncate_text(escape_log_text(str(exc)), 200),
     )
     return OpsError(
         "decompiler 'ghidra' is unavailable: the configured Ghidra endpoint did not answer",

@@ -379,7 +379,9 @@ def _post_mcp_tool(
             # personal data (email, URL query/userinfo, home path) before
             # export, as the retained-log path does.
             opened.fail(
-                redact_log_personal_data(result[1])[:200] if result[1] else "mcp tool failed"
+                truncate_text(redact_log_personal_data(result[1]), 200)
+                if result[1]
+                else "mcp tool failed"
             )
         return result
 

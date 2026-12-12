@@ -45,6 +45,7 @@ lazy from rebrew.utils import (
     run_process_group,
     safe_shlex_split,
     split_source_lines,
+    truncate_text,
 )
 lazy from rebrew.workspace import read_config, targets_table
 
@@ -182,7 +183,9 @@ def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str,
         errors="replace",
     )
     if run.returncode not in (0, 1):
-        raise ValueError(f"native comparison exited {run.returncode}: {run.stderr.strip()[:300]}")
+        raise ValueError(
+            f"native comparison exited {run.returncode}: {truncate_text(run.stderr.strip(), 300)}"
+        )
     payload = json.loads(run.stdout)
     if not isinstance(payload, dict):
         raise ValueError("native comparison returned no result rows")

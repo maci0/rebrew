@@ -43,6 +43,7 @@ lazy from rebrew.utils import (
     link_command_template,
     run_process_group,
     safe_shlex_split,
+    tail_text,
     truncate_text,
     untrusted_ident,
 )
@@ -260,7 +261,7 @@ def main(
                 results.append(_failed(f"link timed out after 300s: {cmd}"))
                 continue
             if not out.exists():
-                results.append(_failed((proc.stderr or "")[-400:]))
+                results.append(_failed(tail_text(proc.stderr or "", 400)))
                 continue
             try:
                 fields = _read_fields(out)

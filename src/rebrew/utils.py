@@ -1030,6 +1030,89 @@ def truncate_text(text: str, max_chars: int) -> str:
     return cut
 
 
+def tail_text(text: str, max_chars: int) -> str:
+    """Last *max_chars* code points of *text*, without heading a split cluster.
+
+    The tail counterpart ``truncate_text`` gives heads: a slice such as
+    ``text[-400:]`` can start inside a grapheme cluster, leaving a leading
+    combining mark (``"e\\u0301" + "x"*399`` tails to ``"\\u0301xxx…"``), a
+    lone regional indicator, or a ZWJ at the head.  Drop the partial
+    cluster at the head: leading code points that continue a cluster
+    (combining marks, ZWJ/ZWNJ, variation selectors, skin tones, tag
+    characters, Hangul V/T jamo, a regional indicator, the LF of a split
+    CRLF) come off with any cluster they head into the kept range.  A
+    non-positive *max_chars* yields the empty string, matching
+    :func:`truncate_text`.
+    """
+    if max_chars <= 0:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    cut_start = len(text) - max_chars
+    # The dropped prefix decides whether the head continues a cluster:
+    # a regional indicator is only partial when an odd run precedes it
+    # (flags pair from the run's start), and an LF is partial only after
+    # a CR.  Walk forward from the cut while the kept head still joins
+    # the dropped cluster; each step re-checks the new head plainly.
+    pos = cut_start
+    dropped_ri = False
+    while pos < len(text):
+        nxt = text[pos]
+        prev = text[pos - 1] if pos else ""
+        if "\U0001f1e6" <= nxt <= "\U0001f1ff":
+            # Partial when it pairs with a dropped indicator (odd run
+            # before it) or completes a flag whose first half was
+            # dropped here: the whole broken flag goes.
+            if dropped_ri or (
+                prev and "\U0001f1e6" <= prev <= "\U0001f1ff" and _ri_run(text[:pos]) % 2 == 1
+            ):
+                dropped_ri = True
+                pos += 1
+                continue
+            break
+        dropped_ri = False
+        if nxt == "\n" and prev == "\r":
+            pos += 1
+            continue
+        if start_continues_cluster(prev, nxt, text[:pos]):
+            pos += 1
+            # A ZWJ joins the next emoji into the same cluster, so a
+            # head dropped through a ZWJ takes that emoji with it.
+            if nxt == "\u200d" and pos < len(text) and not text[pos].isascii():
+                pos += 1
+                while pos < len(text) and start_continues_cluster(
+                    text[pos - 1], text[pos], text[:pos]
+                ):
+                    pos += 1
+            continue
+        break
+    return text[pos:]
+
+
+def start_continues_cluster(prev: str, nxt: str, before: str) -> bool:
+    """Whether *nxt* continues the grapheme cluster ending *before*.
+
+    Mirrors the continuation checks in :func:`truncate_text`: combining
+    marks, ZWJ/ZWNJ, variation selectors, skin tones, tag characters,
+    Hangul Jamo V/T, a Prepend head, an Indic conjunct after a linker,
+    and the LF of a CRLF pair.
+    """
+    if not prev:
+        return False
+    return (
+        prev == "\u200d"
+        or unicodedata.category(nxt) in ("Mn", "Mc", "Me")
+        or nxt in {"\u200c", "\u200d"}
+        or "\ufe00" <= nxt <= "\ufe0f"
+        or "\U0001f3fb" <= nxt <= "\U0001f3ff"
+        or "\U000e0020" <= nxt <= "\U000e007f"
+        or _hangul_continues(prev, nxt)
+        or any(lo <= ord(prev) <= hi for lo, hi in _PREPEND_RANGES)
+        or _indic_conjunct_continues(before, nxt)
+        or (prev == "\r" and nxt == "\n")
+    )
+
+
 #: Grapheme-cluster Prepend code points (UAX #29 GB9b): no break after
 #: one. Category misses them (Cf, or Lo for meat signs), so they are
 #: listed by range. The set is the stable core: Arabic number signs,
@@ -4543,7 +4626,9 @@ def retry_log_detail(exc: BaseException) -> str:
     warning has to redact the API key out of the text first. Personal data in
     the message (emails, URL queries, home paths) is redacted before the cut.
     """
-    return untrusted_literal(redact_log_personal_data(str(exc)))[:RETRY_LOG_MESSAGE_CHARS]
+    return truncate_text(
+        untrusted_literal(redact_log_personal_data(str(exc))), RETRY_LOG_MESSAGE_CHARS
+    )
 
 
 #: Connect-stage ``httpx`` failures: the request never reached the server, so

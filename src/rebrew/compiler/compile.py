@@ -219,6 +219,8 @@ lazy from rebrew.utils import (
     resolved_path,
     safe_shlex_split,
     split_source_lines,
+    tail_text,
+    truncate_text,
     try_parse_int,
 )
 lazy from rebrew.workspace.config import config_path
@@ -289,7 +291,7 @@ def compiler_error_excerpt(err: str, limit: int = 200) -> str:
         total += extra
     if kept:
         return "\n".join(reversed(kept))
-    return chosen[-1][-limit:]
+    return tail_text(chosen[-1], limit)
 
 
 # Wine prefixes configured with "Emulate a virtual desktop" (winecfg) pop a
@@ -2822,7 +2824,10 @@ def compile_to_obj(
                 return _not_run(
                     backend_errors,
                     f"the toolchain did not run the compile (exit {tr.returncode}): "
-                    + (wrapper[:300] or f"it produced no object ({obj_name}) and no output"),
+                    + (
+                        truncate_text(wrapper, 300)
+                        or f"it produced no object ({obj_name}) and no output"
+                    ),
                     kind="invocation",
                     name=active,
                     retryable=True,

@@ -49,6 +49,7 @@ lazy from rebrew.utils import (
     resolved_path,
     run_process_group,
     safe_shlex_split,
+    truncate_text,
     try_parse_int,
 )
 
@@ -974,9 +975,12 @@ def build_candidate(
         map_path = workdir / map_name
 
         if r.returncode != 0 or not exe_path.exists() or not map_path.exists():
-            err_output = _filter_wine_stderr(
-                (r.stdout + b"\n" + r.stderr).decode("utf-8", errors="replace")
-            )[:400]
+            err_output = truncate_text(
+                _filter_wine_stderr(
+                    (r.stdout + b"\n" + r.stderr).decode("utf-8", errors="replace")
+                ),
+                400,
+            )
             return BuildResult(ok=False, error_msg=err_output)
 
         # The linker writes the MAP in its own codepage; UTF-8 with
@@ -1180,7 +1184,7 @@ def flag_sweep(
         if res.error_msg:
             with _compile_errors_lock:
                 if len(_compile_errors) < 3:
-                    _compile_errors.append(res.error_msg.strip()[:300])
+                    _compile_errors.append(truncate_text(res.error_msg.strip(), 300))
         return float("inf"), flags
 
     with interruptible_pool(n_jobs) as executor:

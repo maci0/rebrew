@@ -3014,6 +3014,47 @@ class TestTruncateText:
         assert truncate_text(flag3, 4) == flag3
 
 
+class TestTailText:
+    """Raw text tails must not open inside a grapheme cluster."""
+
+    def test_nonpositive_and_short_text(self) -> None:
+        from rebrew.utils import tail_text
+
+        assert tail_text("abc", 0) == ""
+        assert tail_text("abc", -1) == ""
+        assert tail_text("abc", 3) == "abc"
+        assert tail_text("", 5) == ""
+
+    def test_leading_combining_mark_dropped(self) -> None:
+        from rebrew.utils import tail_text
+
+        # The raw tail starts with U+0301, the mark of the cut-off "e".
+        assert tail_text("e\u0301" + "x" * 399, 400) == "x" * 399
+
+    def test_crlf_split_drops_lone_lf(self) -> None:
+        from rebrew.utils import tail_text
+
+        assert tail_text("ab\r\ncd", 3) == "cd"
+        assert tail_text("ab\r\ncd", 4) == "\r\ncd"
+
+    def test_zwj_sequence_head_dropped_whole(self) -> None:
+        from rebrew.utils import tail_text
+
+        family = "\U0001f468\u200d\U0001f469x"
+        assert tail_text(family, 2) == "x"
+        assert tail_text(family, 4) == family
+
+    def test_partial_flag_dropped_whole(self) -> None:
+        from rebrew.utils import tail_text
+
+        text = "xxx\U0001f1e6\U0001f1e7\U0001f1e8" + "y" * 10
+        # Tail of 12 opens on the flag second indicator; the broken
+        # flag must not leave its lone third indicator at the head.
+        assert tail_text(text, 12) == "y" * 10
+        complete = "xxx\U0001f1e6\U0001f1e7" + "y" * 10
+        assert tail_text(complete, 12) == "\U0001f1e6\U0001f1e7" + "y" * 10
+
+
 class TestStripBidiFormat:
     """Invisible reordering characters must not reach a status column or DOM."""
 
@@ -3589,6 +3630,12 @@ class TestRetryLogDetail:
         assert "token=x" not in line
         assert "/home/alice" not in line
         assert "[redacted-email]" in line
+
+    def test_cut_inside_combining_sequence_backs_off(self) -> None:
+        # 299 x + e + combining mark: a raw [:300] slice would leave the
+        # bare "e"; the grapheme-safe cut drops the whole cluster.
+        line = retry_log_detail(RuntimeError("x" * 299 + "e\u0301" + "y" * 50))
+        assert line == "x" * 299
 
 
 class TestRedactLogPersonalData:

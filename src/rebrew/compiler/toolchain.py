@@ -78,6 +78,7 @@ lazy from rebrew.utils import (
     fold_ident,
     process_env_snapshot,
     run_process_group,
+    tail_text,
 )
 
 _RUN_TIMEOUT = 300
@@ -1300,7 +1301,7 @@ def _retag_image(src: str, dst: str) -> None:
         ) from exc
     if r.returncode != 0:
         raise ToolchainError(
-            f"docker tag {src} -> {dst} failed: {r.stderr[-300:]}",
+            f"docker tag {src} -> {dst} failed: {tail_text(r.stderr, 300)}",
             kind="docker",
         )
 
@@ -2522,7 +2523,7 @@ def pull_toolchain(name: str, timeout: int = 1200) -> tuple[str, bool]:
             ) from exc
         if r.returncode != 0:
             raise ToolchainError(
-                f"{container_runtime()} pull {spec.image} failed: {r.stderr[-400:]}.  "
+                f"{container_runtime()} pull {spec.image} failed: {tail_text(r.stderr, 400)}.  "
                 f"rebrew images are BUILT from pinned sources, not pushed to a "
                 f"registry — run `rebrew toolchain build {name}` instead",
                 kind="invocation",

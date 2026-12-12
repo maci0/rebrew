@@ -53,6 +53,7 @@ lazy from rebrew.utils import (
     process_env_snapshot,
     run_process_group,
     sha256_file,
+    tail_text,
     truncate_text,
     untrusted_literal,
 )
@@ -317,7 +318,7 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
     if result.returncode != 0:
         warnings.warn(
             f"{tool} exited {result.returncode} analyzing {binary.name}: "
-            f"{result.stderr.strip()[-500:]}",
+            f"{tail_text(result.stderr.strip(), 500)}",
             stacklevel=3,
         )
         _re_remove_project_dir(proj_dir)
@@ -1511,7 +1512,10 @@ def _plugin_loaded(tool: str, command: str) -> bool:
         result = _run_capture([tool, "-qc", f"{command}?", "--"], timeout=_PROBE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning(
-            "%s plugin probe for %s failed: %s", tool, command, untrusted_literal(str(exc))[:200]
+            "%s plugin probe for %s failed: %s",
+            tool,
+            command,
+            truncate_text(untrusted_literal(str(exc)), 200),
         )
         return False
     return command in Text.from_ansi(result.stdout or "").plain
@@ -1526,7 +1530,10 @@ def _ghidra_answers(endpoint: str) -> bool:
             session = ghidra.init_mcp_session(client, endpoint)
             ghidra.end_mcp_session(client, endpoint, session)
     except (ghidra.McpError, httpx.HTTPError, OSError) as exc:
-        logger.warning("Ghidra MCP endpoint did not answer: %s", untrusted_literal(str(exc))[:200])
+        logger.warning(
+            "Ghidra MCP endpoint did not answer: %s",
+            truncate_text(untrusted_literal(str(exc)), 200),
+        )
         return False
     return True
 

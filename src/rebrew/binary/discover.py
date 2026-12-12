@@ -73,6 +73,7 @@ lazy from rebrew.utils import (
     file_lock,
     read_json_text,
     run_process_group,
+    truncate_text,
     try_parse_int,
 )
 
@@ -171,7 +172,9 @@ def _rizin_functions(binary: Path, cmds: list[str]) -> list[tuple[int, int, str]
         logger.warning("rizin %s timed out after 300s on %s", cmds, binary)
         return []
     if r.returncode != 0:
-        logger.debug("rizin %s failed (rc=%d): %s", cmds, r.returncode, r.stderr[:500])
+        logger.debug(
+            "rizin %s failed (rc=%d): %s", cmds, r.returncode, truncate_text(r.stderr or "", 500)
+        )
         return []
     return parse_rizin_afl(r.stdout)
 

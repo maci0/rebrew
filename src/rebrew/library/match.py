@@ -87,6 +87,7 @@ lazy from rebrew.utils import (
     read_json_text,
     run_process_group,
     sha256_file,
+    tail_text,
 )
 lazy from rebrew.workspace.config import config_path
 
@@ -1160,7 +1161,7 @@ def _stock_image_id(runtime: str, image: str) -> str | None:
     # A refused/absent image id decides nothing: callers fall back to
     # structural validity alone, so say the digest proof was skipped
     # instead of returning the same None as "identity unknown".
-    detail = (result.stderr or "").strip()[-120:]
+    detail = tail_text((result.stderr or "").strip(), 120)
     logging.getLogger(__name__).warning(
         "cannot read image id for %s via %s (digest proof skipped, deciding on structure alone): %s %s",
         image,

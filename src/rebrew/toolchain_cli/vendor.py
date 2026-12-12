@@ -14,7 +14,7 @@ lazy import tenacity
 
 lazy from rebrew.cli import error_exit
 lazy from rebrew.compiler.toolchain import ToolchainError
-lazy from rebrew.utils import fold_host, remove_tree
+lazy from rebrew.utils import fold_host, remove_tree, tail_text
 
 __all__ = [
     "DOWNLOAD_REDIRECT_LIMIT",
@@ -273,7 +273,7 @@ def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
             f"7z not available to list {archive.name}: {exc}", kind="missing"
         ) from exc
     if listed.returncode != 0:
-        detail = (listed.stderr or listed.stdout or "").strip()[-500:]
+        detail = tail_text((listed.stderr or listed.stdout or "").strip(), 500)
         raise ToolchainError(f"7z could not list {archive.name}: {detail}", kind="invocation")
     validate_7z_listing(listed.stdout or "", dest_root, archive)
     try:
@@ -294,7 +294,7 @@ def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
             f"7z not available to extract {archive.name}: {exc}", kind="missing"
         ) from exc
     if done.returncode != 0:
-        detail = (done.stderr or done.stdout or "").strip()[-500:]
+        detail = tail_text((done.stderr or done.stdout or "").strip(), 500)
         raise ToolchainError(f"7z could not extract {archive.name}: {detail}", kind="invocation")
 
 

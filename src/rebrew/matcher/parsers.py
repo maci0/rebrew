@@ -540,7 +540,7 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
     # Prefer the vendored (pinned, checkout-only) objconv over PATH: it is
     # byte-reproducible and carries the 16-bit OMF fix; a system one may be
     # any version.
-    from rebrew.utils import argv_operand, find_install_tool, run_process_group
+    from rebrew.utils import argv_operand, find_install_tool, run_process_group, tail_text
 
     path_objconv = shutil.which("objconv")
     objconv: Path | None = find_install_tool("tools/objconv/objconv") or (
@@ -568,7 +568,7 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
     # output (a real COFF object has at least the 20-byte file header).
     out = Path(out_path)
     if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
-        raise ValueError(f"objconv failed to convert OMF {obj_path}: {r.stderr[-300:]}")
+        raise ValueError(f"objconv failed to convert OMF {obj_path}: {tail_text(r.stderr, 300)}")
 
 
 # ---------------------------------------------------------------------------

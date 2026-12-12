@@ -74,6 +74,7 @@ lazy from rebrew.utils import (
     container_runtime,
     file_lock,
     run_process_group,
+    tail_text,
 )
 lazy from rebrew.workspace import walk_up_to_root
 
@@ -475,7 +476,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
         if r.returncode != 0:
             # A half-initialized prefix makes every later compile fail with
             # confusing wine errors; fail here where the cause is visible.
-            stderr = r.stderr.decode("utf-8", errors="replace")[-400:].strip()
+            stderr = tail_text(r.stderr.decode("utf-8", errors="replace"), 400).strip()
             error_exit(f"wineprefix init failed (rc={r.returncode}) at {prefix}: {stderr}")
         # Stamp the initialized prefix while the lock is still held, so the
         # two guards above actually mean "exactly once".  Without it every

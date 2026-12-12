@@ -44,6 +44,7 @@ from rebrew.utils import (
     read_json_text,
     read_source_text,
     read_toml_text,
+    truncate_text,
 )
 lazy from rebrew.cli import (
     EXIT_OK,
@@ -942,7 +943,7 @@ def main(
             ["--target", target_name, "--binary", bin_filename, "--toolchain", toolchain],
         )
         if init_result.exit_code != 0:
-            msg = f"rebrew init failed: {init_result.output[:300]}"
+            msg = f"rebrew init failed: {truncate_text(init_result.output, 300)}"
             error_exit(msg, json_mode=json_output)
 
     project = Path()

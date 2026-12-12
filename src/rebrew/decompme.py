@@ -79,6 +79,7 @@ lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
     close_response,
+    decode_http_body,
     filename_component,
     never_sent,
     read_capped_body,
@@ -417,11 +418,14 @@ def _post_scratch_attempt(
                 if isinstance(status_code, int) and not isinstance(status_code, bool):
                     opened.set("http.response.status_code", status_code)
                 body = read_capped_body(resp, _MAX_REPLY_BYTES)
-                text = "" if body is None else body.decode("utf-8", errors="replace")
+                # Declared charset, not a UTF-8 assumption: a windows-1252
+                # reply would otherwise decode to replacement soup and
+                # fail JSON parsing (see utils.decode_http_body).
+                text = "" if body is None else decode_http_body(body, resp.headers)
                 data: Any = None
                 if body is not None and 200 <= status_code < 300:
                     try:
-                        data = json.loads(body)
+                        data = json.loads(text)
                     except ValueError as exc:
                         raise DecompmeError(
                             f"decomp.me returned an unparseable response: {truncate_text(redact_log_personal_data(text), 200)}",
@@ -947,6 +951,7 @@ def _verify_compiler_with_span(
     api: str,
 ) -> None:
     body: bytes | None = None
+    body_headers: Any = None
     status_code: int
     registry_data: Any = None
     resp: Any = None
@@ -957,6 +962,7 @@ def _verify_compiler_with_span(
                 if isinstance(status_code, int) and not isinstance(status_code, bool):
                     opened.set("http.response.status_code", status_code)
                 body = read_capped_body(resp, _MAX_REPLY_BYTES)
+                body_headers = resp.headers
             if body is None:
                 opened.fail("registry reply too large")
                 console.print(
@@ -972,7 +978,7 @@ def _verify_compiler_with_span(
                 )
                 return
             try:
-                streamed_data: Any = json.loads(body)
+                streamed_data: Any = json.loads(decode_http_body(body, body_headers))
             except ValueError:
                 opened.fail("registry not valid JSON")
                 console.print(

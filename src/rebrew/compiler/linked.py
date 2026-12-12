@@ -30,6 +30,7 @@ lazy from rebrew.utils import (
     container_backend,
     container_runtime,
     safe_shlex_split,
+    tail_text,
 )
 
 
@@ -208,7 +209,9 @@ def _link_obj_docker(
     r = run_compiler_container(cmd, cmd[cmd.index("--name") + 1], timeout, spec)
     if r.returncode != 0 or not Path(dll_path).exists():
         err = (r.stdout + "\n" + r.stderr).strip()
-        return False, err[-400:] if err else f"LINK.EXE exited {r.returncode} with no output"
+        return False, tail_text(
+            err, 400
+        ) if err else f"LINK.EXE exited {r.returncode} with no output"
     return True, ""
 
 

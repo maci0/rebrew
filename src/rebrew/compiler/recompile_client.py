@@ -766,7 +766,11 @@ class _CappedReply:
             return self.json_data
         if self.body is None:
             raise ValueError("reply exceeded its size cap")
-        return json.loads(self.body)
+        # Honour the declared charset like ``.text`` does: ``json.loads``
+        # on raw bytes sniffs only UTF-8/16/32, so a windows-1252 reply
+        # (``b"caf\\xe9"``) raised UnicodeDecodeError where ``.text``
+        # decoded it correctly.
+        return json.loads(decode_http_body(self.body, self.headers))
 
     def error_code(self) -> str | None:
         """The ``code`` of an error body, or ``None`` when the body names none.
@@ -1757,7 +1761,7 @@ def compile_source(
                             detail = detail.replace(api_key, "[redacted]")
                         raise _answered(
                             f"recompile service returned HTTP {resp.status_code}"
-                            f"{f' ({code})' if code else ''}: {detail[:300]}",
+                            f"{f' ({code})' if code else ''}: {truncate_text(detail, 300)}",
                             rule,
                             kind="http",
                             status_code=resp.status_code,
@@ -1811,8 +1815,10 @@ def compile_source(
                         code = body.get("error_code")
                         if not isinstance(code, str) or code not in _COMPILE_FAILURES:
                             raise RecompileError(
-                                "recompile service returned a failed compile with "
-                                f"unknown error_code {code!r}"[:300],
+                                truncate_text(
+                                    f"recompile service returned a failed compile with unknown error_code {code!r}",
+                                    300,
+                                ),
                                 kind="protocol",
                                 retryable=True,
                             )
@@ -1824,7 +1830,7 @@ def compile_source(
                             # The compile may have run and kept its assembly output.
                             rule = _AnswerRule(rule.cost, "final")
                         raise _answered(
-                            f"recompile service could not compile ({code}): {failure_log[:300]}",
+                            f"recompile service could not compile ({code}): {truncate_text(failure_log, 300)}",
                             rule,
                             kind="service",
                             error_code=code,
