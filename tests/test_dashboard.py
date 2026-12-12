@@ -7439,3 +7439,8 @@ class TestStaticBrandAssets:
         assert len(lazy) == len(imgs) - 1
         assert 'fetchpriority="high"' in imgs[0]
         assert len(html.encode()) < 1_200_000
+        # Screen readers need a language and a name per image (WCAG 3.1.1,
+        # 1.1.1): the page declares English and every <img> carries alt.
+        assert '<html lang="en">' in html
+        for tag in imgs:
+            assert 'alt="' in tag, tag[:120]
