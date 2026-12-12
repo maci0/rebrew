@@ -87,6 +87,13 @@ class TestFunctionNameProblem:
             == f"longer than {MAX_FUNCTION_NAME_CHARS} characters"
         )
 
+    def test_length_boundary_counts_nfc_characters(self) -> None:
+        assert function_name_problem("e\u0301" * MAX_FUNCTION_NAME_CHARS) is None
+        assert (
+            function_name_problem("e\u0301" * (MAX_FUNCTION_NAME_CHARS + 1))
+            == f"longer than {MAX_FUNCTION_NAME_CHARS} characters"
+        )
+
     @pytest.mark.parametrize("bad", ["bad\nname", "tab\tname", "a\x7fb", "a\x85b", "a\u2028b"])
     def test_control_or_line_break_is_named(self, bad: str) -> None:
         assert function_name_problem(bad) == "with a control character or line break"

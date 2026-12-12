@@ -10,7 +10,7 @@ from dataclasses import dataclass
 lazy from collections.abc import Mapping
 lazy from typing import Any
 
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import try_parse_int, within_char_limit
 
 #: Longest function name an inventory keeps: MSVC truncates decorated names at
 #: 4,096 characters, and Ghidra refuses symbol names over 2,000.
@@ -22,7 +22,7 @@ def function_name_problem(name: str) -> str | None:
     """Why *name* cannot be a function name, or ``None`` when it can."""
     if not name:
         return None
-    if len(name) > MAX_FUNCTION_NAME_CHARS:
+    if not within_char_limit(name, MAX_FUNCTION_NAME_CHARS):
         return f"longer than {MAX_FUNCTION_NAME_CHARS} characters"
     if name.isascii() and name.isprintable():
         return None
