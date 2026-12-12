@@ -569,7 +569,7 @@ def check_E023_naked_asm(
         assembly = [code for code in code_lines if "_emit" in code]
     payloads: list[list[str]] = []
     for block in assembly:
-        for line in block.splitlines():
+        for line in split_source_lines(block):
             # C comments/strings are already stripped; ';' starts an asm comment.
             payload = line.lower().split(";", 1)[0]
             payload = payload.replace("__asm", " ").replace("_asm", " ")
@@ -993,7 +993,7 @@ def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     chunk = raw[val_node.start_byte : val_node.end_byte]
     text = chunk.decode("utf-8", errors="surrogateescape")
     if "/*" in text or "//" in text:
-        text = "\n".join(strip_all(text.splitlines()))
+        text = "\n".join(strip_all(split_source_lines(text)))
     compact = "".join(text.split())
     return compact in ("0", "{0}")
 

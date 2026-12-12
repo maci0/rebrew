@@ -6184,7 +6184,7 @@ class TestHttpCancellation:
             assert json.loads(payload)["error"] == "deadline-exceeded"
             assert _stopped(child, _STOP_SECONDS)
 
-    @pytest.mark.parametrize("value", ["0", "-1", "soon", "nan", "inf"])
+    @pytest.mark.parametrize("value", ["0", "-1", "soon", "nan", "inf", "5_0"])
     def test_a_malformed_deadline_is_refused(
         self,
         world: tuple[WorkerConfig, Path],
@@ -6200,6 +6200,38 @@ class TestHttpCancellation:
                 {"Authorization": f"Bearer {TOKEN}", "X-Rebrew-Timeout": value},
             )
             assert (status, reply["error"]) == (400, "invalid-request")
+            assert not pid_file.exists()
+
+    @pytest.mark.parametrize("value", ["\u0665", "\uff15"])
+    def test_a_unicode_digit_deadline_is_refused(
+        self,
+        world: tuple[WorkerConfig, Path],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        value: str,
+    ) -> None:
+        """Non-ASCII digits read as 5 under bare ``float()``; the strict lane refuses.
+
+        Sent as raw UTF-8 header bytes: ``http.client`` encodes header
+        values latin-1 and cannot emit U+FF15 at all.
+        """
+        with self._serving(world, tmp_path, monkeypatch) as (port, pid_file, body):
+            caller = socket.create_connection(("127.0.0.1", port), timeout=WAIT_SECONDS)
+            try:
+                caller.sendall(
+                    (
+                        f"POST /rebrew.data_list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                        f"Authorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\n"
+                        f"Content-Length: {len(body)}\r\nX-Rebrew-Timeout: {value}\r\n\r\n"
+                    ).encode()
+                    + body
+                )
+                reply = b"".join(iter(lambda: caller.recv(4096), b""))
+            finally:
+                caller.close()
+            head, _, payload = reply.partition(b"\r\n\r\n")
+            assert head.split(b"\r\n", 1)[0].split(b" ", 2)[1] == b"400"
+            assert json.loads(payload)["error"] == "invalid-request"
             assert not pid_file.exists()
 
 

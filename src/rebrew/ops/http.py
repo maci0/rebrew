@@ -72,7 +72,7 @@ lazy from rebrew import telemetry
 lazy from rebrew.errors import EXITS as _EXITS
 lazy from rebrew.utils import SECURITY_HEADERS as _SECURITY_HEADERS
 lazy from rebrew.utils import allowed_hosts_for as _shared_allowed_hosts_for
-lazy from rebrew.utils import fold_host, parse_header_q
+lazy from rebrew.utils import fold_host, parse_finite_float, parse_header_q
 lazy from rebrew.utils import local_interface_ips as _local_interface_ips_impl
 
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -1240,8 +1240,10 @@ class OpsHandler(BaseHTTPRequestHandler):
                 429,
                 {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
             )
-        given = self.headers.get("Authorization", "").encode("utf-8")
-        if not hmac.compare_digest(given, f"Bearer {server.token}".encode()):
+        given = self.headers.get("Authorization", "").encode("utf-8", errors="surrogateescape")
+        if not hmac.compare_digest(
+            given, f"Bearer {server.token}".encode("utf-8", errors="surrogateescape")
+        ):
             server._record_auth_failure(peer)
             return _reject_unauth(UNAUTHORIZED, "a valid bearer token is required", 401)
         # A success must not erase the peer's failure count: peer is the
@@ -1482,10 +1484,10 @@ class OpsHandler(BaseHTTPRequestHandler):
         cancellation = Cancellation()
         if (seconds := self.headers.get(TIMEOUT_HEADER)) is not None:
             try:
-                # float() accepts underscores ("5_0" -> 50.0); a timeout
-                # header spelling never does. Non-finite already fails the
-                # range check below (NaN fails every comparison).
-                budget = 0.0 if "_" in seconds else float(seconds)
+                # Shared strict lane: bare ``float()`` also accepts
+                # underscores ("5_0"), non-ASCII digits ("٥"), and
+                # "nan"/"inf" spellings a header timeout never means.
+                budget = parse_finite_float(seconds)
             except ValueError:
                 budget = 0.0
             if not math.isfinite(budget) or not budget > 0:

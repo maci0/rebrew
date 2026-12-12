@@ -442,7 +442,7 @@ class TestParseRejectsNegativeVaAndSize:
             assert parse_symbol_addrs(data_line + "\n") == rows
 
     def test_csv_cells_neutralize_spreadsheet_formulas(self) -> None:
-        """A leading ``=``/``+``/``-``/``@`` (after spaces/tabs) is quoted inert.
+        """A leading ``=``/``+``/``-``/``@`` (after spaces/tabs/Unicode spaces) is quoted inert.
 
         Names and callers here can be PE export strings from an untrusted
         binary; opened in a spreadsheet they must not evaluate as formulas.
@@ -451,17 +451,21 @@ class TestParseRejectsNegativeVaAndSize:
         from rebrew.symbol_addrs import format_bare_csv
         from rebrew.utils import csv_safe_cell
 
-        for name in ('=HYPERLINK("http://evil","x")', "+2+2", "-2+2", "@SUM(A1)", "  =x", "\t=x"):
+        for name in (
+            '=HYPERLINK("http://evil","x")',
+            "+2+2",
+            "-2+2",
+            "@SUM(A1)",
+            "  =x",
+            "\t=x",
+            "\u00a0=x",
+            "\u2003=x",
+            "\ufeff=x",
+            "\u200b=x",
+        ):
             assert csv_safe_cell(name).startswith("'")
             rows = [SymbolRow(va=0x1000, name=name, kind="u32", size=0x10)]
-            assert (
-                "'=" in format_bare_csv(rows)
-                or "'+" in format_bare_csv(rows)
-                or "'-" in format_bare_csv(rows)
-                or "'@" in format_bare_csv(rows)
-                or "' " in format_bare_csv(rows)
-                or "'\t" in format_bare_csv(rows)
-            )
+            assert "'" in format_bare_csv(rows)
         assert csv_safe_cell("") == ""
         assert csv_safe_cell("plain") == "plain"
         assert csv_safe_cell("a=b") == "a=b"

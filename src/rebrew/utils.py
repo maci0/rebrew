@@ -524,6 +524,12 @@ def escape_log_text(text: str) -> str:
 #: ``=``, ``+``, ``-``, ``@``, tab and CR, optionally after spaces. A name
 #: from an untrusted binary must stay inert text in a CSV cell.
 _CSV_FORMULA_PREFIXES = "=+-@\t\r"
+#: Leading characters spreadsheets also skip before a formula trigger:
+#: every Unicode ``Zs`` space (NBSP, em/en, ideographic, ...), the BOM, and
+#: the zero-width format characters a binary-derived name can carry. Excel
+#: trims NBSP/em-space before ``=`` and most parsers drop a leading BOM, so
+#: ``"\u00a0=1+1"`` evaluated where ``" =1+1"`` is quoted inert.
+_CSV_LEADING_SKIP = " \t\r\n\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000\ufeff\u200b\u200c\u200d\u2060"
 
 
 def csv_safe_cell(value: str) -> str:
@@ -537,7 +543,7 @@ def csv_safe_cell(value: str) -> str:
     numeric index) passes through unchanged.
     """
     if isinstance(value, str) and value:
-        stripped = value.lstrip(" \t\r")
+        stripped = value.lstrip(_CSV_LEADING_SKIP)
         if stripped[:1] in "=+-@" or value[:1] in "\t\r":
             return "'" + value
     return value

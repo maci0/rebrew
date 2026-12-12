@@ -281,7 +281,10 @@ def compiler_error_excerpt(err: str, limit: int = 200) -> str:
         text = err.strip()
     if len(text) <= limit:
         return text
-    lines = [ln for ln in text.splitlines() if ln.strip()]
+    # ``split_source_lines`` (``\n`` only): a diagnostic quoting a literal
+    # with U+2028/VT/FF must stay one line, not gain fabricated lines the
+    # excerpt then ranks as separate errors.
+    lines = [ln for ln in split_source_lines(text) if ln.strip()]
     errors = [ln for ln in lines if _is_compiler_error_line(ln)]
     chosen = errors or lines
     kept: list[str] = []

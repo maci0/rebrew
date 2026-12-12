@@ -130,7 +130,7 @@ def _render_skeleton(
     if convention_stub is not None and convention_stub.startswith("#ifdef REBREW_ALLOW_NAKED"):
         # Fenced naked/fallback stub: each branch needs its own body:
         # a naked function cannot contain C statements.
-        _parts = convention_stub.splitlines()
+        _parts = split_source_lines(convention_stub)
         _naked_sig, _fallback_sig = _parts[1], _parts[3]
         lines.append("#ifdef REBREW_ALLOW_NAKED\n")
         lines.append(f"{_naked_sig}\n{{\n")
@@ -573,7 +573,7 @@ def fetch_xref_context(
                 if caller_context:
                     lines.extend(
                         f" *   {c_comment_safe(ctx_line.strip())}"
-                        for ctx_line in caller_context.splitlines()
+                        for ctx_line in split_source_lines(caller_context)
                         if ctx_line.strip()
                     )
                 else:
@@ -595,7 +595,9 @@ def fetch_xref_context(
                 lines.append(
                     f" * === Caller: {c_comment_safe(caller_name)} ({caller_addr}) - decompilation ==="
                 )
-                lines.extend(f" * {c_comment_safe(dec_line)}" for dec_line in ctext.splitlines())
+                lines.extend(
+                    f" * {c_comment_safe(dec_line)}" for dec_line in split_source_lines(ctext)
+                )
                 lines.append(" *")
 
             lines.append(" * === End cross-references ===")

@@ -53,6 +53,7 @@ lazy from rebrew.utils import (
     process_env_snapshot,
     run_process_group,
     sha256_file,
+    split_source_lines,
     tail_text,
     truncate_text,
     untrusted_literal,
@@ -92,7 +93,10 @@ def _timeout_detail(exc: subprocess.TimeoutExpired, *, verb: str) -> str:
 def _clean_output(text: str) -> str | None:
     """Strip ANSI codes and trim blank leading/trailing lines."""
     text = Text.from_ansi(text).plain
-    lines = text.splitlines()
+    # ``split_source_lines`` (``\n`` only), not ``str.splitlines``: tool
+    # output carrying U+2028/U+0085/VT/FF inside a diagnostic or literal
+    # must not gain fabricated lines when rejoined below.
+    lines = split_source_lines(text)
     while lines and not lines[0].strip():
         lines.pop(0)
     while lines and not lines[-1].strip():
@@ -1050,7 +1054,10 @@ def _strip_kuna_comments(text: str) -> str:
 
     if "??" in text or "\\\n" in text or "\\\r" in text:
         return text
-    lines = [line.rstrip() for line in mask_preprocessor_comments(text).splitlines()]
+    # ``split_source_lines`` (``\n`` only): ``str.splitlines`` also breaks
+    # on VT/FF/NEL/U+2028/U+2029, which are legal inside a C literal, so
+    # the join below would rewrite one inside ``"a\u2028b"`` to a newline.
+    lines = [line.rstrip() for line in split_source_lines(mask_preprocessor_comments(text))]
     return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 

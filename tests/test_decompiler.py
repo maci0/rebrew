@@ -1147,6 +1147,24 @@ class TestKunaBackend:
         assert seed is not None
         assert '"??="' in seed
 
+    def test_kuna_seed_keeps_unicode_line_separator_inside_literal(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """U+2028 inside a C literal is content, not a line break (C ends lines at LF only).
+
+        ``str.splitlines`` also breaks on U+2028/U+0085/VT/FF, so stripping
+        annotations by split-and-join would rewrite ``"a\\u2028b"`` to a
+        two-line literal. ``split_source_lines`` keeps it one line.
+        """
+        import rebrew.decompiler as dc
+
+        text = 'int sub_401000(void)\n{\n  char *v1; // eax\n  v1 = "a\u2028b";\n  return 0;\n}\n'
+        monkeypatch.setattr(dc, "fetch_kuna", lambda b, va, root: text)
+        seed = dc.kuna_seed_source(tmp_path / "x.exe", 0x401000, tmp_path)
+        assert seed is not None
+        assert '"a\u2028b"' in seed
+        assert "// eax" not in seed
+
     def test_kuna_seed_source_none_when_fetch_fails(self, tmp_path: Path, monkeypatch) -> None:
         import rebrew.decompiler as dc
 
