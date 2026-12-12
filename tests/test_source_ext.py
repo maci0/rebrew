@@ -16,6 +16,7 @@ from rebrew.config import ProjectConfig
 from rebrew.formats.binary_loader import detect_source_language
 from rebrew.source.discovery import (
     files_with_ext,
+    fold_suffix,
     iter_headers,
     iter_library_headers,
     iter_sources,
@@ -141,6 +142,12 @@ class TestScanFiles:
         assert [p.name for p in files_with_ext(src, {".café"})] == [nfd_name]
         assert [p.name for p in iter_sources(src, cfg)] == [nfd_name]
         assert [p.name for p in iter_sources_and_headers(src, cfg)] == [nfd_name]
+
+    def test_casefold_suffix_unifies_sharp_s_ext(self) -> None:
+        # fold_suffix casefolds (not lower): a ".STRASSE" file matches a
+        # ".straße" configured ext the way fold_ident unifies the names.
+        assert fold_suffix(".STRASSE") == fold_suffix(".straße") == ".strasse"
+        assert fold_suffix(".CAFÉ") == fold_suffix(".café")
 
 
 # ---------------------------------------------------------------------------

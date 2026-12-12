@@ -308,6 +308,12 @@ class TestExportHash:
     def test_empty_table_hashes_empty_string(self) -> None:
         assert export_hash_from_pairs([]) == hashlib.sha256(b"").hexdigest()
 
+    def test_surrogateescape_name_hashes(self) -> None:
+        # A cp1252 export byte read with surrogateescape is a lone surrogate;
+        # strict UTF-8 crashed the hash. surrogatepass keeps the byte.
+        expected = hashlib.sha256("1:caf\udce9".encode("utf-8", "surrogatepass")).hexdigest()
+        assert export_hash_from_pairs([(1, "caf\udce9")]) == expected
+
     def test_mini_pe_has_no_exports(self) -> None:
         # mini_pe.exe carries no export directory, so the table is empty.
         assert export_hash(MINI_PE) == hashlib.sha256(b"").hexdigest()

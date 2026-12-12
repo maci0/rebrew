@@ -201,7 +201,11 @@ def export_hash_from_pairs(pairs: Iterable[tuple[int, str]]) -> str:
     for index, line in enumerate(lines):
         if index:
             digest.update(b"\n")
-        digest.update(line.encode("utf-8"))
+        # ``surrogatepass``: a name read from a binary or filesystem with
+        # ``surrogateescape`` (one lone surrogate per non-UTF-8 byte, e.g. a
+        # cp1252 export name) has no strict UTF-8 form and crashed here.
+        # Valid text encodes identically either way, so stored hashes stand.
+        digest.update(line.encode("utf-8", "surrogatepass"))
     return digest.hexdigest()
 
 

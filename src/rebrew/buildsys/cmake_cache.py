@@ -328,7 +328,7 @@ def run_cached_cl(
                 and _snapshot(root, spec, args, source, includes, image) == key
             ):
                 saved_record = _CachedObjectRecord(
-                    object=base64.b64encode(data).decode(),
+                    object=base64.b64encode(data).decode("ascii"),
                     sha256=hashlib.sha256(data).hexdigest(),
                     stdout=stdout.getvalue(),
                     stderr=stderr.getvalue(),

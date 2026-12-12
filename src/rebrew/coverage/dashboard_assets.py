@@ -664,7 +664,7 @@ APP_JS_BYTES, APP_JS_VERSION, APP_JS_ETAG, APP_JS_URL = _versioned_asset(APP_JS_
 BOOT_GUARD_JS_BYTES = script_for_wire(BOOT_GUARD_JS).encode("utf-8")
 #: ``script-src`` expression for the inline guard, keeping a strict policy.
 BOOT_GUARD_HASH = (
-    "sha256-" + base64.b64encode(hashlib.sha256(BOOT_GUARD_JS_BYTES).digest()).decode()
+    "sha256-" + base64.b64encode(hashlib.sha256(BOOT_GUARD_JS_BYTES).digest()).decode("ascii")
 )
 #: Cold-load requests for the document and its clients, in document order;
 #: their wire bytes share one initial congestion window.

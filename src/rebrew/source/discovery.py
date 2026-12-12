@@ -24,16 +24,17 @@ logger = logging.getLogger(__name__)
 
 
 def fold_suffix(suffix: str) -> str:
-    """``suffix`` for case-insensitive extension matching: NFC, then lower.
+    """``suffix`` for case-insensitive extension matching: NFC, then casefold.
 
     A filename on a decomposing volume (macOS) carries its extension NFD
     while the configured ``source_ext`` in TOML is NFC, so a plain
     ``lower()`` comparison misses a file that exists -- the same spelling
-    the rest of the tree folds with :func:`rebrew.utils.fold_ident`, minus
-    casefold, whose sharp-s expansion an extension never needs. ASCII is
-    already NFC, so the normalize pass is a no-op for ``.c``/``.h``.
+    the rest of the tree folds with :func:`rebrew.utils.fold_ident`.
+    Casefold (not ``lower``) also unifies ``İ``/``ß`` extensions the way
+    ``fold_ident`` does. ASCII is already NFC, so the normalize pass is a
+    no-op for ``.c``/``.h``.
     """
-    return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).lower()
+    return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).casefold()
 
 
 def source_exts(cfg: ProjectConfig | None) -> list[str]:
@@ -115,7 +116,7 @@ def _str_folded_suffix(path_str: str) -> str:
     if name[0] == "." and not name[:dot].strip("."):
         return ""
     suffix = name[dot:]
-    return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).lower()
+    return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).casefold()
 
 
 def _sort_posix_strs(paths: list[str]) -> list[str]:
