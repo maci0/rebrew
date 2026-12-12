@@ -300,7 +300,7 @@ reviewing the preview. Name binding preserves the destination identity and verdi
   displace it with a local definition of the symbols it provides, or change
   what references it. A hand-edited library cannot be reproduced from a clean
   checkout, and it hides the duplication that library-detection depends on.
-- **Resolve duplicate-symbol warnings.** `LNK4006` / `LNK4217` usually indicates duplicate
+- **Resolve duplicate-symbol warnings.** `LNK4006` / `LNK4204` usually indicates duplicate
   global definitions across translation units or a reimplemented library symbol.
   Use `/FORCE:MULTIPLE` only for identified, documented cases.
 - **Compare the import table against the reference** after any link change.
