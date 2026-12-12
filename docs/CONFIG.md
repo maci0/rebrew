@@ -559,6 +559,9 @@ export them from the shell (or let direnv load a private, gitignored
 deadline, progress and worker hand-off knobs) are not listed there; they
 are documented where they apply below and must not be set by hand.
 
+For repository tests, `REBREW_BINSYNC_PYTHON` points to the Python interpreter
+with BinSync installed. See the [BinSync integration guide](BINSYNC_INTEGRATION.md).
+
 **Per-setting precedence (when both TOML and env apply):**
 
 | Setting | Winner |
