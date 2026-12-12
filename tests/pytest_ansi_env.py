@@ -447,8 +447,8 @@ _GATED_FILES: dict[str, frozenset[str]] = {
         }
     ),
     # Whole-module ``importorskip("declib")`` files collect zero tests
-    # without it, so ``-rs`` stays silent; ``test_doctor`` and
-    # ``test_binsync_state`` gate only some tests on it.
+    # without it, so ``-rs`` stays silent; ``test_doctor``, ``test_json_purity``
+    # and ``test_binsync_state`` gate only some tests on it.
     "declib": frozenset(
         {
             "test_binsync_cli",
@@ -461,6 +461,7 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_binsync_state",
             "test_property_binsync_serial",
             "test_doctor",
+            "test_json_purity",
         }
     ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
