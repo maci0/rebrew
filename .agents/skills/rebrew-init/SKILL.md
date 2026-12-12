@@ -6,7 +6,8 @@ description: >-
   profiles, and check or refresh scaffold drift. Trigger: "scaffold a new
   project", "new rebrew project", "start a rebrew project", "set up rebrew",
   "rebrew init", "rebrew init --check", "rebrew init --refresh-agents",
-  "refresh AGENTS.md/skills", "scaffold drift". Use rebrew-intake for one-shot
+  "refresh AGENTS.md/skills", "scaffold drift", "rebrew doctor after
+  init". Use rebrew-intake for one-shot
   binary onboarding, rebrew-workflow for an existing target.
 license: MIT
 ---

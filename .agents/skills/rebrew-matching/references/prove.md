@@ -63,7 +63,7 @@ checkout only with explicit tooling-development opt-in:
 
 `--suggest-watch` shows observed global writes and unresolved destinations
 without changing status. Pass the function's relevant globals to `--watch-va`
-(bare addresses are hexadecimal; `0x` optional), fewer than ten, and persist
+(bare addresses are hexadecimal; `0x` optional), and persist
 them in `prove_constraints.watched_vas`. Proofs cover the modeled inputs,
 calls and observations, including supplied argument constraints; unseeded
 memory and registers start at zero.
