@@ -5426,6 +5426,15 @@ class TestCiPins:
         # untouched while CI's --all-files run lints it.
         assert re.match(biome_files, "src/rebrew/coverage/plain_script.mjs"), biome_files
         assert re.match(biome_files, "src/rebrew/other/tool.mjs"), biome_files
+        # biome.json's includes span every JS/TS flavour (``**/*.js``,
+        # ``**/*.ts`` ...), so a shipped .js/.ts/.tsx edit linted in CI
+        # must trigger this hook too, not only .mjs.
+        for shipped_js in (
+            "src/rebrew/other/tool.js",
+            "src/rebrew/other/tool.ts",
+            "src/rebrew/other/tool.tsx",
+        ):
+            assert re.match(biome_files, shipped_js), shipped_js
         # tests/biome-html.jsonc is the config html_validate passes to
         # `biome check --config-path` for the dashboard shell and
         # reports (tests/html_validate.py), a strictness the root
@@ -7528,6 +7537,7 @@ unshare() {
             r"|tools/ci_apt_install\.sh|src/.*\.(c|h)"
             r"|src/.*\.(clang-format|clang-tidy)"
             r"|src/(.*/)?\.clang-tidy"
+            r"|tools/([^/]+/)*\.clang-(format|tidy)"
             r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
             r"|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$"
         ), hook["files"]
@@ -7571,6 +7581,11 @@ unshare() {
         # .c/.h-only baseline pattern triggered no hook.
         assert re.match(tool_pat, "tools/c-compile-baseline/src/sub/.clang-format")
         assert re.match(tool_pat, "tools/c-compile-baseline/.clang-tidy")
+        # A .clang-tidy/.clang-format in any other tools/ subtree (not
+        # only c-compile-baseline/) judges whatever C lives there via
+        # clang's upward lookup, so it must trigger the hook too.
+        assert re.match(tool_pat, "tools/other/.clang-tidy")
+        assert re.match(tool_pat, "tools/other/sub/.clang-format")
         # tools/ci_apt_install.sh pins the exact clang-format /
         # clang-tidy / gcc payload versions the gates run: a pin-only
         # bump there changes their verdicts tree-wide while touching
