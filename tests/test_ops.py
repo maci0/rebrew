@@ -2125,7 +2125,7 @@ class TestFunctionOps:
         body = json.dumps({"project_dir": str(project)}).encode()
         refusal = _refusal(config, "rebrew.identify_library", body)
         assert (refusal["status"], refusal["error"]) == (500, "engine-error"), refusal
-        assert "is not schema_version 3" in refusal["detail"]
+        assert "must use schema_version 3 or 4" in refusal["detail"]
 
     @pytest.mark.parametrize("include", [False, True])
     def test_identify_library_loads_unstated_architecture_only_on_request(
