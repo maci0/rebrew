@@ -25,6 +25,7 @@ lazy from rebrew.utils import (
     console,
     declared_length_over_limit,
     decode_http_body,
+    never_sent,
     redact_log_personal_data,
     truncate_text,
     try_parse_int,
@@ -254,6 +255,18 @@ def _valid_session_id(session_id: str) -> bool:
     invalid id is dropped (the request goes out sessionless), never raised.
     """
     return bool(session_id) and all(33 <= ord(char) <= 126 for char in session_id)
+
+
+def _struct_retry_safe(exc: BaseException | None) -> bool:
+    """Whether a failed struct push may be re-POSTed without duplicating it.
+
+    An explicit server refusal (``None``) may not have landed, and a
+    connect-stage failure (``never_sent``) provably never left the client.
+    Any other transport loss (read timeout, dropped reply) may have landed
+    server-side with the reply lost, so re-POSTing could create the type
+    twice; the op stays failed for the operator to re-check.
+    """
+    return exc is None or never_sent(exc)
 
 
 def _read_body_capped(resp: Any, limit: int) -> bytes | None:
@@ -1185,7 +1198,7 @@ def apply_commands_via_mcp(
                     errors += 1
                     _report_op_failure(cmd["tool"], va, error_msg)
             except httpx.HTTPError as exc:
-                if tool == "parse-c-structure":
+                if tool == "parse-c-structure" and _struct_retry_safe(exc):
                     struct_failures.append(cmd)
                 errors += 1
                 if success > 0:
@@ -1246,7 +1259,8 @@ def apply_commands_via_mcp(
                             defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
                             console.print(f"  PERMANENT FAIL: {untrusted_text(error_msg)} | {defn}")
                 except httpx.HTTPError as exc:
-                    still_failing.append(cmd)
+                    if _struct_retry_safe(exc):
+                        still_failing.append(cmd)
                     if retry == MCP_STRUCT_RETRY_PASSES - 1:
                         defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
                         console.print(f"  PERMANENT FAIL (HTTP): {exc} | {defn}")

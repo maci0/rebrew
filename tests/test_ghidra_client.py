@@ -1325,6 +1325,28 @@ class TestApplyCommandsViaMcp:
         )
         assert (success, errors) == (0, 1)
 
+    def test_struct_ambiguous_transport_loss_not_retried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import httpx
+
+        from rebrew.ghidra.client import apply_commands_via_mcp
+
+        # A read timeout may mean the struct landed and the reply was lost;
+        # re-POSTing could create it twice, so no retry pass runs.
+        script: list[object] = [
+            _FakeResp(headers={"Mcp-Session-Id": "s1"}),
+            _ok_rpc(),
+            httpx.ReadTimeout("reply lost"),
+        ]
+        fake = _FakeClient(script)
+        monkeypatch.setattr("httpx.Client", lambda **kw: fake)
+        success, errors = apply_commands_via_mcp(
+            [self._cmd("parse-c-structure", address="0x1", cDefinition="struct A { int x; };")]
+        )
+        assert (success, errors) == (0, 1)
+        assert fake._script == []
+
     def test_http_error_suppression_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
 
