@@ -98,7 +98,14 @@ Operators control these trust boundaries.
   identity, so the operator's global Git name/email never reaches peers.
   Historical authors in `log` output are unchanged.
 - **Scratch directories.** `sweep_stale_temp_dirs` removes directories
-  matching registered scratch prefixes under the `XDG_CACHE_HOME` cache base.
+  matching registered scratch prefixes under the `XDG_CACHE_HOME` cache base,
+  at most once per hour per base in a long-lived process
+  (`_TEMP_SWEEP_INTERVAL_S` in `src/rebrew/compiler/temp_dirs.py`, commit
+  a6e4c1c85); DOSBox sandboxes registered live in-process
+  (`tracked_sandbox_paths` in `src/rebrew/compiler/dosbox.py`) are held out
+  as live and untracked on release, while a hard-killed process's sandboxes
+  leave no registry entry and revert to the mtime rule; a sweep failure is
+  logged at WARNING, not DEBUG.
   Project sweeps in `.rebrew/climb` and `.rebrew/qualsweep` derive a confined
   prefix from the function's symbol. Eligibility uses the newest subtree
   mtime, a 24-hour age threshold (`STALE_TEMP_DIR_AGE_S` in
@@ -116,7 +123,10 @@ Operators control these trust boundaries.
   multi-user host.
 
 CI workflows run fork PR checks on `pull_request` with
-`permissions: contents: read` and `persist-credentials: false`, and pin
+`permissions: contents: read` (and, since commit 15391fd79, an explicit
+per-job `permissions:` block on every job in `.github/workflows/ci.yml` and
+`toolchain-sync.yml` naming only the scopes it needs, so the workflow-level
+grant is never relied on alone) and `persist-credentials: false`, and pin
 third-party Actions by commit SHA. In `ci.yml`, `secrets.GITHUB_TOKEN` is
 never workflow-wide: it reaches only the Resembl clone steps (composite
 action `github-token` input), the test job's previous-run lookup (`GH_TOKEN`
@@ -764,8 +774,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `shell=True`/`executable=` kwargs before spawning. Tar unpacking
   (`toolchain_cli/vendor.py` `safe_extract_tar`, `compiler/unshare.py`
   `_unpack`) refuses absolute/drive members and maps unreadable archives to
-  `ToolchainError`/`UnshareError`. Coverage-guided harnesses for these
+  `ToolchainError`/`UnshareError`. The manual tar extractors also refuse to
+  write through a symlink an earlier member planted
+  (`compiler/image_headers.py` `_extract_header_members`,
+  `compiler/unshare.py` `_unpack` with its parent-resolves-inside check,
+  commit ad969c34f). Coverage-guided harnesses for these
   parsers: `tests/fuzz_toolchain_tar.py`, `tests/fuzz_unshare_tar.py`,
+  `tests/fuzz_image_headers.py` (compiler image-header extractor over
+  arbitrary tar bytes, commit 3d44c9ae0),
   `tests/fuzz_include_specs.py` (preprocessor `#include` scanner, commit
   a31cc6f41), `tests/fuzz_pdb_export.py` (PDB CodeView identity reader and C
   type mapper, commit 576b501c0), `tests/fuzz_c_ast.py`,
@@ -1049,5 +1065,23 @@ These are checked behaviors, not guarantees beyond their stated scope.
   by `process_env_locked` so a clear+repopulate scrub cannot tear a
   peer's snapshot (commit 0322c6315); per-key lock registries are
   refcount-bounded (commit 44062cb30). The dist comparator and `verify-dist`
-  zlib probe drop ambient steering (commit 031593945), and the sdist prunes
-  the dev trees (commit 22ecdcd1b).
+  zlib probe drop ambient steering (commit 031593945); the sdist prunes the
+  dev trees (commit 22ecdcd1b).
+- **Post-sync hardening (2026-12-12).** Toolchain pin lookup
+  (`live_commit_sha` in `src/rebrew/toolchain_cli/updates.py`, commit
+  767f07673) segment-validates and quotes owner/repo/branch (branch keeps
+  its slashes) so a manifest-sourced ref cannot carry `GH_TOKEN` to another
+  `api.github.com` endpoint. Dashboard wire encodings add `deflate` last
+  behind zstd/br/gzip and still raise on an unknown encoding
+  (`precompress` in `src/rebrew/compression.py`, commit 78777697f). A failed
+  `parse-c-structure` push is retried only when `_struct_retry_safe` in
+  `src/rebrew/ghidra/client.py` proves it may not have landed; ambiguous
+  transport loss stays failed for the operator (commit 0336ed12d). Doctor
+  names a source tree no backup carries even with a fresh receipt (commit
+  c6c8d760e). Cased device stems stay distinct (`con.foo`/`CON`/`com1.txt`
+  gain a trailing `_`, commit 606e46d28), and the trusted-coverage snapshot
+  reloads its config from disk (commit e16b65861). Lifecycle cleanup no
+  longer skips on early return at four sites (commit a7e36b7e7), and
+  non-ASCII/surrogate paths round-trip instead of crashing (commit
+  e8286b366). See the dated ledger in
+  [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
