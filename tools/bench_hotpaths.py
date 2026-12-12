@@ -3091,10 +3091,14 @@ def main() -> int:
     refuse_optimized_mode(parser, BUILD_MODE)
     refuse_random_hash_seed(parser, saving=bool(args.compare or args.output))
     # ``--output`` writes the durable baseline; ``--compare`` verdicts it.
-    # Both refuse on a self-only host before timing (``--json`` to stdout
-    # with ``--bench``, and plain tables, stay measurement subsets that
-    # decide nothing — see ``refuse_uncounted_saving_run``).
-    refuse_uncounted_saving_run(parser, saving=bool(args.compare or args.output))
+    # Both refuse on a self-only host before timing. ``--json`` to stdout
+    # is a save by redirect (the documented reproduce form), so a full
+    # ``--json`` run refusing matches the perf10 runners; only a
+    # ``--json --bench`` subset and plain tables stay measurement-only
+    # subsets that decide nothing (see ``refuse_uncounted_saving_run``).
+    refuse_uncounted_saving_run(
+        parser, saving=bool(args.compare or args.output or (args.json and not args.bench))
+    )
     if args.bench and len(args.bench) != len(set(args.bench)):
         # A repeated name collapses in the results dict: the report carries
         # fewer results than cases requested, so a reader counting cases

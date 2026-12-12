@@ -406,6 +406,27 @@ def compare(baseline_dir: Path) -> list[dict[str, Any]]:
     as the shipped helper's rate on any host.
     """
     identity = compiler_identity(pinned_cc())
+    # Workload fingerprint taken around the batch: a shipped source or
+    # baseline copy edited mid-run leaves early rounds pricing old bytes
+    # and later rounds new bytes under one row, and a compiler repoint
+    # (``pinned_cc`` re-resolves per compile) does the same across rows.
+    # Recompute both after timing and refuse whole on drift, mirroring
+    # ``bench_hotpaths.fingerprint_guard``: the stamped identity must
+    # still describe the bytes that ran when the run ends.
+
+    def _workload_fingerprint() -> str:
+        digest = hashlib.sha256()
+        for source in shipped_sources():
+            rel = _relative(source)
+            copy = baseline_dir / rel
+            if not copy.is_file():
+                continue
+            for path in (copy, source):
+                digest.update(path.read_bytes())
+                digest.update(b"\0")
+        return digest.hexdigest()
+
+    fingerprint = _workload_fingerprint()
     rows: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="c-compile-cost-") as raw:
         tmp = Path(raw)
@@ -433,6 +454,18 @@ def compare(baseline_dir: Path) -> list[dict[str, Any]]:
                         "cpu_samples_seconds": cpu["current"],
                     }
                 )
+        if compiler_identity(pinned_cc()) != identity:
+            raise SystemExit(
+                "c_compile_cost: compiler identity changed during timing"
+                " (pinned compiler repointed or replaced mid-run);"
+                " refusing a verdict over mixed compilers"
+            )
+        if _workload_fingerprint() != fingerprint:
+            raise SystemExit(
+                "c_compile_cost: sources changed during timing"
+                " (a shipped source or baseline copy was edited mid-run);"
+                " refusing a verdict over rounds that timed different bytes"
+            )
     return rows
 
 
