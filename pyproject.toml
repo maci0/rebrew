@@ -513,7 +513,6 @@ ignore = ["E501"]
 "tests/fuzz_residue.py" = ["PT017"]
 "tests/fuzz_splat_config.py" = ["PT017"]
 "tests/fuzz_struct_recover.py" = ["PT017"]
-"tests/fuzz_verify_cache.py" = ["PT017"]
 "tests/recompile_stub.py" = ["TC002"]
 "tests/route_help.py" = ["TC002"]
 "tests/session_cache.py" = ["TC002"]
@@ -528,7 +527,7 @@ ignore = ["E501"]
 "tests/test_asm_hints.py" = ["TC002"]
 "tests/test_audit_edge_cases.py" = ["ANN001"]
 "tests/test_binary_gate.py" = ["ANN001"]
-"tests/test_binary_loader.py" = ["ANN001", "N814", "PT006"]
+"tests/test_binary_loader.py" = ["ANN001", "PT006"]
 "tests/test_binary_similarity.py" = ["ANN001", "ANN202", "TC002"]
 "tests/test_binsync_cli.py" = ["ANN001", "PLW1510"]
 "tests/test_binsync_diff.py" = ["ANN001"]
@@ -947,6 +946,93 @@ missing-type-argument = "error"
 # drops it; every import here is already declared directly. Pinning
 # error keeps it blocking if the --error-on-warning flag drops.
 missing-direct-dependency = "error"
+
+# Core defect rules promoted (verified tree-clean with
+# `--config rules.<rule>="error"` on the full ty-checked scope):
+# invalid-argument-type/-assignment/-await and the invalid-dataclass/-metaclass/
+# -named-tuple/-newtype/-paramspec/-super-argument/-total-ordering family are
+# plain wrong-code defects; missing-attribute/-slot/-typed-dict-key,
+# not-iterable/-subscriptable, unsupported-operator/-bool-conversion,
+# index-out-of-bounds and zero-stepsize-in-slice catch statically certain
+# runtime failures. They were ty defaults at warning severity, left
+# unpinned, so dropping `--error-on-warning` would have demoted them to
+# scroll-past noise. Pinning error keeps them blocking; no finding exists
+# today. possibly-missing-attribute/-unresolved-reference (135 findings:
+# platform-gated stdlib members), truthiness-test-of-none-union (828),
+# unsound-assignment/-return (468) and redundant-condition-strict (160)
+# still fire and stay off.
+invalid-argument-type = "error"
+invalid-assignment = "error"
+invalid-await = "error"
+invalid-base = "error"
+invalid-dataclass = "error"
+invalid-dataclass-field-order = "error"
+invalid-dataclass-override = "error"
+invalid-dataclass-post-init = "error"
+invalid-declaration = "error"
+invalid-explicit-override = "error"
+invalid-frozen-dataclass-subclass = "error"
+invalid-generator-return-type = "error"
+invalid-generic-enum = "error"
+invalid-init-type-variable = "error"
+invalid-legacy-type-variable = "error"
+invalid-metaclass = "error"
+invalid-module-getattr-call = "error"
+invalid-named-tuple = "error"
+invalid-newtype = "error"
+invalid-parameter-default = "error"
+invalid-paramspec = "error"
+invalid-raise = "error"
+invalid-super-argument = "error"
+invalid-total-ordering = "error"
+invalid-type-alias-type = "error"
+invalid-type-checking-constant = "error"
+invalid-typed-dict-field = "error"
+invalid-typed-dict-header = "error"
+invalid-yield = "error"
+abstract-and-final-method = "error"
+abstract-method-in-final-class = "error"
+call-to-function-with-unknown-signature = "error"
+conflicting-metaclass = "error"
+disjoint-type-is-narrowing = "error"
+duplicate-base = "error"
+duplicate-kw-only = "error"
+escape-character-in-forward-annotation = "error"
+final-on-non-method = "error"
+final-without-value = "error"
+implicit-string-concatenation-in-annotation = "error"
+incompatible-attribute-override = "error"
+incompatible-method-override = "error"
+incompatible-mutable-override = "error"
+incompatible-property-override = "error"
+inconsistent-overload-decorator = "error"
+inconsistent-overload-implementation = "error"
+index-out-of-bounds = "error"
+instance-layout-conflict = "error"
+invalid-implicit-return-in-function-with-stub-body = "error"
+missing-attribute = "error"
+missing-slot = "error"
+missing-typed-dict-key = "error"
+missing-union-attribute = "error"
+misplaced-overload-decorator = "error"
+no-matching-overload = "error"
+non-callable-init-subclass = "error"
+non-literal-typed-dict-key = "error"
+not-iterable = "error"
+not-subscriptable = "error"
+override-of-final-method = "error"
+override-of-final-variable = "error"
+positional-only-parameter-as-kwarg = "error"
+shadowed-type-variable = "error"
+subclass-of-final-class = "error"
+too-many-positional-arguments = "error"
+type-assertion-failure = "error"
+unavailable-implicit-super-arguments = "error"
+unbound-type-variable = "error"
+unknown-typed-dict-constructor-key = "error"
+unsupported-bool-conversion = "error"
+unsupported-operator = "error"
+zero-stepsize-in-slice = "error"
 
 [[tool.ty.overrides]]
 include = ["tests/**"]

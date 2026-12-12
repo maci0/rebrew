@@ -79,7 +79,10 @@ def run_one_input(data: bytes) -> None:
     if not data or len(data) > _MAX_BYTES:
         return
     try:
-        text = data.decode("utf-8")
+        # utf-8-sig mirrors read_toml_text: a leading BOM is stripped by
+        # design (Windows editors), so pair the disk read against the
+        # BOM-stripped text, not plain utf-8.
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return
     try:
