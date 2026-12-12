@@ -1426,6 +1426,7 @@ class TestCycloneDxSbom:
         assert by_scope["required"], "no component resolved to the runtime closure"
         # Direct requirements and what the lock hangs off them.
         for name in (
+            "brotli",
             "capstone",
             "click",
             "diskcache",
