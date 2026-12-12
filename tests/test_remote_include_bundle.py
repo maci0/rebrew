@@ -595,6 +595,28 @@ class TestTheReachedHeaderDigestAgreesWithTheBundle:
         assert obj is not None, error
         assert Path(obj).read_bytes() != before, "the edited header served a stale object"
 
+    @pytest.mark.parametrize("attached", [False, True])
+    def test_posix_forced_headers_ship_with_relative_operands(
+        self, tmp_path: Path, attached: bool
+    ) -> None:
+        from rebrew.compiler.compile import remote_include_bundle
+
+        cfg, source = self._tree(tmp_path)
+        include = cfg.root / "include"
+        forced = include / "forced.h"
+        forced.write_text('#include "shared.h"\n', encoding="utf-8")
+        flags = (
+            [f"-isystem{include}", f"--include={forced}"]
+            if attached
+            else ["-isystem", str(include), "-include", str(forced)]
+        )
+        spec = SimpleNamespace(flags_style="posix", effective_arg_style="posix")
+        bundle = remote_include_bundle(cfg, spec, "int value;", flags, source.parent)
+        assert bundle is not None
+        assert {"include/forced.h", "include/shared.h"} <= bundle.includes.keys()
+        assert not any(str(cfg.root) in flag for flag in bundle.flags)
+        assert any(flag.endswith("../include/forced.h") for flag in bundle.flags)
+
     @pytest.mark.usefixtures("host_toolchain")
     def test_the_fingerprint_moves_with_exactly_the_bundled_headers(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

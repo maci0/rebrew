@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-- **Breaking:** Compile cache schema 20 invalidates existing entries because dependency keys now account for POSIX include flags. Rebrew rebuilds entries as needed.
+- **Breaking:** `rebrew.compiler.cache.CACHE_SCHEMA_VERSION` is now 20 and invalidates existing entries because dependency keys now account for POSIX include flags. Rebrew rebuilds entries as needed.
 
 - **Breaking:** Import `capstone_mode_for_arch` from `rebrew.formats.binary_loader`. The name is no longer available from `rebrew.compare.diff`.
 

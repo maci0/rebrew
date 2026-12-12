@@ -1700,10 +1700,52 @@ def remote_include_bundle(
         root,
     )
     msvc = spec is None or spec.flags_style == "msvc"
+
+    def spelled(path: str) -> str | None:
+        original = Path(path)
+        if not original.is_absolute():
+            return None
+        resolved = original.resolve()
+        if not _within(resolved, root):
+            return None
+        return Path(os.path.relpath(resolved, anchor)).as_posix()
+
+    prefix = "/I" if msvc else "-I"
+    rewritten = [prefix + d for d in map(spelled, lead) if d is not None]
+    forced: list[str] = []
+    flags_changed = False
+    tokens = iter(_merged_include_tokens(flags))
+    for flag in tokens:
+        option, separator, operand = flag, "", ""
+        if flag in ("-isystem", "-include", "--include"):
+            operand = next(tokens, "")
+            separator = " "
+        elif flag.startswith(("-include=", "--include=")):
+            option, separator, operand = flag.partition("=")
+        elif flag.startswith("-isystem"):
+            option, operand = "-isystem", flag[len("-isystem") :]
+        elif path := _include_dir_of(flag):
+            option, operand = flag[:2], path
+        path = operand.strip('"').strip("'")
+        relative = spelled(path) if path else None
+        is_forced = option in ("-include", "--include")
+        if is_forced:
+            if not path or any(ch in path for ch in '"\r\n'):
+                raise RecompileError("has an invalid forced include", kind="validation")
+            if Path(path).is_absolute() and relative is None:
+                raise RecompileError(f"reads {path}, outside the project root", kind="validation")
+            forced.append(f'#include "{path}"')
+        flags_changed |= relative is not None and (is_forced or option == "-isystem")
+        if separator == " ":
+            rewritten.extend((option, relative or operand))
+        else:
+            rewritten.append(flag if relative is None else f"{option}{separator}{relative}")
+    rewritten += [prefix + d for d in map(spelled, tail) if d is not None]
+
     contents: dict[str, bytes] = {}
     try:
         headers, computed, _stats, _consistent = scan_include_closure(
-            source_text,
+            "\n".join([*forced, source_text]) if forced else source_text,
             str(anchor),
             tuple(dict.fromkeys(search)),
             contents=contents,
@@ -1718,9 +1760,9 @@ def remote_include_bundle(
             "computes an #include (a macro names the header), which a bundle cannot resolve",
             kind="validation",
         )
-    if not headers:
+    if not headers and not flags_changed:
         return None
-    if spec is not None and spec.effective_arg_style == "dos":
+    if headers and spec is not None and spec.effective_arg_style == "dos":
         raise RecompileError(
             f"reads project headers, and the {spec.name} wrapper stages its own include tree",
             kind="validation",
@@ -1742,19 +1784,6 @@ def remote_include_bundle(
                 f"reads {name}, which is not UTF-8 text", kind="validation"
             ) from None
 
-    def spelled(directory: str) -> str | None:
-        resolved = Path(directory).resolve()
-        if not Path(directory).is_absolute() or not _within(resolved, root):
-            return None
-        return Path(os.path.relpath(resolved, anchor)).as_posix()
-
-    prefix = "/I" if msvc else "-I"
-    rewritten: list[str] = [prefix + d for d in map(spelled, lead) if d is not None]
-    for flag in _merged_include_tokens(flags):
-        directory = _include_dir_of(flag)
-        relative = spelled(directory) if directory else None
-        rewritten.append(flag if relative is None else flag[:2] + relative)
-    rewritten += [prefix + d for d in map(spelled, tail) if d is not None]
     return RemoteBundle(
         source_dir="" if anchor == root else anchor.relative_to(root).as_posix(),
         includes=includes,
