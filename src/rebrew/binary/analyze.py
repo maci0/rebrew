@@ -889,6 +889,11 @@ def main(
         "--top-strings",
         json_mode=option_default(json_output, False),
     )
+    min_len = require_non_negative(
+        option_default(min_len, 4),
+        "--min-len",
+        json_mode=option_default(json_output, False),
+    )
 
     cfg: Any
     try:
