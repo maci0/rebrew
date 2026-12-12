@@ -1252,7 +1252,11 @@ def preamble_is_clean(preamble: str) -> bool:
         return False
     try:
         tree = parse_c_ast(encode_source(preamble))
-    except Exception:
+    except Exception as exc:
+        # A parse failure here only costs the fast path (callers re-scan the
+        # preamble per mutation), so it must stay cheap — but silent would
+        # bury a broken parser behind uniformly slow mutations.
+        logging.getLogger(__name__).debug("preamble_is_clean parse failed, re-scanning: %s", exc)
         return False
     root = tree.root_node
     if root.has_error:

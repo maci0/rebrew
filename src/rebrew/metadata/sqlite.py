@@ -4208,7 +4208,12 @@ def prune_backup_generations(
         raise ValueError(f"unknown backup backend {backend!r}")
     try:
         children = list(dest_dir.iterdir())
-    except OSError:
+    except OSError as exc:
+        # Pruning is housekeeping after a successful backup, so it must not
+        # fail the backup — but an unreadable destination must not read as
+        # "nothing to prune": generations accumulate unseen and the disk
+        # fills until the next backup fails.
+        logger.warning("could not list backup generations in %s: %s", dest_dir, exc)
         return []
     generations: list[Path] = [
         child

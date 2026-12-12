@@ -718,6 +718,26 @@ class TestGaRunHistory:
     def test_iter_ga_runs_missing_file_is_empty(self, project_root: Path) -> None:
         assert list(iter_ga_runs(project_root)) == []
 
+    def test_load_ga_runs_warns_on_unstatable_log(
+        self, project_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A missing log is empty history; a log that exists but cannot be
+        # stat'ed (permission/I/O) must warn instead of reading as no runs.
+        log_path = project_root / ".rebrew" / "ga_runs.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text('{"symbol": "_a"}\n', encoding="utf-8")
+        real_stat = Path.stat
+
+        def _denied(self: Path) -> object:
+            if self == log_path:
+                raise PermissionError("denied")
+            return real_stat(self)
+
+        monkeypatch.setattr(Path, "stat", _denied)
+        with caplog.at_level("WARNING"):
+            assert load_ga_runs(project_root) == []
+        assert "Cannot stat GA run log" in caplog.text
+
     def test_closing_iter_ga_runs_releases_the_log_handle(self, project_root: Path) -> None:
         # A consumer that stops early (break) must free the descriptor
         # without waiting for the generator to be garbage-collected.

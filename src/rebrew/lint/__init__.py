@@ -173,11 +173,19 @@ def _load_file_lint_cache(cache_path: Path, env_hash: str) -> tuple[dict[str, An
     """Load ``(files, batch)`` caches when version and environment hash match."""
     try:
         raw = cache_path.read_bytes()
-    except OSError:
+    except FileNotFoundError:
+        return {}, {}
+    except OSError as exc:
+        # A missing cache is normal; an unreadable one (permissions, I/O)
+        # silently discards the incremental speed-up on every run.
+        log.warning("could not read lint cache %s: %s", cache_path, exc)
         return {}, {}
     try:
         payload = msgspec.json.decode(raw)
-    except msgspec.DecodeError, ValueError:
+    except (msgspec.DecodeError, ValueError) as exc:
+        # Corrupt cache self-heals next save, but a truncated/atomicity bug
+        # should not be indistinguishable from an empty cache forever.
+        log.warning("lint cache %s is corrupt, ignoring it: %s", cache_path, exc)
         return {}, {}
     if (
         not isinstance(payload, dict)
@@ -200,8 +208,11 @@ def _save_file_lint_cache(
             {"version": _FILE_LINT_CACHE_VERSION, "env": env_hash, "files": files, "batch": batch}
         )
         atomic_write_text(cache_path, encoded.decode("utf-8"), encoding="utf-8")
-    except OSError:
-        pass
+    except OSError as exc:
+        # Best-effort by design (lint results stand without the cache), but
+        # a persistent failure (read-only .rebrew/, full disk) must be visible
+        # instead of re-linting from scratch silently every run.
+        log.warning("could not write lint cache %s: %s", cache_path, exc)
 
 
 def _serialize_lint_results(items: list[LintResult]) -> list[list[Any]]:

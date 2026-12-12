@@ -1416,6 +1416,25 @@ def test_prune_keeps_verifiable_fallback_when_newest_kept_is_corrupt(tmp_path: P
     verify_backup_manifest(older)
 
 
+def test_prune_warns_when_destination_unlistable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # An unreadable destination must warn, not read as "nothing to prune":
+    # generations would accumulate unseen until the next backup fails.
+    dest = tmp_path / "missing-backups"
+    real_iterdir = Path.iterdir
+
+    def _denied(self: Path) -> Any:
+        if self == dest.resolve():
+            raise PermissionError("denied")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", _denied)
+    with caplog.at_level("WARNING"):
+        assert prune_backup_generations(dest, "toml", 1) == []
+    assert "could not list backup generations" in caplog.text
+
+
 def test_prune_backup_generations_sqlite(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()

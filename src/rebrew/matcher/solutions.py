@@ -959,7 +959,12 @@ def load_ga_runs(project_root: Path, *, target: str = "", limit: int = 100) -> l
         return []
     try:
         size = p.stat().st_size
-    except OSError:
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        # Missing log is empty history; unreadable must warn, or a permission
+        # error reads as "no runs yet" and batch --skip-recent re-runs all.
+        log.warning("Cannot stat GA run log %s: %s", p, exc)
         return []
     if size == 0:
         return []

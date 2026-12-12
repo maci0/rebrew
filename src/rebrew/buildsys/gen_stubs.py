@@ -40,6 +40,7 @@ import re
 import threading
 from collections import OrderedDict
 from pathlib import Path
+lazy import logging
 lazy import os
 lazy import subprocess
 lazy import sys
@@ -1140,15 +1141,21 @@ def _facts_cache_path(src_dir: Path, collect_written: bool) -> Path | None:
 
 
 def _load_facts_cache(cache_path: Path) -> dict[str, list[typing.Any]]:
+    log = logging.getLogger(__name__)
     try:
         raw = cache_path.read_bytes()
-    except OSError:
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        # Missing cache is normal; unreadable must not read as empty facts.
+        log.warning("could not read source-facts cache %s: %s", cache_path, exc)
         return {}
     try:
         import msgspec
 
         doc = msgspec.json.decode(raw)
-    except Exception:
+    except Exception as exc:
+        log.warning("source-facts cache %s is corrupt, ignoring it: %s", cache_path, exc)
         return {}
     if not isinstance(doc, dict) or doc.get("v") != _FACTS_CACHE_VERSION:
         return {}
@@ -1191,7 +1198,12 @@ def _save_facts_cache(cache_path: Path, entries: dict[str, list[typing.Any]]) ->
                     merged[key] = entry
             payload = msgspec.json.encode({"v": _FACTS_CACHE_VERSION, "files": merged})
             atomic_write_bytes(cache_path, payload)
-    except Exception:
+    except Exception as exc:
+        # Best-effort cache: results stand without it, but a persistent
+        # write failure must be visible instead of re-parsing every run.
+        logging.getLogger(__name__).warning(
+            "could not write source-facts cache %s: %s", cache_path, exc
+        )
         return
 
 
