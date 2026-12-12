@@ -147,10 +147,6 @@ def main(
     status_counts: dict[str, int] = {}
     documented = 0
     for va_int, info in existing.items():
-        # External .lib attributions count for nothing (same rule as
-        # `rebrew status`): identifications, not bodies to match.
-        if va_int in library_vas:
-            continue
         ann_status = info.get("status", "STUB")
         s = effective_status(ann_status, verify_statuses.get(va_int))
         # Documented non-targets stay STUB, the bucket `rebrew status` uses.
@@ -163,7 +159,7 @@ def main(
         ):
             documented += 1
         status_counts[s] = status_counts.get(s, 0) + 1
-    function_vas = {va for va in existing if va not in library_vas}
+    function_vas = set(existing)
     ghidra_vas = {f.va for f in ghidra_funcs}
     total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
     covered = len(function_vas)

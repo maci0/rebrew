@@ -7,6 +7,7 @@ Writes go through the storage API.
 """
 
 import logging
+import re
 import threading
 from collections import OrderedDict
 from functools import lru_cache
@@ -140,6 +141,17 @@ def utc_from_epoch_ns(ns: int) -> datetime:
     from datetime import timedelta
 
     return datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=remainder_ns // 1_000)
+
+
+# Fast path for canonical UTC ISO stamps (valid calendar days 01..31;
+# Feb 29 leap years and non-UTC offsets fall through to parse_stamp).
+UTC_ISO_FAST_MATCH = re.compile(
+    r"^\d{4}-(?:"
+    r"(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
+    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
+    r"|02-(?:0[1-9]|1\d|2[0-8])"
+    r")T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+).match
 
 
 @lru_cache(maxsize=16384)

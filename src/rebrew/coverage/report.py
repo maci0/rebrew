@@ -94,8 +94,7 @@ lazy from rebrew.source.discovery import iter_library_headers, iter_sources, sca
 lazy from rebrew.status import StatusReport, collect_status
 lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
 
-# Aliased: tests patch this seam to cap the write pool.
-# NOTE: keep the private-name import local to this module; do not surface it.
+# Aliased: tests patch this seam to cap the write pool; keep it local.
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,

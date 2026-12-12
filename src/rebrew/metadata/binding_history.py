@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import threading
 lazy import stat as stat_mod
 lazy from collections.abc import Iterable
@@ -20,6 +19,9 @@ from rebrew.metadata.functions import (
     stamp_provenance,
     validate_identity_file,
     validate_provenance_table,
+)
+lazy from rebrew.metadata.document import (
+    UTC_ISO_FAST_MATCH as _UTC_ISO_FAST_MATCH,
 )
 lazy from rebrew.metadata.document import (
     build_metadata_key_index,
@@ -55,14 +57,6 @@ _EVENT_KEYS = frozenset(
 )
 _EVENT_ACTIONS = frozenset({"retire", "rebind"})
 _REPLACEMENT_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS)
-_UTC_ISO_FAST_RE = re.compile(
-    r"^\d{4}-(?:"
-    r"(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
-    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
-    r"|02-(?:0[1-9]|1\d|2[0-8])"
-    r")T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
-)
-_UTC_ISO_FAST_MATCH = _UTC_ISO_FAST_RE.match
 
 
 def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:

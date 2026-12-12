@@ -52,6 +52,9 @@ lazy from rebrew.metadata.document import (
     stamp_format,
     stamp_now,
 )
+lazy from rebrew.metadata.document import (
+    UTC_ISO_FAST_MATCH as _UTC_ISO_FAST_MATCH,
+)
 lazy from rebrew.metadata.source_schema import validate_identity_file
 lazy from rebrew.metadata.storage import (
     MetadataStore,
@@ -465,16 +468,6 @@ _VERIF_NON_STR: frozenset[str] = frozenset({"similarity", *_VERIF_COUNT_FIELDS})
 _VERIF_WRITERS: frozenset[str] = frozenset({"test", "verify"})
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _HEX64_MATCH = _HEX64_RE.match
-# Fast path for canonical UTC ISO-8601 stamps (all valid calendar days 01..31;
-# Feb 29 leap years and non-UTC offsets fall through to parse_stamp).
-_UTC_ISO_FAST_RE = re.compile(
-    r"^\d{4}-(?:"
-    r"(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"
-    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"
-    r"|02-(?:0[1-9]|1\d|2[0-8])"
-    r")T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
-)
-_UTC_ISO_FAST_MATCH = _UTC_ISO_FAST_RE.match
 _ALL_VERIF_STATUSES: frozenset[str] | None = None
 _ALL_VERIF_STATUSES_LOCK = threading.Lock()
 _METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_FIELDS)
@@ -989,7 +982,7 @@ def _validate_status_history_readonly(value: Any) -> None:
         raise ValueError("status_history must be an array")
     for row in value:
         _old_s, _new_s, changed_at, _updated_by = _check_status_history_row(row)
-        if _UTC_ISO_FAST_RE.match(changed_at) is None:
+        if _UTC_ISO_FAST_MATCH(changed_at) is None:
             parse_stamp(changed_at, field="status history changed_at")
 
 
