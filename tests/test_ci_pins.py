@@ -993,6 +993,34 @@ class TestCiPins:
         assert counts[CI_YML.name] == 10, counts
         assert sum(counts.values()) == 10, counts
 
+    def test_checkouts_do_not_persist_credentials(self) -> None:
+        """actions/checkout defaults to persisting GITHUB_TOKEN in .git/config.
+
+        Every later step (uv sync source builds, make, pre-commit hooks)
+        runs in that workspace and could read the token back; pin
+        ``persist-credentials: false`` on every checkout so a newly
+        added job cannot silently re-expose it. No step needs push
+        credentials: the only write grant is attestation OIDC, which
+        never reads the on-disk token.
+        """
+        import yaml
+
+        checked = 0
+        for path in (CI_YML, SYNC_YML):
+            doc = yaml.safe_load(_repo_text(path))
+            for job_name, job in doc["jobs"].items():
+                for step in job.get("steps") or []:
+                    if str(step.get("uses", "")).startswith("actions/checkout@"):
+                        checked += 1
+                        assert step.get("with", {}).get("persist-credentials") is False, (
+                            path.name,
+                            job_name,
+                            step.get("name"),
+                        )
+        # ci.yml: 6 checkouts, sync: 1; without a count, renaming the
+        # uses: prefix would pass vacuously.
+        assert checked == 7, checked
+
     def test_runners_pin_ubuntu_lts(self) -> None:
         """Float on ubuntu-latest silently switches major images; pin the LTS."""
         for path in (CI_YML, SYNC_YML):
