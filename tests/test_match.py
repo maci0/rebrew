@@ -1342,6 +1342,45 @@ class TestRunAllBatch:
         self._run(self._cfg(tmp_path), json_output=True, now=lambda: stamp)
         assert [r["ts"] for r in recorded] == [stamp.isoformat()] * 2
 
+    def test_replay_run_log_order_is_stub_order_not_completion_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Under the replay seam (``now=`` injected), a parallel batch must
+        append run records in stub order: banking at completion would make
+        two replays of one seed differ byte-for-byte in line order alone.
+        Completion is forced reverse here so the old path fails outright."""
+        from datetime import UTC, datetime
+
+        stubs = [self._stub(f"f{i}.c", f"0x1000{i:04x}") for i in range(1, 4)]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+        finished = [threading.Event() for _ in stubs]
+
+        def _fake_ga(stub, cfg, gens, pop, jobs, timeout, seeds, solutions_out=None, **_kw):
+            i = int(stub.symbol[1])
+            if i < 3:
+                assert finished[i].wait(timeout=10)
+            finished[i - 1].set()
+            if solutions_out is not None:
+                from rebrew.matcher import SolutionEntry
+
+                solutions_out.append(
+                    SolutionEntry(
+                        symbol=stub.symbol, cflags="/O2", size=stub.size, source_file=stub.symbol
+                    )
+                )
+            return True, "MATCHED", 0.0, 3, 7
+
+        monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
+        recorded: list[dict[str, Any]] = []
+        monkeypatch.setattr("rebrew.matcher.record_ga_run", lambda root, **kw: recorded.append(kw))
+        stamp = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        matched, failed = self._run(
+            self._cfg(tmp_path), jobs=3, json_output=True, now=lambda: stamp
+        )
+        assert (matched, failed) == (3, 0)
+        assert [r["symbol"] for r in recorded] == ["f1.c", "f2.c", "f3.c"]
+        assert [r["ts"] for r in recorded] == [stamp.isoformat()] * 3
+
     def test_run_log_stamp_is_the_wall_clock_under_a_build_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

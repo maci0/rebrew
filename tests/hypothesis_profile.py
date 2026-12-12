@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.abc
 import importlib.util
+import os
 import sys
 import threading
 from typing import Any, override
@@ -27,9 +28,16 @@ def _configure_hypothesis(hypothesis: Any) -> None:
     with _CONFIGURE_LOCK:
         if _CONFIGURED:
             return
+        # ``REBREW_HYPOTHESIS_SEED`` (any value) pins every property run to
+        # hypothesis's derandomized sequence: a failing run replays
+        # byte-for-byte from that one env seed, instead of drawing fresh OS
+        # entropy per process (the default) whose only record is the
+        # gitignored ``.hypothesis`` database on the machine that failed.
+        # ``--hypothesis-seed N`` still wins per-invocation when given.
         hypothesis.settings.register_profile(
             "rebrew",
             deadline=None,
+            derandomize=bool(os.environ.get("REBREW_HYPOTHESIS_SEED")),
             suppress_health_check=[hypothesis.HealthCheck.too_slow],
         )
         hypothesis.settings.load_profile("rebrew")

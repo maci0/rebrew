@@ -1591,6 +1591,15 @@ def run_all(
             rng_seed=used_seed,
             ts=_utc_now_iso(now),
         )
+        # Replay mode (an injected clock or instant): defer banking to the
+        # stub-ordered flush below.  Banking at completion writes
+        # ``ga_runs.jsonl`` lines in thread-completion order, so two replays
+        # of one seed under ``-j N`` differ byte-for-byte in line order alone
+        # -- the dedup is content-based, but the file bytes are not.  A replay
+        # trades the crash window for byte-identical output; production
+        # (no seam) keeps the fsync-as-you-go banking below.
+        if now is not None or clock is not None:
+            return stub, matched, output_summary, record, stub_solutions
         # Bank this stub's win and run record now, under the persist lock.
         # ``record_ga_run`` / ``save_solutions`` each take the metadata write
         # lock and fsync before returning, so a win ack'd here survives the
@@ -1656,6 +1665,37 @@ def run_all(
     # partially landed, and the failure was already surfaced on the
     # console at bank time (--skip-recent re-runs that one stub next
     # batch, the safe direction).
+    # Replay mode deferred banking (see ``_run_stub``): append every run
+    # record in stub order so a seeded replay's log bytes do not depend on
+    # thread completion.  Production already banked each record in-thread;
+    # its failures stay unretried (re-append could duplicate a row whose
+    # original write partially landed; --skip-recent re-runs that stub).
+    if now is not None or clock is not None:
+        for _outcome_stub, _matched, _summary, _record, _sols in outcomes:
+            if _record is None:
+                continue
+            try:
+                from rebrew.matcher import record_ga_run
+
+                record_ga_run(
+                    cfg.root,
+                    target=_record.target,
+                    va=_record.va,
+                    symbol=_record.symbol,
+                    matched=_record.matched,
+                    score=_record.score,
+                    generations=_record.generations,
+                    rng_seed=_record.rng_seed,
+                    ts=_record.ts,
+                )
+            except Exception as exc:
+                log.warning("GA run record failed for %s", _outcome_stub.symbol, exc_info=True)
+                if not json_output:
+                    console.print(
+                        f"  [yellow]warning:[/yellow] GA run record failed for "
+                        f"{untrusted_ident(_outcome_stub.symbol)}: "
+                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    )
     pending_solutions: list[SolutionEntry] = []
     for _outcome_stub, _matched, _summary, _record, stub_solutions in outcomes:
         pending_solutions.extend(stub_solutions)
