@@ -400,7 +400,9 @@ _LOG_EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+\-?@])[A-Za-z0-9._%+\-]+@(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
     r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
 )
-_LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+")
+# Schemes are case-insensitive (RFC 3986 section 3.1), so ``HTTP://`` must
+# take the same query/userinfo stripping as ``http://``.
+_LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+", re.IGNORECASE)
 _LOG_HOME_PATH_RE = re.compile(
     r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
     r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\(?:home|Users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"

@@ -3562,6 +3562,19 @@ class TestRedactLogPersonalData:
         assert "alice" not in redact_log_personal_data("file:///home/alice/proj/f.c")
         assert "alice" not in redact_log_personal_data("https://h/home/alice/x?q=1")
 
+    def test_uppercase_scheme_url_query_and_userinfo(self) -> None:
+        # Scheme case is not significant (RFC 3986 section 3.1): an
+        # uppercase-scheme URL is the same URL, so its query and userinfo
+        # credential must not survive verbatim in a retained log either.
+        out = redact_log_personal_data("HTTP://H/P?Q=searchterm")
+        assert "searchterm" not in out
+        assert "HTTP://H/P" in out
+        out = redact_log_personal_data("hTtPs://user:pass@H/P?Q=frag#section")
+        assert "pass" not in out
+        assert "user" not in out
+        assert "frag" not in out
+        assert "hTtPs://H/P" in out
+
 
 class TestBinaryFingerprint:
     """The change detector the analysis caches and the IAT-region cache key on."""
