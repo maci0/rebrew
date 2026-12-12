@@ -205,6 +205,7 @@ def _snapshot(
         image + backend_identity(),
         source.suffix,
         str(source_resolved.parent),
+        flags_style=spec.flags_style,
     )
     # ``replace_lone_surrogates`` on every path string: a non-UTF-8 component
     # arrives as surrogateescape code points that ``msgspec`` refuses, and

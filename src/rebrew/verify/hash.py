@@ -1093,7 +1093,10 @@ def entry_headers_fp(
         content = source_bytes.decode("utf-8", errors="surrogateescape")
     except OSError:
         return ""
-    headers = header_dependency_hash(content, str(source_dir), include_dirs)
+    flags_style = "posix" if getattr(cfg, "posix_style", False) else None
+    headers = header_dependency_hash(
+        content, str(source_dir), include_dirs, flags_style=flags_style
+    )
     forced = forced_include_fingerprint(content, flags, str(source_dir), include_dirs)
     if forced is None:
         return headers

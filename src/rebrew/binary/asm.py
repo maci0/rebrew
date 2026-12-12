@@ -857,6 +857,12 @@ def _hex_view(
     if resolve_strings:
         string_map = _build_string_map(bin_path, info=info)
 
+    thumb_from_va = getattr(cfg, "arch", "") in ("arm32", "arm32-thumb", "thumb") and bool(
+        va_int & 1
+    )
+    if thumb_from_va:
+        va_int &= ~1
+
     # Slice from the already-loaded image when present; extract_raw_bytes
     # re-enters load_binary (stat + racy-fresh hash) for the same target.
     data = (
@@ -904,6 +910,10 @@ def _hex_view(
     }
     cs_arch = cfg.capstone_arch
     cs_mode = cfg.capstone_mode
+    if thumb_from_va:
+        import capstone
+
+        cs_mode = (cs_mode & ~capstone.CS_MODE_ARM) | capstone.CS_MODE_THUMB
     try:
         md = capstone_handle(cs_arch, cs_mode, detail=False)
     except ImportError:
