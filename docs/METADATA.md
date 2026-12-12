@@ -484,7 +484,9 @@ run is finished. `rebrew metadata backup --dir` refuses a destination inside the
 project tree, which would share the tree's failure domain. For SQLite, prefer
 `rebrew metadata backup` for an online copy. A manual single-file copy is safe
 only after all connections closed cleanly and no recovery journal or WAL
-remains. A database copied mid-transaction may contain uncommitted changes, and
+remains. The writer pins `journal_mode = DELETE` and `synchronous = FULL`
+(`apply_writer_pragmas`), so a committed write survives power loss. A database
+copied mid-transaction may contain uncommitted changes, and
 discarding its journal can prevent recovery: preserve the original database and
 sidecars and let SQLite recover them before a new backup. See
 [SQLite rollback journals](https://www.sqlite.org/lockingv3.html#the_rollback_journal)
@@ -492,7 +494,10 @@ and the [online backup API](https://www.sqlite.org/backup.html). Keep the copy
 outside the project directory; the project `.gitignore` excludes the SQLite
 database, so git does not back it up. Commit TOML stores and sources to git as
 usual, and copy the gitignored `.rebrew/` extras off-host too. Install a verified
-bundle with `rebrew metadata restore --file <backup>`. A bundle carries in-tree
+bundle with `rebrew metadata restore --file <backup>`. The backup receipt
+names the published bundle, and `rebrew doctor` (Backup readiness) re-checks
+that bundle's manifest, so a deleted or corrupted bundle warns instead of
+passing on receipt age alone. A bundle carries in-tree
 `coverage-*.toml` exports (any `--output` dir, including legacy `db/`), TOML
 before-transfer destination snapshots beside each store, and the `.rebrew/`
 extras above. Never carried, so back them up separately: an absolute `--output`

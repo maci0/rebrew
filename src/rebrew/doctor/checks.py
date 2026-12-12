@@ -1330,6 +1330,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         BACKUP_RECEIPT_STALE_SECONDS,
         MetadataStorageError,
         backup_receipt_age,
+        backup_receipt_bundle,
         extra_durable_sources,
         toml_store_trees,
         uncarried_backup_references,
@@ -1435,6 +1436,20 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             from rebrew.utils import floor_places
 
             receipt_note = f" Last backup recorded {floor_places(_age / 3600, 1):.1f} hour(s) ago."
+        # A fresh receipt proves a bundle published once, not that it
+        # still exists intact: verify the recorded bundle's manifest.
+        recorded_bundle = backup_receipt_bundle(root)
+        if recorded_bundle is not None and _receipt_backend == backend:
+            from rebrew.metadata.sqlite import verify_backup_manifest
+
+            bundle_dir = recorded_bundle.parent if recorded_bundle.is_file() else recorded_bundle
+            try:
+                verify_backup_manifest(bundle_dir)
+            except (MetadataStorageError, OSError) as exc:
+                receipt_note += (
+                    f" Recorded backup bundle {recorded_bundle} no longer verifies: {exc}"
+                )
+                receipt_stale = True
 
     # ``skipped_*`` already probed above (it raises on an unreadable
     # config, handled there); reuse those values here.

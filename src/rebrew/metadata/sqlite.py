@@ -58,9 +58,11 @@ __all__ = [
     "SqliteStore",
     "apply_connection_pragmas",
     "apply_statement_budget",
+    "apply_writer_pragmas",
     "backup_metadata_database",
     "backup_metadata_toml",
     "backup_receipt_age",
+    "backup_receipt_bundle",
     "binsync_state_relpaths",
     "extra_durable_sources",
     "metadata_database_documents",
@@ -138,6 +140,21 @@ def apply_connection_pragmas(connection: sqlite3.Connection) -> None:
     for pragma in _READER_PRAGMAS:
         connection.execute(pragma)
     apply_statement_budget(connection)
+
+
+def apply_writer_pragmas(connection: sqlite3.Connection) -> None:
+    """Pin durability for a writable connection: DELETE journal, FULL sync.
+
+    The metadata database is the primary store; a committed write must
+    survive power loss, not merely reach the page cache. FULL applies
+    synchronous=FULL (fsync per commit); DELETE keeps rollback-journal
+    recovery with an unchanged inode, which the fingerprint and backup
+    paths rely on. Readers never call this: flipping ``journal_mode`` on
+    a read-only connection reopens the same file and surprises WAL-mode
+    test doubles that assert reader mode.
+    """
+    connection.execute("PRAGMA journal_mode = DELETE")
+    connection.execute("PRAGMA synchronous = FULL")
 
 
 #: Lowercase hex alphabet of ``hashlib.sha256(...).hexdigest()``. A stored
@@ -1842,8 +1859,10 @@ class SqliteStore:
                     ) as connection,
                 ):
                     apply_connection_pragmas(connection)
-                    connection.execute("PRAGMA journal_mode = DELETE")
-                    connection.execute("PRAGMA synchronous = FULL")
+                    # Durability pin: DELETE journal + FULL synchronous, so a
+                    # committed write survives power loss (see
+                    # apply_writer_pragmas).
+                    apply_writer_pragmas(connection)
                     connection.execute("BEGIN IMMEDIATE")
                     version = connection.execute("PRAGMA user_version").fetchone()[0]
                     if version == 0:
@@ -2023,7 +2042,7 @@ BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
 
 
-def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
+def _record_backup_receipt(root: Path, *, backend: str, files: int, bundle: Path) -> None:
     """Leave the in-tree backup receipt after a bundle publishes.
 
     Best-effort by design: the off-tree bundle is already published and
@@ -2039,7 +2058,12 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
 
     receipt = root / BACKUP_RECEIPT_REL
     payload = _json.dumps(
-        {"backend": backend, "files": files, "recorded_at_ns": time.time_ns()},
+        {
+            "backend": backend,
+            "bundle": os.fspath(bundle),
+            "files": files,
+            "recorded_at_ns": time.time_ns(),
+        },
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
@@ -2103,6 +2127,27 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     except OverflowError:
         return None
     return age, backend
+
+
+def backup_receipt_bundle(root: Path) -> Path | None:
+    """Published bundle path recorded by the last backup receipt, or ``None``.
+
+    Receipts written before the bundle path was recorded (or unreadable
+    receipts) return ``None``: doctor then reports age only, as before.
+    """
+    import json as _json
+
+    receipt = root / BACKUP_RECEIPT_REL
+    try:
+        parsed = _json.loads(receipt.read_bytes())
+    except OSError, ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    bundle = parsed.get("bundle")
+    if not isinstance(bundle, str) or not bundle:
+        return None
+    return Path(bundle)
 
 
 #: Back up nonregenerable, gitignored ``.rebrew/`` state in one off-tree metadata bundle: GA win
@@ -2710,8 +2755,18 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
                 + ", ".join(str(rel) for rel in missing)
             )
     for source in extra_durable_sources(root_dir):
-        if source.relative_to(root_dir) in verified:
-            _validate_extra(source)
+        rel = source.relative_to(root_dir)
+        if rel not in verified:
+            # A durable file present in the bundle but absent from its
+            # manifest was never hashed at publish: a truncated copy of an
+            # only-copy snapshot (prune/transfer/before-restore) would
+            # drill green on its name alone and fail restore over the live
+            # tree. Fail naming it; a re-backup rewrites the manifest.
+            raise MetadataStorageError(
+                f"{source}: durable file absent from backup manifest; "
+                "re-run the backup to rehash the bundle"
+            )
+        _validate_extra(source)
     result["checked"] = sorted(str(rel) for rel in verified)
     # A passed drill writes no receipt: it copies nothing off-tree, so a
     # receipt would forge backup evidence for a store that may have changed
@@ -3752,7 +3807,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
             _write_backup_manifest(bundle, written)
     published = staged.published
     assert published is not None
-    _record_backup_receipt(root, backend="toml", files=len(written))
+    _record_backup_receipt(root, backend="toml", files=len(written), bundle=published)
     return published
 
 
@@ -4106,7 +4161,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
         _write_backup_manifest(bundle, written)
     published = staged.published
     assert published is not None
-    _record_backup_receipt(root, backend="sqlite", files=len(written))
+    _record_backup_receipt(root, backend="sqlite", files=len(written), bundle=published)
     return published / METADATA_BACKUP_FILENAME
 
 

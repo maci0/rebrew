@@ -185,6 +185,25 @@ class TestBackendContract:
         store.remove()
         assert not store.exists() and store.read("test") == {}
 
+    def test_sqlite_writer_pins_durable_journal_and_sync(self, tmp_path: Path) -> None:
+        # The primary store's durability must not rest on the sqlite3
+        # defaults a future connection forgets to re-pin: the writer
+        # path pins DELETE journal + FULL synchronous per transaction.
+        import sqlite3 as _sqlite3
+
+        from rebrew.metadata.sqlite import apply_writer_pragmas
+
+        db = tmp_path / "probe.sqlite3"
+        conn = _sqlite3.connect(db)
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = OFF")
+            apply_writer_pragmas(conn)
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+            assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+        finally:
+            conn.close()
+
     def test_unknown_backend_and_invalid_settings_fail_closed(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-project.toml").write_text('[metadata]\nbackend = "typo"\n')
         with pytest.raises(ValueError, match="unknown metadata backend"):

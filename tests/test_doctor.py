@@ -1246,6 +1246,30 @@ class TestBackupReadiness:
         assert result.status == OK, result.message
         assert "Last backup recorded" in result.message
 
+    def test_fresh_receipt_with_deleted_bundle_warns(self, tmp_path: Path) -> None:
+        # A fresh receipt proves a bundle published once, not that it
+        # still exists: a deleted recorded bundle must not pass doctor.
+        import json
+        import time
+
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps(
+                {
+                    "backend": "toml",
+                    "bundle": str(tmp_path / "gone" / "rebrew-metadata.backup.toml"),
+                    "files": 2,
+                    "recorded_at_ns": time.time_ns(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = check_backup_readiness(self._cfg(tmp_path))
+        assert result.status == WARN, result.message
+        assert "no longer verifies" in result.message
+
     def test_bool_receipt_stamp_is_no_receipt(self, tmp_path: Path) -> None:
         # JSON ``true`` parses to Python ``True`` (an int subclass); a boolean
         # recorded_at_ns is not an instant, so the receipt reads as absent.

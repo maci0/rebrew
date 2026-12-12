@@ -24,6 +24,7 @@ from rebrew.metadata.sqlite import (
     backup_metadata_database,
     backup_metadata_toml,
     backup_receipt_age,
+    backup_receipt_bundle,
     prune_backup_generations,
     read_metadata_database_documents,
     restore_metadata_database,
@@ -2551,6 +2552,7 @@ class TestRestoreDrill:
         assert receipt[0] < 60
         assert "backup-receipt.json" not in " ".join(verify_backup_manifest(bundle))
         assert not (bundle / ".rebrew" / "backup-receipt.json").exists()
+        assert backup_receipt_bundle(tmp_path) == bundle
 
     def test_backup_receipt_is_fresh_under_a_build_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2753,3 +2755,17 @@ class TestRestoreSidecarDurability:
         verify_backup_bundle(bundle)
         assert backup_receipt_age(tmp_path) is None
         assert backup_receipt_age(bundle) is None
+
+    def test_verify_backup_refuses_unmanifested_durable_file(self, tmp_path: Path) -> None:
+        # A durable extra present in the bundle but absent from its
+        # manifest was never hashed at publish; the drill must fail
+        # naming it rather than pass on the names it happened to check.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        extra = bundle / ".rebrew" / "ga_runs.jsonl"
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_text('{"ts": "2026-01-01T00:00:00+00:00"}\n', encoding="utf-8")
+        with pytest.raises(MetadataStorageError, match="absent from backup manifest"):
+            verify_backup_bundle(bundle)
