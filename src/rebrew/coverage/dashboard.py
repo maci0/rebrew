@@ -2189,8 +2189,10 @@ class _Handler(BaseHTTPRequestHandler):
             # instead of emitting a 0.0 stand-in a reader passes as instant.
             if not math.isfinite(route_ms) or route_ms < 0:
                 log.warning(
-                    "%s Server-Timing route duration unmeasured; figure decides nothing",
+                    "%s Server-Timing route duration unmeasured trace_id=%s; "
+                    "figure decides nothing",
                     self._request_id,
+                    _trace_id(),
                 )
             else:
                 self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")

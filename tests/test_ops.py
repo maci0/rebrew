@@ -10537,6 +10537,41 @@ def test_slowest_request_exemplar_rides_the_latency_histogram(tmp_path: Path) ->
         server.server_close()
 
 
+def test_refusing_connection_carries_a_trace_id(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An over-cap refusal mints no handler thread, so nothing else opens
+    its span: without one its warning reads ``trace_id=-`` and the
+    saturation line an operator pages on joins no trace. The refusal
+    runs under a ``/unknown`` server span carrying its request id, and
+    the warning stamps that span's trace id.
+    """
+    import logging
+    import socket
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        server._max_connections = 0
+
+        class _FakeSocket(socket.socket):
+            def sendall(self, data: bytes) -> None:
+                pass
+
+        with caplog.at_level(logging.WARNING, logger="rebrew.ops.core"):
+            server._refuse_connection(_FakeSocket(), 1)
+        messages = [record.getMessage() for record in caplog.records]
+        assert messages
+        assert "refusing connection trace_id=" in messages[0]
+        assert not messages[0].endswith("trace_id=-")
+        assert "trace_id=-:" not in messages[0]
+    finally:
+        server.server_close()
+
+
 def test_latency_ns_from_ms_drops_nonfinite_and_negative() -> None:
     """``round(nan * 1e6)`` raises and a negative sample poisons the ns total."""
     from rebrew.telemetry import latency_ns_from_ms

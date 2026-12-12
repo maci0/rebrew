@@ -34,6 +34,12 @@ lazy from rebrew.utils import (
 
 logger = logging.getLogger(__name__)
 
+
+def _trace_id() -> str:
+    """Trace id of the open span, so warnings join the span that failed."""
+    return telemetry.current_trace_id()
+
+
 #: How a :class:`McpError` arose; callers branch on this instead of
 #: matching message substrings.
 McpErrorKind = Literal["network", "http", "protocol", "validation"]
@@ -288,10 +294,12 @@ def _read_body_capped(resp: Any, limit: int) -> bytes | None:
         # A mid-stream transport failure (dropped connection, read timeout):
         # report it as a failure instead of trusting a partial body.
         logger.warning(
-            "MCP streamed body read failed after %d bytes (%s: %s); discarding partial body",
+            "MCP streamed body read failed after %d bytes (%s: %s) trace_id=%s; "
+            "discarding partial body",
             len(body),
             type(exc).__name__,
             exc,
+            _trace_id(),
         )
         return None
     return bytes(body)
@@ -322,21 +330,23 @@ def _post_mcp_tool_streamed(
             resp.raise_for_status()
         elif resp.status_code != 200:
             logger.warning(
-                "MCP tool %s request %s failed with HTTP %s from %s",
+                "MCP tool %s request %s failed with HTTP %s from %s trace_id=%s",
                 tool_name,
                 req_label,
                 resp.status_code,
                 endpoint,
+                _trace_id(),
             )
             return f"HTTP {resp.status_code}", "", "", lambda: None
         raw = _read_body_capped(resp, MAX_MCP_RESPONSE_BYTES)
         if raw is None:
             logger.warning(
-                "MCP tool %s request %s returned a body over the %d byte limit from %s",
+                "MCP tool %s request %s returned a body over the %d byte limit from %s trace_id=%s",
                 tool_name,
                 req_label,
                 MAX_MCP_RESPONSE_BYTES,
                 endpoint,
+                _trace_id(),
             )
             return "MCP response exceeded the size limit", "", "", lambda: None
         content_type = str(resp.headers.get("content-type", ""))
@@ -443,11 +453,12 @@ def _post_mcp_tool_body(
                 opened.set("http.response.status_code", status)
             raise
         logger.warning(
-            "MCP tool %s request %s failed with HTTP error %s from %s",
+            "MCP tool %s request %s failed with HTTP error %s from %s trace_id=%s",
             tool_name,
             req_label,
             exc,
             endpoint,
+            _trace_id(),
         )
         return None, str(exc)
     failure, body_text, content_type, json_loader = outcome
@@ -460,10 +471,11 @@ def _post_mcp_tool_body(
     if not body:
         if not raise_on_http_error:
             logger.warning(
-                "MCP tool %s request %s returned empty body from %s",
+                "MCP tool %s request %s returned empty body from %s trace_id=%s",
                 tool_name,
                 req_label,
                 endpoint,
+                _trace_id(),
             )
         return None, "empty MCP response body"
     ct = content_type.lower()
@@ -475,28 +487,32 @@ def _post_mcp_tool_body(
         except ValueError:
             if not raise_on_http_error:
                 logger.warning(
-                    "MCP tool %s request %s returned invalid JSON from %s",
+                    "MCP tool %s request %s returned invalid JSON from %s trace_id=%s",
                     tool_name,
                     req_label,
                     endpoint,
+                    _trace_id(),
                 )
             return None, "invalid MCP JSON-RPC response"
     if not data:
         if not raise_on_http_error:
             logger.warning(
-                "MCP tool %s request %s returned no parseable JSON-RPC response from %s",
+                "MCP tool %s request %s returned no parseable JSON-RPC response from %s "
+                "trace_id=%s",
                 tool_name,
                 req_label,
                 endpoint,
+                _trace_id(),
             )
         return None, "missing MCP JSON-RPC response"
     if data.error is not None:
         if not raise_on_http_error:
             logger.warning(
-                "MCP tool %s request %s returned JSON-RPC error: %s",
+                "MCP tool %s request %s returned JSON-RPC error: %s trace_id=%s",
                 tool_name,
                 req_label,
                 data.error.message,
+                _trace_id(),
             )
         return None, str(data.error.message)
     # A JSON-RPC success must carry a tool result with ``content`` to
@@ -504,26 +520,33 @@ def _post_mcp_tool_body(
     if not (isinstance(data.result, dict) and "content" in data.result):
         if not raise_on_http_error:
             logger.warning(
-                "MCP tool %s request %s returned result without content from %s",
+                "MCP tool %s request %s returned result without content from %s trace_id=%s",
                 tool_name,
                 req_label,
                 endpoint,
+                _trace_id(),
             )
         return None, "MCP response carried no tool-result content"
     try:
         res = McpToolResult.from_dict(data.result)
     except ValueError as exc:
         if not raise_on_http_error:
-            logger.warning("MCP tool %s returned invalid tool content: %s", tool_name, exc)
+            logger.warning(
+                "MCP tool %s returned invalid tool content: %s trace_id=%s",
+                tool_name,
+                exc,
+                _trace_id(),
+            )
         return None, "invalid MCP tool-result content"
     if res.isError:
         error_text = res.content[0].text if res.content else str(data.result)
         if not raise_on_http_error:
             logger.warning(
-                "MCP tool %s request %s returned tool error: %s",
+                "MCP tool %s request %s returned tool error: %s trace_id=%s",
                 tool_name,
                 req_label,
                 error_text,
+                _trace_id(),
             )
         return None, error_text
     return res, ""
@@ -556,9 +579,10 @@ def _text_items(
     text_items = [it for it in res.content if it.type == "text"]
     if not text_items:
         logger.warning(
-            "MCP tool %s request %s returned no text content items",
+            "MCP tool %s request %s returned no text content items trace_id=%s",
             tool_name,
             request_id,
+            _trace_id(),
         )
         return None
     return text_items
@@ -571,9 +595,10 @@ def _decode_text_items(text_items: list[Any], tool_name: str, request_id: int) -
             objects.append(msgspec.json.decode(it.text))
     if not objects:
         logger.warning(
-            "MCP tool %s request %s returned only invalid JSON text items",
+            "MCP tool %s request %s returned only invalid JSON text items trace_id=%s",
             tool_name,
             request_id,
+            _trace_id(),
         )
     return objects
 
@@ -603,9 +628,10 @@ def fetch_mcp_tool(
         return [parsed]
     except ValueError:
         logger.warning(
-            "MCP tool %s request %s returned invalid JSON text content",
+            "MCP tool %s request %s returned invalid JSON text content trace_id=%s",
             tool_name,
             request_id,
+            _trace_id(),
         )
     return []
 
@@ -729,7 +755,13 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
             # WARNING, not DEBUG (dropped without a DEBUG handler): this fault has
             # no other symptom, yet unreleased sessions accumulate server-side
             # until new ones are refused. Must not raise: this is cleanup.
-            logger.warning("MCP session %s termination failed at %s: %s", session_id, endpoint, exc)
+            logger.warning(
+                "MCP session %s termination failed at %s: %s trace_id=%s",
+                session_id,
+                endpoint,
+                exc,
+                _trace_id(),
+            )
             return
         _status = getattr(resp, "status_code", None)
         if isinstance(_status, int) and not isinstance(_status, bool):
@@ -779,13 +811,14 @@ def _paginate_mcp_list(
         if not math.isfinite(elapsed_s) or elapsed_s < 0:
             elapsed_s = 0.0
         record(
-            "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs)",
+            "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs) trace_id=%s",
             tool_name,
             program_path,
             outcome,
             pages,
             len(items),
             elapsed_s,
+            _trace_id(),
         )
         return items
 
@@ -1145,7 +1178,12 @@ def apply_commands_via_mcp(
                     close_response(notify)
             except httpx.HTTPError as exc:
                 opened.fail(type(exc).__name__)
-                logger.warning("Failed to send initialized notification to %s: %s", endpoint, exc)
+                logger.warning(
+                    "Failed to send initialized notification to %s: %s trace_id=%s",
+                    endpoint,
+                    exc,
+                    _trace_id(),
+                )
 
         def _send_cmd(
             cmd: dict[str, Any],
@@ -1208,13 +1246,15 @@ def apply_commands_via_mcp(
                     if not math.isfinite(elapsed_s) or elapsed_s < 0:
                         elapsed_s = 0.0
                     logger.exception(
-                        "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, %d error(s)",
+                        "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, "
+                        "%d error(s) trace_id=%s",
                         endpoint,
                         i + 1,
                         total,
                         elapsed_s,
                         success,
                         errors,
+                        _trace_id(),
                     )
                     raise McpApplyAborted(
                         f"MCP transport failed at op {i + 1}/{total} "
@@ -1281,24 +1321,39 @@ def apply_commands_via_mcp(
         elapsed_s = 0.0
     if errors:
         logger.error(
-            "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs",
+            "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs trace_id=%s",
             endpoint,
             errors,
             total,
             success,
             elapsed_s,
+            _trace_id(),
         )
         if struct_failures:
             logger.error(
-                "MCP apply to %s: %d parse-c-structure op(s) still failing after %d retry pass(es)",
+                "MCP apply to %s: %d parse-c-structure op(s) still failing after %d retry "
+                "pass(es) trace_id=%s",
                 endpoint,
                 len(struct_failures),
                 MCP_STRUCT_RETRY_PASSES,
+                _trace_id(),
             )
         for key, count in sorted(unreported.items(), key=lambda kv: -kv[1]):
-            logger.error("MCP apply to %s: %d op(s) failed: %s", endpoint, count, key)
+            logger.error(
+                "MCP apply to %s: %d op(s) failed: %s trace_id=%s",
+                endpoint,
+                count,
+                key,
+                _trace_id(),
+            )
     else:
-        logger.info("MCP apply to %s: %d op(s) applied in %.1fs", endpoint, success, elapsed_s)
+        logger.info(
+            "MCP apply to %s: %d op(s) applied in %.1fs trace_id=%s",
+            endpoint,
+            success,
+            elapsed_s,
+            _trace_id(),
+        )
     return McpApplyResult(success, errors)
 
 

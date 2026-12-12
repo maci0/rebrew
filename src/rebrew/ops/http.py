@@ -346,8 +346,18 @@ class OpsServer(ThreadingHTTPServer):
                 self._connections -= 1
 
     def _refuse_connection(self, request: Any, active: int) -> None:
-        """Answer one over-cap connection without creating a handler thread."""
+        """Answer one over-cap connection without creating a handler thread.
+
+        The refusal runs under one KIND_SERVER span (``/unknown``: no
+        handler parsed the request line, so no route is trusted) so its
+        warning carries the trace id its ``X-Request-Id`` answers with,
+        like every routed refusal; without it the saturation line an
+        operator pages on read ``trace_id=-`` with no span to pivot to.
+        The span closes after the bytes are sent (or the send fails), so
+        the exported span times the refusal it describes.
+        """
         request_id = next_request_id()
+        stamp_request(request_id)
         detail = (
             f"too many connections in flight ({active} of {self._max_connections}); retry shortly"
         )
@@ -358,35 +368,41 @@ class OpsServer(ThreadingHTTPServer):
         # measured instant refusal in avg/buckets. NaN routes through
         # record_request's unmeasured path (global + per-op decide-nothing).
         self.record_request(503, float("nan"), "/unknown")
-        logger.warning(
-            "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
-            request_id,
-            trace_id(),
-            active,
-            self._max_connections,
-        )
-        if not isinstance(request, socket.socket):
-            return
-        lines = [
-            "HTTP/1.1 503 Service Unavailable",
-            f"Date: {formatdate(usegmt=True)}",
-            f"Retry-After: {BUSY_RETRY_AFTER_SECONDS}",
-            f"Content-Type: {_JSON_CONTENT_TYPE}",
-            f"Content-Length: {len(body)}",
-            "Connection: close",
-            f"X-Request-Id: {request_id}",
-            *[f"{name}: {value}" for name, value in _SECURITY_HEADERS],
-            f"Content-Security-Policy: {_CSP}",
-        ]
-        try:
-            request.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
-        except OSError as exc:
-            logger.info(
-                "%s client vanished before the refusal reached it trace_id=%s: %s",
+        with telemetry.span("POST /unknown", kind=telemetry.KIND_SERVER) as opened:
+            opened.set("http.request.method", "POST")
+            opened.set("http.route", "/unknown")
+            opened.set("rebrew.request_id", request_id)
+            opened.set("http.response.status_code", 503)
+            opened.fail("status 503")
+            logger.warning(
+                "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
                 request_id,
                 trace_id(),
-                exc,
+                active,
+                self._max_connections,
             )
+            if not isinstance(request, socket.socket):
+                return
+            lines = [
+                "HTTP/1.1 503 Service Unavailable",
+                f"Date: {formatdate(usegmt=True)}",
+                f"Retry-After: {BUSY_RETRY_AFTER_SECONDS}",
+                f"Content-Type: {_JSON_CONTENT_TYPE}",
+                f"Content-Length: {len(body)}",
+                "Connection: close",
+                f"X-Request-Id: {request_id}",
+                *[f"{name}: {value}" for name, value in _SECURITY_HEADERS],
+                f"Content-Security-Policy: {_CSP}",
+            ]
+            try:
+                request.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
+            except OSError as exc:
+                logger.info(
+                    "%s client vanished before the refusal reached it trace_id=%s: %s",
+                    request_id,
+                    trace_id(),
+                    exc,
+                )
 
     def request_stop(self) -> None:
         """Refuse every new call 503 and end :meth:`serve_forever`; later calls change nothing.
