@@ -1,0 +1,43 @@
+version = 2
+compiler_hash = "seed-compiler-hash"
+target = "server.dll"
+headers_hash = "seed-headers-hash"
+binary_id = "seed-binary-id"
+
+[entries."0x00001000"]
+status = "EXACT"
+va = 4096
+size = 16
+filepath = "src/foo.c"
+name = "foo"
+symbol = "foo"
+module = "foo"
+delta = 0
+match_percent = 100.0
+match_count = 16
+total = 16
+obj_size = 16
+passed = true
+message = ""
+source_hash = "seed-source-hash"
+mtime_ns = 1
+cflags = "/O2"
+headers_fp = "seed-headers-fp"
+toolchain = "(default)"
+defines = ""
+
+[entries."0x00002000"]
+status = "SIZE_MISMATCH"
+va = 8192
+size = 32
+filepath = "src/bar.c"
+name = "bar"
+symbol = "bar"
+module = "bar"
+delta = 4
+match_percent = 87.5
+passed = false
+context_hash = ""
+source_hash = "seed-source-hash-2"
+mtime_ns = 2
+cflags = "/Od"

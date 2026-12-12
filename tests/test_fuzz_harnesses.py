@@ -49,6 +49,7 @@ if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_signature_parser import TestOneInput as _SignatureParser
     from fuzz_skills_frontmatter import TestOneInput as _SkillsFrontmatter
     from fuzz_splat_config import TestOneInput as _SplatConfig
+    from fuzz_verify_cache import TestOneInput as _VerifyCache
     from fuzz_xtensa import TestOneInput as _Xtensa
 else:
     _ArchCoff = load_harness("fuzz_arch_coff").TestOneInput
@@ -73,6 +74,7 @@ else:
     _SignatureParser = load_harness("fuzz_signature_parser").TestOneInput
     _SkillsFrontmatter = load_harness("fuzz_skills_frontmatter").TestOneInput
     _SplatConfig = load_harness("fuzz_splat_config").TestOneInput
+    _VerifyCache = load_harness("fuzz_verify_cache").TestOneInput
     _Xtensa = load_harness("fuzz_xtensa").TestOneInput
 
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -156,6 +158,14 @@ _SEEDS: tuple[tuple[str, Callable[[bytes], object], tuple[str, ...]], ...] = (
         tuple(f"skills/{n}" for n in sorted(p.name for p in (_FIXTURES / "skills").glob("*.md"))),
     ),
     ("splat_config", _SplatConfig, ("splat_config/win32_app.yaml",)),
+    (
+        "verify_cache",
+        _VerifyCache,
+        tuple(
+            f"verify_cache/{n}"
+            for n in sorted(p.name for p in (_FIXTURES / "verify_cache").glob("*.toml"))
+        ),
+    ),
     # xtensa drives structured RELA records through mocks, not a seed
     # file (its header names no corpus file); arbitrary bytes below are
     # its corpus.

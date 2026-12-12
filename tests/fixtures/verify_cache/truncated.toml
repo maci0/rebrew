@@ -1,0 +1,7 @@
+version = 2
+target = "server.dll"
+
+[entries."0x00001000"]
+status = "EXACT"
+va = 4096
+match_percent = 1e999

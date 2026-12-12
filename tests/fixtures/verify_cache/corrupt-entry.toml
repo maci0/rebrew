@@ -1,0 +1,8 @@
+version = 2
+target = "server.dll"
+
+[entries."0x00001000"]
+status = 5
+va = 4096
+size = "x"
+passed = true

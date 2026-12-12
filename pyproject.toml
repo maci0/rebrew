@@ -512,6 +512,7 @@ ignore = ["E501"]
 "tests/fuzz_residue.py" = ["PT017"]
 "tests/fuzz_splat_config.py" = ["PT017"]
 "tests/fuzz_struct_recover.py" = ["PT017"]
+"tests/fuzz_verify_cache.py" = ["PT017"]
 "tests/recompile_stub.py" = ["TC002"]
 "tests/route_help.py" = ["TC002"]
 "tests/session_cache.py" = ["TC002"]
@@ -1297,6 +1298,8 @@ include = [
     "tests/test_fuzz_residue.py",
     "tests/test_fuzz_harnesses.py",
     "tests/test_fuzz_pascal_syntax.py",
+    "tests/fuzz_verify_cache.py",
+    "tests/test_fuzz_verify_cache.py",
     "tests/fuzz_metadata_sqlite.py",
     "tests/test_fuzz_metadata_sqlite.py",
     "tests/test_property_binary_loader.py",
