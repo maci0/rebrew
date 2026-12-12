@@ -587,6 +587,7 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         if binary.header.cpu_type
         in (lief.MachO.Header.CPU_TYPE.POWERPC, lief.MachO.Header.CPU_TYPE.POWERPC64)
         else "little",
+        pointer_size=8 if getattr(binary.header, "is_64bit", False) else 4,
         image_base=image_base,
         text_va=text_va,
         text_size=text_size,
