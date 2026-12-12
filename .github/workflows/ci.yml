@@ -1171,8 +1171,10 @@ jobs:
           unset UV_INDEX_URL UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_CONSTRAINT
           unset UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_DEFAULT_INDEX UV_INDEX
           unset UV_INDEX_STRATEGY UV_PRERELEASE UV_EXCLUDE_NEWER
-          uv pip install --default-index https://pypi.org/simple --python .venv/bin/python --require-hashes -r build-constraints.txt
-          uv pip install --offline --reinstall --default-index https://pypi.org/simple --python .venv/bin/python --require-hashes -r build-constraints.txt
+          backend=(--default-index https://pypi.org/simple --python .venv/bin/python
+                   --require-hashes -r build-constraints.txt)
+          uv pip install "${backend[@]}"
+          uv pip install --offline --reinstall "${backend[@]}"
       - name: Build sdist and wheel
         # Use the contributor targets for building and checking dist/. This
         # step and the reproducibility step each export the commit timestamp

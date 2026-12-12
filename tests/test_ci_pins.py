@@ -3562,10 +3562,10 @@ class TestCiPins:
         job = _ci_yml()["jobs"]["package"]
         step = next(s for s in job["steps"] if s["name"] == "Populate the offline packaging cache")
         run = step["run"]
-        backend = "--python .venv/bin/python --require-hashes -r build-constraints.txt"
-        index = "--default-index https://pypi.org/simple"
-        seed = f"uv pip install {index} {backend}"
-        offline = f"uv pip install --offline --reinstall {index} {backend}"
+        assert "backend=(--default-index https://pypi.org/simple --python .venv/bin/python" in run
+        assert "--require-hashes -r build-constraints.txt)" in run
+        seed = 'uv pip install "${backend[@]}"'
+        offline = 'uv pip install --offline --reinstall "${backend[@]}"'
         assert run.index("export UV_NO_CONFIG=1") < run.index(seed) < run.index(offline)
         assert "unset UV_INDEX_URL" in run
         assert "UV_BUILD_CONSTRAINT" in run
