@@ -305,11 +305,6 @@ def service_unavailable(error: RebrewError | None) -> bool:
     return isinstance(error, (RecompileError, CompilerNotOffered))
 
 
-def _result_unavailable(error: RebrewError | None) -> bool:
-    """True when *error* came from a remote/unoffered compiler that gave no verdict."""
-    return service_unavailable(error)
-
-
 def matched_byte_count(
     match_percent: float | None,
     *,
@@ -565,7 +560,7 @@ def classify_compare_result(
             error=err,
         )
 
-    if _result_unavailable(error):
+    if service_unavailable(error):
         from rebrew.compiler.toolchain import CompilerNotOffered
 
         why = "" if isinstance(error, CompilerNotOffered) else " (service unavailable)"

@@ -124,11 +124,6 @@ def _sort_posix_strs(paths: list[str]) -> list[str]:
     return paths
 
 
-def _sort_posix_paths(paths: list[str]) -> list[Path]:
-    """Sort POSIX path strings in ``Path.parts`` order and wrap as ``Path``."""
-    return [Path(s) for s in _sort_posix_strs(paths)]
-
-
 def _scan_file_strs(directory: Path | str) -> list[str]:
     """Raw unsorted non-symlink file path strings under *directory*."""
     files: list[str] = []
@@ -217,7 +212,7 @@ def scan_files(directory: Path | str) -> list[Path]:
     """
     files = _scan_file_strs(directory)
     if os.name == "posix":
-        return _sort_posix_paths(files)
+        return [Path(s) for s in _sort_posix_strs(files)]
     return sorted(Path(s) for s in files)
 
 

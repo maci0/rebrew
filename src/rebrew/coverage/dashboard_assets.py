@@ -759,14 +759,10 @@ def _blob(raw: bytes, encoding: WireEncoding) -> Callable[[], bytes]:
         if built is None:
             with build_lock:
                 if built is None:
-                    built = _precompressed_unshared(raw, encoding)
+                    built = precompress(raw, encoding) or raw
         return built
 
     return blob
-
-
-def _precompressed_unshared(raw: bytes, encoding: WireEncoding) -> bytes:
-    return precompress(raw, encoding) or raw
 
 
 index_html_zstd = _blob(INDEX_HTML_BYTES, "zstd")

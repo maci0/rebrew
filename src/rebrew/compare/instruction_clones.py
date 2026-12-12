@@ -588,25 +588,10 @@ def _registry(cfg: Any) -> dict[int, Any]:
     return build_function_registry(cached_function_list(cfg), cfg, cfg.target_binary)
 
 
-def function_unit(
-    cfg: Any, va: int, size: int | None = None, name: str = ""
-) -> FunctionUnit | None:
-    """Normalized unit for the function at *va*, or ``None`` when unavailable."""
-    if size is None:
-        entry = _registry(cfg).get(va)
-        if entry is None:
-            return None
-        size = try_parse_int(entry.get("canonical_size", 0)) or 0
-        name = name or str(entry.get("list_name") or "")
-    cs_arch, cs_mode = _cs_pair(cfg)
-    return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
-
-
 def function_units(cfg: Any, vas: Any) -> dict[int, FunctionUnit | None]:
     """Normalized units for each VA in *vas*, keyed by VA (``None`` = unavailable).
 
-    One registry build and one batched byte read serve every VA, instead of
-    a registry rebuild plus a per-VA load for each :func:`function_unit` call.
+    One registry build and one batched byte read serve every VA.
     """
     registry = _registry(cfg)
     cs_arch, cs_mode = _cs_pair(cfg)

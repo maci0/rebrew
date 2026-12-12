@@ -1521,12 +1521,8 @@ def _fast_data_status_json(target: str | None) -> bool:
         cfg = cfg_mod.load_config(target=target)
     except Exception:
         return False
-    metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
-    cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
     proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
-    data_tok = _cmake_store_token(
-        cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
-    )
+    data_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-data.toml")
     cache_path: Any = None
     cache_key: dict[str, Any] | None = None
     if proj_stat is not None and data_tok is not None:
@@ -1585,16 +1581,16 @@ def _cmake_stat_tuple(path_str: str) -> list[int] | None:
     return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
 
 
-def _cmake_store_token(store_path: Any, metadata_store_fn: Any, cache_digest_fn: Any) -> Any:
+def _cmake_store_token(store_path: Any) -> Any:
     """Return ``[fingerprint, cache_digest]`` for a TOML-only metadata store, else ``None``."""
-    store = metadata_store_fn(store_path)
+    store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")(store_path)
     is_toml = getattr(store, "is_toml_only", None)
     if not (store.name == "toml" or (callable(is_toml) and is_toml())):
         return None
     fp = store.fingerprint()
     if fp is None:
         return None
-    digest = cache_digest_fn(store_path)
+    digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")(store_path)
     return [[list(item) if isinstance(item, tuple) else item for item in fp], digest]
 
 
@@ -1719,7 +1715,6 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
     except Exception:
         return False
     iter_source_strs = _load_cmd_main("rebrew.source.discovery", "iter_source_strs")
-    metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
     try:
         source_strs = iter_source_strs(cfg.reversed_dir, cfg)
     except Exception:
@@ -1728,14 +1723,9 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
     cache_path: Any = None
     cache_key: dict[str, Any] | None = None
     if len(source_strs) >= _CMAKE_CACHE_MIN_SOURCES:
-        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
         proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
-        func_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
-        )
-        data_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
-        )
+        func_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-functions.toml")
+        data_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-data.toml")
         if proj_stat is not None and func_tok is not None and data_tok is not None:
             src_hash = hashlib.blake2b(
                 "\n".join(source_strs).encode("utf-8", errors="surrogateescape"), digest_size=16
@@ -1823,12 +1813,8 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
     cache_path: Any = None
     cache_key: dict[str, Any] | None = None
     if len(source_strs) >= _CMAKE_CACHE_MIN_SOURCES:
-        metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
-        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
         proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
-        func_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
-        )
+        func_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-functions.toml")
         if proj_stat is not None and func_tok is not None:
             src_hash = hashlib.blake2b(
                 "\n".join(source_strs).encode("utf-8", errors="surrogateescape"), digest_size=16
@@ -1912,16 +1898,10 @@ def _fast_status_json(target: str | None) -> bool:
     cache_path: Any = None
     cache_key: dict[str, Any] | None = None
     if len(tree_strs) >= _CMAKE_CACHE_MIN_SOURCES:
-        metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
-        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
         inventory_path_for = _load_cmd_main("rebrew.config.schema", "inventory_path_for")
         proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
-        func_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
-        )
-        data_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
-        )
+        func_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-functions.toml")
+        data_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-data.toml")
         shared_dir = getattr(cfg, "shared_dir", None)
         shared_strs = scan_file_strs(shared_dir) if shared_dir and Path(shared_dir).is_dir() else []
         if proj_stat is not None and func_tok is not None and data_tok is not None:
@@ -2015,16 +1995,10 @@ def _fast_todo_json(
     cache_path: Any = None
     cache_key: dict[str, Any] | None = None
     if len(tree) >= _CMAKE_CACHE_MIN_SOURCES:
-        metadata_store = _load_cmd_main("rebrew.metadata.storage", "metadata_store")
-        cache_digest = _load_cmd_main("rebrew.metadata.files", "metadata_cache_digest")
         inventory_path_for = _load_cmd_main("rebrew.config.schema", "inventory_path_for")
         proj_stat = _cmake_stat_tuple(os.fspath(cfg.root / "rebrew-project.toml"))
-        func_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-functions.toml", metadata_store, cache_digest
-        )
-        data_tok = _cmake_store_token(
-            cfg.metadata_dir / "rebrew-data.toml", metadata_store, cache_digest
-        )
+        func_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-functions.toml")
+        data_tok = _cmake_store_token(cfg.metadata_dir / "rebrew-data.toml")
         shared_dir = getattr(cfg, "shared_dir", None)
         shared_strs = scan_file_strs(shared_dir) if shared_dir and Path(shared_dir).is_dir() else []
         if proj_stat is not None and func_tok is not None and data_tok is not None:
