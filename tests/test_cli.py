@@ -484,6 +484,20 @@ class TestJsonPrint:
         captured = capsys.readouterr()
         assert json.loads(captured.out) == {}
 
+    def test_lone_surrogate_becomes_replacement_char(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A ``surrogateescape`` filename (legacy byte 0xFF) must not leak a
+        # ``\\udcff`` escape: strict JSON consumers (msgspec) reject it.
+        name = b"caf\xff.c".decode("utf-8", "surrogateescape")
+        json_print({"name": name, "nested": [name], "𝄞 café": name})
+        captured = capsys.readouterr()
+        assert "\\udcff" not in captured.out
+        data = json.loads(captured.out)
+        assert data["name"] == "caf\ufffd.c"
+        assert data["nested"] == ["caf\ufffd.c"]
+        assert data["𝄞 café"] == "caf\ufffd.c"
+
 
 # ---------------------------------------------------------------------------
 # parse_va helper

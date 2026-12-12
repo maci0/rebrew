@@ -945,8 +945,18 @@ def _compiler_args(build_dir: Path) -> str:
     dependencies = build_dir / "CMakeFiles/Makefile.cmake"
     if not dependencies.exists():
         return ""
-    for record in _COMPILER_RECORD_RE.findall(dependencies.read_text(encoding="utf-8")):
-        text = (build_dir / record).read_text(encoding="utf-8")
+    # ``errors="replace"`` like the sibling ``build.make``/``flags.make``
+    # reads: a cp1252/non-UTF-8 byte in a CMake-recorded path must not
+    # crash the check (strict decode raised ``UnicodeDecodeError``).
+    for record in _COMPILER_RECORD_RE.findall(
+        dependencies.read_text(encoding="utf-8", errors="replace")
+    ):
+        record_path = build_dir / record
+        # A replaced byte cannot name a real file; skip it like a stale
+        # record instead of raising ``FileNotFoundError``/decode errors.
+        if "\ufffd" in record or not record_path.is_file():
+            continue
+        text = record_path.read_text(encoding="utf-8", errors="replace")
         match = _COMPILER_ARG1_RE.search(text)
         if match:
             return match.group(1)

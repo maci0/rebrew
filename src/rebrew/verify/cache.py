@@ -38,6 +38,7 @@ lazy from rebrew.utils import (
     is_racy_stat,
     load_tomllib,
     read_toml_text,
+    replace_lone_surrogates,
     resolved_path,
     sha256_file,
     sha256_file_or_none,
@@ -134,28 +135,29 @@ def toml_document(payload: Any) -> Any:
 
     Encode a ``None`` ``context_hash`` as an empty string so it can be restored
     on read. Omit other ``None`` values because TOML has no null.
+
+    Non-ASCII strings pass through :func:`replace_lone_surrogates` (not an
+    ``encode("utf-8", "replace")`` round-trip, which maps a lone surrogate
+    to ``?``): only lone surrogates from ``surrogateescape`` reads become
+    U+FFFD, matching every other TOML/JSON writer in the tree.
     """
     t = type(payload)
     if t is dict or isinstance(payload, dict):
         nullable = _NULLABLE_FIELDS
         document: dict[str, Any] = {}
         for key, value in payload.items():
-            if type(key) is str:
-                safe_key = key if key.isascii() else key.encode("utf-8", "replace").decode("utf-8")
-            else:
-                skey = str(key)
-                safe_key = (
-                    skey if skey.isascii() else skey.encode("utf-8", "replace").decode("utf-8")
-                )
+            safe_key = (
+                replace_lone_surrogates(key)
+                if type(key) is str
+                else replace_lone_surrogates(str(key))
+            )
             if value is None:
                 if safe_key in nullable:
                     document[safe_key] = ""
                 continue
             tv = type(value)
             if tv is str:
-                document[safe_key] = (
-                    value if value.isascii() else value.encode("utf-8", "replace").decode("utf-8")
-                )
+                document[safe_key] = replace_lone_surrogates(value)
             elif tv is int or tv is float or tv is bool:
                 document[safe_key] = value
             elif tv is dict:
@@ -167,13 +169,13 @@ def toml_document(payload: Any) -> Any:
         return [
             item
             if (ti := type(item)) is int or ti is float or ti is bool
-            else (item if item.isascii() else item.encode("utf-8", "replace").decode("utf-8"))
+            else replace_lone_surrogates(item)
             if ti is str
             else toml_document(item)
             for item in payload
         ]
     if t is str or isinstance(payload, str):
-        return payload if payload.isascii() else payload.encode("utf-8", "replace").decode("utf-8")
+        return replace_lone_surrogates(payload)
     return payload
 
 

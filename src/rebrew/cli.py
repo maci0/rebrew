@@ -72,6 +72,7 @@ lazy from rebrew.utils import (
     make_stdout_console,
     parse_int_literal,
     redact_log_personal_data,
+    replace_lone_surrogates,
     snapshot_stdout_consoles,
     untrusted_ident,
     untrusted_literal,
@@ -852,7 +853,13 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
 def _write_error(kind: str, message: str, hint: str) -> None:
     """Write one clispec error object as the next stderr line."""
     global _error_written
-    payload = {"error": {"kind": kind, "message": message, "hint": hint}}
+    payload = {
+        "error": {
+            "kind": replace_lone_surrogates(kind),
+            "message": replace_lone_surrogates(message),
+            "hint": replace_lone_surrogates(hint),
+        }
+    }
     line = json.dumps(payload, separators=(",", ":")) + "\n"
     with _invocation_lock:
         sys.stderr.write(line)
@@ -1192,6 +1199,20 @@ def error_exit(
     raise CommandExit(code, kind=kind, message=msg)
 
 
+def _json_safe(value: Any) -> Any:
+    """*value* with lone surrogates in every string replaced by U+FFFD."""
+    if type(value) is str:
+        return replace_lone_surrogates(value)
+    if isinstance(value, dict):
+        return {
+            (replace_lone_surrogates(k) if type(k) is str else k): _json_safe(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    return value
+
+
 def json_print(data: dict[str, Any] | list[Any]) -> None:
     """Print *data* as one JSON document on stdout.
 
@@ -1200,6 +1221,12 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     """
     if isinstance(data, list):
         data = {"items": data, "total": len(data)}
+    # ``json.dumps`` escapes lone surrogates (``\udcff`` from a
+    # ``surrogateescape`` filename) instead of failing, but that is not
+    # valid JSON text for strict consumers (``msgspec``, jq's sibling
+    # parsers): sanitize to U+FFFD before encoding, as the metadata
+    # writers already do via ``replace_lone_surrogates``.
+    data = _json_safe(data)
     if sys.stdout.isatty():
         text = json.dumps(data, indent=2, allow_nan=False)
     else:
