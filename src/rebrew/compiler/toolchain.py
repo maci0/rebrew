@@ -2327,7 +2327,7 @@ def run_toolchain(
     args: list[str],
     *,
     workdir: str | Path | None = None,
-    timeout: int = _RUN_TIMEOUT,
+    timeout: float = _RUN_TIMEOUT,
     mounts: list[tuple[str, str]] | None = None,
     image_id: str | None = None,
     execution_backend: str | None = None,

@@ -1982,6 +1982,31 @@ class TestLinkedSpec:
         assert "MSVC" in err
 
 
+class TestRecompileHttpTimeout:
+    def test_hostile_bases_fall_back_like_docker_path(self) -> None:
+        """Negative/bool/non-finite/string bases must not shorten or unbound it.
+
+        ``_recompile_http_timeout`` used to validate only after ``+ 120``:
+        ``override=-5`` yielded 115s and ``10**30`` yielded an effectively
+        unbounded client, while the docker path (:func:`finite_compile_timeout`)
+        rejects both. The ``empty=0`` probe sentinel still means transport only.
+        """
+        from rebrew.compiler.compile import _recompile_http_timeout
+
+        cfg = SimpleNamespace(compile_timeout=60)
+        assert _recompile_http_timeout(cfg, override=2.9) == 122.9
+        assert _recompile_http_timeout(cfg, override=0.5) == 120.5
+        assert _recompile_http_timeout(cfg, override=-5) == 180.0
+        assert _recompile_http_timeout(cfg, override=True) == 180.0
+        assert _recompile_http_timeout(cfg, override=float("inf")) == 180.0
+        assert _recompile_http_timeout(cfg, override=float("nan")) == 180.0
+        assert _recompile_http_timeout(cfg, override=cast("Any", "30")) == 180.0
+        assert _recompile_http_timeout(cfg, override=10**30) == 86_520.0
+        assert _recompile_http_timeout(SimpleNamespace(compile_timeout=0), empty=0) == 120.0
+        assert _recompile_http_timeout(SimpleNamespace(compile_timeout=30), empty=0) == 150.0
+        assert _recompile_http_timeout(SimpleNamespace(compile_timeout=0)) == 180.0
+
+
 class TestCompileBatchObjs:
     def _spec(self):
         from types import SimpleNamespace

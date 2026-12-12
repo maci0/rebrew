@@ -196,6 +196,7 @@ lazy from rebrew.config import (
     DEFAULT_COMPILE_TIMEOUT,
     DEFAULT_RECOMPILE_CONCURRENCY,
     DEFAULT_RECOMPILE_RETRIES,
+    MAX_COMPILE_TIMEOUT,
     MAX_RECOMPILE_CONCURRENCY,
     MAX_RECOMPILE_RETRIES,
     ConfigError,
@@ -1443,21 +1444,36 @@ def _recompile_http_timeout(
     ``float(nan or default)`` used to build an httpx client that never
     expires. Missing attributes still default to ``DEFAULT_COMPILE_TIMEOUT``;
     a falsy stored value falls back to *empty* (``0`` for the feature probe).
+    Non-finite, non-numeric, bool, and non-positive bases fall back the same
+    way, mirroring :func:`rebrew.compiler.toolchain.finite_compile_timeout`
+    and ``rebrew.decompme._http_timeout``: validating only after ``+ 120``
+    let a negative override through as a shortened-but-positive timeout and
+    a huge int through as an effectively unbounded client.
     """
-    base = (
-        float(override)
+    base: Any = (
+        override
         if override is not None
         else getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT)
     )
-    raw = base or empty
-    try:
-        timeout = float(raw) + 120.0
-    except TypeError, OverflowError, ValueError:
-        timeout = float(empty) + 120.0
-    if not math.isfinite(timeout) or timeout <= 0:
-        fallback = empty if empty else DEFAULT_COMPILE_TIMEOUT
-        return float(fallback) + 120.0
-    return timeout
+    if (
+        isinstance(base, bool)
+        or not isinstance(base, (int, float))
+        or (isinstance(base, float) and not math.isfinite(base))
+        or base <= 0
+    ):
+        base = empty
+    if isinstance(base, (int, float)) and not isinstance(base, bool) and base == 0:
+        # ``empty=0`` sentinel (feature probe): no base, transport overhead only.
+        return 120.0
+    if (
+        isinstance(base, bool)
+        or not isinstance(base, (int, float))
+        or (isinstance(base, float) and not math.isfinite(base))
+        or base <= 0
+    ):
+        base = DEFAULT_COMPILE_TIMEOUT
+    base = min(base, MAX_COMPILE_TIMEOUT)
+    return float(base) + 120.0
 
 
 def _recompile_concurrency(cfg: Any) -> int:
