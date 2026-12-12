@@ -156,7 +156,7 @@ that module.
 ## Validation commands
 
 Prerequisites (nasm, bun, cc/pkg-config/json-c, sibling `../resembl` at tag
-`v7.0.1`, and the rest) and each gate's behavior without them:
+`v8.0.0`, and the rest) and each gate's behavior without them:
 [CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-clean-clone). `make doctor`
 reports them; `make help` lists contributor targets. Notes found only here:
 

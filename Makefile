@@ -89,8 +89,8 @@ RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # distro/container images) silently replaced the pin and was recorded in
 # dist/rebrew.buildinfo as rust-version while rustc reported the real pin.
 # Command-line overrides (make FOO=bar) still win over these plain `=`.
-RESEMBL_REF = v7.0.1
-RESEMBL_SHA = 2fc84c4823ddf945e99b04673078d9f216ef16df
+RESEMBL_REF = v8.0.0
+RESEMBL_SHA = 9dcc79f0ef4e5e31ee3b5a34683c1e38c0637dac
 # Vendored objconv (OMF-to-COFF converter): a bare upstream clone URL with
 # no recorded commit compiled whatever a fresh clone carries, under flags
 # copied into warn-objconv/CONTRIBUTING prose. Pin the checkout dir (an

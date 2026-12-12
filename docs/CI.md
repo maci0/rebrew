@@ -12,7 +12,7 @@ patch. Release-contract tests need the test job's full Git history and tags.
 ### Dependencies and host tools
 
 The [uv setup action](../.github/actions/uv-env/action.yml) pins uv, Python,
-and the sibling Resembl checkout (`v7.0.1` at a checked commit); advance the
+and the sibling Resembl checkout (`v8.0.0` at a checked commit); advance the
 pin in the action, Makefile, and lock together. The sibling clone checks the
 commit before replacing an existing checkout and retries transient failures.
 Both workflows can be dispatched manually after an outage.
