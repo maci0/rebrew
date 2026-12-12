@@ -47,6 +47,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
     page_truncated,
     page_window,
     print_truncated_if,
@@ -1281,6 +1282,30 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Deterministic project advice: TU layout, hygiene, next steps."""
+    # Reject a non-finite/confidence-out-of-range cut here, as a usage
+    # error: ``_confidence_hundredths`` maps nan/inf silently to 0, so
+    # `--min-confidence nan` admitted every cluster instead of refusing
+    # the value the user typed (the library helper stays total for
+    # corrupt in-memory confidences).
+    import math as _math
+
+    min_confidence = option_default(min_confidence, 0.0)
+    try:
+        _conf_ok = (
+            not isinstance(min_confidence, bool)
+            and isinstance(min_confidence, (int, float))
+            and _math.isfinite(float(min_confidence))
+            and 0.0 <= float(min_confidence) <= 1.0
+        )
+    except OverflowError, ValueError:
+        _conf_ok = False
+    if not _conf_ok:
+        error_exit(
+            f"--min-confidence must be a finite number in [0, 1], got {min_confidence!r}",
+            json_mode=json_output,
+            kind="usage",
+        )
+    min_confidence = float(min_confidence)
     cfg = require_config(target=target, json_mode=json_output)
     selected = select_output_fields(
         fields,

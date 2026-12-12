@@ -1165,6 +1165,12 @@ def dispatch(
             json_mode=json_output,
             kind="usage",
         )
+    if max_pointer_stride < 1:
+        error_exit(
+            f"--max-pointer-stride must be at least 1, got {max_pointer_stride}",
+            json_mode=json_output,
+            kind="usage",
+        )
     execute_data(
         link_map=link_map,
         min_table_len=min_table_len,

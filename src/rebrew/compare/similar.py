@@ -806,6 +806,28 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Find functions structurally similar to the one at VA."""
+    # Reject a non-finite cut here, as a usage error, in every mode: in
+    # ranking mode ``find_similar`` raised it only after the config load
+    # (kind="failure"), and in --cluster/--submatch modes it was silently
+    # ignored entirely, so `--min-score nan --cluster` succeeded.
+    _min_score = option_default(min_score, 0.0)
+    if isinstance(_min_score, bool) or not isinstance(_min_score, (int, float)):
+        error_exit(
+            f"--min-score must be a finite number, got {_min_score!r}",
+            json_mode=json_output,
+            kind="usage",
+        )
+    try:
+        _finite = math.isfinite(_min_score)
+    except OverflowError:
+        _finite = False
+    if not _finite:
+        error_exit(
+            f"--min-score must be a finite number, got {_min_score!r}",
+            json_mode=json_output,
+            kind="usage",
+        )
+    min_score = float(_min_score)
     top = require_non_negative(option_default(top, 10), "--limit", json_mode=json_output)
     if size is not None:
         # A negative size reaches `f.read(-N)` (the rest of the file) and the

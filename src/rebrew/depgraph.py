@@ -1122,6 +1122,22 @@ def main(
             json_mode=json_output,
             code=EXIT_ERROR,
         )
+    if include_dispatch:
+        # Mirrors `rebrew data dispatch`: a table length below 1 qualifies
+        # every run (len >= -1), and a stride below 1 splits every run, so
+        # both silently reported a graph with no dispatch edges.
+        if min_table_len < 1:
+            error_exit(
+                f"--min-table-len must be at least 1, got {min_table_len}",
+                json_mode=json_output,
+                kind="usage",
+            )
+        if max_pointer_stride < 1:
+            error_exit(
+                f"--max-pointer-stride must be at least 1, got {max_pointer_stride}",
+                json_mode=json_output,
+                kind="usage",
+            )
     cfg = require_config(target=target, json_mode=json_output)
     # range(-1) walks zero rounds, so a negative depth prints the focus node
     # alone under exit 0 and reads as "nothing calls it".
