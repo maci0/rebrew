@@ -23,6 +23,7 @@ objdiff compares these raw bytes with the compiled base object's bytes.
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 lazy import json
 lazy import struct
@@ -143,8 +144,27 @@ def write_elf_object(
     and *endian* (``"little"`` or ``"big"``). Emits ``.text``, ``.symtab``,
     ``.strtab``, and ``.shstrtab`` with one global ``STT_FUNC`` symbol per entry.
     """
-    body, symbols = _pack_placed_functions(functions)
     is_64 = pointer_size == 8
+    if not is_64:
+        # Reject before packing copies a near-u32 body just to refuse it:
+        # ELF32 must fit .text plus symtab/strtab/shstrtab and section
+        # headers under the u32 offset limit. Overhead bound: header 52 +
+        # symtab (16 + 16/symbol) + strtab (names + slop) + shstrtab 32 +
+        # 5 * 40-byte section headers, each align-padded by at most 3.
+        body_end = 0
+        strtab_len = 1
+        for _name, _off, _blob in functions:
+            if type(_off) is int and _off >= 0:
+                body_end = max(body_end, _off + len(_blob))
+            with contextlib.suppress(UnicodeEncodeError, AttributeError):
+                strtab_len += len(_name.encode("utf-8")) + 1
+        overhead = 52 + 16 + 16 * len(functions) + strtab_len + 32 + 5 * 40 + 16
+        if body_end + overhead > _MAX_PLACED_SECTION_BYTES:
+            raise ValueError(
+                f"ELF32 object with a {body_end}-byte .text body exceeds the "
+                f"{_MAX_PLACED_SECTION_BYTES}-byte ELF32 offset limit"
+            )
+    body, symbols = _pack_placed_functions(functions)
     endian_prefix = ">" if endian == "big" else "<"
     machine = _ELF_MACHINE_BY_ARCH.get(arch.lower(), 3)
 

@@ -2163,7 +2163,7 @@ _SHA256_FILE_CACHE_LOCK = threading.Lock()
 _SHA256_FILE_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], str]] = OrderedDict()
 
 
-def sha256_file(path: Path) -> str:
+def sha256_file(path: Path, *, _st: os.stat_result | None = None) -> str:
     """Streamed SHA-256 hex digest of *path*'s bytes.
 
     Stat-keyed memo: repeat hashes of an unchanged file (the target binary
@@ -2172,11 +2172,17 @@ def sha256_file(path: Path) -> str:
     digest is recomputed and compared. A rewrite (new inode or changed
     stat) misses. Unreadable paths raise ``OSError`` as before and are
     never memoized.
+
+    *_st* is the caller's already-taken stat of *path* (a fingerprint walk
+    that must stat each input exactly once passes it instead of re-statting
+    here); the memo is trusted/published only when that stat is not racy.
     """
-    try:
-        st = path.stat()
-    except OSError:
-        st = None
+    st: os.stat_result | None = _st
+    if st is None:
+        try:
+            st = path.stat()
+        except OSError:
+            st = None
     fingerprint: tuple[int, int, int, int] | None = None
     if st is not None:
         fingerprint = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
@@ -2185,7 +2191,13 @@ def sha256_file(path: Path) -> str:
             if hit is not None and hit[0] != fingerprint:
                 del _SHA256_FILE_CACHE[path]
                 hit = None
-        if hit is not None and not is_racy_stat(fingerprint[1]):
+        # Freshness is judged on the later of mtime/ctime: a same-size
+        # rewrite that restores an aged mtime still bumps ctime to now, and
+        # on a coarse-tick filesystem that ctime can equal the publish-time
+        # ctime, so the (ino, mtime, ctime, size) key alone cannot tell the
+        # bytes apart. Callers that age mtime with ``os.utime`` publish
+        # nothing (ctime stays fresh) and re-hash — correct, if slower.
+        if hit is not None and not is_racy_stat(max(fingerprint[1], fingerprint[2])):
             with _SHA256_FILE_CACHE_LOCK:
                 # LRU refresh: keep hot binaries resident under churn.
                 if _SHA256_FILE_CACHE.get(path) is hit:
@@ -2198,13 +2210,13 @@ def sha256_file(path: Path) -> str:
         # hashed (a concurrent rewrite must not pin stale bytes), and
         # never publish inside the racy window.
         try:
-            after = path.stat()
+            after = path.stat() if _st is None else _st
         except OSError:
             after = None
         if (
             after is not None
             and (after.st_ino, after.st_mtime_ns, after.st_ctime_ns, after.st_size) == fingerprint
-            and not is_racy_stat(fingerprint[1])
+            and not is_racy_stat(max(fingerprint[1], fingerprint[2]))
         ):
             with _SHA256_FILE_CACHE_LOCK:
                 peer = _SHA256_FILE_CACHE.get(path)
@@ -2218,14 +2230,14 @@ def sha256_file(path: Path) -> str:
     return digest
 
 
-def sha256_file_or_none(path: Path) -> str | None:
+def sha256_file_or_none(path: Path, *, _st: os.stat_result | None = None) -> str | None:
     """Streamed SHA-256 hex digest of *path*, or ``None`` when unreadable.
 
     Stamp-keyed caches add this digest only for racy-stat files, where an
     equal-size rewrite inside one stat tick must not read as unchanged.
     """
     try:
-        return sha256_file(path)
+        return sha256_file(path, _st=_st)
     except OSError:
         return None
 

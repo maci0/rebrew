@@ -236,7 +236,7 @@ def _file_stamp(path: Path, st: stat_result) -> _Stamp:
         st.st_size,
         st.st_ino,
         st.st_ctime_ns,
-        sha256_file_or_none(path) if is_racy_stat(st.st_mtime_ns) else None,
+        sha256_file_or_none(path, _st=st) if is_racy_stat(st.st_mtime_ns) else None,
     )
 
 

@@ -1418,7 +1418,7 @@ class CallScans:
         while True:
             with self._lock:
                 if self._closed:
-                    raise OpsError("the worker is stopping", code=ENGINE_ERROR, status=503)
+                    raise OpsError("the worker is stopping", code=WORKER_BUSY, status=503)
                 kept = self._entries.pop(key, None)
                 if kept is not None:
                     self._entries[key] = kept

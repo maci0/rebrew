@@ -113,7 +113,7 @@ def metadata_fingerprint(
         )
         if is_racy_stat(st.st_mtime_ns):
             try:
-                entry = (*entry, sha256_file(target))
+                entry = (*entry, sha256_file(target, _st=st))
             except OSError as exc:
                 logger.debug("metadata fingerprint: cannot hash %s: %s", label, exc)
                 entry = (*entry, "unreadable")

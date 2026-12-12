@@ -523,6 +523,8 @@ def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:
     cmake = shutil.which("cmake")
     if cmake is None:
         pytest.skip("CMake unavailable")
+    if shutil.which("rebrew") is None and not os.environ.get("REBREW_EXECUTABLE"):
+        pytest.skip("rebrew not on PATH (toolchain include resolves it)")
     toolchain = generate_toolchain_file(TOOLCHAINS["msvc-6.0"], tmp_path)
     result = tmp_path / "build-type.txt"
     script = tmp_path / "check-build-type.cmake"

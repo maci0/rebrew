@@ -1,5 +1,6 @@
 """Tests for rebrew.binary.asm: NASM conversion and disassembly helpers (no nasm/r2 needed)."""
 
+import shutil
 from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
@@ -21,6 +22,7 @@ class TestCapstoneToNasm:
 
 
 class TestDisassembleToNasm:
+    @pytest.mark.skipif(shutil.which("nasm") is None, reason="nasm not installed")
     def test_ret_function(self) -> None:
         src, stats = disassemble_to_nasm(b"\xc3", 0x1000, label="func_ret")
         assert "ret" in src
@@ -438,6 +440,7 @@ class TestDetectFunctionPattern:
 
 
 class TestListingRendererProbes:
+    @pytest.mark.skipif(shutil.which("nasm") is None, reason="nasm not installed")
     def test_concurrent_callers_probe_once(self) -> None:
         """Expired probes serialize: one ``nasm -v`` for all concurrent callers."""
         import threading

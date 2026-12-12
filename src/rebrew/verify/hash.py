@@ -430,7 +430,7 @@ def _scandir_py_entries(pkg_root_str: str) -> list[tuple[str, int, int, int, int
                     content = ""
                     if _is_racy(st.st_mtime_ns):
                         try:
-                            content = sha256_file(Path(p_str))
+                            content = sha256_file(Path(p_str), _st=st)
                         except Exception:
                             # Any hash failure (unreadable, or a stat that
                             # cannot be taken) keeps the distinct marker:

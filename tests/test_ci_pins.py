@@ -4706,6 +4706,15 @@ class TestCiPins:
         return wheel
 
     @pytest.mark.skipif(shutil.which("uv") is None, reason="the target preflights uv")
+    @pytest.mark.skipif(
+        subprocess.run(
+            ["uv", "python", "find", "--managed-python", "--offline", "3.15.2"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        != 0,
+        reason="pinned managed interpreter not installed offline (make setup)",
+    )
     def test_verify_dist_compares_the_manifest_to_the_files_on_disk(self, tmp_path: Path) -> None:
         """`build` writes the artifacts and the manifest together; read both back.
 

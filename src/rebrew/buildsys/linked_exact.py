@@ -89,7 +89,7 @@ def image_sha256(path: Path) -> str:
             cached = _hash_memo.get(key)
         if cached is not None:
             return cached
-    value = sha256_file(resolved)
+    value = sha256_file(resolved, _st=st)
     if not racy:
         # Re-stat after the read: publishing under the pre-hash stamp would
         # replay this digest after a restore of those bytes (same hazard as

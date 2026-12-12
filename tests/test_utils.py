@@ -2511,7 +2511,12 @@ class TestSha256File:
         sample = tmp_path / "data.bin"
         payload = b"hello world" * 100_000
         sample.write_bytes(payload)
-        # Age past the racily-clean window so the memo may publish.
+        # Age past the racily-clean window so the memo may publish. utime
+        # ages mtime but leaves ctime fresh (and ctime cannot be aged), so
+        # force the non-racy verdict the aged mtime alone used to imply.
+        import rebrew.utils as utils_mod
+
+        monkeypatch.setattr(utils_mod, "is_racy_stat", lambda _ns: False)
         old_ns = time.time_ns() - 10 * 10**9
         st = sample.stat()
         os.utime(sample, ns=(st.st_atime_ns, old_ns))
