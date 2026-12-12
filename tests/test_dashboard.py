@@ -7316,3 +7316,75 @@ def test_targets_and_failures_come_from_one_project_view(
     payload = json.loads(body)
     readable = ["game"] if route == "/api/targets" else 1
     assert (status, payload["targets"], payload.get("failures")) == (200, readable, None)
+
+
+class TestStaticBrandAssets:
+    """The checked-in brand pages are the only other browser-served HTML.
+
+    Their bytes are static-site bytes: a BMP-compressed ICO or a 16-bit
+    PNG inlined as base64 costs the visitor the full payload on every
+    load, and eager below-fold images compete with the hero for the
+    first congestion window.
+    """
+
+    def test_favicon_ico_carries_png_frames_not_bmp(self) -> None:
+        import struct
+
+        ico = (Path(__file__).resolve().parents[1] / "assets" / "web" / "favicon.ico").read_bytes()
+        _, kind, count = struct.unpack("<HHH", ico[:6])
+        assert (kind, count) == (1, 7)
+        sizes = []
+        for i in range(count):
+            width, height, _colors, _res, _planes, _bpp, size, offset = struct.unpack(
+                "<BBBBHHII", ico[6 + i * 16 : 22 + i * 16]
+            )
+            sizes.append(width or 256)
+            assert height == width or (width == 0 and height == 0)
+            # PNG-compressed frames start with the PNG signature; a BMP
+            # frame would start with a BITMAPINFOHEADER size (40).
+            assert ico[offset : offset + 8] == b"\x89PNG\r\n\x1a\n"
+            assert size == len(
+                (
+                    Path(__file__).resolve().parents[1]
+                    / "assets"
+                    / "web"
+                    / f"favicon-{width or 256}.png"
+                ).read_bytes()
+            )
+        assert sizes == [16, 24, 32, 48, 64, 128, 256]
+        # PNG frames are the served favicon-*.png bytes verbatim, so the
+        # .ico can never outweigh their sum plus the directory.
+        assert len(ico) < 32_000
+
+    def test_assets_index_defers_below_fold_images(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "assets" / "index.html").read_text(
+            encoding="utf-8"
+        )
+        imgs = re.findall(r"<img [^>]*>", html)
+        assert imgs
+        # Hero (espresso.svg) is eager; every gallery image defers.
+        eager = [t for t in imgs if 'loading="lazy"' not in t]
+        assert len(eager) == 1 and "espresso.svg" in eager[0]
+        for tag in imgs:
+            assert 'decoding="async"' in tag
+            assert 'width="' in tag and 'height="' in tag
+
+    def test_brand_index_inlined_pngs_are_eight_bit(self) -> None:
+        import base64
+
+        html = (Path(__file__).resolve().parents[1] / "brand" / "index.html").read_text(
+            encoding="utf-8"
+        )
+        pngs = re.findall(r'src="data:image/png;base64,([^"]+)"', html)
+        assert len(pngs) == 2
+        for encoded in pngs:
+            raw = base64.b64decode(encoded)
+            # IHDR: width(4) height(4) bit_depth(1) color_type(1)
+            assert raw[24] == 8, "inlined PNG must be 8-bit, not 16-bit"
+        imgs = re.findall(r"<img [^>]*>", html)
+        assert imgs
+        lazy = [t for t in imgs if 'loading="lazy"' in t]
+        # Hero stays eager at high priority; the gallery defers.
+        assert len(lazy) == len(imgs) - 1
+        assert 'fetchpriority="high"' in imgs[0]
+        assert len(html.encode()) < 1_200_000
