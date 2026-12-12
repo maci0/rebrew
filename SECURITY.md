@@ -685,7 +685,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   The catalog 4,096-character function-name cap counts the same way
   (commit 502048793, `function_name_problem` in
   `src/rebrew/catalog/models.py`), where a raw `len()` let the NFD
-  spelling of a just-at-limit name read over-long.
+  spelling of a just-at-limit name read over-long. The two address-comment
+  limit sites (`metadata/anchors.py`) take an ASCII `len` fast path and fall
+  back to that NFC count for non-ASCII, so an NFD body at the NFC limit is
+  not wrongly refused (commit ffcd4e1da).
 - **Boundary casts and pointer width validated.** `_hash_str` in
   `src/rebrew/binary/fingerprints.py` (commit 96c45fb26) declines a backend
   hash that is not text or ASCII bytes instead of cast-manufacturing a
@@ -782,6 +785,15 @@ These are checked behaviors, not guarantees beyond their stated scope.
   parsers: `tests/fuzz_toolchain_tar.py`, `tests/fuzz_unshare_tar.py`,
   `tests/fuzz_image_headers.py` (compiler image-header extractor over
   arbitrary tar bytes, commit 3d44c9ae0),
+  `tests/fuzz_vendor_manifest.py` (vendored-tree manifest loader
+  `load_manifest` in `src/rebrew/library/vendor.py` over arbitrary
+  `vendor.toml` bytes: `VendorError` only, accepted paths stay under the
+  root with a duplicate-free NFC file inventory; seed corpus
+  `tests/fixtures/vendor_manifest/`, commit 062e38acf),
+  `tests/fuzz_recompile_discovery.py` (recompile discovery readers over
+  remote features/compilers JSON: `RecompileError` only, closed feature
+  set, admitted-only compiler ids; seed corpus
+  `tests/fixtures/recompile/`, commit 062e38acf),
   `tests/fuzz_include_specs.py` (preprocessor `#include` scanner, commit
   a31cc6f41), `tests/fuzz_pdb_export.py` (PDB CodeView identity reader and C
   type mapper, commit 576b501c0), `tests/fuzz_c_ast.py`,
@@ -806,6 +818,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `tools/ci_install_biome.sh`/`ci_install_bun.sh` refuse a dest not ending
   `/biome` resp. `/bun` before `rm -rf` and pass curl `--speed-time 30
   --speed-limit 10240` so a stalled mirror fails fast (commit ca4e673fd).
+  Their per-dest install lock (and rust's) is `flock` where present, else the
+  atomic `mkdir` directory lock with a 120 s wait, released through the
+  `trap cleanup EXIT` path, so stock macOS/Git Bash hosts without `flock`
+  serialize instead of refusing to install (commit e263b6d50).
 - **Ops caller cflags gate.** `checked_cflags` in `src/rebrew/ops/core.py`
   refuses a bearer-supplied flag string that names a file, path or output,
   passes through to another program, or uses long `--` spellings,
@@ -1073,7 +1089,15 @@ These are checked behaviors, not guarantees beyond their stated scope.
   its slashes) so a manifest-sourced ref cannot carry `GH_TOKEN` to another
   `api.github.com` endpoint. Dashboard wire encodings add `deflate` last
   behind zstd/br/gzip and still raise on an unknown encoding
-  (`precompress` in `src/rebrew/compression.py`, commit 78777697f). A failed
+  (`precompress` in `src/rebrew/compression.py`, commit 78777697f); the
+  static shell/app/views/favicon/OG assets now carry precompressed
+  `deflate` blobs too, so a deflate-only client gets compressed bytes
+  instead of the raw shell (commit da1216e0e). The vendored-tree manifest
+  loader answers `VendorError` on unparseable/undecodable TOML and stores
+  its `files` inventory NFC-normalized like its other paths, so an NFD
+  spelling cannot stay distinct from the name walked off disk
+  (`load_manifest` in `src/rebrew/library/vendor.py`, commit 062e38acf).
+  A failed
   `parse-c-structure` push is retried only when `_struct_retry_safe` in
   `src/rebrew/ghidra/client.py` proves it may not have landed; ambiguous
   transport loss stays failed for the operator (commit 0336ed12d). Doctor
