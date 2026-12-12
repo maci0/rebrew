@@ -68,7 +68,10 @@ def load_manifest(root: Path, path: Path) -> Manifest:
     path = _inside(root, path)
     # read_toml_text (utf-8-sig): a BOM-prefixed manifest from a Windows
     # editor must parse; tomllib.load on bytes rejects the BOM.
-    data = tomllib.loads(read_toml_text(path))
+    try:
+        data = tomllib.loads(read_toml_text(path))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise VendorError(f"{path}: unparseable manifest: {exc}") from exc
     for key in ("name", "version", "url", "sha256", "pristine", "checksums", "output"):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise VendorError(f"{path}: {key} must be a nonempty string")
@@ -84,6 +87,11 @@ def load_manifest(root: Path, path: Path) -> Manifest:
             raise VendorError(f"{path}: {key} contains duplicate paths")
     if not data["files"]:
         raise VendorError(f"{path}: files must be nonempty")
+    # files/patches are stored NFC-normalized (via _relative), matching
+    # the checksum/inventory comparisons that normalize on read; storing
+    # the raw strings would keep an NFD spelling distinct from the NFC
+    # name the inventory walks off disk.
+    files = tuple(_relative(value).as_posix() for value in data["files"])
     return Manifest(
         path=path,
         root=root,
@@ -91,7 +99,7 @@ def load_manifest(root: Path, path: Path) -> Manifest:
         pristine=_inside(root, _relative(data["pristine"])),
         checksums=_inside(root, _relative(data["checksums"])),
         output=_inside(root, _relative(data["output"])),
-        files=tuple(data["files"]),
+        files=files,
         patches=tuple(_inside(root, path.parent / value) for value in data["patches"]),
     )
 
