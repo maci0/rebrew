@@ -25,7 +25,7 @@ libFuzzer entry point for local/OSSFuzz runs).
 Seed corpus: ``tests/fixtures/metadata_sqlite/*.sqlite3`` (real committed
 shapes -- a store-written database and its truncations/mutations --
 never production traffic).
-``valid`` is schema 7 (the layout 6.117.0 and 6.118.0 write); ``valid_v14`` is the current schema.
+``valid`` is schema 7 (the layout 6.117.0 and 6.118.0 write); ``valid_v14`` is schema 14 (pre-revision-cap); ``valid_v15`` is the current schema.
 """
 
 from __future__ import annotations

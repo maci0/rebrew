@@ -162,7 +162,7 @@ def _sqlite_ro_uri(path: Path) -> str:
     return f"file://{encoded}?mode=ro"
 
 
-_SCHEMA_VERSION = 14
+_SCHEMA_VERSION = 15
 #: Canonical-key CHECK on ``path``, the writer's
 #: ``Path.relative_to(root).as_posix()`` shape that the isolated-database
 #: reader enforces: nonempty, relative, no empty/``.``/``..`` segment.
@@ -207,7 +207,10 @@ _PATH_TYPE_CHECK = (
     f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND instr(path, char(92)) = 0 "
     f"AND ({_PATH_CHECK})"
 )
-_REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
+_REVISION_TYPE_CHECK = (
+    "typeof(revision) = 'integer' AND revision > 0 AND revision < 9223372036854775807"
+)
+_V14_REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
 _V13_CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
 _CONTENT_TYPE_CHECK = "typeof(content) = 'text' AND content <> ''"
 #: Schema v8 admitted any 64-character TEXT digest; readers treated non-hex
@@ -224,7 +227,7 @@ _SHA256_TYPE_CHECK = (
 _V8_SHA256_TYPE_CHECK = (
     "content_sha256 IS NULL OR (typeof(content_sha256) = 'text' AND length(content_sha256) = 64)"
 )
-#: The one DDL this store creates (schema v14, current table DDL).
+#: The one DDL this store creates (schema v15, current table DDL).
 #: ``content_sha256`` precedes ``content`` so the 64-byte hash sits in the B-tree leaf page and
 #: ``digest()``, ``_read_named_digests()`` and no-op ``write_text()`` checks
 #: skip overflow pages of multi-megabyte TOML.
@@ -235,11 +238,19 @@ _EXPECTED_DDL = (
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
 )
+#: DDL of schema v14 (same columns as v15 without the revision cap).
+_V14_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_V14_REVISION_TYPE_CHECK}), "
+    f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
 #: DDL of schema v13 (same columns as v14 without the empty-content guard).
 _V13_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
-    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_V14_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
@@ -247,7 +258,7 @@ _V13_DDL = (
 _V12_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
-    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_V14_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
@@ -255,7 +266,7 @@ _V12_DDL = (
 _V8_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
-    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_V14_REVISION_TYPE_CHECK}), "
     f"content_sha256 TEXT DEFAULT NULL CHECK ({_V8_SHA256_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
@@ -263,7 +274,7 @@ _V8_DDL = (
 _V6_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_V12_PATH_TYPE_CHECK}), "
-    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_V14_REVISION_TYPE_CHECK}), "
     f"content TEXT NOT NULL CHECK ({_V13_CONTENT_TYPE_CHECK}))"
 )
 #: Invalidate cached ``content_sha256`` when external SQL updates ``content``
@@ -420,6 +431,7 @@ _BACKUP_TABLES = frozenset(
         "metadata_documents_v8",
         "metadata_documents_v12",
         "metadata_documents_v13",
+        "metadata_documents_v14",
     }
 )
 
@@ -936,8 +948,45 @@ def _upgrade_v13_schema(connection: sqlite3.Connection, location: Path) -> None:
         location,
         from_version=13,
         from_ddl=_V13_DDL,
-        to_ddl=_EXPECTED_DDL,
+        to_ddl=_V14_DDL,
         backup_table="metadata_documents_v13",
+    )
+    for name in _INDEX_NAMES:
+        connection.execute(f"DROP INDEX {name}")
+    for ddl in _INDEX_DDLS:
+        connection.execute(ddl)
+    _finalize_schema(connection, version=14)
+    _upgrade_v14_schema(connection, location)
+
+
+def _upgrade_v14_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v14 database under schema v15 (revision cap).
+
+    Same columns and indexes as v15; only the ``revision`` CHECK gains
+    ``revision < 9223372036854775807``. The rebuild's copy ``INSERT``
+    enforces it, so a pre-existing row at the signed-64 cap aborts and
+    rolls back rather than being dropped or trusted (writers only ever
+    increment a live revision, which the cap now refuses at write time).
+    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction.
+    """
+    if not _table_ddl_matches(connection, _V14_DDL):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 14")
+    if [obj for obj in _schema_objects(connection) if obj not in _allowed_schema_objects()]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 14")
+    if not _indexes_match(
+        connection,
+        _expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+        ),
+    ):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 14")
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=14,
+        from_ddl=_V14_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v14",
     )
     for name in _INDEX_NAMES:
         connection.execute(f"DROP INDEX {name}")
@@ -954,7 +1003,7 @@ _REBUILD_CHAIN: tuple[tuple[int, str, str, bool], ...] = (
 
 
 def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int) -> None:
-    """Upgrade a schema-v1..v13 database to the current schema; other versions are left as found."""
+    """Upgrade a schema-v1..v14 database to the current schema; other versions are left as found."""
     if version == 1:
         if not _table_ddl_matches(connection, _LEGACY_DDL):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
@@ -992,6 +1041,8 @@ def _upgrade_schema(connection: sqlite3.Connection, location: Path, version: int
         _upgrade_v12_schema(connection, location)
     elif version == 13:
         _upgrade_v13_schema(connection, location)
+    elif version == 14:
+        _upgrade_v14_schema(connection, location)
 
 
 def _check_isolated_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -1128,6 +1179,18 @@ def _is_upgradable_v12(location: Path) -> bool:
     )
 
 
+def _is_upgradable_v14(location: Path) -> bool:
+    """Whether *location* is a schema-v14 database eligible for the v15 rebuild."""
+    return _has_upgradable_schema(
+        location,
+        14,
+        _V14_DDL,
+        expected_indexes=_expected_indexes(
+            with_root=True, with_null_sha=True, with_covering=True, with_path_sha=True
+        ),
+    )
+
+
 def _is_upgradable_v13(location: Path) -> bool:
     """Whether *location* is a schema-v13 database eligible for the v14 rebuild."""
     return _has_upgradable_schema(
@@ -1195,6 +1258,7 @@ def _is_upgradable(location: Path) -> bool:
             _is_upgradable_v11,
             _is_upgradable_v12,
             _is_upgradable_v13,
+            _is_upgradable_v14,
         )
     )
 
@@ -1505,9 +1569,10 @@ class SqliteStore:
         # literal) and ``path >= '.rebrew0'`` (paths above '/' (0x2F) there)
         # are its exact case-sensitive complement under the default BINARY
         # collation: ``.REBREW/…`` sorts below and counts as provisioned, as
-        # before. ``UNION ALL`` arms, not ``OR``: each arm is a plain
-        # autoindex range search (PostgreSQL parity), whereas ``OR`` builds
-        # a MULTI-INDEX OR over both arms. ``LIMIT 1`` binds the compound.
+        # before. ``UNION ALL`` arms, not ``OR`` (PostgreSQL parity): each
+        # arm is a plain autoindex range search, whereas ``OR`` plans as a
+        # MULTI-INDEX OR over both arms. ``LIMIT 1`` binds the compound and
+        # stops at the first hit.
         row = connection.execute(
             "SELECT 1 FROM metadata_documents WHERE path < '.rebrew/' "
             "UNION ALL "

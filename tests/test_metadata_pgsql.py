@@ -745,6 +745,13 @@ _DRIFTS = [
         True,
         id="unvalidated-check",
     ),
+    # Pre-cap tables: the writer replaces the old revision CHECK in place
+    # (SQLite v15 parity), NOT VALID so an at-cap row fails validation.
+    pytest.param(
+        lambda t: t["checks"].update({_REVISION_CHECK: ["revision > 0", True]}),
+        True,
+        id="pre-cap-revision-check",
+    ),
     pytest.param(lambda t: t.update(pk=["path", "project"]), False, id="primary-key-order"),
     pytest.param(lambda t: t.update(pk_valid=False), False, id="invalid-primary-key"),
     pytest.param(lambda t: t["defaults"].pop("revision"), True, id="missing-revision-default"),
@@ -779,7 +786,7 @@ class TestPgsqlSchemaCatalog:
 
         catalog = _current_catalog()
         deparsed = catalog.execute(pgsql._VALID_CHECKS_SQL, (_TABLE_NAME,)).fetchall()
-        assert ("CHECK (revision > 0)",) in deparsed
+        assert ("CHECK (revision > 0) AND (revision < 9223372036854775807)",) in deparsed
         assert _catalog_store(tmp_path, catalog)._present(catalog) is True
 
     @pytest.mark.parametrize(("drift", "repaired"), _DRIFTS)
@@ -1269,7 +1276,7 @@ _V4_TABLE_DDL = (
     "project TEXT NOT NULL, "
     "path TEXT NOT NULL CHECK ({v4}), "
     "content TEXT NOT NULL, "
-    "revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0), "
+    "revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0 AND revision < 9223372036854775807), "
     "schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1), "
     "PRIMARY KEY (project, path))"
 )
@@ -1409,7 +1416,7 @@ class TestPgsqlSchemaOnServer:
                 "DROP CONSTRAINT rebrew_metadata_documents_revision_check",
                 "ALTER TABLE public.rebrew_metadata_documents "
                 "ADD CONSTRAINT rebrew_metadata_documents_revision_check "
-                "CHECK (revision > 0) NOT VALID",
+                "CHECK (revision > 0 AND revision < 9223372036854775807) NOT VALID",
             )
             with pytest.raises(MetadataStorageError, match="unsupported"):
                 _store(tmp_path).read("test")

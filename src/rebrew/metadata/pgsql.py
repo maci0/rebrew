@@ -73,7 +73,7 @@ _CHECKS = {
     _PROJECT_CHECK_NAME: f"CHECK ({_PROJECT_CHECK})",
     _PATH_CHECK_NAME: f"CHECK ({_PATH_CHECK})",
     _CONTENT_CHECK_NAME: f"CHECK ({_CONTENT_CHECK})",
-    "rebrew_metadata_documents_revision_check": "CHECK (revision > 0)",
+    "rebrew_metadata_documents_revision_check": "CHECK (revision > 0 AND revision < 9223372036854775807)",
     "rebrew_metadata_documents_schema_version_check": "CHECK (schema_version = 1)",
 }
 _SHA256_GENERATED = "encode(sha256(convert_to(content, 'UTF8')), 'hex')"
@@ -82,7 +82,7 @@ _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
     path TEXT NOT NULL CONSTRAINT {_PATH_CHECK_NAME} CHECK ({_PATH_CHECK}),
     content TEXT NOT NULL CONSTRAINT {_CONTENT_CHECK_NAME} CHECK ({_CONTENT_CHECK}),
     revision BIGINT NOT NULL DEFAULT 1
-        CONSTRAINT rebrew_metadata_documents_revision_check CHECK (revision > 0),
+        CONSTRAINT rebrew_metadata_documents_revision_check CHECK (revision > 0 AND revision < 9223372036854775807),
     schema_version INTEGER NOT NULL DEFAULT 1
         CONSTRAINT rebrew_metadata_documents_schema_version_check CHECK (schema_version = 1),
     content_sha256 TEXT GENERATED ALWAYS AS ({_SHA256_GENERATED}) STORED,
@@ -197,6 +197,9 @@ _PRIOR_PATH_CHECKS = (
 #: tables never carried (those upgrade by the absent-CHECK path in
 #: ``_upgrade_schema``). Kept so a table carrying it under this name is
 #: replaced, not refused as drift.
+#: Prior revision-CHECK expression a writer may replace under
+#: ``rebrew_metadata_documents_revision_check``: the pre-cap form.
+_PRIOR_REVISION_CHECKS = (("rebrew_metadata_documents_pre_cap_revision_check", "revision > 0"),)
 _PRIOR_CONTENT_CHECKS = (
     ("rebrew_metadata_documents_pre_empty_content_check", "typeof(content) = 'text'"),
 )
@@ -258,6 +261,7 @@ class _Reference(NamedTuple):
     checks: dict[str, str]
     prior_path_checks: frozenset[str]
     prior_content_checks: frozenset[str]
+    prior_revision_checks: frozenset[str]
     indexes: dict[str, tuple[Any, ...]]
 
 
@@ -307,7 +311,11 @@ def _reference(connection: Any, dsn: str) -> _Reference:
                 connection.execute(ddl.replace(_TABLE, _REFERENCE_TABLE))
             table = _table_shape(connection, _REFERENCE_TABLE)
             indexes = _index_shapes(connection, _REFERENCE_TABLE)
-            for prior_name, prior_expr in (*_PRIOR_PATH_CHECKS, *_PRIOR_CONTENT_CHECKS):
+            for prior_name, prior_expr in (
+                *_PRIOR_PATH_CHECKS,
+                *_PRIOR_CONTENT_CHECKS,
+                *_PRIOR_REVISION_CHECKS,
+            ):
                 connection.execute(
                     f"ALTER TABLE {_REFERENCE_TABLE} ADD CONSTRAINT {prior_name} "
                     f"CHECK ({prior_expr})"
@@ -322,6 +330,9 @@ def _reference(connection: Any, dsn: str) -> _Reference:
             ),
             prior_content_checks=frozenset(
                 str(checks[prior_name]) for prior_name, _expr in _PRIOR_CONTENT_CHECKS
+            ),
+            prior_revision_checks=frozenset(
+                str(checks[prior_name]) for prior_name, _expr in _PRIOR_REVISION_CHECKS
             ),
             indexes={name: indexes[name] for name, _ddl in _INDEXES},
         )
@@ -677,6 +688,7 @@ class PgsqlStore:
             priors: dict[str, frozenset[str]] = {
                 _PATH_CHECK_NAME: reference.prior_path_checks,
                 _CONTENT_CHECK_NAME: reference.prior_content_checks,
+                "rebrew_metadata_documents_revision_check": reference.prior_revision_checks,
             }
             for name, source in _CHECKS.items():
                 found = present.get(name)
