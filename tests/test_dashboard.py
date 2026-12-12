@@ -2093,6 +2093,22 @@ changed_at = "2026-01-01T00:00:00Z"
                 "code": "not_found",
             }
 
+    def test_page_aliases_serve_the_shell_not_raw_json(self, dashboard: Dashboard) -> None:
+        """A typed ``/index.html`` (or a browser's ``/favicon.ico`` probe) is a
+        person in a browser, not an API client: the unserved-path JSON envelope
+        renders as raw JSON with no way back to the dashboard, so the
+        page-like spellings serve the shell. ``/api/…`` typos stay JSON."""
+        for alias in ("/index.html", "/favicon.ico"):
+            for method in ("GET", "HEAD"):
+                status, content_type, body = dashboard.handle(method, alias, {})
+                assert (status, method, alias) == (200, method, alias)
+                assert "text/html" in content_type
+                assert body.startswith("<!doctype html>"), alias
+            status, _, body = dashboard.handle("POST", alias, {})
+            assert status == 405, alias
+            assert json.loads(body)["code"] == "method_not_allowed"
+        assert dashboard.handle("GET", "/nope", {})[0] == 404
+
     def test_every_response_carries_the_log_request_id(self, dashboard: Dashboard) -> None:
         """``X-Request-Id`` is the id the access and error log lines carry.
 

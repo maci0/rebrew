@@ -1776,9 +1776,12 @@ def _render_graph(
             f"{exc}) - writing a placeholder graph.html"
         )
         return _graph_note(
-            "Call graph generation failed. The other pages of this report are complete. "
-            "Check the reversed sources and bindings named in the generation "
-            "output, then regenerate this report."
+            Markup(
+                "Call graph generation failed. The other pages of this report are complete. "
+                "Check the reversed sources and bindings named in the generation "
+                "output, then regenerate this report. Meanwhile, the "
+                "<a href='index.html'>function index</a> lists every reversed function."
+            )
         )
 
     spilled = len(mermaid.encode("utf-8")) > _MERMAID_INLINE_MAX

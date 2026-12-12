@@ -713,6 +713,10 @@ class TestReportPayloadShape:
         # A reader landing on page 2 from a link gets the same count intro
         # as page 1, not just the pager line.
         assert "reversed functions." in page2
+        # Page 1's summary cards ride page 1 only, so a reader landing on
+        # page 2 (a deep link) is one click from them, not a pager walk.
+        assert "<a href='index.html'>Back to Function index page 1 (summary cards)</a>" in page2
+        assert "Back to Function index page 1" not in index
 
     def test_pager_offers_first_and_last_on_middle_pages(self) -> None:
         from rebrew.coverage.report import _TABLE_PAGE_SIZE, _page_va_span, _pager_nav
@@ -1034,6 +1038,9 @@ class TestReportPayloadShape:
         failed, _, _ = report_mod._render_graph(cfg)
         assert "Call graph generation failed" in failed
         assert "then regenerate this report" in failed
+        # The note is the page's only content until the report is regenerated,
+        # so it names the sibling page that still works, as the stubs pages do.
+        assert "<a href='index.html'>function index</a> lists every reversed function" in failed
 
     def test_table_intros_agree_with_their_counts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

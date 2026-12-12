@@ -384,6 +384,12 @@ _UNCACHEABLE_ROUTES = frozenset({"/api/health", "/api/metrics"})
 #: Every path ``Dashboard.handle`` serves; decides 404 vs 405 (paths outside
 #: have no resource for an ``Allow`` header, so answer ``not_found``).
 _KNOWN_ROUTES = _ROUTES | _UNCACHEABLE_ROUTES
+#: Page-like spellings of the shell a browser user reaches by typing or by a
+#: stale bookmark (``/index.html``, ``/favicon.ico``). An unserved path answers
+#: the JSON ``not_found`` envelope, which renders as raw JSON with no way back
+#: to the dashboard; these aliases serve the shell instead. ``/api/…`` typos
+#: stay JSON: an API client branched on ``code`` there, never a person.
+_PAGE_ALIASES = frozenset({"/index.html", "/favicon.ico"})
 #: ``code`` for the errors http.server raises before routing (400/414/431/505);
 #: any other parse error falls back to ``request_error``.
 _HTTP_ERROR_CODES: dict[int, str] = {
@@ -1278,7 +1284,15 @@ class Dashboard:
         """Route a request.  Returns (status, content-type, body)."""
         parsed = urlparse(path)
         # 404 before 405: an unknown path has no resource for ``Allow`` (a GET
-        # of it answers ``not_found`` too).
+        # of it answers ``not_found`` too). Page-like aliases are the exception:
+        # a typed ``/index.html`` or a browser's ``/favicon.ico`` probe gets the
+        # shell (GET/HEAD only, like every static route below), not raw JSON.
+        if parsed.path in _PAGE_ALIASES:
+            if method not in ("GET", "HEAD"):
+                return self._error(
+                    405, "method_not_allowed", "method not allowed (read-only; GET, HEAD only)"
+                )
+            return 200, "text/html; charset=utf-8", INDEX_HTML
         if parsed.path not in _KNOWN_ROUTES:
             return self._error(404, "not_found", "no such endpoint")
         if method not in ("GET", "HEAD"):
