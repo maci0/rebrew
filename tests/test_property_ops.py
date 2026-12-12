@@ -325,14 +325,12 @@ class TestNestedRequest:
                     assert type(incoming) is dict, raw
                     assert type(fn.va) is int and fn.va == incoming["va"], (fn, incoming)
                     assert type(fn.size) is int and fn.size == incoming["size"], (fn, incoming)
-                    expected_locations = [
-                        tuple(pair) for pair in incoming["locations"]
-                    ]
+                    expected_locations = [tuple(pair) for pair in incoming["locations"]]
                     assert fn.locations == expected_locations, (fn, incoming)
                     assert all(type(loc) is tuple for loc in fn.locations)
-        assert all(
-            type(fn.va) is int and type(fn.size) is int for fn in value.functions
-        ), value.functions
+        assert all(type(fn.va) is int and type(fn.size) is int for fn in value.functions), (
+            value.functions
+        )
 
 
 class TestAllRequestClasses:

@@ -649,7 +649,7 @@ def library_site_counts(
         starts = sorted(needed)
         try:
             bodies = extract_bytes_many(binary, [(start, needed[start]) for start in starts])
-        except (OSError, ValueError):
+        except OSError, ValueError:
             bodies = None
         if bodies is None:
             matched.update(dict.fromkeys(starts, False))
