@@ -1094,7 +1094,10 @@ set(CMAKE_C_LINK_EXECUTABLE
 # otherwise lost the remap Debug/Release kept. Pre-19.26 gets the
 # Borland rules' equivalent instead: /Z7 embeds debug info in the
 # object (no PDB path) and /INCREMENTAL:NO drops the timestamped
-# incremental link, in the two configs CMake defaults them on.
+# incremental link, in the two configs CMake defaults them on. The
+# leading-space anchor misses a leading /Zi (every CMake-stamped
+# config flag set starts with it), leaking that config's absolute
+# paths, so prepend a space before replacing.
 if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26")
   foreach(_rebrew_lang C CXX)
     # Append, never assign: the *_INIT values CMake stamped (/O2 in
@@ -1108,7 +1111,7 @@ if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL "19.26")
 else()
   foreach(_rebrew_config DEBUG RELWITHDEBINFO)
     foreach(_rebrew_lang C CXX)
-      string(REPLACE " /Zi" " /Z7" CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT}")
+      string(REPLACE " /Zi" " /Z7" CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT " ${CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT}")
     endforeach()
     foreach(_rebrew_linker EXE SHARED MODULE)
       string(REPLACE ":YES" ":NO" CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT "${CMAKE_${_rebrew_linker}_LINKER_FLAGS_${_rebrew_config}_INIT}")

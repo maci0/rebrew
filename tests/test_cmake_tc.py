@@ -508,6 +508,10 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     # linking off in the configs CMake defaults them on, so a Debug
     # build from another directory keeps the same bytes.
     assert 'string(REPLACE " /Zi" " /Z7"' in rules
+    # The prepended space anchors a leading /Zi too (CMake stamps
+    # "/Zi ..." with no leading space); without it that form survives
+    # and embeds absolute PDB paths.
+    assert '" ${CMAKE_${_rebrew_lang}_FLAGS_${_rebrew_config}_INIT}"' in rules
     assert '" /INCREMENTAL:NO"' in rules
     assert "else()" in rules
     # Borland rules carry the same Debug/RelWithDebInfo /Z7 pin, so an

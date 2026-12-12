@@ -39,6 +39,17 @@ done
 staged=$(mktemp .rebrew.mp4.tmp.XXXXXX)
 trap 'rm -f "${staged}"' EXIT INT TERM
 
+# Reproducibility: ffmpeg's mp4 muxer embeds a wall-clock creation_time
+# in the mvhd/tkhd atoms (and, on some builds, a @timezone tag) unless
+# SOURCE_DATE_EPOCH pins it, so two encodes of the same frames differ
+# byte-for-byte. Default it from the frames' mtime: a clean checkout's
+# git-archive/export time, not encode time. An explicit
+# SOURCE_DATE_EPOCH in the environment wins.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  SOURCE_DATE_EPOCH=$(stat -c %Y end-card.png 2>/dev/null || stat -f %m end-card.png 2>/dev/null || printf '0')
+  export SOURCE_DATE_EPOCH
+fi
+
 # Colour is declared, not guessed: the Blender renders are sRGB frames, so the
 # encode names bt709 primaries/transfer/matrix and tv range on the frames
 # themselves (setparams) instead of leaving each ffmpeg build to choose or
@@ -52,7 +63,7 @@ ffmpeg -hide_banner -loglevel error -y -framerate 24 -start_number 1 -i "${frame
   -loop 1 -framerate 24 -i end-card.png -i espresso.wav \
   -filter_complex '[0:v]format=yuv444p,fade=in:0:5[scene];[1:v]format=yuv444p[card];[scene][card]xfade=transition=fade:duration=0.5:offset=6.5,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]' \
   -map '[v]' -map 2:a -t 10 -c:v libx264 -crf 16 -preset medium -c:a aac -b:a 160k \
-  -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1 \
+  -metadata creation_time= -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1 \
   -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv \
   -movflags +faststart -f mp4 "${staged}" \
   || die "ffmpeg encode failed; ${dest} unchanged"
