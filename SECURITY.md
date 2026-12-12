@@ -469,7 +469,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   one is dropped and recreated rather than trusting `IF NOT EXISTS`
   (`_ensure_prefix_index`), taking the global DDL lock only then. They back
   `provisioned_documents_named` / `named_documents_token`, so pgsql-backed
-  library lookups memoize instead of re-walking the tree.
+  library lookups memoize instead of re-walking the tree. Parsed documents
+  are cached per connection only as a deep copy (`_PGSQL_PARSED_DOCS`/
+  `clone_plain`, commit aa3fff096) verified against the freshly fetched row
+  text before serving: a same-revision in-place content edit since the
+  parse raises `MetadataStorageError` instead of serving the stale parse,
+  and a copy whose stored text no longer parses is dropped and re-parsed.
 - **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` also fails instead of warn-and-drop.
 - **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads. The metadata writer refuses a negative (or bool) `blocker_delta` instead of persisting a `-5B diff` quick-win (commit 993cdc58a, `src/rebrew/metadata/functions.py`).
 - **SQLite schema type guards.** The SQLite metadata schema carries
@@ -694,7 +699,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
   a31cc6f41), `tests/fuzz_pdb_export.py` (PDB CodeView identity reader and C
   type mapper, commit 576b501c0), `tests/fuzz_c_ast.py`,
   `tests/fuzz_rich_header.py` (Rich-header decoder over the DOS stub),
-  `tests/fuzz_pe_image.py`.
+  `tests/fuzz_pe_image.py`, `tests/fuzz_http_body.py` (HTTP reply charset
+  decoder `decode_http_body`, commit a6317a076; seed corpus
+  `tests/fixtures/http_body/`).
 - **Ops idempotency reclaim.** An `Idempotency-Key` claim still held when the
   handler produces no reply is freed (`_abandon_idempotency` in
   `src/rebrew/ops/http.py`, commit 00f4048fa), so retries do not get
@@ -742,8 +749,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/utils.py` runs `redact_log_personal_data` before bidi/control
   escaping: emails (and bare `user@host`) become `[redacted-email]` while
   decorated x86 symbols (`_WndProc@16`, `@f@8`, `?f@@YAHH@Z`) stay; URLs drop
-  query, fragment and userinfo (scheme/host/path kept); POSIX
-  (`/home/<user>/…`, `/Users/…`, `~`) and Windows (`C:\Users\<user>\…`) home
+  query, fragment and userinfo (scheme/host/path kept; schemes are
+  case-insensitive since commit d84700d8f — `_LOG_URL_RE` compiles
+  `re.IGNORECASE`, so `HTTP://…`/`hTtPs://user:pass@…` strip the same);
+  POSIX (`/home/<user>/…`, `/Users/…`, `~`) and Windows
+  (`C:\Users\<user>\…`) home
   paths lose the user-name component. `retry_log_detail` and the LLM
   `sanitize_log_value` redact before cutting. Ops refusal text for remote
   callers is redacted too (`error_body`, `bounded`, `bounded_lines`,
@@ -783,6 +793,32 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`src/rebrew/ops/core.py`); compiling-op refusals, including the transport
   engine-failure 500, keep their `remote_compile` totals
   (`_request_error_body` in `src/rebrew/ops/http.py`).
+- **Lone-surrogate JSON output.** `--json` stdout sanitizes lone surrogates
+  to U+FFFD before encoding (`_json_safe` in `src/rebrew/cli.py`, commit
+  60d7293c2): a non-UTF-8 filename decoded `surrogateescape` would otherwise
+  emit `\udcXX` escapes that strict JSON consumers (`msgspec`, jq-class
+  parsers) reject, breaking every consumer of that document. The same
+  replacement guards verify-cache writes (`_json_safe_cache_text` in
+  `src/rebrew/verify/cache.py`) and CMake `build check` JSON
+  (`src/rebrew/buildsys/check.py`).
+- **HTTP reply charset decoding.** `decode_http_body` in
+  `src/rebrew/utils.py` (commit a6317a076) decodes capped recompile/Ghidra-MCP
+  reply bytes with BOM precedence over the declared `charset`, honours a
+  charset only when it is ASCII-printable and a text encoding
+  (`codecs.lookup(...)._is_text_encoding`), and falls back to UTF-8 with
+  replacement for unknown, surrogate/control-bearing, bytes-to-bytes
+  (`base64_codec`/`rot13`) or replacement-refusing (`idna`) names — a hostile
+  `Content-Type` can neither transform the body nor raise past the caller.
+- **Latency exemplars carry correlation ids only.** Dashboard `/api/health`
+  + `/api/metrics` and ops `/health` + `/metrics` report the slowest measured
+  request's `[trace_id, span_id]` (`latency_exemplar`, commit d423e330d;
+  `served_totals`/`_metrics_text` in `src/rebrew/coverage/dashboard.py`,
+  `metrics_snapshot` in `src/rebrew/ops/http.py`): the trace id is the
+  caller's continued inbound `traceparent` when valid (version-00 hex,
+  non-zero ids; `telemetry.py`), the span id is server-minted — no source,
+  token or body crosses. Outbound recompile/ops-staging GETs and supervised
+  children propagate the open span's `traceparent` the same way (commit
+  d423e330d); the Ghidra MCP endpoint receives none.
 - **Backup carry for the include-closure sidecar.** Metadata bundles carry
   `.rebrew/include-closures.json`, validated by its self-check
   (`stamp\nchecksum\nbody`) at `_validate_extra` and restored `0600`

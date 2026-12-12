@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Documentation:** Threat model and security policy record the latency-exemplar/traceparent propagation, HTTP reply charset gate, lone-surrogate JSON sanitization, verified PostgreSQL parsed-cache, relative-`XDG_CACHE_HOME` logic-hash path and failing non-`3.15.2` CI legs; last-reviewed date corrected to the actual review date.
 - **Fixed:** `rebrew status` with no functions yet now names `rebrew intake <binary>` as the next step instead of ending at a dim "No functions yet"; a failed inventory load keeps only its cause. The dashboard boot failure focuses its visible "Reload dashboard" button, the history search placeholder suggests a status term, and the static report spells out its string length threshold.
 - **Fixed:** `rebrew data move OLD NEW` converges on a rerun after the move landed: the moved row now records `moved_from`, and a replay whose destination stamp names OLD returns the landed move without writing. A mistyped OLD aimed at an occupied NEW (no matching stamp) is still refused.
 - **Changed:** Paged listing commands share `rebrew.cli.page_window` for offset/limit validation, the trusted coverage inventory shares `trusted_function_sizes`, and cross-import error rows share `_import_error`; the duplicated inline blocks are gone.
