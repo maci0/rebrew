@@ -813,7 +813,7 @@ def _pin_native_thread_env() -> int:
         threadpoolctl.threadpool_limits(1)
         pools = threadpoolctl.threadpool_info()
         return int(pools[0].get("num_threads", 1)) if pools else 1
-    except (AttributeError, RuntimeError, TypeError, ValueError):
+    except AttributeError, RuntimeError, TypeError, ValueError:
         return 1
 
 

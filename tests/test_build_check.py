@@ -773,7 +773,8 @@ class TestQueryExecutionRefusals:
             text = f"include audit-{number + 1}.mk\n" if number < depth else leaf
             (build / f"audit-{number}.mk").write_text(text)
         result = fresh_runner().invoke(
-            cached_command(app), ["build", "check", "--build-dir", str(build), "--objects", "--json"]
+            cached_command(app),
+            ["build", "check", "--build-dir", str(build), "--objects", "--json"],
         )
         assert not (build / "audit-marker.txt").exists(), result.output
         payload = cli_payload(result)
@@ -806,7 +807,8 @@ class TestQueryExecutionRefusals:
         if included:
             (build / "recipes.mk").write_text(text)
         result = fresh_runner().invoke(
-            cached_command(app), ["build", "check", "--build-dir", str(build), "--objects", "--json"]
+            cached_command(app),
+            ["build", "check", "--build-dir", str(build), "--objects", "--json"],
         )
         assert not (build / "audit-marker.txt").exists(), result.output
         assert result.exit_code == 2, result.output

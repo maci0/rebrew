@@ -454,9 +454,9 @@ jobs:
           bin_dir="$(bash tools/ci_install_bun.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/bun" --version
-      # The eleven steps below are gated to the pinned 3.15.2 leg (ten
+      # The twelve steps below are gated to the pinned 3.15.2 leg (eleven
       # plain gates, including the vnu cache-result report, plus the
-      # timings upload's `always() &&` gate). On any other
+      # timings uploads' `always() &&` gates). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
       # read as having run the coverage gate.
@@ -467,10 +467,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "SKIPPED-CI-COVERAGE-GATE: eleven steps gated to python 3.15.2"
+          echo "SKIPPED-CI-COVERAGE-GATE: twelve steps gated to python 3.15.2"
           echo "(vnu cache, its report and install, jq install and per-test timings lookup,"
           echo "timings restore and its report, make coverage, per-test timings"
-          echo "upload, fixture freshness, idempotency sweep)"
+          echo "upload, fixture freshness, idempotency sweep, test-step timings upload)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
       - name: Cache vnu

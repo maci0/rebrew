@@ -678,9 +678,7 @@ def raw(
     json_output = option_default(json_output, False)
     fmt = option_default(fmt, "json").lower()
     if fmt not in {"json", "toml"}:
-        error_exit(
-            f"Unknown format: {fmt}. Use json or toml.", json_mode=json_output, kind="usage"
-        )
+        error_exit(f"Unknown format: {fmt}. Use json or toml.", json_mode=json_output, kind="usage")
     # Root ``-o text`` wins over ``--json``/``--format json`` (declared in
     # ``rebrew schema`` global_args): the text form of this dump is TOML.
     # ``json_mode_active`` resolves root choice, the local ``--json``

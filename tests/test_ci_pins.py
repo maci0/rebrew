@@ -924,11 +924,11 @@ class TestCiPins:
                             path.name,
                             step.get("name"),
                         )
-        # Both files carry upload steps (ci.yml: 6, sync: 0 today); without a
+        # Both files carry upload steps (ci.yml: 10, sync: 0 today); without a
         # count, deleting every step (or renaming the uses: prefix) passes
-        # vacuously. Sync starts at 0, so pin only ci.yml > 0 / total == 6.
-        assert counts[CI_YML.name] == 6, counts
-        assert sum(counts.values()) == 6, counts
+        # vacuously. Sync starts at 0, so pin only ci.yml > 0 / total == 10.
+        assert counts[CI_YML.name] == 10, counts
+        assert sum(counts.values()) == 10, counts
 
     def test_runners_pin_ubuntu_lts(self) -> None:
         """Float on ubuntu-latest silently switches major images; pin the LTS."""
@@ -1955,9 +1955,9 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Eleven test-job steps carry a ``3.15.2`` leg gate (ten plain,
+        Twelve test-job steps carry a ``3.15.2`` leg gate (eleven plain,
         # including the vnu cache report, plus
-        the timings upload combined with ``always()``);
+        the timings uploads combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
         having never run the coverage gate. The notice step is the
@@ -1972,7 +1972,7 @@ class TestCiPins:
             step for step in steps if step["name"].startswith("Report coverage steps skipped")
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
-        assert "SKIPPED-CI-COVERAGE-GATE: eleven steps" in notice["run"]
+        assert "SKIPPED-CI-COVERAGE-GATE: twelve steps" in notice["run"]
         # The notice must name the restore steps too: a lookup-only list
         # reads as if the restore/report ran on this leg.
         assert "timings restore and its report" in notice["run"]
@@ -1981,10 +1981,10 @@ class TestCiPins:
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Ten plain gates plus the timings upload (`always() &&`): the
-        # upload writes the same fixed-name artifact the gated coverage
+        # Eleven plain gates plus the test-step-timings upload (`always() &&`):
+        # the upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 11, [step["name"] for step in gated]
+        assert len(gated) == 12, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
@@ -6818,7 +6818,7 @@ unshare() {
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "shellcheck" in pre_commit_job
-        assert pre_commit_job.index("shellcheck") < pre_commit_job.index("\n          make check")
+        assert pre_commit_job.index("shellcheck") < pre_commit_job.index("make check")
         # Probe the binary after install: the hook exits 0 without it, so
         # an install leaving shellcheck off PATH must fail here, not skip
         # the gate green.
@@ -7064,7 +7064,7 @@ unshare() {
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "yamllint" in pre_commit_job
-        assert pre_commit_job.index("yamllint") < pre_commit_job.index("\n          make check")
+        assert pre_commit_job.index("yamllint") < pre_commit_job.index("make check")
         assert "yamllint --version" in pre_commit_job, (
             "CI must probe yamllint after installing it or the hook skips green"
         )
