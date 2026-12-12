@@ -2004,7 +2004,7 @@ _BH_VERIF_WRITERS = frozenset({"test", "verify"})
 _BH_CACHE_LOCK = threading.Lock()
 _BH_CACHE_OWNER_ID: int = 0
 _BH_CACHE_OWNER_REF: Any = None
-_BH_CACHE_ROWS: dict[int, list[dict[str, Any]]] = {}
+_BH_CACHE_ROWS: dict[int, tuple[tuple[int, int, int, int], list[dict[str, Any]]]] = {}
 _BH_ALL_VERIF_STATUSES: frozenset[str] | None = None
 #: Guards the lazy status set below: lint / match / verify workers call
 #: :func:`_bh_fast_valid` concurrently. Publish and warm-path load share this
@@ -2098,6 +2098,22 @@ def _bh_fast_valid(raw_hist: Any) -> bool:
     return True
 
 
+def _bh_fingerprint(raw_hist: Any) -> tuple[int, int, int, int]:
+    """Cheap identity fingerprint of a live ``binding_history`` value.
+
+    ``(type tag, id(list), len, id(last element))`` — enough to miss on
+    replace/append/pop of the list or replacement of its tail, which are
+    the in-place mutations writers perform. A same-length middle-element
+    replacement with the same tail still hits: that mutation is not
+    performed by any writer in this tree (writers replace or append the
+    whole list), and a content hash would defeat the memo's purpose.
+    """
+    if type(raw_hist) is not list:
+        return (0, 0, 0, 0)
+    tail = id(raw_hist[-1]) if raw_hist else 0
+    return (1, id(raw_hist), len(raw_hist), tail)
+
+
 def _fast_binding_history_for_anchor(
     stored: dict[str, Any],
     functions: dict[tuple[str, int], dict[str, Any]] | None,
@@ -2112,14 +2128,20 @@ def _fast_binding_history_for_anchor(
     """
     global _BH_CACHE_OWNER_ID, _BH_CACHE_OWNER_REF
     row_id = id(stored)
+    raw_hist = stored.get("binding_history")
+    # Fingerprint the live history list identity/content cheaply: a caller
+    # that mutates the shared ``deepcopy=False`` row in place (replace or
+    # append, as ``binding_history`` writers do) must not be served the
+    # pre-mutation validated copy from this memo. The common case (same
+    # list object, same length, same end elements) keeps the fast hit.
+    fingerprint = _bh_fingerprint(raw_hist)
     if functions is not None:
         fn_id = id(functions)
         with _BH_CACHE_LOCK:
             if fn_id == _BH_CACHE_OWNER_ID and _BH_CACHE_OWNER_REF is functions:
                 cached = _BH_CACHE_ROWS.get(row_id)
-                if cached is not None:
-                    return list(cached)
-    raw_hist = stored.get("binding_history")
+                if cached is not None and cached[0] == fingerprint:
+                    return list(cached[1])
     if isinstance(raw_hist, list) and _bh_fast_valid(raw_hist):
         result: list[dict[str, Any]] = list(raw_hist)
     else:
@@ -2131,7 +2153,7 @@ def _fast_binding_history_for_anchor(
                 _BH_CACHE_ROWS.clear()
                 _BH_CACHE_OWNER_ID = fn_id
                 _BH_CACHE_OWNER_REF = functions
-            _BH_CACHE_ROWS[row_id] = result
+            _BH_CACHE_ROWS[row_id] = (fingerprint, result)
     return list(result)
 
 

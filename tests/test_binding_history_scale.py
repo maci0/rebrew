@@ -128,3 +128,37 @@ def test_history_predicates_reuse_prevalidated_history(
         entry, "fn1", project / "f1.c", project, project, validated=validated
     )
     assert calls == []
+
+
+def test_fast_history_memo_misses_on_in_place_row_mutation() -> None:
+    """A writer mutating the shared row's history must not serve stale memo.
+
+    ``_fast_binding_history_for_anchor`` keys its memo on ``id(stored)``;
+    without a content fingerprint, replacing/appending
+    ``stored["binding_history"]`` (what binding-history writers do)
+    returned the pre-mutation validated copy for the snapshot's life.
+    """
+    from rebrew.metadata.binding_history import validate_binding_history, validated_history
+    from rebrew.metadata.bindings import _fast_binding_history_for_anchor, clear_metadata_indexes
+
+    def event(reason: str) -> dict[str, object]:
+        return {
+            "action": "retire",
+            "reason": reason,
+            "changed_at": "2026-01-01T00:00:00Z",
+            "previous": {},
+            "replacement": {},
+            "counterpart_va": 0,
+        }
+
+    clear_metadata_indexes()
+    stored: dict[str, object] = {"binding_history": validate_binding_history([event("first")])}
+    functions: dict[tuple[str, int], dict[str, object]] = {}
+    assert len(_fast_binding_history_for_anchor(stored, functions, validated_history)) == 1
+    stored["binding_history"] = validate_binding_history([event("first"), event("second")])
+    assert len(_fast_binding_history_for_anchor(stored, functions, validated_history)) == 2
+    hist = stored["binding_history"]
+    assert isinstance(hist, list)
+    hist.append(validate_binding_history([event("third")])[0])
+    assert len(_fast_binding_history_for_anchor(stored, functions, validated_history)) == 3
+    clear_metadata_indexes()

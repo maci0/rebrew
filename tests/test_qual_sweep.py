@@ -166,6 +166,49 @@ class TestStatementCandidates:
         assert src.read_text(encoding="utf-8") == original
 
 
+class TestTargetBytesCache:
+    def test_rebuilt_binary_with_restored_mtime_misses(self, tmp_path: Path) -> None:
+        """Same-size rewrite with restored mtime must not serve stale bytes.
+
+        The cache key is the full stat identity (mtime, ctime, size, ino);
+        ``touch -d``/preserved-timestamp rebuilds keep ``(mtime, size)``
+        but change ctime, so the old two-field key wrongly hit.
+        """
+        import os
+
+        binary = tmp_path / "target.bin"
+        binary.write_bytes(b"OBJECT-AAAA")
+        extracted: list[bytes] = []
+
+        def fake_extract(path: object, va: int, size: int) -> bytes:
+            data = Path(str(path)).read_bytes()
+            extracted.append(data)
+            return data[va : va + size]
+
+        cfg = SimpleNamespace(target_binary=binary)
+        original_stat = binary.stat()
+        qual = rebrew.matching.qual_sweep
+        qual._target_bytes_cache.clear()
+        try:
+            import rebrew.formats.binary_loader as binary_loader
+
+            orig = binary_loader.extract_raw_bytes
+            binary_loader.extract_raw_bytes = fake_extract  # type: ignore[misc]
+            try:
+                first = qual._target_bytes_for(cfg, 7, 4)
+                assert first == b"AAAA"
+                # Same-size rewrite, mtime restored: ctime differs.
+                binary.write_bytes(b"OBJECT-BBBB")
+                os.utime(binary, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+                second = qual._target_bytes_for(cfg, 7, 4)
+                assert second == b"BBBB", "restored-mtime rebuild served stale reference bytes"
+                assert len(extracted) == 2
+            finally:
+                binary_loader.extract_raw_bytes = orig  # type: ignore[misc]
+        finally:
+            qual._target_bytes_cache.clear()
+
+
 class TestWinnerIsIndependentOfThreadOrder:
     def test_tied_candidates_pick_the_first_in_declaration_order(
         self, monkeypatch, tmp_path

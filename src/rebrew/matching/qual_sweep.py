@@ -208,9 +208,11 @@ def _restore_source_on_error(path: Path, original: str, encoding: str) -> Genera
 #: Reference bytes for the function being swept, extracted once per sweep:
 #: ``score_fn`` runs per candidate per round against the same target, and
 #: re-extracting re-parses the binary each time. Keyed by the extraction
-#: inputs plus the binary's (mtime, size) stamp, so a rebuilt reference in
-#: a long-lived process misses instead of serving the old bytes. Bounded by
-#: the cap, and a different key miss replaces the oldest.
+#: inputs plus the binary's full stat identity (``stat_identity``: mtime,
+#: ctime, size, ino), so a rebuilt reference in a long-lived process misses
+#: instead of serving the old bytes — a same-size rebuild that restores
+#: mtime (``touch -d``/preserved timestamps) still changes ctime/ino.
+#: Bounded by the cap, and a different key miss replaces the oldest.
 _TARGET_BYTES_CACHE_MAX = 4
 _target_bytes_cache: dict[tuple[Any, Any, int, int], bytes] = {}
 # Guards check-then-act + eviction in _target_bytes_for: score_fn runs on
@@ -224,9 +226,17 @@ def _target_bytes_for(cfg: Any, va: int, size: int) -> bytes:
     binary = getattr(cfg, "target_binary", None)
     file_key: Any = None
     if binary is not None:
+        # Full stat identity (mtime, ctime, size, ino), not (mtime, size)
+        # alone: a same-size rebuild that restores mtime must miss, or the
+        # sweep scores candidates against the previous reference bytes.
+        # Unreadable binaries key on None (uncached-ish: first publish wins
+        # per key, extraction re-runs on any readable identity change).
         try:
-            stamp = Path(binary).stat()
-            file_key = (stamp.st_mtime_ns, stamp.st_size)
+            from rebrew.utils import stat_identity
+
+            file_key = stat_identity(Path(binary))
+            if file_key == (0, 0, 0, 0):
+                file_key = None
         except OSError, TypeError, ValueError:
             file_key = None
     key: tuple[Any, Any, int, int] = (binary, file_key, va, size)
