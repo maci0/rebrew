@@ -630,14 +630,13 @@ def test_cmake_pin_ignores_a_same_named_source_of_another_tree(
 
 def test_cmake_pin_for_uses_raw_link_dir_when_build_dir_is_default(tmp_path: Path) -> None:
     """When build_dir is the default 'build', raw_link's dir avoids reading another target's pin."""
-    from types import SimpleNamespace
-
+    from rebrew.config import ProjectConfig
     from rebrew.verify.test import _cmake_pin_for
 
     _tree(tmp_path, BUILD_MAKE)
     other_dir = tmp_path / "build-other"
     other_dir.mkdir()
-    cfg = SimpleNamespace(root=tmp_path, build_dir="build", raw_link=other_dir / "other.dll")
+    cfg = ProjectConfig(root=tmp_path, raw_link=other_dir / "other.dll")
     assert _cmake_pin_for(tmp_path / "src/a/one.c", cfg) == (None, "")
 
 

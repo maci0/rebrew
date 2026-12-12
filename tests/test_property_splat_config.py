@@ -315,6 +315,8 @@ def _assert_model_invariants(cfg: SplatConfig) -> None:
                 if index + 1 < len(seg.subsegments)
                 else seg.rom_end
             )
+            if sub_end is None:
+                continue
             lo = seg.vram + (hit.rom_start - seg.rom_start)
             hi = seg.vram + (sub_end - seg.rom_start)
             assert lo <= va < hi

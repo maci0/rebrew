@@ -94,7 +94,7 @@ def _make_state(
     funcs = state / "functions"
     funcs.mkdir(parents=True)
     (state / "metadata.toml").write_text('user = "test"\nversion = "test"\n', encoding="utf-8")
-    header = FunctionHeader(name=name, addr=va, type_=prototype)
+    header = FunctionHeader(name=name, addr=va, type_=prototype or "")
     func = Function(addr=va, size=0, header=header)
     (funcs / f"{va:08x}.toml").write_text(func.dumps(), encoding="utf-8")
     if note is not None:
@@ -466,6 +466,7 @@ class TestCompleteFieldSelection:
         state = _make_state(tmp_path)
         func_path = state / "functions" / f"{A_F1:08x}.toml"
         func = Function.loads(func_path.read_text(encoding="utf-8"))
+        assert isinstance(func, Function)
         func.size = 0x10
         func.stack_vars[-4] = StackVariable(
             stack_offset=-4, name="ret", type_="int", size=4, addr=A_F1
@@ -773,6 +774,7 @@ class TestLocalsCommentsOverlay:
         state = _make_state(tmp_path)
         func_path = state / "functions" / f"{A_F1:08x}.toml"
         func = Function.loads(func_path.read_text(encoding="utf-8"))
+        assert isinstance(func, Function)
         func.size = 0x10
         func.stack_vars[-4] = StackVariable(
             stack_offset=-4, name="ret", type_="int", size=4, addr=A_F1
@@ -821,14 +823,25 @@ class TestMetadataFileContainment:
         )
         monkeyed: list[Any] = []
 
-        def _record(path: Path, **kwargs: Any) -> list[Any]:
+        def _record(
+            path: Path,
+            target_name: str | None = None,
+            base_dir: Path | None = None,
+            metadata_dir: Path | None = None,
+            *,
+            project_root: Path | None = None,
+            with_prototypes: bool = True,
+            function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+            preloaded_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None,
+            data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+        ) -> list[Any]:
             monkeyed.append(path)
             return []
 
         import rebrew.metadata.bindings as annotation_mod
 
         original = annotation_mod.read_source_bindings
-        annotation_mod.read_source_bindings = _record  # type: ignore[assignment]
+        annotation_mod.read_source_bindings = _record  # ty: ignore[invalid-assignment] -- recorder returns no bindings; module attr patched for the escape check
         try:
             for relative in (
                 "../../../outside.c",
@@ -838,7 +851,7 @@ class TestMetadataFileContainment:
             ):
                 assert _dest_annotation(cfg, B_F1, relative) is None
         finally:
-            annotation_mod.read_source_bindings = original  # type: ignore[assignment]
+            annotation_mod.read_source_bindings = original
         # No escaping value reached the parser, so no read outside the roots.
         assert monkeyed == []
 

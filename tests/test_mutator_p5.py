@@ -182,7 +182,7 @@ class TestZeroToBitand:
 
 class TestPhase5Registration:
     def test_new_mutators_registered(self) -> None:
-        names = {m.__name__ for m in ALL_MUTATIONS}
+        names = {getattr(m, "__name__", repr(m)) for m in ALL_MUTATIONS}
         expected = {
             "mut_commute_bit_or",
             "mut_commute_bit_and",

@@ -241,6 +241,7 @@ class TestExtractBytesAtVa:
         info = _pe_info(f, raw_size=0x100)
         # Request 0x200 bytes but only 0x100 of raw data available
         result = extract_bytes_at_va(info, 0x10001000, 0x200)
+        assert result is not None
         assert len(result) == 0x100  # clamped to raw_size
         assert result == b"\xaa" * 0x100  # sentinel 0xBB past raw_size must not leak in
 
@@ -1302,7 +1303,7 @@ class TestExtractorIdentityConcurrency:
             if self.name == "binary_loader.py":
                 with reads_lock:
                     reads.append(str(self))
-            return real_open(self, *args, **kwargs)
+            return real_open(self, *args, **kwargs)  # ty: ignore[no-matching-overload] -- counting wrapper forwards caller args verbatim
 
         monkeypatch.setattr(Path, "open", counting)
         results: list[str] = []

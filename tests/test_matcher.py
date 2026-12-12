@@ -534,12 +534,32 @@ class TestRawCompilerCacheKey:
         keys: list[str] = []
 
         class _RecordingCache:
-            def get(self, key: str) -> bytes:
+            def get(self, key: str) -> bytes | None:
                 keys.append(key)
                 return b"obj"
 
-            def put(self, key: str, value: bytes) -> None:
+            def put(self, key: str, obj_bytes: bytes) -> None:
                 raise AssertionError("cache hit expected")
+
+            @property
+            def volume(self) -> int:
+                return 0
+
+            @property
+            def count(self) -> int:
+                return 0
+
+            def clear(self) -> None:
+                keys.clear()
+
+            def is_open(self) -> bool:
+                return True
+
+            def close(self) -> None:
+                pass
+
+            def stats(self) -> dict[str, int | float]:
+                return {}
 
         monkeypatch.setattr(
             "rebrew.matcher.compiler.parse_obj_symbol_and_relocs",

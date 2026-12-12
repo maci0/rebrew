@@ -196,7 +196,7 @@ class TestDriftCommand:
     the production path.
     """
 
-    def _project(self, tmp_path, monkeypatch, *, our: bytes, status: str = "SIZE_MISMATCH"):
+    def _project(self, tmp_path, monkeypatch, *, our: bytes | None, status: str = "SIZE_MISMATCH"):
         from types import SimpleNamespace
 
         from rebrew.compare import drift_cli

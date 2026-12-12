@@ -127,7 +127,7 @@ class TestParseRequestNeverCrashes:
             # Accepted fields must be the decoded form, never raw JSON values
             # leaked through (e.g. a str standing in for a bytes field).
             _assert_decoded_fields(cls, raw, value)
-            if cls is DisassembleBytesRequest:
+            if cls is DisassembleBytesRequest and isinstance(value, DisassembleBytesRequest):
                 assert isinstance(value.code, bytes)
                 assert isinstance(value.va, int) and isinstance(value.arch, str)
 

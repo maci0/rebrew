@@ -401,7 +401,7 @@ class TestRunDiff:
         with pytest.raises(typer.Exit) as exc:
             run_diff(False, False, False, False, False, _params())
         assert exc.value.exit_code == EXIT_ERROR
-        assert exc.value.message == "Build failed: cl crashed"  # type: ignore[attr-defined]
+        assert getattr(exc.value, "message", None) == "Build failed: cl crashed"
         assert "Build failed: cl crashed" in capsys.readouterr().err
 
     def test_obj_truncated_to_target(self, monkeypatch: pytest.MonkeyPatch) -> None:

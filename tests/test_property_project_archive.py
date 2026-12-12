@@ -65,7 +65,11 @@ def _archive(members: list[tuple[str, bytes]], fmt: str) -> bytes:
                 for name, data in members:
                     archive.writestr(name, data)
         return buffer.getvalue()
-    with tarfile.open(fileobj=buffer, mode=f"w:{fmt[4:]}", format=tarfile.PAX_FORMAT) as archive:
+    suffix = fmt[
+        4:
+    ]  # "" for plain "tar", else "gz" | "bz2" | "xz" from _FORMAT (zip handled above)
+    assert suffix in ("", "gz", "bz2", "xz")
+    with tarfile.open(fileobj=buffer, mode=f"w:{suffix}", format=tarfile.PAX_FORMAT) as archive:  # ty: ignore[no-matching-overload] -- suffix proven just above; overload wants a Literal
         for name, data in members:
             info = tarfile.TarInfo(name)
             info.size = len(data)

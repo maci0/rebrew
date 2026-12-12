@@ -333,6 +333,6 @@ class TestPeHeaderTimestamp:
                 dll_characteristics=0,
             ),
         )
-        assert _pe_header(pe)["timestamp"] == 0xFFFFFFFF
+        assert _pe_header(pe)["timestamp"] == 0xFFFFFFFF  # ty: ignore[invalid-argument-type] -- duck-typed PE stub; _pe_header only int()s the fields
         pe.header.time_date_stamps = -2147483648  # signed 0x80000000
-        assert _pe_header(pe)["timestamp"] == 0x80000000
+        assert _pe_header(pe)["timestamp"] == 0x80000000  # ty: ignore[invalid-argument-type] -- duck-typed PE stub; _pe_header only int()s the fields

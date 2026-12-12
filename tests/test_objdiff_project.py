@@ -113,7 +113,7 @@ class TestWriteCoffObject:
         the u32 COFF section size must refuse before allocating its pad."""
         path = tmp_path / "bad.o"
         with pytest.raises(ValueError, match=match):
-            objdiff_project.write_coff_object(path, [("_f", offset, b"\x90")])  # type: ignore[arg-type]
+            objdiff_project.write_coff_object(path, [("_f", offset, b"\x90")])  # ty: ignore[invalid-argument-type] -- parametrized bad offsets are the case under test
         assert not path.exists()
 
     def test_elf32_body_past_offset_limit_raises(self, tmp_path: Path) -> None:

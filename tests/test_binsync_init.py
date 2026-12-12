@@ -511,7 +511,7 @@ class TestRunGitProcessGroup:
     def test_group_killed_on_timeout(self, tmp_path: Path, monkeypatch) -> None:
         import rebrew.binsync.git as git_mod
 
-        seen: dict[str, object] = {}
+        seen: dict[str, Any] = {}
 
         def _run(argv, **kwargs):  # type: ignore[no-untyped-def]
             seen["argv"] = argv

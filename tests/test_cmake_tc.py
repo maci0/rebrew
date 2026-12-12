@@ -466,7 +466,7 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     out = generate_toolchain_file(spec, tmp_path)
     assert out.name == "toolchain-msvc-6.0-docker.cmake"
     text = out.read_text(encoding="utf-8")
-    assert spec.image in text
+    assert spec.image is not None and spec.image in text
     assert "configured execution backend" in text
     assert "docker runs against" not in text
     assert "-DCMAKE_TOOLCHAIN_FILE=" in text

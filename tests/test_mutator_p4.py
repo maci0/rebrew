@@ -191,7 +191,7 @@ class TestSinkCommonTail:
 
 class TestPhase4Registration:
     def test_new_mutators_registered(self) -> None:
-        names = {m.__name__ for m in ALL_MUTATIONS}
+        names = {getattr(m, "__name__", repr(m)) for m in ALL_MUTATIONS}
         expected = {
             "mut_register_param",
             "mut_unregister_param",
