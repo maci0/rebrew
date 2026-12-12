@@ -10,8 +10,9 @@ from __future__ import annotations
 #: "No byte delta measured" sentinel carried by a STUB, a PROVEN function, or
 #: a NEAR_MATCHING with no ``blocker_delta``.  Callers omit it from terminal and
 #: JSON output instead of printing ``Δ9999B``; a ``max_delta`` filter treats it
-#: as over threshold.
-NO_DELTA = 9999
+#: as over threshold.  Negative so no real non-negative ``blocker_delta``
+#: (validated non-negative at the metadata boundary) collides with it.
+NO_DELTA = -1
 
 #: Largest splat config offset or address: int64 (holds every PE32/PE32+ offset
 #: and VA; the backend's field width).  ``rebrew.buildsys.splat_config`` refuses

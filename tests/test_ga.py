@@ -244,11 +244,15 @@ class TestParseMatchingAll:
         return path
 
     def test_accepts_matching_without_blocker(self, tmp_path: Path) -> None:
+        from rebrew.limits import NO_DELTA
+
         self._make_c(tmp_path, "FuncA", 0x10001000, "NEAR_MATCHING")
         result = find_all_matching(tmp_path)
         assert len(result) == 1
         assert result[0].va == "0x10001000"
-        assert result[0].delta == 9999
+        assert result[0].delta == NO_DELTA
+        # The sentinel must not collide with a real measured delta.
+        assert NO_DELTA < 0
 
     def test_accepts_matching_with_blocker(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncB", 0x10002000, "NEAR_MATCHING", "3B diff")

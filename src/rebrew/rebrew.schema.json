@@ -17980,7 +17980,8 @@
                     "no-m2c",
                     "no-angr",
                     "no-endpoint",
-                    "endpoint-unreachable"
+                    "endpoint-unreachable",
+                    "probe-timed-out"
                   ],
                   "type": "string"
                 },

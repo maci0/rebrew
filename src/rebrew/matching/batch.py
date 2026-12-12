@@ -299,11 +299,14 @@ def find_all_matching(
     max_delta: int | None = None,
     scanned: Sequence[Path] | None = None,
 ) -> list[StubInfo]:
-    """Find all NEAR_MATCHING functions, sorted by byte delta then size."""
+    """Find all NEAR_MATCHING functions, sorted by byte delta then size.
+
+    Unknown delta (``NO_DELTA``, negative) sorts last, not first.
+    """
     return _find_by_status(
         reversed_dir,
         {"NEAR_MATCHING"},
-        attrgetter("delta", "size"),
+        lambda s: (s.delta == NO_DELTA, s.delta, s.size),
         ignored=ignored,
         cfg=cfg,
         warn_duplicates=warn_duplicates,

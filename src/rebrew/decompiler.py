@@ -1426,8 +1426,18 @@ def complete_backends(incomplete: str) -> list[str]:
 DecompilerState = Literal["available", "not-installed", "unreachable"]
 
 #: Stable reasons used by doctor and the dispatch schema.
+#: ``probe-timed-out`` is a waiter that gave up behind a stuck leader probe;
+#: it is unreachable (fail-closed, retryable) without naming a Ghidra endpoint
+#: for a plugin/kuna/module backend that has none.
 DecompilerReason = Literal[
-    "no-rizin", "no-plugin", "no-kuna", "no-m2c", "no-angr", "no-endpoint", "endpoint-unreachable"
+    "no-rizin",
+    "no-plugin",
+    "no-kuna",
+    "no-m2c",
+    "no-angr",
+    "no-endpoint",
+    "endpoint-unreachable",
+    "probe-timed-out",
 ]
 
 
@@ -1441,6 +1451,7 @@ REASON_TEXT: dict[str, str] = {
     "no-angr": "angr requires the [prove] extra",
     "no-endpoint": "no Ghidra endpoint is configured",
     "endpoint-unreachable": "the configured Ghidra endpoint did not answer",
+    "probe-timed-out": "the availability probe did not finish in time",
 }
 
 
@@ -1612,7 +1623,7 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
         # probe while the leader is still alive.
         remaining_wait_s = wait_deadline - time.monotonic()
         if remaining_wait_s <= 0:
-            return BackendState(name, "unreachable", "endpoint-unreachable")
+            return BackendState(name, "unreachable", "probe-timed-out")
         event.wait(timeout=min(_STATE_WAIT_TIMEOUT_S, remaining_wait_s))
     try:
         state = _check(name, endpoint)

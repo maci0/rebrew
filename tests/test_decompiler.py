@@ -2213,6 +2213,47 @@ class TestBackendState:
         assert all(len(record.getMessage()) < 300 for record in caplog.records)
         assert any("did not answer" in record.getMessage() for record in caplog.records)
 
+    def test_waiter_behind_stuck_probe_times_out_without_ghidra_reason(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A waiter on a non-Ghidra backend must not be told a Ghidra endpoint failed."""
+        import threading
+        import time
+
+        from rebrew import decompiler
+
+        release = threading.Event()
+        started = threading.Event()
+        real_check = decompiler._check
+
+        def stuck_check(name: str, endpoint: str | None) -> decompiler.BackendState:
+            started.set()
+            release.wait(30)
+            return real_check(name, endpoint)
+
+        monkeypatch.setattr(decompiler, "_states", {})
+        monkeypatch.setattr(decompiler, "_state_inflight", {})
+        monkeypatch.setattr(decompiler, "_check", stuck_check)
+        monkeypatch.setattr(decompiler, "_STATE_WAIT_TIMEOUT_S", 0.2)
+        monkeypatch.setattr(decompiler, "_STATE_WAIT_DEADLINE_S", 0.3)
+        leader_result: list[decompiler.BackendState] = []
+
+        def leader() -> None:
+            leader_result.append(decompiler.backend_state("m2c", endpoint=None))
+
+        thread = threading.Thread(target=leader, daemon=True)
+        thread.start()
+        assert started.wait(5)
+        t0 = time.monotonic()
+        waiter = decompiler.backend_state("m2c", endpoint=None)
+        assert time.monotonic() - t0 < 5
+        release.set()
+        thread.join(5)
+        assert (waiter.state, waiter.reason) == ("unreachable", "probe-timed-out")
+        reason = waiter.reason
+        assert reason is not None and "probe did not finish" in decompiler.REASON_TEXT[reason]
+        assert leader_result and leader_result[0].reason != "probe-timed-out"
+
     def test_state_memo_is_bounded_per_endpoint(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """300 distinct endpoints must not retain 300 rows for the process life.
 
