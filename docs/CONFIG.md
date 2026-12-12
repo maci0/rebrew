@@ -887,7 +887,8 @@ The config loader fail-fasts on missing/invalid structure:
   preset (a silent `pe` / `x86_32` substitute would disassemble the binary wrongly).
 - `[compiler] profile` not a registered toolchain (a silent `msvc-6.0` substitute
   would compile with the wrong toolchain; repair with `rebrew cfg target set-compiler`),
-  or `ghidra_backend` not `reva` / `cli`.
+  `[compiler] runner` a bare name other than `wine`/`wibo`/`zine` (a path such as
+  `tools/wibo` is allowed), or `ghidra_backend` not `reva` / `cli`.
 - An invalid [target module](#target-module-module).
 - A `defines` entry that is not `NAME` or `NAME=value` (no whitespace).
 - A `[link]` integer outside `0..0xFFFFFFFF`, or `stack_commit` greater than

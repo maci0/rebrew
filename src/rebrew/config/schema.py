@@ -777,7 +777,23 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
             return "", ""
         raise ConfigError("rebrew-project.toml compiler.command must not be empty")
     if "runner" in compiler:
-        return as_str(compiler.get("runner"), "", "compiler.runner"), command_raw
+        runner = as_str(compiler.get("runner"), "", "compiler.runner").strip()
+        if runner:
+            from rebrew.config.env import pe_runner_name
+
+            # Path runners (``tools/wibo``, an absolute loader path) are
+            # legitimate for native profiles; a bare typo (``wien``) names
+            # no loader and would otherwise fail only when the compile
+            # subprocess launches, long after the config load that could
+            # name the bad key. ``REBREW_RUNNER`` already fails fast on the
+            # same class of typo; this is its TOML counterpart.
+            if not pe_runner_name(runner) and "/" not in runner and "\\" not in runner:
+                raise ConfigError(
+                    "rebrew-project.toml [compiler] runner = "
+                    f"{runner!r} is not a PE runner (wine, wibo, or zine); "
+                    "set a path to use another loader"
+                )
+        return runner, command_raw
 
     from rebrew.utils import safe_shlex_split
 

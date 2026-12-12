@@ -1830,6 +1830,24 @@ timeout = -1
         with pytest.raises(ConfigError, match=r"\[targets\.main\]\.content_window"):
             load_config(_make_project(tmp_path, toml))
 
+    @pytest.mark.parametrize("runner", ["wien", "winee", "docker"])
+    def test_runner_typo_fails_fast(self, tmp_path: Path, runner: str) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\n\n'
+            f'[compiler]\nrunner = "{runner}"\n'
+        )
+        with pytest.raises(ConfigError, match=r"\[compiler\] runner"):
+            load_config(_make_project(tmp_path, toml))
+
+    @pytest.mark.parametrize("runner", ["wine", "wibo", "tools/wibo", "/usr/bin/wine", ""])
+    def test_runner_known_and_path_spellings_load(self, tmp_path: Path, runner: str) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\n\n'
+            f'[compiler]\nrunner = "{runner}"\n'
+        )
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert cfg.compiler_runner == runner
+
     @pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
     def test_non_finite_jobs_and_timeout_default(self, tmp_path: Path, value: str) -> None:
         toml = f"""\

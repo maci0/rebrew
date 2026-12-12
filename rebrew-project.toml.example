@@ -177,7 +177,8 @@ source_ext = ".c"
 # Default: "msvc-6.0"
 profile = "msvc-6.0"
 
-# Host compiler command and Win32 PE runner (wine, wibo, or empty).
+# Host compiler command and Win32 PE runner (wine, wibo, zine, a path such as
+# "tools/wibo", or empty). A bare unrecognized runner fails the config load.
 # Image-backed profiles manage these inside the image.
 # command = ""
 # runner = ""
@@ -257,7 +258,7 @@ timeout = 60
 [cache]
 # Cache storage backend (registered in rebrew.cache_backends).
 # Default: "diskcache"
-backend = "diskcache"
+# backend = "diskcache"
 
 # Size ceiling for the on-disk compile cache, in MiB (1024-based); the
 # least-recently-used entries are evicted past it. 0 keeps the built-in 500.
