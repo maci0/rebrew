@@ -1061,7 +1061,7 @@ def _merge_payload(
     }
 
 
-def _collect_file_scope_prototypes(text: str) -> list[str]:
+def _collect_file_scope_prototypes(text: str) -> list[tuple[str, str]]:
     """File-scope prototype declarations in *text*, without bodies.
 
     Uses the C parser's declaration nodes so a call site, a cast and a
@@ -1070,7 +1070,8 @@ def _collect_file_scope_prototypes(text: str) -> list[str]:
     whose text names a plain function prototype are returned; object
     declarations (``extern int g_value;``) go through the extern rules in
     :func:`_resolve_externs` instead, since a prototype type key is None
-    for them.
+    for them.  Each entry carries its type key so the conflict scan does
+    not re-parse the same declaration a second time.
     """
     from rebrew.utils import strip_body
 
@@ -1086,13 +1087,14 @@ def _collect_file_scope_prototypes(text: str) -> list[str]:
             exc,
         )
         return []
-    prototypes: list[str] = []
+    prototypes: list[tuple[str, str]] = []
     for child in tree.root_node.children:
         if child.type != "declaration":
             continue
         decl = strip_body(child.text.decode("utf-8", errors="replace")).strip()
-        if decl and prototype_type_key(decl) is not None:
-            prototypes.append(decl if decl.endswith(";") else decl + ";")
+        key = prototype_type_key(decl) if decl else None
+        if key is not None:
+            prototypes.append((decl if decl.endswith(";") else decl + ";", key))
     return prototypes
 
 
@@ -1108,10 +1110,9 @@ def _prototype_conflicts(text: str) -> dict[str, list[str]]:
     from rebrew.c_syntax.parser import prototype_name_span
 
     by_name: dict[str, list[tuple[str, str]]] = {}
-    for decl in _collect_file_scope_prototypes(text):
+    for decl, key in _collect_file_scope_prototypes(text):
         span = prototype_name_span(decl)
-        key = prototype_type_key(decl)
-        if span is None or key is None:
+        if span is None:
             continue
         by_name.setdefault(span[0], []).append((key, decl))
     conflicts: dict[str, list[str]] = {}

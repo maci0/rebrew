@@ -450,14 +450,17 @@ def mut_inject_dummy_registers(s: str, rng: random.Random) -> str | None:
 
     count = rng.randint(1, 3)
     decls: list[bytes] = []
+    joined_decls = b""
     for _ in range(count):
         reg_id = rng.randint(0, 99)
         name = f"_dummy_reg_{reg_id}".encode()
         if name in b_source:
             return None
-        if name in b"".join(decls):
+        if name in joined_decls:
             return None
-        decls.append(b"\n    register int " + name + b" = 0;")
+        decl = b"\n    register int " + name + b" = 0;"
+        decls.append(decl)
+        joined_decls += decl
 
     insert_pos = body_node.start_byte + 1
     payload = b"".join(decls)
