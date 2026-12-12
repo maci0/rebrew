@@ -419,15 +419,31 @@ _LOG_EMAIL_RE = re.compile(
 # Schemes are case-insensitive (RFC 3986 section 3.1), so ``HTTP://`` must
 # take the same query/userinfo stripping as ``http://``.
 _LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+", re.IGNORECASE)
+# ``home``/``Users`` match case-insensitively: Windows paths vary the case
+# (``C:\users\<user>``, ``/USERS/<user>``) and a case-sensitive segment rule
+# kept that user name verbatim in a retained log. ``users`` joins ``home``
+# only in the anchored (root / drive / ``~/``-relative) forms below: a
+# mid-path ``/users/<name>/`` segment names a person in a URL (handled by
+# :data:`_LOG_URL_HOME_RE`), but bare relative ``users/<word>`` is too
+# common to strip on suspicion alone.
 _LOG_HOME_PATH_RE = re.compile(
-    r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-    r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\(?:home|Users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
+    r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users|users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+    r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\(?:home|Users|users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
+    # ``~/``-relative home segment: ``~/home/<user>/...``. Ordered before the
+    # bare ``~`` forms so its tail capture wins; a plain ``~/notes.txt``
+    # (no home segment) falls through to them and keeps its tail.
+    r"|(?<![\w.~/-])~/home/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
     r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
     r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
-    # UNC tail: ``\\server\share\home\<user>\...`` — the segment rules above
-    # look behind for a non-separator, so a home segment after ``\share\``
-    # never matched and the user name survived verbatim.
-    r"|\\(?:home|Users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
+    # Prefixed absolute home segment: ``/var/home/<user>/...``,
+    # ``/export/home/...`` — the anchored rules above look behind for a
+    # non-separator, so a home segment after ``/var/`` never matched and
+    # the user name survived verbatim. Anchored at a token boundary so a
+    # bare relative ``home/<word>`` (``docs/home/guide.md``) is not
+    # stripped on suspicion alone; the prefix segment falls with the match.
+    r"|(?<![\w.~/-])/[^/\s'\"]+/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+    r"|\\(?:home|Users|users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
+    re.IGNORECASE,
 )
 
 
@@ -450,18 +466,23 @@ def _bare_url(match: re.Match[str]) -> str:
 
 
 def _home_repl(match: re.Match[str]) -> str:
+    # ``or`` chain, not ``match.lastgroup``: a prefixed/home-tail alternative
+    # whose tail group did not participate (bare ``/home/<user>``) must fall
+    # through to the placeholder, never to a participating empty string.
     return (
         match.group(1)
         or match.group(2)
         or match.group(3)
         or match.group(4)
         or match.group(5)
+        or match.group(6)
+        or match.group(7)
         or "[redacted-home]"
     )
 
 
-_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users|users)/[^/\s'\"\\?#]+")
-_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users|users)\\[^\\\s'\"]+")
+_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users|users)/[^/\s'\"\\?#]+", re.IGNORECASE)
+_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users|users)\\[^\\\s'\"]+", re.IGNORECASE)
 _LOG_URL_TILDE_RE = re.compile(r"/~[^/\s'\"\\?#]+")
 _LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
 # A ``user@[ipv6]`` literal host has no valid host chars after ``@`` for the

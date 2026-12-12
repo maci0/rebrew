@@ -3884,6 +3884,27 @@ class TestRedactLogPersonalData:
         # A bare collection path names nobody and stays.
         assert redact_log_personal_data("https://h.test/users/") == "https://h.test/users"
 
+    def test_cased_home_variants_and_prefixed_home(self) -> None:
+        # Windows casings vary (``C:\users\<user>``, ``/USERS/<user>``):
+        # case-sensitivity kept that user name verbatim in retained logs.
+        for raw in (
+            r"C:\users\alice\f.c",
+            r"C:\USERS\alice\f.c",
+            r"C:\Home\alice\f.c",
+            "/HOME/alice/f.c",
+            "/USERS/alice/f.c",
+            "/users/alice/f.c",
+            "https://h/USERS/alice/x",
+            "/var/home/alice/f.c",
+            "/export/home/alice/f.c",
+            "~/home/alice/f.c",
+        ):
+            assert "alice" not in redact_log_personal_data(raw), raw
+        # A bare relative ``home/<word>`` names a directory, not a person;
+        # stripping it on suspicion alone would eat ordinary paths.
+        assert redact_log_personal_data("docs/home/guide.md") == "docs/home/guide.md"
+        assert redact_log_personal_data("src/home/alice/f.c") == "src/home/alice/f.c"
+
     def test_unc_home_path(self) -> None:
         # ``\\server\share\home\<user>\...``: the segment rules look behind
         # for a non-separator, so the user name after ``\share\`` survived.
