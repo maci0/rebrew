@@ -270,6 +270,7 @@ def verify_entry(
     instructions: bool = False,
     _precompiled_obj: str | None = None,
     _precompiled_image: str = "",
+    _reference_id: str | None = None,
 ) -> CompareResult:
     """Compile a .c file and compare output bytes against DLL.
 
@@ -323,7 +324,9 @@ def verify_entry(
 
     from rebrew.formats.binary_loader import extract_raw_bytes
 
-    reference_id = binary_id(cfg)
+    # The batch caller measures the reference once; a lone entry measures
+    # its own (a changed binary mid-batch keeps its per-entry check below).
+    reference_id = binary_id(cfg) if _reference_id is None else _reference_id
     target_bytes = extract_raw_bytes(cfg.target_binary, entry.va, entry.size)
     if not target_bytes:
         # Extraction failure is a binary/tooling problem: EXTRACT_ERROR (the
@@ -428,7 +431,7 @@ def verify_entry(
 
     if not comparison_inputs_current(cfg, cfile, entry.comparison_inputs) or (
         isinstance(entry.verify_snapshot, dict)
-        and entry.verify_snapshot.get("binary_id") != binary_id(cfg)
+        and entry.verify_snapshot.get("binary_id") != reference_id
     ):
         entry.comparison_inputs = None
     if result.status == "RELOC":
@@ -3260,6 +3263,9 @@ def run_verification(
 
     # Hashed once per batch, not per entry: every compare reads this map.
     measured_catalog = catalog_hash(name_to_va)
+    # Same for the reference binary identity: binary_id stats (and hashes
+    # while racy) the target per call, so a batch measures it once.
+    measured_reference_id = binary_id(cfg)
 
     def _verify(
         e: SourceBinding,
@@ -3274,6 +3280,7 @@ def run_verification(
             instructions=instructions,
             _precompiled_obj=precompiled,
             _precompiled_image=batch_images.get(precompiled, "") if precompiled else "",
+            _reference_id=measured_reference_id,
         )
         if e.verify_snapshot:
             e.verify_snapshot["catalog_hash"] = measured_catalog

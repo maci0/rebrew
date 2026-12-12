@@ -637,16 +637,25 @@ def _layout_one(
         if function_index is not None
         else _rows_for_rel(entries, prior_output, functions_only=True)
     )
+    # Dedup by (module, va): the index holds one row per key, so the key set
+    # replaces an O(rows^2) ``row not in file_rows`` scan (dict equality per
+    # comparison) on a large prior output.
+    _seen_rows = {(row[0], row[1]) for row in file_rows}
     file_rows.extend(
-        row for row in prior_rows if row_labels(row[2]) & names and row not in file_rows
+        row
+        for row in prior_rows
+        if (row[0], row[1]) not in _seen_rows and row_labels(row[2]) & names
     )
     prior_data = (
         data_index.get(prior_key, ())
         if data_index is not None
         else _rows_for_rel(data_entries, prior_output)
     )
+    _seen_data = {(row[0], row[1]) for row in file_data}
     file_data.extend(
-        row for row in prior_data if row_labels(row[2]) & data_names and row not in file_data
+        row
+        for row in prior_data
+        if (row[0], row[1]) not in _seen_data and row_labels(row[2]) & data_names
     )
 
     # The output is composed from spans only: unclassified text would vanish from it.
