@@ -403,24 +403,56 @@ def _source_decls_by_va(
         # One regex pass over the whole text instead of a search per line:
         # VA comments are sparse, so this avoids per-line call overhead on
         # every source line. Line bounds come from the match offsets.
+        # Collect first, then parse the whole file once: parsing each
+        # anchored declaration separately paid one tree-sitter parse (plus
+        # skeleton memo work) per VA, hundreds per file. A whole-file parse
+        # yields the same (name, type) per declaration; line spans join a
+        # VA comment to the declaration ending on its line, and only the
+        # first declarator of a multi-declarator declaration is claimed,
+        # matching the per-declaration probe's first hit.
+        anchored: list[tuple[int, int, int]] = []  # (va, comment offset, 1-based line)
         for m in _VA_COMMENT_RE.finditer(text):
             va = int(m.group(1), 16)
             if va in found:
                 continue
-            line_start = text.rfind("\n", 0, m.start()) + 1
-            decl = text[line_start : m.start()].strip().rstrip(";").strip()
-            if not decl:
+            anchored.append((va, m.start(), text.count("\n", 0, m.start()) + 1))
+        if not anchored:
+            continue
+        try:
+            ext_vars = find_extern_variables(text, include_definitions=True)
+        except Exception:
+            log.debug("extern-variable parse failed for %s", cfile, exc_info=True)
+            ext_vars = []
+        # First declarator per declaration (end_line), in parse order: the
+        # probe returned the first declarator of its single declaration.
+        by_end_line: dict[int, tuple[str, str]] = {}
+        for var in ext_vars:
+            by_end_line.setdefault(var.end_line, (var.name, var.type_str))
+        for va, offset, line_no in anchored:
+            if va in found:
                 continue
-            name, type_str = "", ""
-            try:
-                ext_vars = find_extern_variables(decl + ";", include_definitions=True)
-            except Exception:
-                log.debug("extern-variable parse failed for %r in %s", decl, cfile, exc_info=True)
-                ext_vars = []
-            if ext_vars:
-                name, type_str = ext_vars[0].name, ext_vars[0].type_str
-            if name and type_str:
-                found[va] = (name, type_str)
+            hit = by_end_line.get(line_no)
+            if hit is None:
+                # Spans the whole-file parse does not surface at this line
+                # (a function-local definition, or a second declaration
+                # sharing the line after another anchored one) keep the
+                # single-declaration probe.
+                line_start = text.rfind("\n", 0, offset) + 1
+                decl = text[line_start:offset].strip().rstrip(";").strip()
+                if not decl:
+                    continue
+                try:
+                    probe_vars = find_extern_variables(decl + ";", include_definitions=True)
+                except Exception:
+                    log.debug(
+                        "extern-variable parse failed for %r in %s", decl, cfile, exc_info=True
+                    )
+                    continue
+                if not probe_vars:
+                    continue
+                hit = (probe_vars[0].name, probe_vars[0].type_str)
+            if hit[0] and hit[1]:
+                found[va] = hit
     return found
 
 

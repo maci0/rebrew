@@ -692,6 +692,26 @@ def _source_exists(src: str, root: Path) -> bool:
     return (path if path.is_absolute() else root / path).exists()
 
 
+def _absent_sources(sources: Iterable[str], root: Path) -> list[str]:
+    """Absent entries of *sources*, testing each distinct path once.
+
+    ``build.make``/File-API ``order`` repeat a source per rule/target, so a
+    per-entry ``exists()`` syscall pays full-tree cost for duplicate
+    strings; memoizing the verdict per distinct path keeps the returned
+    list (duplicates included) identical at one stat per unique source.
+    """
+    verdicts: dict[str, bool] = {}
+    absent: list[str] = []
+    for src in sources:
+        hit = verdicts.get(src)
+        if hit is None:
+            hit = _source_exists(src, root)
+            verdicts[src] = hit
+        if not hit:
+            absent.append(src)
+    return absent
+
+
 def _check_result(
     status: str, checked: int, message: str, drift: list[dict[str, str]] | None = None
 ) -> dict[str, Any]:
@@ -951,7 +971,7 @@ def _check_file_api(
             f"CMake File API codemodel in {build_dir} lists no compiled sources",
         )
 
-    absent = [s for s in order if not _source_exists(s, root)]
+    absent = _absent_sources(order, root)
     if absent:
         return _missing_sources_result(absent, recorded_in="CMake File API", build_dir=build_dir)
 
@@ -1033,7 +1053,19 @@ def _check_compile_commands(
         base = Path(entry["directory"]) if entry["directory"] else root
         return (base / path).exists() or (root / path).exists()
 
-    absent = [e["file"] for e in entries if not _resolves(e)]
+    # compile_commands repeats one source per configuration/target; memoize
+    # the verdict per (file, directory) so duplicates cost no extra stat.
+    verdicts: dict[tuple[str, str], bool] = {}
+
+    def _resolves_once(entry: dict[str, Any]) -> bool:
+        key = (entry["file"], entry["directory"] or "")
+        hit = verdicts.get(key)
+        if hit is None:
+            hit = _resolves(entry)
+            verdicts[key] = hit
+        return hit
+
+    absent = [e["file"] for e in entries if not _resolves_once(e)]
     if absent:
         return _missing_sources_result(
             absent, recorded_in="compile_commands.json", build_dir=build_dir
@@ -1223,7 +1255,7 @@ def check(
         # A source renamed or deleted since configure leaves stale build rules.
         # Check before comparing flags: missing objects are absent from `recorded`,
         # so the flag check would silently skip them.
-        absent = [s for s in parse_sources(build_text) if not _source_exists(s, root)]
+        absent = _absent_sources(parse_sources(build_text), root)
         if absent:
             return _missing_sources_result(absent, recorded_in="build.make", build_dir=build_dir)
 
