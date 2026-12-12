@@ -212,6 +212,10 @@ def make_sandbox_dir(prefix: str) -> Path:
     remove_sandbox_tree(sandbox)
     if register_error is not None:
         raise register_error
+    # Fallthrough means the recheck found a live sandbox from another
+    # worker (the None case publishes ours and returns above); ty cannot
+    # correlate the two, so narrow explicitly.
+    assert existing is not None, "sandbox recheck left no live directory"
     return existing
 
 
