@@ -419,6 +419,40 @@ class TestRelocTables:
         )
         assert int.from_bytes(out, "big") == (0x0C000000 | ((0x80012340 >> 2) & 0x03FFFFFF))
 
+    def test_elf_mips_26_rela_zero_addend_ignores_inline_field(self) -> None:
+        from rebrew.compare.coff_reloc import CoffRelocRecord, apply_coff_relocations
+
+        # RELA: explicit addend 0 links to the target itself; the slot's inline
+        # field (0x10 << 2) is a placeholder the linker ignores, not an addend.
+        word = (0x08000010).to_bytes(4, "big")
+        out = apply_coff_relocations(
+            word,
+            [CoffRelocRecord(0, 4, "callee", "elf-mips", addend_explicit=True)],
+            lambda _sym: 0x1000,
+            section_va=0,
+        )
+        assert int.from_bytes(out, "big") == 0x08000400
+        # REL (default): addend 0 still reads the inline field.
+        out_rel = apply_coff_relocations(
+            word,
+            [CoffRelocRecord(0, 4, "callee", "elf-mips")],
+            lambda _sym: 0x1000,
+            section_va=0,
+        )
+        assert int.from_bytes(out_rel, "big") == 0x08000410
+
+    def test_elf_ppc_rel24_rela_zero_addend_ignores_inline_field(self) -> None:
+        from rebrew.compare.coff_reloc import CoffRelocRecord, apply_coff_relocations
+
+        word = ((18 << 26) | (0x100 << 2)).to_bytes(4, "big")
+        out = apply_coff_relocations(
+            word,
+            [CoffRelocRecord(0, 10, "callee", "elf-ppc", addend_explicit=True)],
+            lambda _sym: 0x1000,
+            section_va=0x1000,
+        )
+        assert int.from_bytes(out, "big") == (18 << 26)
+
     def test_elf_mips_hi16_lo16_pair_with_sign_carry(self) -> None:
         from rebrew.compare.coff_reloc import CoffRelocRecord, apply_coff_relocations
 

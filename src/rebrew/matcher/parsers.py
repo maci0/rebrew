@@ -67,6 +67,19 @@ def _next_symbol_end(sec_offsets: Sequence[int], func_start: int, fallback: int)
     return fallback
 
 
+def _elf_section_is_rela(elf: Any) -> bool:
+    """True when the ELF's relocation sections are RELA (explicit addends).
+
+    MIPS/PPC objects are commonly REL, where the addend lives in the slot
+    bytes and LIEF reports ``addend == 0``; only a RELA section (``SHT_RELA``)
+    carries an explicit addend the linker uses instead of the inline field.
+    """
+    for section in elf.sections:
+        if "rela" in section.name.lower() or "rela" in str(section.type).lower():
+            return True
+    return False
+
+
 def _extract_reloc_name(reloc: Any) -> str:
     """Extract target symbol name from a relocation entry."""
     if hasattr(reloc, "symbol") and reloc.symbol is not None:
@@ -687,7 +700,14 @@ def _parse_elf_symbol_bytes(
             # The raw r_info type: LIEF warns on reading ``type`` for one it has no
             # member for (EMB_SDA21, SDAREL16).
             rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
-            records.append(CoffRelocRecord(offset, rtype, name, "elf-ppc", reloc.addend))
+            # PPC ELF is RELA: r_addend (even 0) is explicit, inline field is
+            # a placeholder the linker ignores.
+            _ppc_rela = _elf_section_is_rela(elf)
+            records.append(
+                CoffRelocRecord(
+                    offset, rtype, name, "elf-ppc", reloc.addend, addend_explicit=_ppc_rela
+                )
+            )
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.I386:
             # REL: the addend is the slot's own bytes, which the comparison reads.
             rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
@@ -709,8 +729,19 @@ def _parse_elf_symbol_bytes(
                 and sym_section.name == section.name
                 else None
             )
+            # MIPS ELF objects are commonly REL (addend in the slot, LIEF
+            # reports 0); RELA objects carry an explicit addend. Only RELA
+            # records may treat addend 0 as explicit.
             records.append(
-                CoffRelocRecord(offset, int(reloc.type) & 0xFFFF, name, fmt, reloc.addend, local)
+                CoffRelocRecord(
+                    offset,
+                    int(reloc.type) & 0xFFFF,
+                    name,
+                    fmt,
+                    reloc.addend,
+                    addend_explicit=_elf_section_is_rela(elf),
+                    local_offset=local,
+                )
             )
     return code, reloc_offsets
 

@@ -182,6 +182,11 @@ class CoffRelocRecord:
     symbol: str  # target symbol name (with leading underscore on MSVC)
     format: str = "coff-i386"
     addend: int = 0
+    #: True when *addend* is an explicit RELA addend (0 is a real addend, not
+    #: "read the inline field"); False for REL records whose addend lives in
+    #: the slot bytes. Parsers for RELA formats set it; hand-built REL records
+    #: keep the inline fallback.
+    addend_explicit: bool = False
     local_offset: int | None = None
     #: Slot width in bytes when the format carries narrower-than-pointer
     #: fixups (ELF reloc.size); 0 means the consumer's default width.
@@ -197,6 +202,7 @@ def object_relocation_digest(records: Sequence[CoffRelocRecord]) -> str:
             rec.type,
             rec.symbol,
             rec.addend,
+            rec.addend_explicit,
             rec.local_offset is not None,
             rec.local_offset or 0,
             rec.width,
@@ -834,7 +840,10 @@ def apply_coff_relocations(
         elif kind == "ppc_rel24":
             imm26 = addend & 0x03FFFFFC
             inline_addend = (imm26 - 0x04000000) if (imm26 & 0x02000000) else imm26
-            eff_addend = r.addend if r.addend else inline_addend
+            # RELA records carry the addend explicitly: 0 is a real addend,
+            # not "fall back to the inline field" (an explicit-0 RELA jump
+            # to section_va read the slot's placeholder 0x400 as +0x400).
+            eff_addend = r.addend if r.addend or r.addend_explicit else inline_addend
             pc = section_va + r.offset
             delta = (target_va + eff_addend - pc) & 0x03FFFFFC
             value = (addend & 0xFC000003) | delta
@@ -1004,8 +1013,13 @@ def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
         return result
 
 
-def _mips_jump_word(word: int, target_va: int, addend: int) -> int:
-    addend = addend or ((word & 0x03FFFFFF) << 2)
+def _mips_jump_word(
+    word: int, target_va: int, addend: int, *, addend_explicit: bool = False
+) -> int:
+    # RELA: an explicit 0 addend links to target_va itself; only a REL
+    # record (addend_explicit=False) reads its addend from the inline field.
+    if not addend and not addend_explicit:
+        addend = (word & 0x03FFFFFF) << 2
     return (word & 0xFC000000) | (((target_va + addend) >> 2) & 0x03FFFFFF)
 
 
@@ -1046,7 +1060,7 @@ def _mips_linked_word(
     unpack = rec_struct.unpack_from
     word: int = unpack(buf, rec.offset)[0]
     if rec.type == _R_MIPS_26:
-        return _mips_jump_word(word, target_va, rec.addend)
+        return _mips_jump_word(word, target_va, rec.addend, addend_explicit=rec.addend_explicit)
     if rec.type == _R_MIPS_LO16:
         return (word & 0xFFFF0000) | ((target_va + _sign16(word) + rec.addend) & 0xFFFF)
     # R_MIPS_HI16 takes the signed AHL addend from the next R_MIPS_LO16 for the same symbol.
