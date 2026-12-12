@@ -2236,9 +2236,10 @@ def files_equal(left: Path, right: Path) -> bool:
     copies in memory to answer a yes/no question.  Raises ``OSError`` like
     the reads it replaces; callers that probe existence check first.
     """
+    left_stat = left.stat()
     if left == right:
         return True
-    if left.stat().st_size != right.stat().st_size:
+    if left_stat.st_size != right.stat().st_size:
         return False
     with left.open("rb") as a, right.open("rb") as b:
         while True:
@@ -2991,19 +2992,22 @@ def filename_component(name: str) -> str:
     case-sensitive, but a case-insensitive volume folds ``Foo.best.c`` and
     ``FOO.best.c`` to one file, so two symbols differing only by case would
     overwrite each other's per-symbol output there.  All-lowercase names
-    keep their bare spelling.
+    keep their bare spelling.  A cased reserved stem (``NUL``, ``Com1``)
+    gets the digest too, after the underscore, so it cannot fold onto its
+    lowercase twin (``nul``, ``com1``) on such a volume; the length cap
+    counts the underscore.
     """
     if not name.isascii():
         name = unicodedata.normalize("NFC", name)
     cleaned = _FILENAME_COMPONENT_RE.sub("_", name).lstrip(".-")
     cleaned = cleaned[:_FILENAME_COMPONENT_MAX_CHARS].rstrip("._-")
     reserved_escaped = cleaned.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS
-    if reserved_escaped:
-        cleaned = f"_{cleaned}"
     if not cleaned:
         digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:16]
         return f"sym_{digest}"
-    if not reserved_escaped and any("A" <= char <= "Z" for char in cleaned):
+    prefix = "_" if reserved_escaped else ""
+    suffix = ""
+    if any("A" <= char <= "Z" for char in cleaned):
         # C symbols are case-sensitive (``Foo`` and ``FOO`` are two
         # functions), but a case-insensitive volume (default macOS, Windows)
         # maps both spellings to one file, so a batch writing
@@ -3015,8 +3019,11 @@ def filename_component(name: str) -> str:
         # function, so readers and writers agree.
         digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
         suffix = f"-{digest}"
-        cleaned = cleaned[: _FILENAME_COMPONENT_MAX_CHARS - len(suffix)].rstrip("._-") + suffix
-    return cleaned
+        budget = _FILENAME_COMPONENT_MAX_CHARS - len(prefix) - len(suffix)
+        cleaned = cleaned[:budget].rstrip("._-") + suffix
+    elif prefix:
+        cleaned = cleaned[: _FILENAME_COMPONENT_MAX_CHARS - len(prefix)].rstrip("._-")
+    return prefix + cleaned
 
 
 def library_header_name(module: str) -> str:

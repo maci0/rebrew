@@ -467,9 +467,10 @@ def test_filename_component_folds_nfc_and_nfd_to_one_name() -> None:
 
 def test_filename_component_escapes_dos_device_stems() -> None:
     # Win32 opens the device for NUL, nul.json or COM1.best.c, discarding writes.
-    assert filename_component("NUL") == "_NUL"
+    # Cased reserved spellings also carry the case-collision digest.
+    assert filename_component("NUL").startswith("_NUL-")
     assert filename_component("con.json") == "_con.json"
-    assert filename_component("Com1.best.c") == "_Com1.best.c"
+    assert filename_component("Com1.best.c").startswith("_Com1.best.c-")
     assert filename_component("lpt9") == "_lpt9"
     # Not device stems, but mixed-case: each carries the case-collision
     # digest, never the device underscore.
@@ -493,8 +494,18 @@ def test_filename_component_case_variants_do_not_collide() -> None:
     assert filename_component("foo") == "foo"
     assert filename_component("my_func") == "my_func"
     assert filename_component("Frame1").casefold() != filename_component("frame1").casefold()
-    # Reserved stems keep the underscore escape with no digest suffix.
-    assert filename_component("NUL") == "_NUL"
+    # Reserved stems keep the underscore escape; a cased reserved spelling
+    # still carries the digest so it cannot fold onto its lowercase twin.
+    assert filename_component("NUL").startswith("_NUL-")
+    assert filename_component("NUL").casefold() != filename_component("nul").casefold()
+    assert filename_component("nul") == "_nul"
+    assert filename_component("con.json").casefold() != filename_component("CON.json").casefold()
+    assert filename_component("CON").casefold() != filename_component("con").casefold()
+    assert filename_component("Com1").casefold() != filename_component("com1").casefold()
+    assert filename_component("AUX") != filename_component("aux")
+    # The length cap holds for reserved stems too, underscore included.
+    assert len(filename_component("con." + "x" * 300)) <= 200
+    assert len(filename_component("CON." + "x" * 300)) <= 200
 
 
 def test_library_header_name_is_one_name_per_module() -> None:
@@ -2551,6 +2562,24 @@ class TestSha256File:
         assert sha256_file_or_none(missing) is None
         missing.write_bytes(b"now present")
         assert sha256_file(missing) == hashlib.sha256(b"now present").hexdigest()
+
+
+class TestFilesEqual:
+    def test_same_path_still_raises_when_missing(self, tmp_path: Path) -> None:
+        # The same-path shortcut must not invent equality for a file that
+        # does not exist: the docstring promises OSError like the reads.
+        from rebrew.utils import files_equal
+
+        missing = tmp_path / "missing.bin"
+        with pytest.raises(OSError):
+            files_equal(missing, missing)
+
+    def test_same_existing_path_is_equal(self, tmp_path: Path) -> None:
+        from rebrew.utils import files_equal
+
+        sample = tmp_path / "data.bin"
+        sample.write_bytes(b"payload")
+        assert files_equal(sample, sample)
 
 
 class TestMd5File:

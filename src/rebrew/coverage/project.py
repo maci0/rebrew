@@ -429,8 +429,15 @@ def _target_view(
 
 
 def trusted_project_coverage(cfg: ProjectConfig, trusted: Any) -> CoverageSnapshot:
-    """Build one uncached snapshot using only the supplied validated verdicts."""
-    return _target_view(cfg, None, trusted).snapshot
+    """Build one uncached snapshot using only the supplied validated verdicts.
+
+    Reloads the caller's config first: unlike the poll path, whose caller
+    gates the config on the project file's stat identity, nothing here
+    proves the supplied config still matches disk, so reusing it could
+    publish a frame for a target layout the project no longer declares.
+    """
+    fresh = load_config(cfg.root, target=cfg.target_name)
+    return _target_view(fresh, None, trusted).snapshot
 
 
 def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCoverageView:

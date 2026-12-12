@@ -476,6 +476,26 @@ class TestLiveProjectCoverage:
         assert calls == []
         assert view.snapshot is not None
 
+    def test_trusted_coverage_reloads_a_stale_caller_config(self, tmp_path: Path) -> None:
+        """An uncached trusted snapshot must not publish a frame built from a
+        config the caller loaded before the project file was edited: the
+        caller gates nothing here, unlike the poll path's stat key."""
+        _project(tmp_path)
+        (tmp_path / "src" / "function_structure.json").write_text(
+            json.dumps([{"va": 0x401000, "size": 1, "name": "foo"}])
+        )
+        from rebrew.config import load_config
+        from rebrew.coverage.project import trusted_project_coverage
+        from rebrew.workspace.status import TrustedCoverage
+
+        cfg = load_config(tmp_path, target="good")
+        config = tmp_path / "rebrew-project.toml"
+        config.write_text(
+            config.read_text().replace('binary = "game.exe"', 'binary = "missing.exe"')
+        )
+        with pytest.raises(ProjectCoverageError, match="target binary missing"):
+            trusted_project_coverage(cfg, TrustedCoverage(()))
+
     def test_target_view_retry_reloads_config_after_input_change(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
