@@ -68,6 +68,7 @@ lazy import gzip
 lazy import hashlib
 lazy import json
 lazy import math
+lazy import os
 lazy import signal
 lazy import socket
 lazy import sys
@@ -370,7 +371,7 @@ _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
 # (browsers without zstd, e.g. Safari; ~14% under gzip on the entry flight), gzip.
 _ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip")
 #: Filename shape :mod:`rebrew.coverage.toml` writes and reads: one document per
-#: target. The ETag and freshness probe stat documents with this same glob; it
+#: target. The ETag probe matches this prefix/suffix in one scandir pass; it
 #: is also the only place a response names a coverage file.
 _COVERAGE_GLOB = "coverage-*.toml"
 
@@ -711,13 +712,29 @@ def _coverage_etag(source: Path) -> str:
     that restores mtime. The hash keeps the tag size fixed across target counts.
     """
     parts: list[str] = []
-    for path in sorted(source.glob(_COVERAGE_GLOB)):
+    # One scandir pass instead of glob + per-file Path.stat: the dirent
+    # cache avoids re-walking the tree per request, and ``entry.stat()``
+    # follows the same stat the glob path took. Names matching
+    # ``coverage-*.toml`` (including an empty ``*``) are kept, in name
+    # order, so the tag is unchanged.
+    try:
+        entries = sorted(
+            (
+                entry
+                for entry in os.scandir(source)
+                if entry.name.startswith("coverage-") and entry.name.endswith(".toml")
+            ),
+            key=lambda entry: entry.name,
+        )
+    except OSError:
+        entries = []
+    for entry in entries:
         try:
-            st = path.stat()
+            st = entry.stat()
         except OSError:
             continue
         parts.append(
-            f"{path.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
+            f"{entry.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
         )
     # surrogateescape: undecodable filename bytes must hash, not crash the
     # ETag; NFC puts NFC/NFD spellings on one tag. ASCII joins are already NFC.

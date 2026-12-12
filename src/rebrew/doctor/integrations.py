@@ -618,7 +618,7 @@ def library_site_counts(
     """
     if match_helpers is None:
         return None
-    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.formats.binary_loader import extract_bytes_many
 
     prefix_bytes, match_bytes, match_leading_body = match_helpers[3:6]
 
@@ -635,24 +635,37 @@ def library_site_counts(
     matched: dict[int, bool] = {}
     span_starts = [s for s, _ in spans]
 
-    def in_library(va: int) -> bool:
+    # Resolve each distinct span holding a site once, then batch the reads:
+    # extract_raw_bytes re-enters the binary loader cache per span, while
+    # extract_bytes_many loads the image once for the whole batch. Span
+    # sizes are positive by construction (inventory_spans filters size > 0),
+    # so the batch never raises on a negative size.
+    needed: dict[int, int] = {}
+    for va in sites:
         span = _span_at(spans, va, starts=span_starts)
-        if span is None:
-            return False
-        start, size = span
-        if start not in matched:
-            try:
-                data = extract_raw_bytes(binary, start, size)
-            except OSError:
-                matched[start] = False
-            else:
+        if span is not None:
+            needed[span[0]] = span[1]
+    if needed:
+        starts = sorted(needed)
+        try:
+            bodies = extract_bytes_many(binary, [(start, needed[start]) for start in starts])
+        except (OSError, ValueError):
+            bodies = None
+        if bodies is None:
+            matched.update(dict.fromkeys(starts, False))
+        else:
+            for start, data in zip(starts, bodies, strict=True):
+                size = needed[start]
                 hit = match_bytes(index, data)
                 if not hit and size > prefix_bytes:
                     hit = match_bytes(index, data[:prefix_bytes])
                 if not hit:
                     hit = match_leading_body(index, data)
                 matched[start] = bool(hit)
-        return matched[start]
+
+    def in_library(va: int) -> bool:
+        span = _span_at(spans, va, starts=span_starts)
+        return span is not None and matched.get(span[0], False)
 
     lib_o2 = sum(1 for va in info.o2_wrapper_sites if in_library(va))
     lib_o1 = sum(1 for va in info.o1_wrapper_sites if in_library(va))
