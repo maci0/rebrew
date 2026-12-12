@@ -135,7 +135,13 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
         obj_path = root / obj_dir
         if not obj_path.is_dir():
             continue
-        objs = sorted(p for p in obj_path.iterdir() if p.is_file() and p.suffix in (".obj", ".o"))
+        # Case-insensitive suffix: MSVC/CMake on Windows spell objects
+        # ``.OBJ``/``.O``, and this fallback reads their output, not ours.
+        objs = sorted(
+            p
+            for p in obj_path.iterdir()
+            if p.is_file() and p.suffix.casefold() in (".obj", ".o")
+        )
         if objs:
             return objs
     raise FileNotFoundError(
@@ -1962,7 +1968,7 @@ def _obj_to_source(obj: Path, root: Path, src_dir: Path) -> Path | None:
     # strip never matches.
     s = config_path(obj).as_posix()
     s = _CMAKE_DIR_RE.sub("", s)
-    if s.endswith(".obj"):
+    if s.casefold().endswith(".obj"):
         s = s[:-4]
     rel = config_path(s)
     for cand in (root / rel, src_dir / rel, src_dir / rel.name):

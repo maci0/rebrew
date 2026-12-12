@@ -1790,6 +1790,18 @@ def test_link_objects_makefile_build_fallback(tmp_path: Path) -> None:
     assert objs == [build / "alpha.obj", build / "zeta.obj"]
 
 
+def test_link_objects_makefile_out_fallback_uppercase_suffix(tmp_path: Path) -> None:
+    """MSVC/CMake on Windows spell fallback objects ``.OBJ``; match case-insensitively."""
+    from rebrew.data.layout import link_objects
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "Zeta.OBJ").write_bytes(b"")
+    (out / "alpha.O").write_bytes(b"")
+
+    assert link_objects(tmp_path) == [out / "Zeta.OBJ", out / "alpha.O"]
+
+
 def test_link_objects_missing_raises(tmp_path: Path) -> None:
     from rebrew.data.layout import link_objects
 
