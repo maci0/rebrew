@@ -3940,7 +3940,10 @@ rebrew metadata restore --file "$backup_path"
 Compare active function rows with the tracked function store and its drop-ins
 at `REV` (default `HEAD`), and measure every configured target with
 `verify --no-promote`, which checks linked EXACT evidence against current
-inputs. No verdicts are written.
+inputs. No verdicts are written. The child verify runs for at most 3600
+seconds; on expiry the command fails naming the timeout and writes no
+verdict. A slow verify therefore needs a warm compile cache or the faster
+runner before checkpointing.
 
 Findings: a lower stored status or lost binding, a stored status above the
 measured verdict, and a STUB whose compiled size matches the target. Rank:

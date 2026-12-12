@@ -1,4 +1,10 @@
-"""Compare committed function evidence with the current store and verifier."""
+"""Compare committed function evidence with the current store and verifier.
+
+The child verify is bounded by ``_VERIFY_TIMEOUT_SECONDS`` (3600 seconds).
+On expiry, ``_measure`` raises ``ValueError`` naming the timeout; no verdict
+is written. Checkpointing a cold cache under a slow runner (for example
+Wine) therefore fails clearly instead of returning an empty verdict.
+"""
 
 from __future__ import annotations
 
@@ -105,7 +111,11 @@ def _exceptions(path: Path | None) -> dict[Key, str]:
     return result
 
 
+_VERIFY_TIMEOUT_SECONDS = 3600
+
+
 def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
+    """Run the child verify; a timeout is a named refusal, not an empty verdict."""
     command = [
         sys.executable,
         "-m",
@@ -117,9 +127,19 @@ def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
     ]
     if jobs is not None:
         command.extend(["--jobs", str(jobs)])
-    proc = run_process_group(
-        command, cwd=cfg.root, stdin=subprocess.DEVNULL, capture_output=True, timeout=3600
-    )
+    try:
+        proc = run_process_group(
+            command,
+            cwd=cfg.root,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_VERIFY_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(
+            f"verification timed out after {_VERIFY_TIMEOUT_SECONDS} seconds; "
+            "no verdict was measured"
+        ) from exc
     if proc.returncode not in (0, 1):
         detail = _child_failure_detail(proc.stderr.decode("utf-8", errors="replace"))
         raise ValueError(f"verification failed (exit {proc.returncode}): {detail}")

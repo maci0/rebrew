@@ -6,7 +6,8 @@ Add a root command (`rebrew <name>`) or domain operation (`rebrew build <name>`)
 
 Put the module in its subpackage under `src/rebrew/`, or at the package root
 for a standalone workflow. Follow [CLI conventions](../AGENTS.md#cli-conventions).
-Give the module a docstring, use `console` from `rebrew.utils`, and put `Examples:`
+Give the module a docstring, use `console` from `rebrew.cli` (the shared
+`_TargetSafeConsole` defined in `rebrew.utils`), and put `Examples:`
 in `app = typer.Typer(..., epilog=...)`. Define `main_entry()` at module scope
 with `"""Run the Typer CLI application."""` and call it under
 `if __name__ == "__main__"`.

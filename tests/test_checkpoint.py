@@ -160,6 +160,22 @@ class TestCheckpointUnmeasuredFailsClosed:
 class TestChildFailureDetail:
     """The verify child's JSON envelope message surfaces without its stderr noise."""
 
+    def test_measure_timeout_names_the_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A timed-out child verify is a named ValueError, not an empty verdict."""
+        import subprocess as _subprocess
+
+        def _timeout(*_a: object, **_k: object) -> None:
+            raise _subprocess.TimeoutExpired(cmd=["verify"], timeout=3600)
+
+        monkeypatch.setattr(checkpoint, "run_process_group", _timeout)
+        cfg = SimpleNamespace(root=Path("."))
+        try:
+            checkpoint._measure(cfg, None)  # ty: ignore[invalid-argument-type]
+        except ValueError as exc:
+            assert "timed out after 3600" in str(exc)
+        else:
+            raise AssertionError("expected ValueError")
+
     def test_extracts_envelope_message(self) -> None:
         stderr = (
             "warning: target binary not found\n"

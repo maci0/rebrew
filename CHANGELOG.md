@@ -4,6 +4,7 @@
 - **Fixed:** Ops and dashboard latency histograms carry a Prometheus exemplar naming the slowest request's trace and span, and the recompile artifact/discovery and ops URL-download client spans send their `traceparent`, so a metric anomaly pivots to traces and logs end to end.
 - **Changed:** Biome (`tests/biome-html.jsonc`) replaces the W3C Nu validator for the dashboard and report HTML tests. `make vnu`, `tools/ci_install_vnu.sh`, `REBREW_VNU_DIR` and CI's JDK are gone. Biome catches parse errors, accessibility lint and unknown CSS properties, but not content-model nesting, duplicate IDs or attribute values the validator reported.
 - **Fixed:** `make clone-resembl` replaces a checkout that holds read-only files (Go's module cache under `.scratch/`) instead of leaving it half deleted with the new clone nested inside.
+- **Fixed:** `rebrew metadata checkpoint` names its 3600-second verify timeout instead of surfacing an empty-verdict decode error; `docs/CLI.md` documents the limit.
 
 ## [6.149.0] - 2026-12-12
 
