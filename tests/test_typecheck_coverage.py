@@ -432,7 +432,7 @@ class TestTyScope:
         assert not dupes, f"duplicate [tool.ty.src] include entries: {dupes}"
 
     def test_ty_rules_keep_default_severities(self) -> None:
-        """Only the promoted defect/dead-code rules override ty's defaults."""
+        """Only promoted defect rules and pinned-off ignore-defaults override ty."""
         config = _pyproject()
         assert config["tool"]["ty"]["rules"] == {
             "abstract-and-final-method": "error",
@@ -592,4 +592,10 @@ class TestTyScope:
             "super-call-in-named-tuple-method": "error",
             "unknown-argument": "error",
             "unresolved-reference": "error",
+            "possibly-missing-attribute": "ignore",
+            "possibly-unresolved-reference": "ignore",
+            "redundant-condition-strict": "ignore",
+            "truthiness-test-of-none-union": "ignore",
+            "unsound-assignment": "ignore",
+            "unsound-return": "ignore",
         }

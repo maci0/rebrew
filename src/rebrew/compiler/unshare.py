@@ -764,6 +764,7 @@ def _profile(
     process_args = _process_args(info, entrypoint, args, rootfs=rootfs)
     environment = dict(item.split("=", 1) for item in config.get("Env", []) if "=" in item)
     environment.update(env)
+    # ruff: ignore[hardcoded-temp-file] -- sandbox cache fallback, not a created temp file
     environment.setdefault("XDG_CACHE_HOME", "/tmp")
     has_wineprefix = "WINEPREFIX" in environment
     if environment.get("HOME") != "/home/rebrew" or (
@@ -793,10 +794,12 @@ def _profile(
         _mount(
             "shm",
             "tmpfs",
+            # ruff: ignore[hardcoded-temp-file] -- OCI mount target, not a created temp file
             "/dev/shm",
             ["nosuid", "noexec", "nodev", "mode=1777", "size=65536k"],
         ),
         # A same-path project under /tmp must not be hidden by this mount.
+        # ruff: ignore[hardcoded-temp-file] -- OCI mount target, not a created temp file
         _mount("tmpfs", "tmpfs", "/tmp", ["nosuid", "nodev", "mode=1777"]),
         _mount(str(resolved_workdir), "bind", destination, rw_bind),
         *(

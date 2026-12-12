@@ -573,5 +573,5 @@ def digest_sidecar_path(path: Path) -> Path:
 
     module = sys.modules.get("rebrew.metadata.files")
     if module is not None:
-        return module.digest_sidecar_file(path)  # type: ignore[no-any-return]
+        return module.digest_sidecar_file(path)
     return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.digest.json"

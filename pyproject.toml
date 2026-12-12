@@ -277,7 +277,7 @@ select = [
     "RUF050", "RUF054", "RUF055", "RUF072", "RUF073", "RUF074", "RUF077", "RUF105", "RUF106", "RUF202", "RUF039",
     "S102", "S103", "S104", "S105", "S106", "S107", "S110", "S112", "S113", "S201", "S202", "S301",
     "S302", "S303", "S304", "S305", "S306", "S307", "S308", "S310", "S312",
-    "S313", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323", "S311",
+    "S313", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323", "S311", "S108",
 
     "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509",
     "S601", "S602", "S604", "S605", "S606", "S608", "S609", "S610", "S611", "S612",
@@ -461,6 +461,10 @@ ignore = ["E501"]
     # PTH101/PTH123 joined: zero-finding on src/+tools/ after autofix;
     # still fire in tests/ fixtures (six sites), waived here for now.
     "RUF031", "PTH105", "PTH201", "ISC004", "PTH101", "PTH123",
+    # S108 joined: zero-finding on src/+tools/ except five scoped
+    # mount-target/Xvfb literals (compiler/headless.py, compiler/unshare.py);
+    # tests/ fixtures still hardcode /tmp paths, waived here for now.
+    "S108",
 ]
 # Near-clean codes are waived only in the test files that still fire
 # (verified with `ruff check --preview --select <code> tests` under project config):
@@ -1053,6 +1057,19 @@ static-assert-error = "error"
 super-call-in-named-tuple-method = "error"
 unknown-argument = "error"
 unresolved-reference = "error"
+# Ignore-default rules pinned off (verified still firing with
+# `--error <rule>` on the full ty-checked scope, 2026-12):
+# possibly-missing-attribute/-unresolved-reference (platform-gated
+# stdlib members), truthiness-test-of-none-union,
+# unsound-assignment/-return and redundant-condition-strict. Pinning
+# ignore keeps a future ty default promotion from silently turning
+# them into blocking noise; enabling one is a deliberate ratchet step.
+possibly-missing-attribute = "ignore"
+possibly-unresolved-reference = "ignore"
+redundant-condition-strict = "ignore"
+truthiness-test-of-none-union = "ignore"
+unsound-assignment = "ignore"
+unsound-return = "ignore"
 
 [[tool.ty.overrides]]
 include = ["tests/**"]

@@ -90,11 +90,11 @@ _XVFB_INIT_LOCK = threading.RLock()
 #: run with ``TMPDIR`` on another filesystem would otherwise probe a dir
 #: Xvfb never writes to.  Tests monkeypatch ``_XVFB_SOCKET_DIR``; when that
 #: value still equals the import-time default, the live ``TMPDIR`` dir wins.
-_XVFB_SOCKET_DIR = Path("/tmp/.X11-unix")
+_XVFB_SOCKET_DIR = Path("/tmp/.X11-unix")  # ruff: ignore[hardcoded-temp-file] -- Xvfb's fixed socket dir, not a created temp file
 
 
 def _xvfb_socket_dir() -> Path:
-    if Path("/tmp/.X11-unix") != _XVFB_SOCKET_DIR:
+    if Path("/tmp/.X11-unix") != _XVFB_SOCKET_DIR:  # ruff: ignore[hardcoded-temp-file] -- sentinel compare against the import-time default above
         return _XVFB_SOCKET_DIR
     return Path(tempfile.gettempdir()) / ".X11-unix"
 

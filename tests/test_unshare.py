@@ -651,6 +651,13 @@ class TestUnshareCli:
         assert list(tmp_path.iterdir()) == []
 
 
+def _has_native_prereqs() -> bool:
+    """Whether cc + pkg-config + json-c are present (same predicate as _build_native_rootfs)."""
+    cc = shutil.which("cc")
+    pkg = shutil.which("pkg-config")
+    return bool(cc and pkg and subprocess.run([pkg, "--exists", "json-c"]).returncode == 0)
+
+
 def _build_helper(directory: Path) -> None:
     """Prepare the unshare helper under *directory* as an XDG cache home."""
     with pytest.MonkeyPatch.context() as patch:
@@ -664,6 +671,8 @@ def _native_cache(tmp_path_factory: pytest.TempPathFactory, cache: Path) -> Path
     ``prepare_backend`` reuses a helper whose digest, compiler and epoch match,
     so each test runs the reuse path on its own copy.
     """
+    if not _has_native_prereqs():
+        pytest.skip("requires cc and json-c development files")
     directory, _ = build_once(tmp_path_factory, "unshare-helper", _build_helper)
     shutil.copytree(directory, cache, symlinks=True)
     return cache
@@ -680,9 +689,7 @@ def _native_rootfs(tmp_path_factory: pytest.TempPathFactory, tmp_path: Path) -> 
 
 
 def _build_native_rootfs(directory: Path) -> None:
-    cc = shutil.which("cc")
-    pkg = shutil.which("pkg-config")
-    if not cc or not pkg or subprocess.run([pkg, "--exists", "json-c"]).returncode:
+    if not _has_native_prereqs():
         pytest.skip("requires cc and json-c development files")
     source = directory / "probe.c"
     source.write_text(r"""
@@ -776,7 +783,7 @@ int main(int argc, char **argv) {
     ):
         (rootfs / path).mkdir(parents=True, exist_ok=True)
     compiled = subprocess.run(
-        [cc, "-static", "-O2", str(source), "-o", str(rootfs / "bin/probe")],
+        [str(shutil.which("cc")), "-static", "-O2", str(source), "-o", str(rootfs / "bin/probe")],
         capture_output=True,
         text=True,
     )
