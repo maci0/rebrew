@@ -235,6 +235,24 @@ def _samples_recompute_median(median: Any, samples: Any) -> bool:
         return False
 
 
+def _child_median_recomputes(median: Any, samples: list[Any]) -> bool:
+    """True when the stored child median exactly recomputes from its samples.
+
+    Comparing the exact Fraction median to the stored figure alone
+    equates ``False`` with a ``0`` median, so a hand-edited bool median
+    passed both child validators while stating a figure no sample
+    supports -- the same hole ``_samples_recompute_median`` closes for
+    CPU/wall medians by excluding bools. Huge ints past float range
+    refuse here instead of raising out of the validators.
+    """
+    if not isinstance(median, int | float) or isinstance(median, bool):
+        return False
+    try:
+        return _exact_median(samples) == median
+    except OverflowError, ValueError, TypeError:
+        return False
+
+
 def _child_sample_usable(sample: Any) -> bool:
     """True when *sample* is a finite, non-negative, non-bool number.
 
@@ -812,7 +830,10 @@ def _pin_native_thread_env() -> int:
     try:
         threadpoolctl.threadpool_limits(1)
         pools = threadpoolctl.threadpool_info()
-        return int(pools[0].get("num_threads", 1)) if pools else 1
+        # Every loaded pool counts: stamping only the first pool reads 1
+        # while a second backend still runs wide, and ``process_time``
+        # sums its threads into the deciding figure.
+        return max((int(pool.get("num_threads", 1)) for pool in pools), default=1)
     except AttributeError, RuntimeError, TypeError, ValueError:
         return 1
 
@@ -2791,17 +2812,12 @@ def validate_current_rows(
         elif isinstance(row.get("child_cpu_ns"), dict) and "median" in row["child_cpu_ns"]:
             _child_median = row["child_cpu_ns"]["median"]
             _child_median_label = "child_cpu_ns.median"
-        if _child_median_label:
-            try:
-                _child_ok = _exact_median(_child_samples) == _child_median
-            except OverflowError, ValueError, TypeError:
-                _child_ok = False
-            if not _child_ok:
-                raise ValueError(
-                    f"{name}: {_child_median_label} {_child_median!r} does not recompute"
-                    f" from its samples ({_child_samples!r});"
-                    " refusing to report a rate over unverifiable child figures"
-                )
+        if _child_median_label and not _child_median_recomputes(_child_median, _child_samples):
+            raise ValueError(
+                f"{name}: {_child_median_label} {_child_median!r} does not recompute"
+                f" from its samples ({_child_samples!r});"
+                " refusing to report a rate over unverifiable child figures"
+            )
 
 
 def validate_compare_baseline(
@@ -2843,7 +2859,13 @@ def validate_compare_baseline(
             " with this runner: a self-only clock and a child-counted clock"
             " time different widths of work, so their medians do not compare"
         )
-    if before.get("native_threads") != NATIVE_THREAD_BUDGET:
+    # ``True == 1`` would let a bool label verdict as the one-thread
+    # budget: refuse a non-int label outright, as for sample figures.
+    if (
+        not isinstance(before.get("native_threads"), int)
+        or isinstance(before.get("native_threads"), bool)
+        or before.get("native_threads") != NATIVE_THREAD_BUDGET
+    ):
         raise ValueError(
             f"comparison requires the same native thread count ({NATIVE_THREAD_BUDGET})"
             f" ({before.get('native_threads')!r} != {NATIVE_THREAD_BUDGET}); re-measure the baseline"
@@ -3067,17 +3089,12 @@ def validate_compare_baseline(
             ):
                 _child_median = saved_row["child_cpu_ns"]["median"]
                 _child_median_label = "child_cpu_ns.median"
-            if _child_median_label:
-                try:
-                    _child_ok = _exact_median(_child_samples) == _child_median
-                except OverflowError, ValueError, TypeError:
-                    _child_ok = False
-                if not _child_ok:
-                    raise ValueError(
-                        f"{name}: baseline {_child_median_label} {_child_median!r} does not"
-                        f" recompute from its samples ({_child_samples!r});"
-                        " refusing to compare against an unverifiable baseline"
-                    )
+            if _child_median_label and not _child_median_recomputes(_child_median, _child_samples):
+                raise ValueError(
+                    f"{name}: baseline {_child_median_label} {_child_median!r} does not"
+                    f" recompute from its samples ({_child_samples!r});"
+                    " refusing to compare against an unverifiable baseline"
+                )
     return saved
 
 

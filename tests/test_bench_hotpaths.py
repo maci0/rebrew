@@ -112,6 +112,23 @@ class TestMeasurement:
         bench._warn_child_fallback("unit-workload")
         assert "unit-workload" in capsys.readouterr().err
 
+    def test_thread_budget_reads_widest_pool(self) -> None:
+        # Only the first pool was stamped: a second backend still wide
+        # read budget 1 while its threads summed into the CPU figure.
+        import types as _types
+
+        fake = _types.ModuleType("threadpoolctl")
+        fake.threadpool_limits = lambda _n: None  # ty: ignore[missing-attribute]
+        fake.threadpool_info = lambda: [  # ty: ignore[missing-attribute]
+            {"num_threads": 1},
+            {"num_threads": 8},
+        ]
+        sys.modules["threadpoolctl"] = fake
+        try:
+            assert bench._pin_native_thread_env() == 8
+        finally:
+            del sys.modules["threadpoolctl"]
+
     def test_native_budget_is_one_live(self) -> None:
         # The stamped budget is the live pool read-back, not a literal:
         # on this host it must be the one the report claims.
@@ -125,6 +142,30 @@ class TestMeasurement:
         else:
             assert "NOT counted" in bench.CLOCK
             assert "decides nothing" in bench.CLOCK
+
+    def test_compare_refuses_bool_native_threads_label(self) -> None:
+        # ``True == 1`` let a bool native_threads label verdict as the
+        # one-thread budget (reproduced): refuse non-int labels.
+        import platform as _platform
+
+        with pytest.raises(ValueError, match="native thread count"):
+            bench.validate_compare_baseline(
+                {
+                    "benchmark_sha256": "fp",
+                    "build_mode": bench.BUILD_MODE,
+                    "clock": bench.CLOCK,
+                    "child_cpu_counted": bench._child_cpu_counted(),
+                    "native_threads": True,
+                    "hash_randomization": bench.HASH_RANDOMIZATION,
+                    "hash_seed": bench.HASH_SEED,
+                    "platform": _platform.platform(),
+                    "python": sys.version,
+                    "workloads": {"unit": {}},
+                },
+                fingerprint="fp",
+                workload_names=("unit",),
+                rows={"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])},
+            )
 
     def test_compare_refuses_mismatched_child_accounting(self) -> None:
         # A counted baseline vs an uncounted current run (or a report
@@ -1773,6 +1814,25 @@ class TestValidateCurrentRows:
                 bench.validate_current_rows({"w": row}, rows=rows)
         with pytest.raises(ValueError, match="is not an object"):
             bench.validate_current_rows({"w": 42}, rows=rows)  # type: ignore[dict-item]
+
+    def test_refuses_bool_child_median(self) -> None:
+        # ``False == 0``: a bool child median equated the exact 0 median
+        # of clean samples and passed both validators (reproduced),
+        # stating a figure no sample supports -- the bool hole
+        # ``_samples_recompute_median`` already closes for CPU/wall.
+        rows = {"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
+        for row in (
+            {
+                "output_sha256": "x",
+                "child_cpu_samples": [0.0, 0.0, 0.0],
+                "child_cpu_seconds": False,
+            },
+            {"output_sha256": "x", "child_cpu_ns": {"median": False, "samples": [0, 0, 0]}},
+        ):
+            with pytest.raises(ValueError, match="does not recompute"):
+                bench.validate_current_rows({"w": row}, rows=rows)
+        assert bench._child_median_recomputes(0, [0, 0, 0]) is True
+        assert bench._child_median_recomputes(False, [0, 0, 0]) is False
 
     def test_main_refuses_current_row_with_too_few_samples(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
