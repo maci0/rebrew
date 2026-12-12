@@ -39,7 +39,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, get_args, runtime_checkable
 lazy import hashlib
 lazy import json
 lazy import math
@@ -273,6 +273,8 @@ def build_scratch_payload(
 
 DecompmeErrorKind = Literal["network", "http", "validation", "protocol"]
 
+DECOMPME_ERROR_KINDS: frozenset[str] = frozenset(get_args(DecompmeErrorKind))
+
 
 @runtime_checkable
 class HttpResponse(Protocol):
@@ -343,6 +345,10 @@ class DecompmeError(RebrewError, RuntimeError):
         status_code: int | None = None,
         retryable: bool = False,
     ) -> None:
+        if kind not in DECOMPME_ERROR_KINDS:
+            raise ValueError(
+                f"DecompmeError kind must be one of {sorted(DECOMPME_ERROR_KINDS)}, got {kind!r}"
+            )
         super().__init__(message)
         self.kind = kind
         self.status_code = status_code
@@ -1291,6 +1297,7 @@ if __name__ == "__main__":
     main_entry()
 
 __all__ = [
+    "DECOMPME_ERROR_KINDS",
     "DecompmeError",
     "DecompmeErrorKind",
     "HttpClient",

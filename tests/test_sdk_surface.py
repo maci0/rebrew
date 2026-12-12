@@ -301,6 +301,14 @@ class TestErrorsLazyExports:
 
         assert err_mod.McpErrorKind is McpErrorKind
         assert err_mod.ToolchainErrorKind is ToolchainErrorKind
+        from typing import get_args
+
+        from rebrew.ghidra.client import McpError
+
+        with pytest.raises(ValueError, match="McpError kind"):
+            McpError("boom", kind="bogus")  # type: ignore[arg-type]
+        for kind in get_args(McpErrorKind):
+            assert McpError("boom", kind=kind).kind == kind  # type: ignore[arg-type]
         for name, (module_name, attr) in err_mod._LAZY_ERROR_KINDS.items():
             assert getattr(err_mod, name) is getattr(importlib.import_module(module_name), attr)
             assert name in dir(err_mod)
@@ -780,6 +788,19 @@ class TestDecompmeError:
         assert err.kind == "protocol"
         assert err.status_code == 400
         assert err.retryable is False
+
+    def test_unknown_kind_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="DecompmeError kind"):
+            DecompmeError("boom", kind="bogus")  # type: ignore[arg-type]
+
+    def test_every_kind_is_constructible(self) -> None:
+        from typing import get_args
+
+        from rebrew.decompme import DECOMPME_ERROR_KINDS, DecompmeErrorKind
+
+        assert frozenset(get_args(DecompmeErrorKind)) == DECOMPME_ERROR_KINDS
+        for kind in DECOMPME_ERROR_KINDS:
+            assert DecompmeError("boom", kind=kind).kind == kind  # type: ignore[arg-type]
 
 
 class TestMetadataConvenience:

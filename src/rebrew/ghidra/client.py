@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
+from typing import Any, Literal, NamedTuple, Protocol, get_args, runtime_checkable
 lazy import contextlib
 lazy import math
 lazy import time
@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 #: matching message substrings.
 McpErrorKind = Literal["network", "http", "protocol", "validation"]
 
+_MCP_ERROR_KINDS: frozenset[str] = frozenset(get_args(McpErrorKind))
+
 
 class McpError(RebrewError, RuntimeError):
     """ReVa MCP transport or protocol failure before/outside an apply loop.
@@ -56,6 +58,10 @@ class McpError(RebrewError, RuntimeError):
         status_code: int | None = None,
         retryable: bool = False,
     ) -> None:
+        if kind not in _MCP_ERROR_KINDS:
+            raise ValueError(
+                f"McpError kind must be one of {sorted(_MCP_ERROR_KINDS)}, got {kind!r}"
+            )
         super().__init__(message)
         self.kind = kind
         self.status_code = status_code
