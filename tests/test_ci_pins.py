@@ -668,6 +668,19 @@ class TestCiPins:
         assert pin in threat
         assert 'required-version = ">=0.11,<0.12"' not in threat
 
+    def test_threat_model_drill_writes_no_receipt(self) -> None:
+        """Threat-model backup row must not claim the drill mints a receipt.
+
+        `verify_backup_bundle` is read-only: only a successful `backup`
+        publish mints `.rebrew/backup-receipt.json`. The row once said a
+        passed drill "credits the enclosing live tree with a fresh
+        backup receipt", which would forge doctor's fresh-backup
+        evidence for a store changed since the bundle.
+        """
+        threat = _repo_text(ROOT / "docs" / "THREAT_MODEL.md")
+        assert "credits the enclosing live tree with a fresh backup receipt" not in threat
+        assert "A passed restore drill writes no receipt" in threat
+
     def test_makefile_pins_rustup_selection_for_every_recipe(self) -> None:
         """Ambient RUSTUP_TOOLCHAIN must not reach `make check` hook children.
 

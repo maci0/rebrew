@@ -2035,8 +2035,9 @@ BACKUP_MANIFEST_VERSION = 1
 #: it), so a restored tree inherits no stale receipt; an in-place restore of
 #: an existing tree invalidates the receipt it displaced (preserved beside
 #: it), since the restored bytes carry no backup of their own. Doctor's
-#: freshness test is receipt age alone, never store mtimes (a checkout
-#: touches every mtime).
+#: freshness test is receipt age (plus a manifest verification of the
+#: bundle the receipt names), never store mtimes (a checkout touches
+#: every mtime).
 BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 
 #: Age past which doctor calls the last backup stale. One week: the operator
