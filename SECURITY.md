@@ -3,7 +3,9 @@
 ## Supported versions
 
 Rebrew is **Beta** (`Development Status :: 4 - Beta` in
-[`pyproject.toml`](pyproject.toml)). Security fixes land on `main` and its
+[`pyproject.toml`](pyproject.toml)) and **MIT**-licensed
+(`License :: OSI Approved :: MIT License` classifier, commit 22ecdcd1b;
+[`LICENSE`](LICENSE)). Security fixes land on `main` and its
 next release; no LTS track or backports to older tags.
 
 ## Reporting a vulnerability
@@ -146,7 +148,14 @@ unsigned artifact for a later step. Every artifact-path uv call (`Makefile`
 `uv venv`, `uv python find`) passes `--managed-python --offline`, and
 buildinfo records `python-managed=true` (commit ab45c2fbd), so a system
 CPython with the same version string but a different zlib cannot change the
-attested bytes; a direct `uv build` outside `make` is unpinned. The build
+attested bytes; a direct `uv build` outside `make` is unpinned. The
+comparator itself and the `verify-dist` zlib probe carry the full ambient
+scrub (commit 031593945) so an exported `PYTHONPATH` cannot shadow
+`zipfile`/`hashlib` in `tools/check_sdist_wheel.py` or flip the
+sdist==wheel verdict, and the sdist prunes the dev trees (`assets/`,
+`brand/`, `promo/`, `cmake/`, `.impeccable/`, commit 22ecdcd1b in
+[`MANIFEST.in`](MANIFEST.in)) so no dev-only tree ships in the attested
+sdist. The build
 backend is pinned to the `.python-version` interpreter (`[build-system]
 requires-python`, commit 09b53b5a6). The job runs only after the lint, test,
 platforms, pre-commit, and cli-contract jobs pass (`needs:` in `ci.yml`). A
@@ -191,7 +200,14 @@ channel) by hand; the attestation identifies what CI built. See the
   `_WINDOWS_COMPILER_ENV` in `src/rebrew/compiler/toolchain.py`, commit
   ff255863d), from the environment, always-pinned `LC_ALL=C` and `TZ=UTC0`, and
   `SOURCE_DATE_EPOCH` when a build epoch is configured
-  (`native_compiler_env` in `src/rebrew/compiler/toolchain.py`).
+  (`native_compiler_env` in `src/rebrew/compiler/toolchain.py`). On a
+  Windows host (`os.name == "nt"`) it also keeps the case-folded host set
+  `SystemRoot` (either spelling), `USERPROFILE`, `LOCALAPPDATA`, `APPDATA`,
+  `ComSpec` and `PATHEXT` (`_WINDOWS_COMPILER_ENV`, commit ff255863d);
+  `INCLUDE` and secrets stay dropped on every host. A supervised ops child
+  likewise keeps `USERPROFILE`/`LOCALAPPDATA`/`APPDATA`/`SystemRoot` (both
+  spellings) alongside `HOME` (`CHILD_ENVIRONMENT` in
+  `src/rebrew/ops/supervise.py`).
 - No claim that optional wibo / toolchain-media downloads are attested
   beyond the in-code host allow-list and hash checks in
   [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Wibo asset bytes are
@@ -1018,3 +1034,20 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `tests/test_packaging.py`). A zero-hit partition would drop the binding
   with only a warning from `src/rebrew/library/flirt.py`, so the partition is
   asserted, not assumed.
+- **Windows host env anchors, case-folded generated names, grapheme-safe
+  tails, declared-charset JSON.** `native_compiler_env` also keeps the
+  case-folded `SystemRoot`/`USERPROFILE`/`LOCALAPPDATA`/`APPDATA`/`ComSpec`/
+  `PATHEXT` set on a Windows host only (commit ff255863d; `INCLUDE` and
+  secrets stay dropped everywhere), and a supervised ops child keeps the
+  Windows home/cache anchors alongside `HOME`. `filename_component`
+  suffixes a short digest to mixed-case names so `Foo`/`FOO` no longer
+  collide as one file on a case-insensitive volume. `tail_text`
+  (`src/rebrew/utils.py`) drops a partial grapheme cluster at a diagnostic
+  tail's head, and HTTP JSON replies honour the declared charset through
+  `decode_http_body` (`_CappedReply.parsed_json`, decomp.me replies) instead
+  of raw-UTF sniffing (commit 35d984368). Environ rewrites are serialized
+  by `process_env_locked` so a clear+repopulate scrub cannot tear a
+  peer's snapshot (commit 0322c6315); per-key lock registries are
+  refcount-bounded (commit 44062cb30). The dist comparator and `verify-dist`
+  zlib probe drop ambient steering (commit 031593945), and the sdist prunes
+  the dev trees (commit 22ecdcd1b).
