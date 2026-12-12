@@ -221,21 +221,65 @@ def _parse_int_or_none(text: str) -> int | None:
         return None
 
 
+#: First characters a spreadsheet reads as a formula (OWASP CSV-injection):
+#: ``=``, ``+``, ``-``, ``@``, tab and CR, optionally after spaces. A symbol
+#: or caller name from an untrusted binary must stay inert text in the dump.
+_CSV_FORMULA_PREFIXES = "=+-@\t\r"
+
+
+def csv_safe_cell(value: str) -> str:
+    """*value* neutralized against spreadsheet formula execution.
+
+    A leading formula trigger (after any leading spaces, which spreadsheets
+    strip) gets a single-quote prefix -- the conventional CSV-injection
+    defense: the cell displays the quote plus the original text and never
+    evaluates. Applied to every cell, not just names, so a caller list or a
+    kind token cannot smuggle the trigger in either. Non-string input (a
+    numeric index) passes through unchanged.
+    """
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" \t\r")
+        if stripped[:1] in "=+-@" or value[:1] in "\t\r":
+            return "'" + value
+    return value
+
+
 def format_csv(rows: list[SymbolRow], references: dict[int, list[str]]) -> str:
-    """The symbols-dump CSV: ``va,name,type,size,referenced_by``."""
+    """The symbols-dump CSV: ``va,name,type,size,referenced_by``.
+
+    Every cell passes :func:`csv_safe_cell`: names here can be PE export
+    strings from an untrusted binary, and a ``=...`` name opened in a
+    spreadsheet would execute as a formula (DDE / ``HYPERLINK`` exfiltration).
+    """
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(_DUMP_HEADER)
     for row in rows:
         writer.writerow(
             [
-                "" if row.va is None else f"0x{row.va:08X}",
-                row.name,
-                row.kind,
-                "" if row.size is None else f"0x{row.size:X}",
-                "|".join(references.get(row.va, ())) if row.va is not None else "",
+                csv_safe_cell("" if row.va is None else f"0x{row.va:08X}"),
+                csv_safe_cell(row.name),
+                csv_safe_cell(row.kind),
+                csv_safe_cell("" if row.size is None else f"0x{row.size:X}"),
+                csv_safe_cell("|".join(references.get(row.va, ())) if row.va is not None else ""),
             ]
         )
+    return buffer.getvalue()
+
+
+def format_bare_csv(rows: list[SymbolRow]) -> str:
+    """The bare ``0xVA,name`` CSV: one line per addressed row, formula-safe.
+
+    Written through :mod:`csv` like :func:`format_csv` so a name holding a
+    comma or quote cannot forge columns, and every cell passes
+    :func:`csv_safe_cell` so a leading ``=``/``+``/``-``/``@`` name stays
+    inert text when the file is opened in a spreadsheet.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    for row in rows:
+        if row.va is not None:
+            writer.writerow([f"0x{row.va:08X}", csv_safe_cell(row.name)])
     return buffer.getvalue()
 
 
@@ -451,7 +495,7 @@ def main(
         body = format_csv(rows, build_references(rows, binary))
         mode = "references"
     elif csv_output:
-        body = "\n".join(f"0x{row.va:08X},{row.name}" for row in rows if row.va is not None) + "\n"
+        body = format_bare_csv(rows)
         mode = "csv"
     else:
         body = "\n".join(format_symbol(row) for row in rows) + "\n"

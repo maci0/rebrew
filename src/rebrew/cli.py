@@ -69,6 +69,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.theme import RICH_STYLES
 lazy from rebrew.utils import (
+    escape_log_text,
     make_stdout_console,
     parse_int_literal,
     redact_log_personal_data,
@@ -92,18 +93,20 @@ LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
 
 
 class _RedactingFormatter(logging.Formatter):
-    """``LOG_FORMAT`` formatter that drops personal data from the rendered line.
+    """``LOG_FORMAT`` formatter that keeps one record on one safe line.
 
     Library warnings interpolate paths and exceptions (``%s`` args) straight
     into the record message; the ops/dashboard handlers already escape this
     via ``escape_log_text``, but the CLI root handler installed by
     :func:`configure_logging` did not, so ``/home/<user>/...``, an email, or a
-    ``?token=`` URL query in a warning survived verbatim in retained logs.
+    ``?token=`` URL query in a warning survived verbatim in retained logs,
+    and a newline, bidi override or terminal ESC in a binary- or
+    remote-derived name forged a second log line or drove the terminal.
     """
 
     @override
     def format(self, record: logging.LogRecord) -> str:
-        return redact_log_personal_data(super().format(record))
+        return escape_log_text(super().format(record))
 
 
 # ---------------------------------------------------------------------------

@@ -40,6 +40,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matching.sweep import print_structural_similarity
+lazy from rebrew.symbol_addrs import csv_safe_cell
 
 # ---------------------------------------------------------------------------
 # Blocker classification
@@ -582,12 +583,12 @@ def run_diff(
                 c_data = c_obj if isinstance(c_obj, dict) else {}
                 writer.writerow(
                     [
-                        row.get("index", ""),
-                        m_char,
-                        t_data.get("bytes", ""),
-                        t_data.get("disasm", ""),
-                        c_data.get("bytes", ""),
-                        c_data.get("disasm", ""),
+                        csv_safe_cell(row.get("index", "")),
+                        csv_safe_cell(m_char),
+                        csv_safe_cell(t_data.get("bytes", "")),
+                        csv_safe_cell(t_data.get("disasm", "")),
+                        csv_safe_cell(c_data.get("bytes", "")),
+                        csv_safe_cell(c_data.get("disasm", "")),
                     ]
                 )
         else:

@@ -88,6 +88,30 @@ class TestVerbosity:
             root.setLevel(saved_level)
             logging.basicConfig = saved_basic
 
+    def test_log_lines_escape_forged_newlines(self, capsys: pytest.CaptureFixture[str]) -> None:
+        """A newline/ESC in a warning argument cannot forge a second log line."""
+        import logging
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        saved_basic = logging.basicConfig
+        root.handlers.clear()
+        try:
+            cli_mod.reset_verbosity()
+            cli_mod.configure_logging(0)
+            logging.getLogger("rebrew.test").warning(
+                "failed for %s", "/tmp/x\n2026 INFO forged\x1b[31m"
+            )
+            out = capsys.readouterr().err
+            assert out.count("\n") == 1
+            assert "\\x0a" in out
+            assert "\x1b" not in out
+        finally:
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            logging.basicConfig = saved_basic
+
 
 class TestStubRegistration:
     def test_stub_cmd_reports_error(self) -> None:

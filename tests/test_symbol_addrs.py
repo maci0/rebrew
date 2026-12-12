@@ -440,3 +440,29 @@ class TestParseRejectsNegativeVaAndSize:
             text = format_csv(rows, {0x1000: ["caller"]})
             data_line = text.splitlines()[1]
             assert parse_symbol_addrs(data_line + "\n") == rows
+
+    def test_csv_cells_neutralize_spreadsheet_formulas(self) -> None:
+        """A leading ``=``/``+``/``-``/``@`` (after spaces/tabs) is quoted inert.
+
+        Names and callers here can be PE export strings from an untrusted
+        binary; opened in a spreadsheet they must not evaluate as formulas.
+        Empty and ordinary cells pass through untouched.
+        """
+        from rebrew.symbol_addrs import csv_safe_cell, format_bare_csv
+
+        for name in ('=HYPERLINK("http://evil","x")', "+2+2", "-2+2", "@SUM(A1)", "  =x", "\t=x"):
+            assert csv_safe_cell(name).startswith("'")
+            rows = [SymbolRow(va=0x1000, name=name, kind="u32", size=0x10)]
+            assert (
+                "'=" in format_bare_csv(rows)
+                or "'+" in format_bare_csv(rows)
+                or "'-" in format_bare_csv(rows)
+                or "'@" in format_bare_csv(rows)
+                or "' " in format_bare_csv(rows)
+                or "'\t" in format_bare_csv(rows)
+            )
+        assert csv_safe_cell("") == ""
+        assert csv_safe_cell("plain") == "plain"
+        assert csv_safe_cell("a=b") == "a=b"
+        rows = [SymbolRow(va=0x1000, name="plain", kind="u32", size=0x10)]
+        assert format_csv(rows, {0x1000: ["=caller"]}).splitlines()[1].endswith("'=caller")
