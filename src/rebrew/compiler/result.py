@@ -429,26 +429,35 @@ def _count_compare_mismatches(
     cmp_len = min(len(target_bytes), len(obj_bytes))
     if cmp_len == 0:
         return 0, 0
+    # Reloc spans as sorted disjoint intervals, shared by both lanes:
+    # overlapping/adjacent 4-byte spans merge so each byte is masked once.
+    # NumPy lane clears those slices in place on the diff mask instead of
+    # allocating a second cmp_len bool array per compare; scalar lane
+    # walks gaps between intervals instead of a set of every masked byte
+    # plus a per-index membership test over the whole function.
+    spans: list[tuple[int, int]] = []
+    for r in sorted(relocs):
+        if 0 <= r < cmp_len:
+            end = min(r + 4, cmp_len)
+            if spans and r <= spans[-1][1]:
+                if end > spans[-1][1]:
+                    spans[-1] = (spans[-1][0], end)
+            else:
+                spans.append((r, end))
     np = numpy_module()
     if np is not None:
         t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=cmp_len)
         o_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=cmp_len)
         diff_mask = t_arr != o_arr
-        if relocs:
-            reloc_mask = np.zeros(cmp_len, dtype=bool)
-            for r in relocs:
-                if 0 <= r < cmp_len:
-                    end = min(r + 4, cmp_len)
-                    reloc_mask[r:end] = True
-            diff_mask &= ~reloc_mask
+        for start, end in spans:
+            diff_mask[start:end] = False
         return int(np.count_nonzero(diff_mask)), cmp_len
-    masked: set[int] = set()
-    for r in relocs:
-        if 0 <= r < cmp_len:
-            masked.update(range(r, min(r + 4, cmp_len)))
-    mismatches = sum(
-        1 for i in range(cmp_len) if target_bytes[i] != obj_bytes[i] and i not in masked
-    )
+    mismatches = 0
+    cursor = 0
+    for start, end in spans:
+        mismatches += sum(1 for i in range(cursor, start) if target_bytes[i] != obj_bytes[i])
+        cursor = end
+    mismatches += sum(1 for i in range(cursor, cmp_len) if target_bytes[i] != obj_bytes[i])
     return mismatches, cmp_len
 
 
