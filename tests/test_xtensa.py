@@ -109,6 +109,14 @@ class TestXtensa:
         # Empty common prefix: count is 0, total is the longer side.
         matched, count, total, _, _ = smart_reloc_compare(b"\0" * 4, b"", [rec], **args)
         assert not matched and count == 0 and total == 4
+        # Both sides empty: refuse like the main path (total 0, no offsets
+        # invented as invalid), with or without a section VA / resolvable name.
+        for empty_args in (
+            args,
+            {"name_to_va": {"global": 0}},
+            {"section_va": 0, "name_to_va": {}},
+        ):
+            assert smart_reloc_compare(b"", b"", [rec], **empty_args) == (False, 0, 0, [], [])
 
     @pytest.mark.parametrize(
         ("kind", "raw", "dest"),

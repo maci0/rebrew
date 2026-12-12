@@ -1926,6 +1926,20 @@ class TestTryParseInt:
         assert try_parse_int("nope") is None
         assert try_parse_int("\u0661\u0662") is None
 
+    def test_clamped_nonneg_int_clamps_negative_and_unusable(self) -> None:
+        from rebrew.utils import clamped_nonneg_int
+
+        assert clamped_nonneg_int(7) == 7
+        assert clamped_nonneg_int(0) == 0
+        assert clamped_nonneg_int(-5) == 0
+        assert clamped_nonneg_int("-5") == 0
+        assert clamped_nonneg_int("16") == 16
+        assert clamped_nonneg_int("0x10") == 16
+        assert clamped_nonneg_int(None) == 0
+        assert clamped_nonneg_int(True) == 0
+        assert clamped_nonneg_int(12.9) == 0
+        assert clamped_nonneg_int(float("inf")) == 0
+
 
 class TestParseDecimalInt:
     """Decimal-only env-knob parsing: ``0x10`` is a typo there, not 16."""

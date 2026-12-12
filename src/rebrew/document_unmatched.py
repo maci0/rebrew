@@ -35,7 +35,7 @@ lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import clamped_nonneg_int
 
 app = typer.Typer(
     help="Document unmatched functions as STUB skeletons + blockers.",
@@ -135,8 +135,7 @@ def main(
             module = info.get("module") or cfg.module
             entry = metadata.get((nfc_module(module), va)) or {}
             if info.get("status") == "STUB" and not entry.get("blocker"):
-                parsed_size = try_parse_int(info.get("size"))
-                size = max(parsed_size, 0) if parsed_size is not None else 0
+                size = clamped_nonneg_int(info.get("size"))
                 fields: dict[str, Any] = {"blocker": blocker_reason(family, size, "")}
                 # Same self-heal as classify_all: a blocker for a size-less
                 # stub is incomplete; record the binary-derived size so

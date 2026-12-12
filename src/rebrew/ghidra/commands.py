@@ -32,6 +32,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     available_cpus,
     c_comment_safe,
+    clamped_nonneg_int,
     console,
     context_thread_pool,
     strip_generated_timestamp,
@@ -247,11 +248,12 @@ def pull_data(
         else:
             entries: list[tuple[int, int, str]] = []
             for section in sections:
-                sec_va = try_parse_int(getattr(section, "va", 0)) or 0
-                parsed_size = try_parse_int(getattr(section, "size", 0))
-                parsed_raw = try_parse_int(getattr(section, "raw_size", 0))
-                sec_size = max(parsed_size, 0) if parsed_size is not None else 0
-                sec_raw_size = max(parsed_raw, 0) if parsed_raw is not None else 0
+                # clamped_nonneg_int for va too: ``try_parse_int(...) or 0``
+                # keeps a negative va (truthy), so the span built below
+                # starts before the image while size/raw_size clamped.
+                sec_va = clamped_nonneg_int(getattr(section, "va", 0))
+                sec_size = clamped_nonneg_int(getattr(section, "size", 0))
+                sec_raw_size = clamped_nonneg_int(getattr(section, "raw_size", 0))
                 span = max(sec_size, sec_raw_size)
                 if span > 0:
                     entries.append(

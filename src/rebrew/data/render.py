@@ -18,6 +18,7 @@ lazy from rebrew.present import bar_plain, count_column, ratio_bar
 lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
+    clamped_nonneg_int,
     floor_pct,
     merged_span_bytes,
     try_parse_int,
@@ -284,12 +285,11 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         if sec_data is None:
             continue
         sec = sections.get(sec_name)
-        # try_parse_int, not bare int(): int(100.9) truncates a corrupt
-        # float size to 100 and int(inf/nan) raises out of the report.
-        # ``or 0`` keeps a negative size (truthy); clamp so a corrupt
-        # extent cannot build a back-facing clip window or print "-NB".
-        parsed_size = try_parse_int(sec.get("size", 0)) if sec else None
-        size = max(parsed_size, 0) if parsed_size is not None else 0
+        # clamped_nonneg_int, not bare int(): int(100.9) truncates a
+        # corrupt float size to 100 and int(inf/nan) raises out of the
+        # report; a negative extent cannot build a back-facing clip
+        # window or print "-NB".
+        size = clamped_nonneg_int(sec.get("size", 0)) if sec else 0
         # Coverage measures the union of the annotated spans, clipped to the
         # section: a stale `extern char g[0x8000]` in a 16 KB .data, or two
         # names for one address, would push the raw sum past 100%. The
@@ -336,8 +336,7 @@ def render_summary(console: Console, scan: ScanResult, sections: dict[str, dict[
         sec_name = row["name"]
         # Same clamp as section_summary: a hand-built or stale negative
         # section_size must not print "-NB" or feed ratio_bar a back-facing whole.
-        parsed_size = try_parse_int(row.get("section_size", 0))
-        size = max(parsed_size, 0) if parsed_size is not None else 0
+        size = clamped_nonneg_int(row.get("section_size", 0))
         size_str = f"{size:,}B" if size else "—"
         coverage_str = f"{row['coverage_pct']}%" if size else "—"
         tbl.add_row(

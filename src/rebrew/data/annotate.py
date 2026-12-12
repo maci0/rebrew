@@ -19,10 +19,10 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
     c_comment_safe,
+    clamped_nonneg_int,
     is_safe_c_ident,
     read_source_text,
     strip_generated_timestamp,
-    try_parse_int,
 )
 
 log = logging.getLogger(__name__)
@@ -558,8 +558,7 @@ def gen_globals_header(
 
             section = ann.section or str(se.get("section", ""))
             raw_size = ann.size if ann.size else se.get("size", 0)
-            parsed_size = try_parse_int(raw_size)
-            size = max(parsed_size, 0) if parsed_size is not None else 0
+            size = clamped_nonneg_int(raw_size)
             note = str(se.get("note", ""))
             type_str = source_types.get(va) or str(se.get("type", ""))
 

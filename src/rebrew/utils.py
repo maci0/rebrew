@@ -7,7 +7,8 @@ groups its commonly used helpers by purpose.
   ``strip_comment_blocks``, ``strip_generated_timestamp``, ``filename_component``,
   ``is_safe_c_ident``, ``within_char_limit``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
   ``ascii_slug``, ``preset_module_key``, ``toml_safe``,
-  ``parse_int_literal``, ``parse_c_integer_literal``, ``source_newline``,
+  ``parse_int_literal``, ``parse_c_integer_literal``, ``clamped_nonneg_int``,
+  ``source_newline``,
   ``safe_shlex_split``, ``untrusted_literal`` / ``untrusted_text`` /
   ``untrusted_ident``
 - **Source and config reading**: ``read_source_text`` / ``read_compile_source``
@@ -4782,3 +4783,14 @@ def parse_c_integer_literal(text: str) -> int:
 def is_json_int(value: Any) -> bool:
     """True for a JSON integer. ``bool`` is an ``int`` subclass and is rejected."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def clamped_nonneg_int(value: Any, *, base: int = 10) -> int:
+    """Parse *value* as a non-negative int, or 0 when unusable or negative.
+
+    The one form for a size/VA read off a corrupt row: ``try_parse_int``
+    alone keeps ``-5`` (truthy, so ``or 0`` does not clamp it). A negative
+    extent must not build a back-facing clip window or negative count.
+    """
+    parsed = try_parse_int(value, base=base)
+    return parsed if parsed is not None and parsed >= 0 else 0

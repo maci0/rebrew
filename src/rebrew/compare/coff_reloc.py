@@ -1586,14 +1586,20 @@ def smart_reloc_compare(
         isinstance(rec, CoffRelocRecord) and rec.format == "elf-xtensa" for rec in coff_relocs
     ):
         records = cast("list[CoffRelocRecord]", coff_relocs)
+        # Empty buffers: refuse like the main path below, before any
+        # resolve attempt - listing record offsets as invalid invented
+        # failures over zero bytes compared.
+        empty_total = max(len(obj_bytes), len(target_bytes))
+        if empty_total == 0:
+            return False, 0, 0, [], []
         if section_va is None:
-            return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
+            return False, 0, empty_total, [], [r.offset for r in records]
         try:
             resolved = apply_coff_relocations(
                 obj_bytes, records, lambda name: (name_to_va or {}).get(name), section_va=section_va
             )
         except UnresolvedSymbolError, ValueError, NotImplementedError:
-            return False, 0, max(len(obj_bytes), len(target_bytes)), [], [r.offset for r in records]
+            return False, 0, empty_total, [], [r.offset for r in records]
         resolved_len = len(resolved)
         target_len = len(target_bytes)
         _common = min(resolved_len, target_len)
