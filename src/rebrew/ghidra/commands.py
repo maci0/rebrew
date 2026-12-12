@@ -233,10 +233,13 @@ def pull_data(
         return section_name
 
     # Keyed by the list object (kept alive by the entry), never id(): a freed
-    # list's id is reused and would serve the old index.
+    # list's id is reused and would serve the old index. Bounded FIFO: each
+    # entry pins its sections list, so an unbounded map retains one list per
+    # binary ever queried in this process.
     _section_index_cache: dict[
         int, tuple[list[Any], tuple[list[int], list[tuple[int, int, str]]]]
     ] = {}
+    _SECTION_INDEX_CACHE_MAX = 4
 
     def _find_section(va: int, sections: list[Any]) -> str:
         from bisect import bisect_right
@@ -266,6 +269,8 @@ def pull_data(
             entries.sort(key=lambda item: item[0])
             cached = ([item[0] for item in entries], entries)
             _section_index_cache[key] = (sections, cached)
+            while len(_section_index_cache) > _SECTION_INDEX_CACHE_MAX:
+                del _section_index_cache[next(iter(_section_index_cache))]
         starts, entries = cached
         idx = bisect_right(starts, va) - 1
         while idx >= 0:

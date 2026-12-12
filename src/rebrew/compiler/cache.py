@@ -90,7 +90,7 @@ from rebrew.utils import (
 logger = logging.getLogger(__name__)
 
 # Bump on key semantics changes to invalidate stale entries.
-CACHE_SCHEMA_VERSION = 20
+CACHE_SCHEMA_VERSION = 21
 
 # Warn once per process per operation: a corrupt/contended store degrades
 # every get/put, and per-lookup lines would flood a GA batch log. Keying on
@@ -2937,6 +2937,7 @@ def compile_cache_key(
     source_dir: str | None = None,
     *,
     flags_style: str | None = None,
+    arg_style: str | None = None,
 ) -> str:
     """Compute a SHA-256 cache key from compilation inputs.
 
@@ -2961,6 +2962,10 @@ def compile_cache_key(
     - **source_ext** — file extension (``.c``, ``.cpp``)
     - **source_dir** — directory of the real source file (quote-include
       search anchor; may be ``None`` when compiling a bare source string)
+    - **arg_style** — the invocation dialect (``effective_arg_style``):
+      it rewrites the emitted flags (``-I`` vs ``/I``, ``-c``/``-o`` vs
+      ``/Fo``) without changing ``cflags`` or ``toolchain_id``, so two
+      specs over one image must not share an entry.
     - **source_date_epoch** (read here from the environment via
       :func:`rebrew.config.source_date_epoch`, not a parameter):
       the validated build epoch is passed into the compiler environment and
@@ -2991,7 +2996,11 @@ def compile_cache_key(
     )
     forced = forced_include_fingerprint(source_content, cflags, source_dir, include_dirs)
     h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
-    h.update(f"\0toolchain={toolchain_id}\0".encode("utf-8", errors="surrogateescape"))
+    h.update(
+        f"\0toolchain={toolchain_id}\0arg_style={arg_style or ''}\0".encode(
+            "utf-8", errors="surrogateescape"
+        )
+    )
     from rebrew.config import source_date_epoch
 
     epoch = source_date_epoch()

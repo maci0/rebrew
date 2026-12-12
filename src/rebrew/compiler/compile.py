@@ -2308,6 +2308,7 @@ def _cache_key_for(
         source_ext=source_ext,
         source_dir=str(src_parent),
         flags_style=spec.flags_style if spec is not None else None,
+        arg_style=spec.effective_arg_style if spec is not None else None,
     )
 
 

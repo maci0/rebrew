@@ -852,6 +852,7 @@ def build_candidate_obj_only(
                 source_ext=source_ext,
                 source_dir=str(src_parent),
                 flags_style="posix" if posix_style else "msvc",
+                arg_style="posix" if posix_style else "msvc",
             )
             cached_obj = cache.get(cache_key)
             if cached_obj is not None:
@@ -919,6 +920,7 @@ def build_candidate_obj_only(
                             source_ext=source_ext,
                             source_dir=str(src_parent),
                             flags_style="posix" if posix_style else "msvc",
+                            arg_style="posix" if posix_style else "msvc",
                         ),
                     )
 

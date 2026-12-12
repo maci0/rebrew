@@ -403,6 +403,17 @@ class TestCompileCacheKey:
         k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL", ".cpp")
         assert k1 != k2
 
+    def test_different_arg_style_different_key(self) -> None:
+        """The invocation dialect rewrites emitted flags without changing
+        cflags/toolchain_id; two specs over one image must not share."""
+        k_msvc = compile_cache_key(
+            "int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "img@sha256:abc", arg_style="msvc"
+        )
+        k_posix = compile_cache_key(
+            "int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "img@sha256:abc", arg_style="posix"
+        )
+        assert k_msvc != k_posix
+
     def test_last_wins_flags_keep_order(self) -> None:
         """/O1 /O2 and /O2 /O1 compile differently (the last wins), so order
         within an option group must still separate the keys."""
