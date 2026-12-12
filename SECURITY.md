@@ -448,7 +448,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **PostgreSQL schema validation.** `PgsqlStore._present` requires the
   columns (in order), `revision`/`schema_version` defaults, `(project,
   path)` primary key and validated CHECKs (`_PATH_CHECK` on `path`,
-  `revision > 0`, `schema_version = 1`) to equal what PostgreSQL reports for
+  `revision > 0 AND revision < 9223372036854775807` (capped below signed-64
+  max; the pre-cap form is replaced in place under the DDL lock, commit
+  89ed00adc), `schema_version = 1`) to equal what PostgreSQL reports for
   a copy built from the same DDL in `pg_temp` and dropped in the same
   transaction (`_reference` in `src/rebrew/metadata/pgsql.py`, once per
   process, DSN and server version), so no expected text depends on a server
@@ -468,21 +470,25 @@ These are checked behaviors, not guarantees beyond their stated scope.
   library lookups memoize instead of re-walking the tree.
 - **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` also fails instead of warn-and-drop.
 - **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads. The metadata writer refuses a negative (or bool) `blocker_delta` instead of persisting a `-5B diff` quick-win (commit 993cdc58a, `src/rebrew/metadata/functions.py`).
-- **SQLite schema v6 type guards.** The SQLite metadata schema carries
-  `typeof(path) = 'text'` (plus an embedded-NUL refusal) and `_PATH_CHECK`,
-  `typeof(revision) = 'integer'` with `revision > 0`, and
-  `typeof(content) = 'text'` CHECKs (`_SCHEMA_VERSION` 7 in
-  `src/rebrew/metadata/sqlite.py`; v7 only adds the root-level partial index
-  `metadata_documents_path_root` to the v6 table DDL). Without them SQLite
-  affinity could store a BLOB/`'abc'`/`42` in TEXT/INTEGER columns,
-  surfacing later as a bogus `b'...'` body, a bare `ValueError` from
-  `int()`, or a `TypeError` crashing `documents()`. The v2→v6 rebuild chain
-  enforces the guards on the copy `INSERT`, so a mistyped legacy row aborts
-  and rolls back the upgrade (reject, never silently drop). The rebuild's
-  `backup_table` name (interpolated into SQL) is allowlisted to
-  `metadata_documents_v3/v4/v5` by a real check in
-  `_rebuild_metadata_schema`, not `assert`, which an optimized interpreter
-  would strip (commit b00a4f6b1).
+- **SQLite schema type guards.** The SQLite metadata schema carries
+  `typeof(path) = 'text'` (plus embedded-NUL and backslash refusals) and
+  `_PATH_CHECK`, `typeof(revision) = 'integer'` with
+  `revision > 0 AND revision < 9223372036854775807`, and
+  `typeof(content) = 'text' AND content <> ''` CHECKs (`_SCHEMA_VERSION` 15
+  in `src/rebrew/metadata/sqlite.py`; v7 adds the root-level partial index
+  `metadata_documents_path_root`, v13 the backslash guard, v14 the
+  empty-content refusal, v15 the revision cap — commit 89ed00adc: at the cap
+  `revision + 1` overflowed to REAL and the next write failed the `typeof`
+  CHECK opaquely). Without them SQLite affinity could store a
+  BLOB/`'abc'`/`42` in TEXT/INTEGER columns, surfacing later as a bogus
+  `b'...'` body, a bare `ValueError` from `int()`, or a `TypeError` crashing
+  `documents()`. The rebuild chain enforces the guards on the copy `INSERT`,
+  so a mistyped legacy row aborts and rolls back the upgrade (reject, never
+  silently drop; an at-cap revision likewise rolls back untouched). The
+  rebuild's `backup_table` name (interpolated into SQL) is allowlisted to
+  `_BACKUP_TABLES` (`metadata_documents_v3/v4/v5/v7/v8/v12/v13/v14`) by a
+  real check in `_rebuild_metadata_schema`, not `assert`, which an optimized
+  interpreter would strip (commit b00a4f6b1).
 - **Host header folding.** Both sides of the Host allow-list comparison go
   through `fold_host` (`src/rebrew/utils.py`): NFC, then
   `strip_bidi_format`, then casefold/IDNA, so spelling variants cannot
@@ -591,7 +597,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   emit non-strict JSON. `utils.parse_int_literal` reads `010` as decimal ten
   by default; `utils.parse_c_integer_literal` follows C and reads octal
   eight. Env decimal knobs use `parse_decimal_int` (refuses `0x`, underscore
-  and non-ASCII spellings; commits e5166144d/0b593bf73).
+  and non-ASCII spellings; commits e5166144d/0b593bf73). Float knobs use
+  `parse_finite_float` (commit d0b96d4f4), which refuses `inf`/`nan`/
+  underscore spellings and float spellings for integer knobs. Ops wire
+  counts past float-exact 2**53 refuse rather than rounding
+  (`_finite_count` in `src/rebrew/ops/http.py`, commit 905579f7b).
 - **Toolchain enum fields fail at construction.** `ToolchainSpec` /
   `ToolchainSource` `__post_init__` in `src/rebrew/compiler/toolchain_spec.py`
   rejects a typo'd `runtime`/`flags_style`/`arg_style`/`layout` or a `bits`
