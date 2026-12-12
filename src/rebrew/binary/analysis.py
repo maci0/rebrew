@@ -416,22 +416,21 @@ def disasm_insns(
     return, or a bare numeric string ("3") — both config styles must work.
     """
     global _DEFAULT_CS_ARCH_INT, _DEFAULT_CS_MODE_INT
+    # Warm-path loads take the lock too: an unlocked read can observe the
+    # published int before the store's release is visible under
+    # free-threading (same barrier rule as ``docker_backed_profiles``).
     if cs_arch == DEFAULT_CS_ARCH:
-        arch_int = _DEFAULT_CS_ARCH_INT
-        if arch_int is None:
-            with _DEFAULT_CS_LOCK:
-                if _DEFAULT_CS_ARCH_INT is None:
-                    _DEFAULT_CS_ARCH_INT = resolve_capstone(DEFAULT_CS_ARCH)
-                arch_int = _DEFAULT_CS_ARCH_INT
+        with _DEFAULT_CS_LOCK:
+            if _DEFAULT_CS_ARCH_INT is None:
+                _DEFAULT_CS_ARCH_INT = resolve_capstone(DEFAULT_CS_ARCH)
+            arch_int = _DEFAULT_CS_ARCH_INT
     else:
         arch_int = resolve_capstone(cs_arch)
     if cs_mode == DEFAULT_CS_MODE:
-        mode_int = _DEFAULT_CS_MODE_INT
-        if mode_int is None:
-            with _DEFAULT_CS_LOCK:
-                if _DEFAULT_CS_MODE_INT is None:
-                    _DEFAULT_CS_MODE_INT = resolve_capstone(DEFAULT_CS_MODE)
-                mode_int = _DEFAULT_CS_MODE_INT
+        with _DEFAULT_CS_LOCK:
+            if _DEFAULT_CS_MODE_INT is None:
+                _DEFAULT_CS_MODE_INT = resolve_capstone(DEFAULT_CS_MODE)
+            mode_int = _DEFAULT_CS_MODE_INT
     else:
         mode_int = resolve_capstone(cs_mode)
     md = capstone_handle(arch_int, mode_int)

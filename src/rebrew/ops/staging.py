@@ -131,9 +131,9 @@ def _ipv6_nets() -> tuple[
 ]:
     """Lazily construct IPv6 embedding networks so ``lazy import ipaddress`` stays deferred."""
     global _IPV6_NETS
-    cached = _IPV6_NETS
-    if cached is not None:
-        return cached
+    # Every load takes the lock (same barrier rule as ``docker_backed_profiles``):
+    # an unlocked warm-path read can observe the tuple reference before its
+    # elements are visible under free-threading.
     with _IPV6_NETS_LOCK:
         if _IPV6_NETS is None:
             _IPV6_NETS = (

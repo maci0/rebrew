@@ -94,8 +94,17 @@ def _callable_name(obj: Any) -> str:
 # weak ref to a task, so an unreferenced task may be collected before
 # aclose() runs and the asyncgen's finally never executes (docs: "Save a
 # strong reference to tasks"). The set is bounded by refusal count and
-# each entry drops itself via done-callback on completion.
+# each entry drops itself via done-callback on completion. The lock
+# guards it because ``_schedule_asyncgen_close`` can run on any thread
+# with a running loop while done-callbacks fire on their own loop's
+# thread: a plain set's add/discard race under free-threading.
 _PENDING_ACLOSE_TASKS: set[Any] = set()
+_PENDING_ACLOSE_TASKS_LOCK = threading.Lock()
+
+
+def _discard_pending_aclose_task(task: Any) -> None:
+    with _PENDING_ACLOSE_TASKS_LOCK:
+        _PENDING_ACLOSE_TASKS.discard(task)
 
 
 def _schedule_asyncgen_close(result: Any) -> None:
@@ -110,8 +119,9 @@ def _schedule_asyncgen_close(result: Any) -> None:
     except RuntimeError:
         return  # No loop could ever run aclose(); finalizer owns it.
     task = loop.create_task(result.aclose())
-    _PENDING_ACLOSE_TASKS.add(task)
-    task.add_done_callback(_PENDING_ACLOSE_TASKS.discard)
+    with _PENDING_ACLOSE_TASKS_LOCK:
+        _PENDING_ACLOSE_TASKS.add(task)
+    task.add_done_callback(_discard_pending_aclose_task)
 
 
 def _check_sync_result(result: Any, target: Any, operation: str) -> None:
