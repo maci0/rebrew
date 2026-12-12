@@ -197,6 +197,24 @@ class TestCompileNe:
             compile_ne(source, tmp_path / "work")
         assert compile_ne(source, tmp_path / "work", stage_siblings=False).exe_path.is_file()
 
+    def test_default_base_sweeps_older_successes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Long-lived callers loop compile_ne with the default reused base:
+        # success retains each result tree, so without a bound the base
+        # grows one tree per call until process exit. Only the newest few
+        # results stay; the newest is never swept from under its caller.
+        import rebrew.compiler.delphi16 as delphi16
+
+        source = tmp_path / "HELLO.DPR"
+        source.write_text("program Hello; begin end.")
+        _fake_runner(monkeypatch)
+        results = [compile_ne(source) for _ in range(delphi16._SANDBOX_KEEP + 2)]
+        kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
+        assert results[-1].exe_path.is_file()
+        assert len(kept) <= delphi16._SANDBOX_KEEP
+        assert not results[0].exe_path.exists()
+
     def test_returned_paths_exist_with_or_without_workdir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
