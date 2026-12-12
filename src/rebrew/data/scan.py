@@ -1736,7 +1736,10 @@ def find_dispatch_tables(
             the header does not say.
 
     """
-    if ptr_size is None:
+    if ptr_size is None or type(ptr_size) is not int or ptr_size not in _PTR_FMT:
+        # An explicit width outside _PTR_FMT (0, negative, bool, 3, ...)
+        # would divide by zero or unpack at a wrong stride below; the
+        # ``None`` path already resolves through the same table.
         ptr_size = _target_pointer_size(info)
     stride = max_stride if max_stride is not None else ptr_size
 

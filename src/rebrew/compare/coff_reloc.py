@@ -1767,7 +1767,7 @@ def smart_reloc_compare(
                     )
                     linked = (
                         None
-                        if bound is None or bound < 0
+                        if bound is None or bound < 0 or section_va is None
                         else _ppc_rel24_expected(
                             original,
                             bound,

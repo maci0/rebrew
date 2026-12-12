@@ -30,7 +30,7 @@ lazy import zlib
 lazy from collections import Counter
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
-lazy from typing import Any, cast
+lazy from typing import Any
 
 import typer
 lazy import lief
@@ -634,16 +634,34 @@ def _make_streamer(streamer_cls: Any) -> Any | None:
     return streamer
 
 
+def _hash_str(value: Any) -> str | None:
+    """Backend hash as ``str``, or ``None`` when it is not text/bytes ASCII.
+
+    ``str`` passes through; ``bytes`` (some backends return raw bytes)
+    decodes ASCII, failing that ``None``. Anything else is a decline, not
+    a hash: a bare ``cast`` here manufactured a ``str`` the JSON schema
+    (``str | None``) would not hold.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes):
+        try:
+            return value.decode("ascii")
+        except UnicodeDecodeError:
+            return None
+    return None
+
+
 def _backend_stream_hash(streamer: Any, key: str) -> str | None:
     """Finish a streaming fuzzy-hash *streamer*, degrading like ``_backend_hash``."""
     try:
         for finisher in ("digest", "finish", "hexdigest"):
             fn = getattr(streamer, finisher, None)
             if callable(fn):
-                return cast("str", fn())
+                return _hash_str(fn())
         fn = getattr(streamer, "hash", None)
         if callable(fn):
-            return cast("str", fn())
+            return _hash_str(fn())
         raise AttributeError("streamer has no finish method")
     except Exception as exc:
         # None is recorded as "this backend declined"; a crash looks identical
@@ -659,7 +677,7 @@ def _backend_hash(backend: Any, data: bytes) -> str | None:
     field to ``None`` rather than aborting the bundle.
     """
     try:
-        return cast("str", backend.hash(data))
+        return _hash_str(backend.hash(data))
     except Exception as exc:
         # None is recorded as "this backend declined"; a crash looks identical
         # without this line.
@@ -799,7 +817,8 @@ def main(
         table.add_row(key, rendered)
     console.print(table)
 
-    sections = cast("list[dict[str, object]]", bundle["section_entropies"])
+    raw_sections = bundle["section_entropies"]
+    sections = raw_sections if isinstance(raw_sections, list) else []
     if sections:
         section_table = TerminalTable(title="Sections")
         section_table.add_column("Name")
@@ -808,18 +827,20 @@ def main(
         section_table.add_column("RawSize", justify="right")
         section_table.add_column("Entropy", justify="right")
         for section in sections:
-            va = section["va"]
+            if not isinstance(section, dict):
+                continue
+            va = section.get("va")
             va_text = f"0x{va:08x}" if isinstance(va, int) else str(va)
-            entropy_value = section["entropy"]
+            entropy_value = section.get("entropy")
             section_table.add_row(
-                untrusted_ident(section["name"]),
+                untrusted_ident(section.get("name")),
                 va_text,
-                str(section["vsize"]),
-                str(section["raw_size"]),
+                str(section.get("vsize")),
+                str(section.get("raw_size")),
                 # Floor like the producers (``floor_places`` at 4dp) and
                 # refuse non-finite rows: ``:.4f`` nearest reads 7.99997
                 # as 8.0000, and NaN/inf would print verbatim.
-                f"{floor_places(float(cast('float', entropy_value)), 4):.4f}"
+                f"{floor_places(float(entropy_value), 4):.4f}"
                 if isinstance(entropy_value, (int, float))
                 and not isinstance(entropy_value, bool)
                 and not (isinstance(entropy_value, float) and not math.isfinite(entropy_value))

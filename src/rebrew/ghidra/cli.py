@@ -301,16 +301,19 @@ def execute_sync(
         else:
             print_import_result(result, json_output=json_output, dry_run=dry_run)
         if create_functions:
-            from typing import cast
-
             from rebrew.utils import try_parse_int
 
             # Only the functions the pull created a stub for: a touched global
             # is data, and a touched existing function is already defined.
+            # ``import_from_repo`` returns ``list[int]`` here, but guard the
+            # shape anyway: a ``cast`` would iterate a stray dict's keys or
+            # a string's characters as VAs, or crash on a bare int.
+            raw_created = result.get("created_vas")
+            created_items = raw_created if isinstance(raw_created, list) else []
             touched = sorted(
                 va
-                for v in cast("list[Any]", result.get("created_vas") or [])
-                if (va := try_parse_int(v)) is not None
+                for v in created_items
+                if (va := try_parse_int(v)) is not None and not isinstance(v, (dict, list))
             )
             if touched:
                 program_path = resolve_program_path(cfg)
