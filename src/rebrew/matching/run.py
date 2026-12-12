@@ -1157,8 +1157,12 @@ def _filter_recently_run(
     from rebrew.utils import wall_clock
 
     end = now if now is not None else wall_clock()
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=UTC)
+    # Normalize to UTC before the window arithmetic: ``timedelta`` on a
+    # non-UTC aware value is wall-clock arithmetic, so a 24h window ending
+    # the day after a spring-forward (or fall-back) DST transition would
+    # shrink/extend by the transition hour instead of spanning 24 absolute
+    # hours. UTC has no transitions, so the subtraction stays absolute.
+    end = end.replace(tzinfo=UTC) if end.tzinfo is None else end.astimezone(UTC)
     # ``timedelta(hours=...)`` raises OverflowError past C int range (and
     # past datetime's own year range): a huge --skip-recent value means
     # "everything ever run", which is the minimum representable instant.

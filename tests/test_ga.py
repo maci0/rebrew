@@ -2347,6 +2347,53 @@ class TestSkipRecent:
         stale_now = datetime(2026, 1, 2, 12, 30, 0)  # ruff: ignore[call-datetime-without-tzinfo] -- naive datetime is the input under test
         assert _filter_recently_run(stubs, cfg, hours=2, json_output=True, now=stale_now) == stubs
 
+    def test_window_spans_absolute_hours_across_dst(self, tmp_path: Path) -> None:
+        """A non-UTC aware *now* must not turn the window into wall-clock
+        arithmetic: ``end - timedelta(hours=24)`` on a ZoneInfo value keeps
+        the wall time, so the spring-forward day (23h long) shrank the
+        window by an hour and the fall-back day (25h) extended it."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from rebrew.matching.batch import StubInfo
+        from rebrew.matching.run import _filter_recently_run
+
+        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER")
+        stubs = [
+            StubInfo(
+                filepath=tmp_path / "s.c",
+                va="0x10001000",
+                size=64,
+                symbol="_s",
+                cflags="/O2",
+                status="STUB",
+                module="SERVER",
+            )
+        ]
+        runs = tmp_path / ".rebrew"
+        runs.mkdir(parents=True)
+        new_york = ZoneInfo("America/New_York")
+        # Spring-forward 2026-03-08: window end 12:00 EDT is 16:00Z; a record
+        # 23.5 absolute hours earlier is inside a 24h window (the wall-clock
+        # cutoff, 12:00 EST = 17:00Z, would wrongly keep the stub).
+        (runs / "ga_runs.jsonl").write_text(
+            '{"ts": "2026-03-07T16:30:00+00:00", "target": "SERVER", '
+            '"va": "0x10001000", "symbol": "_s", "matched": false}\n',
+            encoding="utf-8",
+        )
+        spring_end = datetime(2026, 3, 8, 12, 0, tzinfo=new_york)
+        assert _filter_recently_run(stubs, cfg, hours=24, json_output=True, now=spring_end) == []
+        # Fall-back 2026-11-01: window end 12:00 EST is 17:00Z; a record
+        # 24.5 absolute hours earlier is outside (the wall-clock cutoff,
+        # 12:00 EDT = 16:00Z, would wrongly skip the stub).
+        (runs / "ga_runs.jsonl").write_text(
+            '{"ts": "2026-10-31T16:30:00+00:00", "target": "SERVER", '
+            '"va": "0x10001000", "symbol": "_s", "matched": false}\n',
+            encoding="utf-8",
+        )
+        fall_end = datetime(2026, 11, 1, 12, 0, tzinfo=new_york)
+        assert _filter_recently_run(stubs, cfg, hours=24, json_output=True, now=fall_end) == stubs
+
     def test_no_records_keeps_all(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.matching.batch import StubInfo
         from rebrew.matching.run import _filter_recently_run
