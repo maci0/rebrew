@@ -19,6 +19,7 @@ lazy from rebrew.utils import (
     replace_lone_surrogates,
     sha256_file,
     try_parse_int,
+    within_char_limit,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
@@ -255,7 +256,7 @@ def repair_inventory_extents(
         raise ValueError("extent repairs require non-negative addresses and positive sizes")
     if merge_list and any(head in updates for head, _tail in merge_list):
         raise ValueError("a row cannot be both merged and resized in one review")
-    if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+    if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
         raise ValueError("extent repair reason must contain 1–2000 characters")
     if not isinstance(add_missing, bool):
         raise ValueError("add_missing must be a Boolean")

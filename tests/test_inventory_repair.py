@@ -69,6 +69,15 @@ class TestInventoryRepair:
         assert result["measurements_changed"] is False
         assert (metadata.read_bytes(), metadata.stat().st_mtime_ns) == metadata_before
 
+    def test_reason_at_nfc_char_limit(self, tmp_path: Path) -> None:
+        """The 1-2000 character reason limit counts NFC code points."""
+        cfg, inventory = _project(tmp_path)
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
+        repair_inventory_extents(cfg, {0x401000: 16}, reason="e\u0301" * 2000, dry_run=True)
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
+        with pytest.raises(ValueError, match="1–2000 characters"):
+            repair_inventory_extents(cfg, {0x401000: 16}, reason="e\u0301" * 2001, dry_run=True)
+
     @pytest.mark.parametrize(
         "updates",
         [

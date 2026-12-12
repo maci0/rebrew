@@ -22,6 +22,7 @@ lazy from rebrew.utils import (
     read_source_text,
     resolved_path,
     sha256_file,
+    within_char_limit,
 )
 lazy from rebrew.verify.hash import entry_headers_fp
 
@@ -140,7 +141,7 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
             if (
                 not isinstance(entry["evidence"], str)
                 or not entry["evidence"].strip()
-                or len(entry["evidence"]) > 2000
+                or not within_char_limit(entry["evidence"], 2000)
             ):
                 raise ValueError("type evidence must contain 1–2000 characters")
             if not isinstance(entry["cflags"], str):

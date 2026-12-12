@@ -65,6 +65,7 @@ from rebrew.cli import (
     option_default,
     parse_va,
     require_config,
+    require_non_negative,
     require_source_arg,
 )
 lazy from rebrew.angr_analysis import angr_available as angr_available
@@ -1603,6 +1604,12 @@ def main(
     max_delta = option_default(max_delta, None)
     start_offset = option_default(start_offset, 0)
     end_offset = option_default(end_offset, 0)
+    timeout = require_non_negative(option_default(timeout, 60), "--timeout", json_mode=json_output)
+    loop_bound = require_non_negative(
+        option_default(loop_bound, 10), "--loop-bound", json_mode=json_output
+    )
+    start_offset = require_non_negative(start_offset, "--start-offset", json_mode=json_output)
+    end_offset = require_non_negative(end_offset, "--end-offset", json_mode=json_output)
     if ceiling_only and max_delta is not None:
         error_exit(
             "--ceiling and --max-delta are mutually exclusive (ceiling functions are a fixed set)",

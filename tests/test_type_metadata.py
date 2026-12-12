@@ -84,6 +84,30 @@ class TestTypeMetadata:
         assert check_types(cfg) == []
         assert reads == 1
 
+    def test_evidence_at_nfc_char_limit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The 1-2000 character evidence limit counts NFC code points."""
+        from rebrew.c_syntax.type_metadata import bind_type
+
+        cfg = _project(tmp_path)
+        monkeypatch.setattr("rebrew.c_syntax.type_metadata.compile_type", lambda *args: None)
+        bind_type(
+            cfg, "engine.item", Path("types.h"), "ITEM", 4, 4, "allocation", "e\u0301" * 2000, {}
+        )
+        with pytest.raises(ValueError, match="1–2000 characters"):
+            bind_type(
+                cfg,
+                "engine.item",
+                Path("types.h"),
+                "ITEM",
+                4,
+                4,
+                "allocation",
+                "e\u0301" * 2001,
+                {},
+            )
+
     @pytest.mark.parametrize(
         "field,value",
         [

@@ -31,6 +31,7 @@ lazy from rebrew.utils import (
     resolved_path,
     split_source_lines,
     try_parse_int,
+    within_char_limit,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -2031,7 +2032,7 @@ def _bh_fast_valid(raw_hist: Any) -> bool:
         if ev["action"] not in _BH_ACTIONS:
             return False
         reason = ev["reason"]
-        if type(reason) is not str or not reason.strip() or len(reason) > 2000:
+        if type(reason) is not str or not reason.strip() or not within_char_limit(reason, 2000):
             return False
         changed_at = ev["changed_at"]
         if type(changed_at) is not str or utc_match(changed_at) is None:

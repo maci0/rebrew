@@ -33,6 +33,7 @@ lazy from rebrew.utils import (
     resolved_path,
     shell_quote,
     untrusted_ident,
+    within_char_limit,
 )
 lazy from rebrew.workspace.status import EARNED_STATUSES, KNOWN_STATUSES
 
@@ -855,7 +856,7 @@ def check_W031_metadata_store(
             if ev["action"] not in _bh_actions:
                 return False
             reason = ev["reason"]
-            if type(reason) is not str or not reason.strip() or len(reason) > 2000:
+            if type(reason) is not str or not reason.strip() or not within_char_limit(reason, 2000):
                 return False
             changed_at = ev["changed_at"]
             if type(changed_at) is not str or _utc_safe_stamp_match(changed_at) is None:

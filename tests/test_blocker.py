@@ -116,6 +116,30 @@ class TestBlockerSet:
         assert res.exit_code != 0, res.output
         assert "blocker_delta" not in meta.get_entry(cfg.metadata_dir, 0x401000, "SERVER")
 
+    def test_set_nfd_at_char_limit(self, tmp_path: Path, monkeypatch) -> None:
+        """The 2000-char limit counts NFC code points, not raw code points.
+
+        ``within_char_limit`` is the documented unit for every character
+        limit; an NFD spelling of 2000 characters is at the limit and must
+        be accepted, one NFC character past it refused.
+        """
+        import rebrew.metadata.functions as meta
+
+        cfg = _mock_cfg(tmp_path, monkeypatch)
+        _write_annotated_source(cfg)
+        from rebrew.blocker import app
+
+        res = CliRunner().invoke(app, ["set", "0x401000", "e\u0301" * 2000])
+        assert res.exit_code == 0, res.output
+        assert (
+            meta.get_entry(cfg.metadata_dir, 0x401000, "SERVER").get("blocker") == "e\u0301" * 2000
+        )
+        res = CliRunner().invoke(app, ["set", "0x401000", "e\u0301" * 2001])
+        assert res.exit_code != 0, res.output
+        assert (
+            meta.get_entry(cfg.metadata_dir, 0x401000, "SERVER").get("blocker") == "e\u0301" * 2000
+        )
+
     def test_set_dry_run_no_write(self, tmp_path: Path, monkeypatch) -> None:
         import rebrew.metadata.functions as meta
 

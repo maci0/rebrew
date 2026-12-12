@@ -31,7 +31,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import min_valid_va_for
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import try_parse_int, within_char_limit
 
 #: Hex VA literal as a bare positional argument.
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -151,7 +151,7 @@ def blocker_set(
     cfg = require_config(target=target_name, json_mode=json_output)
     if not blocker.strip():
         error_exit("BLOCKER text must be non-empty", json_mode=json_output)
-    if len(blocker) > 2000:
+    if not within_char_limit(blocker, 2000):
         error_exit("BLOCKER text too long (max 2000 chars)", json_mode=json_output)
     if "\n" in blocker or "\r" in blocker:
         error_exit("BLOCKER text must be a single line", json_mode=json_output)

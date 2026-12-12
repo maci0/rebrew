@@ -1206,6 +1206,33 @@ class TestAngrLogLevel:
             angr_logger.setLevel(before)
 
 
+class TestNegativeNumericFlags:
+    @pytest.mark.parametrize(
+        "flag",
+        ["--timeout", "--loop-bound", "--start-offset", "--end-offset"],
+    )
+    def test_negative_numeric_flags_rejected(
+        self, monkeypatch: pytest.MonkeyPatch, flag: str
+    ) -> None:
+        """Negative numeric prove flags are usage errors, not silent no-ops.
+
+        A negative ``--end-offset`` alone would otherwise prove the full
+        function (0 means through-the-end), and negative timeout/loop
+        bounds flow straight into the symbolic engine.
+        """
+        from typer.testing import CliRunner
+
+        import rebrew.matching.prove as pm
+
+        def no_angr() -> None:
+            raise AssertionError("numeric validation must precede the angr import")
+
+        monkeypatch.setattr(pm, "_require_angr", no_angr)
+        result = CliRunner().invoke(pm.app, ["--json", flag, "-1", "x.c"])
+        assert result.exit_code != 0
+        assert flag in result.output
+
+
 class TestWatchVaHexParsing:
     def test_hex_watch_va_accepted(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """--watch-va accepts hex VAs like every other tool (was int-only)."""

@@ -428,6 +428,32 @@ def test_mixed_code_markers_after_definition_are_separate(tmp_path: Path) -> Non
     assert [ann.name for ann in read_source_bindings(source)] == ["first", "second"]
 
 
+def test_bh_fast_valid_agrees_with_canonical_validator_on_nfd_reason() -> None:
+    """Fast and canonical validators share the NFC 2000-char reason limit.
+
+    ``validate_binding_history`` counts reason characters in NFC via
+    ``within_char_limit``; the fast path must accept the same NFD reason
+    at the limit and reject one NFC character past it.
+    """
+    import rebrew.metadata.bindings as bindings
+    from rebrew.metadata.binding_history import validate_binding_history
+
+    at_limit = {
+        "action": "retire",
+        "reason": "e\u0301" * 2000,
+        "changed_at": "2024-01-01T00:00:00+00:00",
+        "previous": {},
+        "replacement": {},
+        "counterpart_va": 0,
+    }
+    past_limit = {**at_limit, "reason": "e\u0301" * 2001}
+    assert validate_binding_history([dict(at_limit)])
+    assert bindings._bh_fast_valid([at_limit]) is True
+    with pytest.raises(ValueError):
+        validate_binding_history([dict(past_limit)])
+    assert bindings._bh_fast_valid([past_limit]) is False
+
+
 def test_bh_fast_valid_concurrent_first_call_publishes_statuses_once() -> None:
     """Workers racing the first binding-history fast path share one status set.
 
