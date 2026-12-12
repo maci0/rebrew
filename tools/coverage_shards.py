@@ -460,6 +460,11 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             except OSError as error:
                 print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
                 continue
+            # A future mtime (backward clock step, preserved-mtime restore)
+            # reads as fresh here while the stamp branch above reads the
+            # same skew as stale; hold the fallback to the stamp rule.
+            if age_s < 0:
+                age_s = TIMING_MAX_AGE_S + 1
         if age_s > TIMING_MAX_AGE_S:
             print(
                 f"coverage_shards.py: stale {record.name}: "

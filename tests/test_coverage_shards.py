@@ -486,6 +486,29 @@ def test_recorded_weights_ignore_stale_record(
     assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
 
 
+def test_recorded_weights_ignore_future_mtime_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # No content timestamp: the mtime fallback must read a future mtime
+    # (backward clock step, preserved-mtime restore) as stale, like the
+    # stamp branch, not as fresh forever.
+    import os
+    import time
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    future = tmp_path / "junit-0.xml"
+    future.write_text(
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties><testcase classname="tests.test_alpha" '
+        'name="test_a" time="600"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    ahead = time.time() + 30 * 86400
+    os.utime(future, (ahead, ahead))
+    assert recorded_weights(tmp_path, tmp_path) == {}
+    assert "stale junit-0.xml" in capsys.readouterr().err
+
+
 def test_recorded_weights_ignore_stale_content_timestamp(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
