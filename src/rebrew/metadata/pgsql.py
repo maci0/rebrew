@@ -792,10 +792,21 @@ class PgsqlStore:
                 if hit is not None:
                     # Never hand out the cached parse (as in SQLite): a
                     # reader mutating it would corrupt others' entry.
-                    doc = cast("dict[str, Any]", clone_plain(hit))
-                    if validate is not None:
-                        validate(doc)
-                    return doc
+                    # Verify the fetched body against the probe digest
+                    # before trusting the cache, as ``digest()`` and
+                    # ``read()`` do below: the cached parse is keyed by
+                    # the probe row, so a hand UPDATE pairing new content
+                    # with the old generated digest (or a probe/read race
+                    # committing between them) must re-parse the fresh
+                    # body, never serve the stale parse.
+                    body = self._row()
+                    if body is not None and (
+                        hashlib.sha256(body[0].encode("utf-8")).hexdigest() == cache_key[3]
+                    ):
+                        doc = cast("dict[str, Any]", clone_plain(hit))
+                        if validate is not None:
+                            validate(doc)
+                        return doc
             row = self._row()
             if row is None:
                 return {}

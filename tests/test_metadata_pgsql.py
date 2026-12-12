@@ -64,6 +64,51 @@ def _increment(root: str, count: int) -> None:
 
 
 class TestPgsqlConfig:
+    def test_read_verifies_cached_parse_against_fetched_content(self, tmp_path: Path) -> None:
+        # A hand UPDATE pairing new content with the old generated digest
+        # (probe) must not keep serving the cached parse: read re-fetches
+        # the body and re-hashes it before trusting the cache key.
+        import contextlib
+        import hashlib
+
+        from rebrew.metadata import pgsql
+
+        pgsql._PGSQL_PARSED_DOCS.clear()
+        store = PgsqlStore.__new__(PgsqlStore)
+        store.path = tmp_path / "rebrew-functions.toml"
+        store.root = tmp_path
+        store.project = "proj"
+        store.dsn = "x"
+        store.key = "rebrew-functions.toml"
+        store.identity = ("x", "proj")
+        old_sha = hashlib.sha256(b"x = 1\n").hexdigest()
+        cache_key = (pgsql._dsn_digest("x"), "rebrew-functions.toml", 1, old_sha)
+        with pgsql._PGSQL_PARSED_LOCK:
+            pgsql._PGSQL_PARSED_DOCS[cache_key] = {"x": 1}
+
+        class _Cursor:
+            def __init__(self, row: Any) -> None:
+                self.row = row
+
+            def fetchone(self) -> Any:
+                return self.row
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                if "content_sha256" in sql and "content," in sql:
+                    return _Cursor(("x = 2\n", 1, 1))
+                if "content_sha256" in sql:
+                    return _Cursor((1, 1, old_sha))
+                return _Cursor(("x = 2\n", 1, 1))
+
+        @contextlib.contextmanager
+        def _fake() -> Any:
+            yield _Connection()
+
+        store._connection = _fake  # type: ignore[method-assign]
+        store._present = lambda _c: True  # type: ignore[method-assign]
+        assert store.read("test") == {"x": 2}
+
     @pytest.mark.parametrize(
         "settings",
         [
