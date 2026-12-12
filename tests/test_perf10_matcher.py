@@ -178,6 +178,63 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert matcher_bench.main(["--compare", str(report)]) == 1
 
 
+def test_main_compare_same_build_both_sides_exits_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A/A noise floor: the same build on both sides (identical tight
+    # samples) must exit 0 (inconclusive, never a regression), or a
+    # rerun-until-green loop chases machine noise. Mirrors the hotpaths
+    # A/A test; the planted-slowdown tests never cross-checked this side.
+    import json as _json
+    import platform as _platform
+    import sys
+
+    tight = [900_000_000, 1_000_000_000, 1_100_000_000]
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": tight},
+            "wall_ns": {"median": 1_000_000_000, "samples": tight},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight)},
+            "output_sha256": matcher_bench.EXPECTED_DIGEST[wl["name"]],
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        tuple((lambda n=n: {"name": n}) for n in matcher_bench.EXPECTED_DIGEST),
+    )
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    own = Path(matcher_bench.__file__ or "")
+    benchmark_sha256 = runner_fingerprint(own)
+
+    def _old(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": tight},
+            "wall_ns": {"median": 1_000_000_000, "samples": tight},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight)},
+            "output_sha256": digest,
+        }
+
+    baseline = {
+        "benchmark_sha256": benchmark_sha256,
+        "build_mode": matcher_bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": matcher_bench.HASH_RANDOMIZATION,
+        "hash_seed": matcher_bench.HASH_SEED,
+        "child_cpu_counted": matcher_bench._child_cpu_counted(),
+        "clock": matcher_bench.CLOCK,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            wl_name: _old(digest) for wl_name, digest in matcher_bench.EXPECTED_DIGEST.items()
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    assert matcher_bench.main(["--compare", str(report)]) == 0
+
+
 def test_main_compare_exits_nonzero_on_wall_only_slowdown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

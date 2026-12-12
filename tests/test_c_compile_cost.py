@@ -187,6 +187,26 @@ def test_growth_report_tight_spread_under_aa_floor_is_inconclusive(
     assert "A/A floor" in err
 
 
+def test_growth_report_tight_spread_past_aa_floor_blocks_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A/A shape with drifted mins: identical copies whose deciding
+    # mins land 6% apart with zero spread clear the 4% floor; under
+    # the 25% budget nothing blocks and nothing is named (a pass,
+    # not inconclusive). Only a shift past the budget blocks (see
+    # test_growth_report_blocks_only_past_the_budget).
+    drifted = {
+        "source": "src/x.c",
+        "mode": "-O2",
+        "baseline_cpu_seconds": 1.0,
+        "cpu_seconds": 1.06,
+        "baseline_cpu_samples_seconds": [1.0] * 5,
+        "cpu_samples_seconds": [1.06] * 5,
+    }
+    assert growth_report([drifted]) == []
+    assert capsys.readouterr().err == ""
+
+
 def test_growth_report_flat_min_over_shifted_median_is_inconclusive(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

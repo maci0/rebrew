@@ -469,6 +469,61 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     assert _st.median(tight_new) == 2.0
 
 
+def test_main_compare_same_build_both_sides_exits_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A/A noise floor: the same build on both sides (identical tight
+    # samples) must exit 0 (inconclusive, never a regression), or a
+    # rerun-until-green loop chases machine noise. Mirrors the hotpaths
+    # A/A test; the planted-slowdown tests never cross-checked this side.
+    import json as _json
+    import platform as _platform
+
+    _pin_fixed_hash_seed(monkeypatch)
+    output = _stub_struct_scan(monkeypatch)
+    tight = [0.9, 1.0, 1.1]
+
+    def fake_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        reset = kwargs.get("reset")
+        for _ in range(kwargs.get("repeat", 9)):
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 1.0,
+            "wall_seconds": 1.0,
+            "cpu_samples": tight,
+            "wall_samples": tight,
+            "child_cpu_samples": [0.0] * len(tight),
+        }
+
+    runner_sha256 = runner_fingerprint(Path(scans.__file__))
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": scans.BUILD_MODE,
+        "python": sys.version,
+        "platform": _platform.platform(),
+        "native_threads": 1,
+        "hash_randomization": False,
+        "hash_seed": "0",
+        "clock": scans.CLOCK,
+        "child_cpu_counted": scans._child_cpu_counted(),
+        "output_sha256": output,
+        "runner_sha256": runner_sha256,
+        "cpu_seconds": 1.0,
+        "wall_seconds": 1.0,
+        "cpu_samples": tight,
+        "wall_samples": tight,
+        "child_cpu_samples": [0.0] * len(tight),
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(scans, "measure", fake_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    assert scans.main() == 0
+
+
 def test_main_compare_exits_nonzero_on_wall_only_slowdown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

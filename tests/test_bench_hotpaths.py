@@ -1921,6 +1921,43 @@ class TestCompareVerdict:
     def test_equal_medians_are_inconclusive(self) -> None:
         assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 2.0, [1.9, 2.0, 2.1]) == "inconclusive"
 
+    def test_disjoint_tight_sides_past_floor_still_verdict(self) -> None:
+        # A/A shape with drifted medians: two tight sample sets from the
+        # same build, medians 6% apart, disjoint ranges (spreads 2%).
+        # The spread+floor rule credits the shift as a regression: on
+        # this machine that is A/A noise the gate cannot distinguish
+        # from a real 6% slowdown, so pin the behaviour rather than
+        # claim a floor the code does not enforce. A would-be speedup
+        # on the same drift needs wall clearing downward too.
+        old = [1.00, 1.01, 1.02, 1.01, 1.00, 1.02, 1.01]
+        new = [1.06, 1.07, 1.08, 1.07, 1.06, 1.08, 1.07]
+        assert (
+            bench.compare_verdict(
+                1.01,
+                old,
+                1.07,
+                new,
+                old_wall_median=1.01,
+                old_wall_samples=old,
+                new_wall_median=1.07,
+                new_wall_samples=new,
+            )
+            == "regression"
+        )
+        assert (
+            bench.compare_verdict(
+                1.07,
+                new,
+                1.01,
+                old,
+                old_wall_median=1.07,
+                old_wall_samples=new,
+                new_wall_median=1.01,
+                new_wall_samples=old,
+            )
+            == "speedup"
+        )
+
     def test_sub_floor_shift_on_zero_spread_is_inconclusive(self) -> None:
         # Identical samples have zero spread, so a 0.1% wobble (clock
         # quantization / rusage rounding) cleared the spread rule as a
