@@ -135,11 +135,28 @@ def _blank_error(target: type[RebrewError], message: str) -> RebrewError:
 EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
 
 
+# ``rebrew.errors`` is a leaf (``utils`` imports only it), so the
+# surrogate scrub mirrors :func:`rebrew.utils.replace_lone_surrogates`
+# inline instead of importing it: every surrogate code point becomes
+# U+FFFD, keeping the position of the byte that was there.
+_SURROGATE_TABLE = dict.fromkeys(range(0xD800, 0xE000), "�")
+
+
+def _scrub_surrogates(value: str) -> str:
+    """*value* with every surrogate code point replaced by U+FFFD."""
+    if value.isascii():
+        return value
+    return value.translate(_SURROGATE_TABLE)
+
+
 def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     """Convert paths, mapping keys, and nested containers to JSON-friendly values.
 
     Paths and mapping keys become strings. Lists, tuples, sets, and frozen sets
-    become lists of converted values. Other values pass through unchanged.
+    become lists of converted values. Strings have lone surrogates replaced
+    with U+FFFD (strict UTF-8 encoders and msgspec refuse them; a
+    ``surrogateescape`` disk name must not make the whole error payload
+    unserializable). Other values pass through unchanged.
     A container that (transitively) contains itself renders as ``None`` at
     the cycle point rather than recursing until ``RecursionError``: error
     fields are caller-constructed, so a self-referential one must still
@@ -151,12 +168,14 @@ def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     if isinstance(value, float) and not math.isfinite(value):
         return None
     if isinstance(value, PurePath):
-        return str(value)
+        return _scrub_surrogates(str(value))
+    if isinstance(value, str):
+        return _scrub_surrogates(value)
     if isinstance(value, Mapping):
         if id(value) in _seen:
             return None
         seen = _seen | {id(value)}
-        return {str(k): _json_safe(v, seen) for k, v in value.items()}
+        return {_scrub_surrogates(str(k)): _json_safe(v, seen) for k, v in value.items()}
     if isinstance(value, (list, tuple, set, frozenset)):
         if id(value) in _seen:
             return None
@@ -214,7 +233,7 @@ class RebrewError(Exception):
         """
         payload: dict[str, Any] = {
             "type": type(self).__name__,
-            "message": str(self),
+            "message": _scrub_surrogates(str(self)),
             "retryable": bool(self.retryable),
         }
         for field_name in self.STRUCTURED_FIELDS:

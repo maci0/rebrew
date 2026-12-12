@@ -256,6 +256,20 @@ class TestSerializationRoundTrip:
         assert payload.get("retry_after") is None
         assert json.dumps(payload, allow_nan=False)
 
+    def test_a_lone_surrogate_message_serializes_to_replacement(self) -> None:
+        """``to_dict`` is JSON-safe: a lone surrogate (a ``surrogateescape``
+        disk byte in a path) reads as U+FFFD so strict UTF-8 encoders and
+        msgspec cannot raise on the payload."""
+        error = RebrewError("bad\udcff path")
+        error.kind = "k\udc00"
+        payload = error.to_dict()
+
+        assert payload["message"] == "bad� path"
+        assert payload["kind"] == "k�"
+        assert json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        msgspec = pytest.importorskip("msgspec")
+        assert msgspec.json.decode(msgspec.json.encode(payload))["message"] == "bad� path"
+
     def test_ops_retry_after_caps_hostile_waits(self) -> None:
         """A child reply naming 1e308 s caps at one day, not a 309-digit header."""
         from rebrew.ops.core import RETRY_AFTER_MAX_SECONDS, OpsError
