@@ -8,6 +8,7 @@
 - **Fixed:** `make clone-resembl` replaces a checkout that holds read-only files (Go's module cache under `.scratch/`) instead of leaving it half deleted with the new clone nested inside.
 - **Fixed:** `rebrew metadata checkpoint` names its 3600-second verify timeout instead of surfacing an empty-verdict decode error; `docs/CLI.md` documents the limit.
 - **Fixed:** Wheel metadata now carries the `Documentation` project URL (the docs index the README links), and the `brotli` and `pgsql` requirements carry the explanatory comments every sibling dependency has.
+- **Breaking:** `rebrew.coverage.dashboard.INDEX_HTML`, `rebrew.coverage.dashboard_assets.INDEX_HTML`, and `OpsServer.metrics_snapshot` (`rebrew.ops.OpsServer.metrics_snapshot`, `rebrew.ops.http.OpsServer.metrics_snapshot`) changed shape since `v6.149.0`. The dashboard history-search placeholder now reads `e.g. EXACT or WinMain`, so consumers embedding `INDEX_HTML` or selecting on the old placeholder text should match the new string. `metrics_snapshot` gained a `latency_exemplar` counter naming the slowest request's trace and span; its first counter's declared type widened from `dict[str, float | int]` to `dict[str, Any]` to carry that tuple, so consumers annotating against the old type should widen theirs. Import from the same module paths; both names keep their locations.
 
 ## [6.149.0] - 2026-12-12
 
