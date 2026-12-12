@@ -3888,6 +3888,44 @@ class TestHostValidation:
         assert [v for k, v in sent if k == "status"] == [304]
         assert written == []
 
+    def test_handler_deflate_only_client_gets_compressed_static(self, dashboard: Dashboard) -> None:
+        """A deflate-only client must not get the raw shell uncompressed.
+
+        Static assets precompress zstd/br/gzip; negotiation also accepts
+        deflate (legacy HTTP/1.1 clients), and dynamic JSON already serves
+        it. Serving raw bytes under a deflate-only ``Accept-Encoding``
+        shipped 11402 B where deflate carries 3658 B.
+        """
+        import zlib
+
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        handler = _Handler.__new__(_Handler)
+        handler.headers = {"Host": "127.0.0.1:8000", "Accept-Encoding": "deflate"}
+        handler.path = "/"
+        handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
+        handler.dashboard = dashboard
+        sent: list[tuple] = []
+        written: list[bytes] = []
+
+        handler.send_response = lambda status: sent.append(("status", status))  # type: ignore[method-assign]
+        handler.send_header = lambda name, value: sent.append((name, value))  # type: ignore[method-assign]
+        handler.end_headers = lambda: sent.append(("end", None))  # type: ignore[method-assign]
+
+        class _FakeWFile:
+            def write(self, data: bytes) -> int:
+                written.append(data)
+                return len(data)
+
+        handler.wfile = _FakeWFile()
+        handler._respond("GET")
+        assert [v for k, v in sent if k == "status"] == [200]
+        assert ("Content-Encoding", "deflate") in sent
+        raw = b"".join(written)
+        plain = zlib.decompress(raw, wbits=-15)
+        assert b"Rebrew coverage" in plain
+        assert len(raw) < len(plain)
+
     @pytest.mark.parametrize(
         ("path", "cache_control"),
         [

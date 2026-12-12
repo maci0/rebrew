@@ -115,18 +115,23 @@ from rebrew.coverage.dashboard_assets import (
     VIEWS_JS_VERSION,
     VIEWS_JS_WIRE,
     app_js_br,
+    app_js_deflate,
     app_js_gzip,
     app_js_zstd,
     favicon_br,
+    favicon_deflate,
     favicon_gzip,
     favicon_zstd,
     index_html_br,
+    index_html_deflate,
     index_html_gzip,
     index_html_zstd,
     social_br,
+    social_deflate,
     social_gzip,
     social_zstd,
     views_js_br,
+    views_js_deflate,
     views_js_gzip,
     views_js_zstd,
 )
@@ -193,15 +198,42 @@ _ACTIVE_CONNECTIONS = 0
 
 
 def _static_asset_blobs() -> dict[
-    int, tuple[Callable[[], bytes], Callable[[], bytes], Callable[[], bytes], bytes]
+    int,
+    tuple[
+        Callable[[], bytes], Callable[[], bytes], Callable[[], bytes], Callable[[], bytes], bytes
+    ],
 ]:
     """Map static asset identity to its precompressed accessors and raw bytes."""
     return {
-        id(INDEX_HTML): (index_html_zstd, index_html_br, index_html_gzip, INDEX_HTML_BYTES),
-        id(APP_JS_WIRE): (app_js_zstd, app_js_br, app_js_gzip, APP_JS_BYTES),
-        id(VIEWS_JS_WIRE): (views_js_zstd, views_js_br, views_js_gzip, VIEWS_JS_BYTES),
-        id(FAVICON_SVG): (favicon_zstd, favicon_br, favicon_gzip, FAVICON_SVG_BYTES),
-        id(SOCIAL_SVG): (social_zstd, social_br, social_gzip, SOCIAL_SVG_BYTES),
+        id(INDEX_HTML): (
+            index_html_zstd,
+            index_html_br,
+            index_html_gzip,
+            index_html_deflate,
+            INDEX_HTML_BYTES,
+        ),
+        id(APP_JS_WIRE): (app_js_zstd, app_js_br, app_js_gzip, app_js_deflate, APP_JS_BYTES),
+        id(VIEWS_JS_WIRE): (
+            views_js_zstd,
+            views_js_br,
+            views_js_gzip,
+            views_js_deflate,
+            VIEWS_JS_BYTES,
+        ),
+        id(FAVICON_SVG): (
+            favicon_zstd,
+            favicon_br,
+            favicon_gzip,
+            favicon_deflate,
+            FAVICON_SVG_BYTES,
+        ),
+        id(SOCIAL_SVG): (
+            social_zstd,
+            social_br,
+            social_gzip,
+            social_deflate,
+            SOCIAL_SVG_BYTES,
+        ),
     }
 
 
@@ -2069,15 +2101,16 @@ class _Handler(BaseHTTPRequestHandler):
         encoding: WireEncoding | None = None
         if status == 200:
             # Shell and static clients are immutable per process: serve the
-            # lazily cached zstd/br/gzip blobs.
+            # lazily cached zstd/br/gzip/deflate blobs.
             accept = self.headers.get("Accept-Encoding", "")
             if (static_spec := _static_asset_blobs().get(id(body))) is not None:
-                zstd_blob, br_blob, gzip_blob, raw_bytes = static_spec
+                zstd_blob, br_blob, gzip_blob, deflate_blob, raw_bytes = static_spec
                 body_bytes, encoding = _precompressed_static(
                     accept,
                     zstd_blob=zstd_blob,
                     br_blob=br_blob,
                     gzip_blob=gzip_blob,
+                    deflate_blob=deflate_blob,
                     raw=raw_bytes,
                 )
             else:
@@ -3051,13 +3084,14 @@ def main(
     # keep-alive clients; block_on_close stays unset.
     server.daemon_threads = True
     # Warm max-effort precompression here (~52 ms shell + client across
-    # zstd/br/gzip, ~22 ms lazy routes) so the first visitor does not pay
-    # brotli (~40 ms) before paint, nor the first lazy tab (~15 ms br).
+    # zstd/br/gzip/deflate, ~22 ms lazy routes) so the first visitor does not
+    # pay brotli (~40 ms) before paint, nor the first lazy tab (~15 ms br).
     # Favicon and share card too (immutable, fetched once).
-    for zstd_blob, br_blob, gzip_blob, _ in _static_asset_blobs().values():
+    for zstd_blob, br_blob, gzip_blob, deflate_blob, _ in _static_asset_blobs().values():
         zstd_blob()
         br_blob()
         gzip_blob()
+        deflate_blob()
     _Handler.dashboard = Dashboard(
         source,
         snapshots=snapshots is not None,

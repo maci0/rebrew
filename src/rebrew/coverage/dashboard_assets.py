@@ -772,18 +772,23 @@ def _precompressed_unshared(raw: bytes, encoding: WireEncoding) -> bytes:
 index_html_zstd = _blob(INDEX_HTML_BYTES, "zstd")
 index_html_br = _blob(INDEX_HTML_BYTES, "br")
 index_html_gzip = _blob(INDEX_HTML_BYTES, "gzip")
+index_html_deflate = _blob(INDEX_HTML_BYTES, "deflate")
 app_js_zstd = _blob(APP_JS_BYTES, "zstd")
 app_js_br = _blob(APP_JS_BYTES, "br")
 app_js_gzip = _blob(APP_JS_BYTES, "gzip")
+app_js_deflate = _blob(APP_JS_BYTES, "deflate")
 views_js_zstd = _blob(VIEWS_JS_BYTES, "zstd")
 views_js_br = _blob(VIEWS_JS_BYTES, "br")
 views_js_gzip = _blob(VIEWS_JS_BYTES, "gzip")
+views_js_deflate = _blob(VIEWS_JS_BYTES, "deflate")
 favicon_zstd = _blob(FAVICON_SVG_BYTES, "zstd")
 favicon_br = _blob(FAVICON_SVG_BYTES, "br")
 favicon_gzip = _blob(FAVICON_SVG_BYTES, "gzip")
+favicon_deflate = _blob(FAVICON_SVG_BYTES, "deflate")
 social_zstd = _blob(SOCIAL_SVG_BYTES, "zstd")
 social_br = _blob(SOCIAL_SVG_BYTES, "br")
 social_gzip = _blob(SOCIAL_SVG_BYTES, "gzip")
+social_deflate = _blob(SOCIAL_SVG_BYTES, "deflate")
 
 
 __all__ = [
@@ -822,19 +827,24 @@ __all__ = [
     "VIEWS_JS_WIRE",
     "ZONELESS_INSTANT_RE",
     "app_js_br",
+    "app_js_deflate",
     "app_js_gzip",
     "app_js_zstd",
     "favicon_br",
+    "favicon_deflate",
     "favicon_gzip",
     "favicon_zstd",
     "index_html_br",
+    "index_html_deflate",
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
     "social_br",
+    "social_deflate",
     "social_gzip",
     "social_zstd",
     "views_js_br",
+    "views_js_deflate",
     "views_js_gzip",
     "views_js_zstd",
 ]
