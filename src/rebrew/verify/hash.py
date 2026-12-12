@@ -21,7 +21,7 @@ lazy from collections.abc import Iterable
 lazy from typing import Any, Self
 
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
-lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
+lazy from rebrew.config import ProjectConfig, compiler_dir, profile_flags_style, source_date_epoch
 lazy from rebrew.metadata.functions import validate_metadata_field
 lazy from rebrew.source.discovery import contained_path, files_with_ext
 lazy from rebrew.utils import (
@@ -1095,7 +1095,13 @@ def entry_headers_fp(
         content = source_bytes.decode("utf-8", errors="surrogateescape")
     except OSError:
         return ""
-    flags_style = "posix" if getattr(cfg, "posix_style", False) else None
+    flags_style = (
+        profile_flags_style(toolchain)
+        if toolchain
+        else "posix"
+        if getattr(cfg, "posix_style", False)
+        else None
+    )
     headers = header_dependency_hash(
         content, str(source_dir), include_dirs, flags_style=flags_style
     )
