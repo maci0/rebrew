@@ -541,10 +541,6 @@ def escape_log_text(text: str) -> str:
     return strip_bidi_format(redact_log_personal_data(text)).translate(_LOG_CONTROL_CHARS)
 
 
-#: First characters a spreadsheet reads as a formula (OWASP CSV-injection):
-#: ``=``, ``+``, ``-``, ``@``, tab and CR, optionally after spaces. A name
-#: from an untrusted binary must stay inert text in a CSV cell.
-_CSV_FORMULA_PREFIXES = "=+-@\t\r"
 #: Leading characters spreadsheets also skip before a formula trigger:
 #: every Unicode ``Zs`` space (NBSP, em/en, ideographic, ...), the BOM, and
 #: the zero-width format characters a binary-derived name can carry. Excel

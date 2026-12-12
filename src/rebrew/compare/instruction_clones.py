@@ -564,24 +564,6 @@ def _cs_pair(cfg: Any) -> tuple[int | str, int | str]:
     )
 
 
-def _unit_for(
-    cfg: Any, va: int, size: int, name: str, cs_arch: Any, cs_mode: Any
-) -> FunctionUnit | None:
-    from rebrew.formats.binary_loader import extract_raw_bytes
-
-    if size <= 0:
-        return None
-    code = extract_raw_bytes(cfg.target_binary, va, size)
-    if not code:
-        return None
-    return FunctionUnit(
-        va=va,
-        size=size,
-        name=name,
-        instructions=normalized_instructions(code, va, cs_arch, cs_mode),
-    )
-
-
 def _registry(cfg: Any) -> dict[int, Any]:
     from rebrew.catalog import build_function_registry, cached_function_list
 
