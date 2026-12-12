@@ -43,6 +43,10 @@ __pycache__/
 # Local branding provenance
 /brand-source.json
 
+# Rendered promo intermediates (encode.sh consumes frames/; only the
+# encoded mp4 ships, never the per-frame PNGs).
+promo/frames/
+
 # Local performance experiments (reports, profiles, candidate patches)
 /docs/benchmarks/
 

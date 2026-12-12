@@ -43,11 +43,17 @@ trap 'rm -f "${staged}"' EXIT INT TERM
 # encode names bt709 primaries/transfer/matrix and tv range on the frames
 # themselves (setparams) instead of leaving each ffmpeg build to choose or
 # drop the tags (an untagged encode decodes with player-dependent defaults
-# and shifts colour).
+# and shifts colour). setparams alone does not reach the H.264 VUI on every
+# ffmpeg/libx264 build (the shipped mp4 probed transfer=iec61966-2-1,
+# matrix=unknown), and a container tag does not rewrite the VUI either, so
+# the h264_metadata bitstream filter pins the SPS VUI primaries/transfer/
+# matrix to bt709 (1/1/1) in the same pass.
 ffmpeg -hide_banner -loglevel error -y -framerate 24 -start_number 1 -i "${frames_dir}/frame-%06d.png" \
   -loop 1 -framerate 24 -i end-card.png -i espresso.wav \
   -filter_complex '[0:v]format=yuv444p,fade=in:0:5[scene];[1:v]format=yuv444p[card];[scene][card]xfade=transition=fade:duration=0.5:offset=6.5,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]' \
   -map '[v]' -map 2:a -t 10 -c:v libx264 -crf 16 -preset medium -c:a aac -b:a 160k \
+  -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1 \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv \
   -movflags +faststart -f mp4 "${staged}" \
   || die "ffmpeg encode failed; ${dest} unchanged"
 
@@ -72,8 +78,11 @@ probe_field() {  # always exits 0: empty output on a missing field is the refusa
   return 0
 }
 
+# ffprobe names these color_transfer/color_space; the older color_trc/
+# colorspace spellings are silently omitted from the output, which made
+# the transfer/matrix check below vacuous (empty always passed).
 video_probe=$(ffprobe -v error -select_streams v:0 \
-  -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames,color_primaries,color_trc,colorspace,color_range \
+  -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames,color_primaries,color_transfer,color_space,color_range \
   -of default=noprint_wrappers=1:nokey=0 "${staged}")
 v_codec_name=$(probe_field codec_name "${video_probe}")
 v_width=$(probe_field width "${video_probe}")
@@ -81,18 +90,18 @@ v_height=$(probe_field height "${video_probe}")
 v_rate=$(probe_field avg_frame_rate "${video_probe}")
 v_frames=$(probe_field nb_frames "${video_probe}")
 v_primaries=$(probe_field color_primaries "${video_probe}")
-v_trc=$(probe_field color_trc "${video_probe}")
-v_colorspace=$(probe_field colorspace "${video_probe}")
+v_trc=$(probe_field color_transfer "${video_probe}")
+v_colorspace=$(probe_field color_space "${video_probe}")
 v_range=$(probe_field color_range "${video_probe}")
 video="${v_codec_name},${v_width},${v_height},${v_rate},${v_frames},${v_primaries}"
 expected_video="h264,1280,720,24/1,${expected_video_frames},bt709"
-# Transfer/matrix: H.264 VUI defaults both to the primaries when unspecified,
-# and ffmpeg's mp4 muxer drops the setparams values on some builds, so accept
-# bt709 or unset here -- but only with primaries pinned above, never unknown.
+# Transfer and matrix must read back bt709 in the stream itself: "unset"
+# used to pass here, and the shipped file's VUI in fact said
+# transfer=iec61966-2-1 (sRGB), matrix=unknown while primaries read bt709.
 [ "${v_range}" = "tv" ] || die "staged colour range '${v_range}' is not tv; ${dest} unchanged"
 case "${v_trc},${v_colorspace}" in
-  "bt709,bt709"|"bt709,"|",bt709"|",") ;;
-  *) die "staged colour transfer/matrix '${v_trc}/${v_colorspace}' is not bt709 (primaries bt709); ${dest} unchanged" ;;
+  "bt709,bt709") ;;
+  *) die "staged colour transfer/matrix '${v_trc}/${v_colorspace}' is not bt709/bt709; ${dest} unchanged" ;;
 esac
 [ "${video}" = "${expected_video}" ] \
   || die "staged video stream '${video}' != expected '${expected_video}'; ${dest} unchanged"

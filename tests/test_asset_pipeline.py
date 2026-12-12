@@ -161,10 +161,77 @@ def _hand_png(width: int, height: int) -> bytes:
     )
 
 
+_DOCS_PNG = ROOT / "docs" / "mascot.png"
+
+#: sRGB primaries + white point as 100000x uint32 (PNG cHRM), gamma 45455.
+_SRGB_CHRM = bytes.fromhex("00007a26000080840000fa00000080e8000075300000ea6000003a9800001770")
+_SRGB_GAMA = 45455
+
+
+def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+    """(type, payload) per chunk of a PNG already CRC-checked by ``_png_info``."""
+    chunks: list[tuple[bytes, bytes]] = []
+    offset = 8
+    while offset + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[offset : offset + 4])
+        ctype = data[offset + 4 : offset + 8]
+        chunks.append((ctype, data[offset + 8 : offset + 8 + length]))
+        if ctype == b"IEND":
+            break
+        offset += 12 + length
+    return chunks
+
+
+def _assert_png_conventions(data: bytes, where: str) -> None:
+    """Colour declared, no author path or timestamp rides along.
+
+    Every shipped image is a colour (sRGB) image for a browser or a
+    player, so the transfer/primaries are declared in the file --
+    ``sRGB`` + ``gAMA`` 45455 + the sRGB ``cHRM``, or a ``cICP`` naming
+    BT.709/sRGB -- never left for a decoder to guess (guesses differ:
+    an untagged PNG decodes linear in some pipelines, sRGB in others).
+    The Blender/ImageMagick ``File``/``Date``/``date:*`` text chunks and
+    ``tIME`` embed the author's absolute path and the export instant in
+    shipped bytes, and make a re-export differ run to run for no image
+    reason, so they are refused. Render-provenance text (``Scene``,
+    render times) is kept: it names the source, not the author.
+    """
+    tags = [ctype for ctype, _ in _png_chunks(data)]
+    for forbidden in (b"tIME",):
+        assert forbidden not in tags, f"{where}: ships a {forbidden!r} timestamp chunk"
+    declared = False
+    for ctype, payload in _png_chunks(data):
+        if ctype == b"tEXt":
+            key = payload.split(b"\x00", 1)[0]
+            assert key not in {b"File", b"Date", b"Time", b"date:create", b"date:modify", b"date:timestamp"}, (
+                f"{where}: ships author-path/timestamp tEXt {key!r}"
+            )
+            assert b"/home/" not in payload and b"\\Users\\" not in payload, (
+                f"{where}: tEXt {key!r} embeds an author path"
+            )
+        elif ctype == b"sRGB":
+            declared = True
+        elif ctype == b"gAMA":
+            (gamma,) = struct.unpack(">I", payload)
+            assert gamma == _SRGB_GAMA, f"{where}: gAMA {gamma} is not the sRGB 45455"
+        elif ctype == b"cHRM":
+            assert payload == _SRGB_CHRM, f"{where}: cHRM is not the sRGB primaries"
+        elif ctype == b"cICP":
+            # colour_primaries=BT709(1), transfer=sRGB(13), matrix=RGB(0), full/tv range
+            assert len(payload) == 4 and payload[:3] == b"\x01\x0d\x00", (
+                f"{where}: cICP {payload.hex()} does not name BT.709/sRGB"
+            )
+            declared = True
+    assert declared, f"{where}: no sRGB/cICP colour declaration; decoders guess the transfer"
+
+
 def _all_pngs() -> list[Path]:
     found: list[Path] = []
     for root in (ASSETS, BRAND, PROMO):
         found.extend(sorted(root.rglob("*.png")))
+    # docs/mascot.png ships on the docs site the README links to; it rode
+    # outside the three asset roots and escaped every check above.
+    found.append(_DOCS_PNG)
     return found
 
 
@@ -224,8 +291,40 @@ class TestPngStructure:
         # a whole role's PNGs silently stop being decoded-checked.
         for root in (ASSETS, BRAND, PROMO):
             assert list(root.rglob("*.png")), f"no PNGs under {root}"
+        assert _DOCS_PNG.is_file(), "docs/mascot.png missing; the docs tree moved"
         for path in pngs:
             _png_info(path.read_bytes())
+
+    def test_shipped_pngs_declare_srgb_without_author_paths(self) -> None:
+        for path in _all_pngs():
+            _assert_png_conventions(path.read_bytes(), str(path.relative_to(ROOT)))
+
+    def test_undeclared_colour_fixture_is_refused(self) -> None:
+        with pytest.raises(AssertionError, match="no sRGB/cICP"):
+            _assert_png_conventions(_hand_png(3, 2), "fixture.png")
+
+    def test_author_path_fixture_is_refused(self) -> None:
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        raw = b"\x00\x00\x00\x00\xff"
+        data = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"sRGB", b"\x00")
+            + chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
+            + chunk(b"tEXt", b"File\x00/home/someone/project/scene.blend")
+            + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="author-path"):
+            _assert_png_conventions(data, "fixture.png")
 
     def test_hand_written_fixture_decodes(self) -> None:
         assert _png_info(_hand_png(3, 2)) == ((3, 2), 8, 6)
@@ -728,8 +827,10 @@ class TestHtmlReferences:
             png = re.search(r'src="data:image/png;base64,([^"]+)"', tag)
             svg = re.search(r'src="data:image/svg\+xml;base64,([^"]+)"', tag)
             if png:
-                size, _, _ = _png_info(base64.b64decode(png.group(1)))
+                raw_png = base64.b64decode(png.group(1))
+                size, _, _ = _png_info(raw_png)
                 assert size == declared, f"embedded PNG {size} != declared {declared}"
+                _assert_png_conventions(raw_png, "brand/index.html embedded PNG")
             elif svg:
                 raw = base64.b64decode(svg.group(1))
                 ParserCreate().Parse(raw, True)
@@ -758,7 +859,7 @@ class TestPromoVideo:
                 "error",
                 "-show_entries",
                 "stream=codec_name,width,height,avg_frame_rate,nb_frames,"
-                "color_primaries,color_trc,colorspace,color_range,sample_rate,channels",
+                "color_primaries,color_transfer,color_space,color_range,sample_rate,channels",
                 "-show_entries",
                 "format=duration",
                 "-of",
@@ -784,9 +885,12 @@ class TestPromoVideo:
         assert fields["nb_frames"] == "240"
         assert fields["color_primaries"] == "bt709"
         assert fields["color_range"] == "tv"
-        # Transfer/matrix default to the primaries in H.264 VUI when unset.
-        assert fields.get("color_trc", "bt709") == "bt709"
-        assert fields.get("colorspace", "bt709") == "bt709"
+        # The VUI fields must read back bt709: rebrew.mp4 shipped with
+        # transfer=iec61966-2-1/matrix=unknown behind bt709 primaries, and
+        # the old probe asked ffprobe for color_trc/colorspace, names it
+        # silently omits, so the .get(..., "bt709") defaults always passed.
+        assert fields["color_transfer"] == "bt709", fields
+        assert fields["color_space"] == "bt709", fields
         assert fields["sample_rate"] == "48000"
         assert abs(float(fields["duration"]) - 10.0) <= 0.01
 
@@ -813,6 +917,12 @@ class TestPromoVideo:
         assert "mktemp" in script, "encode must stage to a temp file first"
         assert 'mv "${staged}" "${dest}"' in script, "publish must be one rename"
         assert "ffprobe" in script, "staged output must be probed before publish"
+        assert "color_transfer,color_space" in script, (
+            "probe must ask for the ffprobe field names it reads back"
+        )
+        assert "h264_metadata=colour_primaries=1" in script, (
+            "encode must pin the H.264 VUI; setparams/container tags alone do not"
+        )
         # The old in-place form encoded straight onto rebrew.mp4; the staged
         # form must name only the temp file as an output.
         for line in script.splitlines():

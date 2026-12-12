@@ -18,7 +18,7 @@ The SVG includes all artwork and uses system monospace lettering for the hopper 
 
 ## Blender
 
-Play [rebrew.mp4](rebrew.mp4) for the finished 10-second spot at 1280 × 720, 24 fps. The silent cartoon's companion [espresso-cartoon.mp4](espresso-cartoon.mp4) is the same 10-second timing with sound; it carries the same bt709/tv colour tags (retag through a staged, ffprobe-validated rename with `-c copy -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv`, never in place).
+Play [rebrew.mp4](rebrew.mp4) for the finished 10-second spot at 1280 × 720, 24 fps. The silent cartoon's companion [espresso-cartoon.mp4](espresso-cartoon.mp4) is the same 10-second timing with sound; it carries the same bt709/tv colour tags (retag through a staged, ffprobe-validated rename; `-c copy -color_*` alone only rewrites the container tags, not the H.264 VUI players read, so add `-bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1`, never in place).
 
 Open espresso.blend in Blender 5.3.1 for the animated shots. Render frames 1–168 to frames/frame-######.png. The end card and soundtrack are separate so the text and timing can change without rendering the scene again.
 
