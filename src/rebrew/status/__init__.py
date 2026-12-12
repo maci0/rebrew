@@ -64,6 +64,49 @@ lazy from rebrew.status.collect import span_is_copied as span_is_copied
 lazy from rebrew.status.collect import target_binary as target_binary
 lazy from rebrew.status.render import render_terminal as render_terminal
 
+__all__ = [
+    "CODE_ACCOUNT_CAPTION",
+    "AllTargetsOption",
+    "BinaryInfo",
+    "ProjectConfig",
+    "SourceData",
+    "StatusReport",
+    "TargetOption",
+    "VerifyInfo",
+    "all_targets_run",
+    "app",
+    "attach_file_similarity",
+    "classify_text_gaps",
+    "classify_unattributed_ranges",
+    "code_account_headline",
+    "code_account_parts",
+    "collect_status",
+    "compare_file_bytes",
+    "compute_text_size",
+    "console",
+    "copied_span_index",
+    "data_byte_coverage",
+    "effective_status",
+    "find_built_image",
+    "initialized_data_ranges",
+    "iter_sources",
+    "json_print",
+    "linker_produced_match",
+    "load_cache_raw",
+    "load_verify_details",
+    "load_verify_info",
+    "load_verify_statuses",
+    "main",
+    "main_entry",
+    "native_tail_span",
+    "option_default",
+    "postlink_copied_ranges",
+    "render_terminal",
+    "require_config",
+    "span_is_copied",
+    "target_binary",
+]
+
 
 def main_entry() -> None:
     """Run the Typer CLI application."""
