@@ -776,6 +776,36 @@ class TestHtmlReferences:
             checked += 1
         assert checked >= 10, f"only {checked} local references checked; the page moved"
 
+    def test_preview_pages_carry_the_brand_head(self) -> None:
+        """Both preview pages name the espresso band, not the browser default.
+
+        ``assets/index.html`` and the self-contained ``brand/index.html``
+        previously shipped no favicon, no theme colour and no description,
+        and sized headings off-scale (h2 at 1.125rem / 20px) with a 4px
+        button radius against the shared 2px token. The head now paints
+        from the documented brand tokens (``assets/README.md``: espresso
+        #251814) and the type scale in ``rebrew.theme`` (title 1.5625rem,
+        heading 1.171875rem), so the previews read as Rebrew with the
+        logo removed from the tab.
+        """
+        assets_html = (ASSETS / "index.html").read_text(encoding="utf-8")
+        brand_html = (BRAND / "index.html").read_text(encoding="utf-8")
+        for name, html in (("assets/index.html", assets_html), ("brand/index.html", brand_html)):
+            head = html[: html.find("</head>")]
+            assert '<meta name="theme-color" content="#251814">' in head, name
+            assert 'name="description"' in head, name
+            assert 'rel="icon"' in head, name
+            assert "h1{font-size:1.5625rem}" in head, name
+            assert "h2{font-size:1.171875rem}" in head, name
+        assert "border-radius:2px" in assets_html
+        assert "border-radius:4px" not in assets_html
+        assert "font-size:20px" not in brand_html[: brand_html.find("</head>")]
+        # The assets favicon resolves beside the page; the brand preview
+        # stays self-contained, so its mark rides as a data URI.
+        assert (ASSETS / "web/favicon.svg").is_file()
+        assert 'href="web/favicon.svg"' in assets_html
+        assert 'href="data:image/svg+xml;base64,' in brand_html[: brand_html.find("</head>")]
+
     def test_promo_readme_references_resolve(self) -> None:
         # promo/README.md is the page players land on from the root README:
         # its <object>, <source srcset> and markdown links must resolve
