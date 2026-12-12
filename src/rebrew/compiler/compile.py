@@ -1258,9 +1258,26 @@ class RemoteCompiles:
                 if os.read(descriptor, 1) != b"\n":
                     prefix = b"\n"
             data = prefix + line.encode("ascii")
-            if os.write(descriptor, data) != len(data):
-                # A begin line cut short (a full disk) must stop the call before it is sent.
-                raise OSError(f"the remote compile ledger took part of a line: {self.ledger}")
+            view = memoryview(data)
+            while view:
+                written = os.write(descriptor, view)
+                if written <= 0:
+                    # A begin line cut short (a full disk) must stop the call before it is sent.
+                    raise OSError(f"the remote compile ledger took part of a line: {self.ledger}")
+                view = view[written:]
+            # Durable before return: begin() precedes the billed call it names
+            # and record() settles it, so a power loss after the send must not
+            # drop either line and read a billed call as never begun. Same
+            # discipline as the GA run log's `_append_durable`. Best-effort
+            # only where the filesystem refuses fsync outright, matching
+            # `fsync_path`: a refused sync must not fail a call already sent.
+            try:
+                os.fsync(descriptor)
+            except OSError:
+                logging.getLogger(__name__).warning(
+                    "fsync of %s failed; remote compile ledger line may not be durable",
+                    self.ledger,
+                )
         finally:
             os.close(descriptor)
 

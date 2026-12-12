@@ -2462,6 +2462,49 @@ class TestCountedOnlyWhenStored:
         remote.record(call, outcome="verdict", wait_ms=10)
         assert remote.totals() == totals
 
+    def test_ledger_append_fsyncs_before_return(
+        self, tmp_path: Path, monkeypatch: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A begin/end line must reach disk before the call it names is sent.
+
+        ``begin`` precedes the billed remote call and ``record`` settles it;
+        without an fsync a power loss after the send drops both lines and the
+        billed call reads as never begun. Pin one fsync per append, and that
+        a refused fsync warns but neither fails the append nor drops the line
+        (the call was already sent; the totals still count it).
+        """
+        import logging as _logging
+        import os as _os
+
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        real_fsync = _os.fsync
+        syncs: list[int] = []
+
+        def counting_fsync(fd: int) -> None:
+            syncs.append(fd)
+            real_fsync(fd)
+
+        monkeypatch.setattr(_os, "fsync", counting_fsync)
+        call = remote.begin()
+        remote.record(call, outcome="verdict", wait_ms=3)
+        assert len(syncs) == 2
+        assert remote.totals()["count"] == 1
+
+        def refusing_fsync(fd: int) -> None:
+            raise OSError(22, "Invalid argument")
+
+        monkeypatch.setattr(_os, "fsync", refusing_fsync)
+        with caplog.at_level(_logging.WARNING, logger="rebrew.compiler.compile"):
+            call2 = remote.begin()
+            remote.record(call2, outcome="verdict", wait_ms=4)
+        assert remote.totals()["count"] == 2
+        lines = [r.getMessage() for r in caplog.records if r.levelno == _logging.WARNING]
+        assert any("may not be durable" in line for line in lines)
+
     def test_unusable_wait_ms_still_counts_the_call(self, tmp_path: Path) -> None:
         from rebrew.compiler.compile import RemoteCompiles
 

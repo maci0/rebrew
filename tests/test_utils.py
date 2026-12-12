@@ -2222,6 +2222,41 @@ class TestPreserveCorrupt:
         with pytest.raises(OSError, match="no free .corrupt slot"):
             preserve_corrupt(path)
 
+    def test_corrupt_preservation_fsyncs_file_and_parent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The salvage rename must be durable, not merely visible.
+
+        The ``.corrupt`` copy is the only surviving bytes of a store about
+        to be rebuilt; without fsyncing the file and its parent directory a
+        power loss after the rename can take both the live store and its
+        salvage. Pin both syncs, in order, around the rename.
+        """
+        import os as _os
+
+        from rebrew.utils import preserve_corrupt
+
+        path = tmp_path / "meta.toml"
+        path.write_text("broken", encoding="utf-8")
+        events: list[str] = []
+        real_fsync = _os.fsync
+
+        def recording_fsync(fd: int) -> None:
+            events.append("fsync")
+            real_fsync(fd)
+
+        monkeypatch.setattr(_os, "fsync", recording_fsync)
+        real_replace = Path.replace
+
+        def recording_replace(self: Path, target: Path) -> Path:
+            events.append("replace")
+            return real_replace(self, target)
+
+        monkeypatch.setattr(Path, "replace", recording_replace)
+        backup = preserve_corrupt(path)
+        assert backup.read_text(encoding="utf-8") == "broken"
+        assert events[:3] == ["fsync", "replace", "fsync"]
+
 
 def _assert_grandchild_killed(pidfile: Path) -> None:
     """Poll until the pid in *pidfile* is gone or a zombie; kill it on failure.

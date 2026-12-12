@@ -3374,7 +3374,14 @@ def preserve_corrupt(path: Path) -> Path:
                 f"cannot preserve corrupt store {path}: no free .corrupt slot "
                 f"after {_CORRUPT_SLOT_ATTEMPTS} attempts"
             )
+    # fsync the file, then rename, then fsync the parent directory: the
+    # salvage is the only copy of a store about to be rebuilt from scratch,
+    # so the rename (and the bytes behind it) must survive power loss, not
+    # merely be visible to the next reader. ``fsync_path`` warns on failure
+    # rather than suppressing it, matching ``_atomic_replace``.
+    fsync_path(path)
     Path(path).replace(backup)
+    fsync_path(path.parent)
     return backup
 
 
