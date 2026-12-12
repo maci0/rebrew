@@ -512,11 +512,8 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
 def junit_skip_counts(out_dir: Path) -> dict[str, int]:
     """Count ``skipped``/``xfail`` junit records by type, keyed ``"<record>:<type>"``.
 
-    A shard exiting 0 still covers a file whose every case skipped
-    (absent tool): the file node appears, so ``junit_problems`` passes
-    it, and the coverage floor reads green over tests that never
-    executed. The counts name that skip where the gate runs; unreadable
-    records are ``junit_problems``' failure, not a silent zero here.
+    Report skips and expected failures separately from executed testcases.
+    Unreadable records are checked by ``junit_problems``.
     """
     counts: dict[str, int] = {}
     for record in _shard_records(out_dir):
@@ -534,6 +531,28 @@ def junit_skip_counts(out_dir: Path) -> dict[str, int]:
     return counts
 
 
+# These integration files require capabilities the coverage runner does not provision.
+_OPTIONAL_TOOL_SKIPS = {
+    "tests/test_binsync_roundtrip.py": "REBREW_BINSYNC_PYTHON does not name a Python with binsync",
+    "tests/test_borland31_roundtrip.py": "vendored Turbo C++ 3.1 toolchain not present",
+    "tests/test_relative_includes.py": "rebrew/msvc:6.0-win32 image not built",
+    "tests/test_toolchain_roundtrip.py": "docker image not built",
+}
+
+
+def _optional_tool_skip(root: Path, path: Path, skipped: ET.Element) -> bool:
+    reason = _OPTIONAL_TOOL_SKIPS.get(path.relative_to(root).as_posix())
+    if reason is None or skipped.get("type") != "pytest.skip":
+        return False
+    message = skipped.get("message") or ""
+    if reason == "docker image not built":
+        return (
+            message.startswith("msvc-")
+            and " docker image not built (run `rebrew toolchain build " in message
+        )
+    return message.startswith(reason)
+
+
 def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]:
     """Proof each discovered file ran once: uncovered files and duplicates.
 
@@ -542,14 +561,15 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     would pass without it. Uncovered files, testcases repeated across shard
     records, and unreadable records all fail the gate. A testcase carrying
     a ``<skipped>`` child never executed its body, so it covers nothing:
-    a file whose every case skipped (absent tool) fails by name instead
-    of proving covered and letting the floor read green over tests that
-    never ran. A file with at least one executed case still proves
-    covered; its skipped cases are named by ``junit_skip_counts``.
+    a file whose every case skipped fails by name except for explicitly
+    named integration files that recorded their known missing-tool skips.
+    The coverage floor still measures only executed lines.
     """
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
+    optional: set[Path] = set()
+    unexpected_skips: set[Path] = set()
     resolved_cache: dict[str, Path | None] = {}
     known_files = _known_test_files(root)
     # A record naming a file this run never handed out is stale or another
@@ -605,12 +625,18 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
                         f"{record.name}: testcase {classname}::{name} ran from"
                         f" {path.relative_to(root)}, which this run never handed out"
                     )
-                elif case.find("skipped") is None:
-                    covered.add(path)
-            elif path is not None and case.find("skipped") is None:
+                    continue
+            if path is None:
+                continue
+            skipped = case.find("skipped")
+            if skipped is None:
                 covered.add(path)
+            elif _optional_tool_skip(root, path, skipped):
+                optional.add(path)
+            else:
+                unexpected_skips.add(path)
     for path in expected:
-        if path not in covered:
+        if path not in covered and (path not in optional or path in unexpected_skips):
             problems.append(f"no testcase ran from {path.relative_to(root)}")
     return problems
 

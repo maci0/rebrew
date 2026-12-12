@@ -2864,7 +2864,13 @@ class TestEntryHeadersFp:
         beside.write_text("int func(void){return 1;}\n", encoding="utf-8")
         seen: dict[str, list[str]] = {}
 
-        def capture(content: str, source_dir: str | None, include_dirs: list[str]) -> str:
+        def capture(
+            content: str,
+            source_dir: str | None,
+            include_dirs: list[str],
+            *,
+            flags_style: str | None,
+        ) -> str:
             seen["dirs"] = list(include_dirs)
             return "digest"
 
@@ -2878,6 +2884,21 @@ class TestEntryHeadersFp:
         assert str(shared.resolve()) in seen["dirs"]
         assert entry_headers_fp(cfg, beside, "") == "digest"
         assert str(shared.resolve()) not in seen["dirs"]
+
+    def test_header_style_follows_entry_toolchain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _make_cfg(tmp_path)
+        source = cfg.reversed_dir / "func.c"
+        source.write_text("int func(void){return 0;}\n", encoding="utf-8")
+        monkeypatch.setattr(type(cfg), "posix_style", True)
+        monkeypatch.setattr(
+            "rebrew.compiler.cache.header_dependency_hash",
+            lambda *args, flags_style: flags_style,
+        )
+
+        assert entry_headers_fp(cfg, source, "") == "posix"
+        assert entry_headers_fp(cfg, source, "", toolchain="msvc-6.0") == "msvc"
 
     def test_force_include_tracks_extensionless_files(self, tmp_path: Path) -> None:
         """Changing an extensionless forced include invalidates verification."""

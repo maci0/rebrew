@@ -981,7 +981,7 @@ def _disasm_extent(cfg: ProjectConfig, va: int) -> int | None:
     from rebrew.formats.binary_loader import function_extent_from_disasm
 
     try:
-        return function_extent_from_disasm(cfg.target_binary, va)
+        return function_extent_from_disasm(cfg.target_binary, va, arch=getattr(cfg, "arch", None))
     except Exception as exc:
         logging.getLogger(__name__).debug("extent failed for 0x%x: %s", va, exc)
         return None

@@ -570,43 +570,119 @@ def _include_dir_of(flag: str) -> str | None:
     return flag[2:].strip('"').strip("'")
 
 
-def resolve_include_flags(flags: list[str], src_parent: Path, cfg_root: Path) -> list[str]:
-    """Resolve relative /I include paths against src_parent then cfg_root.
+def _resolve_relative_flag_path(
+    raw: str, src_parent: Path, cfg_root: Path, *, want_dir: bool
+) -> str | None:
+    """Resolve relative *raw* against *src_parent* then *cfg_root*, or ``None``."""
+    stripped = raw.strip('"').strip("'")
+    if not stripped:
+        return None
+    p = Path(stripped)
+    if p.is_absolute():
+        return None
+    for base in (src_parent, cfg_root):
+        candidate = resolved_path(base / p)
+        if candidate.is_dir() if want_dir else candidate.is_file():
+            return str(candidate)
+    return None
 
-    The source file is copied into a Wine-compatible workdir, so relative /I
-    paths must be made absolute before passing to the compiler.
+
+def resolve_include_flags(flags: list[str], src_parent: Path, cfg_root: Path) -> list[str]:
+    """Resolve relative ``/I``, ``-I``, ``-isystem``, and ``-include`` paths.
+
+    The source file is copied into a staging workdir, so relative include
+    search directories and forced-include files must be made absolute against
+    *src_parent* then *cfg_root* before passing to the compiler.
     """
+    merged = list(_merged_include_tokens(flags))
     resolved: list[str] = []
-    for flag in _merged_include_tokens(flags):
+    i = 0
+    while i < len(merged):
+        flag = merged[i]
         inc_dir = _include_dir_of(flag)
-        # A bare /I with no path (e.g. a trailing or flag-adjacent token) is
-        # not an include dir - pass it through untouched (CL reports it).
-        if not inc_dir:
-            resolved.append(flag)
+        if inc_dir:
+            found = _resolve_relative_flag_path(inc_dir, src_parent, cfg_root, want_dir=True)
+            resolved.append(f"{flag[:2]}{found}" if found is not None else flag)
+            i += 1
             continue
-        p = Path(inc_dir)
-        if not p.is_absolute():
-            from_src = resolved_path(src_parent / p)
-            if from_src.is_dir():
-                flag = f"{flag[:2]}{from_src}"
-            else:
-                from_root = resolved_path(cfg_root / p)
-                if from_root.is_dir():
-                    flag = f"{flag[:2]}{from_root}"
+        if flag == "-isystem":
+            nxt = merged[i + 1] if i + 1 < len(merged) else None
+            if nxt is not None and not nxt.startswith("-"):
+                found = _resolve_relative_flag_path(nxt, src_parent, cfg_root, want_dir=True)
+                resolved.append(flag)
+                resolved.append(found if found is not None else nxt)
+                i += 2
+                continue
+            resolved.append(flag)
+            i += 1
+            continue
+        if flag.startswith("-isystem") and len(flag) > len("-isystem"):
+            rest = flag[len("-isystem") :]
+            found = _resolve_relative_flag_path(rest, src_parent, cfg_root, want_dir=True)
+            resolved.append(f"-isystem{found}" if found is not None else flag)
+            i += 1
+            continue
+        if flag in ("-include", "--include"):
+            nxt = merged[i + 1] if i + 1 < len(merged) else None
+            if nxt is not None and not nxt.startswith("-"):
+                found = _resolve_relative_flag_path(nxt, src_parent, cfg_root, want_dir=False)
+                resolved.append(flag)
+                resolved.append(found if found is not None else nxt)
+                i += 2
+                continue
+            resolved.append(flag)
+            i += 1
+            continue
+        if flag.startswith(("-include=", "--include=")):
+            prefix, rest = flag.split("=", 1)
+            found = _resolve_relative_flag_path(rest, src_parent, cfg_root, want_dir=False)
+            resolved.append(f"{prefix}={found}" if found is not None else flag)
+            i += 1
+            continue
         resolved.append(flag)
+        i += 1
     return resolved
 
 
-def extract_include_dirs(flags: list[str]) -> list[str]:
-    """Return the include dirs named by ``/I``/``-I`` flags, in order.
+def extract_include_dirs(flags: list[str], *, tail: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Return the include dirs named by ``/I``/``-I``/``-isystem`` flags in compiler search order.
 
-    Handles the attached (``/Ipath``) and two-token (``/I path``) forms.
-    *flags* must already be include-resolved (see :func:`resolve_include_flags`)
-    so relative paths are absolute.  These dirs participate in the compile
-    cache key's header-dependency resolution: a dir only reachable through a
-    flag's ``/I`` would otherwise have its headers untracked.
+    Handles the attached (``/Ipath``, ``-isystempath``) and two-token
+    (``/I path``, ``-isystem path``) forms. *flags* must already be
+    include-resolved (see :func:`resolve_include_flags`) so relative paths are
+    absolute.  These dirs participate in the compile cache key's
+    header-dependency resolution: a dir only reachable through a flag's ``/I``
+    or ``-isystem`` would otherwise have its headers untracked.
     """
-    return [inc_dir for flag in _merged_include_tokens(flags) if (inc_dir := _include_dir_of(flag))]
+    merged = list(_merged_include_tokens(flags))
+    dirs: list[str] = []
+    system_dirs: list[str] = []
+    i = 0
+    while i < len(merged):
+        flag = merged[i]
+        if inc_dir := _include_dir_of(flag):
+            dirs.append(inc_dir)
+            i += 1
+            continue
+        if flag == "-isystem":
+            nxt = merged[i + 1] if i + 1 < len(merged) else None
+            if nxt is not None and not nxt.startswith("-"):
+                stripped = nxt.strip('"').strip("'")
+                if stripped:
+                    system_dirs.append(stripped)
+                i += 2
+                continue
+            i += 1
+            continue
+        if flag.startswith("-isystem") and len(flag) > len("-isystem"):
+            stripped = flag[len("-isystem") :].strip('"').strip("'")
+            if stripped:
+                system_dirs.append(stripped)
+            i += 1
+            continue
+        i += 1
+    system_paths = set(system_dirs)
+    return [*(path for path in (*dirs, *tail) if path not in system_paths), *system_dirs]
 
 
 # ``(spelling, mtime_ns, size, ino)`` -> vendored verdict, plus the resolved
@@ -697,30 +773,60 @@ def _docker_include_rewrite(
     seen_mounts: set[str] = set()
     out: list[str] = []
     resolved_workdir = resolved_path(workdir)
-    for flag in flags:
+
+    def _rewrite_path(raw: str, *, is_file: bool = False) -> str:
+        d = raw.strip('"').strip("'")
+        resolved_p = resolved_path(Path(d))
+        try:
+            rel = resolved_p.relative_to(resolved_workdir)
+            return rel.as_posix()
+        except ValueError:
+            mount_target = resolved_p.parent if is_file else resolved_p
+            host = str(mount_target)
+            host_path = Path(host)
+            if roots and not any(
+                host_path == root or host_path.is_relative_to(root) for root in roots
+            ):
+                # Flag stays so the compiler reports a missing include;
+                # do not bind-mount arbitrary host paths.
+                return raw
+            if host not in seen_mounts:
+                seen_mounts.add(host)
+                mounts.append((host, host))
+            return raw
+
+    i = 0
+    while i < len(flags):
+        flag = flags[i]
         if flag.startswith(("/I", "-I")) and len(flag) > 2:
-            d = flag[2:].strip('"').strip("'")
-            p = Path(d)
-            resolved_p = resolved_path(p)
-            try:
-                rel = resolved_p.relative_to(resolved_workdir)
-                out.append(flag[:2] + rel.as_posix())
-            except ValueError:
-                host = str(resolved_p)
-                host_path = Path(host)
-                if roots and not any(
-                    host_path == root or host_path.is_relative_to(root) for root in roots
-                ):
-                    # Flag stays so the compiler reports a missing include;
-                    # do not bind-mount arbitrary host paths.
-                    out.append(flag)
-                    continue
-                if host not in seen_mounts:
-                    seen_mounts.add(host)
-                    mounts.append((host, host))
-                out.append(flag)
+            rewritten = _rewrite_path(flag[2:])
+            out.append(flag[:2] + rewritten if rewritten != flag[2:] else flag)
+            i += 1
+        elif flag == "-isystem" and i + 1 < len(flags) and not flags[i + 1].startswith("-"):
+            out.append(flag)
+            out.append(_rewrite_path(flags[i + 1]))
+            i += 2
+        elif flag.startswith("-isystem") and len(flag) > len("-isystem"):
+            rest = flag[len("-isystem") :]
+            rewritten = _rewrite_path(rest)
+            out.append(f"-isystem{rewritten}" if rewritten != rest else flag)
+            i += 1
+        elif (
+            flag in ("-include", "--include")
+            and i + 1 < len(flags)
+            and not flags[i + 1].startswith("-")
+        ):
+            out.append(flag)
+            out.append(_rewrite_path(flags[i + 1], is_file=True))
+            i += 2
+        elif flag.startswith(("-include=", "--include=")):
+            prefix, rest = flag.split("=", 1)
+            rewritten = _rewrite_path(rest, is_file=True)
+            out.append(f"{prefix}={rewritten}" if rewritten != rest else flag)
+            i += 1
         else:
             out.append(flag)
+            i += 1
     return out, mounts
 
 
@@ -1588,16 +1694,58 @@ def remote_include_bundle(
         if _within((resolved_d := resolved_path(Path(d))), root)
         and not resolved_d.is_relative_to(toolchain_dir)
     ]
-    search = [*lead, *extract_include_dirs(flags), *tail]
+    search = [*lead, *extract_include_dirs(flags, tail=tail)]
     anchor = next(
         (resolved_lead for d in lead if _within((resolved_lead := resolved_path(Path(d))), root)),
         root,
     )
     msvc = spec is None or spec.flags_style == "msvc"
+
+    def spelled(path: str) -> str | None:
+        original = Path(path)
+        if not original.is_absolute():
+            return None
+        resolved = original.resolve()
+        if not _within(resolved, root):
+            return None
+        return Path(os.path.relpath(resolved, anchor)).as_posix()
+
+    prefix = "/I" if msvc else "-I"
+    rewritten = [prefix + d for d in map(spelled, lead) if d is not None]
+    forced: list[str] = []
+    flags_changed = False
+    tokens = iter(_merged_include_tokens(flags))
+    for flag in tokens:
+        option, separator, operand = flag, "", ""
+        if flag in ("-isystem", "-include", "--include"):
+            operand = next(tokens, "")
+            separator = " "
+        elif flag.startswith(("-include=", "--include=")):
+            option, separator, operand = flag.partition("=")
+        elif flag.startswith("-isystem"):
+            option, operand = "-isystem", flag[len("-isystem") :]
+        elif path := _include_dir_of(flag):
+            option, operand = flag[:2], path
+        path = operand.strip('"').strip("'")
+        relative = spelled(path) if path else None
+        is_forced = option in ("-include", "--include")
+        if is_forced:
+            if not path or any(ch in path for ch in '"\r\n'):
+                raise RecompileError("has an invalid forced include", kind="validation")
+            if Path(path).is_absolute() and relative is None:
+                raise RecompileError(f"reads {path}, outside the project root", kind="validation")
+            forced.append(f'#include "{path}"')
+        flags_changed |= relative is not None and (is_forced or option == "-isystem")
+        if separator == " ":
+            rewritten.extend((option, relative or operand))
+        else:
+            rewritten.append(flag if relative is None else f"{option}{separator}{relative}")
+    rewritten += [prefix + d for d in map(spelled, tail) if d is not None]
+
     contents: dict[str, bytes] = {}
     try:
         headers, computed, _stats, _consistent = scan_include_closure(
-            source_text,
+            "\n".join([*forced, source_text]) if forced else source_text,
             str(anchor),
             tuple(dict.fromkeys(search)),
             contents=contents,
@@ -1612,9 +1760,9 @@ def remote_include_bundle(
             "computes an #include (a macro names the header), which a bundle cannot resolve",
             kind="validation",
         )
-    if not headers:
+    if not headers and not flags_changed:
         return None
-    if spec is not None and spec.effective_arg_style == "dos":
+    if headers and spec is not None and spec.effective_arg_style == "dos":
         raise RecompileError(
             f"reads project headers, and the {spec.name} wrapper stages its own include tree",
             kind="validation",
@@ -1636,19 +1784,6 @@ def remote_include_bundle(
                 f"reads {name}, which is not UTF-8 text", kind="validation"
             ) from None
 
-    def spelled(directory: str) -> str | None:
-        resolved = Path(directory).resolve()
-        if not Path(directory).is_absolute() or not _within(resolved, root):
-            return None
-        return Path(os.path.relpath(resolved, anchor)).as_posix()
-
-    prefix = "/I" if msvc else "-I"
-    rewritten: list[str] = [prefix + d for d in map(spelled, lead) if d is not None]
-    for flag in _merged_include_tokens(flags):
-        directory = _include_dir_of(flag)
-        relative = spelled(directory) if directory else None
-        rewritten.append(flag if relative is None else flag[:2] + relative)
-    rewritten += [prefix + d for d in map(spelled, tail) if d is not None]
     return RemoteBundle(
         source_dir="" if anchor == root else anchor.relative_to(root).as_posix(),
         includes=includes,
@@ -2128,7 +2263,7 @@ def _cache_key_for(
     # the header it hashes for a name is the one the compiler opens and the
     # one a remote include bundle ships.
     lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs)
-    include_dirs = list(dict.fromkeys([*lead, *extract_include_dirs(all_flags), *tail]))
+    include_dirs = list(dict.fromkeys([*lead, *extract_include_dirs(all_flags, tail=tail)]))
     return compile_cache_key(
         source_content=source_content,
         source_filename=src_name,
@@ -2137,6 +2272,7 @@ def _cache_key_for(
         toolchain_id=toolchain_id,
         source_ext=source_ext,
         source_dir=str(src_parent),
+        flags_style=spec.flags_style if spec is not None else None,
     )
 
 

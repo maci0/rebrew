@@ -1104,6 +1104,33 @@ class TestIncludePathResolution:
                 f"#include <{name}>\n", None, (str(tmp_path),), msvc_include_parents=True
             )
 
+    def test_posix_rooted_include_allowed_for_posix_flags_style(self, tmp_path: Path) -> None:
+        hdr = tmp_path / "conf.h"
+        hdr.write_text("#define ENABLED 1\n")
+        source = f'#include "{hdr}"\nint f(void) {{ return ENABLED; }}\n'
+
+        h1 = header_dependency_hash(source, str(tmp_path), [str(tmp_path)], flags_style="posix")
+        assert h1
+        k1 = cache_module.compile_cache_key(
+            source_content=source,
+            source_filename="unit.c",
+            cflags=[f"-I{tmp_path}", "-include", str(hdr)],
+            include_dirs=[str(tmp_path)],
+            toolchain_id="native:gcc@abc",
+            source_dir=str(tmp_path),
+            flags_style="posix",
+        )
+        assert len(k1) == 64
+
+        # Editing the rooted header invalidates the POSIX dependency hash.
+        hdr.write_text("#define ENABLED 2\n")
+        h2 = header_dependency_hash(source, str(tmp_path), [str(tmp_path)], flags_style="posix")
+        assert h2 != h1
+
+        # MSVC flags_style still rejects the same rooted include (and is not poisoned by POSIX memo).
+        with pytest.raises(ValueError, match="MSVC include"):
+            header_dependency_hash(source, str(tmp_path), [str(tmp_path)], flags_style="msvc")
+
     def test_cache_tracks_msvc_backslash_header(self, tmp_path: Path) -> None:
         (tmp_path / "sub").mkdir()
         header = tmp_path / "sub" / "header.h"

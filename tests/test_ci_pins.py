@@ -3557,21 +3557,16 @@ class TestCiPins:
         ):
             assert knob in recipe, knob
 
-    def test_package_populate_step_is_offline_and_scrubbed(self) -> None:
-        """The cache-populate step could reach live PyPI past the lock.
-
-        `ci_uv_sync.sh` scrubs only its own process, so the bare
-        `uv pip install -r build-constraints.txt` that followed ran with
-        the caller's index/constraint/cache environment and no
-        `--offline`: an ambient UV_INDEX_URL or uv.toml, or a cache miss,
-        silently fetched from live PyPI in a step named "offline".
-        `--require-hashes` pinned the bytes but not the source.
-        """
+    def test_package_populate_step_seeds_pinned_backend_then_proves_offline_install(self) -> None:
+        """A cold runtime cache needs the build backend before offline packaging."""
         job = _ci_yml()["jobs"]["package"]
         step = next(s for s in job["steps"] if s["name"] == "Populate the offline packaging cache")
         run = step["run"]
-        assert "uv pip install --offline --python .venv/bin/python --require-hashes" in run
-        assert "export UV_NO_CONFIG=1" in run
+        assert "backend=(--default-index https://pypi.org/simple --python .venv/bin/python" in run
+        assert "--require-hashes -r build-constraints.txt)" in run
+        seed = 'uv pip install "${backend[@]}"'
+        offline = 'uv pip install --offline --reinstall "${backend[@]}"'
+        assert run.index("export UV_NO_CONFIG=1") < run.index(seed) < run.index(offline)
         assert "unset UV_INDEX_URL" in run
         assert "UV_BUILD_CONSTRAINT" in run
 
@@ -3664,6 +3659,11 @@ class TestCiPins:
         for target in ("sdist-check:", "sbom:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, target
+            if target == "sdist-check:":
+                compare_line = next(
+                    line for line in recipe.splitlines() if "tools/check_sdist_wheel.py" in line
+                )
+                assert "env -u UV_PYTHON_INSTALL_DIR" in compare_line
 
     def test_artifact_recipes_drop_ambient_compiler_flags(self) -> None:
         """`sdist-check`/`sbom`/`smoke-wheel` uv lines dropped CPATH/CFLAGS.
@@ -4438,6 +4438,7 @@ class TestCiPins:
         # describes bytes the shipped archives do not have.
         assert 'echo "python-zlib=$$zlib_ver"' in text
         assert "rec python-zlib" in text
+        assert "env -u UV_PYTHON_INSTALL_DIR uv python find --managed-python --offline" in text
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
         text = _makefile_text()
@@ -4683,7 +4684,11 @@ class TestCiPins:
         pushing.
         """
         wheel = self._fake_dist_tree(tmp_path)
-        run_env = {**os.environ, "SOURCE_DATE_EPOCH": "0"}
+        run_env = {
+            **os.environ,
+            "SOURCE_DATE_EPOCH": "0",
+            "UV_PYTHON_INSTALL_DIR": str(tmp_path / "unused-python-cache"),
+        }
 
         def verify() -> subprocess.CompletedProcess[str]:
             return subprocess.run(

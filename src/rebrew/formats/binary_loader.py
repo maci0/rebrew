@@ -1239,18 +1239,32 @@ def extract_bytes_many(binary_path: Path, requests: list[tuple[int, int]]) -> li
 
 @overload
 def function_extent_from_disasm(
-    binary_path: Path | str, va: int, max_size: int = 65536
+    binary_path: Path | str,
+    va: int,
+    max_size: int = 65536,
+    *,
+    arch: str | None = None,
 ) -> int | None: ...
 
 
 @overload
 def function_extent_from_disasm(
-    binary_path: Path | str, va: int, max_size: int = 65536, *, with_kind: Literal[True]
+    binary_path: Path | str,
+    va: int,
+    max_size: int = 65536,
+    *,
+    with_kind: Literal[True],
+    arch: str | None = None,
 ) -> tuple[int, str] | None: ...
 
 
 def function_extent_from_disasm(
-    binary_path: Path | str, va: int, max_size: int = 65536, *, with_kind: bool = False
+    binary_path: Path | str,
+    va: int,
+    max_size: int = 65536,
+    *,
+    with_kind: bool = False,
+    arch: str | None = None,
 ) -> int | tuple[int, str] | None:
     """Disassembly-derived function extent (size in bytes), or ``None``.
 
@@ -1289,7 +1303,13 @@ def function_extent_from_disasm(
         return None
     try:
         info = load_binary(path)
-        data = extract_bytes_at_va(info, va, max_size, trim_padding=False)
+        effective_arch = arch if arch in ("arm32-thumb", "thumb") else info.arch
+        if effective_arch != info.arch:
+            info = replace(info, arch=effective_arch)
+        read_va = (
+            va & ~1 if effective_arch in ("arm32", "arm32-thumb", "thumb") and (va & 1) else va
+        )
+        data = extract_bytes_at_va(info, read_va, max_size, trim_padding=False)
         if not data:
             return None
     except Exception:
@@ -1380,11 +1400,18 @@ def function_extent_from_bytes(
 
     arch = getattr(info, "arch", "") or ""
     cs_arch, mode = capstone_config_for(info)
+    is_thumb = arch in ("arm32-thumb", "thumb")
+    if arch in ("arm32", "arm32-thumb", "thumb") and (va & 1):
+        va &= ~1
+        mode = (mode & ~capstone.CS_MODE_ARM) | capstone.CS_MODE_THUMB
+        is_thumb = True
     total_len = len(data)
     if total_len == 0:
         return None
     is_x86 = cs_arch == capstone.CS_ARCH_X86
-    is_fixed_width = arch.startswith(("mips", "ppc")) or arch in ("arm32", "arm64", "sh2")
+    is_fixed_width = (
+        arch.startswith(("mips", "ppc")) or arch in ("arm32", "arm64", "sh2")
+    ) and not is_thumb
     fixed_step = 2 if arch == "sh2" else 4
     mv = memoryview(data)
 
@@ -1424,9 +1451,11 @@ def function_extent_from_bytes(
                                 return None
                             forward_target = max(forward_target, target)
                 is_return = mnem in rets
-                if arch == "arm32":
-                    is_return = (mnem == "bx" and op_str == "lr") or (
-                        mnem == "pop" and "pc" in op_str
+                if arch in ("arm32", "arm32-thumb", "thumb"):
+                    is_return = (
+                        (mnem == "bx" and op_str == "lr")
+                        or (mnem in ("pop", "pop.w") and "pc" in op_str)
+                        or (mnem in ("ldr", "ldr.w") and op_str.startswith("pc, [sp]"))
                     )
                 if is_return and insn_addr >= forward_target:
                     # Keep the delay-slot instruction (may restore the stack
@@ -1485,9 +1514,9 @@ def function_extent_from_bytes(
         md = capstone_handle(cs_arch, mode, detail=False, skipdata=True)
         return _walk(md, {"blr"}, {"b", "bctr"})
 
-    if arch == "arm32":
+    if arch in ("arm32", "arm32-thumb", "thumb"):
         md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
-        return _walk(md, {"bx"}, {"b", "bx"})
+        return _walk(md, {"bx"}, {"b", "b.w", "bx"})
 
     if arch == "sh2":
         md = capstone_handle(cs_arch, mode, detail=False, skipdata=False)
@@ -1877,7 +1906,7 @@ def endian_mode_bits(arch: str, endian: str = "") -> int:
         if endian == "little":
             return 0
         return int(capstone.CS_MODE_BIG_ENDIAN)
-    if arch in ("arm32", "arm64") and endian == "big":
+    if arch in ("arm32", "arm32-thumb", "thumb", "arm64") and endian == "big":
         return int(capstone.CS_MODE_BIG_ENDIAN)
     return 0
 
@@ -1935,6 +1964,8 @@ def capstone_config_for(info: BinaryInfo) -> tuple[int, int]:
         return capstone.CS_ARCH_PPC, base | bits
     if arch == "arm32":
         return capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM | bits
+    if arch in ("arm32-thumb", "thumb"):
+        return capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB | bits
     if arch == "arm64":
         return capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM | bits
     if arch == "xtensa":

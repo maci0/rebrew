@@ -63,6 +63,8 @@ _COFF_MACHINE_BY_ARCH: dict[str, int] = {
     "x86_32": 0x014C,
     "x86_64": 0x8664,
     "arm32": 0x01C0,
+    "arm32-thumb": 0x01C4,
+    "thumb": 0x01C4,
     "mips32": 0x0166,
     "ppc32": 0x01F0,
 }
@@ -70,6 +72,8 @@ _ELF_MACHINE_BY_ARCH: dict[str, int] = {
     "x86_32": 3,
     "x86_64": 62,
     "arm32": 40,
+    "arm32-thumb": 40,
+    "thumb": 40,
     "arm64": 183,
     "mips32": 8,
     "mips64": 8,

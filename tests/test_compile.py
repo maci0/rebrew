@@ -2257,7 +2257,7 @@ class TestBatchCacheParity:
 
         monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
         image_id = "sha256:" + "ab" * 32
-        spec = SimpleNamespace(name="msvc-6.0", image="rebrew/msvc:6.0-win32")
+        spec = SimpleNamespace(name="msvc-6.0", image="rebrew/msvc:6.0-win32", flags_style="msvc")
         cfg = SimpleNamespace(
             root=tmp_path, compiler_includes=tmp_path, compiler_command="CL.EXE", compiler_runner=""
         )

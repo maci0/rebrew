@@ -700,6 +700,8 @@ ARCH_FAMILIES: dict[str, str] = {
     "x86_32": "x86",
     "x86_64": "x64",
     "arm32": "arm",
+    "arm32-thumb": "arm",
+    "thumb": "arm",
     "arm64": "arm64",
     "mips32": "mips",
     "mips64": "mips",
@@ -950,6 +952,8 @@ _ARCH_STRIDE: dict[str, int] = {
     "mips32": 4,
     "mips64": 4,
     "arm32": 4,
+    "arm32-thumb": 2,
+    "thumb": 2,
     "arm64": 4,
     "ppc32": 4,
     "ppc64": 4,
@@ -1159,10 +1163,11 @@ def _find_func_size_uncached(
         is_mips = arch.startswith("mips")
         is_ppc = arch.startswith("ppc")
         is_arm32 = arch == "arm32"
+        is_thumb = arch in ("arm32-thumb", "thumb")
         is_arm64 = arch == "arm64"
         is_sh2 = arch == "sh2"
         is_fixed_width = is_mips or is_ppc or is_arm32 or is_arm64 or is_sh2
-        is_x86 = not is_fixed_width
+        is_x86 = not (is_fixed_width or is_thumb)
         x86_stops = _X86_STOPS
         for chunk_limit in (128, 512, max_scan):
             chunk_end = min(offset + chunk_limit, scan_end)
@@ -1185,11 +1190,12 @@ def _find_func_size_uncached(
                     # Return jumps carry a delay slot belonging to the function.
                     if mnemonic in ("j", "jr"):
                         return min(insn_addr - offset + insn_size + 4, max_scan)
-                elif is_arm32:
+                elif is_arm32 or is_thumb:
                     if (
-                        (mnemonic == "pop" and "pc" in operands)
+                        (mnemonic in ("pop", "pop.w") and "pc" in operands)
+                        or (mnemonic in ("ldr", "ldr.w") and operands.startswith("pc, [sp]"))
                         or (mnemonic == "bx" and "lr" in operands)
-                        or mnemonic == "b"
+                        or mnemonic in ("b", "b.w")
                     ):
                         return insn_addr - offset + insn_size
                 elif is_arm64:

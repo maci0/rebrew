@@ -121,6 +121,109 @@ class TestResolveIncludeFlags:
         out = resolve_include_flags(["/I", "/O2"], tmp_path, tmp_path)
         assert out == ["/I/O2"]
 
+    def test_isystem_two_token_and_attached_relative_paths(self, tmp_path: Path) -> None:
+        from rebrew.compiler.compile import extract_include_dirs
+
+        src_parent = tmp_path / "src"
+        src_parent.mkdir()
+        sys_src = src_parent / "sys_inc"
+        sys_src.mkdir()
+        sys_root = tmp_path / "root_sys"
+        sys_root.mkdir()
+
+        out = resolve_include_flags(
+            ["-isystem", "sys_inc", "-isystemroot_sys", "-isystem", "missing_dir"],
+            src_parent,
+            tmp_path,
+        )
+        assert out == [
+            "-isystem",
+            str(sys_src.resolve()),
+            f"-isystem{sys_root.resolve()}",
+            "-isystem",
+            "missing_dir",
+        ]
+        assert extract_include_dirs(out) == [
+            str(sys_src.resolve()),
+            str(sys_root.resolve()),
+            "missing_dir",
+        ]
+        assert extract_include_dirs(
+            [*out, "-Iuser", f"-I{sys_root.resolve()}"], tail=["configured"]
+        ) == ["user", "configured", str(sys_src.resolve()), str(sys_root.resolve()), "missing_dir"]
+
+    def test_include_forced_header_relative_paths(self, tmp_path: Path) -> None:
+        src_parent = tmp_path / "src"
+        src_parent.mkdir()
+        local_hdr = src_parent / "local.h"
+        local_hdr.write_text("#define LOCAL 1\n")
+        root_hdr = tmp_path / "generated" / "conf.h"
+        root_hdr.parent.mkdir(parents=True)
+        root_hdr.write_text("#define CONF 1\n")
+
+        out = resolve_include_flags(
+            [
+                "-include",
+                "local.h",
+                "-include",
+                "generated/conf.h",
+                "--include=generated/conf.h",
+                "-include",
+                "search_on_path.h",
+                "-include-pch",
+                "precompiled.pch",
+            ],
+            src_parent,
+            tmp_path,
+        )
+        assert out == [
+            "-include",
+            str(local_hdr.resolve()),
+            "-include",
+            str(root_hdr.resolve()),
+            f"--include={root_hdr.resolve()}",
+            "-include",
+            "search_on_path.h",
+            "-include-pch",
+            "precompiled.pch",
+        ]
+
+    def test_docker_include_rewrite_handles_isystem_and_include(self, tmp_path: Path) -> None:
+        from rebrew.compiler.compile import _docker_include_rewrite
+
+        work = tmp_path / "work"
+        work.mkdir()
+        in_work_dir = work / "sys"
+        in_work_dir.mkdir()
+        proj_inc = tmp_path / "ext_sys"
+        proj_inc.mkdir()
+        proj_hdr = tmp_path / "gen" / "conf.h"
+        proj_hdr.parent.mkdir()
+        proj_hdr.write_text("")
+
+        flags, mounts = _docker_include_rewrite(
+            [
+                "-isystem",
+                str(in_work_dir),
+                "-isystem",
+                str(proj_inc),
+                "-include",
+                str(proj_hdr),
+            ],
+            work,
+            allowed_roots=[tmp_path, work],
+        )
+        assert flags == [
+            "-isystem",
+            "sys",
+            "-isystem",
+            str(proj_inc),
+            "-include",
+            str(proj_hdr),
+        ]
+        assert (str(proj_inc.resolve()), str(proj_inc.resolve())) in mounts
+        assert (str(proj_hdr.parent.resolve()), str(proj_hdr.parent.resolve())) in mounts
+
 
 class TestResolveCompilerEnv:
     def test_resolves_paths(self, tmp_path: Path, monkeypatch) -> None:

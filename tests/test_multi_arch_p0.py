@@ -220,6 +220,100 @@ class TestExtentWalker:
         insns = list(capstone.Cs(_arch, mode).disasm(bytes.fromhex("e3a00001"), 0))
         assert [(insn.mnemonic, insn.op_str) for insn in insns] == [("mov", "r0, #1")]
 
+    @pytest.mark.parametrize("arch", ["arm32-thumb", "thumb"])
+    def test_thumb_presets_and_capstone_config(self, tmp_path: Path, arch: str) -> None:
+        import capstone
+
+        from rebrew.config import ARCH_PRESETS, ProjectConfig
+        from rebrew.formats.binary_loader import capstone_config_for
+
+        assert ARCH_PRESETS[arch]["capstone_arch"] == "CS_ARCH_ARM"
+        assert ARCH_PRESETS[arch]["capstone_mode"] == "CS_MODE_THUMB"
+        assert ARCH_PRESETS[arch]["pointer_size"] == 4
+
+        cs_arch, mode = capstone_config_for(
+            SimpleNamespace(arch=arch, endian="little", format="elf")
+        )
+        assert cs_arch == capstone.CS_ARCH_ARM
+        assert mode == capstone.CS_MODE_THUMB
+
+        cs_arch_be, mode_be = capstone_config_for(
+            SimpleNamespace(arch=arch, endian="big", format="elf")
+        )
+        assert cs_arch_be == capstone.CS_ARCH_ARM
+        assert mode_be == (capstone.CS_MODE_THUMB | capstone.CS_MODE_BIG_ENDIAN)
+
+        cfg = ProjectConfig(root=tmp_path, arch=arch)
+        assert cfg.capstone_arch == capstone.CS_ARCH_ARM
+        assert cfg.capstone_mode == capstone.CS_MODE_THUMB
+
+    @pytest.mark.parametrize(
+        ("arch", "va"),
+        [
+            ("arm32-thumb", 0x41B2D8C6),
+            ("thumb", 0x41B2D8C6),
+            ("arm32", 0x41B2D8C7),  # odd VA bit 0 selects Thumb interworking mode
+        ],
+    )
+    def test_thumb2_extent_pop_pc_and_ldr_pc_sp(self, arch: str, va: int) -> None:
+        from rebrew.formats.binary_loader import function_extent_from_bytes
+
+        # push {r4, lr}; movs r4, #1; ldr r3, [r1]; lsls r4, r0;
+        # bic.w r3, r3, r4; lsls r2, r0; orrs r3, r2; str r3, [r1]; pop {r4, pc}
+        can_clk_control = bytes.fromhex("10b501240b68844023ea0403824013430b6010bd")
+        info = SimpleNamespace(arch=arch, endian="little", format="elf")
+        assert function_extent_from_bytes(info, can_clk_control, va, with_kind=True) == (20, "ret")
+
+        # ldr r3, [pc, #0x18]; push {r0-r2, lr}; ...; add sp, #0xc; ldr pc, [sp], #4; nop
+        ldr_pc_func = bytes.fromhex("064b07b53f210093012305481a461cf032fc002003b05df804fb00bf")
+        assert function_extent_from_bytes(info, ldr_pc_func, va, with_kind=True) == (26, "ret")
+
+    def test_thumb_extent_from_disasm_arch_override(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.formats.binary_loader as bl
+        from rebrew.formats.binary_model import BinaryInfo
+
+        raw = bytes.fromhex("10b501240b68844023ea0403824013430b6010bd")
+        bin_path = tmp_path / "optee.elf"
+        bin_path.write_bytes(raw)
+        # ELF EM_ARM reports arch="arm32"; passing arch="arm32-thumb" switches to Thumb mode.
+        info = BinaryInfo(path=bin_path, format="elf", arch="arm32", endian="little")
+        monkeypatch.setattr(bl, "load_binary", lambda _p: info)
+        monkeypatch.setattr(bl, "extract_bytes_at_va", lambda _info, _va, _size, **_kw: raw)
+        assert bl.function_extent_from_disasm(bin_path, 0x41B2D8C6, arch="arm32-thumb") == 20
+        assert bl.function_extent_from_disasm(bin_path, 0x41B2D8C7) == 20
+
+    def test_asm_hex_view_decodes_thumb2_for_preset_and_odd_va(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.formats.binary_loader as bl
+        from rebrew.binary.asm import _hex_view
+        from rebrew.config import ProjectConfig
+
+        raw = bytes.fromhex("10b501240b68844023ea0403824013430b6010bd")
+        bin_path = tmp_path / "optee.elf"
+        bin_path.write_bytes(raw)
+        monkeypatch.setattr(bl, "load_binary", lambda _p: (_ for _ in ()).throw(ValueError("stub")))
+        monkeypatch.setattr(bl, "extract_raw_bytes", lambda _p, _va, _sz: raw)
+
+        for arch, va in (("arm32-thumb", 0x41B2D8C6), ("arm32", 0x41B2D8C7)):
+            cfg = ProjectConfig(
+                root=tmp_path, arch=arch, target_binary=bin_path, binary_format="elf"
+            )
+            view = _hex_view(
+                cfg,
+                va,
+                len(raw),
+                annotate=False,
+                resolve_imports=False,
+                resolve_strings=False,
+                pattern_hints=False,
+                json_output=True,
+            )
+            mnems = [insn.mnemonic for insn in view.insn_list]
+            assert mnems == ["push", "movs", "ldr", "lsls", "bic.w", "lsls", "orrs", "str", "pop"]
+
     def test_little_endian_mips_image_clears_the_default(self, tmp_path: Path) -> None:
         import capstone
 
