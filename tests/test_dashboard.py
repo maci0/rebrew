@@ -6268,6 +6268,31 @@ class TestConnectionCap:
             with pytest.raises(TimeoutError):
                 first.recv(1)
 
+    def test_refusing_connection_carries_a_trace_id(
+        self, dashboard: Dashboard, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An over-cap refusal mints no handler thread, so nothing else opens
+        its span: without one its warning reads ``trace_id=-`` and the
+        saturation line an operator pages on joins no trace. Twin of the ops
+        server's refusal: one ``/unknown`` server span carrying the request id.
+        """
+        import socket
+
+        _Handler.reset_served_totals()
+        with self._server(dashboard, 0, monkeypatch) as server:
+
+            class _FakeSocket(socket.socket):
+                def sendall(self, data: bytes) -> None:
+                    pass
+
+            with caplog.at_level(logging.WARNING, logger="rebrew.coverage.dashboard"):
+                server.process_request(_FakeSocket(), ("127.0.0.1", 0))
+            messages = [record.getMessage() for record in caplog.records]
+            assert messages
+            assert "refusing connection trace_id=" in messages[0]
+            assert not messages[0].endswith("trace_id=-")
+            assert "trace_id=-:" not in messages[0]
+
     def test_a_refused_connection_counts_as_a_server_error(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:

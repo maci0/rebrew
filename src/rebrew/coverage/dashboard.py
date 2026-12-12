@@ -2965,14 +2965,27 @@ class _DashboardServer(ThreadingHTTPServer):
             # personal data the request id and trace id already replace.
             with _Handler._stats_lock:
                 _Handler._busy_refusals += 1
-            log.warning(
-                "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
-                request_id,
-                _trace_id(),
-                active,
-                self._max_active_connections,
-            )
-            _send_over_capacity(request, request_id, active, self._max_active_connections)
+            # One KIND_SERVER span (``/unknown``: no handler parsed the
+            # request line, so no route is trusted) so the saturation
+            # warning carries the trace id its ``X-Request-Id`` answers
+            # with, like every routed refusal and the ops server's twin;
+            # without it the line an operator pages on reads ``trace_id=-``
+            # with no span to pivot to. The span closes after the bytes are
+            # sent (or the send fails), so it times the refusal it describes.
+            with telemetry.span("GET /unknown", kind=telemetry.KIND_SERVER) as opened:
+                opened.set("http.request.method", "GET")
+                opened.set("http.route", "/unknown")
+                opened.set("rebrew.request_id", request_id)
+                opened.set("http.response.status_code", 503)
+                opened.fail("status 503")
+                log.warning(
+                    "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
+                    request_id,
+                    _trace_id(),
+                    active,
+                    self._max_active_connections,
+                )
+                _send_over_capacity(request, request_id, active, self._max_active_connections)
             self.shutdown_request(request)
             return
         # ``ThreadingMixIn.process_request`` returns once the thread runs;
