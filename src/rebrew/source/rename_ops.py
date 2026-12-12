@@ -2041,19 +2041,25 @@ def plan_type_rename(
             for v in local_vars.values()
         ):
             continue
+        # Probe on the stored rows first: a substring hit that is not a
+        # whole word (``OfficeSlotX``) clones the whole locals tree only
+        # to discard it.  Clone only a row a rename actually changes.
+        if not any(
+            isinstance(v, dict)
+            and isinstance(v.get("type"), str)
+            and _replace_word(v["type"], old_name, new_name) != v["type"]
+            for v in local_vars.values()
+        ):
+            continue
         from rebrew.utils import clone_plain
 
         updated = clone_plain(local_vars)
-        changed = False
         for value in updated.values():
             if isinstance(value, dict) and isinstance(value.get("type"), str):
-                renamed = _replace_word(value["type"], old_name, new_name)
-                changed |= renamed != value["type"]
-                value["type"] = renamed
-        if changed:
-            plan.rows.append(
-                RowChange("function", module, va, {"locals": dict(local_vars)}, {"locals": updated})
-            )
+                value["type"] = _replace_word(value["type"], old_name, new_name)
+        plan.rows.append(
+            RowChange("function", module, va, {"locals": dict(local_vars)}, {"locals": updated})
+        )
     if index.keys_named(old_name):
         plan.notes.append(
             f"BinSync: rebrew sync push exports struct.{new_name}; a state dir keeps its "
