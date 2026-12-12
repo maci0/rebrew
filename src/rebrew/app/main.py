@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, override
 lazy import gc
 lazy import os
 lazy import sys
-lazy from collections.abc import Callable, Generator
+lazy from collections.abc import Callable, Generator, Iterator
 
 lazy import typer
 lazy from typer._click.core import Context as TyperContext
@@ -609,6 +609,30 @@ def _bundled_before_output(token: str) -> bool:
     )
 
 
+def _root_option_ok(token: str, tokens: Iterator[str]) -> bool:
+    """True when *token* is a valid root option, consuming its value token.
+
+    Shared by the root-only scans, which differ only in how they treat
+    ``--help``/``--version`` before delegating here. An invalid
+    ``--output`` value stays a usage error, so only values the root
+    accepts count; a following value token is consumed for the forms
+    that take one.
+    """
+    if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
+        return next(tokens, None) in _OUTPUT_FORMATS
+    if token.startswith("--output="):
+        return token.removeprefix("--output=") in _OUTPUT_FORMATS
+    if _output_inline_form(token):
+        return True
+    return not (
+        (
+            attached_output_value(token) is not None
+            and attached_output_value(token) not in _OUTPUT_FORMATS
+        )
+        or not _inline_root_option(token)
+    )
+
+
 def _only_root_options(argv: list[str]) -> bool:
     """Whether *argv* is only root options (values included), no command.
 
@@ -617,21 +641,7 @@ def _only_root_options(argv: list[str]) -> bool:
     ``_ATTACHED_OUTPUT_OPTIONS`` and ``--output=<value>`` must name one too.
     """
     tokens = iter(argv)
-    for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
-            if next(tokens, None) not in _OUTPUT_FORMATS:
-                return False
-        elif token.startswith("--output="):
-            if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
-                return False
-        elif _output_inline_form(token):
-            continue
-        elif (
-            attached_output_value(token) is not None
-            and attached_output_value(token) not in _OUTPUT_FORMATS
-        ) or not _inline_root_option(token):
-            return False
-    return True
+    return all(_root_option_ok(token, tokens) for token in tokens)
 
 
 def _root_command_index(argv: list[str]) -> int | None:
@@ -709,22 +719,7 @@ def _asks_only_root_help(argv: list[str]) -> bool:
     for token in tokens:
         if token in ("--help", "-h"):
             asked = True
-        elif token in ("--version", "-V"):
-            return False
-        elif (
-            token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token)
-        ):
-            if next(tokens, None) not in _OUTPUT_FORMATS:
-                return False
-        elif token.startswith("--output="):
-            if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
-                return False
-        elif _output_inline_form(token):
-            continue
-        elif (
-            attached_output_value(token) is not None
-            and attached_output_value(token) not in _OUTPUT_FORMATS
-        ) or not _inline_root_option(token):
+        elif token in ("--version", "-V") or not _root_option_ok(token, tokens):
             return False
     return asked
 

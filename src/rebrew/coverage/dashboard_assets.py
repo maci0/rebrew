@@ -291,6 +291,28 @@ __STATUS_FORCED__
 """
 
 
+def _literal_step(source: str, index: int, mode: str) -> tuple[int, str, str | None]:
+    """Advance one character inside a string or regex literal.
+
+    ``mode`` is the opening quote, ``"regex"``, or ``"class"`` inside a regex
+    character class. Returns ``(next_index, next_mode, closed)`` where
+    ``closed`` is the closing character when the literal ends here, ``""``
+    for an escaped pair (the next character is content, never a closer),
+    and ``None`` otherwise. Callers emitting the literal copy
+    ``source[index:next_index]`` verbatim.
+    """
+    char = source[index]
+    if char == "\\" and index + 1 < len(source):
+        return index + 2, mode, ""
+    if mode == "regex" and char == "[":
+        return index + 1, "class", None
+    if mode == "class" and char == "]":
+        return index + 1, "regex", None
+    if char == mode or (mode == "regex" and char == "/"):
+        return index + 1, "", char
+    return index + 1, mode, None
+
+
 def _squeeze_script_spaces(source: str) -> str:
     """Drop spaces a tokenizer never needs, outside strings and regex literals.
 
@@ -312,19 +334,10 @@ def _squeeze_script_spaces(source: str) -> str:
     while index < len(source):
         char = source[index]
         if mode:
-            out.append(char)
-            if char == "\\" and index + 1 < len(source):
-                out.append(source[index + 1])
-                index += 2
-                continue
-            if mode == "regex" and char == "[":
-                mode = "class"
-            elif mode == "class" and char == "]":
-                mode = "regex"
-            elif char == mode or (mode == "regex" and char == "/"):
-                mode = ""
-                prev = char
-            index += 1
+            index, mode, closed = _literal_step(source, index, mode)
+            out.append(source[index - 2 : index] if closed == "" else char)
+            if closed:
+                prev = closed
             continue
         if char in "'\"":
             # Outside a regex every quote opens a string, after a keyword or an operand.
@@ -380,17 +393,9 @@ def _merge_adjacent_decls(source: str) -> str:
     while index < len(source):
         char = source[index]
         if mode:
-            if char == "\\" and index + 1 < len(source):
-                index += 2
-                continue
-            if mode == "regex" and char == "[":
-                mode = "class"
-            elif mode == "class" and char == "]":
-                mode = "regex"
-            elif char == mode or (mode == "regex" and char == "/"):
-                mode = ""
-                prev = char
-            index += 1
+            index, mode, closed = _literal_step(source, index, mode)
+            if closed:
+                prev = closed
             continue
         if at_start and not char.isspace():
             at_start = False
@@ -455,19 +460,10 @@ def _strip_block_comments(source: str) -> str:
     while index < len(source):
         char = source[index]
         if mode:
-            out.append(char)
-            if char == "\\" and index + 1 < len(source):
-                out.append(source[index + 1])
-                index += 2
-                continue
-            if mode == "regex" and char == "[":
-                mode = "class"
-            elif mode == "class" and char == "]":
-                mode = "regex"
-            elif char == mode or (mode == "regex" and char == "/"):
-                mode = ""
-                prev = char
-            index += 1
+            index, mode, closed = _literal_step(source, index, mode)
+            out.append(source[index - 2 : index] if closed == "" else char)
+            if closed:
+                prev = closed
             continue
         if char in "'\"":
             mode = char
@@ -584,20 +580,10 @@ def _trim_wire_dead_code(script: str) -> str:
     while index < len(script):
         char = script[index]
         if mode:
-            out.append(char)
-            if char == "\\" and index + 1 < len(script):
-                out.append(script[index + 1])
-                index += 2
-                continue
-            if mode == "regex" and char == "[":
-                mode = "class"
-            elif mode == "class" and char == "]":
-                mode = "regex"
-            elif char == mode or (mode == "regex" and char == "/"):
-                mode = ""
+            index, mode, closed = _literal_step(script, index, mode)
+            out.append(script[index - 2 : index] if closed == "" else char)
             if not char.isspace():
                 prev = char
-            index += 1
             continue
         if char.isalnum() or char in "_$":
             if word_start < 0 and not ("0" <= char <= "9"):
