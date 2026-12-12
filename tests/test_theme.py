@@ -278,6 +278,21 @@ class TestTokenSeparation:
         collisions = {role: value for role, value in chrome.items() if value.lower() in statuses}
         assert not collisions, f"chrome reuses a status colour: {collisions}"
 
+    def test_on_ink_roles_take_the_documented_brand_colours(self) -> None:
+        """Roles painted only on ``ink`` follow ``assets/README.md``.
+
+        ``accent-soft`` (dark-band focus) is brand brass and ``mark``
+        (active nav / ``0x`` chip) is brand mint, so the espresso band
+        reads as the shipped identity rather than a tint of the link
+        blue / an unlisted green. Resting accent stays blue: copper dark
+        enough for 4.5:1 sits ~23 deltaE from WARN/FAIL (gate: 50).
+        """
+        assert TOKENS["accent-soft"] == "#ffc15b"  # brass
+        assert TOKENS["mark"] == "#40e89c"  # mint
+        assert TOKENS["accent-soft"] != TOKENS["accent"]
+        assert _contrast(TOKENS["accent-soft"], TOKENS["ink"]) >= TEXT_FLOOR
+        assert _contrast(TOKENS["mark"], TOKENS["ink"]) >= TEXT_FLOOR
+
     def test_hover_states_step_further_from_the_surface(self) -> None:
         """A hover reads as the same role, one step louder."""
         surface = _luminance(TOKENS["surface"])

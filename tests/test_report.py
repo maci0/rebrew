@@ -218,7 +218,7 @@ class TestReportCli:
         assert "\nnav a" not in index
         assert "header nav a:hover,footer nav a:hover{color:#fff}" in index
         assert (
-            "header nav a:focus-visible,footer nav a:focus-visible{outline-color:#9dc4f5}" in index
+            "header nav a:focus-visible,footer nav a:focus-visible{outline-color:#ffc15b}" in index
         )
         # The nav repeats in the footer: a 250-row table pushes the header
         # nav off screen, and the bottom pager alone has no page links.

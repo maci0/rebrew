@@ -2,7 +2,9 @@
 and the exported call graph.
 
 Plain tool chrome: a sans body stack with mono for addresses, one
-link/focus blue, one 2px radius. Deliberately not a component-library
+link/focus blue (kept >50 deltaE from every status mark, so a copper
+link cannot read as WARN/FAIL), brass/mint only where a role paints on
+the espresso ``ink`` band, one 2px radius. Deliberately not a component-library
 palette, and small on purpose: these surfaces are read for addresses and
 bytes, so nothing here competes with the data. A role named here renders
 the same way on every surface that uses it, so the report, dashboard and
@@ -61,10 +63,12 @@ TOKENS = MappingProxyType(
         # interaction
         "accent": "#005fcc",
         "accent-hi": "#003e85",
-        "accent-soft": "#9dc4f5",
+        # On-``ink`` focus only: documented brand brass (assets/README.md),
+        # not a tint of the link blue, so the dark band speaks espresso.
+        "accent-soft": "#ffc15b",
         "ring": "rgba(0,95,204,.25)",
-        # mark
-        "mark": "#7ee0a3",
+        # mark: documented brand mint (assets/README.md) on ``ink``.
+        "mark": "#40e89c",
         # type
         # Body prose in a real sans stack; addresses, symbols and the ``0x``
         # mark in mono.
