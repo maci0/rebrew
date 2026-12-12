@@ -2170,8 +2170,20 @@ class TestBackendIntegration:
         metadata_store(tmp_path / "rebrew-functions.toml").write(
             {"format": 2, "GAME.0x1000": {"file": "../outside.c", "typo": "bad"}}, "test"
         )
-        assert check_W031_metadata_store(cfg)
-        assert check_W034_identity_paths(cfg)
+        # Exact diagnostics: truthiness alone passes a check that reports
+        # the wrong problem (e.g. W031 citing the outside path, or W034
+        # citing the unknown field) over the sqlite backend.
+        w031 = check_W031_metadata_store(cfg)
+        assert [(line, code, msg) for r in w031 for line, code, msg in r.warnings] == [
+            (1, "W031", "format = 2, this rebrew reads 3"),
+            (1, "W031", "GAME.0x1000: unknown field 'typo' (every reader ignores it)"),
+        ]
+        assert all(not r.errors for r in w031)
+        w034 = check_W034_identity_paths(cfg)
+        assert [(line, code, msg) for r in w034 for line, code, msg in r.warnings] == [
+            (1, "W034", "GAME.0x1000: file '../outside.c' must not escape the project with '..'"),
+        ]
+        assert all(not r.errors for r in w034)
 
     def test_stray_store_lint_discovers_only_the_active_backend(self, tmp_path: Path) -> None:
         from rebrew.lint.metadata_rules import check_W036_stray_metadata_store

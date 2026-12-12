@@ -89,7 +89,13 @@ class TestMutateCode:
         assert name == "none"
 
     def test_mutation_weights(self) -> None:
-        """A partial weights dict still yields a valid mutation (unlisted weight 1.0)."""
+        """A partial weights dict still yields a valid mutation (unlisted weight 1.0).
+
+        Seed 42 with ``mut_swap_if_else`` at 100.0 must draw that mutation:
+        a weights-ignoring implementation draws ``mut_split_declaration_init``
+        instead and would pass an isinstance/validate-only check, as would
+        one that raised on the missing keys only for unlisted names.
+        """
         result = mutate_code(
             FULL_SOURCE,
             random.Random(42),
@@ -97,6 +103,14 @@ class TestMutateCode:
         )
         assert isinstance(result, str)
         assert quick_validate(result)
+        assert result != FULL_SOURCE
+        _src, name = mutate_code(
+            FULL_SOURCE,
+            random.Random(42),
+            track_mutation=True,
+            mutation_weights={"mut_swap_if_else": 100.0},
+        )
+        assert name == "mut_swap_if_else", name
 
     def test_mutation_weights_empty_dict(self) -> None:
         """Empty weights dict should behave like no weights (uniform)."""

@@ -57,9 +57,13 @@ class TestLoadCoffFuzz:
         out = _load_coff_or_none(data)
         if out is None:
             return
-        _binary, _symbols, names = out
+        _binary, symbols, names = out
         assert isinstance(names, list)
         assert all(isinstance(n, str) for n in names)
+        # Type-only checks pass a load_coff that invents/drops names on
+        # garbage input; the sibling test below pins the same contract
+        # against the raw reader, so hold this lane to it too.
+        self._assert_names_match_contract(symbols, names, _coff_symbol_names(data))
 
     @staticmethod
     def _assert_names_match_contract(symbols: list[Any], names: list[str], raw: list[str]) -> None:

@@ -309,9 +309,30 @@ class TestNestedRequest:
         except OpsError:
             return
         assert isinstance(value, OperandLocationsRequest)
-        # Every function entry decodes to an int pair.
-        for fn in value.functions:
-            assert isinstance(fn.va, int) and isinstance(fn.size, int)
+        # Accepted fields must equal the wire values exactly: a decoder that
+        # substituted defaults (va=0), dropped ``locations``, or passed
+        # ``True`` through as va=1 would pass an isinstance-only check.
+        # (Pair assertion mirrors TestAllRequestClasses for scalar fields.)
+        if type(raw) is dict:
+            if isinstance(raw.get("sha256"), str):
+                assert value.sha256 == raw["sha256"]
+            for field_name in ("file", "url"):
+                if isinstance(raw.get(field_name), str):
+                    assert getattr(value, field_name) == raw[field_name]
+            raw_functions = raw.get("functions")
+            if isinstance(raw_functions, list) and len(raw_functions) == len(value.functions):
+                for fn, incoming in zip(value.functions, raw_functions, strict=True):
+                    assert type(incoming) is dict, raw
+                    assert type(fn.va) is int and fn.va == incoming["va"], (fn, incoming)
+                    assert type(fn.size) is int and fn.size == incoming["size"], (fn, incoming)
+                    expected_locations = [
+                        tuple(pair) for pair in incoming["locations"]
+                    ]
+                    assert fn.locations == expected_locations, (fn, incoming)
+                    assert all(type(loc) is tuple for loc in fn.locations)
+        assert all(
+            type(fn.va) is int and type(fn.size) is int for fn in value.functions
+        ), value.functions
 
 
 class TestAllRequestClasses:
