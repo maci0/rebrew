@@ -107,14 +107,45 @@ def _program_settings(directory: Path) -> str:
     """
     listed = _plain_git(directory, "config", "--local", "--list", "--name-only")
     if listed.returncode != 0:
-        return ""  # no repository, or no local config
+        # ``git config`` exits 1 with no output for a directory that is
+        # not a repository (and for a repository with no local config):
+        # there is nothing local to distrust, so the guard passes. Any
+        # other failure -- a timeout kill (``-9``), a spawn failure (the
+        # ``_plain_git`` sentinel, whose argv is empty), a corrupt
+        # config -- means the listing never ran, so its empty key list
+        # proves nothing: fail closed. Returning ``""`` there let a
+        # wedged git skip the guard entirely and run the caller's
+        # command unchecked in a state directory the guard exists to
+        # distrust.
+        if listed.returncode == 1 and listed.args and not listed.stdout.strip():
+            return ""  # no repository, or no local config
+        log.warning(
+            "git config listing failed in %s (exit %s); refusing the command",
+            directory,
+            listed.returncode,
+        )
+        return "git config could not be listed to check for program settings"
     for name in listed.stdout.split():
         section, _, rest = name.lower().partition(".")
         subsection, _, key = rest.rpartition(".")
         if name.lower() in _LOCAL_KEYS or (subsection and (section, key) in _LOCAL_SUBSECTION_KEYS):
             continue
         return f"its git config sets {name}"
-    path = _plain_git(directory, "rev-parse", "--git-path", "info/attributes").stdout.strip()
+    resolved = _plain_git(directory, "rev-parse", "--git-path", "info/attributes")
+    if resolved.returncode != 0:
+        # Same fail-closed rule as the listing above: a listing that
+        # never ran cannot prove ``info/attributes`` is unset, and a
+        # non-empty attributes file selects filter/merge drivers. The
+        # directory already listed config cleanly, so it is a repository
+        # and a failed rev-parse is a wedged or broken git, not the
+        # no-repository case the config listing's empty result covers.
+        log.warning(
+            "git rev-parse --git-path failed in %s (exit %s); refusing the command",
+            directory,
+            resolved.returncode,
+        )
+        return "git could not resolve info/attributes to check for program settings"
+    path = resolved.stdout.strip()
     attributes = directory / path if path else None
     if attributes is not None and attributes.is_file() and attributes.read_bytes().strip():
         return "its info/attributes is not empty"
@@ -264,6 +295,13 @@ def run_git(
         )
     except FileNotFoundError:
         return subprocess.CompletedProcess(argv, 127, "", "git not found")
+    except subprocess.TimeoutExpired as exc:
+        # The guard's ``_plain_git`` probes run through the same patched
+        # transport in tests (and a wedged real git in production): a
+        # timeout there surfaces as this call's own timeout result, so
+        # the caller still gets a nonzero CompletedProcess, never a raise.
+        log.debug("git invocation timed out", exc_info=True)
+        return subprocess.CompletedProcess(argv, 1, "", str(exc))
     except (OSError, subprocess.SubprocessError) as exc:
         log.debug("git invocation failed", exc_info=True)
         return subprocess.CompletedProcess(argv, 1, "", str(exc))

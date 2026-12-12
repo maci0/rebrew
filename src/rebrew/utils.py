@@ -4834,8 +4834,10 @@ def close_response(resp: Any) -> None:
     """
     close = getattr(resp, "close", None)
     if callable(close):
-        with contextlib.suppress(Exception):
+        try:
             close()
+        except Exception as exc:  # a close failure must never mask the result
+            logger.debug("response close failed: %s", exc)
 
 
 def declared_length_over_limit(declared: str, limit: int) -> bool:

@@ -577,8 +577,20 @@ class _Session:
                             recursive=True
                         )
                     )
-                except OSError, MetadataUnavailableError:
-                    self.pending.add(name)
+                except (OSError, MetadataUnavailableError) as exc:
+                    # The listing is the only source of this replica's
+                    # unseen keys: a failed walk must not read as "this
+                    # replica holds nothing more", or reconciliation and
+                    # adoption silently skip documents it alone carries.
+                    # Mark pending like the sibling collect/open paths do
+                    # (which also log it) so the replica is excluded
+                    # everywhere until it answers again.
+                    self._mark_pending(
+                        name,
+                        "metadata replica %s document listing failed (%s: %s); "
+                        "its unseen documents will not be reconciled this session",
+                        exc,
+                    )
         return keys
 
     def reconcile(self) -> None:
@@ -804,7 +816,19 @@ class RoutedStore:
                     for name in self.read_backends
                 ),
             )
-        except OSError, MetadataUnavailableError:
+        except (OSError, MetadataUnavailableError) as exc:
+            # Returning None skips the view cache (the safe outcome), but
+            # silently: a permanently unreadable replica then re-reads
+            # and re-hashes on every call with nothing naming it. The
+            # sibling receipt/external-edit paths warn per replica, so
+            # match them; nothing here may raise into the read.
+            logger.warning(
+                "metadata inputs token failed for %s (%s: %s); "
+                "view cache bypassed for this read",
+                self.key,
+                type(exc).__name__,
+                exc,
+            )
             return None
 
     def _other_receipts(

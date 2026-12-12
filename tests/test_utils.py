@@ -2764,6 +2764,19 @@ class TestReadCappedBody:
 
         assert read_capped_body(_Resp(), 200) == b"ok"  # type: ignore[arg-type]
 
+    def test_close_failure_never_masks_the_body(self) -> None:
+        class _Resp:
+            def __init__(self) -> None:
+                self.headers: dict[str, str] = {}
+
+            def iter_bytes(self):  # type: ignore[no-untyped-def]
+                yield b"ok"
+
+            def close(self) -> None:
+                raise RuntimeError("close wedged")
+
+        assert read_capped_body(_Resp(), 200) == b"ok"  # type: ignore[arg-type]
+
 
 class TestClipSpan:
     def test_last_start_is_never_clipped(self) -> None:

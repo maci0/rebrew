@@ -504,6 +504,64 @@ class TestRunGitDecoding:
         assert result.stdout.strip().encode("utf-8", "surrogateescape") == raw
 
 
+class TestRunGitGuardFailsClosed:
+    """A guard listing that never ran must refuse, not pass: the git-config
+    scan in ``run_git`` exists to distrust a received state directory, so a
+    wedged git (timeout kill, spawn failure) reporting an empty key list
+    must not read as "no program settings"."""
+
+    def test_failed_config_listing_refuses_the_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binsync.git as git_mod
+
+        state = tmp_path / "state"
+        state.mkdir()
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        subprocess.run(
+            ["git", "-C", str(state), "config", "core.fsmonitor", "/bin/evil"], check=True
+        )
+
+        def boom(argv, **kwargs):  # type: ignore[no-untyped-def]
+            raise OSError("git wedged")
+
+        monkeypatch.setattr(git_mod, "run_process_group", boom)
+        result = run_git(state, "add", "--", "f")
+        assert result.returncode == 1
+        assert "could not be listed" in result.stderr
+
+    def test_clean_listing_still_refuses_program_settings(self, tmp_path: Path) -> None:
+        state = tmp_path / "state"
+        state.mkdir()
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        subprocess.run(
+            ["git", "-C", str(state), "config", "credential.helper", "/bin/evil"], check=True
+        )
+        result = run_git(state, "add", "--", "f")
+        assert result.returncode == 1
+        assert "credential.helper" in result.stderr
+
+    def test_failed_rev_parse_refuses_the_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binsync.git as git_mod
+
+        state = tmp_path / "state"
+        state.mkdir()
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        real = git_mod.run_process_group
+
+        def flaky(argv, **kwargs):  # type: ignore[no-untyped-def]
+            if "rev-parse" in argv:
+                raise OSError("git wedged")
+            return real(argv, **kwargs)
+
+        monkeypatch.setattr(git_mod, "run_process_group", flaky)
+        result = run_git(state, "add", "--", "f")
+        assert result.returncode == 1
+        assert "info/attributes" in result.stderr
+
+
 class TestRunGitProcessGroup:
     """run_git kills the whole process group: an ``ssh`` transport spawned by
     a push/pull would otherwise outlive the timed-out call."""
@@ -514,6 +572,13 @@ class TestRunGitProcessGroup:
         seen: dict[str, Any] = {}
 
         def _run(argv, **kwargs):  # type: ignore[no-untyped-def]
+            # The guard probes (config listing, rev-parse) answer cleanly
+            # for this non-repository tmp dir; only the push itself times
+            # out, which is the transport this test exercises.
+            if argv[13:14] == ["config"]:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            if argv[13:14] == ["rev-parse"]:
+                return subprocess.CompletedProcess(argv, 0, "info/attributes\n", "")
             seen["argv"] = argv
             seen["kwargs"] = kwargs
             raise subprocess.TimeoutExpired(cmd=argv, timeout=kwargs["timeout"])

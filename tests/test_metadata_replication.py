@@ -423,6 +423,41 @@ def test_session_scope_hashes_surrogateescape_root(tmp_path: Path) -> None:
     assert other.scope != session.scope
 
 
+def test_failed_document_listing_marks_replica_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``_Session.keys()`` learns a replica's unseen documents only by
+    listing them; a failed listing must log and mark the replica pending
+    (like ``collect``/``open``), not read as "holds nothing more"."""
+    import logging
+
+    from rebrew.metadata.files import TomlStore
+    from rebrew.metadata.replication import RoutedStore, _Session
+
+    root = tmp_path / "proj"
+    root.mkdir()
+    route = RoutedStore(
+        root / "rebrew-functions.toml",
+        root,
+        ("toml",),
+        ("toml",),
+        {"toml": TomlStore},
+    )
+    session = _Session(route)
+    session.states["toml"] = {}
+
+    class _Store:
+        def documents(self, recursive: bool = False):  # type: ignore[no-untyped-def]
+            raise OSError("listing wedged")
+
+    monkeypatch.setattr(route, "store", lambda *args: _Store())
+    with caplog.at_level(logging.WARNING, logger="rebrew.metadata.replication"):
+        keys = session.keys()
+    assert keys == set()
+    assert "toml" in session.pending
+    assert "document listing failed" in caplog.text
+
+
 _AWKWARD = "q\"\\ back\nslash\ttab \x01ctl \x7fdel é \U0001f600 ''' end"
 
 
