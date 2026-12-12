@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Package CI seeds the hash-pinned build backend before verifying it can build offline from a cold cache.
+
 - **Fixed:** The coverage gate recognizes recorded missing-tool skips for four optional integration suites. Other entirely skipped files still fail the gate.
 
 - **Breaking:** `rebrew.compiler.cache.CACHE_SCHEMA_VERSION` is now 20 and invalidates existing entries because dependency keys now account for POSIX include flags. Rebrew rebuilds entries as needed.

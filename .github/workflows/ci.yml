@@ -1164,16 +1164,15 @@ jobs:
           # The packaging recipes unset UV_CACHE_DIR and use uv's default cache.
           unset UV_CACHE_DIR
           bash tools/ci_uv_sync.sh --frozen --no-default-groups --no-install-project
-          # Hermetic like the sync above (which scrubs its own process only):
-          # an ambient index/constraint/cache override or a uv.toml must not
-          # redirect this install, and --offline keeps the step's name true --
-          # populate from the cache the sync just filled, never live PyPI.
-          # --require-hashes still pins the bytes against build-constraints.txt.
+          # Runtime sync omits the project, so a cold cache has no build backend.
+          # Seed it from the explicit registry with pinned hashes, then verify
+          # it can be reinstalled offline before the packaging recipes run.
           export UV_NO_CONFIG=1
           unset UV_INDEX_URL UV_EXTRA_INDEX_URL UV_FIND_LINKS UV_CONSTRAINT
           unset UV_BUILD_CONSTRAINT UV_CACHE_DIR UV_DEFAULT_INDEX UV_INDEX
           unset UV_INDEX_STRATEGY UV_PRERELEASE UV_EXCLUDE_NEWER
-          uv pip install --offline --python .venv/bin/python --require-hashes -r build-constraints.txt
+          uv pip install --default-index https://pypi.org/simple --python .venv/bin/python --require-hashes -r build-constraints.txt
+          uv pip install --offline --reinstall --default-index https://pypi.org/simple --python .venv/bin/python --require-hashes -r build-constraints.txt
       - name: Build sdist and wheel
         # Use the contributor targets for building and checking dist/. This
         # step and the reproducibility step each export the commit timestamp

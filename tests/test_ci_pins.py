@@ -3557,21 +3557,16 @@ class TestCiPins:
         ):
             assert knob in recipe, knob
 
-    def test_package_populate_step_is_offline_and_scrubbed(self) -> None:
-        """The cache-populate step could reach live PyPI past the lock.
-
-        `ci_uv_sync.sh` scrubs only its own process, so the bare
-        `uv pip install -r build-constraints.txt` that followed ran with
-        the caller's index/constraint/cache environment and no
-        `--offline`: an ambient UV_INDEX_URL or uv.toml, or a cache miss,
-        silently fetched from live PyPI in a step named "offline".
-        `--require-hashes` pinned the bytes but not the source.
-        """
+    def test_package_populate_step_seeds_pinned_backend_then_proves_offline_install(self) -> None:
+        """A cold runtime cache needs the build backend before offline packaging."""
         job = _ci_yml()["jobs"]["package"]
         step = next(s for s in job["steps"] if s["name"] == "Populate the offline packaging cache")
         run = step["run"]
-        assert "uv pip install --offline --python .venv/bin/python --require-hashes" in run
-        assert "export UV_NO_CONFIG=1" in run
+        backend = "--python .venv/bin/python --require-hashes -r build-constraints.txt"
+        index = "--default-index https://pypi.org/simple"
+        seed = f"uv pip install {index} {backend}"
+        offline = f"uv pip install --offline --reinstall {index} {backend}"
+        assert run.index("export UV_NO_CONFIG=1") < run.index(seed) < run.index(offline)
         assert "unset UV_INDEX_URL" in run
         assert "UV_BUILD_CONSTRAINT" in run
 
