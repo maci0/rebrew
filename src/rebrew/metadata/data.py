@@ -1282,4 +1282,4 @@ def save_data_metadata(
         if current != expected_hash:
             raise ValueError(f"{path} changed since its rows were reviewed")
         metadata_store(path).write(doc, "metadata")
-        pop_metadata_doc_cache(_data_metadata_cache, path.resolve())
+        _invalidate_data_cache(path)

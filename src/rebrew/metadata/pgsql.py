@@ -25,9 +25,9 @@ lazy from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailabl
 lazy from rebrew.utils import clone_plain, is_racy_stat, load_tomllib, resolved_path
 
 _CONNECTIONS = threading.local()
-_PGSQL_PARSED_DOCS: OrderedDict[tuple[tuple[str, str], str, int, str], dict[str, Any]] = (
-    OrderedDict()
-)
+#: Keyed by ``(DSN digest, project)``: the raw DSN (with its password) must
+#: not linger in a long-lived map key.
+_PGSQL_PARSED_DOCS: OrderedDict[tuple[str, str, int, str], dict[str, Any]] = OrderedDict()
 _PGSQL_PARSED_DOCS_MAX = 8
 _PGSQL_PARSED_LOCK = threading.Lock()
 _TABLE = "public.rebrew_metadata_documents"
@@ -265,13 +265,20 @@ class _Reference(NamedTuple):
     indexes: dict[str, tuple[Any, ...]]
 
 
-#: Keyed by DSN and server version: releases and DSN session settings
-#: (``search_path``) can both change the deparse. Locked: schema checks from
+#: Keyed by DSN digest and server version: releases and DSN session settings
+#: (``search_path``) can both change the deparse. The digest keeps the DSN
+#: password out of a long-lived map key. Locked: schema checks from
 #: verify/dashboard workers share the map, and an unlocked check-then-store
 #: races the dict under free-threaded builds (and double-builds the temp
 #: table on one connection).
 _REFERENCES: dict[tuple[str, int], _Reference] = {}
 _REFERENCES_LOCK = threading.Lock()
+_REFERENCES_MAX = 8
+
+
+def _dsn_digest(dsn: str) -> str:
+    """Digest *dsn* for cache keys, so a password never lingers in a key."""
+    return hashlib.sha256(dsn.encode("utf-8")).hexdigest()
 
 
 def _table_shape(connection: Any, table: str) -> tuple[Any, ...]:
@@ -296,7 +303,7 @@ def _reference(connection: Any, dsn: str) -> _Reference:
     per process, DSN and server version.  Nothing persists: the copy is
     dropped in the same transaction (or savepoint), and a failure rolls it back.
     """
-    key = (dsn, int(connection.info.server_version))
+    key = (_dsn_digest(dsn), int(connection.info.server_version))
     with _REFERENCES_LOCK:
         cached = _REFERENCES.get(key)
         if cached is not None:
@@ -336,6 +343,8 @@ def _reference(connection: Any, dsn: str) -> _Reference:
             ),
             indexes={name: indexes[name] for name, _ddl in _INDEXES},
         )
+        if key not in _REFERENCES and len(_REFERENCES) >= _REFERENCES_MAX:
+            _REFERENCES.pop(next(iter(_REFERENCES)))
         _REFERENCES[key] = reference
         return reference
 
@@ -762,7 +771,7 @@ class PgsqlStore:
     ) -> dict[str, Any]:
         """Read and validate without creating tables or rows."""
         if not roundtrip:
-            cache_key: tuple[tuple[str, str], str, int, str] | None = None
+            cache_key: tuple[str, str, int, str] | None = None
             # Use the cross-call cache only outside a transaction, so
             # uncommitted writes are never served or cached.
             if self.identity not in _connections():
@@ -770,7 +779,12 @@ class PgsqlStore:
                 if meta is None:
                     return {}
                 rev, sha = meta
-                cache_key = (self.identity, self.key, rev, sha)
+                cache_key = (
+                    _dsn_digest(str(self.identity)),
+                    self.key,
+                    rev,
+                    sha,
+                )
                 with _PGSQL_PARSED_LOCK:
                     hit = _PGSQL_PARSED_DOCS.get(cache_key)
                     if hit is not None:

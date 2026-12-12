@@ -24,6 +24,7 @@ lazy from rebrew.metadata.document import (
 lazy from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
     METADATA_FIELDS,
+    invalidate_metadata_cache_for,
     validate_library_document,
 )
 lazy from rebrew.metadata.storage import (
@@ -69,6 +70,26 @@ def validate_store_document(path: Path, doc: dict[str, Any]) -> None:
 
 def _stores(cfg: ProjectConfig, backend: str | None = None) -> tuple[MetadataStore, ...]:
     return project_metadata_stores(cfg.root.resolve(), backend=backend, recursive=True)
+
+
+def _invalidate_store_reads(path: Path) -> None:
+    """Drop in-process parses for *path* after a transfer/scope rewrite.
+
+    The rewrite lands under the store lock, but a later read in this
+    process must not serve the pre-write document from the function/data
+    doc caches, the source memos, or the data file index when the new
+    bytes share the old stat slot.
+    """
+    match path.name:
+        case "rebrew-functions.toml":
+            invalidate_metadata_cache_for(path)
+            from rebrew.metadata.source_provenance import clear_source_read_cache
+
+            clear_source_read_cache()
+        case "rebrew-data.toml":
+            from rebrew.metadata.data import _invalidate_data_cache
+
+            _invalidate_data_cache(path)
 
 
 def reconcile_metadata(cfg: ProjectConfig, *, dry_run: bool = False) -> dict[str, Any]:
@@ -132,6 +153,7 @@ def scope_metadata_to_module(cfg: ProjectConfig, module: str) -> int:
                     continue
                 validate_store_document(store.path, kept)
                 store.write(kept, "module scope")
+                _invalidate_store_reads(store.path)
                 removed += len(doc) - len(kept)
     return removed
 
@@ -254,6 +276,7 @@ def migrate_metadata(
             for path, doc in documents:
                 target = metadata_store(path, backend=backend, root=root)
                 target.write(doc, "metadata transfer")
+                _invalidate_store_reads(path)
                 if target.read("metadata transfer") != dict(doc):
                     raise ValueError(f"metadata transfer verification failed for {path}")
         # A failed transfer never changes the active backend. Inactive copies

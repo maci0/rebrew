@@ -15,7 +15,11 @@ lazy from typing import Any
 lazy import msgspec
 lazy import tomlkit
 
-from rebrew.metadata.functions import FUNCTION_IDENTITY_FIELDS, METADATA_FIELDS
+from rebrew.metadata.functions import (
+    FUNCTION_IDENTITY_FIELDS,
+    METADATA_FIELDS,
+    invalidate_metadata_cache_for,
+)
 lazy from rebrew.c_syntax.parser import (
     find_function_name_in_node,
     function_definition_bounded,
@@ -237,6 +241,17 @@ def clear_source_read_cache(*, cold: bool = False) -> None:
         sidecar.unlink(missing_ok=True)
 
 
+def _invalidate_after_write(path: Path) -> None:
+    """Drop this module's read memos and the shared doc-cache entry for *path*.
+
+    Writers here replace the store under the write lock; without this a
+    later read in the same process can serve the pre-write parse (and its
+    ``.source.json`` sidecar) when the rewrite lands in the same stat slot.
+    """
+    clear_source_read_cache()
+    invalidate_metadata_cache_for(path)
+
+
 _SOURCE_CACHE_VERSION = 1
 _SOURCE_CACHE_PAYLOAD_TYPE: Any = None
 
@@ -438,6 +453,7 @@ def document_assembly(
         else:
             definitions.setdefault(relative, {}).setdefault(symbol, {})[module] = entry
         metadata_store(path).write(store, "function metadata")
+        _invalidate_after_write(path)
     return report
 
 
@@ -579,6 +595,7 @@ def rename_source_provenance(
                 changed = True
         if changed and not dry_run:
             metadata_store(path).write(store, "function metadata")
+            _invalidate_after_write(path)
 
 
 def move_source_provenance(
@@ -689,6 +706,7 @@ def _move_source_provenance(
             raise ValueError("source evidence cannot follow: " + "; ".join(refused))
         if changed and not dry_run:
             metadata_store(path).write(store, "function metadata")
+            _invalidate_after_write(path)
 
 
 def load_source_files(directory: Path) -> tuple[SourceFilePurpose, ...]:
@@ -712,6 +730,7 @@ def set_source_file(directory: Path, file: str, module: str, purpose: str) -> No
         modules[module_key] = {"purpose": purpose}
         validate_source_metadata(doc)
         metadata_store(path).write(store, "function metadata")
+        _invalidate_after_write(path)
 
 
 def remove_source_files(directory: Path, entries: Sequence[tuple[str, str]]) -> int:
@@ -736,6 +755,7 @@ def remove_source_files(directory: Path, entries: Sequence[tuple[str, str]]) -> 
         if removed:
             validate_source_metadata(store["source"])
             metadata_store(path).write(store, "function metadata")
+            _invalidate_after_write(path)
         return removed
 
 
@@ -818,6 +838,7 @@ def replace_source_metadata(
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         store["source"] = doc
         metadata_store(path).write(store, "function metadata")
+        _invalidate_after_write(path)
 
 
 def consolidate_source_metadata(
@@ -916,6 +937,7 @@ def consolidate_source_metadata(
                 )
             if changed:
                 selected.write(store, "function metadata")
+                _invalidate_after_write(function_path)
                 try:
                     legacy.remove()
                 except OSError as original_error:
@@ -927,6 +949,7 @@ def consolidate_source_metadata(
                             selected.remove()
                         else:
                             selected.write(before_store, "function metadata")
+                        _invalidate_after_write(function_path)
                     except OSError as rollback_error:
                         raise OSError(
                             f"source consolidation could not retire {source_path.name} "

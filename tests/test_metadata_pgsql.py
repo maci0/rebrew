@@ -965,6 +965,20 @@ class TestPgsqlSchemaCatalog:
         ]
         assert len(creates) == 1
 
+    def test_reference_keys_digest_the_dsn_and_stay_bounded(self) -> None:
+        """No password lingers in a cache key, and the map cannot grow past its cap."""
+        from rebrew.metadata import pgsql
+
+        catalog = _current_catalog()
+        dsn = "host=db.local user=rebrew password=s3cr3t dbname=rebrew"
+        pgsql._reference(catalog, dsn)
+        keys = list(pgsql._REFERENCES)
+        assert keys and all("s3cr3t" not in str(key) and dsn not in str(key) for key in keys)
+        assert pgsql._dsn_digest(dsn) in {key[0] for key in keys}
+        for index in range(pgsql._REFERENCES_MAX + 4):
+            pgsql._reference(catalog, f"host=db.local password=pw{index}")
+        assert len(pgsql._REFERENCES) <= pgsql._REFERENCES_MAX
+
 
 @pytest.mark.skipif(not _DSN, reason="set REBREW_TEST_PGSQL_DSN for PostgreSQL integration")
 class TestPgsqlStore:

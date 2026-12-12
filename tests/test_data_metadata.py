@@ -469,6 +469,33 @@ class TestDataMetadataCache:
         assert dm.load_data_metadata(tmp_path) == {}
         assert dm._data_metadata_cache == {}
 
+    def test_bulk_replace_invalidates_file_index(self, tmp_path: Path) -> None:
+        """The bulk replace writes directly; the file index must not keep the old rows."""
+        from rebrew.metadata import data as dm
+        from rebrew.metadata.data import data_file_index, save_data_metadata
+
+        f = tmp_path / "rebrew-data.toml"
+        write_store_fixture(
+            f,
+            'format = 2\n["SERVER.0x1000"]\nfile = "a.c"\nname = "g_old"\nsize = 4\n',
+            encoding="utf-8",
+        )
+        assert data_file_index(tmp_path)["a.c"][0][2]["name"] == "g_old"
+        digest = dm.metadata_store(f).digest()
+        save_data_metadata(
+            tmp_path,
+            {
+                ("SERVER", 0x1000): {
+                    "file": "a.c",
+                    "name": "g_new",
+                    "kind": "GLOBAL",
+                    "size": 4,
+                }
+            },
+            expected_hash=digest,
+        )
+        assert data_file_index(tmp_path)["a.c"][0][2]["name"] == "g_new"
+
 
 class TestMetadataFieldsAndScalarEntries:
     def test_set_field_on_scalar_entry_fails_loud(self, tmp_path: Path) -> None:

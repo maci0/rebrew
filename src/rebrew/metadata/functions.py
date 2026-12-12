@@ -102,6 +102,24 @@ def clear_metadata_cache(*, cold: bool = False) -> None:
     clear_metadata_doc_cache(_metadata_cache, cold=cold)
 
 
+def invalidate_metadata_cache_for(path: Path) -> None:
+    """Drop the in-memory doc-cache entry for *path* after a direct store write.
+
+    Writers outside this module that replace the store through
+    ``metadata_store(path).write(...)`` call this instead of relying on
+    readers' stat fingerprints: the fingerprint cannot tell a same-stat
+    rewrite (coarse timestamps, restored mtime) from the cached parse, and
+    the pinned parsed-member/sidecar layers share that key. The pop also
+    retires the on-disk sidecars for *path*. Readers key the cache on the
+    absolute unlinked spelling (``resolved_store_path``); writers arrive
+    with resolved spellings, so pop every spelling the readers use.
+    """
+    pop_metadata_doc_cache(_metadata_cache, resolved_store_path(path.parent, path.name))
+    resolved = path.resolve()
+    if resolved != path:
+        pop_metadata_doc_cache(_metadata_cache, resolved)
+
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -158,6 +176,7 @@ __all__ = [
     "get_entry",
     "identity_file",
     "import_status_history",
+    "invalidate_metadata_cache_for",
     "is_metadata_key",
     "is_status_parked",
     "library_override_fingerprint",

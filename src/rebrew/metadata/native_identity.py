@@ -17,6 +17,7 @@ lazy from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
     METADATA_FIELDS,
     METADATA_FILENAME,
+    invalidate_metadata_cache_for,
     resolve_metadata_dir,
 )
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
@@ -127,6 +128,7 @@ def record_native_identity(
         entry["native_identity"] = evidence
         stamp_format(doc)
         metadata_store(path).write(doc, "metadata")
+        invalidate_metadata_cache_for(path)
 
 
 def native_identity_receipt(

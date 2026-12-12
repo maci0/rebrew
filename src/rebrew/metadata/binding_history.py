@@ -15,6 +15,7 @@ from rebrew.metadata.functions import (
     METADATA_FIELDS,
     METADATA_FILENAME,
     identity_file,
+    invalidate_metadata_cache_for,
     resolve_metadata_dir,
     stamp_provenance,
     validate_identity_file,
@@ -704,7 +705,7 @@ def _run_binding_write(directory: Path, path: Path, dry_run: bool, prepare: Any)
         if not report.get("already_applied"):
             stamp_format(doc)
             metadata_store(path).write(doc, "metadata")
-        # The normal reader's stat fingerprint notices the atomic replacement.
+            invalidate_metadata_cache_for(path)
     return report
 
 

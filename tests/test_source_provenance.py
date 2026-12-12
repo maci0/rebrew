@@ -655,3 +655,21 @@ def test_clear_source_read_cache_drops_paths_memo_too() -> None:
     provenance.clear_source_read_cache()
     assert provenance._READ_CACHE == {}
     assert provenance._PATHS_CACHE == {}
+
+
+def test_source_write_invalidates_read_caches(tmp_path: Path) -> None:
+    # A writer here replaces the store under the write lock; a same-process
+    # read afterwards must not serve the pre-write memos or doc parse.
+    from rebrew.metadata import source_provenance as provenance
+    from rebrew.metadata.functions import load_metadata
+
+    store_path = tmp_path / "rebrew-functions.toml"
+    store_path.write_text("format = 3\n", encoding="utf-8")
+    load_metadata(tmp_path, deepcopy=False)
+    key = (store_path, "rebrew-functions.toml", tmp_path, ())
+    provenance._READ_CACHE[key] = ((), ())
+    provenance._PATHS_CACHE[key] = (frozenset({"stale.c"}), frozenset())
+    provenance._invalidate_after_write(store_path)
+    assert provenance._READ_CACHE == {}
+    assert provenance._PATHS_CACHE == {}
+    assert load_metadata(tmp_path, deepcopy=False) == {}
