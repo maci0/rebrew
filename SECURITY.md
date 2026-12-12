@@ -902,7 +902,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (whole-file toolchain detection `detect_toolchain` in
   `src/rebrew/toolchain_detect/__init__.py`: crafted headers keep the documented
   never-raises verdict and answer identically on re-detection, commit
-  b0490d91b).
+  b0490d91b), and
+  `tests/fuzz_checked_cflags.py` (caller-supplied cflags gate
+  `checked_cflags` in `src/rebrew/ops/core.py`: only `OpsError` escapes,
+  accepted output re-checks to itself within the NFC bound with plain
+  tokens only; seed corpus `tests/fixtures/checked_cflags/`).
 - **Ops idempotency reclaim.** An `Idempotency-Key` claim still held when the
   handler produces no reply is freed (`_abandon_idempotency` in
   `src/rebrew/ops/http.py`, commit 00f4048fa), so retries do not get

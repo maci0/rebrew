@@ -1447,6 +1447,8 @@ include = [
     "tests/test_fuzz_metadata_sqlite.py",
     "tests/fuzz_toolchain_detect.py",
     "tests/test_fuzz_toolchain_detect.py",
+    "tests/fuzz_checked_cflags.py",
+    "tests/test_fuzz_checked_cflags.py",
     "tests/fuzz_struct_types.py",
     "tests/test_property_struct_types.py",
     "tests/fuzz_source_layout.py",

@@ -1,0 +1,1 @@
+-O2 /Foout.obj -o out.o --sysroot=/tmp
