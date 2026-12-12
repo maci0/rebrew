@@ -159,10 +159,14 @@ function syncError() {
     box.hidden = true;
   }
   // Reload re-reads every input, so it is the way out of any load failure.
-  // A failed bootstrap is the exception: the summary error already names its
-  // own "Reload dashboard" button, so the shared Reload beside it is the
-  // same action twice (and focus can land on either).
-  const bootFailed = !targets.length && !!loadErrors.summary && !loadErrors.functions && !loadErrors.view;
+  // A failed bootstrap is the exception however it was reached: on the cold
+  // flight targets is still empty, but a Reload pressed after a successful
+  // boot keeps the loaded targets while its bootstrap fails, and the summary
+  // error then names its own "Reload dashboard" button. Keying the exception
+  // on targets alone showed that same action twice beside it (and focus
+  // could land on either).
+  const bootFailed = !!loadErrors.summary && !loadErrors.functions && !loadErrors.view
+    && $("retry-summary").textContent === "Reload dashboard";
   if ((loadErrors.summary || loadErrors.functions || loadErrors.view) && !bootFailed) $("reload").hidden = false;
   $("retry-summary").hidden = !loadErrors.summary;
   $("retry-functions").hidden = !(loadErrors.functions && currentView === "functions");
@@ -847,7 +851,11 @@ function bindControls() {
     restoreFocus(["target", "main"]);
   };
   $("retry-summary").onclick = async () => {
-    $("retry-summary").disabled = true;
+    const btn = $("retry-summary");
+    const label = btn.textContent;
+    const busyLabel = label.replace("Retry", "Retrying") + "…";
+    btn.disabled = true;
+    btn.textContent = busyLabel;
     try {
       const loaded = await loadSummary();
       // Saved Status and Module filters become usable only when the summary
@@ -860,21 +868,42 @@ function bindControls() {
         }
       }
     } finally {
-      $("retry-summary").disabled = false;
+      btn.disabled = false;
+      // A landed summary clears the error and syncError hides this button,
+      // leaving the in-flight label on a hidden control; restore ours only
+      // when it still stands (a failed summary keeps the button visible).
+      if (btn.textContent === busyLabel) btn.textContent = label;
     }
     restoreFocus(["retry-summary", "main"]);
   };
   $("retry-functions").onclick = async () => {
-    $("retry-functions").disabled = true;
+    const btn = $("retry-functions");
+    const label = btn.textContent;
+    const busyLabel = label.replace("Retry", "Retrying") + "…";
+    btn.disabled = true;
+    // As on Retry view: name the wait on the button itself. A landed load
+    // clears the error and syncError hides (never relabels) this button, so
+    // restore only when this click's label still stands.
+    btn.textContent = busyLabel;
     try {
       await loadFunctions({ append: retryAppend });
     } finally {
-      $("retry-functions").disabled = false;
+      btn.disabled = false;
+      if (btn.textContent === busyLabel) btn.textContent = label;
     }
     restoreFocus(["retry-functions", "results", "main"]);
   };
   $("retry-view").onclick = async () => {
-    $("retry-view").disabled = true;
+    const btn = $("retry-view");
+    const label = btn.textContent;
+    const busyLabel = label.replace("Retry", "Retrying") + "…";
+    btn.disabled = true;
+    // A chunk re-download is awaited before any loader paints its busy veil,
+    // so the greyed label is the only progress signal in that gap. Once a
+    // loader starts it clears the view error and syncError repaints (then
+    // hides) this button; a failed chunk repaints "Retry …" itself. Restore
+    // only the label this click set, as Show more does.
+    btn.textContent = busyLabel;
     try {
       if (currentView === "globals" && retryGlobalsAppend && loadedGlobalsCount > 0) {
         await loadGlobalsWhenReady({ append: true });
@@ -884,7 +913,8 @@ function bindControls() {
         await loadCurrentView(true);
       }
     } finally {
-      $("retry-view").disabled = false;
+      btn.disabled = false;
+      if (btn.textContent === busyLabel) btn.textContent = label;
     }
     restoreFocus(["retry-view", currentView + "-results", "results", "main"]);
   };
@@ -1159,20 +1189,38 @@ function start() {
       + ". Use Reload dashboard to try again.");
     $("retry-summary").onclick = async () => {
       setLoadError("summary", "");
-      $("retry-summary").textContent = "Retry summary";
+      // Name the wait on the button itself, as the shared Reload handler
+      // does ("Reloading…"), and disable both recovery buttons: a merely
+      // disabled-looking or still-enabled button invites a second click
+      // while a slow boot is already running.
+      $("retry-summary").textContent = "Reloading…";
+      $("retry-summary").disabled = true;
+      $("reload").disabled = true;
       $("boot-status").hidden = false;
       $("boot-status").textContent = "Loading coverage…";
-      await start();
+      try {
+        await start();
+      } finally {
+        $("retry-summary").disabled = false;
+        $("reload").disabled = false;
+        // A landed boot repaints through bindControls/init; a failed one
+        // relabels this button "Reload dashboard" again in the catch above.
+        // Restore the plain label only when neither repainted it.
+        if ($("retry-summary").textContent === "Reloading…") {
+          $("retry-summary").textContent = "Retry summary";
+        }
+      }
       restoreFocus(["target", "main"]);
     };
     // syncError reveals the shared Reload button for every load failure, but a
     // failed bootstrap runs before bindControls(). Give it the same recovery
     // action so the visible button is not inert on the first failure.
     $("reload").onclick = $("retry-summary").onclick;
-    // Two buttons run the same recovery, but only one is visible: the
-    // error names "Reload dashboard" (retry-summary, relabelled above).
-    // Focusing the hidden shared Reload would strand the reader on
-    // <body> with the alert beside it and no visible control.
+    // Two buttons run the same recovery, but only one is visible: syncError
+    // keeps the shared Reload hidden while retry-summary carries the
+    // "Reload dashboard" label above, in every boot-failure case. Focusing
+    // the hidden shared Reload would strand the reader on <body> with the
+    // alert beside it and no visible control.
     if (!$("retry-summary").hidden) $("retry-summary").focus();
     else $("reload").focus();
   });
