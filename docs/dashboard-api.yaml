@@ -9,7 +9,7 @@ info:
     Routes accept GET and HEAD. An unknown path returns 404 `not_found` for
     any method. On a known path an unsupported method returns 405 with
     `Allow: GET, HEAD`. A client that refuses every encoding this server
-    can send (`identity;q=0` with neither gzip nor zstd accepted) gets 406
+    can send (`identity;q=0` with neither gzip nor zstd nor br accepted) gets 406
     `not_acceptable` on any routed GET/HEAD. Routed HEAD responses carry the
     corresponding GET
     headers without a body. Admission failures return 503 before the server
@@ -1333,6 +1333,7 @@ components:
         ETag: { $ref: "#/components/headers/ETag" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
 
     TimedHeadOk:
@@ -1391,6 +1392,7 @@ components:
         ETag: { $ref: "#/components/headers/ETag" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
         text/html:
@@ -1402,6 +1404,7 @@ components:
         ETag: { $ref: "#/components/headers/ETag" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
         application/javascript:
@@ -1606,15 +1609,15 @@ components:
         `/favicon.svg`, or `/og.svg` at its `?v=` content-hash URL.
       schema: { type: string }
     Vary:
-      description: '`Accept-Encoding`. The body can be uncompressed, zstd, or gzip.'
+      description: '`Accept-Encoding`. The body can be uncompressed, zstd, br, or gzip.'
       schema: { type: string }
     ServerTiming:
       description: |
         `route;dur=<ms>`, the server time the route itself took, so a
-        client can separate query time from transfer time.  Absent on the
-        entry assets (`/` and `/app.js`), whose cold
-        flight is budgeted against the initial congestion window and would
-        read as a constant anyway.  Absent on every error and on 304.
+        client can separate query time from transfer time.  Sent on
+        every 200, entry assets (`/` and `/app.js`) included, so a
+        cold-flight regression shows in the Network panel like any
+        route slowdown.  Absent on every error and on 304.
       schema: { type: string }
     XRequestId:
       description: |

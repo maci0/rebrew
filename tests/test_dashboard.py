@@ -6506,10 +6506,10 @@ class TestOpenApiSpec:
             assert "immutable" in spec["paths"][path]["get"]["description"], path
 
     def test_views_js_declares_timed_responses_and_json_406(self) -> None:
-        """`/views.js` is not an entry asset, so it is timed like the API routes.
+        """`/views.js` is timed like the API routes.
 
-        The handler sends ``Server-Timing`` on every 200 except ``/`` and
-        ``/app.js``; declaring the untimed ``ScriptOk``/``AssetHeadOk`` hid a
+        The handler sends ``Server-Timing`` on every 200, entry assets
+        included; declaring the untimed ``ScriptOk``/``AssetHeadOk`` hid a
         header every generated client then dropped.  The GET 406 carries the
         JSON ``not_acceptable`` body like every sibling GET, not the bodyless
         HEAD refusal.
@@ -6523,6 +6523,26 @@ class TestOpenApiSpec:
             name = ok["$ref"].rsplit("/", 1)[-1]
             declared = responses.get(name, ok)
             assert "Server-Timing" in declared.get("headers", {}), (method, name)
+
+    def test_every_200_declares_server_timing(self) -> None:
+        """Every 200 response component declares ``Server-Timing``.
+
+        The handler sends it on every 200, entry assets included, and
+        omits it on every error and on 304.  A component that omits it
+        hides a header every generated client then drops; one that
+        declares it on an error promises a header the server never sends.
+        """
+        spec = _spec()
+        responses = spec["components"]["responses"]
+
+        def declared_headers(response: dict[str, Any]) -> dict[str, Any]:
+            if "$ref" in response:
+                return responses[response["$ref"].rsplit("/", 1)[-1]].get("headers", {})
+            return response.get("headers", {})
+
+        for path_item in spec["paths"].values():
+            for operation in path_item.values():
+                assert "Server-Timing" in declared_headers(operation["responses"]["200"])
 
     def test_health_degraded_declares_no_server_timing(self) -> None:
         spec = _spec()
