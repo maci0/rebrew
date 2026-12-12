@@ -5284,7 +5284,10 @@ class TestCiPins:
         assert ci.count("bash tools/ci_install_rust.sh") == 5, (
             "every ci.yml uv-sync job must install the pinned Rust before syncing"
         )
-        assert ci.count("if: runner.os == 'Linux'") == 1, (
+        # platforms gates its rust install/cache/report on the Linux leg
+        # only (helper is Debian-scoped; macos/windows legs take flirt
+        # wheels): the install step plus the cache and report steps.
+        assert ci.count("if: runner.os == 'Linux'") == 3, (
             "platforms installs the pin on its Linux leg only (helper is "
             "Debian-scoped; macos/windows legs take flirt wheels)"
         )
@@ -8571,7 +8574,9 @@ class TestCiAptInstall:
         text = _repo_text(self.HELPER)
         assert "MAX_ATTEMPTS=3" in text
         assert "RETRY_BASE_DELAY_SECONDS=5" in text
-        assert 'retry "apt-get update" run_root apt-get update -qq "${apt_sources[@]}"' in text
+        assert 'retry "apt-get update" run_bounded 300 apt-get update -qq "${apt_sources[@]}"' in text
+        assert 'run_bounded 600 env DEBIAN_FRONTEND=noninteractive' in text
+        assert "timeout" in text and "run_bounded()" in text
         assert "GITHUB_ACTIONS:-}" in text
         assert "Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources" in text
         assert "Dir::Etc::sourceparts=-" in text

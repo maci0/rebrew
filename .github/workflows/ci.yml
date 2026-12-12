@@ -71,6 +71,40 @@ jobs:
         with:
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache Rust toolchain
+        id: cache-rust
+        # The pinned toolchain re-downloaded on every cold run while the
+        # bun/biome binaries were cached; the install helper re-verifies
+        # rustc/cargo against the pin, so a warm restore is a verified
+        # no-op (same posture as bun/biome). Makefile carries a second
+        # RUST_VERSION copy, so a Makefile-only pin bump must miss too.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo
+          key: rust-${{ runner.os }}-${{ hashFiles('tools/ci_install_rust.sh', 'rust-toolchain.toml', 'Makefile') }}
+          restore-keys: |
+            rust-${{ runner.os }}-
+      - name: Report Rust cache result
+        # Name hit/miss in the step log, like bun/biome/pre-commit:
+        # actions/cache reports it only as a post-job notice, so a
+        # never-hit cache would read as a warm restore in this log.
+        env:
+          CACHE_HIT: ${{ steps.cache-rust.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-rust.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-rust.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
+          else
+            echo "CACHE-MISS-rust: no exact cache entry; install step downloads the pinned toolchain"
+          fi
       - name: Install native build and C gate prerequisites
         # One apt round trip for every native tool in this job: python-flirt
         # builds from its sdist (cargo links with cc from build-essential),
@@ -271,6 +305,40 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache Rust toolchain
+        id: cache-rust
+        # The pinned toolchain re-downloaded on every cold run while the
+        # bun/biome binaries were cached; the install helper re-verifies
+        # rustc/cargo against the pin, so a warm restore is a verified
+        # no-op (same posture as bun/biome). Makefile carries a second
+        # RUST_VERSION copy, so a Makefile-only pin bump must miss too.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo
+          key: rust-${{ runner.os }}-${{ hashFiles('tools/ci_install_rust.sh', 'rust-toolchain.toml', 'Makefile') }}
+          restore-keys: |
+            rust-${{ runner.os }}-
+      - name: Report Rust cache result
+        # Name hit/miss in the step log, like bun/biome/pre-commit:
+        # actions/cache reports it only as a post-job notice, so a
+        # never-hit cache would read as a warm restore in this log.
+        env:
+          CACHE_HIT: ${{ steps.cache-rust.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-rust.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-rust.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
+          else
+            echo "CACHE-MISS-rust: no exact cache entry; install step downloads the pinned toolchain"
+          fi
       - name: Install native build and test prerequisites
         # One apt round trip for every unconditional native tool in this job:
         # python-flirt builds from its sdist (cargo links with cc); nasm/patch/
@@ -832,6 +900,42 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache Rust toolchain
+        if: runner.os == 'Linux'
+        id: cache-rust
+        # The pinned toolchain re-downloaded on every cold run while the
+        # bun/biome binaries were cached; the install helper re-verifies
+        # rustc/cargo against the pin, so a warm restore is a verified
+        # no-op (same posture as bun/biome). Makefile carries a second
+        # RUST_VERSION copy, so a Makefile-only pin bump must miss too.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo
+          key: rust-${{ runner.os }}-${{ hashFiles('tools/ci_install_rust.sh', 'rust-toolchain.toml', 'Makefile') }}
+          restore-keys: |
+            rust-${{ runner.os }}-
+      - name: Report Rust cache result
+        if: runner.os == 'Linux'
+        # Name hit/miss in the step log, like bun/biome/pre-commit:
+        # actions/cache reports it only as a post-job notice, so a
+        # never-hit cache would read as a warm restore in this log.
+        env:
+          CACHE_HIT: ${{ steps.cache-rust.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-rust.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-rust.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
+          else
+            echo "CACHE-MISS-rust: no exact cache entry; install step downloads the pinned toolchain"
+          fi
       - name: Install pinned Rust (Linux leg)
         # The sync below builds python-flirt from its sdist whenever the
         # prebuilt wheel does not qualify (cold cache, sdist fallback);
@@ -969,6 +1073,40 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache Rust toolchain
+        id: cache-rust
+        # The pinned toolchain re-downloaded on every cold run while the
+        # bun/biome binaries were cached; the install helper re-verifies
+        # rustc/cargo against the pin, so a warm restore is a verified
+        # no-op (same posture as bun/biome). Makefile carries a second
+        # RUST_VERSION copy, so a Makefile-only pin bump must miss too.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo
+          key: rust-${{ runner.os }}-${{ hashFiles('tools/ci_install_rust.sh', 'rust-toolchain.toml', 'Makefile') }}
+          restore-keys: |
+            rust-${{ runner.os }}-
+      - name: Report Rust cache result
+        # Name hit/miss in the step log, like bun/biome/pre-commit:
+        # actions/cache reports it only as a post-job notice, so a
+        # never-hit cache would read as a warm restore in this log.
+        env:
+          CACHE_HIT: ${{ steps.cache-rust.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-rust.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-rust.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
+          else
+            echo "CACHE-MISS-rust: no exact cache entry; install step downloads the pinned toolchain"
+          fi
       - name: Install pinned Rust
         # The sync below builds python-flirt from its sdist on a cold
         # cache; without the pin that build takes the runner image's
@@ -990,13 +1128,14 @@ jobs:
         id: cache-pre-commit
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
         # first use; the key changes whenever a `rev:` pin does.  It also
-        # hashes .python-version: hook envs embed the interpreter that
-        # built them, so a Python bump must miss instead of restoring
-        # venvs for the previous interpreter.
+        # hashes .python-version and uv.lock: hook envs embed the
+        # interpreter and the locked tool versions that built them, so a
+        # Python or dependency bump must miss instead of restoring venvs
+        # for the previous set (same posture as the uv cache key).
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.python-version') }}
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.python-version', 'uv.lock') }}
           # Fall back to the newest prior entry: a config edit misses
           # the exact key, and the hooks step rebuilds any missing env
           # on first use, so a stale restore costs a check, not a
@@ -1379,6 +1518,40 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Cache Rust toolchain
+        id: cache-rust
+        # The pinned toolchain re-downloaded on every cold run while the
+        # bun/biome binaries were cached; the install helper re-verifies
+        # rustc/cargo against the pin, so a warm restore is a verified
+        # no-op (same posture as bun/biome). Makefile carries a second
+        # RUST_VERSION copy, so a Makefile-only pin bump must miss too.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo
+          key: rust-${{ runner.os }}-${{ hashFiles('tools/ci_install_rust.sh', 'rust-toolchain.toml', 'Makefile') }}
+          restore-keys: |
+            rust-${{ runner.os }}-
+      - name: Report Rust cache result
+        # Name hit/miss in the step log, like bun/biome/pre-commit:
+        # actions/cache reports it only as a post-job notice, so a
+        # never-hit cache would read as a warm restore in this log.
+        env:
+          CACHE_HIT: ${{ steps.cache-rust.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-rust.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-rust.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
+          else
+            echo "CACHE-MISS-rust: no exact cache entry; install step downloads the pinned toolchain"
+          fi
       - name: Install pinned Rust
         # The sync below builds python-flirt from its sdist on a cold
         # cache; without the pin that build takes the runner image's

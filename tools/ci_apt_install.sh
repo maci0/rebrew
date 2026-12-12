@@ -113,6 +113,29 @@ run_root() {
   fi
 }
 
+# Bound one apt attempt so a stalled mirror hangs minutes, not until the job
+# timeout; retry() caps attempts, this caps each attempt's wait. `timeout`
+# ships with coreutils on every Debian/Ubuntu runner this helper targets;
+# where it is absent (minimal test stubs) the call runs unbounded rather
+# than failing on the wrapper itself.
+run_bounded() {
+  local seconds="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    # `timeout` execs a program, not this script's run_root function, so
+    # resolve the root wrapper here and bound the resolved argv.
+    if [[ "${EUID}" -eq 0 ]]; then
+      timeout "${seconds}" "$@"
+    else
+      timeout "${seconds}" sudo -n "$@"
+    fi
+  elif [[ "${EUID}" -eq 0 ]]; then
+    "$@"
+  else
+    sudo -n "$@"
+  fi
+}
+
 # Retry a command, sleeping longer after each failure. Echoes a final error
 # naming the operation so a flaky mirror is not reported as a build break.
 retry() {
@@ -234,11 +257,13 @@ fi
 if ((apt_lists_fresh)); then
   echo "apt lists fresh (<60 min): reusing without update"
 else
-  retry "apt-get update" run_root apt-get update -qq "${apt_sources[@]}"
+  # Bounded so a stalled mirror hangs minutes, not until the job timeout:
+  # retry() caps attempts, this caps each attempt's wait.
+  retry "apt-get update" run_bounded 300 apt-get update -qq "${apt_sources[@]}"
 fi
 # A runner can ship newer tools than our pins. Apt needs explicit consent to
 # install an older version with -y. Every requested package has an exact pin.
-retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
+retry "apt-get install ${missing[*]}" run_bounded 600 env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
   apt-get install -y --no-install-recommends --allow-downgrades "${apt_sources[@]}" "${missing[@]}"
 
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
