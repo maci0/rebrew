@@ -3659,6 +3659,11 @@ class TestCiPins:
         for target in ("sdist-check:", "sbom:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, target
+            if target == "sdist-check:":
+                compare_line = next(
+                    line for line in recipe.splitlines() if "tools/check_sdist_wheel.py" in line
+                )
+                assert "env -u UV_PYTHON_INSTALL_DIR" in compare_line
 
     def test_artifact_recipes_drop_ambient_compiler_flags(self) -> None:
         """`sdist-check`/`sbom`/`smoke-wheel` uv lines dropped CPATH/CFLAGS.
