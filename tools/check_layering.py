@@ -285,6 +285,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.native_identity",
             "source.discovery",
             "source.rename_ops",
+            "symbol_addrs",
             "utils",
             "workspace.status",
         }
