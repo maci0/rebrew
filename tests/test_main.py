@@ -244,6 +244,8 @@ class TestUmbrellaCli:
         missing = runner.invoke(app, ["help", "binary", "missing"])
         assert missing.exit_code == 2
         assert "No such command 'binary missing'" in missing.stderr
+        # The usage line names the deepest resolved group, not the root.
+        assert " binary [OPTIONS]" in missing.stderr
 
     @pytest.mark.parametrize("flag", [["--help"], ["-h"]])
     def test_help_route_with_help_flag(

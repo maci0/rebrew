@@ -900,6 +900,17 @@ def driver_main(
             rc = _docker_run(spec, mode.value, argv, **({"runtime": backend} if backend else {}))
     except (ConfigError, ToolchainError) as exc:
         error_exit(str(exc))
+    except OSError as exc:
+        # A missing container runtime surfaces as FileNotFoundError from
+        # the spawn; name it instead of leaking the raw errno text.
+        import shutil
+
+        if exc.filename is not None and shutil.which(str(exc.filename)) is None:
+            error_exit(
+                f"{exc.filename} is not available to run toolchain images",
+                hint="Install docker (or set REBREW_CONTAINER_RUNTIME) and retry.",
+            )
+        raise
     except subprocess.TimeoutExpired:
         # A hung wine build must exit with a clean message, not a raw
         # traceback polluting CMake's error output.

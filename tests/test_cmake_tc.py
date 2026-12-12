@@ -785,6 +785,33 @@ def test_driver_dispatch_and_run(
     assert calls == [(mode, args)]
 
 
+def test_driver_missing_runtime_is_a_clean_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A missing container runtime names the binary, never the raw errno."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "rebrew-project.toml").write_text(
+        '[compiler]\nprofile = "msvc-6.0"\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(proj)
+
+    def fake_docker_run(spec, mode: str, args: list[str]) -> int:
+        raise FileNotFoundError(2, "No such file or directory", "docker")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc._docker_run", fake_docker_run)
+    monkeypatch.setattr("shutil.which", lambda name, path=None: None)
+    from typer.testing import CliRunner
+
+    from rebrew.app.main import app
+
+    result = CliRunner().invoke(app, ["build", "driver", "cl", "--", "/c", "x.c"])
+    assert result.exit_code == 2, result.output
+    assert "docker is not available" in result.stderr
+    assert "[Errno 2]" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 @pytest.mark.parametrize("mode", ["cl", "link", "lib"])
 @pytest.mark.parametrize("override", [False, True])
 def test_generated_profile_pin_precedes_environment_and_allows_file_override(

@@ -107,6 +107,47 @@ class TestMissingTargetArgument:
             assert "alpha" in result.stdout and "beta (default)" in result.stdout
             assert "Configured targets:" not in result.stderr
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_bare_target_before_unknown_option_is_a_usage_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, json_mode: bool
+    ) -> None:
+        """``--target --bogus`` must not name a target ``--bogus``."""
+        from typer.testing import CliRunner
+
+        from rebrew.cli import RootOption, TargetOption, VersionedGroup
+
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "beta"\n'
+            '[targets.beta]\nbinary = "beta.exe"\nreversed_dir = "src"\n'
+            '[compiler]\nprofile = "gcc-14.2.0"\n',
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        app = typer.Typer(cls=VersionedGroup)
+
+        @app.callback()
+        def main() -> None:
+            pass
+
+        @app.command()
+        def command(
+            root: Path | None = RootOption,
+            json_output: bool = typer.Option(False, "--json"),
+            target: str | None = TargetOption,
+        ) -> None:
+            pytest.fail("an unknown option must not run a command")
+
+        argv = ["command", "--root", str(project)] + (["--json"] if json_mode else []) + [
+            "--target",
+            "--bogus",
+        ]
+        result = CliRunner().invoke(app, argv)
+        assert result.exit_code == 2, result.output
+        assert "--bogus" in result.stderr
+        assert "not found in rebrew-project.toml" not in result.stderr
+
     @pytest.mark.parametrize("flag", ["--output", "-t", "--target"])
     def test_other_missing_arguments_still_fail(self, flag: str) -> None:
         from typer.testing import CliRunner

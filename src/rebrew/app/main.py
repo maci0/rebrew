@@ -173,6 +173,7 @@ def _get_root_group_cls() -> type[Any]:
                             command: TyperGroup | TyperCommand | None = self
                             for position, name in enumerate(route):
                                 siblings = getattr(command, "commands", {}) or {}
+                                parent = command
                                 command = siblings.get(name)
                                 if command is None or command.hidden:
                                     message = f"No such command {' '.join(route)!r}."
@@ -182,6 +183,18 @@ def _get_root_group_cls() -> type[Any]:
                                             [*route[:position], match[0], *route[position + 1 :]]
                                         )
                                         message += f" Did you mean {corrected!r}?"
+                                    # Bind to the deepest resolved group so
+                                    # the usage line names it (`rebrew binary`)
+                                    # rather than the root, matching a direct
+                                    # `rebrew binary bogus` invocation.
+                                    if parent is not self:
+                                        usage_ctx = parent.make_context(
+                                            " ".join(route[:position]),
+                                            [],
+                                            parent=ctx,
+                                            resilient_parsing=True,
+                                        )
+                                        raise UsageError(message, usage_ctx)
                                     raise UsageError(message, ctx)
                             args = [*route, "--help"]
                 return super().parse_args(ctx, args)

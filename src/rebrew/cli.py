@@ -1986,7 +1986,14 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                     if token in target_option.opts:
                         following = argv[index + 1] if index + 1 < len(argv) else None
                         if following is not None and (
-                            following == "--" or (following in spellings and following not in eager)
+                            following == "--"
+                            or (following in spellings and following not in eager)
+                            # An undeclared dash token is an option error,
+                            # not a target named "--bogus": route it to the
+                            # parser (via the listing's own parse, which
+                            # re-raises it as a usage error) instead of
+                            # letting Click swallow it as the target value.
+                            or (len(following) > 1 and following.startswith("-"))
                         ):
                             return index
                     next(tokens, None)
