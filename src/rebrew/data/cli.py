@@ -26,11 +26,11 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    page_window,
     parse_va,
     print_report,
     refusal_kind,
     require_config,
-    require_non_negative,
     select_output_fields,
 )
 from rebrew.data.pair_cli import pair
@@ -864,12 +864,7 @@ def list_data(
     selected = select_output_fields(
         fields, ("name", "va", "type", "section"), json_mode=json_output
     )
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     if all_targets and link_map is not None:
         error_exit("--all-targets and --link-map are mutually exclusive", json_mode=json_output)
     if all_targets_run(

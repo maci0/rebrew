@@ -50,8 +50,8 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    page_window,
     print_truncated_if,
-    require_non_negative,
     resolve_binary_arg,
     select_output_fields,
 )
@@ -1329,10 +1329,7 @@ def main(
     fields = option_default(fields, None)
     json_output = option_default(json_output, False)
     target = option_default(target, None)
-    offset_val = require_non_negative(offset, "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(limit, "--limit", json_mode=json_output) if limit is not None else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     selected_fields = _requested_function_fields(fields, json_mode=json_output)
     bin_path = resolve_binary_arg(binary, target=target, json_mode=json_output)
 

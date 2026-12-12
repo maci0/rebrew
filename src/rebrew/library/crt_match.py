@@ -30,12 +30,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     page_truncated,
+    page_window,
     parse_va,
     print_truncated_if,
     require_config,
-    require_non_negative,
     select_output_fields,
 )
 from rebrew.naming import normalize_name
@@ -731,12 +730,7 @@ def main(
         fields, ("module", "name", "file", "line", "is_asm"), json_mode=json_output
     )
     cfg = require_config(target=target, json_mode=json_output)
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
 
     if not cfg.crt_sources:
         error_exit(

@@ -1618,7 +1618,11 @@ def collect_status(
         library_vas = external_vas(existing, getattr(cfg, "external_libs", None))
         existing = scope_to_target(existing, cfg)
         if trusted is not None:
-            from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
+            from rebrew.catalog.loaders import (
+                scan_reversed_dir,
+                trusted_function_list,
+                trusted_function_sizes,
+            )
 
             inventory = bound_inventory
             if inventory is None:
@@ -1629,13 +1633,7 @@ def collect_status(
                     scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=path_tree),
                     inventory,
                 )
-            # Already validated ints from trusted_function_list / bind; bare
-            # int() would truncate a corrupt float size (12.9 -> 12).
-            sizes = {
-                item["va"]: item["size"]
-                for item in inventory
-                if type(item["va"]) is int and type(item["size"]) is int
-            }
+            sizes = trusted_function_sizes(inventory)
             # Resolve each unique binding path once: verdict() re-resolves
             # per call, and a trusted report asks once per function VA.
             status_by_va = _trusted_status_map(

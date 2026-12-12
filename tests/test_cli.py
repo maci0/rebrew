@@ -17,6 +17,7 @@ from rebrew.cli import (
     EXIT_ERROR,
     error_exit,
     json_print,
+    page_window,
     parse_va,
     require_config,
     require_non_negative,
@@ -559,6 +560,18 @@ class TestRequirePositiveSize:
         data = json.loads(capsys.readouterr().err)
         assert data["error"]["kind"] == "usage"
         assert "--limit" in data["error"]["message"]
+
+    def test_page_window_validates_both_bounds(self) -> None:
+        assert page_window(2, 5) == (2, 5)
+        assert page_window(0, None) == (0, None)
+        with pytest.raises(typer.Exit):
+            page_window(-1, None)
+        with pytest.raises(typer.Exit):
+            page_window(0, -1)
+
+    def test_page_window_omitted_optioninfo_limit_stays_unlimited(self) -> None:
+        leaked = typer.Option(None, "--limit")
+        assert page_window(leaked, leaked) == (0, None)  # type: ignore[arg-type]
 
 
 class TestRequireConfigErrors:

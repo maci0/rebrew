@@ -509,6 +509,19 @@ def trusted_function_list(cfg: ProjectConfig) -> list[dict[str, Any]]:
     return result
 
 
+def trusted_function_sizes(inventory: list[dict[str, Any]]) -> dict[int, int]:
+    """VA-to-size map from a :func:`trusted_function_list` inventory.
+
+    Already-validated ints; bare ``int()`` would truncate a corrupt float
+    size (12.9 -> 12), so non-int rows are dropped, not coerced.
+    """
+    return {
+        item["va"]: item["size"]
+        for item in inventory
+        if type(item["va"]) is int and type(item["size"]) is int
+    }
+
+
 def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
     """VA set for the discovery inventory, once per path.
 

@@ -410,6 +410,15 @@ def _import_result(
     }
 
 
+def _import_error(
+    dst_va: int, src_va: int, status: str, message: str, filepath: str
+) -> dict[str, Any]:
+    """An error :func:`_import_result` row for one failed import."""
+    return _import_result(
+        dst_va, src_va, action="error", status=status, filepath=filepath, message=message
+    )
+
+
 def _unresolved_operands(bindings: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Offset, symbol and kind of each operand the destination could not bind."""
     return [
@@ -483,23 +492,20 @@ def import_shared_function(
     leaves the stub.
     """
 
-    def _err(status: str, message: str, filepath: str = src_file) -> dict[str, Any]:
-        return _import_result(
-            dst_va, src_va, action="error", status=status, filepath=filepath, message=message
-        )
-
     shared_root = getattr(cfg_src, "shared_dir", None)
     shared_path = contained_path(shared_root, src_file) if shared_root is not None else None
     reversed_path = contained_path(source_roots(cfg_src), src_file)
     if reversed_path is None:
-        return _err("READ_ERROR", f"file escapes reversed_dir: {src_file!r}")
+        return _import_error(
+            dst_va, src_va, "READ_ERROR", f"file escapes reversed_dir: {src_file!r}", src_file
+        )
     target_path = (
         shared_path if shared_path is not None and shared_path.is_file() else reversed_path
     )
     try:
         text, _encoding = read_source_text(target_path)
     except OSError as exc:
-        return _err("READ_ERROR", str(exc))
+        return _import_error(dst_va, src_va, "READ_ERROR", str(exc), src_file)
     module = target_module(cfg_dst) or cfg_dst.target_name
 
     from rebrew.metadata.bindings import (
@@ -763,18 +769,15 @@ def import_function(
     Returns a per-function result dict for the CLI/JSON report.
     """
 
-    def _err(status: str, message: str, filepath: str = src_file) -> dict[str, Any]:
-        return _import_result(
-            dst_va, src_va, action="error", status=status, filepath=filepath, message=message
-        )
-
     src_path = contained_path(source_roots(cfg_src), src_file)
     if src_path is None:
-        return _err("READ_ERROR", f"file escapes reversed_dir: {src_file!r}")
+        return _import_error(
+            dst_va, src_va, "READ_ERROR", f"file escapes reversed_dir: {src_file!r}", src_file
+        )
     try:
         text, src_encoding = read_source_text(src_path)
     except OSError as exc:
-        return _err("READ_ERROR", str(exc))
+        return _import_error(dst_va, src_va, "READ_ERROR", str(exc), src_file)
 
     module = target_module(cfg_dst) or cfg_dst.target_name
     src_module = target_module(cfg_src) or cfg_src.target_name
@@ -796,7 +799,13 @@ def import_function(
         else None
     )
     if donor is None or extracted is None:
-        return _err("NO_DEFINITION", f"source {src_file} has no definition for 0x{src_va:x}")
+        return _import_error(
+            dst_va,
+            src_va,
+            "NO_DEFINITION",
+            f"source {src_file} has no definition for 0x{src_va:x}",
+            src_file,
+        )
     copied_name = donor.name
     copied_symbol = donor.symbol or ("_" + donor.name)
     rewritten = rewrite_address(
@@ -814,7 +823,13 @@ def import_function(
     dst_path = contained_path(source_roots(cfg_dst), dst_file)
     rel_dst = str(Path(dst_file))
     if dst_path is None:
-        return _err("READ_ERROR", f"destination file escapes reversed_dir: {dst_file!r}", rel_dst)
+        return _import_error(
+            dst_va,
+            src_va,
+            "READ_ERROR",
+            f"destination file escapes reversed_dir: {dst_file!r}",
+            rel_dst,
+        )
 
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
 
@@ -835,7 +850,7 @@ def import_function(
         try:
             dst_text, dst_encoding = read_source_text(dst_path)
         except OSError as exc:
-            return _err("READ_ERROR", str(exc), rel_dst)
+            return _import_error(dst_va, src_va, "READ_ERROR", str(exc), rel_dst)
         existing = source_bindings(
             dst_text,
             dst_path,

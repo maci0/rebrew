@@ -2727,6 +2727,21 @@ def page_truncated(total: int, offset: int, page_len: int) -> bool:
     return total - offset - page_len > 0
 
 
+def page_window(offset: Any, limit: Any, *, json_mode: bool = False) -> tuple[int, int | None]:
+    """Validated ``(offset, limit)`` pair for a paged listing.
+
+    ``option_default`` first: a direct callback call leaks ``OptionInfo``
+    for an omitted ``--limit``, and ``is not None`` would coerce it to 0
+    and page an empty list. Omitted limit stays ``None`` (unlimited).
+    """
+    limit = option_default(limit, None)
+    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_mode)
+    limit_val = (
+        require_non_negative(limit, "--limit", json_mode=json_mode) if limit is not None else None
+    )
+    return offset_val, limit_val
+
+
 _DEFAULT_TRUNCATED_HINT = "increase --limit or omit it for all"
 
 

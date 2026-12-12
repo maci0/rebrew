@@ -34,10 +34,9 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     page_truncated,
+    page_window,
     print_truncated_if,
-    require_non_negative,
     resolve_binary_arg,
     select_output_fields,
     untrusted_ident,
@@ -190,12 +189,7 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Scan a binary for printable strings and, with --xref, their code references."""
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     selected = select_output_fields(
         fields, ("va", "section", "kind", "size", "text", "xrefs"), json_mode=json_output
     )

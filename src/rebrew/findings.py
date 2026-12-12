@@ -11,11 +11,10 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     page_truncated,
+    page_window,
     parse_va,
     print_truncated_if,
-    require_non_negative,
     require_root,
     select_output_fields,
 )
@@ -147,12 +146,7 @@ def main(
         fields, ("doc", "line", "va", "section", "text", "context"), json_mode=json_output
     )
     root = require_root(root, json_mode=json_output)
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     vas = [parse_va(value, json_mode=json_output) for value in addresses]
     try:
         hits, total = _collect_documented_addresses(

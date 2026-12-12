@@ -69,7 +69,11 @@ from rebrew.status_style import (
     status_text_css,
 )
 lazy from rebrew.binary.analysis import StringEntry, Xref, iter_strings, string_refs
-lazy from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
+lazy from rebrew.catalog.loaders import (
+    scan_reversed_dir,
+    trusted_function_list,
+    trusted_function_sizes,
+)
 lazy from rebrew.compression import precompress
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.coverage.site_data import SITE_DATA_KINDS as SITE_DATA_KINDS
@@ -916,13 +920,7 @@ def _collect_functions(
     if trusted is not None:
         inventory = trusted_function_list(cfg)
         trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory)
-        # Already validated ints from trusted_function_list / bind; bare
-        # int() would truncate a corrupt float size (12.9 -> 12).
-        sizes = {
-            item["va"]: item["size"]
-            for item in inventory
-            if type(item["va"]) is int and type(item["size"]) is int
-        }
+        sizes = trusted_function_sizes(inventory)
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
     if function_entries is not None:
@@ -1717,13 +1715,7 @@ def _render_graph(
             entries = trusted.bind(
                 cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
             )
-            # Already validated ints from trusted_function_list / bind; bare
-            # int() would truncate a corrupt float size (12.9 -> 12).
-            sizes = {
-                item["va"]: item["size"]
-                for item in inventory
-                if type(item["va"]) is int and type(item["size"]) is int
-            }
+            sizes = trusted_function_sizes(inventory)
             # Resolve each distinct path once; nodes repeat files.
             resolved: dict[str, Path] = {}
 
@@ -2136,6 +2128,7 @@ def decomp_dev_report(
             scan_reversed_dir,
             scan_source_bindings,
             trusted_function_list,
+            trusted_function_sizes,
         )
         from rebrew.metadata.functions import load_metadata
 
@@ -2154,13 +2147,7 @@ def decomp_dev_report(
             scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree, source_bindings=per_source),
             inventory,
         )
-        # Already validated ints from trusted_function_list / bind; bare
-        # int() would truncate a corrupt float size (12.9 -> 12).
-        sizes = {
-            item["va"]: item["size"]
-            for item in inventory
-            if type(item["va"]) is int and type(item["size"]) is int
-        }
+        sizes = trusted_function_sizes(inventory)
         bound = [(path, annos) for path, annos in per_source if annos]
     else:
         bound = iter_source_bindings(

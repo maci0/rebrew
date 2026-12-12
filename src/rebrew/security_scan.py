@@ -35,11 +35,10 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     page_truncated,
+    page_window,
     print_truncated_if,
     require_config,
-    require_non_negative,
     select_output_fields,
 )
 from rebrew.errors import RebrewError
@@ -661,12 +660,7 @@ def main(
         error_exit(
             f"source directory not found: {directory}", json_mode=json_output, code=EXIT_ERROR
         )
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
 
     try:
         result = filter_by_severity(security_scan(directory), min_severity)

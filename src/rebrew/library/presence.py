@@ -29,6 +29,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    page_window,
     print_truncated_if,
     require_config,
     require_non_negative,
@@ -371,12 +372,7 @@ def main(
         json_mode=json_output,
     )
     cfg = require_config(target=target, json_mode=json_output)
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     min_fixed = require_non_negative(
         option_default(min_fixed, PRESENT_MIN_FIXED), "--min-fixed", json_mode=json_output
     )

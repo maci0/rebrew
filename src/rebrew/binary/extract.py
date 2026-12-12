@@ -27,6 +27,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     page_truncated,
+    page_window,
     parse_va,
     print_truncated_if,
     require_config,
@@ -381,12 +382,7 @@ def list_candidates(
 ) -> None:
     """List un-reversed candidates."""
     selected = select_output_fields(fields, ("va", "size", "name"), json_mode=json_output)
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    limit_val = (
-        require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
-        if limit is not None
-        else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     _cfg, candidates, _exe_path = _setup_candidates(target, json_output, binary, min_size, max_size)
     total = len(candidates)
     paged = candidates[offset_val:]

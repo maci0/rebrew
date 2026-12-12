@@ -31,11 +31,10 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
-    option_default,
     page_truncated,
+    page_window,
     print_truncated_if,
     require_config,
-    require_non_negative,
     require_source_arg,
     select_output_fields,
     untrusted_ident,
@@ -262,14 +261,7 @@ def main(
     """Print the toolchain+flags resolution chain for one or more functions."""
     selected = select_output_fields(fields, ("source", "functions"), json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
-    offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
-    # option_default first: a direct callback call leaks OptionInfo for an
-    # omitted --limit, and ``is not None`` would coerce it to 0 and diagnose
-    # no sources.
-    limit = option_default(limit, None)
-    limit_val = (
-        require_non_negative(limit, "--limit", json_mode=json_output) if limit is not None else None
-    )
+    offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     p = Path(source_arg)
     if p.is_dir():
         sources = sorted(iter_sources(p, cfg))
