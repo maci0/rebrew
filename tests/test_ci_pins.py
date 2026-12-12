@@ -2547,6 +2547,57 @@ class TestCiPins:
         # mktemp's errno is redirected; the named ERROR is what contributors see.
         assert "Permission denied" not in result.stderr
 
+    def test_clone_replaces_a_dest_holding_read_only_files(self, tmp_path: Path) -> None:
+        """A stale checkout with a read-only Go module cache is replaced, not nested.
+
+        ``go`` writes its module cache read-only, and resembl keeps one under
+        ``.scratch/gopath``. ``rm -rf dest`` then failed partway, and the exit
+        trap moved the new clone into the half-deleted dest as ``dest/checkout``.
+        """
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake_git = bin_dir / "git"
+        # Only the staging clone answers rev-parse; the stale dest reads as no repo.
+        fake_git.write_text(
+            "#!/usr/bin/env bash\n"
+            'last="${*: -1}"\n'
+            'case " $* " in\n'
+            '  *" clone "*) mkdir -p "$last"; echo pin > "$last/pyproject.toml";;\n'
+            '  *"/checkout rev-parse HEAD "*) echo "$FAKE_SHA";;\n'
+            "  *) exit 1;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        fake_git.chmod(0o755)
+        dest = tmp_path / "resembl"
+        module = dest / ".scratch" / "gopath" / "pkg" / "mod" / "x@v1"
+        module.mkdir(parents=True)
+        (module / "a.go").write_text("package x\n", encoding="utf-8")
+        (dest / "pyproject.toml").write_text("stale\n", encoding="utf-8")
+        for path in (module / "a.go", module, module.parent):
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        result = subprocess.run(
+            ["bash", str(ROOT / "tools" / "ci_clone_resembl.sh"), str(dest)],
+            env={
+                **os.environ,
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "RESEMBL_REF": "v2.0.0",
+                "RESEMBL_SHA": "b" * 40,
+                "FAKE_SHA": "b" * 40,
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "CLONED-resembl" in result.stdout
+        assert (dest / "pyproject.toml").read_text(encoding="utf-8") == "pin\n"
+        assert not (dest / "checkout").exists()
+        assert not (dest / ".scratch").exists()
+
     def test_clone_reuses_matching_dest(self, tmp_path: Path) -> None:
         """A dest already at RESEMBL_SHA must print REUSED and skip the network.
 

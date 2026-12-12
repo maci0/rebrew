@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `make clone-resembl` replaces a checkout that holds read-only files (Go's module cache under `.scratch/`) instead of leaving it half deleted with the new clone nested inside.
+
 ## [6.149.0] - 2026-12-12
 
 - Publish the current core after verifying the Python suite. The release retains the 6.148.2 API.
