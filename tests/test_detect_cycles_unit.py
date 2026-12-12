@@ -44,6 +44,24 @@ class TestModuleLevelImports:
         found = dc._module_level_imports(stmts)
         assert any(isinstance(n, ast.Import) and n.names[0].name == "angr" for n in found)
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "for _ in range(1):\n    import rebrew.b\n",
+            "while False:\n    import rebrew.b\n",
+            "match 1:\n    case _:\n        import rebrew.b\n",
+            "with x():\n    import rebrew.b\n",
+            "try:\n    import rebrew.b\nexcept* ImportError:\n    pass\n",
+        ],
+        ids=["for", "while", "match", "with", "try-star"],
+    )
+    def test_module_scope_suite_imports_included(self, source: str) -> None:
+        stmts = _parse(source)
+        found = dc._module_level_imports(stmts)
+        assert any(
+            isinstance(n, ast.Import) and n.names[0].name == "rebrew.b" for n in found
+        )
+
 
 class TestGetImports:
     def test_prefix_filtered(self, tmp_path: Path) -> None:

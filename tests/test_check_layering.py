@@ -304,6 +304,30 @@ class TestLibraryDoesNotImportCommand:
         )
         assert cl.check_layering(str(pkg)) == []
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "for _ in range(1):\n    from rebrew.cmd import resolve\n",
+            "while False:\n    from rebrew.cmd import resolve\n",
+            "match 1:\n    case _:\n        from rebrew.cmd import resolve\n",
+            "try:\n    from rebrew.cmd import resolve\nexcept* ImportError:\n    pass\n",
+            "async def f() -> None:\n    from rebrew.cmd import resolve\n",
+        ],
+        ids=["for", "while", "match", "try-star", "async-def"],
+    )
+    def test_import_hidden_in_a_module_scope_suite_is_reported(
+        self, tmp_path: Path, source: str
+    ) -> None:
+        """Loops, ``match``, ``try*``, and ``async def`` bodies run the same
+        code a plain function body does; the walker must not drop scope
+        (and with it every rule) at their suites."""
+        pkg = tmp_path / "src" / "rebrew"
+        self._write(pkg, "cmd.py", self._COMMAND)
+        self._write(pkg, "lib.py", source)
+        assert [(v.rule, v.target) for v in cl.check_layering(str(pkg))] == [
+            ("library imports a command", "rebrew.cmd")
+        ]
+
     def test_no_library_imports_a_command(self) -> None:
         """The ratchet is empty, and stays empty.
 

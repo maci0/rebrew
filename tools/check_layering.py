@@ -927,12 +927,11 @@ def _string_load_targets(node: ast.AST, known: set[str]) -> set[str]:
 
 
 def _expression_calls(node: ast.AST) -> Iterator[ast.Call]:
-    """Calls inside one expression, without descending into literal containers.
+    """Calls inside one expression that the statement runs to reach a dependency.
 
-    A literal's elements are data, not code the module runs to reach a
-    dependency, so a ``values = [0, 1, …]`` assignment is never walked
-    element by element; a string load tucked inside a container literal is
-    the accepted miss (ceiling: write the load as its own assignment).
+    Only calls matter here, not literal elements: a ``values = [0, 1, …]``
+    assignment yields no calls however deeply it is walked, so containers
+    are descended like any other node and a load tucked inside one counts.
     Lambdas and comprehensions are deferred code, not this statement's.
     """
     stack: list[ast.AST] = [node]
@@ -941,10 +940,6 @@ def _expression_calls(node: ast.AST) -> Iterator[ast.Call]:
         if isinstance(
             current,
             (
-                ast.List,
-                ast.Tuple,
-                ast.Set,
-                ast.Dict,
                 ast.ListComp,
                 ast.SetComp,
                 ast.DictComp,
@@ -1052,7 +1047,7 @@ _COMPOUND_STMT_SET = frozenset((*_BODY_ONLY_STMTS, *_BODY_ORELSE_STMTS, *_TRY_ST
 
 def _is_command_node(node: ast.AST) -> bool:
     """True when *node* defines ``main_entry`` or assigns ``app = ...Typer(...)``."""
-    if isinstance(node, ast.FunctionDef) and node.name == "main_entry":
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "main_entry":
         return True
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
         func = node.value.func
@@ -1263,30 +1258,33 @@ def check_layering(root: str) -> list[Violation]:
                 elif ntype is ast.ClassDef:
                     assert isinstance(node, ast.ClassDef)
                     stack.append((node.body, mod_scope, runtime))
-                elif ntype is ast.FunctionDef:
-                    assert isinstance(node, ast.FunctionDef)
+                elif ntype in (ast.FunctionDef, ast.AsyncFunctionDef):
+                    assert isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                     c_run = runtime and node.name != "main_entry"
                     stack.append((node.body, False, c_run))
-                elif ntype is ast.With:
-                    assert isinstance(node, ast.With)
-                    stack.append((node.body, False, runtime))
+                elif ntype in (ast.With, ast.AsyncWith):
+                    assert isinstance(node, (ast.With, ast.AsyncWith))
+                    stack.append((node.body, mod_scope, runtime))
                 elif isinstance(node, _BODY_ONLY_STMTS):
                     stack.append((node.body, False, False))
                 elif isinstance(node, _BODY_ORELSE_STMTS):
+                    # Loops run their bodies at whatever scope encloses them,
+                    # as ``If`` above does; dropping scope here hid every
+                    # import under a module-level loop from all three rules.
                     if node.orelse:
-                        stack.append((node.orelse, False, False))
-                    stack.append((node.body, False, False))
+                        stack.append((node.orelse, mod_scope, runtime))
+                    stack.append((node.body, mod_scope, runtime))
                 elif isinstance(node, ast.TryStar):
                     if node.finalbody:
-                        stack.append((node.finalbody, False, False))
+                        stack.append((node.finalbody, mod_scope, runtime))
                     for handler in node.handlers:
-                        stack.append((handler.body, False, False))
+                        stack.append((handler.body, mod_scope, runtime))
                     if node.orelse:
-                        stack.append((node.orelse, False, False))
-                    stack.append((node.body, False, False))
+                        stack.append((node.orelse, mod_scope, runtime))
+                    stack.append((node.body, mod_scope, runtime))
                 elif isinstance(node, ast.Match):
                     for case in node.cases:
-                        stack.append((case.body, False, False))
+                        stack.append((case.body, mod_scope, runtime))
 
         if is_command:
             commands.add(module)

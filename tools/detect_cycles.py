@@ -25,7 +25,12 @@ lazy from pathlib import Path
 
 
 def _module_level_imports(stmts: list[ast.stmt]) -> list[ast.Import | ast.ImportFrom]:
-    """Yield import nodes at module scope, skipping function/class bodies."""
+    """Yield import nodes at module scope, skipping function/class bodies.
+
+    Loops, ``with`` blocks, ``match`` cases, and ``try*`` suites run at
+    module scope like ``if``/``try`` bodies, so their imports are module
+    edges too; only function and class bodies defer.
+    """
     found: list[ast.Import | ast.ImportFrom] = []
     for node in stmts:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -36,12 +41,20 @@ def _module_level_imports(stmts: list[ast.stmt]) -> list[ast.Import | ast.Import
                 continue
             found.extend(_module_level_imports(node.body))
             found.extend(_module_level_imports(node.orelse))
-        elif isinstance(node, ast.Try):
+        elif isinstance(node, (ast.Try, ast.TryStar)):
             found.extend(_module_level_imports(node.body))
             for handler in node.handlers:
                 found.extend(_module_level_imports(handler.body))
             found.extend(_module_level_imports(node.orelse))
             found.extend(_module_level_imports(node.finalbody))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            found.extend(_module_level_imports(node.body))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            found.extend(_module_level_imports(node.body))
+            found.extend(_module_level_imports(node.orelse))
+        elif isinstance(node, ast.Match):
+            for case in node.cases:
+                found.extend(_module_level_imports(case.body))
     return found
 
 
