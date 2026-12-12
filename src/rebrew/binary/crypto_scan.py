@@ -248,9 +248,9 @@ _NAME_MATCHERS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         group,
         pattern,
         re.compile(
-            "[^\\n]*".join(re.escape(part) for part in pattern.lower().split("*"))
+            "[^\\n]*".join(re.escape(part) for part in pattern.casefold().split("*"))
             if "*" in pattern
-            else ".*" + re.escape(pattern.lower()) + ".*",
+            else ".*" + re.escape(pattern.casefold()) + ".*",
             re.DOTALL,
         ),
     )
@@ -268,17 +268,17 @@ _ANY_LITERAL_RE: re.Pattern[str] | None = (
     re.compile(
         "|".join(
             re.escape(
-                pattern.lower()
+                pattern.casefold()
                 if "*" not in pattern
-                else next(seg for seg in pattern.lower().split("*") if seg)
+                else next(seg for seg in pattern.casefold().split("*") if seg)
             )
             for _group, pattern in _NAME_PATTERNS
         )
     )
     if all(
-        pattern.lower()
+        pattern.casefold()
         if "*" not in pattern
-        else next((s for s in pattern.lower().split("*") if s), "")
+        else next((s for s in pattern.casefold().split("*") if s), "")
         for _group, pattern in _NAME_PATTERNS
     )
     else None
@@ -287,14 +287,16 @@ _ANY_LITERAL_RE: re.Pattern[str] | None = (
 
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
-    lowered = name.lower()
+    # casefold, not lower: ſ (U+017F) folds to s, so a symbol spelling
+    # "ſha256" matches SHA* where lower() leaves it unmatched.
+    folded = name.casefold()
     # No necessary literal present: no pattern can match, so skip all
     # fullmatches.  The converse is not claimed — the loop below
     # re-checks through the regexes in order.
-    if _ANY_LITERAL_RE is not None and _ANY_LITERAL_RE.search(lowered) is None:
+    if _ANY_LITERAL_RE is not None and _ANY_LITERAL_RE.search(folded) is None:
         return None
     for group, pattern, regex in _NAME_MATCHERS:
-        if regex.fullmatch(lowered):
+        if regex.fullmatch(folded):
             return group, pattern
     return None
 

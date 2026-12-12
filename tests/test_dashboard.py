@@ -6487,6 +6487,19 @@ class TestInvisibleControlScrub:
             "total": 1,
         }
 
+    def test_lone_surrogate_becomes_replacement_char(self) -> None:
+        # A surrogateescape byte from a binary name: msgspec refuses it,
+        # so the scrub replaces it (U+FFFD) like cli._json_safe instead
+        # of the whole _json answer raising UnicodeEncodeError.
+        import msgspec
+
+        from rebrew.coverage.dashboard import _scrub_invisible
+
+        assert _scrub_invisible({"bad\udcff": "bad\udcff"}) == {"bad\ufffd": "bad\ufffd"}
+        status, _, body = Dashboard._json(200, {"name": "bad\udcff"})
+        assert status == 200
+        assert msgspec.json.decode(body.encode("utf-8")) == {"name": "bad\ufffd"}
+
     def test_api_response_is_scrubbed(self, dashboard: Dashboard) -> None:
         import json
         from urllib.parse import parse_qs

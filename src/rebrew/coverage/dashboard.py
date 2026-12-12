@@ -163,6 +163,7 @@ lazy from rebrew.utils import (
     html_safe_text,
     parse_header_q,
     preset_module_key,
+    replace_lone_surrogates,
 )
 lazy from rebrew.utils import (
     local_interface_ips as _local_interface_ips_impl,
@@ -1268,7 +1269,9 @@ class Dashboard:
                     view = load_project_coverage(self.source)
                 except ProjectCoverageError as exc:
                     raise CoverageTomlError(str(exc)) from exc
-            stamp = hashlib.sha256(repr(view.versions).encode()).hexdigest()[:16]
+            stamp = hashlib.sha256(
+                repr(view.versions).encode("utf-8", errors="surrogateescape")
+            ).hexdigest()[:16]
         return f'W/"{stamp}{scope}"'
 
     def handle(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, str, str]:
@@ -1468,7 +1471,7 @@ class Dashboard:
 
 
 def _scrub_invisible(value: Any) -> Any:
-    """*value* with invisible bidi, zero-width and control characters removed.
+    """*value* with invisible bidi, zero-width, control and lone-surrogate characters removed.
 
     Row text reaches a response from a target binary, BinSync state, or an
     import table.  Those characters render as nothing while reordering or
@@ -1491,7 +1494,12 @@ def _scrub_invisible(value: Any) -> Any:
     """
     vtype = type(value)
     if vtype is str:
-        return value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+        if value.isascii() and value.isprintable():
+            return value
+        # Lone surrogates (surrogateescape bytes from binary names) pass
+        # html_safe_text untouched; strict msgspec encoding would raise
+        # where the CLI's _json_safe replaces them with U+FFFD.
+        return replace_lone_surrogates(html_safe_text(value))
     if vtype is int or vtype is bool or value is None:
         return value
     if vtype is float:
@@ -1526,7 +1534,11 @@ def _scrub_invisible(value: Any) -> Any:
             return value
         return {
             (
-                (key if (key.isascii() and key.isprintable()) else html_safe_text(key))
+                (
+                    key
+                    if (key.isascii() and key.isprintable())
+                    else replace_lone_surrogates(html_safe_text(key))
+                )
                 if isinstance(key, str)
                 else key
             ): _scrub_invisible(item)
@@ -1537,13 +1549,19 @@ def _scrub_invisible(value: Any) -> Any:
         # handle them in case a route echoes one.
         return [_scrub_invisible(item) for item in value]
     if isinstance(value, str):
-        return value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+        if value.isascii() and value.isprintable():
+            return value
+        return replace_lone_surrogates(html_safe_text(value))
     if isinstance(value, list):
         return [_scrub_invisible(item) for item in value]
     if isinstance(value, Mapping):
         return {
             (
-                (key if (key.isascii() and key.isprintable()) else html_safe_text(key))
+                (
+                    key
+                    if (key.isascii() and key.isprintable())
+                    else replace_lone_surrogates(html_safe_text(key))
+                )
                 if isinstance(key, str)
                 else key
             ): _scrub_invisible(item)
@@ -1823,7 +1841,7 @@ def _send_over_capacity(
             "code": "server_busy",
         },
         separators=(",", ":"),
-    ).encode()
+    ).encode("utf-8")
     # Count shed requests as 5xx and as requests, like ``log_request``
     # does, so ``/api/health`` and shutdown totals show refusals — before
     # the write path, so a non-socket get_request (no response to send)
@@ -2351,7 +2369,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "code": _HTTP_ERROR_CODES.get(code, "request_error"),
             },
             separators=(",", ":"),
-        ).encode()
+        ).encode("utf-8")
         self._response_size = len(body)
         self.send_response(code, message)
         self.send_header("Connection", "close")

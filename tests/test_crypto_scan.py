@@ -248,6 +248,19 @@ class TestNameFindings:
     def test_unrelated_names_no_match(self) -> None:
         assert name_findings([{"name": "MessageBoxA"}, {"name": "malloc"}], ["strlen"]) == []
 
+    def test_long_s_casefolds_to_s(self) -> None:
+        # U+017F lower()s to itself but casefold()s to s: lower()
+        # matching missed this OpenSSL spelling entirely.
+        findings = name_findings([{"name": "\u017fha256"}], [])
+        assert findings == [
+            {
+                "kind": "import",
+                "name": "\u017fha256",
+                "detail": "OpenSSL (SHA*)",
+                "confidence": "high",
+            }
+        ]
+
     def test_libsodium_substring_match(self) -> None:
         findings = name_findings([{"name": "libsodium_version_string"}], [])
         assert findings == [
