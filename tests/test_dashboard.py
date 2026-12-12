@@ -2544,6 +2544,31 @@ class TestLiteralSearch:
             minted = list(pool.map(lambda _: dash._next_request_id(), range(400)))
         assert len(set(minted)) == len(minted)
 
+    def test_blob_builds_once_across_threads(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Concurrent first hits share one max-effort compression, not one each."""
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        import rebrew.coverage.dashboard_assets as assets
+
+        builds = 0
+        builds_lock = threading.Lock()
+
+        def _slow_precompress(raw: bytes, encoding: Any) -> bytes:
+            nonlocal builds
+            with builds_lock:
+                builds += 1
+            time.sleep(0.05)
+            return b"compressed"
+
+        monkeypatch.setattr(assets, "precompress", _slow_precompress)
+        blob = assets._blob(b"x" * 100, "gzip")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: blob(), range(8)))
+        assert builds == 1
+        assert results == [b"compressed"] * 8
+
     def test_a_wildcard_term_matches_nothing_through_the_route(self, dashboard: Dashboard) -> None:
         assert dashboard.functions("server_dll", q="func%")["total"] == 0
         assert dashboard.functions("server_dll", q="func_")["total"] == 2

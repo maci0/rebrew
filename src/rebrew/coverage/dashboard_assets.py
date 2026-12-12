@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 lazy import base64
 lazy import hashlib
 lazy import json
@@ -745,11 +746,17 @@ def _blob(raw: bytes, encoding: WireEncoding) -> Callable[[], bytes]:
     blob's life.
     """
     built: bytes | None = None
+    # Per-blob lock: the dashboard serves concurrent first requests, and an
+    # unlocked check-then-set ran max-effort compression once per racing
+    # caller. Per blob, not shared, so distinct blobs still build in parallel.
+    build_lock = threading.Lock()
 
     def blob() -> bytes:
         nonlocal built
         if built is None:
-            built = _precompressed_unshared(raw, encoding)
+            with build_lock:
+                if built is None:
+                    built = _precompressed_unshared(raw, encoding)
         return built
 
     return blob

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Dashboard precompressed-asset blobs build once under concurrent first requests: each blob's lazy build now takes its own lock, so simultaneous handler threads no longer each run max-effort compression for the same asset and encoding.
 - **Fixed:** The dashboard OpenAPI declares `Server-Timing` on every 200 (entry assets included) and `br` in the 406/`Vary` text, matching the handler; the spec previously hid a header every 200 sends and omitted an encoding the server negotiates.
 - **Documentation:** Threat model and security policy record the latency-exemplar/traceparent propagation, HTTP reply charset gate, lone-surrogate JSON sanitization, verified PostgreSQL parsed-cache, relative-`XDG_CACHE_HOME` logic-hash path and failing non-`3.15.2` CI legs; last-reviewed date corrected to the actual review date.
 - **Fixed:** `make check` no longer rewrites `tests/fixtures/http_body/` fuzz seeds (end-of-file, mixed-line-ending and check-json hooks now exclude the length-prefixed corpus, and `.gitattributes` marks it binary), so a green local run cannot dirty the tree with appended newlines; `src/rebrew/compiler/linked.py` re-formatted to the locked ruff, restoring `make lint` on a clean tree. CONTRIBUTING documents `UV_PYTHON_INSTALL_DIR` for unwritable-`$HOME` hosts.
