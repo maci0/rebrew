@@ -1909,6 +1909,27 @@ class TestRenderTerminal:
         out = buf.getvalue()
         assert "X" in out
         assert "0/0 functions  (0.0%)" in out
+        # Zero functions is a dead end for todo (nothing to list), so the
+        # pointer names the command that creates the first bindings. The
+        # non-empty branch keeps its todo pointer instead.
+        assert "No functions yet" in out
+        assert "rebrew intake" in out
+        assert "rebrew todo" not in out
+
+    def test_empty_report_with_load_error_keeps_only_the_cause(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed inventory read is unmeasured, not empty: intake would
+        onboard a target whose counts were never read."""
+        from rebrew.status import render_terminal
+
+        buf = self._capture(monkeypatch)
+        render_terminal(StatusReport(target="X", load_error="bad toml"))
+        out = buf.getvalue()
+        assert "inventory load failed" in out
+        assert "bad toml" in out
+        assert "No functions yet" not in out
+        assert "rebrew intake" not in out
 
     def test_other_statuses(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.status import render_terminal

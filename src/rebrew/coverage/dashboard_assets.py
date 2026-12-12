@@ -241,7 +241,7 @@ __STATUS_FORCED__
 </div>
 <div id="filter-hq" hidden>
 <label for="hq">Search name, address, or status</label>
-<input id="hq" type="search" size="24" disabled placeholder="e.g. WinMain or 0x401000" autocomplete="off">
+<input id="hq" type="search" size="24" disabled placeholder="e.g. EXACT or WinMain" autocomplete="off">
 </div>
 </div>
 <div id="filter-actions" hidden>

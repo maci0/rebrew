@@ -1351,7 +1351,7 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
             )
         else:
             note = (
-                f"No printable strings (min length 4) found in {', '.join(data_sections)}. "
+                f"No printable strings (at least 4 characters) found in {', '.join(data_sections)}. "
                 "Check the target binary path in rebrew-project.toml points at the "
                 "intended PE binary, then regenerate this report."
             )
@@ -1372,7 +1372,7 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
     # Count intro, like index and imports: a single-page table has no pager.
     intro = (
         f"{_count_phrase(total, 'string', 'strings')} extracted from the binary's "
-        "data sections (min length 4)."
+        "data sections (at least 4 printable characters)."
     )
     # Refs/Referenced-from read n/a on every page, so every page carries the note why.
     for page_num in range(1, total_pages + 1):

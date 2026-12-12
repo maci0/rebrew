@@ -79,3 +79,11 @@ assert.equal(
 	"Reload dashboard",
 	"the boot-failure button keeps the Reload dashboard label",
 );
+// Boot failure focuses the visible recovery control the alert names, not
+// the hidden shared Reload beside it. stubElement.focus() records the
+// active element the way a browser drops focus from a hidden target.
+assert.equal(
+	document.activeElement,
+	el("retry-summary"),
+	"boot failure leaves focus on the visible Reload dashboard button",
+);

@@ -409,12 +409,17 @@ def render_terminal(report: StatusReport) -> None:
         summary_lines.append(
             f"[red]inventory load failed[/red]  [dim]{escape(report.load_error)}[/dim]"
         )
-    # Pointer to the prioritized next-action list (PRD 05 status requirement)
-    summary_lines.append(
-        "[bold]Next[/bold]  rebrew todo"
-        if report.total_functions > 0
-        else "[dim]No functions yet[/dim]"
-    )
+    # Pointer to the next action: todo names the prioritized work once
+    # functions exist; with none, todo has nothing to list, so name the
+    # onboarding command that creates the first bindings instead. A load
+    # failure above already named its cause, and a zero count there is
+    # unmeasured rather than empty, so neither replaces the intake pointer.
+    if report.total_functions > 0:
+        summary_lines.append("[bold]Next[/bold]  rebrew todo")
+    elif not report.load_error:
+        summary_lines.append(
+            "[dim]No functions yet[/dim]  [dim]Run rebrew intake <binary> to discover functions.[/dim]"
+        )
 
     if report.verify_info is not None:
         v = report.verify_info

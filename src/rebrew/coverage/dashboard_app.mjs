@@ -1169,7 +1169,12 @@ function start() {
     // failed bootstrap runs before bindControls(). Give it the same recovery
     // action so the visible button is not inert on the first failure.
     $("reload").onclick = $("retry-summary").onclick;
-    $("retry-summary").focus();
+    // Two buttons run the same recovery, but only one is visible: the
+    // error names "Reload dashboard" (retry-summary, relabelled above).
+    // Focusing the hidden shared Reload would strand the reader on
+    // <body> with the alert beside it and no visible control.
+    if (!$("retry-summary").hidden) $("retry-summary").focus();
+    else $("reload").focus();
   });
 }
 document.addEventListener?.("click", (ev) => {
