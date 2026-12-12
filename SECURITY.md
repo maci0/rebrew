@@ -661,7 +661,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   counts past float-exact 2**53 refuse rather than rounding
   (`_finite_count` in `src/rebrew/ops/http.py`, commit 905579f7b).
 - **CSV formula cells neutralized.** Every cell of the CSV exports
-  (`rebrew compare diff --csv`, `rebrew symbol addrs --csv`) passes
+  (`rebrew diff --format csv`, `rebrew export symbols --csv`) passes
   `csv_safe_cell` in `src/rebrew/utils.py` (commit 86871c118; moved there
   commit a906a2fef, callers in `src/rebrew/compare/diff.py` and
   `src/rebrew/symbol_addrs.py`): a leading `=`/`+`/`-`/`@` (optionally after
