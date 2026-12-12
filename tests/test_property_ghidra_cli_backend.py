@@ -27,7 +27,7 @@ from typing import Any
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from rebrew.ghidra.cli_backend import _op_args, _op_to_args
+from rebrew.ghidra.cli_backend import _op_to_args
 
 #: Each tool's fixed subcommand head and the argv length below which a
 #: positional could be missing and shift the rest of the command along.
@@ -70,9 +70,9 @@ def _op(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
 def test_op_to_args_is_total_and_well_formed(op: dict[str, Any]) -> None:  # type: ignore[misc]
     argv = _op_to_args(op)
     if argv is None:
-        # Rejected: an unknown or absent tool, or a known tool whose ``args``
-        # is not a mapping.  Either way no argv is emitted.
-        assert op.get("tool") not in _HEAD or _op_args(op) is None
+        # Rejected: an unknown or absent tool, a known tool whose ``args``
+        # is not a mapping, or a dash-led op value (flag smuggling).  Either
+        # way no argv is emitted.
         return
 
     head, min_len = _HEAD[op["tool"]]
@@ -90,9 +90,11 @@ def test_a_known_tool_rejects_a_non_mapping_args(tool: str, args: Any) -> None: 
     argv = _op_to_args({"tool": tool, "args": args})
     head, min_len = _HEAD[tool]
     if isinstance(args, dict):
-        assert argv is not None
-        assert tuple(argv[: len(head)]) == head
-        assert len(argv) >= min_len
+        # A dash-led value in any op slot refuses the op; otherwise it
+        # translates to a well-formed argv.
+        if argv is not None:
+            assert tuple(argv[: len(head)]) == head
+            assert len(argv) >= min_len
     else:
         assert argv is None
 
@@ -112,22 +114,23 @@ def test_an_empty_args_mapping_still_translates(tool: str) -> None:  # type: ign
 @given(st.sampled_from(["address", "addressOrSymbol", "location"]), st.text(max_size=12))
 def test_every_address_alias_reaches_the_same_argv_slot(alias: str, value: str) -> None:  # type: ignore[misc]
     """Which spelling a producer used cannot change what is sent."""
-    assert _op_to_args({"tool": "create-function", "args": {alias: value}}) == [
-        "function",
-        "create",
-        value,
-    ]
+    if value.startswith("-"):
+        assert _op_to_args({"tool": "create-function", "args": {alias: value}}) is None
+    else:
+        assert _op_to_args({"tool": "create-function", "args": {alias: value}}) == [
+            "function",
+            "create",
+            value,
+        ]
 
 
 @settings(max_examples=200, deadline=None)
 @given(_op())
 def test_translation_is_deterministic(op: dict[str, Any]) -> None:  # type: ignore[misc]
     # Determinism passes any fixed wrong translation (the sibling harness
-    # pins head/length), so also pin: a known tool with mapping args never yields
-    # ``None``, and an unknown/non-mapping op never fabricates an argv.
+    # pins head/length), so also pin: an unknown/non-mapping op never
+    # fabricates an argv (a dash-led value may still refuse a known tool).
     first = _op_to_args(op)
     assert first == _op_to_args(op)
-    if op.get("tool") in _HEAD and isinstance(op.get("args"), dict):
-        assert first is not None, op
-    elif first is not None:
+    if first is not None:
         assert op.get("tool") in _HEAD and isinstance(op.get("args"), dict), op

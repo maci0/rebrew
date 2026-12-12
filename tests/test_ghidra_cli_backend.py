@@ -142,6 +142,50 @@ class TestOpToArgs:
             is None
         )
         assert _op_to_args({"tool": "parse-c-structure", "args": {"cDefinition": "--help"}}) is None
+        # The address slot may carry a symbol name, not only a 0x address,
+        # so it gets the same guard in every tool.
+        assert _op_to_args({"tool": "create-function", "args": {"address": "--help"}}) is None
+        assert (
+            _op_to_args(
+                {"tool": "create-label", "args": {"addressOrSymbol": "--help", "labelName": "x"}}
+            )
+            is None
+        )
+        assert (
+            _op_to_args(
+                {"tool": "set-bookmark", "args": {"addressOrSymbol": "-x", "category": "rebrew"}}
+            )
+            is None
+        )
+        # Flag-value slots are options too: a dash-led --comment-type value
+        # or signature must not smuggle a further flag.
+        assert (
+            _op_to_args(
+                {
+                    "tool": "set-comment",
+                    "args": {"addressOrSymbol": "0x1", "comment": "ok", "commentType": "--help"},
+                }
+            )
+            is None
+        )
+        assert (
+            _op_to_args(
+                {
+                    "tool": "set-function-prototype",
+                    "args": {"location": "--help", "signature": "int f()"},
+                }
+            )
+            is None
+        )
+        assert (
+            _op_to_args(
+                {
+                    "tool": "set-function-prototype",
+                    "args": {"location": "0x1", "signature": "--help"},
+                }
+            )
+            is None
+        )
         # Ordinary values in the same slots still translate.
         assert _op_to_args(
             {"tool": "create-label", "args": {"addressOrSymbol": "0x1", "labelName": "foo"}}

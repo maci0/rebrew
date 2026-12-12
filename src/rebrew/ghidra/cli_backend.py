@@ -59,30 +59,36 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
         return str(args.get("address") or args.get("addressOrSymbol") or args.get("location") or "")
 
     # A value beginning with "-" would parse as a ghidra-cli option, not a
-    # positional: symbol/label text comes from the target binary, so refuse
-    # the op rather than let a crafted name smuggle flags (``--help`` shows
-    # the CLI parses options anywhere). "--comment-type" is an operator-set
-    # enum from rebrew's own producers, not binary text, so it keeps its slot.
+    # positional or flag value: symbol/label text comes from the target
+    # binary, so refuse the op rather than let a crafted name smuggle flags
+    # (``--help`` shows the CLI parses options anywhere). The guard covers
+    # every slot an op value lands in -- the address (which may be a symbol
+    # name, not only a ``0x`` address), the ``--comment-type`` value, and the
+    # ``--target``/``--signature`` values -- not only the positionals.
+    addr = _addr()
+    if addr.startswith("-"):
+        return None
     if tool == "create-function":
-        return ["function", "create", _addr()]
+        return ["function", "create", addr]
     if tool == "create-label":
         label = str(args.get("labelName") or args.get("name") or "")
         if label.startswith("-"):
             return None
-        return ["symbol", "create", _addr(), label]
+        return ["symbol", "create", addr, label]
     if tool == "set-comment":
         comment = str(args.get("comment") or "")
         if comment.startswith("-"):
             return None
-        cmd = ["comment", "set", _addr(), comment]
         ctype = args.get("commentType")
+        if ctype and str(ctype).startswith("-"):
+            return None
+        cmd = ["comment", "set", addr, comment]
         if ctype:
             cmd += ["--comment-type", str(ctype)]
         return cmd
     if tool == "set-bookmark":
         # ghidra-cli 0.2.1 has no `bookmark` subcommand; use a plate comment
         # as the status marker (e.g. `rebrew: EXACT`).
-        addr = _addr()
         category = str(args.get("category") or "rebrew")
         text = category
         if args.get("comment"):
@@ -98,13 +104,16 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
             return None
         return ["type", "create", definition]
     if tool == "set-function-prototype":
+        signature = str(args.get("signature") or "")
+        if signature.startswith("-"):
+            return None
         return [
             "function",
             "set-signature",
             "--target",
-            _addr(),
+            addr,
             "--signature",
-            str(args.get("signature") or ""),
+            signature,
         ]
     return None
 
