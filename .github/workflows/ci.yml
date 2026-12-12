@@ -42,6 +42,11 @@ env:
 
 jobs:
   lint:
+    # Explicit per-job grant: a job-level block replaces (not extends) the
+    # workflow-level one, so this job cannot silently inherit a future
+    # workflow-wide widening it never needed. Only checkout + gates run here.
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     # 20, not 10: `uv sync --all-extras` installs the `prove` extra (angr,
     # bundled Claripy, pyvex), the largest dependency tree in the lock, and `make
@@ -775,6 +780,8 @@ jobs:
   # Import every Rebrew module and check that `rebrew ops serve` answers on
   # Linux, macOS and Windows. The full test job runs on Linux.
   platforms:
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -919,6 +926,8 @@ jobs:
   # covers the skipped Ruff and ty hooks. The test job covers pytest and
   # idempotency-check, which are both pre-push hooks.
   pre-commit:
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1323,6 +1332,8 @@ jobs:
   # These do not require a target binary: only that the options exist and help text
   # matches the public contract. Full verify/round-trip runs live in workspace CI.
   cli-contract:
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     # 15, not 10: cold-cache `uv sync --locked` plus three `rebrew --help`
     # imports and the full test_clispec.py file. At 10 a cold cache killed
