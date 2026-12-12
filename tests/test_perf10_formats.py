@@ -93,6 +93,30 @@ def test_measure_names_outer_sample_in_unawaited_refusal(
             worker.join(timeout=5)
 
 
+def test_measure_resets_once_before_first_inner_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The pre-sample reset is the untimed one before the sample's first
+    # run; a second reset inside the window charged harness clearing
+    # before any timed work ran, inflating every sample by one reset.
+    # Resets between inner runs remain inside the outer window.
+    events: list[str] = []
+
+    def reset() -> None:
+        events.append("reset")
+
+    def fn() -> int:
+        events.append("fn")
+        return 42
+
+    monkeypatch.setattr(bench, "_settle_floor_rate", lambda: 0.0)
+    monkeypatch.setattr(bench, "_SAMPLES", 3)
+    row = bench._measure(fn, 2, reset=reset)
+    # Prime runs fn once with no reset; each sample is reset,fn,reset,fn.
+    assert events == ["fn"] + ["reset", "fn", "reset", "fn"] * 3
+    assert row["runs_per_sample"] == 2
+
+
 def test_measure_refuses_unawaited_thread_work() -> None:
     # A timed call returning with a detached worker still burning hands
     # the burn past the clock read (see bench_hotpaths.measure).

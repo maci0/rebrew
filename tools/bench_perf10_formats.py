@@ -259,8 +259,12 @@ def _measure(
 ) -> dict[str, Any]:
     """Prime once, then take ``_SAMPLES`` samples of ``inner`` runs each.
 
-    *reset* runs untimed before every run, for workloads whose claim is a
-    fresh decode; without it repeats time the object memo, not parsing.
+    *reset* runs untimed before the sample's first run and between inner
+    runs, for workloads whose claim is a fresh decode; without it repeats
+    time the object memo, not parsing. Resets between inner runs sit
+    inside the outer window (the clocks bracket the whole sample, so
+    paired cpu/wall samples are one physical run): their cost is part
+    of the repeated-run figure, not excluded from it.
 
     Cyclic gc is frozen across the prime and timed samples (see
     ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
@@ -301,8 +305,11 @@ def _measure(
             w0 = time.perf_counter_ns()
             c0 = _self_cpu_ns()
             k0 = _child_cpu_ns()
-            for _ in range(inner):
-                if reset is not None:
+            for _inner_index in range(inner):
+                # First inner run is preceded by the untimed pre-sample
+                # reset above; resetting again here would charge harness
+                # clearing to the window before any timed work ran.
+                if reset is not None and _inner_index > 0:
                     reset()
                 kept[0] = fn()
             cpu.append((_self_cpu_ns() - c0) / 1e9)
