@@ -12,7 +12,7 @@ description: >-
   "duplicate storage", "header consolidation", "one owner per global",
   "rebrew data", "rebrew verify --data", "rebrew data audit-literals",
   "rebrew data resolve", "rebrew data pair", "data dispatch",
-  "rebrew data dispatch", "global variables", "vtable".
+  "rebrew data dispatch", "global variables", "vtable", "this global is wrong".
   Already-onboarded targets only; use rebrew-intake for first-time
   onboarding, rebrew-ghidra-sync for external data imports, and
   rebrew-workflow for function bodies.

@@ -5,8 +5,10 @@ description: >-
   Rebrew target (not first-time intake): pick work with todo, generate
   skeletons, edit/test/diff C, verify progress, manage metadata, reorganize
   sources.
-  Trigger: "reverse this function", "generate a skeleton", "rebrew skeleton",
-  "rebrew decompile", "rebrew test", "rebrew diff", "rebrew verify",
+  Trigger: "reverse this function", "decompile this", "disassemble this",
+  "generate a skeleton", "rebrew skeleton", "rebrew decompile",
+  "rebrew test", "rebrew diff", "rebrew verify", "it won't compile",
+  "compile error", "how close is this match", "byte-exact",
   "rebrew binary asm show", "what next", "rebrew todo",
   "split or merge this file", "rename this function", "round-trip splice",
   "recover structs", "rebrew types recover", "call graph", "rebrew lint",
@@ -57,7 +59,7 @@ rebrew todo --json                      # Primary: highest-impact action items
 rebrew todo --category start-function --json
 rebrew library scan-signatures --json                     # FLIRT scan: identify known library functions (fast wins)
 rebrew library crt-match --all --json           # CRT sources per LIBRARY function (needs `rebrew cfg detect-crt apply` first)
-rebrew similarity function 0x10001000 --json        # Find structurally similar functions (same source family)
+rebrew similarity function 0x<VA> --json        # Find structurally similar functions (same source family)
 ```
 
 **Default to `rebrew todo --json`.** Each item has a ready `command`: run it.

@@ -191,11 +191,11 @@ class TestSkillLinks:
 
     def test_reference_files_are_referenced(self) -> None:
         skills = _skills()
+        all_refs = set().union(*(_referenced(name, text) for name, text in skills.items()))
         orphaned = sorted(
             rel
             for rel in _files(_SRC)
-            if "/references/" in rel
-            and not _referenced(rel.split("/")[0], skills[rel.split("/")[0]])
+            if "/references/" in rel and rel not in all_refs
         )
         assert orphaned == [], f"{orphaned} are shipped but no SKILL.md points at them"
 

@@ -3,7 +3,7 @@ name: rebrew-intake
 description: >-
   Onboard a new binary into Rebrew for the first time (intake, analyze a
   binary, compiler identification, discovery, library detection, and initial
-  catalog/coverage triage). Trigger: "onboard this binary", "intake this
+  catalog/coverage triage). Trigger: "add this binary", "new binary", "onboard this binary", "intake this
   binary", "rebrew intake", "rebrew cfg target add", "analyze this binary for the first time", "identify the compiler",
   "what compiler built this", "guess compiler/toolchain",
   "first-time binary triage", "unpack this DOS
@@ -149,7 +149,7 @@ rebrew data dispatch --json # detect dispatch tables / vtables
 - `todo --json` → ranked `items[]`, each with a ready-to-run `command`
   (e.g. `rebrew skeleton 0x...`, `rebrew diff 0x...`); run them directly.
   Filter with `-c <category>` (e.g. `fix-delta`, `start-function`).
-- `rebrew data dispatch --json` → JSON array of dispatch tables `[{va, section, entries: [{target_va, name, status}]}]`
+- `rebrew data dispatch --json` → JSON array of tables `{va, section, num_entries, resolved, coverage, entries: [{target_va, name, status}]}` (`DispatchTable.to_dict` in `rebrew.data.scan`)
   (requires the target binary).
 
 ### 5-8. Compilation units, scope, first skeletons

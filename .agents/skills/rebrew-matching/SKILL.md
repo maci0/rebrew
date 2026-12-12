@@ -10,7 +10,8 @@ description: >-
   EXACT", "objdiff", "run match batch", "statement search", "qualifier sweep",
   "compare toolchains", "climb this function", "rebrew match run",
   "rebrew match flags", "rebrew match qualifiers", "angr", "symbolic
-  equivalence", "library flag override".
+  equivalence", "library flag override", "how close to exact",
+  "bytes still differ".
   Use only after ordinary C edits stop improving a match on an
   already-onboarded target; for the routine edit/test/diff loop and first
   byte-diff reading use rebrew-workflow, for first-time onboarding
