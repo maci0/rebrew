@@ -175,6 +175,10 @@ log = logging.getLogger(__name__)
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
+#: Query vocabulary of ``/api/functions`` (``docs/dashboard-api.yaml``): a name
+#: outside it answers 400 ``invalid_status``, like a status outside the
+#: filter vocabulary.
+_FUNCTION_QUERY_PARAMS = frozenset({"target", "status", "module", "q", "limit", "offset"})
 #: Maximum function rows in the bootstrap response. Pagination resumes at loadedCount.
 _BOOTSTRAP_FUNCTION_LIMIT = 40
 #: Bound the number of open handler threads and their sockets.
@@ -1219,7 +1223,10 @@ class Dashboard:
         if not self.target_known(target):
             return False
         if path == "/api/functions":
-            # A status outside the stored vocabulary answers 400: no representation.
+            # A status (or any parameter name) outside the vocabulary answers
+            # 400: no representation.
+            if set(query) - _FUNCTION_QUERY_PARAMS:
+                return False
             status = _opt_query(query, "status")
             if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
                 return False
@@ -1365,6 +1372,19 @@ class Dashboard:
             limit = _int_param(query, "limit", _DEFAULT_LIMIT)
             offset = _offset_param(query)
             if parsed.path == "/api/functions":
+                # The spec's one InvalidRequest: a parameter name outside this
+                # route's vocabulary is a client mistake (400), like an unknown
+                # status below, not a silently ignored filter. A typo'd
+                # ``statsu=STUB`` otherwise answers the unfiltered page and
+                # reads as "no functions in that status".
+                unknown = sorted(set(query) - _FUNCTION_QUERY_PARAMS)
+                if unknown:
+                    return self._error(
+                        400,
+                        "invalid_status",
+                        f"unknown query parameter {unknown[0]!r} "
+                        f"(expected one of {sorted(_FUNCTION_QUERY_PARAMS)})",
+                    )
                 status = _opt_query(query, "status")
                 if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
                     # An unknown status is a client mistake, not an empty page.

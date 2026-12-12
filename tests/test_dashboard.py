@@ -1610,6 +1610,34 @@ class TestHandle:
             assert payload["code"] == expected_code, path
             assert payload["error"], path
 
+    def test_api_functions_unknown_query_parameter_400(self, dashboard: Dashboard) -> None:
+        status, _, body = dashboard.handle(
+            "GET", "/api/functions", {"target": ["server_dll"], "statsu": ["STUB"]}
+        )
+        assert status == 400
+        payload = json.loads(body)
+        assert payload["code"] == "invalid_status"
+        assert "statsu" in payload["error"]
+        assert (
+            dashboard.has_representation(
+                "/api/functions", {"target": ["server_dll"], "statsu": ["STUB"]}
+            )
+            is False
+        )
+        status, _, _ = dashboard.handle(
+            "GET",
+            "/api/functions",
+            {
+                "target": ["server_dll"],
+                "status": ["STUB"],
+                "module": ["SERVER"],
+                "q": ["func"],
+                "limit": ["10"],
+                "offset": ["0"],
+            },
+        )
+        assert status == 200
+
     def test_api_functions_unknown_status_400(self, dashboard: Dashboard) -> None:
         """A typo in ``status`` is a client error, not an empty result page."""
         status, _, body = dashboard.handle(
