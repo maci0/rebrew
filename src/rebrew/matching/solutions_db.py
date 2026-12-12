@@ -205,18 +205,21 @@ def main(
     truncated = page_truncated(total, offset_val, len(paged))
 
     if json_output:
+        page = (
+            [{key: row[key] for key in selected if key in row} for row in paged]
+            if selected
+            else paged
+        )
         json_print(
             {
+                "items": page,
+                "total": total,
                 "count": total,
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
                 "best": best,
-                "rows": (
-                    [{key: row[key] for key in selected if key in row} for row in paged]
-                    if selected
-                    else paged
-                ),
+                "rows": page,
             }
         )
         return

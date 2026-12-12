@@ -101,6 +101,8 @@ class TestOrphansList:
                 "status": "STUB",
             }
         ]
+        assert payload["items"] == payload["orphans"]
+        assert payload["total"] == payload["count"] == 1
 
     def test_json_paginates_orphans(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.orphans import app

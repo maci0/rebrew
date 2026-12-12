@@ -1314,6 +1314,33 @@ class TestCLIDump:
         assert result.exit_code == 0
         assert "[compiler]" in result.output
 
+    def test_conflicting_formats_use_usage_kind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(cfg_app, ["raw", "--format", "toml", "--json"])
+        assert result.exit_code == 2, result.output
+        import json
+
+        envelope = json.loads(result.stderr.strip().splitlines()[-1])
+        assert envelope["error"]["kind"] == "usage"
+
+    def test_explicit_text_wins_over_json(self, tmp_path: Path, monkeypatch) -> None:
+        from rebrew.app.main import app as root_app
+
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(root_app, ["-o", "text", "cfg", "raw", "--json"])
+        assert result.exit_code == 0, result.output
+        assert "[compiler]" in result.stdout
+        result = runner.invoke(root_app, ["-o", "json", "cfg", "raw", "--format", "toml"])
+        assert result.exit_code == 2, result.output
+        import json
+
+        envelope = json.loads(result.stderr.strip().splitlines()[-1])
+        assert envelope["error"]["kind"] == "usage"
+
     def test_dump_unknown_format_rejected(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

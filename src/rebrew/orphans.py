@@ -550,16 +550,19 @@ def manage_orphans(
             paged = paged[:limit]
         truncated = page_truncated(total, offset, len(paged))
         if json_output:
+            page = (
+                [{key: row[key] for key in selected_fields} for row in paged]
+                if selected_fields
+                else paged
+            )
             payload: dict[str, Any] = {
+                "items": page,
+                "total": total,
                 "count": total,
                 "offset": offset,
                 "limit": limit,
                 "truncated": truncated,
-                "orphans": (
-                    [{key: row[key] for key in selected_fields} for row in paged]
-                    if selected_fields
-                    else paged
-                ),
+                "orphans": page,
                 "support_files": support,
                 "pruned": 0,
             }

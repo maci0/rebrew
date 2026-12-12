@@ -45,6 +45,7 @@ from rebrew.cli import (
     confirm_abort,
     console,
     error_exit,
+    json_mode_active,
     json_print,
     option_default,
 )
@@ -641,6 +642,19 @@ def effective(
         console.print(f"[bold]{name}[/bold]: {message}")
 
 
+def _explicit_text_choice() -> bool:
+    """True when an ancestor context carries root ``-o text``."""
+    from typer._click import globals as _cg
+
+    ctx = _cg.get_current_context(silent=True)
+    while ctx is not None:
+        params = ctx.params or {}
+        if params.get("output_format") == "text":
+            return True
+        ctx = ctx.parent
+    return False
+
+
 @app.command(
     "raw",
     epilog=(
@@ -664,15 +678,24 @@ def raw(
     json_output = option_default(json_output, False)
     fmt = option_default(fmt, "json").lower()
     if fmt not in {"json", "toml"}:
-        error_exit(f"Unknown format: {fmt}. Use json or toml.", json_mode=json_output)
-    if fmt == "toml" and json_output:
         error_exit(
-            "--format toml and --json select different output formats; pass one.", json_mode=True
+            f"Unknown format: {fmt}. Use json or toml.", json_mode=json_output, kind="usage"
         )
-    doc, _ = load_toml(json_mode=json_output)
+    # Root ``-o text`` wins over ``--json``/``--format json`` (declared in
+    # ``rebrew schema`` global_args): the text form of this dump is TOML.
+    # ``json_mode_active`` resolves root choice, the local ``--json``
+    # parameter (already mutated by ``-o``), and the argv scan.
+    json_requested = json_mode_active() or bool(json_output)
+    if fmt == "toml" and json_requested:
+        error_exit(
+            "--format toml and --json select different output formats; pass one.",
+            json_mode=True,
+            kind="usage",
+        )
+    doc, _ = load_toml(json_mode=json_requested and fmt == "json")
 
     raw_doc = _redact_secrets(_plain_value(doc))
-    if fmt == "toml":
+    if fmt == "toml" or (not json_requested and _explicit_text_choice()):
         print(tomlkit.dumps(raw_doc))
     else:
         # Default: JSON, a plain dict for serialization; secrets already redacted.

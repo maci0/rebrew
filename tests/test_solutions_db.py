@@ -184,6 +184,8 @@ class TestSolutionsCli:
         assert payload["limit"] is None
         assert payload["truncated"] is False
         assert payload["rows"][0]["symbol"] == "_free"
+        assert payload["items"] == payload["rows"]
+        assert payload["total"] == payload["count"] == 2
 
     def test_list_json_paginates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _write_solutions(tmp_path)
