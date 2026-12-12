@@ -1687,6 +1687,37 @@ class TestReaderFailures:
         assert load_all_coverage_from(tmp_path / "db") == {}
         assert load_all_coverage_from(tmp_path / "absent") == {}
 
+    def test_off_tree_export_warns_backup_will_not_carry_it(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        data: dict[str, Any],
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """An absolute ``--output`` outside the tree holds the only copy of
+        its history; nothing in config records the path for doctor, so the
+        writer names it while the choice is still the operator's."""
+        monkeypatch.setattr(
+            coverage_toml,
+            "load_coverage_datasets",
+            lambda *a, **k: [(TARGET, copy.deepcopy(data))],
+            raising=True,
+        )
+        outside = tmp_path.parent / f"{tmp_path.name}-outside"
+        try:
+            with caplog.at_level(logging.WARNING, logger="rebrew.coverage.toml"):
+                write_coverage_toml(tmp_path, outside)
+            assert "outside the project tree" in caplog.text
+            assert str(outside.resolve()) in caplog.text
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger="rebrew.coverage.toml"):
+                write_coverage_toml(tmp_path, tmp_path / "snapshots")
+            assert caplog.text == ""
+        finally:
+            for path in outside.glob("coverage-*.toml"):
+                path.unlink()
+            outside.rmdir()
+
     def test_target_with_a_path_separator_is_refused(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:

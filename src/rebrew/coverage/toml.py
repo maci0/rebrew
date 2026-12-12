@@ -810,6 +810,18 @@ def write_coverage_toml(
 
     db_directory = output_dir.resolve()
     db_directory.mkdir(parents=True, exist_ok=True)
+    # An off-tree export is the portability point, but its history rides
+    # nowhere rebrew backs up: ``extra_durable_sources`` carries only
+    # in-tree ``coverage-*.toml``, and no config records this path for
+    # doctor to name later. Say so while the choice is still the
+    # operator's (mirrors the ``--collect-pairs`` warning).
+    if not db_directory.is_relative_to(Path(root_dir).resolve()):
+        log.warning(
+            "coverage export directory %s is outside the project tree; "
+            "rebrew metadata backup will not carry these snapshots — "
+            "back them up separately or export inside the tree",
+            db_directory,
+        )
     datasets = load_coverage_datasets(
         root_dir,
         target=target,

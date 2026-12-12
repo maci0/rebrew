@@ -1545,6 +1545,29 @@ def test_backup_refuses_keep_zero_before_writing(
     assert not dest.exists() or not any(dest.iterdir())
 
 
+@pytest.mark.parametrize("backend", ["sqlite", "toml"])
+def test_backup_without_keep_warns_generations_accumulate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    """A scheduled backup with no ``--keep`` grows the destination without
+    bound; the failure that eventually surfaces is disk-full, so the CLI
+    names the accumulation while the operator can still choose a keep."""
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, backend)
+    store = metadata_store(project / "rebrew-functions.toml", backend=backend, root=project)
+    store.write({"format": 3, "GAME.0x1000": {"size": 1}}, "test")
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    dest = _off_tree(tmp_path, "backups")
+    runner = CliRunner()
+    warned = runner.invoke(app, ["metadata", "backup", "--dir", str(dest)])
+    assert warned.exit_code == 0, warned.output
+    assert "no --keep given" in warned.output
+    kept = runner.invoke(app, ["metadata", "backup", "--dir", str(dest), "--keep", "3"])
+    assert kept.exit_code == 0, kept.output
+    assert "no --keep given" not in kept.output
+
+
 class TestBackupManifest:
     """The bundle manifest proves a backup is complete before restore."""
 

@@ -388,7 +388,12 @@ plus `rebrew verify` for the touched target. Rebrew provisions no schedule or
 off-host copy: the operator owns the cadence of
 `rebrew metadata backup --dir <off-tree>` and the off-tree store, which set the
 actual RPO. There is no point-in-time recovery: logical corruption is recovered
-by restoring the whole backup set, not by replay.
+by restoring the whole backup set, not by replay. Pass `--keep N` to bound
+retention: without it every changed backup publishes a new generation and the
+destination grows until it fills (the CLI warns once per run), so a scheduled
+job should always carry a keep count. An absolute `coverage export --output`
+outside the tree likewise warns at write time: its snapshots (the only copy of
+their status history) ride no bundle and no config records the path.
 
 A successful `rebrew metadata backup` also writes the in-tree receipt
 `.rebrew/backup-receipt.json` (publish instant, backend, file count; nothing

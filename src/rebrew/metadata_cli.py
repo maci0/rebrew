@@ -225,6 +225,15 @@ def backup_cmd(
 
         published_dir = dest if backend != "sqlite" else dest.parent
         pruned = prune_backup_generations(dest_dir, backend, keep, exclude=published_dir)
+    elif not json_output:
+        # A scheduled backup without --keep accumulates a generation per
+        # run until the destination fills; the eventual failure is
+        # disk-full, not a missed-schedule signal anyone is watching.
+        console.print(
+            "[yellow]warning: no --keep given; backup generations in "
+            f"{dest_dir} accumulate without bound — pass --keep N to retain "
+            "only the newest N[/yellow]"
+        )
     if json_output:
         report = {"ok": True, "file": str(dest), "action": "backup"}
         if keep is not None:
