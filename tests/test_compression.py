@@ -1,6 +1,7 @@
 """Tests for compression.py: the shared max-effort precompress."""
 
 import gzip
+import zlib
 from compression.zstd import CompressionParameter
 from compression.zstd import compress as zstd_compress
 from compression.zstd import decompress as zstd_decompress
@@ -10,6 +11,7 @@ import pytest
 
 from rebrew.compression import (
     BROTLI_PRECOMPRESS_LEVEL,
+    DEFLATE_PRECOMPRESS_LEVEL,
     GZIP_PRECOMPRESS_LEVEL,
     ZSTD_PRECOMPRESS_LEVEL,
     WireEncoding,
@@ -20,7 +22,7 @@ _COMPRESSIBLE = b"<html><body>" + b"function_table_entry" * 400 + b"</body></htm
 
 
 class TestPrecompress:
-    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd"])
+    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd", "deflate"])
     def test_round_trips_and_shrinks(self, encoding: WireEncoding) -> None:
         compressed = precompress(_COMPRESSIBLE, encoding)
         assert compressed is not None
@@ -31,10 +33,12 @@ class TestPrecompress:
             import brotli
 
             assert brotli.decompress(compressed) == _COMPRESSIBLE
+        elif encoding == "deflate":
+            assert zlib.decompress(compressed, wbits=-15) == _COMPRESSIBLE
         else:
             assert gzip.decompress(compressed) == _COMPRESSIBLE
 
-    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd"])
+    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd", "deflate"])
     def test_incompressible_input_yields_none(self, encoding: WireEncoding) -> None:
         # Nothing to gain, so no caller writes or serves a sidecar.
         assert precompress(b"\x00", encoding) is None
@@ -119,7 +123,7 @@ class TestPrecompress:
         the only guard.
         """
         with pytest.raises(ValueError, match="unknown wire encoding"):
-            precompress(b"hello", "deflate")  # ty: ignore[invalid-argument-type]
+            precompress(b"hello", "compress")  # ty: ignore[invalid-argument-type]
 
     def test_max_effort_beats_a_lower_level(self) -> None:
         """The shared level is the maximum both codecs offer.
@@ -130,3 +134,4 @@ class TestPrecompress:
         assert GZIP_PRECOMPRESS_LEVEL == 9
         assert BROTLI_PRECOMPRESS_LEVEL == 11
         assert ZSTD_PRECOMPRESS_LEVEL == 19
+        assert DEFLATE_PRECOMPRESS_LEVEL == 9

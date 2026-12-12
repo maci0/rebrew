@@ -13,14 +13,16 @@ from __future__ import annotations
 
 from typing import Literal
 lazy import gzip
+lazy import zlib
 
 #: Max effort for build-once static assets.  The dashboard's per-request
 #: bodies are cheaper by design and keep their own levels.
 GZIP_PRECOMPRESS_LEVEL = 9
 BROTLI_PRECOMPRESS_LEVEL = 11
 ZSTD_PRECOMPRESS_LEVEL = 19
+DEFLATE_PRECOMPRESS_LEVEL = 9
 
-WireEncoding = Literal["zstd", "br", "gzip"]
+WireEncoding = Literal["zstd", "br", "gzip", "deflate"]
 
 
 def precompress(raw: bytes, encoding: WireEncoding) -> bytes | None:
@@ -53,13 +55,19 @@ def precompress(raw: bytes, encoding: WireEncoding) -> bytes | None:
         compressed = brotli.compress(raw, quality=BROTLI_PRECOMPRESS_LEVEL)
     elif encoding == "gzip":
         compressed = gzip.compress(raw, compresslevel=GZIP_PRECOMPRESS_LEVEL, mtime=0)
+    elif encoding == "deflate":
+        compressor = zlib.compressobj(level=DEFLATE_PRECOMPRESS_LEVEL, wbits=-15)
+        compressed = compressor.compress(raw) + compressor.flush()
     else:
-        raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd', 'br' or 'gzip'")
+        raise ValueError(
+            f"unknown wire encoding {encoding!r}; expected 'zstd', 'br', 'gzip' or 'deflate'"
+        )
     return compressed if len(compressed) < len(raw) else None
 
 
 __all__ = [
     "BROTLI_PRECOMPRESS_LEVEL",
+    "DEFLATE_PRECOMPRESS_LEVEL",
     "GZIP_PRECOMPRESS_LEVEL",
     "ZSTD_PRECOMPRESS_LEVEL",
     "WireEncoding",

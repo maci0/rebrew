@@ -76,6 +76,7 @@ lazy import time
 lazy import traceback
 lazy import unicodedata
 lazy import weakref
+lazy import zlib
 lazy from collections import deque
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 lazy from compression import zstd
@@ -182,6 +183,7 @@ _GZIP_LEVEL = 5
 #: Brotli compression effort for dynamic JSON responses, between gzip-5 and
 #: zstd-5 in cost; quality 5 keeps the per-request CPU near the other two.
 _BROTLI_LEVEL = 5
+_DEFLATE_LEVEL = 5
 #: Zstandard compression effort for dynamic JSON responses.
 _ZSTD_LEVEL = 5
 _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
@@ -374,8 +376,9 @@ _INITCWND_BYTES = 10 * 1460
 _ENTRY_HEADER_RESERVE_BYTES = 2 * 500
 _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
 # Tie-break for equal positive q-values: zstd (fastest decompress), br
-# (browsers without zstd, e.g. Safari; ~14% under gzip on the entry flight), gzip.
-_ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip")
+# (browsers without zstd, e.g. Safari; ~14% under gzip on the entry flight), gzip,
+# then deflate (legacy HTTP/1.1 clients; raw DEFLATE per RFC 9110).
+_ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip", "deflate")
 #: The only spelling a paging parameter accepts: ASCII digits, optionally under
 #: a minus sign. ``int`` also accepts ``1_0``, ``+``, and Unicode digits, which
 #: would get a real page size instead of the documented fallback.
@@ -1518,7 +1521,7 @@ def _host_allowed(host_header: str, allowed: frozenset[str]) -> bool:
 
 
 def _parse_accept_encoding(
-    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "br", "zstd", "*")
+    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "br", "zstd", "deflate", "*")
 ) -> dict[str, float]:
     """Map coding → q-value for *codings* (missing codings are absent; invalid q → 0)."""
     accepted: dict[str, float] = {}
@@ -1552,7 +1555,7 @@ def _identity_refused(accept_encoding: str) -> bool:
 
 
 def _negotiate_encoding(accept_encoding: str) -> WireEncoding | None:
-    """Pick ``zstd``, ``br`` or ``gzip`` by q-value; zstd wins ties."""
+    """Pick ``zstd``, ``br``, ``gzip`` or ``deflate`` by q-value; zstd wins ties."""
     accepted = _parse_accept_encoding(accept_encoding)
     best: WireEncoding | None = None
     best_q = 0.0
@@ -1582,7 +1585,12 @@ def _compress(body: bytes, encoding: WireEncoding) -> bytes:
         return brotli.compress(body, quality=_BROTLI_LEVEL)
     if encoding == "gzip":
         return gzip.compress(body, compresslevel=_GZIP_LEVEL, mtime=0)
-    raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd', 'br' or 'gzip'")
+    if encoding == "deflate":
+        compressor = zlib.compressobj(level=_DEFLATE_LEVEL, wbits=-15)
+        return compressor.compress(body) + compressor.flush()
+    raise ValueError(
+        f"unknown wire encoding {encoding!r}; expected 'zstd', 'br', 'gzip' or 'deflate'"
+    )
 
 
 #: Max-effort bootstrap blobs by (body hash, encoding) with the lock guarding
@@ -1639,6 +1647,7 @@ def _precompressed_static(
     zstd_blob: Callable[[], bytes],
     br_blob: Callable[[], bytes],
     gzip_blob: Callable[[], bytes],
+    deflate_blob: Callable[[], bytes] | None = None,
     raw: bytes,
 ) -> tuple[bytes, WireEncoding | None]:
     """Serve a lazily cached precompressed blob for the negotiated encoding.
@@ -1650,7 +1659,16 @@ def _precompressed_static(
     encoding = _negotiate_encoding(accept_encoding)
     if encoding is None:
         return raw, None
-    blob = zstd_blob() if encoding == "zstd" else br_blob() if encoding == "br" else gzip_blob()
+    if encoding == "zstd":
+        blob = zstd_blob()
+    elif encoding == "br":
+        blob = br_blob()
+    elif encoding == "gzip":
+        blob = gzip_blob()
+    elif deflate_blob is not None:
+        blob = deflate_blob()
+    else:
+        return raw, None
     return (raw, None) if blob == raw else (blob, encoding)
 
 

@@ -324,16 +324,16 @@ class TestContentNegotiation:
     def test_parsed_weights_are_bounded(self, header: str) -> None:  # type: ignore[misc]
         accepted = _parse_accept_encoding(header)
         for coding, weight in accepted.items():
-            assert coding in ("gzip", "br", "zstd", "*")
+            assert coding in ("gzip", "br", "zstd", "deflate", "*")
             assert 0.0 <= weight <= 1.0
         tokens = {part.partition(";")[0].strip().lower() for part in header.split(",")}
-        assert accepted.keys() == tokens.intersection({"gzip", "br", "zstd", "*"})
+        assert accepted.keys() == tokens.intersection({"gzip", "br", "zstd", "deflate", "*"})
 
     @given(header=_HEADER_TEXT)
     @settings(max_examples=300)
     def test_negotiate_returns_a_supported_coding(self, header: str) -> None:  # type: ignore[misc]
         encoding = _negotiate_encoding(header)
-        assert encoding in (None, "zstd", "br", "gzip")
+        assert encoding in (None, "zstd", "br", "gzip", "deflate")
         if encoding is not None:
             # A coding the client refused (q=0) must never be chosen.
             assert _encoding_q(_parse_accept_encoding(header), encoding) > 0
@@ -353,7 +353,8 @@ class TestContentNegotiation:
             assert _encoding_q(_parse_accept_encoding(direct), refused) == 0.0
             assert _negotiate_encoding(direct) == other
             assert _negotiate_encoding(f"{refused};q=0") is None
-        assert _negotiate_encoding("zstd;q=0, gzip;q=0") is None
+        assert _negotiate_encoding("zstd;q=0, gzip;q=0, br;q=0, deflate;q=0") is None
+        assert _negotiate_encoding("deflate") == "deflate"
 
     @given(body=st.binary(max_size=4096), header=_HEADER_TEXT)
     @settings(max_examples=100)
@@ -361,6 +362,7 @@ class TestContentNegotiation:
         self, body: bytes, header: str
     ) -> None:
         import gzip
+        import zlib
         from compression.zstd import decompress as zstd_decompress
 
         out, encoding = _maybe_compress(body, header)
@@ -372,6 +374,8 @@ class TestContentNegotiation:
         assert encoding == _negotiate_encoding(header)
         if encoding == "zstd":
             assert zstd_decompress(out) == body
+        elif encoding == "deflate":
+            assert zlib.decompress(out, wbits=-15) == body
         else:
             assert gzip.decompress(out) == body
 

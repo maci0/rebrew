@@ -164,6 +164,13 @@ def test_find_project_root_rejects_directory_marker(tmp_path: Path) -> None:
 
 def test_tool_modes_dispatch() -> None:
     assert {mode.value for mode in ToolMode} == {"cl", "link", "lib"}
+    # Every mode the CLI accepts must have an exe for the generic bridge;
+    # Borland bridges only cl/link (TLIB archives are not bridged), so
+    # `lib` there must be refused cleanly, never a bare KeyError.
+    assert set(cmake_tc._TOOL_EXES) == set(ToolMode)
+    borland = SimpleNamespace(name="borland-5.0", family="borland", tool_root="/opt/bc5/Bin")
+    with pytest.raises(Exception, match="has no lib tool"):
+        cmake_tc._tool_command(borland, ToolMode.LIB, wine=False, fixed_clock=False)  # ty: ignore[invalid-argument-type]
 
 
 class TestDockerUserArgs:
@@ -358,12 +365,12 @@ def test_fixed_clock_rejects_wibo_and_allows_zine(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH clock requires the wine runner"):
         toolchain.image_compile_env(spec)
     with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH clock requires the wine runner"):
-        cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
+        cmake_tc._tool_command(spec, ToolMode.CL, wine=False, fixed_clock=True)
     monkeypatch.setenv("REBREW_RUNNER", "zine")
     _env = toolchain.image_compile_env(spec)
     assert _env["SOURCE_DATE_EPOCH"] == "1071482016"
     assert _env["LC_ALL"] == "C"
-    entrypoint, _ = cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
+    entrypoint, _ = cmake_tc._tool_command(spec, ToolMode.CL, wine=False, fixed_clock=True)
     assert entrypoint == "/bin/sh"
 
 

@@ -154,10 +154,14 @@ class ToolMode(StrEnum):
     LIB = "lib"
 
 
-_TOOL_EXES = {"cl": "CL.EXE", "link": "LINK.EXE", "lib": "LIB.EXE"}
+_TOOL_EXES: dict[ToolMode, str] = {
+    ToolMode.CL: "CL.EXE",
+    ToolMode.LINK: "LINK.EXE",
+    ToolMode.LIB: "LIB.EXE",
+}
 #: Borland C++ 5.0 compiles with BCC32 and links with TLINK32; archives
-#: (TLIB) are not bridged.
-_BORLAND_TOOL_EXES = {"cl": "BCC32.EXE", "link": "TLINK32.EXE"}
+#: (TLIB) are not bridged, so ``lib`` is refused for Borland in ``_tool_command``.
+_BORLAND_TOOL_EXES: dict[ToolMode, str] = {ToolMode.CL: "BCC32.EXE", ToolMode.LINK: "TLINK32.EXE"}
 
 #: CMake's if(MSVC_VERSION) needs a version string; per-toolchain, derived
 #: from the detection tables (linker era + Rich-header compiler build) so
@@ -695,7 +699,7 @@ def _docker_run(
     # Same-path mount: map the project root out of __FILE__/debug bytes.
     env = image_compile_env(spec, workdir=root)
     wine = image_uses_wine(spec)
-    entrypoint, command = _tool_command(spec, mode, wine, "SOURCE_DATE_EPOCH" in env)
+    entrypoint, command = _tool_command(spec, ToolMode(mode), wine, "SOURCE_DATE_EPOCH" in env)
     if backend in CONTAINERD_SHIMS:
         spec = replace(spec, image=containerd_image_id(spec, backend))
     assert spec.image is not None  # _resolve_spec validated it
@@ -753,7 +757,7 @@ def _docker_run(
 
 
 def _tool_command(
-    spec: ToolchainSpec, mode: str, wine: bool, fixed_clock: bool
+    spec: ToolchainSpec, mode: ToolMode, wine: bool, fixed_clock: bool
 ) -> tuple[str, list[str]]:
     assert spec.tool_root is not None
     if fixed_clock and image_pe_runner(spec) == "wibo":
@@ -783,7 +787,7 @@ def _unshare_run(
     assert spec.tool_root is not None
     epoch = source_date_epoch()
     wine = image_uses_wine(spec)
-    entrypoint, command = _tool_command(spec, mode, wine, epoch is not None)
+    entrypoint, command = _tool_command(spec, ToolMode(mode), wine, epoch is not None)
     session = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"] if wine else None
     with _response_dir(spec, mode, args, root) as rsp_dir:
         command.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
