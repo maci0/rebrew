@@ -699,8 +699,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`rebrew diff --format csv`, `rebrew export symbols --csv`) passes
   `csv_safe_cell` in `src/rebrew/utils.py` (commit 86871c118; moved there
   commit a906a2fef, callers in `src/rebrew/compare/diff.py` and
-  `src/rebrew/symbol_addrs.py`): a leading `=`/`+`/`-`/`@` (optionally after
-  spaces, tab or CR) is single-quote-prefixed, so a binary-derived name
+  `src/rebrew/symbol_addrs.py`): a leading `=`/`+`/`-`/`@` after any Unicode
+  whitespace or format character (NBSP, BOM, zero-width space included,
+  commit 5ce46391e) is single-quote-prefixed, so a binary-derived name
   cannot open a spreadsheet formula when the analyst opens the export.
 - **Character limits counted in NFC.** `within_char_limit` in
   `src/rebrew/utils.py` (commit 80289e681) counts the NFC form, so the NFC
@@ -944,7 +945,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   symbol/module/file/status names through `untrusted_ident` in
   `src/rebrew/utils.py` (markup escaped, invisible/control characters as
   `\xNN`, line breaks escaped so a name cannot fake an extra line); block
-  text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path which installs it rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run` in `src/rebrew/app/main.py`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal.
+  text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path, where `_fast_write_error` in `src/rebrew/app/main.py` redacts message/hint via `redact_log_personal_data` before writing (commit b8f79ef41) rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal.
 - **Job-compile socket spelling at consumers.** `REBREW_JOB_COMPILE_SOCKET`
   must be exactly `/run/rebrew-job/owner.sock`, checked in `cfg effective`
   (`check_env_job_compile_socket` in `src/rebrew/config/env.py`) and by the
