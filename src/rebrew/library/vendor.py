@@ -90,8 +90,12 @@ def load_manifest(root: Path, path: Path) -> Manifest:
     # files/patches are stored NFC-normalized (via _relative), matching
     # the checksum/inventory comparisons that normalize on read; storing
     # the raw strings would keep an NFD spelling distinct from the NFC
-    # name the inventory walks off disk.
+    # name the inventory walks off disk. The duplicate check above ran
+    # on raw strings, so spellings that collapse under _relative
+    # (`a//b`, `a/./b` -> `a/b`) must be re-checked here.
     files = tuple(_relative(value).as_posix() for value in data["files"])
+    if len(files) != len(set(files)):
+        raise VendorError(f"{path}: files contains duplicate paths")
     return Manifest(
         path=path,
         root=root,

@@ -11143,9 +11143,7 @@ def test_ops_latency_count_matches_inf_bucket_after_unmeasured(
         finally:
             conn.close()
         count_line = next(
-            line
-            for line in text.splitlines()
-            if line.startswith("rebrew_ops_latency_count ")
+            line for line in text.splitlines() if line.startswith("rebrew_ops_latency_count ")
         )
         inf_line = next(
             line
@@ -11155,9 +11153,7 @@ def test_ops_latency_count_matches_inf_bucket_after_unmeasured(
         inf_value = int(inf_line.split(" # ")[0].rsplit(" ", 1)[1])
         assert int(count_line.rsplit(" ", 1)[1]) == inf_value == 1
         requests_line = next(
-            line
-            for line in text.splitlines()
-            if line.startswith("rebrew_ops_requests_total ")
+            line for line in text.splitlines() if line.startswith("rebrew_ops_requests_total ")
         )
         assert int(requests_line.rsplit(" ", 1)[1]) == 2
     finally:

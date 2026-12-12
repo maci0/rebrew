@@ -4532,7 +4532,11 @@ class TestCiPins:
         """
         text = _makefile_text()
         assert "_SOURCE_DATE_EPOCH_BAD" in text
-        assert "253402300799" in text.split("_SOURCE_DATE_EPOCH_GT", 1)[0].rsplit("SOURCE_DATE_EPOCH", 1)[0] or "_SOURCE_DATE_EPOCH_GT" in text
+        assert (
+            "253402300799"
+            in text.split("_SOURCE_DATE_EPOCH_GT", 1)[0].rsplit("SOURCE_DATE_EPOCH", 1)[0]
+            or "_SOURCE_DATE_EPOCH_GT" in text
+        )
 
         def run(epoch: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
@@ -8583,8 +8587,10 @@ class TestCiAptInstall:
         text = _repo_text(self.HELPER)
         assert "MAX_ATTEMPTS=3" in text
         assert "RETRY_BASE_DELAY_SECONDS=5" in text
-        assert 'retry "apt-get update" run_bounded 300 apt-get update -qq "${apt_sources[@]}"' in text
-        assert 'run_bounded 600 env DEBIAN_FRONTEND=noninteractive' in text
+        assert (
+            'retry "apt-get update" run_bounded 300 apt-get update -qq "${apt_sources[@]}"' in text
+        )
+        assert "run_bounded 600 env DEBIAN_FRONTEND=noninteractive" in text
         assert "timeout" in text and "run_bounded()" in text
         assert "GITHUB_ACTIONS:-}" in text
         assert "Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources" in text

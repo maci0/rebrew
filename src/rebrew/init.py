@@ -625,7 +625,9 @@ def _link_toolchain(
     target = cwd / "toolchain" / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or target.exists():
-        console.print(f"[yellow]toolchain/{markup_escape(str(rel))} already exists; leaving it as-is[/]")
+        console.print(
+            f"[yellow]toolchain/{markup_escape(str(rel))} already exists; leaving it as-is[/]"
+        )
         return target
 
     try:
@@ -643,7 +645,9 @@ def _link_toolchain(
             json_mode=json_output,
         )
     if not json_output:
-        console.print(f"[green]Linked toolchain/{markup_escape(str(rel))} -> {markup_escape(str(source))}[/]")
+        console.print(
+            f"[green]Linked toolchain/{markup_escape(str(rel))} -> {markup_escape(str(source))}[/]"
+        )
     return target
 
 

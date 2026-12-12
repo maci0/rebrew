@@ -53,9 +53,7 @@ class TestSolutionEntry:
         for name in ("a", "b"):
             root = tmp_path / name
             (root / ".rebrew").mkdir(parents=True)
-            entry = SolutionEntry(
-                symbol="_f", cflags="/O2", size=10, source_file="f.c", target="T"
-            )
+            entry = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c", target="T")
             save_solutions(root, [entry], now=instant)
             logs.append((root / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8"))
         assert logs[0] == logs[1]

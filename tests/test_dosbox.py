@@ -281,9 +281,7 @@ class TestSandboxLifecycle:
         dosbox._cleanup_sandboxes()
         assert not second.exists()
 
-    def test_failed_atexit_registration_removes_sandbox(
-        self, monkeypatch
-    ) -> None:
+    def test_failed_atexit_registration_removes_sandbox(self, monkeypatch) -> None:
         """Registration failure must delete the dir, not strand it untracked.
 
         Publishing happened before ``atexit.register``; a raise there
@@ -327,9 +325,7 @@ class TestSandboxLifecycle:
         assert dosbox._SANDBOX_BY_PREFIX == {}
         assert target.resolve() not in dosbox.tracked_sandbox_paths()
 
-    def test_remove_sandbox_tree_warns_when_busy(
-        self, monkeypatch, tmp_path: Path, caplog
-    ) -> None:
+    def test_remove_sandbox_tree_warns_when_busy(self, monkeypatch, tmp_path: Path, caplog) -> None:
         """A failed rmtree warns instead of silently stranding the sandbox."""
         import logging
         import shutil

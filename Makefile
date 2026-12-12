@@ -408,6 +408,14 @@ ensure-uv:
 	  echo "ERROR: uv launcher present but broken (required for setup/test/lint; CI pins UV_VERSION=$(UV_VERSION))."; \
 	  echo "Install a working uv $(UV_VERSION) exactly (CI pin): download that release (https://github.com/astral-sh/uv/releases/tag/$(UV_VERSION)), verify its checksum, run its installer — not the floating latest installer — then re-run: make doctor"; \
 	  exit 1; \
+	fi; \
+	uv_python_data_dir=$${XDG_DATA_HOME:-$$HOME/.local/share}; \
+	if [ ! -d "$$uv_python_data_dir/uv/python" ] && ! mkdir -p "$$uv_python_data_dir/uv/python" 2>/dev/null; then \
+	  echo "ERROR: cannot create $$uv_python_data_dir/uv/python (the pinned Python $(PYTHON_PIN) there)."; \
+	  echo "Point the data dir at a writable location, sync once, then re-run:"; \
+	  echo "  XDG_DATA_HOME=$$PWD/.uv-data make setup"; \
+	  echo "  XDG_DATA_HOME=$$PWD/.uv-data make doctor"; \
+	  exit 1; \
 	fi
 
 # Version drift only matters where uv resolves the environment (setup, build,

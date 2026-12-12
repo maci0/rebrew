@@ -58,9 +58,7 @@ class TestModuleLevelImports:
     def test_module_scope_suite_imports_included(self, source: str) -> None:
         stmts = _parse(source)
         found = dc._module_level_imports(stmts)
-        assert any(
-            isinstance(n, ast.Import) and n.names[0].name == "rebrew.b" for n in found
-        )
+        assert any(isinstance(n, ast.Import) and n.names[0].name == "rebrew.b" for n in found)
 
 
 class TestGetImports:

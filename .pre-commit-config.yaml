@@ -29,7 +29,13 @@ repos:
         # http_body seeds: length-prefixed fuzz inputs whose bytes (no
         # trailing newline, CR, BOM) are the test data; appending "\n"
         # corrupts the drawn length prefix tests/test_fuzz_http_body.py reads.
-        exclude: ^tests/fixtures/http_body/
+        # The empty vendor-manifest seed, the reply-schema seeds, the
+        # source-encoding seeds and brand/index.html carry exact bytes
+        # (empty file, length-prefixed replies, BOM/UTF-16 payloads,
+        # a one-line generated page) the tests pin; appending "\n"
+        # corrupts them the same way a clean `make check` would rewrite
+        # them on every run.
+        exclude: ^(tests/fixtures/http_body/.*|tests/fixtures/vendor_manifest/empty\.toml|tests/fixtures/reply_schema/.*|tests/fixtures/source_encoding/.*|brand/index\.html)$
       - id: check-merge-conflict
       - id: check-json
         # G-prefixed fuzz seed (selector byte + JSON rows), not a JSON document.
@@ -43,8 +49,9 @@ repos:
         exclude: ^tests/fixtures/review_fixes/garbage\.yaml$
       - id: check-toml
         # deliberately truncated input for the metadata TOML reader tests,
-        # plus the binary-garbage project-config fuzz seed.
-        exclude: ^(tests/fixtures/metadata_doc/truncated\.toml|tests/fixtures/project_config/garbage\.toml)$
+        # plus the binary-garbage project-config and vendor-manifest
+        # fuzz seeds.
+        exclude: ^(tests/fixtures/metadata_doc/truncated\.toml|tests/fixtures/project_config/garbage\.toml|tests/fixtures/vendor_manifest/garbage\.toml)$
       - id: mixed-line-ending
         args: [--fix=lf]
         # http_body seeds: bogus_charset.txt carries a bare CR as drawn

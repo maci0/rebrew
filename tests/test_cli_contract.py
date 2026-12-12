@@ -277,9 +277,7 @@ class TestSharedOptionHelp:
             ("dry_run", DRY_RUN_HELP, "--dry-run"),
         ],
     )
-    def test_option_help_is_uniform(
-        self, option_key: str, expected_help: str, flag: str
-    ) -> None:
+    def test_option_help_is_uniform(self, option_key: str, expected_help: str, flag: str) -> None:
         bad = []
         for comp, cmd, fn in _command_functions():
             opt = _options(fn).get(option_key)
