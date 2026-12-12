@@ -185,7 +185,7 @@ metadata and two NE work ceilings failed; the oversized-window and
 scope-boundary cases passed. The final scoped run passed 1,041 tests and
 skipped 12 (storage, status/history, NE/DFM, dashboard, local model doubles).
 A seeded check matched the independent NE counts across 2,500 synthetic
-scope layouts. Ruff, mypy, import cycle, layer and CLI contract checks
+scope layouts. Ruff, type checks, import cycle, layer and CLI contract checks
 passed. Existing tests and telemetry were retained.
 
 ### Cleanup decisions and experiments declined
@@ -1354,7 +1354,7 @@ The offline Go race suite passed three times after warm-up with Go 1.27.4:
 `go test -mod=readonly -count=1 -race -json ./...` took 5.70 s wall
 (5.15–6.04) and 2.13 CPU-s median on four logical CPUs. Local CI pin, shard
 and worker-configuration tests passed 199 cases, skipped one. Ruff and the
-configured mypy gate passed.
+configured type gate passed.
 
 ### Remaining hot paths and declined changes
 
@@ -2626,7 +2626,7 @@ exact large ceilings, and metadata retargeting. Generated experiments stay
 local; reusable benchmark tools and these tests are tracked.
 
 Validation: 11,792 full-suite tests passed, 36 skipped; final binding-focused
-checks passed 53 tests; full mypy, lint, cycle, and layering checks passed. The
+checks passed 53 tests; full type checks, lint, cycle, and layering checks passed. The
 maintained verify-cache workload measured 1.20× in the paired eighteen-workload
 check; these microbenchmarks establish no other command-level gains.
 

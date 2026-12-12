@@ -51,6 +51,6 @@ Baseline: same scripts and interpreter, `PYTHONPATH` pointing at a detached chec
 
 ## Validation and limits
 
-Regression tests cover exact graph edges and global-use scoping, OMF bytes/relocations and threaded lookups, metadata isolation for TOML/SQLite/custom stores, prover probe counts, type-size results, bitwise matrix parity, and exhaustive/randomized difflib parity. Full-suite tests, lint, formatting, mypy, import cycles and layering were checked; the report-link check was rerun after writing this document.
+Regression tests cover exact graph edges and global-use scoping, OMF bytes/relocations and threaded lookups, metadata isolation for TOML/SQLite/custom stores, prover probe counts, type-size results, bitwise matrix parity, and exhaustive/randomized difflib parity. Full-suite tests, lint, formatting, type checks, import cycles and layering were checked; the report-link check was rerun after writing this document.
 
 Not benchmarked: cold physical storage, real game corpora, Docker compiler execution, live Ghidra/BinSync, arbitrary plugin workloads. No release was cut for this pass.

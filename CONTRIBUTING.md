@@ -106,7 +106,7 @@ scrubbed Make recipes drop `UV_PYTHON_INSTALL_DIR`, so that knob alone does
 not relocate it for `make` targets. On a host with an unwritable or absent
 `$HOME` (root-owned home, container, CI sandbox), point `XDG_DATA_HOME` at a
 writable directory first (sync the pinned interpreter there once with
-`make setup` under the same `XDG_DATA_HOME`), e.g.
+`make setup` under the same `XDG_DATA_HOME`), for example
 `XDG_DATA_HOME=$PWD/.uv-data make test-one T=tests/test_annotation_roundtrip.py`
 — otherwise every `uv` target dies with
 `failed to create directory $HOME/.local/share/uv/python: Permission denied`
