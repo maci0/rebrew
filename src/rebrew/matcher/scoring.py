@@ -199,6 +199,22 @@ def _build_invalid_reloc_mask(
     return mask
 
 
+def _invalid_prefix(mask: list[bool]) -> list[int]:
+    """Running count of set bytes in *mask*: ``prefix[end] - prefix[start] > 0``.
+
+    Answers the same overlap question ``any(mask[start:end])`` answered, in
+    O(1) per instruction regardless of instruction length, instead of
+    slicing a fresh list and scanning it for every exact/reloc pair.
+    """
+    prefix = [0] * (len(mask) + 1)
+    running = 0
+    for i, flagged in enumerate(mask, 1):
+        if flagged:
+            running += 1
+        prefix[i] = running
+    return prefix
+
+
 #: ModR/M bytes selecting ``[abs32]`` (mod=00, r/m=101): FF /2 call, FF /4 jmp.
 _FF_ABS32_MODRM = frozenset({0x15, 0x25})
 #: ModR/M bytes selecting ``[abs32]`` for mov r32 <-> [abs32] (8B/89), any reg.
@@ -1067,11 +1083,12 @@ def score_candidate(
     # Negative offsets (reloc before function start) are ignored as elsewhere;
     # keeping their in-range TAIL (ro=-2, pointer_size=4 → 0,1) would mask
     # bytes no reloc covers.
-    # Numpy fills a bool mask in place; the scalar lane keeps a set for
-    # membership. Both lanes share :func:`_reloc_cover_spans` so a width or
-    # clip rule cannot diverge between them.
+    # Numpy fills a bool mask in place; the scalar lane equalizes each span
+    # directly (no per-byte set expansion). Both lanes share
+    # :func:`_reloc_cover_spans` so a width or clip rule cannot diverge
+    # between them.
     reloc_active = reloc_offsets is not None and min_len > 0
-    reloc_masked: set[int] | None = None
+    reloc_spans: list[tuple[int, int]] = []
     reloc_mask = None
     if reloc_active:
         assert reloc_offsets is not None  # for type checkers
@@ -1081,9 +1098,7 @@ def score_candidate(
             for start, end in spans:
                 reloc_mask[start:end] = True
         else:
-            reloc_masked = set()
-            for start, end in spans:
-                reloc_masked.update(range(start, end))
+            reloc_spans = spans
 
     if min_len > 0:
         prologue_len = min(_PROLOGUE_LEN, min_len)
@@ -1102,11 +1117,11 @@ def score_candidate(
             # One C-speed XOR pass for the whole span (same counts as the
             # per-byte walk): masked reloc bytes are first equalized so
             # they read as matches on both sides of the prologue split.
-            if reloc_masked:
+            if reloc_spans:
                 t_masked = bytearray(target_bytes[:min_len])
                 c_masked = bytearray(candidate_bytes[:min_len])
-                for i in reloc_masked:
-                    c_masked[i] = t_masked[i]
+                for start, end in reloc_spans:
+                    c_masked[start:end] = t_masked[start:end]
                 xor = int.from_bytes(t_masked, "little") ^ int.from_bytes(c_masked, "little")
                 xor_bytes = xor.to_bytes(min_len, "little")
             else:
@@ -1689,6 +1704,7 @@ def diff_functions(
             target_bytes, invalid_relocs, pointer_size, reloc_widths
         )
         has_invalid = bool(invalid_mask)
+        invalid_prefix = _invalid_prefix(invalid_mask) if has_invalid else []
         target_mnems = [m for _, _, m in t_summary]
         cand_mnems = [m for _, _, m in c_summary]
         n_t = len(t_summary)
@@ -1706,7 +1722,7 @@ def diff_functions(
             t_b = target_bytes[t_a:t_end]
             c_b = candidate_bytes[c_a : c_a + c_s]
             if t_b == c_b:
-                if has_invalid and any(invalid_mask[t_a:t_end]):
+                if has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]:
                     invalid_reloc_count += 1
                 else:
                     exact_count += 1
@@ -1714,7 +1730,7 @@ def diff_functions(
                 t_norm = norm_target[t_a:t_end]
                 c_norm = norm_cand[c_a : c_a + c_s]
                 if t_norm == c_norm and t_norm:
-                    if has_invalid and any(invalid_mask[t_a:t_end]):
+                    if has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]:
                         invalid_reloc_count += 1
                     else:
                         reloc_count += 1
@@ -1811,6 +1827,7 @@ def diff_functions(
         target_bytes, invalid_relocs, pointer_size, reloc_widths
     )
     has_invalid = bool(invalid_mask)
+    invalid_prefix = _invalid_prefix(invalid_mask) if has_invalid else []
 
     # Both human and machine reports use the same instruction records.
     insn_data: list[dict[str, Any]] = []
@@ -1851,14 +1868,14 @@ def diff_functions(
             if has_t:
                 t_end = t_a + t_s
                 if t_b == c_b:
-                    is_invalid = has_invalid and any(invalid_mask[t_a:t_end])
+                    is_invalid = has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]
                     match_char = "XX" if is_invalid else "=="
                 else:
                     t_norm = norm_target[t_a:t_end]
                     c_norm = norm_cand[c_a : c_a + c_s]
                     if t_norm == c_norm and t_norm:
-                        # O(1) via the precomputed invalid-reloc mask.
-                        is_invalid = has_invalid and any(invalid_mask[t_a:t_end])
+                        # O(1) via the precomputed invalid-reloc prefix counts.
+                        is_invalid = has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]
                         match_char = "XX" if is_invalid else "~~"
                     elif use_reg_mask and t_s == c_s and t_norm and c_norm:
                         t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
