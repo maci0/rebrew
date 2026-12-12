@@ -1777,6 +1777,7 @@ class TestDockerOnlyGuard:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *_a, **_k: "")
         with pytest.raises(ToolchainError, match="not built"):
             run_toolchain(TOOLCHAINS["msvc-1.52"], ["t.c", "/O1"], workdir=tmp_path)
 
@@ -1785,6 +1786,7 @@ class TestDockerOnlyGuard:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *_a, **_k: "")
         with pytest.raises(ToolchainError, match="not built"):
             run_toolchain(TOOLCHAINS["delphi-1.0"], ["hello.dpr"], workdir=tmp_path)
 

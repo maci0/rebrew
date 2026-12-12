@@ -246,7 +246,7 @@ _EPILOG = (
     "  rebrew test --all --dir src/game/\n\n"
     "[dim]Compiles and compares function bytes with the reference. Resolves identity, SIZE, and CFLAGS from the C definition and dedicated metadata/configuration. By default, records the byte verdict in STATUS. On EXACT/RELOC, clears BLOCKER when the source is readable and has no inline assembly. --no-promote measures without metadata writes; files outside the project are not promoted.[/dim]\n\n"
     "[bold]Batch verification:[/bold]\n\n"
-    "  rebrew test --all  # Rechecks every selected file without saved verdicts (unlike verify, which reuses them)\n\n"
+    "  rebrew test --all  # Recheck all, ignoring saved verdicts\n\n"
     "Exit codes: 0 byte match; 1 byte mismatch; 2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
 )
 

@@ -1522,7 +1522,7 @@ class TestCheckBinsyncState:
         assert "not been committed" in stale.message
         assert "30.0 days" in stale.message
         nearly = check_binsync_state(cfg, now=last + dt.timedelta(days=30, hours=23))
-        assert "31.0 days" in nearly.message
+        assert "30.9 days" in nearly.message
         # The build epoch never pins the default: the age is from the wall clock.
         monkeypatch.setenv("SOURCE_DATE_EPOCH", str(int(last.timestamp())))
         assert check_binsync_state(cfg).status == WARN

@@ -1151,6 +1151,7 @@ class TestCompileToObjMsvc152Image:
         from rebrew.compiler.compile import compile_to_obj
 
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda tag: False)
+        monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *_a, **_k: "")
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
         monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: "")
         monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
@@ -1822,8 +1823,10 @@ class TestLinkedLinkCmd:
             description="MSVC 6.0 (32-bit PE, C89) — docker image (wine inside)",
         )
 
-    def test_cmd_shape_and_flags(self) -> None:
+    def test_cmd_shape_and_flags(self, monkeypatch) -> None:
         from rebrew.compiler.compile import build_linked_link_cmd
+
+        monkeypatch.setattr("rebrew.compiler.linked.cached_image_digest", lambda *_a, **_k: "")
 
         cmd, _script = build_linked_link_cmd(
             self._spec(), base=0x10000000, obj_name="f.obj", out_name="out.dll", workdir="/tmp/w"

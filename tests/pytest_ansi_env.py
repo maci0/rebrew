@@ -447,8 +447,8 @@ _GATED_FILES: dict[str, frozenset[str]] = {
         }
     ),
     # Whole-module ``importorskip("declib")`` files collect zero tests
-    # without it, so ``-rs`` stays silent; ``test_doctor``, ``test_json_purity``
-    # and ``test_binsync_state`` gate only some tests on it.
+    # without it, so ``-rs`` stays silent; ``test_doctor`` and
+    # ``test_binsync_state`` gate only some tests on it.
     "declib": frozenset(
         {
             "test_binsync_cli",
@@ -460,8 +460,8 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_binsync_roundtrip",
             "test_binsync_state",
             "test_property_binsync_serial",
-            "test_doctor",
             "test_json_purity",
+            "test_doctor",
         }
     ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
@@ -561,4 +561,5 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     # each worker collects the whole suite (~25 CPU-s), which a 32-CPU run
     # would pay 32 more times for workers it cannot keep busy.
     workers = str(cpus + _EXTRA_WORKERS) if cpus else "auto"
+    # Leading, so a --dist the caller passes still wins.
     args[:0] = ["-n", workers, "--dist", "worksteal"]

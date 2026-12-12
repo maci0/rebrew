@@ -1400,8 +1400,6 @@ include = [
     "tests/test_property_ops.py",
     "tests/test_property_project_archive.py",
     "tests/test_property_splat_config.py",
-    "tests/bin_util.py",
-    "tests/cache_util.py",
     "tests/test_binsync_init.py",
     "tests/test_build_check.py",
     "tests/test_cmake_tc.py",

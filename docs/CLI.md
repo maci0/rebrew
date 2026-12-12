@@ -6,7 +6,7 @@ root. `rebrew` gives the overview; `rebrew help <command>` or
 [CLI migration](CLI_MIGRATION.md) for
 renamed routes, [Getting started](GETTING_STARTED.md) for a first match.
 
-`--version` / `-V`, `--verbose` / `-v` (repeatable), and `--quiet` / `-q` work
+`--version` / `-V`, `--verbose` / `-v` (repeatable), `--quiet` / `-q`, `--no-color`, and `--no-input` work
 at every depth; a command's own definition wins (`rebrew lint --quiet` = errors
 only). `REBREW_LOG_LEVEL` applies when neither logging flag is given. Build
 hooks forward compiler/linker options after `--` ([ADR 027](adr/027-build-hooks-under-umbrella.md)).
