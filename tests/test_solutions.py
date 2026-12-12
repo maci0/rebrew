@@ -43,6 +43,25 @@ class TestSolutionEntry:
         assert loaded[0].solved_at
         assert e.solved_at == ""  # the caller's entry is not mutated
 
+    def test_now_makes_an_unstamped_replay_byte_identical(self, tmp_path: Path) -> None:
+        """``now=`` is the DST pin for the persist seam: the same instant
+        twice leaves identical log bytes, ``ts`` and ``solved_at`` alike."""
+        from datetime import UTC, datetime
+
+        instant = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
+        logs = []
+        for name in ("a", "b"):
+            root = tmp_path / name
+            (root / ".rebrew").mkdir(parents=True)
+            entry = SolutionEntry(
+                symbol="_f", cflags="/O2", size=10, source_file="f.c", target="T"
+            )
+            save_solutions(root, [entry], now=instant)
+            logs.append((root / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8"))
+        assert logs[0] == logs[1]
+        assert '"ts":"2020-01-02T03:04:05+00:00"' in logs[0]
+        assert '"solved_at":"2020-01-02T03:04:05+00:00"' in logs[0]
+
     def test_save_preserves_a_supplied_stamp(self, project_root: Path) -> None:
         e = SolutionEntry(
             symbol="_f",

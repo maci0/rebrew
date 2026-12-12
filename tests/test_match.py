@@ -1486,7 +1486,7 @@ class TestRunAllBatch:
         monkeypatch.setattr("rebrew.matcher.record_ga_run", lambda root, **kw: None)
         monkeypatch.setattr(
             "rebrew.matcher.save_solutions",
-            lambda root, entries: saved.append([e.symbol for e in entries]),
+            lambda root, entries, **_kw: saved.append([e.symbol for e in entries]),
         )
         matched, failed = self._run(self._cfg(tmp_path), jobs=3, json_output=True)
         assert (matched, failed) == (3, 0)

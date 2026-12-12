@@ -437,7 +437,11 @@ def _relative_source(
 
 
 def save_solution(
-    project_root: Path, entry: SolutionEntry, *, _resolved_root: Path | None = None
+    project_root: Path,
+    entry: SolutionEntry,
+    *,
+    _resolved_root: Path | None = None,
+    now: datetime | None = None,
 ) -> None:
     """Record a solution win (appended to the GA run log).
 
@@ -453,10 +457,15 @@ def save_solution(
     An entry with no ``solved_at`` is stamped here — at the persist seam,
     not at construction — so the wall clock (never ``SOURCE_DATE_EPOCH``) is
     read once per write and a built-but-unsaved entry never carries a
-    timestamp its replay twin would not share.
+    timestamp its replay twin would not share.  *now* is the instant that
+    stamp comes from when a replay supplies one (a ``datetime`` like
+    :func:`utc_now_iso`'s argument, not a callable), so the same seed
+    writes the same bytes; it is ignored when *entry* already carries a
+    stamp.  The companion ``ts`` field comes from that same instant, so a
+    replayed append is byte-identical rather than differing in ``ts`` alone.
     """
     if not entry.solved_at:
-        entry = dataclasses.replace(entry, solved_at=utc_now_iso())
+        entry = dataclasses.replace(entry, solved_at=utc_now_iso(now))
     relative = _relative_source(project_root, entry.source_file, _resolved_root=_resolved_root)
     record_ga_run(
         project_root,
@@ -472,10 +481,13 @@ def save_solution(
         source_sha=entry.source_sha or _source_sha(project_root / relative),
         mutations=list(entry.mutations),
         solved_at=entry.solved_at,
+        ts=entry.solved_at,
     )
 
 
-def save_solutions(project_root: Path, entries: list[SolutionEntry]) -> None:
+def save_solutions(
+    project_root: Path, entries: list[SolutionEntry], *, now: datetime | None = None
+) -> None:
     """Record solution wins (batch form — one append per entry, no rewrite).
 
     Same record as :func:`save_solution`; the log is append-only so a batch
@@ -506,7 +518,7 @@ def save_solutions(project_root: Path, entries: list[SolutionEntry]) -> None:
             e.solved_at,
         ),
     ):
-        save_solution(project_root, entry, _resolved_root=resolved_root)
+        save_solution(project_root, entry, _resolved_root=resolved_root, now=now)
 
 
 def find_similar(

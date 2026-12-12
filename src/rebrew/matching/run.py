@@ -95,6 +95,16 @@ def _utc_now_iso(now: Callable[[], datetime] | None = None) -> str:
     return moment.astimezone(UTC).isoformat()
 
 
+def _now_instant(now: Callable[[], datetime] | None = None) -> datetime | None:
+    """The instant *now* supplies, or ``None`` to let the writer read the wall clock."""
+    if now is None:
+        return None
+    from datetime import UTC
+
+    moment = now()
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
+
+
 class _GaRunRecord(NamedTuple):
     """One ``ga_runs.jsonl`` line, built by a batch worker and appended by the
     driver.
@@ -516,7 +526,7 @@ def _save_solution(
         if collect_out is not None:
             collect_out.append(entry)
             return
-        save_solution(cfg.root, entry)
+        save_solution(cfg.root, entry, now=_now_instant(now))
     except Exception:
         # A failed save silently breaks --seed-solved / find_similar for
         # this function; visible at WARNING, not swallowed at DEBUG.
@@ -1646,7 +1656,7 @@ def run_all(
         try:
             from rebrew.matcher import save_solutions
 
-            save_solutions(cfg.root, solutions_out)
+            save_solutions(cfg.root, solutions_out, now=_now_instant(now))
         except Exception as exc:
             # The matches above are real, but the solution log --seed-solved
             # reads back is now missing them; say so where the operator is
@@ -1939,7 +1949,7 @@ def _run_batch_flag_sweep(
     # failure is logged but must not abort the batch sweep.
     if solved_entries:
         try:
-            save_solutions(cfg.root, solved_entries)
+            save_solutions(cfg.root, solved_entries, now=_now_instant(now))
         except Exception as exc:
             log.warning("Batch solution save failed (metadata-only)", exc_info=True)
             if not json_output:
