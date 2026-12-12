@@ -11007,14 +11007,23 @@ def test_an_intake_that_finds_no_function_refuses_the_analysis_422(
     assert "no functions" in str(refused.value)
 
 
-def test_a_child_without_an_error_line_or_report_is_named_so(tmp_path: Path) -> None:
-    from rebrew.ops.core import OpsError
+def test_a_child_without_an_error_line_or_report_is_named_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from rebrew.ops.core import OpsError, stamp_request
     from rebrew.ops.handlers_analysis import _child_report
 
-    with pytest.raises(OpsError, match="failed: no error report"):
-        _child_report("test", tmp_path, 2, "", "ValueError: boom\n", outcome_exit=False)
-    with pytest.raises(OpsError, match="printed no JSON report"):
-        _child_report("test", tmp_path, 0, "not json", "", outcome_exit=False)
+    stamp_request("r99")
+    try:
+        with caplog.at_level(logging.WARNING, logger="rebrew.ops.core"):
+            with pytest.raises(OpsError, match="failed: no error report"):
+                _child_report("test", tmp_path, 2, "", "ValueError: boom\n", outcome_exit=False)
+            with pytest.raises(OpsError, match="printed no JSON report"):
+                _child_report("test", tmp_path, 0, "not json", "", outcome_exit=False)
+            msgs = [r.getMessage() for r in caplog.records if "rebrew test" in r.getMessage()]
+    finally:
+        stamp_request("-")
+    assert msgs and all(m.startswith("r99 ") and "trace_id=" in m for m in msgs)
     with pytest.raises(OpsError, match="not an object"):
         _child_report("test", tmp_path, 0, "[]", "", outcome_exit=False)
 

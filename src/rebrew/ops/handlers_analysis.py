@@ -91,8 +91,10 @@ lazy from rebrew.ops.core import (
     readset_limit,
     refuse_unoffered_decompiler,
     report_output_invalid,
+    request_id,
     step,
     toolchain_rejected,
+    trace_id,
     verified_coverage_inputs_required,
     without_host_paths,
 )
@@ -1204,9 +1206,11 @@ def _child_report(
             # run_intake answers it: only rebrew.analyse runs intake.
             raise NoFunctionsFound(without_host_paths(message, [project]))
         logger.error(
-            "rebrew %s exited %d: %s",
+            "%s rebrew %s exited %d trace_id=%s: %s",
+            request_id(),
             name,
             returncode,
+            trace_id(),
             escape_log_text(without_host_paths(stderr.strip(), [project])),
         )
         raise OpsError(bounded(f"rebrew {name} failed: {without_host_paths(message, [project])}"))
@@ -1214,8 +1218,10 @@ def _child_report(
         report = json.loads(stdout)
     except json.JSONDecodeError:
         logger.exception(
-            "rebrew %s printed no JSON report: %s",
+            "%s rebrew %s printed no JSON report trace_id=%s: %s",
+            request_id(),
             name,
+            trace_id(),
             escape_log_text(without_host_paths(stderr.strip(), [project])),
         )
         raise OpsError(f"rebrew {name} printed no JSON report") from None
@@ -1782,7 +1788,14 @@ def _remove_replaced_project(path: Path) -> None:
     """
 
     def keep(_function: Any, name: str, exc: BaseException) -> None:
-        logger.warning("project import left %s of the replaced project at %s: %s", name, path, exc)
+        logger.warning(
+            "%s project import left %s of the replaced project at %s trace_id=%s: %s",
+            request_id(),
+            name,
+            path,
+            trace_id(),
+            exc,
+        )
 
     shutil.rmtree(path, onexc=keep)
 

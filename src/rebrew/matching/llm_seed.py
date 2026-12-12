@@ -112,6 +112,7 @@ from rebrew.config import (
     validate_http_url,
     validate_llm_model,
 )
+lazy from rebrew import telemetry
 lazy from rebrew.c_syntax.parser import normalize_function_prototype
 lazy from rebrew.utils import (
     declared_length_over_limit,
@@ -1479,12 +1480,25 @@ def _request(
     now = clock if clock is not None else time.monotonic
     t0 = now()
     timeout = _request_timeout()
-    with client.stream(
-        "POST", conf["endpoint"], json=payload, headers=headers, timeout=timeout
-    ) as resp:
-        resp.raise_for_status()
-        # Check elapsed time between chunks because each read has its own timeout.
-        data = _load_response_json(resp, deadline_s=t0 + timeout, clock=now)
+    # One client span per provider POST, joining the caller's trace like the
+    # recompile/Ghidra client spans: a timeout or 5xx here otherwise leaves
+    # no span saying which half failed. Sends traceparent like the recompile
+    # POST so an endpoint that accepts it joins this trace too.
+    with telemetry.span("llm.seed_request", kind=telemetry.KIND_CLIENT) as opened:
+        opened.set("http.request.method", "POST")
+        opened.set("http.route", "/chat/completions")
+        opened.set("http.request.body.size", len(json.dumps(payload)))
+        with client.stream(
+            "POST",
+            conf["endpoint"],
+            json=payload,
+            headers={**headers, "traceparent": opened.traceparent},
+            timeout=timeout,
+        ) as resp:
+            resp.raise_for_status()
+            opened.set("http.response.status_code", resp.status_code)
+            # Check elapsed time between chunks because each read has its own timeout.
+            data = _load_response_json(resp, deadline_s=t0 + timeout, clock=now)
     duration_s = now() - t0
     _warn_on_substituted_model(data.get("model") if isinstance(data, dict) else None, model)
     text = _parse_response(data)

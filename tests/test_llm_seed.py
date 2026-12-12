@@ -779,6 +779,53 @@ class _EchoingClient:
 
 
 class TestRequestSeeds:
+    def test_provider_post_sends_traceparent_in_a_client_span(self) -> None:
+        """The LLM POST joins the caller's trace like recompile/Ghidra calls."""
+        from rebrew import telemetry
+
+        captured: dict[str, object] = {}
+        spans: list[telemetry.Span] = []
+        real_span = telemetry.span
+
+        @contextmanager
+        def capturing_span(name: str, **kwargs: object) -> Generator[telemetry.Span]:
+            with real_span(name, **kwargs) as opened:  # type: ignore[arg-type]
+                spans.append(opened)
+                yield opened
+
+        class _Client:
+            @contextmanager
+            def stream(
+                self,
+                method: str,
+                url: str,
+                json: dict | None = None,
+                headers: dict | None = None,
+                timeout: int | None = None,
+            ) -> Generator[_FakeResponse]:
+                captured["headers"] = dict(headers or {})
+                yield _FakeResponse(
+                    {"choices": [{"message": {"content": "```c\nint f(void){return 0;}\n```"}}]}
+                )
+
+        import rebrew.matching.llm_seed as llm_seed
+
+        original = llm_seed.telemetry.span
+        llm_seed.telemetry.span = capturing_span  # type: ignore[misc]
+        try:
+            with telemetry.span("test.parent"):
+                seeds = request_seeds(
+                    _cfg("https://llm/v1", "k"), "int f(void){return 0;}", client=_Client()
+                )
+        finally:
+            llm_seed.telemetry.span = original  # type: ignore[misc]
+        assert seeds
+        assert [s.name for s in spans if s.name == "llm.seed_request"]
+        client_span = next(s for s in spans if s.name == "llm.seed_request")
+        assert client_span.kind == telemetry.KIND_CLIENT
+        assert captured["headers"]["traceparent"] == client_span.traceparent  # type: ignore[index]
+        assert client_span.attributes["http.response.status_code"] == 200
+
     def test_returns_validated_seeds(self) -> None:
         client = _FakeClient(
             {
