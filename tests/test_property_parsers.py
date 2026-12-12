@@ -1183,19 +1183,55 @@ def test_build_cells_cover_contiguously(lengths: list[int], unit_bytes: int, col
 
 @given(
     st.lists(st.integers(min_value=1, max_value=300), min_size=1, max_size=10),
-    st.sampled_from(["code", "gap", "padding", "data"]),
+    st.lists(
+        st.sampled_from(["code", "gap", "padding", "data"]),
+        min_size=1,
+        max_size=10,
+    ),
     st.integers(min_value=1, max_value=32),
     st.integers(min_value=1, max_value=8),
 )
 def test_build_cells_preserve_segment_state(
-    lengths: list[int], state: str, unit_bytes: int, columns: int
+    lengths: list[int],
+    states: list[str],
+    unit_bytes: int,
+    columns: int,
 ) -> None:
-    """Every cell keeps the state of the segment it was carved from."""
+    """Every cell keeps the state of the segment it was carved from.
+
+    ``states`` is drawn per segment (not one sampled state for all): with
+    a single state an implementation that stamps every cell with the
+    first segment's state passes, so a mixed code/data section would be
+    mis-coloured while this test stayed green.
+    """
     from rebrew.catalog.grid import _build_cells
 
-    cells = _build_cells(_contiguous_segments(lengths, [state] * len(lengths)), unit_bytes, columns)
+    # Pad/truncate states to one per segment so lengths stay authoritative.
+    states = (states * len(lengths))[: len(lengths)]
+    segments = _contiguous_segments(lengths, states)
+    cells = _build_cells(segments, unit_bytes, columns)
     assert cells
-    assert all(c["state"] == state for c in cells)
+    for cell in cells:
+        seg_start, seg_end, state, _fns, _label, _parent = next(
+            seg for seg in segments if seg[0] <= cell["start"] < seg[1]
+        )
+        assert cell["start"] >= seg_start and cell["end"] <= seg_end
+        assert cell["state"] == state, cell
+
+
+def test_build_cells_mixed_states_exact() -> None:
+    """Pinned heterogeneous case: adjacent code/data cells keep their own state."""
+    from rebrew.catalog.grid import _build_cells
+
+    cells = _build_cells(
+        [(0, 10, "code", [], None, None), (10, 35, "data", [], None, None)],
+        10,
+        4,
+    )
+    assert [(c["start"], c["end"], c["state"]) for c in cells] == [
+        (0, 10, "code"),
+        (10, 35, "data"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1326,11 +1362,24 @@ def test_parse_symbol_addrs_csv_roundtrip(pairs: list[tuple[int, str]]) -> None:
 def test_find_func_size_within_scan_window(
     code: bytes, offset: int, arch: str, endian: str
 ) -> None:
-    """Size is always inside the bytes left after *offset*, for every arch."""
+    """Size is always inside the bytes left after *offset*, for every arch.
+
+    The bound alone passes an always-zero implementation; the pinned
+    exact cases below (ret at start/end, offset past EOF, negative
+    offset clamped to 0, no-ret whole window) are what would catch it:
+    ``find_func_size(b'\\xc3', 0)`` must be 1, not 0.
+    """
     from rebrew.library.flirt import find_func_size
 
     size = find_func_size(code, offset, arch, endian)
     assert 0 <= size <= max(0, len(code) - max(offset, 0))
+    if offset >= len(code):
+        assert size == 0, (offset, len(code))
+    assert find_func_size(b"\xc3\xcc", 0, "x86_32", "") == 1
+    assert find_func_size(b"\x55\x89\xe5\xc3", 0, "x86_32", "") == 4
+    assert find_func_size(b"\x90\x90\xc3", 1, "x86_32", "") == 2
+    assert find_func_size(b"\x90", 5, "x86_32", "") == 0
+    assert find_func_size(b"\x90", -3, "x86_32", "") == 1
 
 
 # ---------------------------------------------------------------------------

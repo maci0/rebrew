@@ -215,6 +215,11 @@ class TestSections:
         entropy = pe_info(MINI_PE)["sections"][0]["entropy"]
         assert isinstance(entropy, float)
         assert 0.0 <= entropy <= 8.0
+        # Exact pin: a range-only check passes any value in [0, 8], e.g.
+        # LIEF reporting the raw (512-byte) section entropy (0.9782) or a
+        # fabricated 4.0. The .text virtual bytes (113) have Shannon
+        # entropy 3.228614...; floored to 4dp that is exactly 3.2286.
+        assert entropy == 3.2286
 
     def test_align_nibble_named(self) -> None:
         assert _section_characteristic_names(0x00300000) == ["IMAGE_SCN_ALIGN_4BYTES"]

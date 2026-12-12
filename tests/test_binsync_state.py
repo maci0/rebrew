@@ -64,7 +64,21 @@ class TestBinaryIdentityCache:
         cfg: Any = SimpleNamespace(target_binary=binary)
         first = state.binary_identity(cfg)
         stat = binary.stat()
-        time.sleep(0.05)  # cross a coarse timestamp tick so ctime moves
+        # Poll for a ctime tick instead of a fixed 50ms sleep: on a loaded
+        # runner / coarse-tick filesystem 50ms may not cross a tick, so
+        # the rewrite lands in the same tick and ctime_ns never moves —
+        # a flake, not a regression. Touch between sleeps so each retry
+        # crosses a boundary (same pattern as test_imports ctime poll).
+        for _ in range(50):
+            time.sleep(0.02)
+            os.utime(binary, None)
+            if binary.stat().st_ctime_ns != stat.st_ctime_ns:
+                break
+        else:
+            pytest.skip("filesystem ctime_ns does not advance")
+        # Keep ``stat`` as the cached baseline: the rewrite restores
+        # atime/mtime to it, so only a ctime past it distinguishes the
+        # rewrite — comparing to a post-poll stat would race the tick.
         binary.write_bytes(b"B" * 64)
         os.utime(binary, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         assert binary.stat().st_ctime_ns != stat.st_ctime_ns
