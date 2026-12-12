@@ -54,8 +54,3 @@ def _sibling_toolchains_repo_cached() -> Path:
     if result.name == "__no_recompile_toolchains_checkout__":
         _sibling_toolchains_repo.cache_clear()
     return result
-
-
-def vendored_path(sub: str) -> Path:
-    """A path inside the toolchains checkout, resolved at call time."""
-    return toolchains_repo() / sub

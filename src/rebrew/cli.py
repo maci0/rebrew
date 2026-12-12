@@ -2281,12 +2281,6 @@ def _remap_completion_exit() -> None:
     _completion.shell_complete = shell_complete  # ty: ignore[invalid-assignment]
 
 
-def honor_no_color_env() -> None:
-    """Honor ``NO_COLOR`` (any value, per no-color.org) as --no-color once per process."""
-    if "NO_COLOR" in os.environ:
-        disable_color()
-
-
 def sanitize_columns_env() -> None:
     """Drop a ``COLUMNS`` Rich cannot render, once per process.
 
@@ -2361,7 +2355,9 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         completion_init()
         _remap_completion_exit()
     honor_force_color_off()
-    honor_no_color_env()
+    # NO_COLOR (any value, per no-color.org) counts as --no-color.
+    if "NO_COLOR" in os.environ:
+        disable_color()
     sanitize_columns_env()
     if _argv_no_color(sys.argv[1:]):
         disable_color()
@@ -3015,7 +3011,6 @@ __all__ = [
     "error_exit",
     "exit_130_on_interrupt",
     "honor_force_color_off",
-    "honor_no_color_env",
     "json_mode_active",
     "json_print",
     "no_input_requested",

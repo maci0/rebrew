@@ -17,7 +17,7 @@ lazy from copy import deepcopy
 lazy from types import MappingProxyType
 lazy from typing import Any
 
-from rebrew.compiler.toolchain_paths import vendored_path
+from rebrew.compiler.toolchain_paths import toolchains_repo
 from rebrew.compiler.toolchain_spec import SourceLayout, ToolchainSource, ToolchainSpec
 
 #: recompile-toolchains' generated consumer manifest, vendored byte for byte from
@@ -275,7 +275,7 @@ def _specs(
 
 
 def _vendored(rel: str) -> Path | None:
-    p = vendored_path(rel)
+    p = toolchains_repo() / rel
     return p if p.exists() else None
 
 

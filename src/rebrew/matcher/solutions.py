@@ -1072,11 +1072,6 @@ def iter_ga_runs(project_root: Path, *, target: str = "") -> Generator[dict[str,
 GA_BACKUP_FILENAME = "ga_runs.backup.jsonl"
 
 
-def ga_runs_backup_path(backup_dir: Path) -> Path:
-    """Path of the portable backup inside *backup_dir*."""
-    return backup_dir / GA_BACKUP_FILENAME
-
-
 def _require_ga_backup_off_tree(project_root: Path, backup_dir: Path) -> None:
     """Refuse a GA-log backup destination inside the project tree.
 
@@ -1122,7 +1117,7 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     _require_ga_backup_off_tree(project_root, backup_dir)
     with _ga_runs_append_lock(source):
         payload = source.read_bytes()
-        dest = ga_runs_backup_path(backup_dir)
+        dest = backup_dir / GA_BACKUP_FILENAME
         # Hold the destination transaction across rotate-write-verify, else
         # two processes backing up different logs to one directory interleave
         # and lose a generation or fail verification. Lock order is always

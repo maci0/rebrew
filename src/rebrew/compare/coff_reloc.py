@@ -172,11 +172,6 @@ _RELOC_BYTE_ORDER: dict[str, str] = {
 }
 
 
-def reloc_byte_order(reloc_table: str) -> str:
-    """``struct`` byte-order prefix for *reloc_table*'s on-disk addend slots."""
-    return "<" if _RELOC_BYTE_ORDER.get(reloc_table, "little") == "little" else ">"
-
-
 _U32_LE = struct.Struct("<I")
 _U32_BE = struct.Struct(">I")
 
@@ -797,10 +792,10 @@ def apply_coff_relocations(
     :param resolve_va: Callable mapping symbol → absolute VA (None if unknown).
     :param section_va: VA of the function's start (used for REL32 PC-relative arithmetic).
     :param reloc_table: Which relocation-type table decodes ``coff-i386``
-        records; it also fixes the byte order of their addend slots (see
-        :func:`reloc_byte_order`). A record of another format decodes by that
-        format's table and byte order; a format with no table (``coff-ppc``,
-        ``macho-ppc``) applies nothing and raises.
+        records; it also fixes the byte order of their addend slots. A
+        record of another format decodes by that format's table and byte
+        order; a format with no table (``coff-ppc``, ``macho-ppc``) applies
+        nothing and raises.
 
     :raises UnresolvedSymbolError: Symbol not in the catalog.
     :raises NotImplementedError: Unsupported relocation type.
@@ -1271,7 +1266,13 @@ def relocation_binding_evidence(
             if mips and record is not None and record.local_offset is not None:
                 row["local_offset"] = record.local_offset
                 bound = None if section_va is None else section_va + record.local_offset
-            row.update({"addend": addend, "bound_va": bound, "byte_order": reloc_byte_order(fmt)})
+            row.update(
+                {
+                    "addend": addend,
+                    "bound_va": bound,
+                    "byte_order": "<" if _RELOC_BYTE_ORDER.get(fmt, "little") == "little" else ">",
+                }
+            )
             if kind == "ppc_rel24" and record is not None:
                 row["record_addend"] = record.addend
                 row["addend_explicit"] = record.addend_explicit

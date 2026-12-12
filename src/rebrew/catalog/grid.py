@@ -22,7 +22,7 @@ lazy from rebrew.binary.sections import (
 )
 lazy from rebrew.catalog.loaders import load_ghidra_data_labels
 lazy from rebrew.catalog.models import GhidraDataLabel
-lazy from rebrew.catalog.registry import RegistryEntry, jump_table_probe
+lazy from rebrew.catalog.registry import JumpTableProbe, RegistryEntry
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.data import DATA_STATUS_UNCHECKED
@@ -494,7 +494,7 @@ def build_coverage_data(
         if ".text" in _bin_info.sections:
             sec = _bin_info.sections[".text"]
             text_data = _bin_data[sec.file_offset : sec.file_offset + sec.raw_size]
-    is_jump_table = jump_table_probe(jump_arch, jump_endian)
+    is_jump_table = JumpTableProbe(jump_arch, jump_endian)
 
     # Fallback if LIEF fails to populate .text section
     if ".text" not in sections:

@@ -128,11 +128,6 @@ class JumpTableProbe:
         return section_va <= first < end and section_va <= second < end
 
 
-def jump_table_probe(arch: str = "x86_32", endian: str = "") -> JumpTableProbe:
-    """A :class:`JumpTableProbe` for *arch* / *endian*; see the class."""
-    return JumpTableProbe(arch, endian)
-
-
 def is_jump_table(
     data: bytes, section_va: int, section_size: int, arch: str = "x86_32", endian: str = ""
 ) -> bool:
