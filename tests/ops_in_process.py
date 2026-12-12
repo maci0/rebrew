@@ -34,8 +34,7 @@ def install_in_process_rebrew(
     )
     from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV, WORKER_MAX_JOBS_ENV, worker_jobs_limit
     from rebrew.metadata.bindings import SKIPPED_RECORDS_ENV, report_skipped_records
-    from rebrew.ops.core import CANCELLATION_VAR, CHILD_REPORT_SECONDS
-    from rebrew.ops.handlers_analysis import _child_report
+    from rebrew.ops.core import CANCELLATION_VAR, CHILD_REPORT_SECONDS, _child_report
 
     if zero_retry_sleep:
         monkeypatch.setattr(recompile_client.time, "sleep", lambda _s: None)

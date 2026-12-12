@@ -666,7 +666,7 @@ def _fake_child_interpreter(executable: Path, pid_file: Path) -> Generator[None]
 
 def _runs_a_sleeping_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child whose command never finishes on its own (see :func:`_sleeping_python`)."""
-    from rebrew.ops.handlers_analysis import run_rebrew
+    from rebrew.ops.core import run_rebrew
 
     assert config.workspace is not None
     with _fake_child_interpreter(
@@ -876,6 +876,7 @@ class TestContract:
 
         sites = _refusal_sites(
             "ops/__init__",
+            "ops/compile_refusals",
             "ops/core",
             "ops/staging",
             "ops/handlers_analysis",
@@ -920,6 +921,7 @@ class TestContract:
 
         sites = _refusal_sites(
             "ops/__init__",
+            "ops/compile_refusals",
             "ops/core",
             "ops/staging",
             "ops/handlers_analysis",
@@ -5771,7 +5773,7 @@ def _compiling_python(directory: Path) -> Path:
 def _killed_while_its_command_compiles(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A compiling op's child killed while the command it started has a recompile call in
     flight (see :func:`_compiling_python`)."""
-    from rebrew.ops.handlers_analysis import run_rebrew
+    from rebrew.ops.core import run_rebrew
 
     assert config.workspace is not None
     pid_file = config.workspace / "compiling.pid"
@@ -5804,7 +5806,7 @@ def _held_python(directory: Path) -> Path:
 
 def _runs_a_held_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child whose command finishes once the test releases it (see :func:`_held_python`)."""
-    from rebrew.ops.handlers_analysis import run_rebrew
+    from rebrew.ops.core import run_rebrew
 
     assert config.workspace is not None
     with _fake_child_interpreter(config.workspace / "held-python", config.workspace / "held.pid"):
@@ -10998,8 +11000,7 @@ def test_a_child_refusal_maps_by_kind_past_a_trailing_warning(
 ) -> None:
     """A spawned child's JSON error line maps by kind when a warning follows it on stderr."""
     from rebrew.metadata.bindings import BindingConflictError
-    from rebrew.ops.core import DecompmeContextChanged, NoFunctionsFound, OpsError
-    from rebrew.ops.handlers_analysis import run_rebrew_child
+    from rebrew.ops.core import DecompmeContextChanged, NoFunctionsFound, OpsError, run_rebrew_child
 
     line = json.dumps({"error": {"kind": kind, "message": "m"}})
     child = tmp_path / "refusing-python"
@@ -11046,8 +11047,7 @@ def test_an_intake_that_finds_no_function_refuses_the_analysis_422(
 def test_a_child_without_an_error_line_or_report_is_named_so(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from rebrew.ops.core import OpsError, stamp_request
-    from rebrew.ops.handlers_analysis import _child_report
+    from rebrew.ops.core import OpsError, _child_report, stamp_request
 
     stamp_request("r99")
     try:

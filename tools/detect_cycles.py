@@ -101,9 +101,23 @@ def _imports_from_tree(
                 base = pkg_parts[: len(pkg_parts) - up] if up else pkg_parts
                 resolved = ".".join([*base, *(node.module.split(".") if node.module else [])])
                 if resolved.startswith(package_prefix):
-                    imports.append(resolved)
+                    # ``from . import sibling`` reaches the submodule each
+                    # alias names, not only the package ``.`` resolves to.
+                    if node.module:
+                        imports.append(resolved)
+                    else:
+                        imports.extend(
+                            f"{resolved}.{a.name}" if a.name != "*" else resolved
+                            for a in node.names
+                        )
             elif node.module and node.module.startswith(package_prefix):
-                imports.append(node.module)
+                if node.module == package_prefix:
+                    imports.extend(
+                        f"{node.module}.{a.name}" if a.name != "*" else node.module
+                        for a in node.names
+                    )
+                else:
+                    imports.append(node.module)
     return imports
 
 

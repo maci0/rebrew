@@ -712,7 +712,7 @@ def test_a_manifest_naming_a_file_and_a_path_below_it_is_an_invalid_request(
 
 def test_a_proposal_returns_no_engine_state(tmp_path: Path, monkeypatch: Any) -> None:
     """What a retained command writes under ``.rebrew/`` (a source backup) stays with the engine."""
-    from rebrew.ops.handlers_analysis import run_rebrew_child
+    from rebrew.ops.core import run_rebrew_child
 
     config, request = _renamed_candidate_request(tmp_path, "data-set")
     request["dry_run"] = False

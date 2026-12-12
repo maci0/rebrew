@@ -177,6 +177,12 @@ lazy from rebrew.errors import EXITS as EXITS
 lazy from rebrew.errors import RebrewError as RebrewError
 lazy from rebrew.formats.binary_loader import UnsupportedBinaryFormat
 lazy from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
+lazy from rebrew.ops.compile_refusals import follow_candidate_name as follow_candidate_name
+lazy from rebrew.ops.compile_refusals import (
+    refuse_compiler_not_offered as refuse_compiler_not_offered,
+)
+lazy from rebrew.ops.compile_refusals import remote_header_refusal as remote_header_refusal
+lazy from rebrew.ops.compile_refusals import retained_compile_refusal as retained_compile_refusal
 lazy from rebrew.ops.core import ANALYSIS_CAPTURE_FAILED as ANALYSIS_CAPTURE_FAILED
 lazy from rebrew.ops.core import ANALYSIS_REPORT_PATH as ANALYSIS_REPORT_PATH
 lazy from rebrew.ops.core import AUTO_DECOMPILER as AUTO_DECOMPILER
@@ -296,6 +302,7 @@ lazy from rebrew.ops.core import capture_failed as capture_failed
 lazy from rebrew.ops.core import check_cancelled as check_cancelled
 lazy from rebrew.ops.core import check_manifest_size as check_manifest_size
 lazy from rebrew.ops.core import checked_cflags as checked_cflags
+lazy from rebrew.ops.core import communicate as communicate
 lazy from rebrew.ops.core import declared_reply as declared_reply
 lazy from rebrew.ops.core import engine_decompilers as engine_decompilers
 lazy from rebrew.ops.core import error_body as error_body
@@ -315,11 +322,12 @@ lazy from rebrew.ops.core import ops_binding as ops_binding
 lazy from rebrew.ops.core import parse_request as parse_request
 lazy from rebrew.ops.core import progress_frame as progress_frame
 lazy from rebrew.ops.core import readset_limit as readset_limit
-lazy from rebrew.ops.core import refuse_compiler_not_offered as refuse_compiler_not_offered
 lazy from rebrew.ops.core import refuse_unoffered_decompiler as refuse_unoffered_decompiler
 lazy from rebrew.ops.core import refusing_disagreeing_records as refusing_disagreeing_records
 lazy from rebrew.ops.core import report_output_invalid as report_output_invalid
 lazy from rebrew.ops.core import request_id as request_id
+lazy from rebrew.ops.core import run_rebrew as run_rebrew
+lazy from rebrew.ops.core import run_rebrew_child as run_rebrew_child
 lazy from rebrew.ops.core import stamp_request as stamp_request
 lazy from rebrew.ops.core import step as step
 lazy from rebrew.ops.core import toolchain_rejected as toolchain_rejected
@@ -333,17 +341,11 @@ lazy from rebrew.ops.handlers_analysis import MAX_IDENTIFIER_RENAMES as MAX_IDEN
 lazy from rebrew.ops.handlers_analysis import capstone_for as capstone_for
 lazy from rebrew.ops.handlers_analysis import capture_fresh_analysis as capture_fresh_analysis
 lazy from rebrew.ops.handlers_analysis import capture_project as capture_project
-lazy from rebrew.ops.handlers_analysis import communicate as communicate
 lazy from rebrew.ops.handlers_analysis import fresh_sqlite_metadata as fresh_sqlite_metadata
 lazy from rebrew.ops.handlers_analysis import project_report as project_report
 lazy from rebrew.ops.handlers_analysis import run_intake as run_intake
-lazy from rebrew.ops.handlers_analysis import run_rebrew as run_rebrew
-lazy from rebrew.ops.handlers_analysis import run_rebrew_child as run_rebrew_child
 lazy from rebrew.ops.handlers_analysis import target_name as target_name
 lazy from rebrew.ops.handlers_project import CANDIDATE_MAX_BYTES as CANDIDATE_MAX_BYTES
-lazy from rebrew.ops.handlers_project import follow_candidate_name as follow_candidate_name
-lazy from rebrew.ops.handlers_project import remote_header_refusal as remote_header_refusal
-lazy from rebrew.ops.handlers_project import retained_compile_refusal as retained_compile_refusal
 lazy from rebrew.ops.handlers_project import verify_candidate as verify_candidate
 lazy from rebrew.ops.http import OpsHandler as OpsHandler
 lazy from rebrew.ops.http import OpsServer as OpsServer

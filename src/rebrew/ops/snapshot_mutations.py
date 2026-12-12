@@ -8,6 +8,30 @@ lazy import tempfile
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rebrew.ops.compile_refusals import (
+    follow_candidate_name,
+    refuse_compiler_not_offered,
+    remote_header_refusal,
+    retained_compile_refusal,
+)
+lazy from rebrew.ops.core import (
+    COMMAND_TIMEOUT_SECONDS,
+    DATA_FIELD_OPTIONS,
+    ENGINE_STATE_DIRS,
+    INVALID_REQUEST,
+    RENAME_KINDS,
+    SEARCH_TIMEOUT_SECONDS,
+    VARIANT_MAX_GENERATIONS,
+    VARIANT_MAX_POPULATION,
+    OpsError,
+    ops_binding,
+    run_rebrew,
+)
+lazy from rebrew.ops.staging import (
+    confined_snapshot_config,
+    retained_target_snapshot,
+)
+
 #: Operations ``rebrew.retained_source_operation`` runs, by request ``operation``.
 OPERATIONS = frozenset({"data-set", "rename", "split", "merge", "variants", "decompme"})
 
@@ -53,13 +77,12 @@ def _declared_result(req: Any, root: Path, result: dict[str, Any], invalid: Any)
 
 def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
     """Execute one bounded operation without exposing the published worktree."""
-    from rebrew import ops
     from rebrew.config import load_config
     from rebrew.utils import file_bytes_equal
     from rebrew.workspace import read_config, target_binary, targets_table
 
-    def invalid(detail: str) -> ops.OpsError:
-        return ops.OpsError(detail, code=ops.INVALID_REQUEST, status=400)
+    def invalid(detail: str) -> OpsError:
+        return OpsError(detail, code=INVALID_REQUEST, status=400)
 
     def digest_file(path: Path) -> str:
         with path.open("rb") as handle:
@@ -89,13 +112,13 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         if req.generations < 1 or req.population < 1 or req.seed < 0:
             raise invalid("invalid variant search bounds")
         for name, cap, limit in (
-            ("generations", "VARIANT_MAX_GENERATIONS", ops.VARIANT_MAX_GENERATIONS),
-            ("population", "VARIANT_MAX_POPULATION", ops.VARIANT_MAX_POPULATION),
+            ("generations", "VARIANT_MAX_GENERATIONS", ops_binding("VARIANT_MAX_GENERATIONS", VARIANT_MAX_GENERATIONS)),
+            ("population", "VARIANT_MAX_POPULATION", ops_binding("VARIANT_MAX_POPULATION", VARIANT_MAX_POPULATION)),
         ):
             if (value := getattr(req, name)) > limit:
                 raise invalid(f"{name} must be at most {cap} ({limit}), got {value}")
     with (
-        ops.retained_target_snapshot(
+        ops_binding("retained_target_snapshot", retained_target_snapshot)(
             config, req.files, req.rebrew_target, req.sha256, req.binary_key, req.binary_url
         ) as snapshot,
         tempfile.TemporaryDirectory(prefix="source-proposal-", dir=snapshot.parent) as temp,
@@ -115,7 +138,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             raise invalid("target binary changed")
         project = (root / "rebrew-project.toml").read_bytes()
         cfg = load_config(root, target=req.rebrew_target)
-        ops.confined_snapshot_config(cfg, root)
+        ops_binding("confined_snapshot_config", confined_snapshot_config)(cfg, root)
         target = f"--target={req.rebrew_target}"
         dry = ["--dry-run"] if req.dry_run else []
         # An apply was asked for: split and merge confirm it in --json mode with --force.
@@ -141,10 +164,10 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             atomic_write_bytes(source, candidate, durable=False)
             if req.operation == "variants":
                 # A variant search compiles the snapshot: the gate every retained compile takes.
-                ops.refuse_compiler_not_offered(cfg)
-                ops.retained_compile_refusal(cfg, [source])
+                refuse_compiler_not_offered(cfg)
+                retained_compile_refusal(cfg, [source])
             else:
-                ops.remote_header_refusal(cfg, [source])
+                remote_header_refusal(cfg, [source])
             registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req, va)
             if req.operation == "variants":
                 variant_dir = Path(tempfile.mkdtemp(prefix="variant-output-", dir=root))
@@ -163,11 +186,11 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     "--",
                     str(source),
                 ]
-                result = ops.run_rebrew(
-                    arguments, root, ops.SEARCH_TIMEOUT_SECONDS, outcome_exit=True
+                result = run_rebrew(
+                    arguments, root, ops_binding("SEARCH_TIMEOUT_SECONDS", SEARCH_TIMEOUT_SECONDS), outcome_exit=True
                 )
             else:
-                result = ops.run_rebrew(
+                result = run_rebrew(
                     [
                         "export",
                         "decompme",
@@ -188,7 +211,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                         str(source),
                     ],
                     root,
-                    ops.COMMAND_TIMEOUT_SECONDS,
+                    ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
                 )
             if (
                 source.is_symlink()
@@ -229,21 +252,21 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         elif req.operation == "data-set":
             options = [
                 f"{option}=0x{va:x}={value}"
-                for field, option in ops.DATA_FIELD_OPTIONS.items()
+                for field, option in ops_binding("DATA_FIELD_OPTIONS", DATA_FIELD_OPTIONS).items()
                 if (value := getattr(req, field))
             ]
             if req.size:
                 options.append(f"--size=0x{va:x}={req.size}")
             if not options:
                 raise invalid("data set requires at least one field")
-            result = ops.run_rebrew(
-                ["data", "set", "--json", *options, *dry, target], root, ops.COMMAND_TIMEOUT_SECONDS
+            result = run_rebrew(
+                ["data", "set", "--json", *options, *dry, target], root, ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS)
             )
         elif req.operation == "rename":
-            selector = ops.RENAME_KINDS.get(req.kind)
+            selector = ops_binding("RENAME_KINDS", RENAME_KINDS).get(req.kind)
             if selector is None or not req.old_name or not req.new_name:
                 raise invalid("invalid rename")
-            result = ops.run_rebrew(
+            result = run_rebrew(
                 [
                     "source",
                     "rename",
@@ -256,7 +279,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     req.new_name,
                 ],
                 root,
-                ops.COMMAND_TIMEOUT_SECONDS,
+                ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
             )
         elif req.operation == "split":
             source = checked_path(root, req.source)
@@ -266,9 +289,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             if not req.dry_run:
                 # split's --force also overwrites existing outputs: refuse what the
                 # preview refuses before confirming with it.
-                ops.run_rebrew([*split, "--dry-run", *operands], root, ops.COMMAND_TIMEOUT_SECONDS)
-            result = ops.run_rebrew(
-                [*split, *confirmed, *operands], root, ops.COMMAND_TIMEOUT_SECONDS
+                run_rebrew([*split, "--dry-run", *operands], root, ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS))
+            result = run_rebrew(
+                [*split, *confirmed, *operands], root, ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS)
             )
         else:
             if len(req.sources) < 2 or len(req.sources) > 1024:
@@ -277,7 +300,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             output = checked_path(root, req.output, existing=False)
             if output.exists():
                 raise invalid("merge output already exists")
-            result = ops.run_rebrew(
+            result = run_rebrew(
                 [
                     "source",
                     "merge",
@@ -289,7 +312,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     *sources,
                 ],
                 root,
-                ops.COMMAND_TIMEOUT_SECONDS,
+                ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
             )
         if (
             binary.is_symlink()
@@ -318,7 +341,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         total = 0
         for directory, dirs, files in os.walk(root, followlinks=False):
             # Engine state (caches, backups, run logs) is not part of a proposal.
-            dirs[:] = [name for name in dirs if name not in ops.ENGINE_STATE_DIRS]
+            dirs[:] = [name for name in dirs if name not in ops_binding("ENGINE_STATE_DIRS", ENGINE_STATE_DIRS)]
             for name in dirs:
                 path = Path(directory) / name
                 if path.is_symlink() or name in {".git", ".hg", ".jj"}:
@@ -357,7 +380,6 @@ def _follow_candidate_anchor(
     function other than the registry does; the candidate is written verbatim, so its anchor, when
     it has one, is the identity (``rebrew.ops.follow_candidate_name``).
     """
-    from rebrew import ops
     from rebrew.config import address_comments_for_file, target_module
     from rebrew.metadata.anchors import parse_address_anchors
     from rebrew.metadata.bindings import derive_c_symbol
@@ -369,7 +391,7 @@ def _follow_candidate_anchor(
     if len(anchors) != 1:
         return "", None
     (anchor,) = anchors
-    return ops.follow_candidate_name(
+    return follow_candidate_name(
         cfg,
         root,
         staged,

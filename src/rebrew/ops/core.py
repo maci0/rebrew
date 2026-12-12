@@ -10,9 +10,11 @@ from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 lazy import dataclasses
 lazy import itertools
+lazy import json
 lazy import math
 lazy import os
 lazy import re
+lazy import subprocess
 lazy import sys
 lazy import time
 lazy import types
@@ -24,7 +26,9 @@ lazy import msgspec
 
 from rebrew.errors import RebrewError
 lazy from rebrew import telemetry
-lazy from rebrew.cli import console, error_exit
+lazy from rebrew.call_progress import PROGRESS_FD_ENV, ProgressPipe
+lazy from rebrew.cli import CONFLICTING_EXTERNS_KIND, EXIT_ERROR, console, error_exit
+lazy from rebrew.compiler.compile import current_remote_compiles
 lazy from rebrew.metadata.bindings import DATA_KINDS, BindingConflictError
 lazy from rebrew.ops.requests import (
     AnalyseRequest,
@@ -35,6 +39,9 @@ lazy from rebrew.ops.requests import (
 )
 lazy from rebrew.utils import (
     atomic_write_text,
+    holding_signal_exit,
+    process_env_snapshot,
+    read_json_text,
     read_toml_text,
     redact_log_personal_data,
     sha256_file,
@@ -1011,23 +1018,6 @@ def not_run_detail(error: Any) -> str:
     )
 
 
-def refuse_compiler_not_offered(cfg: Any) -> None:
-    """Refuse a compile of the project's compiler when it is not offered, before any work.
-
-    The registry withdrew it, or the remote compile service has not installed it
-    (``compiler.compile.compiler_not_offered``).  A source whose own toolchain
-    override names such a compiler reads ``NOT_RUN`` with the reason instead.
-    """
-    from rebrew.compiler.compile import compiler_not_offered
-    from rebrew.compiler.toolchain import CompilerNotOffered
-
-    refusal = compiler_not_offered(cfg, str(getattr(cfg, "compiler_profile", "") or ""))
-    if refusal is not None:
-        assert isinstance(refusal, CompilerNotOffered)
-        problem, detail = FINAL_RECOMPILE_REFUSALS[refusal.error_code]
-        raise OpsError(detail or bounded(str(refusal)), code=problem, status=400)
-
-
 def not_run_reason(verdict: dict[str, Any]) -> None:
     """Replace a ``NOT_RUN`` verdict's message with its closed-set ``not_run_reason``.
 
@@ -1795,3 +1785,336 @@ def refusing_disagreeing_records() -> Generator[None]:
             trace_id(),
         )
         raise binding_conflict() from None
+
+
+#: Child refusal kinds that refuse the caller's request (400 ``invalid-request``): clispec
+#: ``usage``, and ``source merge``'s conflicting declarations, which the person resolves.
+_REQUEST_REFUSAL_KINDS = frozenset({"usage", CONFLICTING_EXTERNS_KIND})
+
+
+def run_rebrew(
+    arguments: list[str],
+    project: Path,
+    timeout: int,
+    *,
+    outcome_exit: bool = False,
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run ``rebrew <arguments>`` in *project* and answer the JSON object it prints.
+
+    *arguments* must select JSON output.  The commands an op runs this way
+    work in their working directory, print their report rather than return
+    it, or exit through ``error_exit``, while ``serve`` handles calls on
+    threads sharing one cwd and one stdout, so each runs as a child process
+    in its own session; a timeout kills the whole group.  With
+    *outcome_exit*, exit 1 (rebrew's mismatch or failed-check outcome) also
+    answers the printed report; any other non-zero exit is a refusal carrying
+    the command's JSON error message.  *environment* adds child-only variables
+    without mutating the worker process's environment (which concurrent calls
+    share).  The child gets the call's deadline (or
+    *timeout*, when sooner) less :data:`CHILD_REPORT_SECONDS` in
+    ``REBREW_CALL_DEADLINE``, so its remote compiles stop retrying in time.
+    The worker merges keys for records the child skipped because of
+    conflicting source anchors into the call's skipped-record set.
+    """
+    override = ops_binding("run_rebrew", run_rebrew)
+    if override is not run_rebrew:
+        extra = {"environment": environment} if environment is not None else {}
+        return typing.cast(
+            "dict[str, Any]",
+            override(arguments, project, timeout, outcome_exit=outcome_exit, **extra),
+        )
+    from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
+    from rebrew.metadata.bindings import note_skipped_records
+
+    directory = writable_temp_dir("rebrew-skipped-records-")
+    skipped_file = directory / "skipped.json"
+    try:
+        return run_rebrew_child(
+            arguments,
+            project,
+            timeout,
+            outcome_exit=outcome_exit,
+            skipped_file=skipped_file,
+            environment=environment,
+        )
+    finally:
+        if skipped_file.is_file():
+            # A child killed while writing leaves an unreadable file: it skipped what it
+            # logged, and the reply names none of it rather than failing the call.
+            # try_parse_int: bare int(va) truncates a corrupt float VA (12.9 -> 12)
+            # into the skipped set and treats True as VA 1.
+            from rebrew.utils import try_parse_int
+
+            with contextlib.suppress(ValueError, TypeError):
+                note_skipped_records(
+                    (str(module), parsed)
+                    for module, va in json.loads(read_json_text(skipped_file))
+                    if (parsed := try_parse_int(va)) is not None
+                )
+        remove_temp_dir(directory)
+
+
+def run_rebrew_child(
+    arguments: list[str],
+    project: Path,
+    timeout: int,
+    *,
+    outcome_exit: bool,
+    skipped_file: Path,
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """:func:`run_rebrew` with the file the child writes its skipped records to."""
+    override = ops_binding("run_rebrew_child", run_rebrew_child)
+    if override is not run_rebrew_child:
+        return typing.cast(
+            "dict[str, Any]",
+            override(
+                arguments,
+                project,
+                timeout,
+                outcome_exit=outcome_exit,
+                skipped_file=skipped_file,
+                environment=environment,
+            ),
+        )
+    from rebrew.compiler.compile import CALL_DEADLINE_ENV, CALL_REMAINING_ENV
+    from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV, WORKER_MAX_JOBS_ENV, worker_jobs_limit
+    from rebrew.metadata.bindings import SKIPPED_RECORDS_ENV
+
+    name = " ".join(word for word in arguments[:2] if not word.startswith("-"))
+    cancellation = CANCELLATION_VAR.get()
+    left = None
+    if cancellation is not None:
+        cancellation.check()
+        left = cancellation.remaining()
+    budget = timeout if left is None else min(timeout, left)
+    # Both spellings of one deadline: the Unix time for any reader that
+    # predates the companion, and the seconds remaining the child anchors
+    # to its monotonic clock, so a wall-clock step between this compute
+    # and the child's conversion cannot shift its budget by the step.
+    child_remaining = max(0.0, budget - CHILD_REPORT_SECONDS)
+    child_deadline = time.time() + child_remaining
+    # -P keeps the project cwd off sys.path so a rebrew/ tree inside the
+    # project cannot shadow the installed rebrew.app.main (code exec).
+    command = [sys.executable, "-P", "-m", "rebrew.app.main"]
+    # A caller that takes progress gets the counts the child writes (verify
+    # and build round-trip do) through a pipe; pass_fds is POSIX-only.
+    sink = PROGRESS_VAR.get()
+    remote = current_remote_compiles()
+    jobs_limit = worker_jobs_limit()
+    pipe = ProgressPipe() if sink is not None and os.name == "posix" else None
+    # A SIGTERM exit (ops call) raised before the try that stops the child would
+    # leave it running; it waits until that try holds the child.
+    with holding_signal_exit() as release:
+        try:
+            with step(f"starting rebrew {name}"):
+                process = subprocess.Popen(
+                    [*command, *arguments],
+                    cwd=project,
+                    # The child exports its own spans (the remote compile's client span)
+                    # under this one.
+                    env={
+                        **process_env_snapshot(),
+                        **(environment or {}),
+                        **telemetry.child_environment(),
+                        CALL_DEADLINE_ENV: repr(child_deadline),
+                        CALL_REMAINING_ENV: repr(child_remaining),
+                        WORKER_ADDRESS_COMMENTS_ENV: "1",
+                        **({} if jobs_limit is None else {WORKER_MAX_JOBS_ENV: str(jobs_limit)}),
+                        # The child counts its remote compiles into the op call's ledger.
+                        **({} if remote is None else remote.environment()),
+                        **({} if pipe is None else {PROGRESS_FD_ENV: str(pipe.write_fd)}),
+                        # The child writes the records its reads skipped there (see _noted_skips).
+                        SKIPPED_RECORDS_ENV: str(skipped_file),
+                    },
+                    pass_fds=() if pipe is None else (pipe.write_fd,),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    # POSIX setsid only; Windows raises ValueError (see
+                    # utils.run_process_group). stop_process_tree handles the
+                    # Windows tree via proc.kill().
+                    start_new_session=os.name == "posix",
+                )
+        except BaseException:
+            if pipe is not None:
+                pipe.close()
+            raise
+        relay = None
+        if pipe is not None and sink is not None:
+            pipe.close_write()
+            relay = _relay(pipe, sink)
+        try:
+            release()
+            stdout, stderr = communicate(process, timeout, cancellation, relay)
+        except (subprocess.TimeoutExpired, OpsError) as stopped:
+            from rebrew.utils import stop_process_tree
+
+            # Snapshot descendants before signalling the group. A helper that called
+            # setsid escapes the group; killing only the group first reparents it to
+            # init, so the later process-tree walk can no longer find or stop it.
+            stop_process_tree(process)
+            # Do not call communicate() unbounded here: a grandchild that escaped
+            # the process group can hold the pipe write end, and Python's
+            # communicate() waits for EOF forever on it.  utils.run_process_group
+            # handles the same wedged-writer case by killing descendants, waiting
+            # with a timeout, then closing the read ends.
+            try:
+                process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                from rebrew.utils import release_captured_pipes, stop_process_tree
+
+                stop_process_tree(process)
+                release_captured_pipes(process)
+            if isinstance(stopped, OpsError):  # the call was cancelled
+                raise
+            raise OpsError(f"rebrew {name} did not finish within {timeout} s") from None
+        except BaseException:
+            # KeyboardInterrupt / SystemExit during communicate(): without this
+            # the child (and its whole process group) outlives the serve thread
+            # that spawned it, accumulating one orphaned rebrew per interrupted
+            # request.  Mirror utils.run_process_group's BaseException path.
+            from rebrew.utils import stop_process_tree
+
+            stop_process_tree(process)
+            raise
+        finally:
+            if pipe is not None:
+                pipe.close()
+    return _child_report(
+        name, project, process.returncode, stdout, stderr, outcome_exit=outcome_exit
+    )
+
+
+def _child_report(
+    name: str,
+    project: Path,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    *,
+    outcome_exit: bool,
+) -> dict[str, Any]:
+    """The JSON report of a finished ``rebrew`` child, or the refusal its exit and stderr name."""
+    refused = returncode != 0 and not (outcome_exit and returncode == 1)
+    if refused and outcome_exit and returncode == EXIT_ERROR:
+        # rebrew test prints a NOT_RUN result (the compile service never ran it) and exits 2.
+        with contextlib.suppress(json.JSONDecodeError):
+            printed = json.loads(stdout)
+            if isinstance(printed, dict) and printed.get("status") == "NOT_RUN":
+                return final_recompile_refusal(printed)
+    if refused:
+        kind, message = _command_refusal(stderr)
+        if kind in _REQUEST_REFUSAL_KINDS:
+            # The command refused the caller's request (clispec ``usage``, or merge's conflicts).
+            raise invalid_request(
+                bounded(f"rebrew {name} refused: {without_host_paths(message, [project])}")
+            )
+        from rebrew.cli import (
+            BINDING_CONFLICT_KIND,
+            COMPILER_NOT_OFFERED_KIND,
+            DECOMPME_CONTEXT_CHANGED_KIND,
+            NO_FUNCTIONS_KIND,
+            TOOLCHAIN_REJECTED_KIND,
+        )
+
+        if kind == BINDING_CONFLICT_KIND:
+            # The child names the record by its key; _refusing_disagreeing_records answers it.
+            raise BindingConflictError(bounded(message))
+        if kind == TOOLCHAIN_REJECTED_KIND:
+            raise toolchain_rejected(message, [project])
+        if kind == COMPILER_NOT_OFFERED_KIND:
+            # The child's message is the refusal's own: a withdrawn compiler's reason.
+            raise OpsError(bounded(message), code=COMPILER_NOT_OFFERED, status=400)
+        if kind == DECOMPME_CONTEXT_CHANGED_KIND:
+            raise DecompmeContextChanged(message)
+        if kind == NO_FUNCTIONS_KIND:
+            # run_intake answers it: only rebrew.analyse runs intake.
+            raise NoFunctionsFound(without_host_paths(message, [project]))
+        logger.error(
+            "%s rebrew %s exited %d trace_id=%s: %s",
+            request_id(),
+            name,
+            returncode,
+            trace_id(),
+            escape_log_text(without_host_paths(stderr.strip(), [project])),
+        )
+        raise OpsError(bounded(f"rebrew {name} failed: {without_host_paths(message, [project])}"))
+    try:
+        report = json.loads(stdout)
+    except json.JSONDecodeError:
+        logger.exception(
+            "%s rebrew %s printed no JSON report trace_id=%s: %s",
+            request_id(),
+            name,
+            trace_id(),
+            escape_log_text(without_host_paths(stderr.strip(), [project])),
+        )
+        raise OpsError(f"rebrew {name} printed no JSON report") from None
+    if not isinstance(report, dict):
+        raise OpsError(f"rebrew {name} answered a report that is not an object")
+    return report
+
+
+def _relay(pipe: ProgressPipe, sink: Callable[[int, int], None]) -> Callable[[], None]:
+    """Hand *sink* each new count the child wrote to *pipe*."""
+
+    def forward() -> None:
+        count = pipe.poll()
+        if count is not None:
+            sink(*count)
+
+    return forward
+
+
+def communicate(
+    process: subprocess.Popen[str],
+    timeout: float,
+    cancellation: Cancellation | None,
+    relay: Callable[[], None] | None = None,
+) -> tuple[str, str]:
+    """``process.communicate(timeout=timeout)`` that also ends when the call is cancelled.
+
+    Raises ``subprocess.TimeoutExpired`` at *timeout*, and the call's
+    :class:`OpsError` once *cancellation* is set; the caller stops the child
+    either way.  *relay* forwards the child's progress at each check and once
+    the child is done.
+    """
+    override = ops_binding("communicate", communicate)
+    if override is not communicate:
+        return typing.cast("tuple[str, str]", override(process, timeout, cancellation, relay))
+    deadline = ops_binding("time", time).monotonic() + timeout
+    while True:
+        try:
+            stdout, stderr = process.communicate(
+                timeout=timeout
+                if cancellation is None
+                else min(CANCEL_POLL_SECONDS, max(0.0, deadline - time.monotonic()))
+            )
+        except subprocess.TimeoutExpired:
+            if cancellation is None:
+                raise
+            if relay is not None:
+                relay()
+            cancellation.check()
+            if time.monotonic() >= deadline:
+                raise
+            continue
+        if relay is not None:
+            relay()
+        return stdout, stderr
+
+
+def _command_refusal(stderr: str) -> tuple[str, str]:
+    """The kind and message of a command's JSON error line, or its exit being unexplained."""
+    for line in reversed(stderr.splitlines()):
+        with contextlib.suppress(json.JSONDecodeError):
+            payload = json.loads(line)
+            if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+                error = payload["error"]
+                return str(error.get("kind", "")), str(error.get("message", ""))
+    return "", "no error report"

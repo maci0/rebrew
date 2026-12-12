@@ -9,12 +9,25 @@ lazy import hashlib
 lazy import json
 lazy import unicodedata
 lazy from collections.abc import Generator
+lazy from pathlib import Path
 
 lazy from rebrew.metadata.sqlite import DATABASE_FILENAME
+lazy from rebrew.ops.core import (
+    ANALYSIS_REPORT_PATH,
+    MAX_READSET_BYTES,
+    MAX_READSET_FILE_BYTES,
+    MAX_READSET_FILES,
+    invalid_request,
+    ops_binding,
+)
+lazy from rebrew.ops.staging import (
+    binary_file,
+    confined_snapshot_config,
+    retained_target_snapshot,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from rebrew.config import ProjectConfig
     from rebrew.ops import DecompileSnapshotRequest, SecuritySnapshotRequest, WorkerConfig
@@ -61,7 +74,6 @@ def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _validate_manifest(req: Any) -> None:
-    from rebrew import ops
 
     try:
         if type(req.source_manifest) is not str:
@@ -122,7 +134,7 @@ def _validate_manifest(req: Any) -> None:
         ):
             raise ValueError("invalid manifest bounds or missing project config")
     except KeyError, TypeError, ValueError, RecursionError:
-        raise ops.invalid_request("invalid retained source manifest") from None
+        raise invalid_request("invalid retained source manifest") from None
 
 
 def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
@@ -130,7 +142,6 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
 
     Version 3 names the store in ``files``; version 2 in ``backend`` and ``path``.
     """
-    from rebrew import ops
     from rebrew.metadata.replication import STATE_PATH
     from rebrew.metadata.storage import managed_metadata_filenames
 
@@ -162,7 +173,7 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
         canonical = {"backend": "sqlite", "path": DATABASE_FILENAME}
     if (
         type(value["documents"]) is not list
-        or not 1 <= len(value["documents"]) <= ops.MAX_READSET_FILES
+        or not 1 <= len(value["documents"]) <= ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
     ):
         raise _CaptureRefusal("invalid capture metadata")
     documents = []
@@ -191,7 +202,6 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
 
 
 def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
-    from rebrew import ops
     from rebrew.metadata.sqlite import metadata_database_documents
 
     try:
@@ -225,7 +235,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             or type(capture["entries"]) is not list
             # One stub per discovered function: the bound rebrew's own capture
             # (``ops.capture_fresh_analysis``) and the backend store use.
-            or not 1 <= len(capture["entries"]) <= ops.MAX_READSET_FILES
+            or not 1 <= len(capture["entries"]) <= ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
             or not _HEX32_RE.fullmatch(req.generation)
         ):
             raise _CaptureRefusal("invalid capture")
@@ -277,7 +287,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                 if (
                     role not in ("source", "analysis")
                     or not key
-                    or size > ops.MAX_READSET_FILE_BYTES
+                    or size > ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
                     or not _SHA256_HEX_RE.fullmatch(digest)
                 ):
                     raise _CaptureRefusal("invalid file capture")
@@ -299,7 +309,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             next(refs, None) is not None
             or not binary_path
             or not baseline_config
-            or total > ops.MAX_READSET_BYTES
+            or total > ops_binding("MAX_READSET_BYTES", MAX_READSET_BYTES)
         ):
             raise _CaptureRefusal("invalid capture bounds")
         for field in ("inventory_path", "report_path"):
@@ -308,7 +318,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             path = capture[field]
             if type(path) is not str or not _valid_path(path):
                 raise _CaptureRefusal("invalid selected capture path")
-            if field == "report_path" and path != ops.ANALYSIS_REPORT_PATH:
+            if field == "report_path" and path != ops_binding("ANALYSIS_REPORT_PATH", ANALYSIS_REPORT_PATH):
                 raise _CaptureRefusal("invalid captured report path")
             item = reserved.get(path)
             if item is None or item["kind"] != "file" or item.get("role") != "analysis":
@@ -357,7 +367,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                 continue
             if entry.path in documents:
                 # Nothing reads a TOML copy beside the SQLite store, attested or not.
-                raise ops.invalid_request(
+                raise invalid_request(
                     f"source {entry.path} cannot replace the analysis capture's SQLite metadata"
                 )
             # A source may carry only the registry an applied proposal attested: the TOML
@@ -387,7 +397,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                 attested_store = entry
             selected[entry.path] = entry
         for entry in req.analysis_files:
-            with ops.binary_file(config, entry.key, entry.url, entry.digest, "key") as source:
+            with ops_binding("binary_file", binary_file)(config, entry.key, entry.url, entry.digest, "key") as source:
                 with source.open("rb") as handle:
                     data = handle.read(entry.size + 1)
                 if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
@@ -401,16 +411,16 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
         if attested_store is not None:
             # The attested store replaces the captured one whole; it must still be a
             # closed, valid store holding the function registry.
-            with ops.binary_file(
+            with ops_binding("binary_file", binary_file)(
                 config, attested_store.key, attested_store.url, attested_store.digest, "key"
             ) as source:
                 if _REGISTRY_FILE not in metadata_database_documents(source):
                     raise _CaptureRefusal("attested metadata store has no function registry")
         return [selected[p] for p in sorted(selected)], binary_path, binary_size
     except _CaptureRefusal as exc:
-        raise ops.invalid_request(f"invalid retained analysis capture: {exc}") from None
+        raise invalid_request(f"invalid retained analysis capture: {exc}") from None
     except KeyError, TypeError, ValueError, RecursionError, StopIteration:
-        raise ops.invalid_request("invalid retained analysis capture") from None
+        raise invalid_request("invalid retained analysis capture") from None
 
 
 @contextlib.contextmanager
@@ -423,7 +433,6 @@ def retained_snapshot(
     config, and yields a ``verify_files`` callable that re-checks every
     captured file for symlink or substitution drift.
     """
-    from rebrew import ops
     from rebrew.config import load_config
     from rebrew.utils import sha256_file
 
@@ -431,28 +440,27 @@ def retained_snapshot(
     try:
         revision_size = len(req.source_revision.encode("utf-8"))
     except UnicodeError:
-        raise ops.invalid_request("invalid retained snapshot request") from None
+        raise invalid_request("invalid retained snapshot request") from None
     if (
         not req.source_revision
         or revision_size > 256
         or any(ord(c) < 32 or ord(c) == 127 for c in req.source_revision)
         or bool(req.binary_key) == bool(req.binary_url)
     ):
-        raise ops.invalid_request("invalid retained snapshot request")
+        raise invalid_request("invalid retained snapshot request")
     scratch = config.scratch_dir()
     if scratch.is_symlink() or (scratch.exists() and not scratch.is_dir()):
-        raise ops.invalid_request("invalid worker scratch directory")
+        raise invalid_request("invalid worker scratch directory")
     merged, binary_path, binary_size = _capture_files(config, req)
-    with ops.retained_target_snapshot(
-        config, merged, req.rebrew_target, req.sha256, req.binary_key, req.binary_url
-    ) as root:
+    snapshot = ops_binding("retained_target_snapshot", retained_target_snapshot)
+    with snapshot(config, merged, req.rebrew_target, req.sha256, req.binary_key, req.binary_url) as root:
         cfg = load_config(root, target=req.rebrew_target)
-        ops.confined_snapshot_config(cfg, root)
+        ops_binding("confined_snapshot_config", confined_snapshot_config)(cfg, root)
         if (
             cfg.target_binary.resolve() != root / binary_path
             or cfg.target_binary.stat().st_size != binary_size
         ):
-            raise ops.invalid_request("retained binary differs from analysis capture")
+            raise invalid_request("retained binary differs from analysis capture")
         retained: set[Path] = {root / entry.path for entry in merged}
 
         def verify_files() -> None:
@@ -468,8 +476,9 @@ def retained_snapshot(
                     or path.stat().st_size != entry.size
                     or sha256_file(path) != entry.digest
                 ):
-                    raise ops.invalid_request("retained source changed during operation")
+                    raise invalid_request("retained source changed during operation")
 
         verify_files()
+        assert isinstance(root, Path)
         yield root, cfg, retained, verify_files
         verify_files()

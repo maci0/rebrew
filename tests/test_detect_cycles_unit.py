@@ -127,6 +127,21 @@ class TestDetectCycles:
         cycles = dc.detect_cycles("src/rebrew")
         assert [set(c) for c in cycles] == [{"rebrew.x.a", "rebrew.x.b"}]
 
+    def test_detects_from_rebrew_import_cycle(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "rebrew"
+        self._write(pkg, "a.py", "from rebrew import b\n")
+        self._write(pkg, "b.py", "from rebrew import a\n")
+        cycles = dc.detect_cycles(str(pkg))
+        assert [set(c) for c in cycles] == [{"rebrew.a", "rebrew.b"}]
+
+    def test_detects_relative_from_dot_import_cycle(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "rebrew" / "x"
+        self._write(pkg, "__init__.py", "")
+        self._write(pkg, "a.py", "from . import b\n")
+        self._write(pkg, "b.py", "from . import a\n")
+        cycles = dc.detect_cycles(str(tmp_path / "rebrew"))
+        assert [set(c) for c in cycles] == [{"rebrew.x.a", "rebrew.x.b"}]
+
     def test_clean_package_no_cycles(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "src" / "rebrew" / "x"

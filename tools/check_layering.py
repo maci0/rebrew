@@ -105,11 +105,11 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.import_table",
             "formats.lzexe",
             "formats.ne_analysis",
-            "formats.win16_res",
             "formats.ne_loader",
             "formats.pdb",
             "formats.pe_headers",
             "formats.pe_symbols",
+            "formats.win16_res",
             "init_profiles",
             "library.flirt",
             "library.identify",
@@ -174,9 +174,11 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "compiler.unshare",
             "config",
             "cu_map",
+            "data.ownership",
             "errors",
             "formats.binary_loader",
             "formats.binary_model",
+            "formats.coff",
             "formats.pe_headers",
             "formats.pe_image",
             "library.identify",
@@ -200,8 +202,6 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "verify.cache",
             "verify.hash",
             "workspace",
-            "data.ownership",
-            "formats.coff",
         }
     ),
     "c_syntax": frozenset(
@@ -216,6 +216,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "decompiler",
             "errors",
             "formats.binary_loader",
+            "formats.import_table",
             "formats.relocations",
             "metadata.bindings",
             "metadata.coordinated",
@@ -229,7 +230,6 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "utils",
             "verify.hash",
             "workspace.config",
-            "formats.import_table",
         }
     ),
     "catalog": frozenset(
@@ -348,9 +348,11 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.document",
             "metadata.functions",
             "metadata.storage",
+            "naming",
             "source.c_rename",
             "source.discovery",
             "status",
+            "status.collect",
             "status_style",
             "telemetry",
             "theme",
@@ -358,8 +360,6 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "verify.cache",
             "verify.hash",
             "workspace",
-            "naming",
-            "status.collect",
         }
     ),
     "cross_import": frozenset(
@@ -640,8 +640,8 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "c_syntax.name_decomp",
             "c_syntax.parser",
             "c_syntax.struct_recover",
-            "catalog.loaders",
             "call_progress",
+            "catalog.loaders",
             "cli",
             "compare.instruction_diff",
             "compiler",
@@ -697,6 +697,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "binary.gate",
             "blocker",
             "buildsys.link_order",
+            "c_syntax.operand_rewrite",
             "c_syntax.parser",
             "c_syntax.readability",
             "c_syntax.type_metadata",
@@ -716,6 +717,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "errors",
             "formats.binary_loader",
             "formats.binary_model",
+            "formats.coff",
             "formats.pe_headers",
             "function_providers",
             "matcher.parsers",
@@ -730,8 +732,6 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.storage",
             "utils",
             "workspace",
-            "c_syntax.operand_rewrite",
-            "formats.coff",
         }
     ),
     "status": frozenset(
@@ -971,46 +971,71 @@ def _statement_string_load_targets(stmt: ast.stmt, known: set[str]) -> set[str]:
     return targets
 
 
+def _resolve_known(name: str, known: set[str]) -> str | None:
+    """Longest known prefix of *name*, or ``None`` when no prefix is in-tree."""
+    rest = name
+    while rest:
+        if rest in known:
+            return rest
+        rest = rest.rsplit(".", 1)[0] if "." in rest else ""
+    return None
+
+
 def _rebrew_targets(
     module: str, is_package: bool, node: ast.Import | ast.ImportFrom, known: set[str]
 ) -> set[str]:
-    """The in-tree modules an import statement reaches."""
+    """The in-tree modules an import statement reaches.
+
+    ``from rebrew import cli`` and ``from . import sibling`` name the package
+    but reach the submodule in each alias, so aliases extend the base name
+    (``rebrew.cli``, one level deeper) before resolving; a plain attribute
+    re-export (``__version__``) has no such known submodule and keeps the
+    package itself as the target.
+    """
     if isinstance(node, ast.ImportFrom):
         if node.level:
             # `.` names the enclosing package, so a package's own ``__init__`` keeps
             # one more segment than a plain module.
             parts = module.split(".")
             cut = len(parts) - node.level + 1 if is_package else len(parts) - node.level
-            name = ".".join(parts[:cut] + (node.module.split(".") if node.module else []))
+            base = parts[:cut] + (node.module.split(".") if node.module else [])
+            name = ".".join(base)
             if name != "rebrew" and not name.startswith("rebrew."):
                 return set()
-            rest = name
-            while rest:
-                if rest in known:
-                    return {rest}
-                rest = rest.rsplit(".", 1)[0] if "." in rest else ""
-            return set()
+            targets: set[str] = set()
+            for alias in node.names:
+                if alias.name == "*":
+                    resolved = _resolve_known(name, known)
+                    if resolved:
+                        targets.add(resolved)
+                    continue
+                resolved = _resolve_known(".".join([*base, alias.name]), known)
+                # ``from . import name`` where ``name`` is an attribute of the
+                # package, not a submodule, still reaches the package itself.
+                targets.add(resolved or name if name in known else resolved or "")
+            return {t for t in targets if t}
         mod = node.module
         if not mod or (mod != "rebrew" and not mod.startswith("rebrew.")):
             return set()
-        rest = mod
-        while rest:
-            if rest in known:
-                return {rest}
-            rest = rest.rsplit(".", 1)[0] if "." in rest else ""
-        return set()
+        targets = set()
+        for alias in node.names:
+            if alias.name == "*":
+                resolved = _resolve_known(mod, known)
+                if resolved:
+                    targets.add(resolved)
+                continue
+            resolved = _resolve_known(f"{mod}.{alias.name}", known)
+            targets.add(resolved or mod if mod in known else resolved or "")
+        return {t for t in targets if t}
 
     targets: set[str] = set()
     for alias in node.names:
         name = alias.name
         if name != "rebrew" and not name.startswith("rebrew."):
             continue
-        rest = name
-        while rest:
-            if rest in known:
-                targets.add(rest)
-                break
-            rest = rest.rsplit(".", 1)[0] if "." in rest else ""
+        resolved = _resolve_known(name, known)
+        if resolved:
+            targets.add(resolved)
     return targets
 
 

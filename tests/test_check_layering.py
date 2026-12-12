@@ -183,6 +183,27 @@ class TestPackageExternals:
         self._write(pkg, "workspace/config.py", "from rebrew import __version__\n")
         assert cl.check_layering(str(pkg)) == []
 
+    def test_from_rebrew_import_submodule_is_checked(self, tmp_path: Path) -> None:
+        pkg = self._workspace_pkg(tmp_path)
+        self._write(pkg, "workspace/config.py", "from rebrew import cli\n")
+        violations = cl.check_layering(str(pkg))
+        assert [(v.module, v.rule, v.target) for v in violations] == [
+            ("rebrew.workspace.config", "undeclared package external", "rebrew.cli")
+        ]
+
+    def test_from_rebrew_import_star_resolves_package(self, tmp_path: Path) -> None:
+        pkg = self._workspace_pkg(tmp_path)
+        self._write(pkg, "workspace/config.py", "from rebrew.workspace import *\n")
+        assert cl.check_layering(str(pkg)) == []
+
+    def test_relative_from_dot_import_submodule_is_checked(self, tmp_path: Path) -> None:
+        pkg = self._workspace_pkg(tmp_path)
+        self._write(pkg, "workspace/config.py", "from .. import cli\n")
+        violations = cl.check_layering(str(pkg))
+        assert [(v.module, v.rule, v.target) for v in violations] == [
+            ("rebrew.workspace.config", "undeclared package external", "rebrew.cli")
+        ]
+
     def test_real_tree_matches_the_allowlist(self) -> None:
         assert cl.check_layering("src/rebrew") == []
 
