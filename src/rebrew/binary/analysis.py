@@ -841,8 +841,12 @@ def _parse_abs_mem_hex(operand: str) -> int | None:
 
 
 def _parse_decimal_imm(token: str) -> int | None:
-    """Parse a bare decimal immediate (Capstone prints values < 10 decimal)."""
-    if token and token.isdigit():
+    """Parse a bare decimal immediate (Capstone prints values < 10 decimal).
+
+    ASCII digits only: ``"²".isdigit()`` is true but ``int()`` raises on it,
+    and Arabic-Indic digits parse to a value Capstone never printed.
+    """
+    if token and token.isascii() and token.isdigit():
         return int(token)
     return None
 

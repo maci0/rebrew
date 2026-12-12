@@ -70,11 +70,15 @@ def _resolve_member_name(
         offset = int(rest)
     else:
         name = decode_binary_name(name_field).rstrip("/")
-        if not name[1:2].isdigit():
+        # ASCII digits only: a decoded superscript digit ("²") passes
+        # ``isdigit()`` but ``int()`` raises a bare ValueError, and an
+        # Arabic-Indic digit parses to an offset no ar writer emitted.
+        rest = name[1:]
+        if not rest or not rest.isascii() or not rest[0].isdigit():
             return None
-        if not name[1:].isdigit():
+        if not rest.isdigit():
             raise ValueError(f"{lib_path}: invalid long-name reference {name!r}")
-        offset = int(name[1:])
+        offset = int(rest)
 
     if offset >= len(long_names):
         raise ValueError(f"{lib_path}: invalid long-name offset {offset}")

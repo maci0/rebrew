@@ -77,6 +77,7 @@ lazy from rebrew.utils import (
     source_newline,
     split_source_lines,
     strip_comment_blocks,
+    truncate_text,
 )
 
 app = typer.Typer(
@@ -661,7 +662,7 @@ def _layout_one(
     # The output is composed from spans only: unclassified text would vanish from it.
     problems: list[str] = [
         f"{file_path.name}:{raw.count(b'\n', 0, span.start) + 1}: top-level "
-        f"`{' '.join(decode_span(raw, span.start, span.end).split())[:80]}` is neither a "
+        f"`{truncate_text(' '.join(decode_span(raw, span.start, span.end).split()), 80)}` is neither a "
         "definition nor a declaration, and the merged file would drop it"
         for span in spans
         if span.kind == "unclassified"

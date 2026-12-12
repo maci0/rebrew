@@ -797,6 +797,23 @@ class TestRipRelativeOperands:
         assert to_va == 0x1000 + len(code) + 0x10
 
 
+class TestParseDecimalImm:
+    def test_ascii_digits_parse(self) -> None:
+        from rebrew.binary.analysis import _parse_decimal_imm
+
+        assert _parse_decimal_imm("123") == 123
+        assert _parse_decimal_imm("") is None
+
+    def test_non_ascii_digits_do_not_parse_or_raise(self) -> None:
+        """``"²".isdigit()`` is true but ``int()`` raises on it; Arabic-Indic
+        digits parse to a value Capstone never printed. Neither is an
+        immediate Capstone emitted, so both must yield ``None``."""
+        from rebrew.binary.analysis import _parse_decimal_imm
+
+        assert _parse_decimal_imm("\u00b2") is None
+        assert _parse_decimal_imm("\u0661\u0662\u0663") is None
+
+
 class TestExtractBytesRawSizeClamp:
     def _info(self, tmp_path: Path):
         from rebrew.formats.binary_model import BinaryInfo, SectionInfo

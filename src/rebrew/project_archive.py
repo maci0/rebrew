@@ -30,7 +30,7 @@ lazy from compression import zstd
 
 from rebrew.errors import RebrewError  # base class: definition-time use
 lazy from rebrew.ops.core import ENGINE_STATE_DIRS
-lazy from rebrew.utils import portable_path_parts
+lazy from rebrew.utils import portable_path_parts, truncate_text
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -300,12 +300,12 @@ def _members(
                     reader = zipped.open(info)
                 except NotImplementedError:  # Deflate64, PKWARE implode, ...
                     raise ProjectArchiveError(
-                        f"archive member {info.filename[:200]!r} uses a compression method"
-                        " rebrew cannot read"
+                        f"archive member {truncate_text(info.filename, 200)!r} uses a compression"
+                        " method rebrew cannot read"
                     ) from None
                 except RuntimeError:  # zipfile's refusal of an encrypted member
                     raise ProjectArchiveError(
-                        f"archive member {info.filename[:200]!r} is encrypted,"
+                        f"archive member {truncate_text(info.filename, 200)!r} is encrypted,"
                         " which rebrew cannot read"
                     ) from None
                 with reader:
@@ -315,7 +315,7 @@ def _members(
                     # false for negatives) and shrink nothing useful.
                     if type(info.file_size) is not int or info.file_size < 0:
                         raise ProjectArchiveError(
-                            f"archive member {info.filename[:200]!r} declares a"
+                            f"archive member {truncate_text(info.filename, 200)!r} declares a"
                             " negative or non-integer size"
                         )
                     yield info.filename, False, info.file_size, _DecodedReader(reader), ""
@@ -332,7 +332,7 @@ def _members(
                     # because negatives compare below every non-negative budget.
                     if type(member.size) is not int or member.size < 0:
                         raise ProjectArchiveError(
-                            f"archive member {member.name[:200]!r} declares a"
+                            f"archive member {truncate_text(member.name, 200)!r} declares a"
                             " negative or non-integer size"
                         )
                     bounded.limit += member.size
@@ -389,7 +389,9 @@ def _unpack(archive: Path, into: Path) -> int:
     skipped = 0
     for raw, is_dir, declared, reader, refusal in _close_reader_on_advance(_members(archive)):
         name = raw.removeprefix("./").rstrip("/") if is_dir else raw.removeprefix("./")
-        shown = raw[:200]
+        # Display-only cut: grapheme-safe so a combining sequence or flag
+        # in a hostile name is not split mid-cluster in the refusal.
+        shown = truncate_text(raw, 200)
         entries += 1
         if entries > ARCHIVE_MAX_ENTRIES:
             raise ProjectArchiveError(f"the archive has more than {ARCHIVE_MAX_ENTRIES} entries")

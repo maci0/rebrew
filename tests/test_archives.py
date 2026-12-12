@@ -6,7 +6,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from rebrew.formats.archives import parse_archive_bytes, stock_lib_valid
+from rebrew.formats.archives import _resolve_member_name, parse_archive_bytes, stock_lib_valid
 
 
 def _member(name: bytes, body: bytes, size: bytes | None = None) -> bytes:
@@ -61,3 +61,13 @@ class TestParseArchiveBytes:
     def test_odd_final_member_pad_is_not_a_header(self) -> None:
         data = b"!<arch>\n" + _member(b"a.obj/", b"abc")
         assert list(parse_archive_bytes(data, "odd.lib")) == [("a.obj", b"abc")]
+
+
+class TestLongNameRefNonAsciiDigits:
+    def test_superscript_and_arabic_indic_digits_are_not_references(self) -> None:
+        """A decoded name field ``/²``: ``isdigit()`` is true but ``int()``
+        raises a bare ValueError. Neither spelling is a long-name
+        reference an ar writer emitted, so both are special members."""
+        assert _resolve_member_name("/²".encode(), b"foo", "x.lib") is None
+        assert _resolve_member_name("/١٢".encode(), b"0123456789ABfoo", "x.lib") is None
+        assert _resolve_member_name(b"/0", b"foo.obj/\n", "x.lib") == "foo.obj"

@@ -287,3 +287,24 @@ class TestNameBound:
     def test_name_at_the_part_bound_unpacks(self, tmp_path: Path) -> None:
         root = _unpack(tmp_path, _tar({**_PROJECT, "x" * 255: b"x"}))
         assert (root / ("x" * 255)).read_bytes() == b"x"
+
+
+class TestMemberNameDisplayCut:
+    def test_refusal_name_cut_does_not_split_a_combining_sequence(self, tmp_path: Path) -> None:
+        """The 200-code-point display cut in a refusal must back off before
+        a combining mark: ``e`` + U+0301 at the boundary is one cluster,
+        and a bare ``e`` in the quoted name is mis-rendered text."""
+        name = "a" * 199 + "e\u0301" + "../../evil"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(name, b"x")
+            archive.writestr("rebrew-project.toml", b"[project]\n")
+        archive = tmp_path / "upload"
+        archive.write_bytes(buffer.getvalue())
+        into = tmp_path / "into"
+        into.mkdir()
+        with pytest.raises(ProjectArchiveError) as excinfo:
+            unpack_project_archive(archive, into)
+        shown = str(excinfo.value)
+        assert "e\u0301" not in shown
+        assert shown.rstrip("'").split("'")[1].endswith("a")
