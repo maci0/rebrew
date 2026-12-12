@@ -656,3 +656,34 @@ class TestLazyCliSingletonsConcurrent:
                 main_mod._ROOT_GROUP_CLS = previous_group
             with main_mod._GLOBAL_OPTIONS_FN_LOCK:
                 main_mod._GLOBAL_OPTIONS_FN = previous_options
+
+
+class TestVersionFastPath:
+    def test_version_fast_path_skips_cli_and_typer(self) -> None:
+        import subprocess
+        import sys
+
+        code = (
+            "import sys; sys.argv = ['rebrew', '--version']; "
+            "from rebrew.app import main as m; m.main(); "
+            "print('cli', 'rebrew.cli' in sys.modules, 'typer', 'typer' in sys.modules)"
+        )
+        r = subprocess.run(
+            [sys.executable, "-c", code], check=False, capture_output=True, text=True
+        )
+        assert r.returncode == 0, r.stderr
+        assert "rebrew " in r.stdout
+        assert "cli False typer False" in r.stdout
+
+    def test_version_fast_path_invalid_output_falls_through(self) -> None:
+        import subprocess
+        import sys
+
+        r = subprocess.run(
+            [sys.executable, "-m", "rebrew.app.main", "-o", "bogus", "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert r.returncode == 2
+        assert "must be auto, text, or json" in r.stderr

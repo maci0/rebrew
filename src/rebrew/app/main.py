@@ -1031,6 +1031,100 @@ def _render_root_help_plain(components: list[CliComponent], width: int) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def _render_version_fast(argv: list[str]) -> bool:
+    """Answer a version-only argv directly, skipping Typer and ``rebrew.cli``.
+
+    ``_new_root`` still imported ``rebrew.cli`` (utils + rich) to print one
+    line. Only when every ``-o``/``--output`` value is a valid format (or
+    absent) does the eager callback's answer hold; a missing or invalid
+    value falls through so Click reports the usage error. JSON output is
+    compact off-TTY and indented on a TTY, mirroring ``json_print``.
+    """
+    if "_REBREW_COMPLETE" in os.environ or os.environ.get("TRACEPARENT"):
+        return False
+    # Local scan (not ``_asks_only_version``): that helper reaches
+    # ``rebrew.cli`` lazy imports, defeating the fast path.
+    choice: str | None = None
+    asked = False
+    tokens = iter(argv)
+    for token in tokens:
+        if token in ("-o", "--output"):
+            value = next(tokens, None)
+            if value not in _OUTPUT_FORMATS:
+                return False
+            choice = value
+        elif token.startswith("--output="):
+            value = token.removeprefix("--output=")
+            if value not in _OUTPUT_FORMATS:
+                return False
+            choice = value
+        elif token in ("--version", "-V"):
+            asked = True
+        elif token.startswith("-") and not token.startswith("--") and len(token) > 1:
+            chars = token[1:]
+            # Bundled shorts: ``vqh`` flags, ``V`` version, trailing ``o``
+            # takes next token, ``o<value>`` attached. Anything else is a
+            # usage error on the slow path.
+            ok = True
+            for pos, ch in enumerate(chars):
+                if ch == "o":
+                    rest = chars[pos + 1 :]
+                    if rest:
+                        value = rest.removeprefix("=")
+                        if value not in _OUTPUT_FORMATS:
+                            return False
+                        choice = value
+                    else:
+                        value = next(tokens, None)
+                        if value not in _OUTPUT_FORMATS:
+                            return False
+                        choice = value
+                    break
+                if ch == "V":
+                    asked = True
+                    break
+                if ch not in "vqh":
+                    ok = False
+                    break
+            if not ok:
+                return False
+        elif token in ("--verbose", "--quiet", "--no-input", "--no-color"):
+            continue
+        else:
+            return False
+    if not asked:
+        return False
+    import json
+
+    from rebrew import __version__
+
+    build_mode = "optimized" if sys.flags.optimize else "standard"
+    try:
+        if choice == "json":
+            payload = (
+                '{"name":"rebrew","version":'
+                + json.dumps(__version__, ensure_ascii=False)
+                + f',"build_mode":"{build_mode}"'
+                + "}"
+            )
+            if sys.stdout.isatty():
+                payload = json.dumps(
+                    {"name": "rebrew", "version": __version__, "build_mode": build_mode},
+                    indent=2,
+                    allow_nan=False,
+                )
+            sys.stdout.write(payload + "\n")
+        else:
+            sys.stdout.write(f"rebrew {__version__} [{build_mode}]\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _redirect_stdout_to_devnull()
+        sys.exit(141)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    return True
+
+
 def _render_root_help_fast(argv: list[str]) -> bool:
     """Render top-level root help directly, skipping ``typer`` and ``rich.markdown``.
 
@@ -2550,6 +2644,8 @@ def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
     argv = sys.argv[1:]
     if _fast_dispatch(argv):
+        return
+    if _render_version_fast(argv):
         return
     component = _invoked_builtin(argv)
     domain_sub = _invoked_domain_subcommand(argv, component) if component else None
