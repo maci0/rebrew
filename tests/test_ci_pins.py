@@ -3532,7 +3532,52 @@ class TestCiPins:
                 compare_line = next(
                     line for line in recipe.splitlines() if "tools/check_sdist_wheel.py" in line
                 )
-                assert "env -u UV_PYTHON_INSTALL_DIR" in compare_line
+                assert "-u UV_PYTHON_INSTALL_DIR" in compare_line
+
+    def test_sdist_check_comparator_and_zlib_probe_drop_ambient_steering(self) -> None:
+        """The `sdist-check` comparator and the `verify-dist` zlib probe scrub fully.
+
+        Both lines dropped only UV_PYTHON_INSTALL_DIR while their sibling
+        artifact lines carry the full ambient scrub: an exported PYTHONPATH
+        (a shadow zipfile/hashlib, or a sitecustomize that exits) reached
+        `tools/check_sdist_wheel.py` and could flip the sdist==wheel verdict,
+        and ambient UV_PYTHON / UV_MANAGED_PYTHON / UV_PYTHON_PREFERENCE
+        steered the `uv python find` whose interpreter's zlib the
+        python-zlib line is compared against, so the probe could measure a
+        different interpreter than PYTHON_PIN names. The comparator now
+        carries the same scrub as the normalize line above it; the probe
+        carries that same full scrub on `uv python find` (so an empty
+        UV_PYTHON_INSTALL_DIR still reads n/a and fails closed).
+        """
+        text = _makefile_text()
+        recipe = text.split("\nsdist-check:", 1)[1].split("\n\n", 1)[0]
+        compare_line = next(
+            line for line in recipe.splitlines() if "tools/check_sdist_wheel.py" in line
+        )
+        for name in (
+            "PYTHONPATH",
+            "PYTHONHOME",
+            "PYTHONSTARTUP",
+            "PYTHONOPTIMIZE",
+            "UV_CACHE_DIR",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_TOOL_DIR",
+        ):
+            assert f"-u {name} " in compare_line, name
+        assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in compare_line
+        probe = next(line for line in text.splitlines() if "zlib_installed=" in line)
+        for name in (
+            "PYTHONPATH",
+            "PYTHONHOME",
+            "PYTHONSTARTUP",
+            "UV_PYTHON",
+            "UV_MANAGED_PYTHON",
+            "UV_NO_MANAGED_PYTHON",
+            "UV_PYTHON_PREFERENCE",
+            "UV_PYTHON_INSTALL_DIR",
+        ):
+            assert f"-u {name} " in probe, name
+        assert "uv python find --managed-python --offline $(PYTHON_PIN)" in probe
 
     def test_artifact_recipes_drop_ambient_compiler_flags(self) -> None:
         """`sdist-check`/`sbom`/`smoke-wheel` uv lines dropped CPATH/CFLAGS.
@@ -4307,7 +4352,10 @@ class TestCiPins:
         # describes bytes the shipped archives do not have.
         assert 'echo "python-zlib=$$zlib_ver"' in text
         assert "rec python-zlib" in text
-        assert "env -u UV_PYTHON_INSTALL_DIR uv python find --managed-python --offline" in text
+        assert (
+            "-u UV_PYTHON_INSTALL_DIR" in text
+            and "uv python find --managed-python --offline" in text
+        )
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
         text = _makefile_text()
