@@ -1192,14 +1192,19 @@ def flag_sweep(
         # cut must be the same combo prefix on every replay, not chosen by thread timing.
         pending: dict[Any, str] = {}
         combo_iter = iter(combos)
-        # An already-reached deadline starts nothing: seeding n_jobs first
-        # ran a whole batch past the bound (virtual-clock replays bounded
-        # by ticks then scored combos the budget never admitted).
-        if deadline is None or now() < deadline:
-            for _ in range(min(n_jobs, len(combos))):
-                flags = next(combo_iter)
-                pending[executor.submit(_eval_flags, flags)] = flags
-                submitted += 1
+        # An already-reached deadline starts nothing, and the bound is
+        # checked before *every* submission, seed batch included: seeding
+        # n_jobs unchecked (or checking only once) let the admitted prefix
+        # grow with the pool width, so one virtual deadline cut a
+        # different prefix at every -j. Per-submission checks make the
+        # admitted prefix a pure function of the readings in submission
+        # order, identical at any n_jobs.
+        for _ in range(min(n_jobs, len(combos))):
+            if deadline is not None and now() >= deadline:
+                break
+            flags = next(combo_iter)
+            pending[executor.submit(_eval_flags, flags)] = flags
+            submitted += 1
         while pending:
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in sorted(done, key=pending.__getitem__):
@@ -1220,9 +1225,16 @@ def flag_sweep(
                 else:
                     if score < float("inf"):
                         results.append((score, flags))
-                # Stop submitting at the deadline and drain in-flight compiles.
+                # Refill only *after* the deadline check, one submission per
+                # completed future, in submission order. Checking before
+                # refilling (never after) makes the admitted prefix a pure
+                # function of the clock readings: with an injected virtual
+                # clock the same deadline admits the same prefix at any
+                # n_jobs, whereas a post-submit check lets each extra
+                # in-flight slot sneak one more combo past the bound and
+                # the cut drifts with thread timing.
                 if deadline is not None and now() >= deadline:
-                    combo_iter = iter(())
+                    continue
                 with contextlib.suppress(StopIteration):
                     flags = next(combo_iter)
                     pending[executor.submit(_eval_flags, flags)] = flags

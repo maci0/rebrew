@@ -140,6 +140,18 @@ class TestGACheckpointData:
         assert h1 == h2
         assert h1 != h3  # cflags change invalidates
 
+    def test_args_hash_ignores_num_jobs(self) -> None:
+        """num_jobs is scheduling, not search identity.
+
+        Futures collect in submission order, so one seed replays the same
+        trajectory at any job count; folding num_jobs into args_hash made
+        a checkpoint's bytes (and resume across ``-j``) depend on machine
+        width instead of the seed alone.
+        """
+        import inspect
+
+        assert "num_jobs" not in inspect.signature(_ga_args_hash).parameters
+
     def test_args_hash_canonical_over_weight_order(self) -> None:
         """Equal mutation_weights hash identically in any insertion order; the old
         str(dict) encoding made resume reject a checkpoint from the same run."""

@@ -633,7 +633,6 @@ class BinaryMatchingGA:
             mutation_prob=mutation_prob,
             crossover_prob=crossover_prob,
             elitism=elitism,
-            num_jobs=num_jobs,
             stagnation_limit=stagnation_limit,
             profile=self.profile,
             compare_obj=self.compare_obj,
@@ -1496,7 +1495,6 @@ def _ga_args_hash(
     mutation_prob: float = 0.85,
     crossover_prob: float = 0.7,
     elitism: int = 4,
-    num_jobs: int = 4,
     stagnation_limit: int = 40,
     profile: str = "",
     compare_obj: bool = True,
@@ -1545,7 +1543,12 @@ def _ga_args_hash(
                 "mutation_prob": mutation_prob,
                 "crossover_prob": crossover_prob,
                 "elitism": elitism,
-                "num_jobs": num_jobs,
+                # num_jobs is absent on purpose: it is scheduling
+                # parallelism, not search identity. Futures are collected
+                # in submission order, so one seed replays the same
+                # trajectory at any job count; folding it in would reject
+                # a resume across `-j` and split one run's checkpoint
+                # bytes by machine width.
                 "stagnation_limit": stagnation_limit,
                 # Compile-side identity, as in _ga_cache_key: a different
                 # compiler or disassembler invalidates the stored best_score.

@@ -477,13 +477,13 @@ class TestGAReplay:
             monkeypatch.setattr(ga, "compile_source", _compile)
             with ga:
                 result = ga.run()
-                # Checkpoint bytes minus args_hash: it folds num_jobs by
-                # design, so it differs between the two runs legitimately;
-                # every search field must still match byte for byte.
+                # Whole checkpoint bytes including args_hash: num_jobs is
+                # scheduling parallelism, not search identity, so one seed
+                # must fingerprint identically at any job count (a resume
+                # across -j must not be rejected as stale).
                 import json as _json
 
                 ckpt = _json.loads((ga.out_dir / "checkpoints" / "_f.json").read_text())
-                ckpt.pop("args_hash", None)
                 snapshots.append(
                     (
                         result,
@@ -3308,6 +3308,57 @@ class TestFlagSweepDeadline:
             assert sorted(banded_seen) != sorted(banded_seen[1:])
             assert banded_seen != serial_seen[1:]
         assert banded_threads - {main_thread}, "banded sweep used no worker threads"
+
+    def test_deadline_admits_same_prefix_at_any_jobs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """One virtual deadline must cut the same combo prefix at any -j.
+
+        The clock ticks once per read and each compile seam advances it
+        deterministically, so the admitted prefix is a pure function of
+        the readings in submission order. Seeding the pool unchecked (or
+        checking only after a refill submit) admitted up to n_jobs extra
+        combos past the bound: the serial run stopped at 29, the 4-wide
+        run at 32.
+        """
+        from types import SimpleNamespace
+
+        from rebrew.matcher.compiler import flag_sweep
+
+        def _run(jobs: int) -> tuple[Any, list[str]]:
+            state = {"t": 0.0}
+            seen: list[str] = []
+            lock = threading.Lock()
+
+            def _clock() -> float:
+                with lock:
+                    state["t"] += 1.0
+                    return state["t"]
+
+            def _fake_build(source_code, cl_cmd, inc_dir, full_flags, symbol, **_kw):
+                del source_code, cl_cmd, inc_dir, symbol
+                with lock:
+                    seen.append(full_flags)
+                return SimpleNamespace(ok=False, error_msg="")
+
+            monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
+            results = flag_sweep(
+                "int f(void) { return 0; }",
+                b"\x55\x8b\xec\xc3",
+                "cl.exe",
+                "/tmp",
+                "/O2",
+                "_f",
+                tier="quick",
+                n_jobs=jobs,
+                deadline=30.0,
+                clock=_clock,
+            )
+            return results, seen
+
+        serial_results, serial_seen = _run(1)
+        banded_results, banded_seen = _run(4)
+        assert serial_results == banded_results
+        assert sorted(serial_seen) == sorted(banded_seen)
+        assert 0 < len(serial_seen) < 192  # deadline really truncated
 
 
 class TestReseedClamping:
