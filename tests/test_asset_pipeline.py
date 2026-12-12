@@ -720,6 +720,18 @@ class TestSvg:
                 checked += 1
         assert checked >= 10, f"only {checked} SVGs checked; the tree moved"
 
+    def test_every_shipped_svg_has_an_accessible_name(self) -> None:
+        # Every shipped SVG is an image (WCAG 1.1.1): an inline <img> or
+        # <object> wrapper can name it, but a standalone SVG opened or
+        # embedded directly must name itself, like its siblings do.
+        for root in (ASSETS, BRAND, PROMO):
+            for path in sorted(root.rglob("*.svg")):
+                text = path.read_text(encoding="utf-8")
+                assert 'role="img"' in text, f"{path}: svg has no role=img"
+                assert 'aria-label="' in text or 'aria-labelledby="' in text, (
+                    f"{path}: svg has no accessible name"
+                )
+
 
 class TestHtmlReferences:
     """Local references and declared sizes in the shipped preview pages."""
@@ -810,14 +822,33 @@ class TestHtmlReferences:
         assert (ASSETS / "web/favicon.svg").is_file()
         assert 'href="web/favicon.svg"' in assets_html
         assert 'href="data:image/svg+xml;base64,' in brand_html[: brand_html.find("</head>")]
+        # Landmarks (WCAG 1.3.1): the banner sits in <header>, the editions
+        # in <main>, and every <section> is labelled by its heading so
+        # screen-reader users can navigate by region. The assets preview
+        # keeps its <main> grid; its one text link meets the 24px minimum
+        # target (WCAG 2.5.8) with a visible focus ring (WCAG 2.4.7).
+        assert "<header><h1>Rebrew editions</h1>" in brand_html
+        assert "</header><main>" in brand_html
+        assert brand_html.count("<section ") == 4
+        assert 'aria-labelledby="brand-de"' in brand_html
+        assert 'id="brand-de"' in brand_html
+        assert "a{display:inline-flex;align-items:center;min-height:24px" in assets_html
 
     def test_promo_readme_references_resolve(self) -> None:
         # promo/README.md is the page players land on from the root README:
-        # its <object>, <source srcset> and markdown links must resolve
-        # case-exactly beside it, and the object must declare the cartoon's
-        # 1280x720 aspect (800x450 display keeps that ratio, so the check
-        # is ratio, not equality, for this page).
+        # its <picture>/<source srcset>, <img> fallback and markdown links
+        # must resolve case-exactly beside it. The picture must offer the
+        # still poster to reduced-motion users (WCAG 2.3.3) and name the
+        # image for screen readers (WCAG 1.1.1): a <picture> whose chosen
+        # source is the animated SVG cannot be paused, so the animated
+        # cartoon is linked, not embedded (assets/index.html shows the
+        # pausable <object> pattern).
         text = (PROMO / "README.md").read_text(encoding="utf-8")
+        assert "<object " not in text, "promo README must not embed the unpausable animation"
+        assert 'media="(prefers-reduced-motion: reduce)"' in text
+        for img_tag in re.findall(r"<img[^>]*>", text):
+            alt = re.search(r'\balt="([^"]+)"', img_tag)
+            assert alt and alt.group(1).strip(), f"promo img without alt text: {img_tag[:80]}"
         checked = 0
         for tag in re.findall(r'<object[^>]*data="[^"]*"[^>]*>', text):
             data = re.search(r'data="([^"]+)"', tag)
