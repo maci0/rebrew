@@ -261,6 +261,18 @@ def _unbounded(specs: list[str]) -> list[str]:
     ]
 
 
+def _broad_zero_x(specs: list[str]) -> list[str]:
+    """0.x requirements whose ceiling admits the next minor (a breaking
+    change under 0.x versioning, as typer 0.29 demonstrated)."""
+    # A <0.N ceiling bounds the minor; <1 (or no ceiling) admits any 0.x.
+    return [
+        s
+        for s in specs
+        if re.search(r">=0\.\d+", s.split(";", 1)[0])
+        and not re.search(r"<0\.\d+", s.split(";", 1)[0])
+    ]
+
+
 def _unpinned(specs: list[str]) -> list[str]:
     """Requirements a resolver can move without the manifest changing.
 
@@ -389,6 +401,21 @@ class TestDeclaredDependencies:
                 f"uncapped requirements in the {extra} extra: {_unbounded(specs)}"
             )
         assert not unbounded, f"uncapped runtime requirements: {unbounded}"
+
+    def test_zero_x_requirements_stop_at_next_minor(self) -> None:
+        """A ``<1`` ceiling on a 0.x floor admits every future 0.x minor,
+        each of which may break as a major would (typer 0.29 removed
+        ``TyperPath`` under ``>=0.27,<1``). Lock-free installs resolve the
+        newest admissible version, so the ceiling must name the minor."""
+        project = _pyproject()["project"]
+        assert isinstance(project, dict)
+        specs: list[str] = list(project["dependencies"])
+        for extra in project["optional-dependencies"].values():
+            specs.extend(extra)
+        for group in _pyproject()["dependency-groups"].values():
+            specs.extend(group)
+        broad = _broad_zero_x(specs)
+        assert not broad, f"0.x requirements admitting a breaking minor: {broad}"
 
     def test_vcs_requirements_are_commit_pinned(self) -> None:
         """A git requirement is the one dependency a lock can silently re-point

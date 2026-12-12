@@ -34,18 +34,20 @@ classifiers = [
 ]
 dependencies = [
     # Floors track audited uv.lock versions so lock-free `pip install`
-    # excludes older vulnerable versions. Major caps keep upgrades reviewable.
-    # tests/test_package_metadata.py requires a cap on new requirements.
+    # excludes older vulnerable versions. Major caps keep upgrades reviewable;
+    # 0.x caps stop at the next minor, since a 0.x minor may break (the
+    # typer 0.29 breakage: see CHANGELOG). tests/test_package_metadata.py
+    # requires a cap on new requirements.
     "cachetools>=7.3.5,<8",  # bounded LRU/TTL caches
     "capstone>=5.0.9,<6",  # PYSEC-2026-3544 fixed in 5.0.8; lock is 5.0.9
     "click>=8.5.1,<9",  # direct import (cli.py error hook, clispec.py); 8.3.3 fixes CVE-2025-6143/6144
     "diskcache>=5.6.3,<6",  # GHSA-w8v5-vhqr-4h9v unfixed upstream; NoPickleDisk + chmod 0o700 mitigate (compiler/cache.py)
-    "httpx>=0.29.0,<1",  # ReVa MCP / remote-tooling HTTP client (ghidra/, skeleton.py, decompiler.py, wibo.py)
+    "httpx>=0.29.0,<0.30",  # ReVa MCP / remote-tooling HTTP client (ghidra/, skeleton.py, decompiler.py, wibo.py)
     "idna>=3.20,<4",  # NO direct import — transitive security pin: idna <3.15 has a Unicode-property DoS advisory; this floor forces the fixed version through httpx's tree
     "jinja2>=3.1.6,<4",  # HTML report rendering (coverage/report.py, templates/report/)
     "lief>=1.0.0,<2",  # binary and object format parsing
     "markupsafe>=3.0.4,<4",  # autoescaped HTML markup helpers (coverage/report.py)
-    "msgspec>=0.23.0,<1",  # strict structured op-envelope decoding (ops/core.py, ops/http.py)
+    "msgspec>=0.23.0,<0.24",  # strict structured op-envelope decoding (ops/core.py, ops/http.py)
     "numpy>=2.5.5,<3",  # byte and structural scoring (matcher/scoring.py, binary/similarity.py, compare/similar.py, binary/cfg_ged.py)
     # python-flirt (FLIRT .sig scanning, library/flirt.py; imports as `flirt`)
     # has no PyPI release: pin the binding release's artifacts by sha256.
@@ -64,12 +66,12 @@ dependencies = [
     "pyyaml>=6.0.4,<7",  # splat config YAML (buildsys/splat_config.py; replaces the hand-rolled subset reader)
     "rapidfuzz>=3.14.6,<4",  # C++ LCS alignment & similarity (compare/alignment.py, matcher/scoring.py)
     "rich>=15.0.0,<16",  # console rendering (Console(stderr=True) convention) and typer's markup backend
-    "rtoml>=0.14.0,<1",  # Rust-backed fast TOML read/write (metadata/rendered_toml.py, metadata/replication.py, verify/cache.py)
+    "rtoml>=0.14.0,<0.15",  # Rust-backed fast TOML read/write (metadata/rendered_toml.py, metadata/replication.py, verify/cache.py)
     "tenacity>=9.2.1,<10",  # HTTP retry/backoff policies (compiler/recompile_client.py, decompme.py, matching/llm_seed.py, toolchain_cli/)
-    "tomlkit>=0.15.3,<1",  # round-trip-preserving TOML writes (metadata/functions.py, binary/cfg.py, metadata/files.py)
-    "tree-sitter>=0.27.0,<1",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
-    "tree-sitter-c>=0.24.2,<1",  # C grammar for tree-sitter
-    "typer>=0.29.3,<1",  # CLI framework (every main_entry); floor tracks lock
+    "tomlkit>=0.15.3,<0.16",  # round-trip-preserving TOML writes (metadata/functions.py, binary/cfg.py, metadata/files.py)
+    "tree-sitter>=0.27.0,<0.28",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
+    "tree-sitter-c>=0.24.2,<0.25",  # C grammar for tree-sitter
+    "typer>=0.29.3,<0.30",  # CLI framework (every main_entry); floor tracks lock
     "brotli>=1.2.1,<2",  # dashboard/report .br precompression (compression.py, coverage/dashboard.py)
 ]
 
@@ -769,10 +771,10 @@ dev = [
     "ty>=1.3.0,<2",
     "pytest>=9.2.0,<10",  # CVE-2025-71176 (tmpdir) fixed in 9.0.3; floor tracks lock
     "slipcover>=1.1.0,<2",
-    "ruff>=0.17.6,<1",  # floor tracks lock; older minors shipped years-old lint rulesets
+    "ruff>=0.17.6,<0.18",  # floor tracks lock; older minors shipped years-old lint rulesets
     "pre-commit>=4.7.0,<5",
     "hypothesis>=6.170.24,<7",
-    "skills-ref>=0.1.1,<1",  # the pre-commit "Validate Agent Skills" hook binary
+    "skills-ref>=0.1.1,<0.2",  # the pre-commit "Validate Agent Skills" hook binary
     "pytest-xdist>=3.8.0,<4",  # full-suite workers; tests/pytest_ansi_env.py injects -n CPUs+2
 ]
 # Optional Resembl scoring core for matcher.scoring.code_similarity.
