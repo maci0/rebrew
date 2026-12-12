@@ -74,7 +74,7 @@ lazy from rebrew.ops.core import (
     request_id,
     trace_id,
 )
-lazy from rebrew.utils import process_env_snapshot, remove_tree
+lazy from rebrew.utils import process_env_locked, process_env_snapshot, remove_tree
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -949,15 +949,19 @@ def _child_main(
     if OOM_SCORE_ADJ.exists():
         with contextlib.suppress(OSError):
             OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")
-    os.environ.clear()
-    os.environ.update(kept)
-    # Temporary files of the op and of every command it runs go to the call's directory.
-    # A compiling op's child alone gets the compile variables, after the scrub.
-    os.environ.update(environment)
-    temporary = config.scratch_dir() / CALL_TMP_DIR
-    temporary.mkdir()
-    for variable in ("TMPDIR", "TEMP", "TMP"):
-        os.environ[variable] = str(temporary)
+    # One locked rewrite: a lingering worker from a prior call in this reused
+    # child can snapshot the environment mid-scrub (torn copy, KeyError) when
+    # the clear/update steps run unlocked.
+    with process_env_locked():
+        os.environ.clear()
+        os.environ.update(kept)
+        # Temporary files of the op and of every command it runs go to the call's directory.
+        # A compiling op's child alone gets the compile variables, after the scrub.
+        os.environ.update(environment)
+        temporary = config.scratch_dir() / CALL_TMP_DIR
+        temporary.mkdir()
+        for variable in ("TMPDIR", "TEMP", "TMP"):
+            os.environ[variable] = str(temporary)
     tempfile.tempdir = str(temporary)
     records = _Records()
     root = logging.getLogger()

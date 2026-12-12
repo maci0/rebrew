@@ -59,7 +59,7 @@ lazy from rebrew.cli import (
     honor_force_color_off,
     run_cli,
 )
-lazy from rebrew.utils import make_stdout_console, try_parse_int
+lazy from rebrew.utils import make_stdout_console, process_env_locked, try_parse_int
 
 if TYPE_CHECKING:
     from typer.core import TyperCommand, TyperGroup
@@ -1360,7 +1360,8 @@ def _fast_prepare_run() -> None:
         warnings.simplefilter("ignore", constants.ConfigWarning)
     force_off = os.environ.get("FORCE_COLOR", "").casefold() in {"0", "false", "no", "off"}
     if force_off:
-        del os.environ["FORCE_COLOR"]
+        with process_env_locked():
+            del os.environ["FORCE_COLOR"]
     # Mirror cli.sanitize_columns_env without importing cli on this path.
     _cols = os.environ.get("COLUMNS")
     if _cols is not None:
@@ -1368,7 +1369,8 @@ def _fast_prepare_run() -> None:
         if not (
             _cols.isascii() and _cols.isdigit() and len(_sig) <= 5 and 0 < int(_sig or "0") <= 10000
         ):
-            del os.environ["COLUMNS"]
+            with process_env_locked():
+                del os.environ["COLUMNS"]
     if force_off or "NO_COLOR" in os.environ:
         utils = sys.modules.get("rebrew.utils")
         if utils is None:

@@ -72,6 +72,7 @@ lazy from rebrew.utils import (
     escape_log_text,
     make_stdout_console,
     parse_int_literal,
+    process_env_locked,
     redact_log_personal_data,
     replace_lone_surrogates,
     snapshot_stdout_consoles,
@@ -2213,7 +2214,8 @@ def honor_force_color_off() -> None:
     global _rich_force_terminal_off
     if os.environ.get("FORCE_COLOR", "").casefold() not in {"0", "false", "no", "off"}:
         return
-    del os.environ["FORCE_COLOR"]
+    with process_env_locked():
+        del os.environ["FORCE_COLOR"]
     with _invocation_lock:
         _rich_force_terminal_off = True
     ru: Any = sys.modules.get("typer.rich_utils")
@@ -2302,7 +2304,8 @@ def sanitize_columns_env() -> None:
         width = int(significant or "0")
         if 0 < width <= 10000:
             return
-    del os.environ["COLUMNS"]
+    with process_env_locked():
+        del os.environ["COLUMNS"]
 
 
 def _argv_no_color(argv: list[str]) -> bool:

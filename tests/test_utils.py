@@ -4047,6 +4047,57 @@ def test_lazy_console_honours_columns_under_dumb_term(
 class TestProcessEnvSnapshot:
     """One-generation environ copies never straddle a locked publish."""
 
+    def test_scrub_never_tears_snapshot(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A clear+repopulate scrub under ``process_env_locked`` is one generation.
+
+        Regression: the ops child's environment scrub ran clear/update steps
+        unlocked while a lingering worker could snapshot mid-rewrite
+        (``KeyError``, torn copies) in the reused forkserver child.
+        """
+        from rebrew.utils import process_env_locked, process_env_snapshot
+
+        monkeypatch.setitem(os.environ, "REBREW_ENV_RACE_A", "keep")
+        kept = {"REBREW_ENV_RACE_A": "keep", "PATH": os.environ.get("PATH", "")}
+        stop = threading.Event()
+        errors: list[str] = []
+        reads = 0
+
+        def scrub() -> None:
+            while not stop.is_set():
+                with process_env_locked():
+                    os.environ.clear()
+                    os.environ.update(kept)
+
+        def read() -> None:
+            nonlocal reads
+            while not stop.is_set():
+                try:
+                    env = process_env_snapshot()
+                except Exception as exc:
+                    errors.append(f"{type(exc).__name__}: {exc}")
+                    return
+                reads += 1
+                if env.get("REBREW_ENV_RACE_A") != "keep":
+                    errors.append(f"torn scrub snapshot: {sorted(env)[:5]}")
+                    return
+
+        threads = [threading.Thread(target=scrub, daemon=True)] + [
+            threading.Thread(target=read, daemon=True) for _ in range(2)
+        ]
+        from thread_util import join_all
+
+        try:
+            for thread in threads:
+                thread.start()
+            deadline = time.monotonic() + 5.0
+            while reads == 0 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert reads > 0, "readers never ran; torn scrub would go unobserved"
+        finally:
+            stop.set()
+            join_all(threads, timeout=5)
+        assert not errors, errors
+
     def test_snapshot_never_tears_paired_publish(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.utils import process_env_snapshot, publish_process_env
 

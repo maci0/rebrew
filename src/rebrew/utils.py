@@ -132,6 +132,18 @@ def publish_process_env(updates: dict[str, str]) -> None:
         os.environ.update(updates)
 
 
+@contextlib.contextmanager
+def process_env_locked() -> Generator[None]:
+    """Hold :data:`_PROCESS_ENV_LOCK` across a multi-step ``os.environ`` rewrite.
+
+    For rewrites :func:`publish_process_env` cannot express (clear +
+    repopulate, single-key deletes): an unlocked intermediate state races a
+    peer's :func:`process_env_snapshot` into a ``KeyError``/torn copy.
+    """
+    with _PROCESS_ENV_LOCK:
+        yield
+
+
 #: Guards the (_NUMPY_CHECKED, _NUMPY_MOD) pair on every read and write:
 #: publishing the flag before the module (or racing two probes) would leave
 #: a peer on the pure-Python lane for the process life, and an unlocked
