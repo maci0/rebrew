@@ -4,10 +4,15 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="espresso-poster.png">
-  <img src="espresso.svg" alt="The Rebrew barista pulls a shot of espresso into a 0x cup." width="800">
+  <object data="espresso.svg" type="image/svg+xml" role="img" aria-label="The Rebrew barista pulls a shot of espresso into a 0x cup." width="800" height="450">Animated espresso cartoon. A still image is linked below.</object>
 </picture>
 
 [Silent 10-second loop](espresso.svg) · [Still image](espresso-poster.png)
+
+Opening the loop directly animates without controls; the still image is the
+reduced-motion and screen-reader-safe alternative. In a browser page, embed
+the SVG with `<object>` and a pause button so `prefers-reduced-motion` and
+pause can stop the SMIL animation (WCAG 2.2.2, 2.3.3).
 
 The SVG includes all artwork and uses system monospace lettering for the hopper and tagline. The cartoon has no speech or captions track; on-screen text appears in the still image and SVG.
 

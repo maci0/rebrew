@@ -3,29 +3,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rebrew Espresso</title>
-<style>body{background:#f7f4ef;margin:4%;font:16px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.5;color:#251814}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}section{padding:5%}img{vertical-align:middle;max-width:100%}p{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-family:"JetBrains Mono",ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,"DejaVu Sans Mono",monospace;letter-spacing:-.02em}small{letter-spacing:.04em;font-size:.8125rem}</style>
+<style>body{background:#f7f4ef;margin:4%;font:16px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.5;color:#251814}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}section{padding:5%}img{vertical-align:middle;max-width:100%}p{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1,h2{font-family:"JetBrains Mono",ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,"DejaVu Sans Mono",monospace;letter-spacing:-.02em}h2{font-size:1.125rem}small{letter-spacing:.04em;font-size:.8125rem;color:#544940}button{font:inherit;min-height:44px;padding:.5rem 1rem;cursor:pointer;background:#fff4df;color:#251814;border:2px solid #251814;border-radius:4px}button:focus-visible{outline:3px solid #005fcc;outline-offset:2px}</style>
+<header>
 <small>REBREW / ESPRESSO</small>
 <h1>Brand assets</h1>
+</header>
 <picture>
 <source media="(prefers-reduced-motion: reduce)" srcset="../promo/espresso-poster.png">
-<img fetchpriority="high" decoding="async" width="1280" height="720" style="width:100%;max-width:960px;height:auto;display:block;margin:0 auto 24px" src="../promo/espresso.svg" alt="The Rebrew barista pours espresso into the 0x cup">
+<object id="espresso-hero" fetchpriority="high" width="1280" height="720" style="width:100%;max-width:960px;height:auto;display:block;margin:0 auto 24px" data="../promo/espresso.svg" type="image/svg+xml" role="img" aria-label="The Rebrew barista pours espresso into the 0x cup">Animated espresso cartoon. A still image follows the animation controls.</object>
 </picture>
+<p><button type="button" id="espresso-toggle" aria-pressed="false">Pause animation</button> <a href="../promo/espresso-poster.png">Still image (poster)</a></p>
+<script>
+(function(){var o=document.getElementById("espresso-hero"),b=document.getElementById("espresso-toggle"),svg=null,reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;function sync(){var paused=false;try{paused=!!(svg&&svg.animationsPaused&&svg.animationsPaused());}catch(e){} b.textContent=paused?"Play animation":"Pause animation";b.setAttribute("aria-pressed",paused?"true":"false");}function pause(){try{if(svg&&svg.pauseAnimations)svg.pauseAnimations();}catch(e){}}function play(){try{if(svg&&svg.unpauseAnimations)svg.unpauseAnimations();}catch(e){}}o.addEventListener("load",function(){try{svg=o.contentDocument&&o.contentDocument.querySelector("svg");}catch(e){svg=null;} if(reduce)pause(); sync();});b.addEventListener("click",function(){try{if(svg&&svg.animationsPaused&&svg.animationsPaused())play();else pause();}catch(e){} sync();});})();
+</script>
 <main>
 <section style="background:#fff4df;color:#251814">
 <img loading="lazy" decoding="async" width="1500" height="500" style="width:100%;height:auto" src="banner-light.png" alt="Rebrew banner, light background">
 <p>
 <img loading="lazy" decoding="async" width="1180" height="300" style="width:62%;height:auto" src="logo-light.png" alt="Rebrew logo, light background">
 </p>
-<small>BROWSER & DESKTOP</small>
+<h2>Browser &amp; desktop</h2>
 <p>
-<img loading="lazy" decoding="async" width="16" height="16" src="web/favicon-16.png" alt="Rebrew favicon 16px">
-<img loading="lazy" decoding="async" width="24" height="24" src="web/favicon-24.png" alt="Rebrew favicon 24px">
-<img loading="lazy" decoding="async" width="32" height="32" src="web/favicon-32.png" alt="Rebrew favicon 32px">
-<img loading="lazy" decoding="async" width="48" height="48" src="web/favicon-48.png" alt="Rebrew favicon 48px">
-<img loading="lazy" decoding="async" width="64" height="64" src="web/favicon-64.png" alt="Rebrew favicon 64px">
-<img loading="lazy" decoding="async" width="128" height="128" src="web/favicon-128.png" alt="Rebrew favicon 128px">
+<img loading="lazy" decoding="async" width="16" height="16" src="web/favicon-16.png" alt="">
+<img loading="lazy" decoding="async" width="24" height="24" src="web/favicon-24.png" alt="">
+<img loading="lazy" decoding="async" width="32" height="32" src="web/favicon-32.png" alt="">
+<img loading="lazy" decoding="async" width="48" height="48" src="web/favicon-48.png" alt="">
+<img loading="lazy" decoding="async" width="64" height="64" src="web/favicon-64.png" alt="">
+<img loading="lazy" decoding="async" width="128" height="128" src="web/favicon-128.png" alt="">
 </p>
-<small>MOBILE & SOCIAL</small>
+<h2>Mobile &amp; social</h2>
 <p>
 <img loading="lazy" decoding="async" width="180" height="180" style="width:24%;height:auto" src="web/apple-touch-icon.png" alt="Rebrew apple touch icon">
 <img loading="lazy" decoding="async" width="1200" height="630" style="width:69%;height:auto" src="social-light.png" alt="Rebrew social image, light background">
@@ -36,16 +42,16 @@
 <p>
 <img loading="lazy" decoding="async" width="1180" height="300" style="width:62%;height:auto" src="logo-dark.png" alt="Rebrew logo, dark background">
 </p>
-<small>BROWSER & DESKTOP</small>
+<h2>Browser &amp; desktop</h2>
 <p>
-<img loading="lazy" decoding="async" width="16" height="16" src="web/favicon-16.png" alt="Rebrew favicon 16px">
-<img loading="lazy" decoding="async" width="24" height="24" src="web/favicon-24.png" alt="Rebrew favicon 24px">
-<img loading="lazy" decoding="async" width="32" height="32" src="web/favicon-32.png" alt="Rebrew favicon 32px">
-<img loading="lazy" decoding="async" width="48" height="48" src="web/favicon-48.png" alt="Rebrew favicon 48px">
-<img loading="lazy" decoding="async" width="64" height="64" src="web/favicon-64.png" alt="Rebrew favicon 64px">
-<img loading="lazy" decoding="async" width="128" height="128" src="web/favicon-128.png" alt="Rebrew favicon 128px">
+<img loading="lazy" decoding="async" width="16" height="16" src="web/favicon-16.png" alt="">
+<img loading="lazy" decoding="async" width="24" height="24" src="web/favicon-24.png" alt="">
+<img loading="lazy" decoding="async" width="32" height="32" src="web/favicon-32.png" alt="">
+<img loading="lazy" decoding="async" width="48" height="48" src="web/favicon-48.png" alt="">
+<img loading="lazy" decoding="async" width="64" height="64" src="web/favicon-64.png" alt="">
+<img loading="lazy" decoding="async" width="128" height="128" src="web/favicon-128.png" alt="">
 </p>
-<small>MOBILE & SOCIAL</small>
+<h2>Mobile &amp; social</h2>
 <p>
 <img loading="lazy" decoding="async" width="180" height="180" style="width:24%;height:auto" src="web/apple-touch-icon.png" alt="Rebrew apple touch icon">
 <img loading="lazy" decoding="async" width="1200" height="630" style="width:69%;height:auto" src="social-dark.png" alt="Rebrew social image, dark background">

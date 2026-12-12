@@ -7519,13 +7519,24 @@ class TestStaticBrandAssets:
         )
         imgs = re.findall(r"<img [^>]*>", html)
         assert imgs
-        # Hero (espresso.svg) is eager at high priority; every gallery image defers.
+        # Hero (espresso.svg) is embedded as <object>, not <img>: an SVG loaded
+        # via <img> runs SMIL in a sealed context where the page can neither
+        # apply prefers-reduced-motion nor pause it (WCAG 2.2.2). The object
+        # stays eager at high priority; every gallery image defers.
+        hero = re.search(r"<object[^>]*espresso\.svg[^>]*>", html)
+        assert hero and 'fetchpriority="high"' in hero.group(0)
+        assert "<img" not in hero.group(0)
         eager = [t for t in imgs if 'loading="lazy"' not in t]
-        assert len(eager) == 1 and "espresso.svg" in eager[0]
-        assert 'fetchpriority="high"' in eager[0]
+        assert eager == []
         for tag in imgs:
             assert 'decoding="async"' in tag
             assert 'width="' in tag and 'height="' in tag
+        # Motion controls: a real toggle the keyboard and AT can reach, plus
+        # a still-image alternative; reduced-motion users get the poster img
+        # inside the picture fallback once the object is paused by script.
+        assert 'id="espresso-toggle"' in html and 'aria-pressed="' in html
+        assert "Pause animation" in html or "Play animation" in html
+        assert "prefers-reduced-motion" in html
 
     def test_brand_index_inlined_pngs_are_eight_bit(self) -> None:
         import base64
@@ -7548,6 +7559,26 @@ class TestStaticBrandAssets:
         assert len(html.encode()) < 1_200_000
         # Screen readers need a language and a name per image (WCAG 3.1.1,
         # 1.1.1): the page declares English and every <img> carries alt.
+        # Favicon size specimens carry alt="" on purpose: they are decorative
+        # renditions beside a named banner/logo, not separate content.
         assert '<html lang="en">' in html
         for tag in imgs:
             assert 'alt="' in tag, tag[:120]
+        favicons = [t for t in imgs if 'alt="Rebrew favicon' in t or 'alt=""' in t]
+        assert favicons and all('alt=""' in t for t in favicons)
+        # Each edition section is a labelled landmark (WCAG 1.3.1).
+        for section in re.findall(r"<section[^>]*>", html):
+            assert 'aria-labelledby="brand-' in section, section
+
+    def test_verify_progress_disabled_off_tty(self) -> None:
+        """Rich ``Progress`` redraws in place; off-TTY it must stay disabled.
+
+        A piped or dumb-terminal run gets control-byte redraws a screen
+        reader cannot follow (WCAG 2.2.2-adjacent terminal motion). The
+        JSON flag alone did not cover pipes.
+        """
+        source = (
+            Path(__file__).resolve().parents[1] / "src" / "rebrew" / "verify" / "cli.py"
+        ).read_text(encoding="utf-8")
+        assert "not console.is_terminal" in source
+        assert "console.is_dumb_terminal" in source

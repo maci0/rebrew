@@ -3370,7 +3370,9 @@ def run_verification(
             MofNCompleteColumn(),
             TextColumn("[dim]{task.description}"),
             console=console,
-            disable=json_output,
+            # Rich redraws in place; on a pipe or dumb terminal that is a
+            # stream of control bytes a screen reader cannot follow.
+            disable=json_output or not console.is_terminal or console.is_dumb_terminal,
         ) as progress:
             task = progress.add_task("functions", total=total)
             if cached_count > 0:
