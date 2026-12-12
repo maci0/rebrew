@@ -2,7 +2,7 @@
 # Install missing CI host tools and native capabilities without an apt round trip
 # when all are available. Retry transient mirror errors as in tools/ci_clone_resembl.sh.
 # Packages: nasm (assembly tests), patch (vendoring), build-essential (python-flirt),
-# pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck,
+# pkg-config and libjson-c-dev (native runner tests), shellcheck,
 # yamllint, clang-format and clang-tidy (pre-commit / make check; lint job for both), jq (nightly drift checks, coverage-timings lookup), gh (coverage-timings lookup),
 # cmake and ninja-build (generated-toolchain tests), binutils (objdump COFF-parse test), openssl (ops TLS tests).
 #

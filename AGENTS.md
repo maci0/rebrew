@@ -71,7 +71,7 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Reg
 
 Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN is per-file-ignored under `tests/` in `pyproject.toml`; existing unannotated test functions predate the convention; do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
-Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs W3C Nu against the dashboard shell and generated report pages, skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
+Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs Biome against the dashboard shell and generated report pages, skipping locally when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 
 ## Key Architectural Rules
 

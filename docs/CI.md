@@ -33,16 +33,15 @@ bytes on every attempt.
 retries apt failures. Lint and test install `build-essential` for the
 python-flirt sdist build; lint's single C-gate install adds `clang-format`,
 `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds
-`default-jdk` (vnu) and `nasm`, `patch`, `pkg-config`, `libjson-c-dev`,
+`nasm`, `patch`, `pkg-config`, `libjson-c-dev`,
 `clang`, `cmake`, `ninja-build`, `binutils`, and `openssl` (assembly, vendor, native runner,
 generated-toolchain, and objdump tests), plus `jq` and `gh` for the
 previous-run lookup that restores per-test timings. Its disposable runner
 enables and probes unprivileged user namespaces before testing; on local
 machines, host policy changes are left to the operator.
 
-The test job installs Bun (dashboard interactions) and W3C Nu (HTML
-validation). `make test` requires Bun; bare pytest skips dashboard scripts
-without Bun and HTML validation without Nu. See the
+The test job installs Bun (dashboard interactions) and Biome (generated HTML and CSS linting). `make test` requires Bun; bare pytest skips dashboard scripts
+without Bun and HTML validation without Biome. Biome checks syntax and selected lint rules. Full HTML conformance and CSS value validation remain outside its coverage. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
 The pre-commit job installs `shellcheck`, `yamllint`, and Biome, and skips
 the Ruff, ty, and clang-config hooks (and the shipped-C compile modes), which

@@ -1547,9 +1547,9 @@ column widths, status color and weight, focus after append, and projected
 accessibility roles and names matched. A fixed-layout experiment
 hard-coding a minimum table width was dropped.
 
-The validator test runs the real installer against a stale launcher, with
-a local curl double serving a corrupt archive, and requires eviction, one
-fetch and checksum rejection. It previously accepted install success or
+The validator test runs the real installer against a stale Biome binary, with
+a local curl double serving corrupt bytes, and requires eviction and
+checksum rejection. It previously accepted install success or
 download failure. CI still fetches, verifies and runs the pinned validator
 on generated HTML. The timing describes the offline failure path.
 
@@ -1560,7 +1560,7 @@ Run the four work gates:
   tests/test_scoring.py::TestStructuralSimilarity::test_structural_diff_detected \
   tests/test_dashboard.py::TestQueryLayer::test_history_reads_only_requested_page \
   tests/test_dashboard.py::TestSummaryRequests::test_latest_summary_wins \
-  tests/test_ci_pins.py::TestCiPins::test_vnu_install_replaces_an_unpinned_tree
+  tests/test_ci_pins.py::TestCiPins::test_biome_install_replaces_an_unpinned_tree
 ```
 
 Ceilings: zero sequence alignments for equal mnemonics, three row reads

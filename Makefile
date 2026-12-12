@@ -4,8 +4,8 @@
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	ensure-test-one-t ensure-flags-value \
 	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
-	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects build-objconv \
-	vnu biome rust \
+	warn-curl warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects build-objconv \
+	biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
 	require-dist \
@@ -164,7 +164,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_install_vnu.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/public_surface.py tools/ruff_runnable.py tests/bin_util.py tests/html_validate.py tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .github/dependabot.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/public_surface.py tools/ruff_runnable.py tests/bin_util.py tests/html_validate.py tests/biome-html.jsonc tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .github/dependabot.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -310,11 +310,10 @@ help:
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync; reuses a matching dest or links a matching primary-checkout sibling on linked worktrees)' \
 		'  make build-objconv      # build vendored objconv from an existing checkout at OBJCONV_DIR (verifies HEAD pin OBJCONV_SHA; OMF-to-COFF tests)' \
-		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
 		'  make clean              # remove build/dist artifacts and caches' \
-		'  make test               # full suite + fixture/idempotency gates (CI test job; uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
+		'  make test               # full suite + fixture/idempotency gates (CI test job; uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; biome optional)' \
 		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target; FLAGS="-k …" to narrow (quotes required)' \
 		'  make test-failed        # rerun only the failures from the last make test/test-one run (--lf)' \
 		'  make coverage           # full suite under slipcover with the COV_FLOOR fail-under gate' \
@@ -364,7 +363,7 @@ help:
 		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version ($(PYTHON_PIN)), nasm + bun on PATH,' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
 		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
-		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
+		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome). The Biome installer prints its PATH setting.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
 		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA); linked worktrees reuse a matching primary-checkout sibling instead of a second clone' \
 		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run --frozen work without ../resembl (no default groups) — use make setup for the full gate' \
@@ -772,7 +771,7 @@ warn-bun:
 # without it sees `make check` pass and CI (which installs shellcheck) fail.
 # A broken binary on PATH (wrapper stub, missing runtime) reads the same
 # way: `command -v` passes while the hook's real run errors or skips, so
-# probe that it runs, like warn-vnu.
+# probe that it runs, like warn-biome.
 warn-shellcheck:
 	@set -eu; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
@@ -1051,11 +1050,11 @@ warn-test-projects:
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: biome not on PATH (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
 	  echo "CI's pre-commit job installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	elif ! biome --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI installs it)"; \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard JS and HTML checks skipped; CI installs it)"; \
 	  echo "CI installs a working biome, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
@@ -1071,52 +1070,7 @@ rust: ensure-bash
 biome: ensure-bash warn-curl
 	@set -eu; \
 	dir=$$(bash tools/ci_install_biome.sh); \
-	echo "biome installed; add this to your shell to run the dashboard-JS gate:"; \
-	echo "  export PATH=\"$$dir:\$$PATH\""
-
-# The dashboard and report tests call tests/html_validate.py, which skips
-# validation when `vnu` is off PATH. The CI test job installs it. Locally,
-# `make vnu` uses the same version and digest from tools/ci_install_vnu.sh.
-warn-vnu:
-	@set -eu; \
-	if ! command -v vnu >/dev/null 2>&1; then \
-	  echo "SKIPPED-vnu: vnu not on PATH; the W3C HTML validation tests skip."; \
-	  echo "CI installs it, so invalid markup passes 'make test' here and fails after push:"; \
-	  echo "  make vnu    # then eval the line it prints"; \
-	elif ! vnu --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-vnu: vnu launcher present but broken; the W3C HTML validation tests skip."; \
-	  echo "CI installs a working validator, so invalid markup passes 'make test' here and fails after push:"; \
-	  echo "  make vnu    # then eval the line it prints"; \
-	fi
-
-# `make vnu` runs the validator jar on `java`; without a JDK the install
-# fails with no pointer at the host tool. Preflight it here, and name it in
-# doctor/setup, so a contributor can fix the host before reaching vnu.
-# Warn-level in doctor/setup: the jar is optional locally (the HTML tests
-# skip without it), but the host is not ready for the documented vnu step.
-warn-java:
-	@set -eu; \
-	if ! command -v java >/dev/null 2>&1; then \
-	  echo "WARNING: java not on PATH; 'make vnu' needs a JDK to run the W3C validator (the HTML tests skip without vnu)."; \
-	  echo "Install a JDK before running make vnu: e.g. apt install default-jdk / pacman -S jdk-openjdk / dnf install java-latest-openjdk"; \
-	else \
-	  java_out=$$(java -version 2>&1 | head -n 1); \
-	  case "$$java_out" in \
-	    *'"21.'*) ;; \
-	    "") echo "WARNING: java launcher present but broken; 'make vnu' cannot run the W3C validator (the HTML tests skip without vnu)." ;; \
-	    *) echo "WARNING: $$java_out differs from the CI openjdk-21 payload (tools/ci_apt_install.sh); 'make vnu' validator behaviour may differ — install CI's pin with 'bash tools/ci_apt_install.sh default-jdk' on Ubuntu 24.04, or match that payload on PATH (make setup does not install a JDK)." ;; \
-	  esac; \
-	fi
-
-# Install the pinned W3C validator into the local cache and print the PATH
-# line that picks it up.  A thin wrapper over the CI helper: the version and
-# sha256 pins are asserted there, and a second copy of them here is the drift
-# the pin exists to prevent.  Nothing is installed implicitly — a contributor
-# opts in by running the target.
-vnu: ensure-bash warn-java warn-curl warn-tar
-	@set -eu; \
-	dir=$$(bash tools/ci_install_vnu.sh); \
-	echo "vnu installed; add this to your shell to run the HTML gate:"; \
+	echo "biome installed; add this to your shell to run the dashboard JS and HTML checks:"; \
 	echo "  export PATH=\"$$dir:\$$PATH\""
 
 # tools/ci_clone_resembl.sh and tools/ci_uv_sync.sh are bash (${var:?}, bash-only options, (( )) loops).
@@ -1169,23 +1123,14 @@ warn-jq:
 	  echo "Install a working jq before running the full suite: apt install jq / pacman -S jq / dnf install jq"; \
 	fi
 
-# curl downloads the pinned biome/vnu validators (make biome / make vnu).
+# curl downloads the pinned Biome binary (make biome).
 # Warn only: the installers hard-fail naming curl themselves; this
 # preflight moves the message to the first documented step (doctor/setup).
 warn-curl:
 	@set -eu; \
 	if ! command -v curl >/dev/null 2>&1; then \
-	  echo "WARNING: curl not on PATH; 'make biome' and 'make vnu' download the pinned validators with it."; \
+	  echo "WARNING: curl not on PATH; 'make biome' downloads the pinned binary with it."; \
 	  echo "Install it before those targets: e.g. apt install curl / pacman -S curl / dnf install curl"; \
-	fi
-
-# `make vnu` extracts the validator tarball with tar; without it the helper
-# fails mid-install. Warn only, like curl: doctor/setup name it up front.
-warn-tar:
-	@set -eu; \
-	if ! command -v tar >/dev/null 2>&1; then \
-	  echo "WARNING: tar not on PATH; 'make vnu' extracts the pinned validator tarball with it."; \
-	  echo "Install it before that target: e.g. apt install tar / pacman -S tar / dnf install tar"; \
 	fi
 
 # Clone sibling resembl pin matching CI and uv.lock into ../resembl.
@@ -1236,7 +1181,7 @@ build-objconv: ensure-bash ensure-git
 # GIT_DIR must not change what the locked sync builds (python-flirt compiles
 # from source here), and TZ/LC_ALL/HASHSEED stay pinned so a rebuilt helper
 # cache matches CI's.
-setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-tar warn-uv-version
+setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-curl warn-uv-version
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		bash tools/ci_uv_sync.sh --locked --group dev --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)
@@ -1358,7 +1303,7 @@ doctor:
 	printf '%s' "$$out" > "$$tmpdir/ensure-uv.out"; \
 	printf '%s\n' "$$st" > "$$tmpdir/ensure-uv.st"; \
 	if [ $$st -ne 0 ]; then uv_rc=1; fi; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-curl warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
 	  [ "$$check" = ensure-uv ] && continue; \
 	  case $$check in \
 	    warn-uv-version|ensure-resembl|ensure-extras) \
@@ -1376,12 +1321,12 @@ doctor:
 	  ) & \
 	done; \
 	wait; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-curl warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
 	    ensure-resembl) label="sibling resembl at $(RESEMBL_DIR)" ;; \
-	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
+	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome)' ;; \
 	    ensure-git) label='git on PATH (clone-resembl, build, pr-check)' ;; \
 	    warn-git) label='git on PATH (BinSync tests)' ;; \
 	    ensure-nasm) label="nasm $(NASM_VERSION) on PATH (make test; optional for test-one)" ;; \
@@ -1391,7 +1336,7 @@ doctor:
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup; skipped on wheel-qualified hosts)' ;; \
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
 	    warn-yamllint) label='yamllint on PATH (pre-commit YAML and yamllint-config hooks)' ;; \
-	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \
+	    warn-biome) label='biome on PATH (dashboard JS and HTML checks)' ;; \
 	    warn-clang) label='clang on PATH (multi-arch fixture assembly)' ;; \
 	    warn-cmake) label='cmake on PATH (generated-toolchain tests)' ;; \
 	    warn-ninja) label='ninja on PATH (generated-toolchain Ninja-generator tests)' ;; \
@@ -1401,10 +1346,7 @@ doctor:
 	    warn-gcc) label='gcc/cc on PATH (C sanitizer check, CI lint job; make check; host-compiler test skips)' ;; \
 	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, shellcheck, yamllint, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
 	    ensure-clean-tree) label='clean tree (make pr-check rebuilds HEAD; uncommitted work uses make all)' ;; \
-	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
-	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
-	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
-	    warn-tar) label='tar on PATH (make vnu archive extraction)' ;; \
+	    warn-curl) label='curl on PATH (make biome download)' ;; \
 	    warn-jq) label='jq on PATH (toolchain drift-gate test)' ;; \
 	    warn-objconv) label='objconv on PATH or vendored tools/objconv/objconv (OMF-to-COFF tests)' ;; \
 	    warn-pdbutil) label='llvm-pdbutil on PATH (PDB export tests)' ;; \
@@ -1493,7 +1435,7 @@ doctor:
 # The gen-fixtures + idempotency gates run after the suite so a green
 # `make test` matches CI's test job (coverage owns the floor there;
 # `make coverage` still runs only the suite under slipcover).
-test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -1698,7 +1640,7 @@ test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-
 # previous run in build/coverage (shard records plus `make test`'s
 # junit-test.xml, consumed after reading) and clears the shard ones.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
@@ -1756,9 +1698,9 @@ format-check: warn-resembl ensure-uv
 biome-check: warn-biome
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
 	elif ! biome --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
 	else \
 	  biome check; \
 	fi
@@ -2168,9 +2110,9 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	  echo "SKIPPED-yaml-config: yamllint launcher present but broken (yamllint-config hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
 	elif ! biome --version >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome launcher present but broken (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "SKIPPED-biome: biome launcher present but broken (dashboard JS and HTML checks skipped; CI's pre-commit job installs it)"; \
 	fi; \
 	case ",$${SKIP:-}," in *",clang-config,"*) ;; *) \
 	if ! command -v clang-format >/dev/null 2>&1; then \

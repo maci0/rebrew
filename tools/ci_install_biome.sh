@@ -5,7 +5,7 @@
 # The pre-commit biome hook exits 0 when the binary is absent, so without
 # this helper the dashboard-JS gate never runs in CI: a job goes green
 # having never checked the dashboard .mjs files. Same posture as
-# tools/ci_install_vnu.sh (retry a flaky mirror, verify a fetched artifact
+# tools/ci_install_bun.sh (retry a flaky mirror, verify a fetched artifact
 # against a pin).
 #
 # Download the standalone binary from the pinned release. Verify its SHA-256

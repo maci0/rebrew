@@ -1,0 +1,26 @@
+{
+	"html": {
+		"experimentalFullSupportEnabled": true
+	},
+	"linter": {
+		"rules": {
+			"preset": "recommended",
+			"a11y": {
+				// The named scroll regions are keyboard-focusable, and their
+				// role and labelling are covered by the surface tests.
+				"noNoninteractiveTabindex": "off",
+				"useSemanticElements": "off",
+				// The dashboard is formless and its CSP forbids form submission.
+				"useButtonType": "off"
+			},
+			"complexity": {
+				// [hidden] must override the dashboard's display styles.
+				"noImportantStyles": "off"
+			},
+			"style": {
+				// The dashboard's more specific text selectors take precedence.
+				"noDescendingSpecificity": "off"
+			}
+		}
+	}
+}

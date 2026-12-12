@@ -1,63 +1,137 @@
-"""Validate the dashboard shell and generated reports with W3C Nu.
-
-Invalid nesting can change the document tree browsers expose to assistive
-technology.
-Tests skip when the ``vnu`` launcher is absent from PATH.
-"""
+"""Lint generated HTML and guard against selected browser tree repairs."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import override
 lazy from collections.abc import Sequence
-lazy from pathlib import Path
 
-#: Seconds one validation run may take.  A cold JVM start is a second or two;
-#: a run over a whole report site is a handful.
-_TIMEOUT_S = 180
+import pytest
+
+_CONFIG = Path(__file__).with_name("biome-html.jsonc")
+_VOID = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+_CLOSE_PARAGRAPH = {
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "div",
+    "dl",
+    "fieldset",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hgroup",
+    "hr",
+    "main",
+    "menu",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "ul",
+}
+_TABLE_CHILDREN = {
+    "table": {"caption", "colgroup", "tbody", "tfoot", "thead", "tr"},
+    "colgroup": {"col"},
+    "tbody": {"tr"},
+    "tfoot": {"tr"},
+    "thead": {"tr"},
+    "tr": {"td", "th"},
+}
+
+
+class _BrowserTreeChecks(HTMLParser):
+    """Check the repairs that would hide nesting and attributes from readers."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self._path = path
+        self._elements: list[str] = []
+
+    def _require(self, condition: bool, message: str) -> None:
+        line, column = self.getpos()
+        assert condition, f"{self._path}:{line}:{column + 1}: {message}"
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._require(
+            len({name for name, _ in attrs}) == len(attrs), f"duplicate attribute on <{tag}>"
+        )
+        self._require(
+            tag not in _CLOSE_PARAGRAPH or "p" not in self._elements,
+            f"<{tag}> implicitly closes <p>",
+        )
+        if self._elements and (parent := self._elements[-1]) in _TABLE_CHILDREN:
+            self._require(
+                tag in _TABLE_CHILDREN[parent] or tag in {"script", "template"},
+                f"<{tag}> is invalid inside <{parent}>",
+            )
+        if tag not in _VOID:
+            self._elements.append(tag)
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        # Biome checks the matching delimiters. Drop optional end tags
+        # when the enclosing element closes.
+        if tag in self._elements:
+            offset = len(self._elements) - 1 - self._elements[::-1].index(tag)
+            del self._elements[offset:]
+
+    @override
+    def handle_data(self, data: str) -> None:
+        if self._elements and (parent := self._elements[-1]) in _TABLE_CHILDREN:
+            self._require(not data.strip(), f"text is invalid inside <{parent}>")
 
 
 def assert_valid(paths: Sequence[Path]) -> None:
-    """Assert every file in *paths* is error- and warning-free HTML/CSS.
-
-    ``--also-check-css`` covers the inline ``<style>`` block both surfaces
-    ship, which is where a retuned token lands first.  A warning fails the
-    assertion too: a validator that only gates on errors lets the deprecated
-    and borderline constructs pile up until they become the errors.
-    """
-    import pytest
-
+    """Fail on Biome errors and warnings in the markup and its inline CSS."""
     if not paths:
         return
-    vnu = shutil.which("vnu")
-    if vnu is None:
-        pytest.skip(
-            "SKIPPED-vnu: vnu not on PATH; HTML validation not run "
-            "(install with 'make vnu'; CI installs it)"
-        )
+    for path in paths:
+        parser = _BrowserTreeChecks(path)
+        parser.feed(path.read_text(encoding="utf-8"))
+        parser.close()
+
+    biome = shutil.which("biome")
+    if biome is None:
+        message = "Biome not on PATH (install with 'make biome')"
+        assert os.environ.get("REBREW_REQUIRE_BIOME") != "1", message
+        pytest.skip(f"SKIPPED-biome: {message}")
+
     result = subprocess.run(
-        [vnu, "--format", "text", "--also-check-css", *[str(path) for path in paths]],
+        [biome, "lint", "--config-path", str(_CONFIG), "--error-on-warnings", *map(str, paths)],
         capture_output=True,
         text=True,
         encoding="utf-8",
-        errors="replace",
-        timeout=_TIMEOUT_S,
+        timeout=180,
         check=False,
     )
-    report = result.stdout + result.stderr
-    # A launcher whose jar was never installed (``make vnu`` not run) exits
-    # naming the missing jar, not a validation finding: that is the same
-    # unavailable state as a launcher off PATH, so skip instead of failing.
-    if "Unable to access jarfile" in report:
-        pytest.skip(
-            "SKIPPED-vnu: vnu launcher present but its jar is missing; "
-            "HTML validation not run (install with 'make vnu'; CI installs it)"
-        )
-    # The text formatter emits both block headings and file-prefixed diagnostics.
-    findings = [
-        line
-        for line in report.splitlines()
-        if line.startswith(("Error:", "Warning:")) or ": error:" in line or ": warning:" in line
-    ]
-    assert not findings, "vnu reported:\n" + "\n".join(findings)
-    assert result.returncode == 0, f"vnu exited {result.returncode}:\n{report}"
+    assert result.returncode == 0, result.stdout + result.stderr

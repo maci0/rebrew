@@ -1588,7 +1588,7 @@ class TestGeneratedMarkup:
     """The pages a reader's browser parses, checked by a parser."""
 
     def test_every_page_validates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """One site covering every page shape, validated by W3C Nu.
+        """One site covering every page shape, checked by Biome and browser tree assertions.
 
         The other assertions match source text, so a misnested table, stray
         attribute or broken inline stylesheet passes them yet changes the
@@ -1629,7 +1629,7 @@ class TestGeneratedMarkup:
             page_names
         )
         assert any(name.startswith("index-p") for name in page_names), sorted(page_names)
-        # The shapes the other cases only assert on, so the validator above
+        # The shapes the other cases only assert on, so the markup check below
         # really did see them.
         index = (site / "index.html").read_text(encoding="utf-8")
         assert "<thead>" in (site / "imports.html").read_text(encoding="utf-8")
@@ -1639,6 +1639,29 @@ class TestGeneratedMarkup:
         assert "<h3 id='mermaid-heading'>" not in spilled
         (site / "strings-disclosure.html").write_text(_strings_page(), encoding="utf-8")
         assert_valid([*pages, site / "strings-disclosure.html"])
+
+    @pytest.mark.parametrize(
+        ("style", "body", "diagnostic"),
+        [
+            ("", "<p><div>Text</div></p>", "implicitly closes"),
+            ("", "<table><div>Text</div></table>", "invalid inside"),
+            ("", '<p id="one" ID="two">Text</p>', "duplicate attribute"),
+            ("<style>p { colour: red; }</style>", "<p>Text</p>", "noUnknownProperty"),
+        ],
+    )
+    def test_invalid_markup_fails(
+        self, tmp_path: Path, style: str, body: str, diagnostic: str
+    ) -> None:
+        from html_validate import assert_valid
+
+        page = tmp_path / "invalid.html"
+        page.write_text(
+            f'<!doctype html><html lang="en"><head><title>Report</title>{style}</head>'
+            f"<body>{body}</body></html>",
+            encoding="utf-8",
+        )
+        with pytest.raises(AssertionError, match=diagnostic):
+            assert_valid([page])
 
 
 class TestDisplayName:
