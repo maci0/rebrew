@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Breaking:** `rebrew.coverage.dashboard.INDEX_HTML` and `rebrew.coverage.dashboard_assets.INDEX_HTML` now use the Espresso icon in the heading. Consumers that select `h1 .mark` should select `h1 img` and serve the linked `/favicon.svg` asset.
+
 - **Changed:** The README features the Espresso mascot and cartoon. Coverage dashboards and reports share the espresso machine and `0x` cup mark.
 
 - **Fixed:** Scope codegen rule B7 to the `alloc_addr` summation loop. Document the VC 10.0 SP1 byte-matching reconstruction, the effect of `/Oy-`, and the address-taking probes from [#98](https://github.com/maci0/rebrew/issues/98).
