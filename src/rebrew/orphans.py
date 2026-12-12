@@ -37,7 +37,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
-lazy from rebrew.utils import preset_module_key, try_parse_int
+lazy from rebrew.utils import preset_module_key, read_toml_text, try_parse_int
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
 #: Pruning holds back :data:`EARNED_STATUSES` blocks (a byte match or a
@@ -123,7 +123,7 @@ def _snapshot_documents(cfg: Any, store_name: str) -> list[dict[str, Any]]:
         docs = (read_metadata_database_documents(s).get(store.key) for s in snapshots)
         return [doc for doc in docs if doc is not None]
     return [
-        rendered_toml.loads(s.read_text(encoding="utf-8"))
+        rendered_toml.loads(read_toml_text(s))
         for s in preserved_copies(prune_snapshot_path(root, logical))
     ]
 

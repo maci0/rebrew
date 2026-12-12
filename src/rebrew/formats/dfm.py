@@ -54,11 +54,44 @@ class Component:
         ]
 
 
-def _short_string(text: str) -> bytes:
+#: Bytes cp1252 leaves undefined; a latin1 decode keeps them lossless.
+_CP1252_UNDEFINED = frozenset((0x81, 0x8D, 0x8F, 0x90, 0x9D))
+
+
+def _decode_ansi(raw: bytes) -> str:
+    """Decode AnsiString bytes: cp1252, undefined bytes as latin1 code points.
+
+    Delphi 1 ``AnsiString`` values carry the system codepage (cp1252 on a
+    western install), not latin1: byte 0x93 is a left double quote, 0x80 a
+    euro sign.  Latin1 turned those into C1 controls (U+0093) that render
+    invisibly and cannot be re-encoded from their printed form.  The five
+    cp1252-undefined bytes keep their latin1 code point so every byte value
+    round-trips.
+    """
+    return "".join(
+        bytes((byte,)).decode("cp1252") if byte not in _CP1252_UNDEFINED else chr(byte)
+        for byte in raw
+    )
+
+
+def _encode_ansi(text: str) -> bytes:
+    out = bytearray()
+    for char in text:
+        code = ord(char)
+        if code <= 0xFF and 0x80 <= code <= 0x9F:
+            # A C1 control character (from a latin1 decode) names its byte.
+            out.append(code)
+        else:
+            out += char.encode("cp1252")
+    return bytes(out)
+
+
+def _short_string(text: str, *, ansi: bool = False) -> bytes:
     try:
-        raw = text.encode("latin1")
+        raw = _encode_ansi(text) if ansi else text.encode("latin1")
     except UnicodeEncodeError as exc:
-        raise DfmError("Delphi 1 short strings must be Latin-1") from exc
+        what = "Latin-1 or Windows-1252" if ansi else "Latin-1"
+        raise DfmError(f"Delphi 1 short strings must be {what}") from exc
     if len(raw) > 255:
         raise DfmError("Delphi 1 short strings cannot exceed 255 bytes")
     return bytes([len(raw)]) + raw
@@ -118,7 +151,7 @@ class Int32(Value):
 
 
 class Str(Value):
-    """Delphi short-string property value (Latin-1, one length byte)."""
+    """Delphi short-string property value (AnsiString, one length byte)."""
 
     type_byte = _TYPE_STR
 
@@ -127,14 +160,19 @@ class Str(Value):
 
     @override
     def encode(self) -> bytes:
-        """Length-prefixed Latin-1 bytes."""
-        return _short_string(self.value)
+        """Length-prefixed AnsiString (cp1252) bytes."""
+        return _short_string(self.value, ansi=True)
 
 
 class Identifier(Str):
     """An enum member or a sibling-component reference: written bare."""
 
     type_byte = _TYPE_IDENT
+
+    @override
+    def encode(self) -> bytes:
+        """Length-prefixed Latin-1 bytes (identifiers carry no cp1252 punctuation)."""
+        return _short_string(self.value)
 
 
 class Bool(Value):
@@ -259,10 +297,11 @@ class Reader:
             raise DfmError(f"truncated component at {self.pos}")
         return self.data[self.pos]
 
-    def short_string(self) -> str:
-        """Read one length-prefixed Latin-1 string."""
+    def short_string(self, *, ansi: bool = False) -> str:
+        """Read one length-prefixed string (latin1, or AnsiString when *ansi*)."""
         length = self._take(1)[0]
-        return self._take(length).decode("latin1")
+        raw = self._take(length)
+        return _decode_ansi(raw) if ansi else raw.decode("latin1")
 
     def value(self, type_byte: int) -> Value:
         """Read one supported property value without losing its wire type."""
@@ -273,7 +312,7 @@ class Reader:
         if type_byte == _TYPE_INT32:
             return Int32(struct.unpack("<i", self._take(4))[0])
         if type_byte == _TYPE_STR:
-            return Str(self.short_string())
+            return Str(self.short_string(ansi=True))
         if type_byte == _TYPE_IDENT:
             return Identifier(self.short_string())
         if type_byte in (_TYPE_FALSE, _TYPE_TRUE):

@@ -110,6 +110,20 @@ class TestFormCodec:
         assert len(parse_forms(image)) == 1
         assert parse_forms(image)[0][0] >= len(image) - len(_form())
 
+    def test_ansi_strings_use_cp1252_and_roundtrip_every_byte(self) -> None:
+        # Byte 0x93 is a left double quote and 0x80 a euro sign in the
+        # system codepage; latin1 decoded them to invisible C1 controls
+        # and refused to encode the printed characters at all.
+        assert Str("\u201cHi\u201d").encode()[1:] == b"\x93Hi\x94"
+        assert Str("\u20ac100").encode()[1:] == b"\x80100"
+        raw = bytes(range(256))
+        decoded = Reader(bytes([255]) + raw[:255], 0).short_string(ansi=True)
+        assert Str(decoded).encode()[1:] == raw[:255]
+        assert Reader(b"\x02\x93\x94", 0).short_string(ansi=True) == "\u201c\u201d"
+        # Identifiers keep the latin1-only rule.
+        with pytest.raises(DfmError, match="Latin-1"):
+            Identifier("\u20acx").encode()
+
     def test_large_binary_length_and_unterminated_set_are_rejected(self) -> None:
         with pytest.raises(DfmError, match="truncated"):
             Reader(struct.pack("<I", 0xFFFFFFFF), 0).value(0x0A)

@@ -30,6 +30,7 @@ lazy from rebrew.utils import (
 lazy from rebrew.utils import (
     is_racy_stat,
     path_is_relative_to,
+    read_json_text,
     resolved_path,
     safe_shlex_split,
     sha256_file,
@@ -502,7 +503,7 @@ def _logic_hash_cache_path() -> Path:
 def _read_disk_logic_hash(fp_key: str) -> str | None:
     """Return the cached logic digest if *fp_key* matches the on-disk record."""
     try:
-        raw = json.loads(_logic_hash_cache_path().read_text(encoding="utf-8"))
+        raw = json.loads(read_json_text(_logic_hash_cache_path()))
         if (
             isinstance(raw, dict)
             and raw.get("fp_key") == fp_key
