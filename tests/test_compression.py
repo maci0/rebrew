@@ -119,7 +119,7 @@ class TestPrecompress:
         the only guard.
         """
         with pytest.raises(ValueError, match="unknown wire encoding"):
-            precompress(b"hello", "deflate")  # type: ignore[arg-type]
+            precompress(b"hello", "deflate")  # ty: ignore[invalid-argument-type]
 
     def test_max_effort_beats_a_lower_level(self) -> None:
         """The shared level is the maximum both codecs offer.

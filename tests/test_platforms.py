@@ -552,7 +552,7 @@ def test_kill_process_group_windows_kills_the_tree(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(utils.os, "name", "nt")
     monkeypatch.setattr(utils.subprocess, "run", fake_run)
-    utils.kill_process_group(FakeProc())  # type: ignore[arg-type]
+    utils.kill_process_group(FakeProc())  # ty: ignore[invalid-argument-type]
     assert calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
     assert killed == [True]
 

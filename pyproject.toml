@@ -1033,6 +1033,25 @@ unknown-typed-dict-constructor-key = "error"
 unsupported-bool-conversion = "error"
 unsupported-operator = "error"
 zero-stepsize-in-slice = "error"
+# Remaining default-error core rules pinned (verified tree-clean with
+# `--error <rule>` on the full ty-checked scope): these were already
+# error by ty default, hence unpinned, so a future ty default downgrade
+# would silently demote them; pinning keeps them blocking like the
+# core block above.
+conflicting-declarations = "error"
+cyclic-class-definition = "error"
+import-not-found = "error"
+inconsistent-mro = "error"
+invalid-attribute-access = "error"
+invalid-protocol = "error"
+invalid-syntax-in-forward-annotation = "error"
+lost-keyword-for-regular-parameter = "error"
+missing-argument = "error"
+raw-string-type-annotation = "error"
+static-assert-error = "error"
+super-call-in-named-tuple-method = "error"
+unknown-argument = "error"
+unresolved-reference = "error"
 
 [[tool.ty.overrides]]
 include = ["tests/**"]

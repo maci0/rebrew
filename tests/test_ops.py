@@ -11018,13 +11018,13 @@ def test_ops_health_degrades_on_trace_loss(tmp_path: Path) -> None:
         assert payload["status"] == "up"
         original = telemetry.export_losing
         try:
-            telemetry.export_losing = lambda: True  # type: ignore[misc]
+            telemetry.export_losing = lambda: True  # ty: ignore[invalid-assignment]
             code, payload = _health()
             assert code == 503
             assert payload["status"] == "degraded"
             assert "trace_spans_dropped" in payload
         finally:
-            telemetry.export_losing = original  # type: ignore[misc]
+            telemetry.export_losing = original
         code, payload = _health()
         assert code == 200
         assert payload["status"] == "up"
