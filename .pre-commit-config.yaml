@@ -357,7 +357,13 @@ repos:
       # checks the gate files by the tool's no-argument default, which
       # globs Makefile, this config's hook entries, tool shell scripts,
       # workflows and actions so a new gate file is parse-checked
-      # without editing this entry.
+      # without editing this entry. promo/ and tests/ tracked shell
+      # scripts too: check_shell_syntax.py judges them only when named
+      # explicitly (its no-argument collector never globs them --
+      # promo/encode.sh publishes the shipped mp4 atomically and its
+      # staged-publish promise is pinned by test_asset_pipeline.py), so
+      # a syntax-only edit there must still trigger this hook locally
+      # rather than failing only at its next manual encode run.
       - id: shell-syntax
         name: Shell syntax (Makefile recipes, workflow/action run blocks)
         entry: >-
@@ -383,7 +389,7 @@ repos:
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
-        files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh)$
+        files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh|promo/([^/]+/)*[^/]+\.sh|tests/([^/]+/)*[^/]+\.sh)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint

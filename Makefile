@@ -4,7 +4,7 @@
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	ensure-test-one-t ensure-flags-value \
 	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
-	warn-curl warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects build-objconv \
+	warn-curl warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-ffmpeg build-objconv \
 	biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -1149,6 +1149,32 @@ warn-jq:
 	  echo "Install a working jq before running the full suite: apt install jq / pacman -S jq / dnf install jq"; \
 	fi
 
+# The promo video contract and encode-refusal cases in
+# tests/test_asset_pipeline.py skip without ffmpeg/ffprobe and no gate
+# installs them (promo/encode.sh also needs them), so without this
+# preflight a green local run never names that the cases skipped.
+# Warn only, like warn-jq. A broken binary on PATH passes ``command -v``
+# while the cases still cannot run it, so probe that it runs. One
+# binary missing (not the other) must name itself: each case gates on
+# the pair, but a lone absent ffmpeg leaves the encode test skipped
+# while the probe test still runs.
+warn-ffmpeg:
+	@set -eu; \
+	if ! command -v ffmpeg >/dev/null 2>&1; then \
+	  echo "SKIPPED-ffmpeg: ffmpeg not on PATH (promo encode refusal test skips; tests/test_asset_pipeline.py)"; \
+	  echo "Install it before running the full suite: apt install ffmpeg / pacman -S ffmpeg / dnf install ffmpeg"; \
+	elif ! ffmpeg -version >/dev/null 2>&1; then \
+	  echo "SKIPPED-ffmpeg: ffmpeg launcher present but broken (promo encode refusal test skips; tests/test_asset_pipeline.py)"; \
+	  echo "Install a working ffmpeg before running the full suite: apt install ffmpeg / pacman -S ffmpeg / dnf install ffmpeg"; \
+	fi; \
+	if ! command -v ffprobe >/dev/null 2>&1; then \
+	  echo "SKIPPED-ffmpeg: ffprobe not on PATH (promo mp4 contract and encode refusal tests skip; tests/test_asset_pipeline.py)"; \
+	  echo "Install it before running the full suite: apt install ffmpeg / pacman -S ffmpeg / dnf install ffmpeg"; \
+	elif ! ffprobe -version >/dev/null 2>&1; then \
+	  echo "SKIPPED-ffmpeg: ffprobe launcher present but broken (promo mp4 contract and encode refusal tests skip; tests/test_asset_pipeline.py)"; \
+	  echo "Install a working ffmpeg before running the full suite: apt install ffmpeg / pacman -S ffmpeg / dnf install ffmpeg"; \
+	fi
+
 # curl downloads the pinned Biome binary (make biome).
 # Warn only: the installer hard-fails naming curl itself; this
 # preflight moves the message to the first documented step (doctor/setup).
@@ -1333,7 +1359,7 @@ doctor:
 	printf '%s' "$$out" > "$$tmpdir/ensure-uv.out"; \
 	printf '%s\n' "$$st" > "$$tmpdir/ensure-uv.st"; \
 	if [ $$st -ne 0 ]; then uv_rc=1; fi; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-curl warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-curl warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-ffmpeg ensure-extras; do \
 	  [ "$$check" = ensure-uv ] && continue; \
 	  case $$check in \
 	    warn-uv-version|ensure-resembl|ensure-extras) \
@@ -1351,7 +1377,7 @@ doctor:
 	  ) & \
 	done; \
 	wait; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-curl warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-ninja warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates ensure-clean-tree warn-curl warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-ffmpeg ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -1386,6 +1412,7 @@ doctor:
 	    warn-diec) label='diec on PATH (Detect It Easy tests; tests/test_toolchain_detect.py)' ;; \
 	    warn-toolchains) label='recompile-toolchains checkout (toolchain catalog, MSVC 1.52, Delphi image, Quantum pak_extract tests)' ;; \
 	    warn-test-projects) label='rebrew-test-projects notepad.exe (analysis-identity test; tests/test_analysis_capture_inventory.py)' ;; \
+	    warn-ffmpeg) label='ffmpeg/ffprobe on PATH (promo video contract tests; tests/test_asset_pipeline.py)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
@@ -1475,7 +1502,7 @@ doctor:
 # It stays collected by bare `pytest tests` (the collection audits prove
 # it) and runnable via `make test-one T=tests/test_platforms.py`; a
 # platform-only failure now surfaces in `make platforms`, not pre-push.
-test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git warn-ffmpeg ensure-uv ensure-test-extras
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -1523,7 +1550,7 @@ ensure-flags-value:
 	    exit 1 ;; \
 	esac
 
-test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq warn-ffmpeg ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
@@ -1624,7 +1651,7 @@ test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun w
 # rerun re-records exactly the live ids instead of the stale ones.
 # FLAGS follows every default, as in test-one, so a caller's
 # --junitxml=/--durations=/--tb=/-q still wins.
-test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-git warn-jq warn-ffmpeg ensure-uv warn-test-extras
 	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
 	  if [ -f .pytest_cache/v/cache/nodeids ]; then \
 	    echo "ERROR: make test-failed found no recorded failures (.pytest_cache/v/cache/lastfailed missing)."; \
@@ -1680,7 +1707,7 @@ test-failed: ensure-flags-value warn-resembl warn-nasm warn-bun warn-patch warn-
 # previous run in build/coverage (shard records plus `make test`'s
 # junit-test.xml, consumed after reading) and clears the shard ones.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git ensure-uv ensure-test-extras
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git warn-ffmpeg ensure-uv ensure-test-extras
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)

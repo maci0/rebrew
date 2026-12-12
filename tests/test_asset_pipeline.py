@@ -635,7 +635,10 @@ class TestPromoVideo:
 
     def _probe(self, name: str) -> dict[str, str]:
         if shutil.which("ffprobe") is None:
-            pytest.skip("ffprobe not on PATH")
+            pytest.skip(
+                "SKIPPED-ffmpeg: ffprobe not on PATH "
+                "(promo mp4 contract test skips; tests/test_asset_pipeline.py)"
+            )
         raw = subprocess.run(
             [
                 "ffprobe",
@@ -697,7 +700,10 @@ class TestPromoVideo:
 
     def test_encode_refuses_partial_frame_sequence(self, tmp_path: Path) -> None:
         if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
-            pytest.skip("ffmpeg/ffprobe not on PATH")
+            pytest.skip(
+                "SKIPPED-ffmpeg: ffmpeg/ffprobe not on PATH "
+                "(promo encode refusal test skips; tests/test_asset_pipeline.py)"
+            )
         shutil.copy(PROMO / "encode.sh", tmp_path / "encode.sh")
         shutil.copy(PROMO / "end-card.png", tmp_path / "end-card.png")
         shutil.copy(PROMO / "espresso.wav", tmp_path / "espresso.wav")

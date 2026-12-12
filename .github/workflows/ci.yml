@@ -368,6 +368,31 @@ jobs:
             echo "Detect It Easy tests (tests/test_toolchain_detect.py)"
             echo "skip in this job"
           fi
+          # Same posture for ffmpeg/ffprobe: neither is in the install
+          # list above (no pinned apt package carries them here), so the
+          # promo mp4 contract and encode-refusal cases
+          # (tests/test_asset_pipeline.py: _probe, encode refusal) skip
+          # in this job. Name each absence here, not only in the -rs
+          # lines: the probe case gates on ffprobe alone, the encode
+          # case on the pair, so a lone absent ffmpeg must name itself.
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "SKIPPED-ffmpeg: ffmpeg not on PATH and not installed;"
+            echo "promo encode refusal test (tests/test_asset_pipeline.py)"
+            echo "skips in this job"
+          elif ! ffmpeg -version >/dev/null 2>&1; then
+            echo "SKIPPED-ffmpeg: ffmpeg launcher present but broken;"
+            echo "promo encode refusal test (tests/test_asset_pipeline.py)"
+            echo "skips in this job"
+          fi
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            echo "SKIPPED-ffmpeg: ffprobe not on PATH and not installed;"
+            echo "promo mp4 contract and encode refusal tests"
+            echo "(tests/test_asset_pipeline.py) skip in this job"
+          elif ! ffprobe -version >/dev/null 2>&1; then
+            echo "SKIPPED-ffmpeg: ffprobe launcher present but broken;"
+            echo "promo mp4 contract and encode refusal tests"
+            echo "(tests/test_asset_pipeline.py) skip in this job"
+          fi
           # Same posture for the sibling recompile-toolchains checkout and
           # its Docker images: this job clones only resembl, so the
           # toolchain-catalog cases (tests/test_toolchain.py), the vendored

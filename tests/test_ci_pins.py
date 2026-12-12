@@ -6758,10 +6758,10 @@ unshare() {
         text = _pre_commit_config_text()
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh)$"
+            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh|promo/([^/]+/)*[^/]+\.sh|tests/([^/]+/)*[^/]+\.sh)$"
             in hook
         ), (
-            "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts (nested included: the parser globs recursively) and its parser"
+            "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts (nested included: the parser globs recursively), promo and tests tracked shell scripts (the parser judges them only when named explicitly) and its parser"
         )
         assert "tools/check_shell_syntax.py" in hook
         # The entry runs the tool's no-argument default (the parser is
