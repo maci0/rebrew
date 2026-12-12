@@ -128,6 +128,26 @@ def format_symbol(row: SymbolRow) -> str:
     return f"{row.name} = 0x{row.va:08X}; // {comment}"
 
 
+def _row_from_rich_line(stripped: str) -> SymbolRow | None:
+    """A ``name = 0xVA;`` line, or ``None`` when it carries no such split.
+
+    The split is the *last* ``=`` whose following text up to ``;`` parses
+    as a non-negative address: :func:`format_symbol` writes the name
+    verbatim, so a name holding ``=`` (``a=b = 0x1000;``) or ``;`` must
+    not be cut at its first ``=``.
+    """
+    if "=" not in stripped or ";" not in stripped:
+        return None
+    search_from = 0
+    while (equals := stripped.find("=", search_from)) >= 0:
+        address_text, _, comment = stripped[equals + 1 :].partition(";")
+        va = _parse_int_or_none(address_text.strip())
+        if va is not None and va >= 0 and stripped[:equals].strip():
+            return _row_from_comment(stripped[:equals].strip(), va, comment.strip())
+        search_from = equals + 1
+    return None
+
+
 def parse_symbol_addrs(text: str) -> list[SymbolRow]:
     """Parse the rich format back into rows.
 
@@ -135,63 +155,46 @@ def parse_symbol_addrs(text: str) -> list[SymbolRow]:
     carries ``type:`` / ``size:`` / provenance text.  Bare ``0xVA,name`` CSV
     lines (the ``--csv`` output) parse too, as ``func`` rows.  Comment-only and
     blank lines are skipped, which is what drops the forwarded-export notes.
+
+    Records are read with :mod:`csv` over the whole text, not line by
+    line: the writers quote a name holding a newline, so a line split
+    truncates it at the embedded break (and its tail line parses as a
+    second, bogus row).  A record whose first field is not an address is
+    rejoined with commas and read as a rich line, which restores an
+    unquoted rich name holding commas; a CSV record keeps its decoded
+    fields, so a name holding ``=``/``;`` is never routed to the rich
+    parser.
     """
     rows: list[SymbolRow] = []
-    for line in text.splitlines():
-        stripped = line.strip()
+    for fields in csv.reader(io.StringIO(text, newline="")):
+        if not fields:
+            continue
+        va = _parse_int_or_none(fields[0].strip()) if len(fields) > 1 else None
+        if va is not None and va >= 0:
+            if len(fields) == 2:
+                name = fields[1].strip()
+                if name:
+                    rows.append(SymbolRow(va=va, name=name))
+                continue
+            if len(fields) >= 4:
+                kind = fields[2].strip()
+                size_text = fields[3].strip()
+                size = _parse_int_or_none(size_text) if size_text else None
+                if kind and " " not in kind and (not size_text or (size is not None and size >= 0)):
+                    rows.append(SymbolRow(va=va, name=fields[1].strip(), kind=kind, size=size))
+                    continue
+            # Legacy unquoted bare line: the whole remainder is the name,
+            # commas included (``0xVA,f,oo``).
+            name = ",".join(fields[1:]).strip()
+            if name:
+                rows.append(SymbolRow(va=va, name=name))
+            continue
+        stripped = ",".join(fields).strip()
         if not stripped or stripped.startswith("//"):
             continue
-        if "=" in stripped and ";" in stripped:
-            name, _, rest = stripped.partition("=")
-            address_text, _, comment = rest.partition(";")
-            va = _parse_int_or_none(address_text.strip())
-            if va is None or va < 0 or not name.strip():
-                continue
-            rows.append(_row_from_comment(name.strip(), va, comment.strip()))
-            continue
-        address_text, _, rest = stripped.partition(",")
-        va = _parse_int_or_none(address_text.strip())
-        if va is None or va < 0 or not rest.strip():
-            continue
-        row = _row_from_bare_csv(va, rest)
-        if row is not None:
+        if row := _row_from_rich_line(stripped):
             rows.append(row)
     return rows
-
-
-def _row_from_bare_csv(va: int, rest: str) -> SymbolRow | None:
-    """A bare ``0xVA,name`` line, or a ``format_csv`` dump line.
-
-    The dump writes ``va,name,type,size,referenced_by``; when the fields after
-    the name parse as that shape (a known type token and a hex/empty size),
-    keep them instead of mangling the name into ``name,type,size,refs``.
-    Anything else keeps the whole remainder as the name.
-
-    Fields are read with :mod:`csv`, the reader :func:`format_csv` writes
-    with: a name holding a comma or a quote arrives quoted (``"f,oo"``),
-    and a plain ``split(",")`` would store the quoted field plus every
-    following column as the name.  The remainder has no VA field of its
-    own, so it is parsed as one synthetic record after a dummy VA cell.
-    """
-    # Fast path: an unquoted remainder with no comma is one field verbatim;
-    # only a comma/quote shape needs the csv reader (and StringIO wrap).
-    if "," not in rest and '"' not in rest:
-        return SymbolRow(va=va, name=rest.strip()) if rest.strip() else None
-    fields = next(csv.reader(io.StringIO(f"0,{rest}")), [])
-    name = fields[1] if len(fields) > 1 else ""
-    if not name.strip():
-        return None
-    if len(fields) >= 4:
-        kind = fields[2].strip()
-        size_text = fields[3].strip()
-        size = _parse_int_or_none(size_text) if size_text else None
-        if kind and size_text and size is not None and size >= 0 and " " not in kind:
-            return SymbolRow(va=va, name=name.strip(), kind=kind, size=size)
-    # Unquoted remainder is the bare writer's raw name, commas included
-    # (``0xVA,f,oo``); a quoted first field keeps its decoded form instead.
-    if rest.lstrip().startswith('"'):
-        return SymbolRow(va=va, name=name.strip())
-    return SymbolRow(va=va, name=rest.strip())
 
 
 def _row_from_comment(name: str, va: int, comment: str) -> SymbolRow:

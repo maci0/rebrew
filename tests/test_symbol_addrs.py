@@ -441,6 +441,19 @@ class TestParseRejectsNegativeVaAndSize:
             data_line = text.splitlines()[1]
             assert parse_symbol_addrs(data_line + "\n") == rows
 
+    def test_csv_roundtrip_names_with_equals_semicolon_or_newline(self) -> None:
+        from rebrew.symbol_addrs import format_bare_csv
+
+        for name in ("a=b;c", "a=b", "a\nb", "a\rb\r\nc"):
+            rows = [SymbolRow(va=0x1000, name=name, kind="u32", size=0x10)]
+            assert parse_symbol_addrs(format_bare_csv(rows)) == [SymbolRow(va=0x1000, name=name)]
+            text = format_csv(rows, {0x1000: ["caller"]})
+            assert parse_symbol_addrs(text) == rows
+
+    def test_rich_line_name_with_equals_roundtrips(self) -> None:
+        row = SymbolRow(va=0x1000, name="a=b", kind="u32", size=0x10)
+        assert parse_symbol_addrs(format_symbol(row) + "\n") == [row]
+
     def test_csv_cells_neutralize_spreadsheet_formulas(self) -> None:
         """A leading ``=``/``+``/``-``/``@`` (after spaces/tabs/Unicode spaces) is quoted inert.
 
@@ -462,6 +475,12 @@ class TestParseRejectsNegativeVaAndSize:
             "\u2003=x",
             "\ufeff=x",
             "\u200b=x",
+            "\u2028=x",
+            "\u2029=x",
+            "\u0085=x",
+            "\u00ad=x",
+            "\u200e=x",
+            "\u2066=x",
         ):
             assert csv_safe_cell(name).startswith("'")
             rows = [SymbolRow(va=0x1000, name=name, kind="u32", size=0x10)]
