@@ -3332,6 +3332,7 @@ class TestGABuildCacheKey:
             posix_style=False,
             profile="",
             cfg=None,
+            **_kw,
         ):
             seen.append(cflags)
             return BuildResult(ok=False, error_msg="fake")
@@ -4158,6 +4159,56 @@ class TestToolchainRoutedBuildCandidate:
         )
         assert seen.get("profile") == "watcom-2.0-win32"
         assert "boom" in (res.error_msg or "")
+
+    def test_timeout_override_reaches_compile_to_obj(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Replay bound must not be dropped on the docker+cfg path.
+
+        With a real cfg, ``build_candidate_obj_only(timeout=...)`` used to
+        be ignored and ``cfg.compile_timeout`` (real seconds) decided the
+        compile: the same seed replayed on a slow machine could time a
+        candidate out and flip GA fitness. ``timeout_override`` forwards
+        the bound; without it the runner keeps the cfg default.
+        """
+        from rebrew.matcher.compiler import build_candidate_obj_only
+
+        seen: dict = {}
+
+        def _fake_compile_to_obj(cfg, src_path, cflags, workdir, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+            return None, "boom"
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _fake_compile_to_obj)
+        cfg = SimpleNamespace(
+            root=Path.cwd(),
+            compiler_profile="msvc-6.0",
+            compiler_command="cl",
+            compiler_includes="/inc",
+            base_cflags="",
+            compile_timeout=5,
+        )
+        res = build_candidate_obj_only(
+            "int f(void){return 0;}",
+            "cl",
+            "/inc",
+            "/O2",
+            "_f",
+            profile="msvc-6.0",
+            cfg=cfg,
+            timeout_override=86_400,
+        )
+        assert seen["timeout"] == 86_400
+        assert res.ok is False
+        res2 = build_candidate_obj_only(
+            "int f(void){return 0;}",
+            "cl",
+            "/inc",
+            "/O2",
+            "_f",
+            profile="msvc-6.0",
+            cfg=cfg,
+        )
+        assert seen["timeout"] is None  # production: cfg bound applies
+        assert res2.ok is False
 
     def test_msvc_6_0_profile_delegates_to_runner(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """msvc-6.0 is docker-backed — GA compiles route through compile_to_obj

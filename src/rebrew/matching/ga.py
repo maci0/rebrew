@@ -849,6 +849,12 @@ class BinaryMatchingGA:
                 env=self.env,
                 cache=self.compile_cache,
                 timeout=self.compile_timeout,
+                # The docker/remote path otherwise ignores ``timeout`` and
+                # uses ``cfg.compile_timeout``: under an injected virtual
+                # clock the caller raises this bound (see ``run_single_ga``)
+                # so a slow replay machine cannot flip fitness by timing a
+                # compile out. Equal to the cfg bound in production.
+                timeout_override=self.compile_timeout,
                 extra_include_dirs=self.extra_include_dirs,
                 posix_style=getattr(self, "posix_style", False),
                 profile=self.profile,

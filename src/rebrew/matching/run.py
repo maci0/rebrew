@@ -24,6 +24,7 @@ lazy from rich.markup import escape
 lazy from rebrew.cli import EXIT_MISMATCH, console, error_exit, json_print
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.limits import NO_DELTA
 lazy from rebrew.matcher import GACheckpoint, SolutionEntry, iter_ga_runs
@@ -333,7 +334,7 @@ def run_single_ga(
         env=p.msvc_env,
         rng_seed=seed,
         compile_cache=p.cc,
-        compile_timeout=p.cfg.compile_timeout,
+        compile_timeout=MAX_COMPILE_TIMEOUT if clock is not None else p.cfg.compile_timeout,
         verbose=0 if json_output else 1,
         extra_seeds=loaded_seeds or None,
         collect_pairs_path=Path(collect_pairs) if collect_pairs else None,
@@ -643,7 +644,9 @@ def _run_one_stub_ga(
         num_jobs=jobs,
         compile_cache=cc,
         env=msvc_env,
-        compile_timeout=getattr(cfg, "compile_timeout", 60),
+        compile_timeout=MAX_COMPILE_TIMEOUT
+        if clock is not None
+        else getattr(cfg, "compile_timeout", 60),
         verbose=0,
         extra_seeds=loaded_extra or None,
         rng_seed=rng_seed,

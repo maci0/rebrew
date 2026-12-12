@@ -21,6 +21,7 @@ lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
 lazy from rebrew.matcher import compiler as compile_seam
 lazy from rebrew.matcher import flag_sweep, score_candidate, structural_similarity
@@ -408,7 +409,7 @@ def _run_flag_sweep_for(
         tier=tier,
         env=p.msvc_env,
         cache=p.cc,
-        timeout=p.cfg.compile_timeout,
+        timeout=MAX_COMPILE_TIMEOUT if kwargs.get("clock") is not None else p.cfg.compile_timeout,
         extra_include_dirs=[str(p.seed_c.parent.resolve())],
         profile=profile,
         cfg=p.cfg,
@@ -426,10 +427,11 @@ def _build_candidate(p: BuildParams, cl_cmd: str, inc_dir: str, profile: str, **
         p.symbol,
         env=p.msvc_env,
         cache=p.cc,
-        timeout=p.cfg.compile_timeout,
+        timeout=MAX_COMPILE_TIMEOUT if kwargs.get("clock") is not None else p.cfg.compile_timeout,
         extra_include_dirs=[str(p.seed_c.parent.resolve())],
         profile=profile,
         cfg=p.cfg,
+        timeout_override=MAX_COMPILE_TIMEOUT if kwargs.get("clock") is not None else None,
         **kwargs,
     )
 
@@ -628,7 +630,7 @@ def run_flag_sweep(
             env=msvc_env,
             cache=cc,
             extra_include_dirs=[str(filepath.parent.resolve())],
-            timeout=cfg.compile_timeout,
+            timeout=MAX_COMPILE_TIMEOUT if clock is not None else cfg.compile_timeout,
             posix_style=bool(getattr(cfg, "posix_style", False)),
             profile=str(toolchain_name or getattr(cfg, "compiler_profile", "") or ""),
             cfg=cfg,

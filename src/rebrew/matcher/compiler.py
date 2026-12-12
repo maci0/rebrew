@@ -699,6 +699,7 @@ def build_candidate_obj_only(
     cfg: Any = None,
     *,
     section_va: int | None = None,
+    timeout_override: int | None = None,
 ) -> BuildResult:
     """Compile source to .obj and extract symbol bytes.
 
@@ -774,6 +775,7 @@ def build_candidate_obj_only(
                 # `rebrew match toolchains` swaps the compiler per iteration:
                 # the profile, not the project default, drives the image.
                 toolchain=profile,
+                timeout=timeout_override,
             )
             if obj_file is None:
                 return BuildResult(ok=False, error_msg=f"Compile failed: {err}")
@@ -1134,6 +1136,9 @@ def flag_sweep(
             source_ext=source_ext,
             cache=cache,
             timeout=timeout,
+            # Injected clock = replay: raise the per-compile bound so a slow
+            # replay machine cannot flip a combo's score by timing it out.
+            timeout_override=timeout if clock is not None else None,
             extra_include_dirs=extra_include_dirs,
             posix_style=posix_style,
             profile=profile,

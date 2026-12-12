@@ -1431,7 +1431,9 @@ def _service_gate_scope(url: str, concurrency: int) -> Generator[ServiceGate]:
             _evict_idle_service_gates_locked()
 
 
-def _recompile_http_timeout(cfg: Any, *, empty: float = DEFAULT_COMPILE_TIMEOUT) -> float:
+def _recompile_http_timeout(
+    cfg: Any, *, empty: float = DEFAULT_COMPILE_TIMEOUT, override: float | None = None
+) -> float:
     """HTTP client timeout: ``compile_timeout`` plus transport overhead, always finite.
 
     A hand-mutated or overlay ``compile_timeout`` of NaN/inf is truthy, so
@@ -1439,7 +1441,12 @@ def _recompile_http_timeout(cfg: Any, *, empty: float = DEFAULT_COMPILE_TIMEOUT)
     expires. Missing attributes still default to ``DEFAULT_COMPILE_TIMEOUT``;
     a falsy stored value falls back to *empty* (``0`` for the feature probe).
     """
-    raw = getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or empty
+    base = (
+        float(override)
+        if override is not None
+        else getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT)
+    )
+    raw = base or empty
     try:
         timeout = float(raw) + 120.0
     except TypeError, OverflowError, ValueError:
@@ -1969,6 +1976,7 @@ def _compile_via_recompile(
     backend_errors: list[RebrewError] | None = None,
     bundle: RemoteBundle | None = None,
     remote_compiles: list[dict[str, Any]] | None = None,
+    timeout: float | None = None,
 ) -> tuple[str | None, str]:
     """Compile one source through the recompile HTTP service.
 
@@ -2012,7 +2020,7 @@ def _compile_via_recompile(
             )
     spec = toolchain_registry.TOOLCHAINS.get(profile)
     pe_runner = image_runner_override(spec) if spec is not None else pe_runner_override()
-    timeout = _recompile_http_timeout(cfg)
+    timeout = _recompile_http_timeout(cfg, override=timeout)
     # The service stores flags in NFC and caps that form's UTF-8 bytes, and
     # the job Intent below hashes the flag list.  Normalize once here so the
     # Intent names the compile the service fingerprints, instead of a
@@ -2318,6 +2326,7 @@ def compile_to_obj(
     backend_errors: list[RebrewError] | None = None,
     remote_compiles: list[dict[str, Any]] | None = None,
     image_receipts: list[str] | None = None,
+    timeout: float | None = None,
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
@@ -2374,6 +2383,10 @@ def compile_to_obj(
             concurrent compiles in one process never report each other's.
         image_receipts: Optional sink for the local runner's measured image ID.
             A compile-cache hit provides no receipt.
+        timeout: Per-compile bound in seconds overriding
+            ``cfg.compile_timeout`` (and the remote HTTP bound derived from
+            it).  ``None`` uses the configured bound.  Seeded-replay callers
+            raise it so a slow machine cannot time a compile out.
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
@@ -2497,7 +2510,7 @@ def compile_to_obj(
             name=active,
         )
 
-    use_timeout = cfg.compile_timeout
+    use_timeout: float = cfg.compile_timeout if timeout is None else timeout
 
     src_parent = source_resolved.parent
 
@@ -2627,6 +2640,7 @@ def compile_to_obj(
             backend_errors=backend_errors,
             bundle=bundle,
             remote_compiles=remote_compiles,
+            timeout=timeout,
         )
         return obj_path, remote_err
 
