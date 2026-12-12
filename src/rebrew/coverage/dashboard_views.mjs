@@ -152,7 +152,7 @@ function ensureLazyPanels() {
     const style = document.createElement("style");
     style.id = "lazy-panels-style";
     style.textContent = "#empty-sections,#empty-gq,#empty-hq{color:__FAINT_COLOR__;margin:1rem 0}"
-      + "#globals-hint,#history-hint,#sections-hint{color:__FAINT_COLOR__;font-size:0.9375rem;margin:.25rem 0 .5rem}"
+      + "#globals-hint,#history-hint,#sections-hint{color:__FAINT_COLOR__;font-size:__SIZE_NOTE__;margin:.25rem 0 .5rem}"
       + "#globals-show-more-wrap,#history-show-more-wrap{margin:.35rem 0 .75rem}";
     document.head.appendChild(style);
   }

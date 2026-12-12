@@ -633,6 +633,7 @@ VIEWS_JS = (
     VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
     .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
     .replace("__FAINT_COLOR__", TOKENS["faint"])
+    .replace("__SIZE_NOTE__", TOKENS["size-note"])
     # Single-quote family names: double quotes would end the enclosing JS string.
     .replace(
         "__MONO_STACK__",

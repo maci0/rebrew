@@ -258,6 +258,26 @@ class TestSurfaceTokenDrift:
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in assets.INDEX_HTML
         assert "__THEME_COLOR__" not in assets.INDEX_HTML
 
+    def test_lazy_views_hint_size_rides_the_note_token(self) -> None:
+        """Lazy-chunk hints cannot drift off the shared type scale.
+
+        The Sections/Globals/History hints carried a literal ``0.9375rem``
+        while the shell and report name ``size-note`` — retuning the
+        scale moved every other note-sized line and left these three
+        behind. The chunk now resolves ``__SIZE_NOTE__`` like its faint
+        colour, so one token retune moves all surfaces together.
+        """
+        import rebrew.coverage.dashboard_assets as assets
+
+        assert "__SIZE_NOTE__" not in assets.VIEWS_JS
+        assert "__SIZE_NOTE__" not in assets.VIEWS_JS_WIRE
+        assert TOKENS["size-note"] in assets.VIEWS_JS_WIRE
+        views_source = (
+            Path(assets.__file__).with_name("dashboard_views.mjs").read_text(encoding="utf-8")
+        )
+        assert "__SIZE_NOTE__" in views_source
+        assert "0.9375rem" not in views_source
+
 
 class TestTokenSeparation:
     """The token set is disjoint from the status vocabulary, and ordered."""
