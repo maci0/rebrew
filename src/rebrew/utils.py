@@ -2318,6 +2318,20 @@ def _maybe_cp932_nec(data: bytes) -> str | None:
     return "cp932" if _NEC_SPECIAL_RE.search(decoded932) else None
 
 
+def _decodes_strictly(data: bytes, encoding: str) -> bool:
+    """True when *data* decodes strictly under *encoding*."""
+    try:
+        data.decode(encoding)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+#: Bytes undefined in CP1252: a file holding one cannot decode as cp1252,
+#: so the latin-1 fallback is the only strict decode left for it.
+_CP1252_UNDEFINED = re.compile(rb"[\x81\x8d\x8f\x90\x9d]")
+
+
 def detect_source_encoding(data: bytes) -> str:
     """Return the encoding *data* is in: UTF-8 when it decodes cleanly,
     otherwise Shift-JIS, else CP1252, else Latin-1.
@@ -2364,7 +2378,32 @@ def detect_source_encoding(data: bytes) -> str:
         # decode under the detected encoding cannot crash. Decoding the
         # full bytes under that encoding reads the BOM as its legacy
         # glyphs, which encode back to the same BOM bytes on write-back.
-        data = data[len(codecs.BOM_UTF8) :]
+        # The payload-only detection must therefore be re-checked
+        # against the full bytes: EF BB BF is not a valid Shift-JIS
+        # lead sequence, so a Japanese payload detected on the stripped
+        # bytes would still crash a strict decode of the file. Only an
+        # encoding that decodes the full bytes may be returned; cp1252
+        # and latin-1 accept every file whose payload only they accept,
+        # unless an undefined cp1252 byte forces latin-1 below.
+        payload = data[len(codecs.BOM_UTF8) :]
+        for enc in _SOURCE_ENCODINGS:
+            try:
+                decoded = payload.decode(enc)
+            except UnicodeDecodeError:
+                continue
+            if enc == "shift_jis" and not _looks_shift_jis(decoded):
+                continue
+            if enc == "cp1252":
+                nec = _maybe_cp932_nec(payload)
+                if nec is not None:
+                    if _decodes_strictly(data, nec):
+                        return nec
+                    continue
+            if _decodes_strictly(data, enc):
+                return enc
+        if _CP1252_UNDEFINED.search(payload) is None:
+            return "cp1252"
+        return "latin-1"
     for enc in _SOURCE_ENCODINGS:
         try:
             decoded = data.decode(enc)
