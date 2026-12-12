@@ -104,3 +104,42 @@ def test_flag_search_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     source.write_text("changed")
     with pytest.raises(ops.OpsError, match="sha256"):
         ops.flag_search(worker, req)
+
+
+def test_flag_search_selector_limit_counts_nfc(tmp_path: Path) -> None:
+    # The stated 1024-character limit counts NFC code points (the house
+    # within_char_limit unit): NFD at the limit passes the length gate,
+    # one NFC character past it is refused before any manifest work.
+    worker = ops.WorkerConfig(filestore=tmp_path, workspace=tmp_path)
+    nfd = "e\u0301" * 1024
+    assert len(nfd) > 1024
+    at_limit = ops.FlagSearchRequest(
+        "f.c",
+        "0" * 64,
+        1,
+        [],
+        "main",
+        compare_toolchains=True,
+        with_flags=True,
+        tier="quick",
+        toolchains=nfd,
+    )
+    # Past the gate the next refusal is the empty manifest, not length.
+    with pytest.raises(ops.OpsError) as caught:
+        ops.flag_search(worker, at_limit)
+    assert "1024 characters" not in str(caught.value)
+    with pytest.raises(ops.OpsError, match="1024 characters"):
+        ops.flag_search(
+            worker,
+            ops.FlagSearchRequest(
+                "f.c",
+                "0" * 64,
+                1,
+                [],
+                "main",
+                compare_toolchains=True,
+                with_flags=True,
+                tier="quick",
+                toolchains="e\u0301" * 1025,
+            ),
+        )

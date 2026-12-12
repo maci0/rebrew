@@ -18,7 +18,7 @@ from rebrew.cli import (
     print_report,
     require_config,
 )
-lazy from rebrew.utils import read_source_text
+lazy from rebrew.utils import detect_source_encoding, read_source_text
 
 app = typer.Typer(
     help="Manage types, audit contracts, reconcile headers, and check layouts.",
@@ -40,13 +40,24 @@ def collect_evidence(files: list[Path]) -> dict[str, dict[int, int]]:
     Reads ``*.dec.c`` / decompiler-output files via
     ``struct_recover.parse_decomp_for_structs``; named-type evidence only
     (anonymous temporaries cannot validate a declaration).
+
+    Bytes decode with :func:`rebrew.utils.detect_source_encoding`, the
+    same detection every other source reader uses: decompiler output in
+    CP1252 (``Caf\\xe9 *p;``) read as UTF-8 with replacement turned the
+    type name into ``Caf\\ufffd`` and silently lost its evidence.  Names
+    fold to NFC as they merge, so one type spelled NFC in one file and
+    NFD in another (a decomposing volume) is one evidence entry, not
+    two split votes.
     """
+    import unicodedata
+
     from rebrew.c_syntax.struct_recover import majority_width, parse_decomp_for_structs
 
     merged: dict[str, dict[int, dict[int, int]]] = {}
     for path in files:
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            raw = path.read_bytes()
+            text = raw.decode(detect_source_encoding(raw), errors="replace")
         except OSError as exc:
             # Unreadable evidence reads as "no struct evidence found".
             logging.getLogger(__name__).warning("skipping unreadable %s: %s", path, exc)
@@ -57,7 +68,8 @@ def collect_evidence(files: list[Path]) -> dict[str, dict[int, int]]:
             logging.getLogger(__name__).debug("struct parse failed: %s", exc)
             continue
         for name, ent in result.named.items():
-            slots = merged.setdefault(name, {})
+            folded = name if name.isascii() else unicodedata.normalize("NFC", name)
+            slots = merged.setdefault(folded, {})
             for offset, widths in ent.offsets.items():
                 slot = slots.setdefault(offset, {})
                 for width, count in widths.items():
@@ -84,6 +96,8 @@ def check(
     target: str | None = TargetOption,
 ) -> None:
     """Check declared structs against decompiler offset evidence."""
+    import unicodedata
+
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.c_syntax.type_metadata import check_types
     from rebrew.c_syntax.types import check_struct, parse_structs
@@ -110,7 +124,11 @@ def check(
     evidence = collect_evidence(dec_files)
     findings: list[dict[str, Any]] = []
     for name, struct in sorted(declared.items()):
-        ev = evidence.get(name)
+        # Evidence keys are NFC (collect_evidence); a declaration read from
+        # an NFD source must still find its evidence.
+        ev = evidence.get(name) or evidence.get(
+            name if name.isascii() else unicodedata.normalize("NFC", name)
+        )
         if not ev:
             continue
         for finding in check_struct(struct, ev, known_structs=declared):

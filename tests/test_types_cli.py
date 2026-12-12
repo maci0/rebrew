@@ -17,6 +17,20 @@ class TestCollectEvidence:
         b.write_text("PlayerInfo *q;\nq->field_0 = 1;\n")
         assert collect_evidence([a, b]) == {"PlayerInfo": {0: 4, 8: 4}}
 
+    def test_cp1252_evidence_name_survives(self, tmp_path: Path) -> None:
+        # CP1252 bytes read as UTF-8/replace turned the type name into
+        # Caf + U+FFFD; detection must keep the declared struct's name.
+        dec = tmp_path / "a.dec.c"
+        dec.write_bytes("Café *p;\np->field_0 = 1;\n".encode("cp1252"))
+        assert collect_evidence([dec]) == {"Café": {0: 4}}
+
+    def test_nfc_and_nfd_spellings_merge(self, tmp_path: Path) -> None:
+        a = tmp_path / "a.dec.c"
+        a.write_text("Caf\u00e9 *p;\np->field_0 = 1;\n", encoding="utf-8")
+        b = tmp_path / "b.dec.c"
+        b.write_text("Cafe\u0301 *p;\np->field_0 = 1;\np->field_4 = 1;\n", encoding="utf-8")
+        assert collect_evidence([a, b]) == {"Caf\u00e9": {0: 4, 4: 4}}
+
     def test_missing_file_skipped(self, tmp_path: Path) -> None:
         assert collect_evidence([tmp_path / "nope.dec.c"]) == {}
 

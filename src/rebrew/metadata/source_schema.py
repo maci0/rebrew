@@ -34,7 +34,11 @@ def validate_identity_file(value: str) -> str:
     # Parse path components only when the spelling could contain a parent segment.
     if ".." in normalised and ".." in PurePosixPath(normalised).parts:
         raise ValueError(f"file {value!r} must not escape the project with '..'")
-    return text
+    # Return the POSIX spelling the checks above used: a Windows ``dir\file.c``
+    # otherwise stored as a second identity beside ``identity_file``'s
+    # ``dir/file.c`` for the same source (``stored_file_matches`` already
+    # compares separator-insensitively; the stored form now matches it).
+    return normalised
 
 
 _HEX_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")

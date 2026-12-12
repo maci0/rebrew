@@ -895,8 +895,11 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
         raise invalid_request("toolchain selection requires a toolchain comparison")
     if req.compare_toolchains and not req.with_flags and req.tier != "targeted":
         raise invalid_request("tier requires flag search during toolchain comparison")
+    from rebrew.utils import within_char_limit
+
     if any(
-        len(value) > 1024 or "\x00" in value for value in (req.toolchains, req.exclude_toolchains)
+        not within_char_limit(value, 1024) or "\x00" in value
+        for value in (req.toolchains, req.exclude_toolchains)
     ):
         raise invalid_request("toolchain selectors must be at most 1024 characters")
 

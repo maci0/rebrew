@@ -1801,6 +1801,11 @@ class TestIdentityFileValidator:
         assert validate_identity_file("src/server/a.c") == "src/server/a.c"
         assert validate_identity_file("") == ""
 
+    def test_windows_separator_normalizes_to_posix_identity(self) -> None:
+        from rebrew.metadata.functions import validate_identity_file
+
+        assert validate_identity_file("dir\\file.c") == "dir/file.c"
+
     def test_nfd_spelling_normalizes_to_nfc_identity(self) -> None:
         from rebrew.metadata.functions import identity_file, validate_identity_file
 
