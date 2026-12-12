@@ -1339,7 +1339,9 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     )
 
     try:
-        skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
+        skipped_binaries, skipped_sync, skipped_ga, skipped_sources = uncarried_backup_references(
+            root
+        )
     except MetadataStorageError as exc:
         return CheckResult(
             name="Backup readiness",
@@ -1385,6 +1387,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                     "checkpoints are not carried by any metadata backup — back it up separately."
                     for p in skipped_ga
                 ),
+                *(
+                    f"Source tree {p} is not carried by the metadata backup bundle "
+                    "— the bundle alone does not recover the project; back it up separately."
+                    for p in skipped_sources
+                ),
             ]
         )
         message = "PostgreSQL backend has no rebrew-side backup command" + snapshot_note
@@ -1396,8 +1403,8 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             message=message,
             fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
             "the project-file copy is a manual tree copy, not `rebrew metadata backup`. "
-            "Back up the target binary and any out-of-tree BinSync state separately "
-            "(see docs/METADATA.md#backup-and-restore).",
+            "Back up the target binary, any out-of-tree BinSync state and the "
+            "source trees separately (see docs/METADATA.md#backup-and-restore).",
         )
 
     def _extras_count() -> int:
@@ -1472,6 +1479,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 "(absolute or parent-relative output_dir; ga_runs checkpoints "
                 "would be lost) — back it up separately."
                 for p in skipped_ga
+            ),
+            *(
+                f"Source tree {p} is not carried by the backup bundle "
+                "— the bundle alone does not recover the project; back it up separately."
+                for p in skipped_sources
             ),
         ]
     )

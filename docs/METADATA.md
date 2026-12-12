@@ -372,7 +372,9 @@ and `--collect-pairs` corpora, whose append-only readers skip malformed lines: a
 crash-torn tail rides along with a warning.
 
 Back up source trees separately: the backup command does not walk C or Pascal
-source directories. TOML and SQLite bundles include `rebrew-project.toml`;
+source directories, and `rebrew doctor`'s Backup readiness check warns while a
+configured source tree exists only in-tree (even with a fresh receipt): the
+bundle alone does not recover the project. TOML and SQLite bundles include `rebrew-project.toml`;
 restore parses and installs it before recovering configured reference binaries
 and BinSync state. A SQLite bundle without it needs a separately saved matching
 config and manual recovery of those binary/state files. A complete recovery set

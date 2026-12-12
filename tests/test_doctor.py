@@ -1231,10 +1231,15 @@ class TestBackupReadiness:
         assert result.status == WARN, result.message
         assert "not the active 'sqlite' backend" in result.message
 
-    def test_recent_receipt_restores_pass(self, tmp_path: Path) -> None:
+    def test_source_tree_uncarried_warns_even_with_fresh_receipt(self, tmp_path: Path) -> None:
+        # The bundle never carries C sources: a fresh receipt must not
+        # pass a project whose canonical sources exist only in-tree.
         import json
         import time
 
+        src = tmp_path / "src" / "game.c"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("int x;\n", encoding="utf-8")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         receipt = tmp_path / ".rebrew" / "backup-receipt.json"
         receipt.parent.mkdir(parents=True, exist_ok=True)
@@ -1243,6 +1248,25 @@ class TestBackupReadiness:
             encoding="utf-8",
         )
         result = check_backup_readiness(self._cfg(tmp_path))
+        assert result.status == WARN, result.message
+        assert "Source tree src is not carried" in result.message, result.message
+        assert "bundle alone does not recover" in result.message
+
+    def test_recent_receipt_restores_pass(self, tmp_path: Path) -> None:
+        import json
+        import time
+
+        # No source tree exists, so nothing canonical is lost unbacked.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps({"backend": "toml", "files": 2, "recorded_at_ns": time.time_ns()}),
+            encoding="utf-8",
+        )
+        cfg = self._cfg(tmp_path)
+        (tmp_path / "src").rmdir()
+        result = check_backup_readiness(cfg)
         assert result.status == OK, result.message
         assert "Last backup recorded" in result.message
 

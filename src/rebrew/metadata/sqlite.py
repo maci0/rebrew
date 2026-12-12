@@ -3379,23 +3379,55 @@ def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
     return (rel,) if (root / rel).is_dir() else ()
 
 
+def _configured_source_relpaths(root: Path) -> list[Path]:
+    """Configured source-tree paths: ``reversed_dir`` per target, ``shared_dir``.
+
+    Defaults mirror config resolution (``src/<target>``, ``src/shared``); an
+    explicit empty ``shared_dir`` disables it. Absolute or ``..``-carrying
+    entries are kept as configured so callers can name them uncarried.
+    """
+    config = root / _PROJECT_CONFIG_NAME
+    raw: Any = {}
+    if config.is_file():
+        raw = _read_project_config(config)
+    project = raw.get("project") if isinstance(raw, dict) else None
+    shared = project.get("shared_dir", "src/shared") if isinstance(project, dict) else "src/shared"
+    targets = raw.get("targets") if isinstance(raw, dict) else None
+    rels: list[Path] = []
+    if isinstance(targets, dict):
+        for name, table in targets.items():
+            entry = table.get("reversed_dir") if isinstance(table, dict) else None
+            text = entry.strip() if isinstance(entry, str) and entry.strip() else f"src/{name}"
+            rel = Path(text)
+            if rel not in rels:
+                rels.append(rel)
+    if isinstance(shared, str) and shared.strip():
+        rel = Path(shared.strip())
+        if rel not in rels:
+            rels.append(rel)
+    return rels
+
+
 def uncarried_backup_references(
     root: Path,
-) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[Path, ...]]:
+) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[Path, ...], tuple[Path, ...]]:
     """Configured reference paths a metadata backup bundle does not carry.
 
     Only project-relative, ``..``-free paths that exist are carried
     (:func:`_config_relpaths`); an absolute or parent-relative target
     binary or BinSync state dir is skipped silently. ``rebrew doctor``
     names those here so the gap is visible before the tree is lost.
-    Returns ``(binaries, binsync_dirs, ga_output_dirs)`` as configured;
-    an uncarried ``[project].output_dir`` (GA checkpoints under it) is
-    the third tuple, kept distinct from BinSync dirs so doctor can
-    label each gap accurately.
+    Returns ``(binaries, binsync_dirs, ga_output_dirs, source_dirs)`` as
+    configured; an uncarried ``[project].output_dir`` (GA checkpoints
+    under it) is the third tuple, kept distinct from BinSync dirs so
+    doctor can label each gap accurately. Source trees
+    (``reversed_dir``/``shared_dir``) never ride a bundle; those that
+    exist are the fourth tuple — the canonical C sources a restore
+    cannot regenerate.
     """
     config = root / _PROJECT_CONFIG_NAME
     if not config.is_file():
-        return (), (), ()
+        return (), (), (), ()
     try:
         raw = _read_project_config(config)
     except (ValueError, OSError) as exc:
@@ -3420,7 +3452,7 @@ def uncarried_backup_references(
             ga_skipped.append(Path(output_entry.strip()))
     targets = raw.get("targets")
     if not isinstance(targets, dict):
-        return (), (), tuple(ga_skipped)
+        return (), (), tuple(ga_skipped), ()
     carried_binary = set(_config_relpaths(root, "binary", want_dir=False))
     carried_sync = set(_config_relpaths(root, "binsync_state_dir", want_dir=True))
     binaries: list[Path] = []
@@ -3438,7 +3470,13 @@ def uncarried_backup_references(
             rel = Path(entry.strip())
             if rel not in carried and (root / rel).exists() and rel not in found:
                 found.append(rel)
-    return tuple(binaries), tuple(sync_dirs), tuple(ga_skipped)
+    # Source trees never ride a bundle, in-tree or not. Name the ones that
+    # exist (``root / rel``), so doctor can say the bundle alone is not a
+    # recovery set; a missing tree has nothing to lose.
+    source_skipped = tuple(
+        rel for rel in _configured_source_relpaths(root) if (root / rel).exists()
+    )
+    return tuple(binaries), tuple(sync_dirs), tuple(ga_skipped), source_skipped
 
 
 def _warn_uncarried_backup_references(root: Path) -> None:
@@ -3452,7 +3490,7 @@ def _warn_uncarried_backup_references(root: Path) -> None:
     tree is lost.
     """
     try:
-        binaries, sync_dirs, ga_dirs = uncarried_backup_references(root)
+        binaries, sync_dirs, ga_dirs, source_dirs = uncarried_backup_references(root)
     except MetadataStorageError as exc:
         # Never fail (see docstring): the unreadable config is logged above
         # and backup's required paths raise before publishing.
@@ -3475,6 +3513,12 @@ def _warn_uncarried_backup_references(root: Path) -> None:
             "%s: GA output_dir is not carried by this backup bundle "
             "(absolute or parent-relative output_dir) — its ga_runs checkpoints "
             "would be lost; back it up separately",
+            path,
+        )
+    for path in source_dirs:
+        logger.warning(
+            "%s: source tree is not carried by this backup bundle "
+            "— the bundle alone does not recover the project; back the sources up separately",
             path,
         )
 
