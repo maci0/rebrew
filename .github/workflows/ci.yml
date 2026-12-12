@@ -748,13 +748,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make gen-fixtures-check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make gen-fixtures-check || _rc=$?
+          printf 'gen-fixtures-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/test-steps.tsv
+          printf 'gen-fixtures-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Idempotency sweep (read-only commands and the write commands, run twice)
         if: matrix.python-version == '3.15.2'
         shell: bash
         run: |
           set -euo pipefail
-          make idempotency-check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make idempotency-check || _rc=$?
+          printf 'idempotency-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/test-steps.tsv
+          printf 'idempotency-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
+      - name: Upload test step timings
+        # Fixture-freshness / idempotency kept no time record: a growing
+        # sweep read only as a longer job. Separate upload so a missing
+        # record there cannot ride a present coverage record.
+        if: ${{ always() && matrix.python-version == '3.15.2' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-step-timings
+          path: build/ci-timings/test-steps.tsv
+          if-no-files-found: warn
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
 
   # Import every Rebrew module and check that `rebrew ops serve` answers on
   # Linux, macOS and Windows. The full test job runs on Linux.
@@ -1062,7 +1085,27 @@ jobs:
             "clang-tidy-check and c-compile-cost (see Lint job)"
           echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check"
           echo "(lint job runs each once; make all owns them)"
-          make check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make check || _rc=$?
+          printf 'pre-commit-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/pre-commit-steps.tsv
+          printf 'pre-commit-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
+      - name: Upload pre-commit step timings
+        # Like the lint job's record: a growing hook (shellcheck,
+        # yamllint, biome, skills validate) otherwise reads only as a
+        # longer job with no step named. `always()` keeps failed and
+        # cancelled runs' records; `warn` when cancelled before the
+        # gate ran names no promised check.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pre-commit-step-timings
+          path: build/ci-timings/pre-commit-steps.tsv
+          if-no-files-found: warn
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
 
   # Package build: prove sdist/wheel build from a clean tree, install the wheel
   # (not the editable src tree), and smoke-import. SOURCE_DATE_EPOCH + C/UTC
@@ -1140,9 +1183,12 @@ jobs:
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make build
-          make verify-dist
-          ls -la dist/
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; { make build && make verify-dist && ls -la dist/; } || _rc=$?
+          printf 'package-build\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/package-steps.tsv
+          printf 'package-build: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Verify wheel and sdist reproducibility (second build, other path)
         # `make build-repro` builds a `git archive` copy at another path
         # with different file modes, timezone and locale. The copy has no
@@ -1154,7 +1200,12 @@ jobs:
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          make build-repro
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make build-repro || _rc=$?
+          printf 'package-build-repro\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/package-steps.tsv
+          printf 'package-build-repro: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Install wheel into clean venv and smoke-import
         # Use the contributor recipe to install the existing wheel in dist/
         # with runtime dependencies from uv.lock. The `require-dist` check
@@ -1259,6 +1310,20 @@ jobs:
           # without overwrite; the attest steps above re-run first.
           overwrite: true
           retention-days: 14
+      - name: Upload package step timings
+        # The five build cycles kept no time record: a growing build
+        # or repro step read only as a longer job with no step named.
+        # Separate upload so a missing timing record cannot ride the
+        # present dist/ artifacts above.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-step-timings
+          path: build/ci-timings/package-steps.tsv
+          if-no-files-found: warn
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
 
   # Contract smoke: CLI surfaces for the high-value gates documented in docs/CI.md.
   # These do not require a target binary: only that the options exist and help text
@@ -1303,7 +1368,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make cli-contract
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make cli-contract || _rc=$?
+          printf 'cli-contract\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/cli-steps.tsv
+          printf 'cli-contract: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Skills sync check
         # test_skills_sync.py runs in the test job's full suite, but its
         # dedicated junit-skills.xml record (per-test times from
@@ -1333,6 +1403,18 @@ jobs:
           echo "SKIPPED-skills-sync: install did not succeed"
           echo "(outcome=${INSTALL_OUTCOME}); gen-skills-check and"
           echo "junit-skills.xml were not produced in this job"
+      - name: Upload cli-contract step timings
+        # The contract step kept no time record beside its junit record:
+        # a growing help/import check read only as a longer job.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-step-timings
+          path: build/ci-timings/cli-steps.tsv
+          if-no-files-found: warn
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
       - name: Upload per-test timings (cli-contract)
         # junit-clispec.xml is per-test times; without this upload it died
         # with the runner and a growing clispec test was invisible.

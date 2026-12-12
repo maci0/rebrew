@@ -5401,6 +5401,12 @@ class TestCiPins:
         # triggered no hook for it.
         assert re.match(biome_files, "tests/sub/dashboard_dom.mjs"), biome_files
         assert re.match(biome_files, "src/rebrew/coverage/nested/dashboard_x.mjs"), biome_files
+        # Plain-named shipped .mjs (no dashboard_ prefix): biome.json
+        # may gain a third shipped script without the prefix, and its
+        # edit must trigger the hook instead of passing locally
+        # untouched while CI's --all-files run lints it.
+        assert re.match(biome_files, "src/rebrew/coverage/plain_script.mjs"), biome_files
+        assert re.match(biome_files, "src/rebrew/other/tool.mjs"), biome_files
         # dashboard.py renders both shipped scripts into the wire copy
         # (placeholder/hash replacement in dashboard_assets.py, injected
         # into the shell here), so an edit weakening that rendering must
@@ -7326,6 +7332,45 @@ unshare() {
         assert "name: lint-step-timings" in lint_job
         assert "if: ${{ always() }}" in lint_job
         assert "build/ci-timings/lint-steps.tsv" in lint_job
+
+    def test_gate_jobs_keep_per_step_timings(self) -> None:
+        """Pre-commit, test-tail, package and cli-contract gates keep times.
+
+        The lint job, coverage shards and platforms kept records, but
+        ``make check`` (the whole pre-commit suite), the fixture /
+        idempotency tail of the test job, the package job's five
+        build cycles and the cli-contract step recorded no seconds:
+        a growing hook, sweep or build read only as a longer job
+        with no step named. Each now appends seconds+exit to a
+        ``build/ci-timings/*.tsv`` and uploads it under ``always()``,
+        timing only (a failed gate still exits nonzero after its
+        record line, same posture as the lint steps).
+        """
+        ci = _ci_yml_text()
+        for step_tsv in (
+            "pre-commit-steps.tsv",
+            "test-steps.tsv",
+            "package-steps.tsv",
+            "cli-steps.tsv",
+        ):
+            assert step_tsv in ci, step_tsv
+        for record_name in (
+            "name: pre-commit-step-timings",
+            "name: test-step-timings",
+            "name: package-step-timings",
+            "name: cli-step-timings",
+        ):
+            assert record_name in ci, record_name
+        assert "printf 'pre-commit-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'gen-fixtures-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'idempotency-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'package-build\\t%s\\t%s\\n'" in ci
+        assert "printf 'package-build-repro\\t%s\\t%s\\n'" in ci
+        assert "printf 'cli-contract\\t%s\\t%s\\n'" in ci
+        # Package build must still verify dist and list it: the timed
+        # block wraps all three commands (an `exit` before them would
+        # silently drop the verify).
+        assert "_rc=0; { make build && make verify-dist && ls -la dist/; } || _rc=$?" in ci
 
     def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
         """Copy-paste ``uv run`` lines execute on the interpreter CI runs.

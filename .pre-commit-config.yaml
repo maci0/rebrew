@@ -454,6 +454,11 @@ repos:
       # and hash replacement in dashboard_assets.py, injected into the
       # shell here), so an edit weakening that rendering must re-run
       # the same check instead of passing the commit stage untouched.
+      # Plain src/**/*.mjs (not dashboard_*): biome.json's includes are
+      # a fixed pair today, but a third shipped script named without
+      # the dashboard_ prefix must trigger this hook too -- the
+      # selector otherwise matched only dashboard_*.mjs under src/,
+      # so a plain-named shipped script's edit ran no local hook.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
@@ -469,7 +474,7 @@ repos:
         # its subtree in CI while the root-only pattern triggered no
         # hook. The hook still runs the root `biome check` (biome.json
         # includes selects the set); the nested edit is the trigger.
-        files: ^(Makefile|tests/([^/]+/)*dashboard_[^/]+\.mjs|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/([^/]+/)*dashboard_[^/]+\.mjs)$
+        files: ^(Makefile|tests/([^/]+/)*dashboard_[^/]+\.mjs|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/([^/]+/)*[^/]+\.mjs|src/.*\.mjs)$
 
       - id: ty
         name: ty type check
