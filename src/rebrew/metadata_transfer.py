@@ -87,9 +87,9 @@ def _invalidate_store_reads(path: Path) -> None:
 
             clear_source_read_cache()
         case "rebrew-data.toml":
-            from rebrew.metadata.data import _invalidate_data_cache
+            from rebrew.metadata.data import invalidate_data_cache_for
 
-            _invalidate_data_cache(path)
+            invalidate_data_cache_for(path)
 
 
 def reconcile_metadata(cfg: ProjectConfig, *, dry_run: bool = False) -> dict[str, Any]:

@@ -102,8 +102,8 @@ def clear_data_index() -> None:
         _DATA_FILE_INDEX_OWNER.clear()
 
 
-def _invalidate_data_cache(path: Path) -> None:
-    """Drop the cached parse for *path* (resolved) after a write."""
+def invalidate_data_cache_for(path: Path) -> None:
+    """Drop the cached parse for *path* (resolved) after a direct store write."""
     pop_metadata_doc_cache(_data_metadata_cache, path.resolve())
     with _DATA_FILE_INDEX_LOCK:
         _DATA_FILE_INDEX.clear()
@@ -114,7 +114,7 @@ def _save_data_doc(path: Path, doc: Any) -> None:
     """Stamp format, write *doc* to *path*, and invalidate the in-process cache."""
     stamp_format(doc)
     metadata_store(path).write(doc, "metadata")
-    _invalidate_data_cache(path)
+    invalidate_data_cache_for(path)
 
 
 def data_file_index(
@@ -338,6 +338,7 @@ __all__ = [
     "data_status_bucket",
     "delete_data_entries_batch",
     "get_data_entry",
+    "invalidate_data_cache_for",
     "iter_data_symbols",
     "load_data_document",
     "load_data_metadata",
@@ -1300,4 +1301,4 @@ def save_data_metadata(
         if current != expected_hash:
             raise ValueError(f"{path} changed since its rows were reviewed")
         metadata_store(path).write(doc, "metadata")
-        _invalidate_data_cache(path)
+        invalidate_data_cache_for(path)
