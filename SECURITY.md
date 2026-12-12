@@ -640,9 +640,25 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `patch`) (commit 7237d6bde); container callers pass `--` before the
   image/target, `make -q` gets `--` before its objects, and `ToolchainSpec`
   in `src/rebrew/compiler/toolchain_spec.py` refuses a dash-leading
-  toolchain image. `pe_runner_name` in `src/rebrew/config/env.py`
-  recognizes `wine.exe` / backslash-spelled runner names at every
-  recognition site.
+  toolchain image.
+  `pe_runner_name` in `src/rebrew/config/env.py` recognizes `wine.exe` /
+  backslash-spelled runner names at every recognition site. Dash-leading
+  binary text is refused at the ghidra-cli translator (`_op_to_args` in
+  `src/rebrew/ghidra/cli_backend.py` returns `None`, counted as an op
+  error, for a dash-led create-label label, set-comment comment,
+  set-bookmark text, or parse-c-structure definition; commit 583430851),
+  and a dash-led relative source name reaches clang via `argv_operand`
+  in `_clang_ast` (`src/rebrew/source/dead_casts.py`), so a crafted
+  symbol/comment cannot be parsed as a ghidra-cli option.
+- **Tracked-resource cleanup registered before publish.** Compile-cache
+  backends (`src/rebrew/compiler/cache.py`), DOSBox sandboxes
+  (`src/rebrew/compiler/dosbox.py`), rizin project dirs
+  (`src/rebrew/decompiler.py`) and batch-compiled-object dirs
+  (`src/rebrew/compiler/compile.py`) arm their `atexit` cleanup before
+  publishing into the in-process registry (commit 7072749f9), so a failed
+  registration during interpreter shutdown unwinds the candidate instead
+  of stranding it with no reaper; the batch site logs a warning, leaves
+  its flag clear to retry, and relies on its capped overflow drain.
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves
   paths against the operator's base and refuses inputs outside it,
   including symlink escapes. `--apply` enables writes to the project.
