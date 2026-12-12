@@ -1,0 +1,3 @@
+{"matched": true, "symbol": "_alpha", "cflags": "/O2 /Gd", "size": 16, "source_file": "src/alpha.c", "target": "SERVER", "score": 0.0, "solved_at": "2026-01-01T00:00:00+00:00", "generations": 3, "mutations": ["mut_a"], "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"matched": true, "symbol": "_beta", "cflags": "/Od", "size": 32, "source_file": "src/beta.c", "target": "SERVER", "score": 1.5, "solved_at": "2026-01-02T00:00:00+00:00", "generations": 7, "mutations": [], "source_sha": ""}
+{"matched": false, "symbol": "_alpha", "cflags": "/O2", "size": 16, "source_file": "src/alpha.c", "target": "SERVER"}

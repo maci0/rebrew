@@ -15,6 +15,10 @@ records, and raw log bytes, and assert:
 * the newest win per ``(target, symbol)`` wins, and a win written through
   ``record_ga_run`` reads back unchanged (pair assertion across the
   persistence boundary).
+
+The Atheris (libFuzzer) entry point sharing the loader invariants below
+is ``tests/fuzz_ga_runs_log.py``; its seed corpus is
+``tests/fixtures/ga_runs/ga_runs.jsonl``.
 """
 
 from __future__ import annotations
@@ -25,10 +29,11 @@ import json
 import math
 import os
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 lazy from pathlib import Path
 
 import pytest
+from fuzz_harness import load_run_one_input
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -36,6 +41,11 @@ from rebrew.matcher.solutions import (
     _entry_from_record,
     load_solutions_file,
 )
+
+if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
+    from fuzz_ga_runs_log import run_one_input as _ga_run_one_input
+else:
+    _ga_run_one_input = load_run_one_input("fuzz_ga_runs_log")
 
 _MAX_EXAMPLES = 100
 
@@ -356,6 +366,16 @@ def test_arbitrary_log_bytes_never_raise(ga_fuzz_dir: Path, data: bytes) -> None
     assert isinstance(entries, list)
     for entry in entries:
         _assert_well_typed(entry)
+    # The Atheris twin (fuzz_ga_runs_log) drives this same shape through
+    # run_one_input; keep the twin collected so harness drift fails here.
+    _ga_run_one_input(data)
+
+
+def test_ga_runs_seed_corpus_passes() -> None:
+    """The committed ga_runs seed runs clean through the Atheris harness."""
+    seed = Path(__file__).parent / "fixtures" / "ga_runs" / "ga_runs.jsonl"
+    assert seed.is_file()
+    _ga_run_one_input(seed.read_bytes())
 
 
 def test_planted_win_survives_malformed_lines(ga_fuzz_dir: Path) -> None:

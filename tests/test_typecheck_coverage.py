@@ -123,6 +123,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_property_float_const.py",
         "test_asset_pipeline.py",
         "test_property_ne_segment_loader.py",
+        "test_property_binsync_state.py",
         "test_property_recompile_discovery.py",
         "test_property_source_encoding.py",
         "test_property_vendor_manifest.py",

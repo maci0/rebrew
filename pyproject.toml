@@ -502,6 +502,7 @@ ignore = ["E501"]
 "tests/fuzz_binary_imports.py" = ["PTH108"]
 "tests/fuzz_binary_loader.py" = ["PT017"]
 "tests/fuzz_binsync_serial.py" = ["PTH108"]
+"tests/fuzz_binsync_state.py" = ["PTH108"]
 "tests/fuzz_coverage_toml.py" = ["PT017"]
 "tests/fuzz_flirt_pat.py" = ["PTH108"]
 "tests/fuzz_layout_meta.py" = ["PT017"]
@@ -648,6 +649,7 @@ ignore = ["E501"]
 "tests/test_progress_svg.py" = ["PT006"]
 "tests/test_property_arch_coff.py" = ["PTH108"]
 "tests/test_property_binsync_serial.py" = ["PTH108"]
+"tests/test_property_binsync_state.py" = ["PTH108"]
 "tests/test_property_data_layout_literals.py" = ["PT017"]
 "tests/test_property_metadata_doc.py" = ["PT006"]
 "tests/test_property_ne_analysis.py" = ["PT019"]
@@ -1410,6 +1412,8 @@ include = [
     "tests/fuzz_flirt_sig.py",
     "tests/fuzz_binary_loader.py",
     "tests/fuzz_pascal_syntax.py",
+    "tests/fuzz_binsync_state.py",
+    "tests/fuzz_ga_runs_log.py",
     "tests/test_property_resource.py",
     "tests/test_property_skills.py",
     "tests/test_property_flirt_sig.py",
@@ -1451,6 +1455,7 @@ include = [
     "tests/test_inventory_repair.py",
     "tests/test_metadata_carry.py",
     "tests/test_property_binsync_serial.py",
+    "tests/test_property_binsync_state.py",
     "tests/test_property_data_metadata.py",
     "tests/test_property_ne_analysis_fuzz.py",
     "tests/test_property_pe_image.py",
