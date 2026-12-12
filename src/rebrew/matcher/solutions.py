@@ -643,6 +643,14 @@ _TAIL_ALIGN_BYTES = 64 * 1024
 _LOSS_RECORD_RETENTION = 20_000
 _PRUNE_MIN_BYTES = 4 * _TAIL_READ_BYTES
 
+#: Pruned losses keep a tombstone run-key in this sidecar so a replayed
+#: batch stays dropped after its record was pruned; without it, replaying
+#: a pruned loss re-appends it (and evicts a newer loss). Bounded at the
+#: same retention as live losses: oldest tombstones roll off first, same
+#: accepted horizon as live-record replay. One key per line.
+_TOMBSTONE_FILE = "ga_runs.pruned-keys"
+_TOMBSTONE_RETENTION = 20_000
+
 
 def _run_key(record: dict[str, Any]) -> str:
     """Identity of the run a record describes, clock fields aside.
@@ -849,7 +857,7 @@ def record_ga_run(
     rec_symbol = str(record["symbol"])
     rec_matched = bool(record["matched"])
     with _ga_runs_append_lock(p):
-        if _record_present(p, key, rec_target, rec_symbol, rec_matched):
+        if key in _pruned_keys(p) or _record_present(p, key, rec_target, rec_symbol, rec_matched):
             return p
         _append_durable(p, line)
         _prune_loss_records(p)
@@ -902,6 +910,31 @@ def _append_durable(path: Path, line: str) -> None:
                 os.close(dir_fd)
 
 
+def _tombstone_path(path: Path) -> Path:
+    return path.with_name(_TOMBSTONE_FILE)
+
+
+def _pruned_keys(path: Path) -> set[str]:
+    try:
+        return set(_tombstone_path(path).read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return set()
+
+
+def _record_pruned_keys(path: Path, keys: list[str]) -> None:
+    """Append pruned run-keys to the tombstone sidecar, bounded at retention."""
+    try:
+        existing = _tombstone_path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        existing = []
+    merged = [*existing, *keys][-_TOMBSTONE_RETENTION:]
+    body = "".join(f"{k}\n" for k in merged)
+    try:
+        atomic_write_bytes(_tombstone_path(path), body.encode("utf-8"))
+    except OSError:
+        log.warning("Cannot write GA pruned-key tombstones for %s", path, exc_info=True)
+
+
 def _prune_loss_records(path: Path) -> None:
     """Drop all but the newest ``_LOSS_RECORD_RETENTION`` non-winning records.
 
@@ -942,6 +975,19 @@ def _prune_loss_records(path: Path) -> None:
     kept = [raw for raw, keep_now in zip(raw_lines, reversed(keep), strict=True) if keep_now]
     if len(kept) == len(raw_lines):
         return
+    # Tombstone pruned losses before the rewrite publishes: a crash between
+    # the two leaves a dropped replay (safe) over a duplicated record.
+    pruned_keys: list[str] = []
+    for raw_bytes, keep_now in zip(raw_lines, reversed(keep), strict=True):
+        if keep_now:
+            continue
+        parsed_pruned: Any = None
+        with contextlib.suppress(ValueError):
+            parsed_pruned = msgspec.json.decode(raw_bytes.strip())
+        if isinstance(parsed_pruned, dict):
+            pruned_keys.append(_run_key(parsed_pruned))
+    if pruned_keys:
+        _record_pruned_keys(path, pruned_keys)
     # Shared atomic replace, not ``write_text`` + ``os.replace``: this
     # republishes the whole log, wins included (no other copy), and a bare
     # replace leaves blocks in page cache, so a power cut can publish an empty

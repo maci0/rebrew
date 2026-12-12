@@ -851,6 +851,9 @@ class TestGaRunHistory:
 
         def _spy(path: Path, data: bytes) -> None:
             seen.append(Path(path))
+            if Path(path) == solutions_module._tombstone_path(Path(path)):
+                real_atomic_replace(path, data)
+                return
             # The prune's whole point is a rewrite, so this must actually run.
             # Truthiness alone accepts any non-empty garbage; the rewrite must
             # still carry the win that later loaders must keep.
@@ -920,6 +923,23 @@ class TestGaRunHistory:
         log_path.write_bytes(log_path.read_bytes() + bad)
         record_ga_run(project_root, target="SERVER", va=0x9000, symbol="_later", matched=False)
         assert bad in log_path.read_bytes()
+
+    def test_replay_of_pruned_loss_stays_dropped(
+        self, project_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A loss pruned past retention keeps its run-key tombstone.
+
+        Replaying the pruned loss must not re-append it (which would
+        also evict the newest retained loss on the next prune)."""
+        monkeypatch.setattr(solutions_module, "_PRUNE_MIN_BYTES", 1)
+        monkeypatch.setattr(solutions_module, "_LOSS_RECORD_RETENTION", 1)
+        for symbol in ("_a", "_b", "_c"):
+            record_ga_run(project_root, target="T", va=0x1000, symbol=symbol, matched=False)
+        log_path = project_root / ".rebrew" / "ga_runs.jsonl"
+        assert solutions_module._tombstone_path(log_path).exists()
+        record_ga_run(project_root, target="T", va=0x1000, symbol="_a", matched=False)
+        records = load_ga_runs(project_root)
+        assert [row["symbol"] for row in records] == ["_c"]
 
 
 class TestLoadSolutionsFile:

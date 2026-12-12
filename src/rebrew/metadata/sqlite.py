@@ -2169,6 +2169,7 @@ def backup_receipt_bundle(root: Path) -> Path | None:
 #: 0600 mode from ``rebrew.decompme.record_upload``: a 0444 backup exposes tokens and blocks the
 #: next in-place update.
 _GA_RUNS_REL = Path(".rebrew") / "ga_runs.jsonl"
+_GA_PRUNED_KEYS_REL = Path(".rebrew") / "ga_runs.pruned-keys"
 _SYNC_DIR_REL = Path(".rebrew") / "sync"
 _UPLOADS_REL = Path(".rebrew") / "decompme-uploads.json"
 _VERIFY_CACHE_REL = Path(".rebrew") / "verify_cache.toml"
@@ -2932,6 +2933,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
         ga_runs = base / _GA_RUNS_REL
         if _kept(ga_runs):
             _add_source(ga_runs)
+        pruned_keys = base / _GA_PRUNED_KEYS_REL
+        if _kept(pruned_keys):
+            _add_source(pruned_keys)
         rebrew_dir_root = base / ".rebrew"
         if rebrew_dir_root.is_dir():
             # ``--collect-pairs`` corpora sit under ``.rebrew/`` (``--collect-pairs
