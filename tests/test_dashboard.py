@@ -7548,19 +7548,33 @@ class TestStaticBrandAssets:
         # via <img> runs SMIL in a sealed context where the page can neither
         # apply prefers-reduced-motion nor pause it (WCAG 2.2.2). The object
         # stays eager at high priority; every gallery image defers.
-        hero = re.search(r"<object[^>]*espresso\.svg[^>]*>", html)
+        hero = re.search(r"<object[^>]*espresso\.svg[^>]*>(.*?)</object>", html, re.S)
         assert hero and 'fetchpriority="high"' in hero.group(0)
-        assert "<img" not in hero.group(0)
-        eager = [t for t in imgs if 'loading="lazy"' not in t]
+        # <picture>/<source> cannot substitute for <object> content (a picture
+        # without an <img> is inert), so the poster rides as the object's
+        # fallback <img>: shown only when the SVG fails, decorative beside the
+        # object's aria-label. Without JavaScript nothing pauses the object,
+        # so a <noscript> poster (descriptive alt) replaces hero and toggle.
+        assert "<picture" not in html
+        assert 'espresso-poster.png" width="1280" height="720" alt=""' in hero.group(1)
+        assert "<noscript>" in html and 'alt="The Rebrew barista' in html
+        posters = [t for t in imgs if "espresso-poster" in t]
+        gallery = [t for t in imgs if "espresso-poster" not in t]
+        assert len(posters) == 2
+        eager = [t for t in gallery if 'loading="lazy"' not in t]
         assert eager == []
-        for tag in imgs:
+        for tag in gallery:
             assert 'decoding="async"' in tag
             assert 'width="' in tag and 'height="' in tag
-        # Motion controls: a real toggle the keyboard and AT can reach, plus
-        # a still-image alternative; reduced-motion users get the poster img
-        # inside the picture fallback once the object is paused by script.
-        assert 'id="espresso-toggle"' in html and 'aria-pressed="' in html
-        assert "Pause animation" in html or "Play animation" in html
+        for tag in posters:
+            assert 'width="' in tag and 'height="' in tag
+        # Motion controls: a real button the keyboard and AT can reach, plus
+        # a still-image alternative. The name flips Pause/Play to state the
+        # next action; no aria-pressed rides along, which would announce the
+        # same flip a second time as a pressed state (WCAG 4.1.2).
+        # prefers-reduced-motion users get the paused first frame via script.
+        assert 'id="espresso-toggle"' in html and "aria-pressed" not in html
+        assert "Pause animation" in html and "Play animation" in html
         assert "prefers-reduced-motion" in html
 
     def test_brand_index_inlined_pngs_are_eight_bit(self) -> None:
