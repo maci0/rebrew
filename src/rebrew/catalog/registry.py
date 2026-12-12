@@ -13,6 +13,7 @@ lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig, arch_byte_order, arch_pointer_size
+lazy from rebrew.utils import try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -162,8 +163,6 @@ def _inventory_row_fields(
     Shared by the full registry walk and the single-VA lookup so both reject
     the same corrupt shapes (float/bool VA or size).
     """
-    from rebrew.utils import try_parse_int
-
     # try_parse_int, not int(): int(0x1000.9) truncates a float VA/size onto a
     # real function's identity, and int(True) invents VA/size 1.
     raw_va = func["va"]

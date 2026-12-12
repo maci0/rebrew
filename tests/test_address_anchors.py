@@ -55,6 +55,16 @@ class TestAddressAnchors:
         with pytest.raises(ValueError, match="full-line ADDRESS"):
             parse_address_anchors(source.replace(module, module + "A"))
 
+    def test_address_comment_body_limit_counts_nfc_code_points(self) -> None:
+        from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS
+
+        prefix, suffix = "ADDRESS: ", " 0x0"
+        # NFD spelling: raw len is twice the NFC count, so a len()-only
+        # fast path would wrongly refuse a body at the NFC limit.
+        module_nfd = "é" * (ADDRESS_COMMENT_BODY_MAX_CHARS - len(prefix) - len(suffix))
+        source = f"// {prefix}{module_nfd}{suffix}\nint entry(void) {{ return 0; }}\n"
+        assert parse_address_anchors(source)
+
     def test_function_under_elifdef_binds(self) -> None:
         """An anchor on a function in an ``#elifdef`` block used to raise 'exactly one declaration'."""
         source = (

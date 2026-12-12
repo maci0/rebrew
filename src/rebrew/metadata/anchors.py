@@ -350,7 +350,8 @@ def _scan_anchor_comments(
         # its character count and is refused as over-long.
         match = (
             pattern.fullmatch(body)
-            if within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS)
+            if (body.isascii() and len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS)
+            or within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS)
             else None
         )
         if match is None and not body.startswith("ADDRESS:"):
@@ -513,7 +514,10 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             body = raw_line[2:].strip()
         else:
             return None
-        if not within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS):
+        if not (
+            (body.isascii() and len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS)
+            or within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS)
+        ):
             return None
         parts = body.split()
         if (
