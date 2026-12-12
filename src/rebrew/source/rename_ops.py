@@ -73,7 +73,7 @@ lazy from rebrew.source.c_rename import (
     redecorated_symbol,
     rewrite,
 )
-lazy from rebrew.source.discovery import iter_sources_and_headers
+lazy from rebrew.source.discovery import fold_suffix, iter_sources_and_headers
 lazy from rebrew.utils import (
     atomic_write_text,
     fold_ident,
@@ -606,7 +606,7 @@ class _Project:
             return self._modules[path]
         import unicodedata
 
-        if path.suffix.lower() == _HEADER_SUFFIX:
+        if fold_suffix(path.suffix) == _HEADER_SUFFIX:
             self._modules[path] = None
             return None
         mods = {preset_module_key(e.module) for e in self.annotations(path) if e.module}
@@ -914,7 +914,7 @@ def plan_function_reference_binding(
     inactive = {
         path
         for path in project.paths
-        if path.suffix.lower() != _HEADER_SUFFIX
+        if fold_suffix(path.suffix) != _HEADER_SUFFIX
         and resolved_path(path) in retired
         and not project.annotations(path)
         and project.stored_file(path) not in retained
@@ -937,7 +937,7 @@ def plan_function_reference_binding(
     ]
     library_identity = (
         row.get("kind") == "LIBRARY"
-        and destination.suffix.lower() == ".h"
+        and fold_suffix(destination.suffix) == ".h"
         and destination.is_file()
         and any(
             e.module == selected.module and e.va == selected.va and e.symbol == row.get("symbol")

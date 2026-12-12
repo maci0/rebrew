@@ -65,8 +65,13 @@ def declare_externs(text: str, names: list[str]) -> tuple[str, list[str]]:
     import bisect
 
     from rebrew.c_syntax.parser import find_extern_variables, mask_msvc_syntax, parse_c_source
+    from rebrew.utils import split_source_lines
 
-    lines = text.splitlines(keepends=True)
+    # ``split_source_lines`` (``\n`` only), not ``str.splitlines``: the latter
+    # also breaks on U+2028/U+2029/NEL/VT/FF inside a C string literal, so a
+    # line index from tree-sitter (``\n`` rows) would splice the new
+    # declaration into the wrong line. Matches the lint source read path.
+    lines = split_source_lines(text, keepends=True)
     tree, raw = parse_c_source(mask_msvc_syntax(text))
     nodes = tree.root_node.children
     # Declaration row spans once (source order): each extern used to rescan

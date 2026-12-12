@@ -21,6 +21,7 @@ lazy from rebrew.metadata.binding_history import retired_binding
 lazy from rebrew.metadata.bindings import function_rows_for_file, source_bindings
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.metadata.storage import metadata_store_paths, metadata_write_lock, snapshot_input
+lazy from rebrew.source.discovery import fold_suffix
 lazy from rebrew.source.rename_ops import FileChange, RenamePlan, SourceEdit, apply_rename_plan
 lazy from rebrew.utils import preset_module_key, read_source_text
 
@@ -48,7 +49,7 @@ def materialize_anchors(
     if not paths or any(
         not path.is_relative_to(resolved_root)
         or not path.is_file()
-        or path.suffix.lower() not in {".c", ".cc", ".cpp", ".cxx"}
+        or fold_suffix(path.suffix) not in {".c", ".cc", ".cpp", ".cxx"}
         for path in paths
     ):
         raise ValueError("select existing C/C++ sources inside the project")

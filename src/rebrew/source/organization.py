@@ -23,7 +23,7 @@ lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
 lazy from rebrew.metadata.storage import input_exists, metadata_store_paths, snapshot_input
 lazy from rebrew.source.c_rename import ParsedSource, c_name_from_symbol
 lazy from rebrew.source.contracts import contract_contexts
-lazy from rebrew.source.discovery import iter_sources, scan_files
+lazy from rebrew.source.discovery import fold_suffix, iter_sources, scan_files
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
@@ -65,7 +65,7 @@ def review_organization(
     if any(
         not path.is_relative_to(root)
         or not path.is_file()
-        or path.suffix.lower() not in {".c", ".cc", ".cpp", ".cxx"}
+        or fold_suffix(path.suffix) not in {".c", ".cc", ".cpp", ".cxx"}
         for path in paths
     ):
         raise ValueError("review existing C/C++ sources inside the project")

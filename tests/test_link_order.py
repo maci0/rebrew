@@ -103,6 +103,15 @@ class TestFindSourcesBlock:
         assert block is not None
         assert block.managed == ["src/b.c", "src/a.c"]
 
+    def test_find_sources_block_folds_nfd_custom_extension(self) -> None:
+        # A macOS (NFD) listed filename must match an NFC configured
+        # extension; plain ``.lower()`` keeps the two spellings distinct.
+        text = "set(SOURCES\n  src/unit.cafe\u0301\n)\nadd_library(t STATIC ${SOURCES})\n"
+        block = find_sources_block(text, {".caf\u00e9"})
+        assert block is not None
+        assert block.managed
+        assert block.managed == ["src/unit.cafe\u0301"]
+
     def test_empty_add_library_not_a_list(self) -> None:
         block = find_sources_block("add_library(server STATIC)\n", {".c"})
         assert block is None

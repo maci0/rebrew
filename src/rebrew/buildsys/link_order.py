@@ -28,7 +28,7 @@ lazy from rebrew.metadata.bindings import (
     iter_source_bindings,
     read_source_bindings,
 )
-lazy from rebrew.source.discovery import iter_sources, source_exts
+lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
 lazy from rebrew.utils import atomic_write_text, preset_module_key, read_source_text
 
 _EPILOG = (
@@ -315,7 +315,7 @@ def _parse_block(
         label = f"{cmd}(...)"
 
     managed_spans = [
-        s for s in spans if s[2].strip('"') and Path(s[2].strip('"')).suffix.lower() in wanted
+        s for s in spans if s[2].strip('"') and fold_suffix(Path(s[2].strip('"')).suffix) in wanted
     ]
     if cmd.lower() != "set" and not managed_spans:
         return None
@@ -529,7 +529,7 @@ def main(
     if not cmake.is_file():
         error_exit(f"{_CMAKE_LISTS} not found: {cmake}", json_mode=json_output)
     text, cmake_encoding = read_source_text(cmake)
-    block = find_sources_block(text, {ext.lower() for ext in source_exts(cfg)})
+    block = find_sources_block(text, {fold_suffix(ext) for ext in source_exts(cfg)})
     if block is None:
         error_exit(
             f"no set(SOURCES ...) or add_library/add_executable source list in {cmake}",

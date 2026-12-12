@@ -36,7 +36,7 @@ lazy from rebrew.metadata.bindings import derive_c_symbol
 lazy from rebrew.metadata.functions import get_entry, identity_file, load_metadata
 lazy from rebrew.metadata.source_provenance import function_definition_hashes
 lazy from rebrew.source.c_rename import ORDINARY_ROLES, ParsedSource, definitions, occurrences
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import fold_suffix, iter_sources
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
@@ -514,7 +514,7 @@ def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
     cmake = cfg.root / "CMakeLists.txt"
     if cmake.is_file():
         text, _ = read_source_text(cmake)
-        block = find_sources_block(text, {ext.lower() for ext in source_exts(cfg)})
+        block = find_sources_block(text, {fold_suffix(ext) for ext in source_exts(cfg)})
         if block is not None and any(names_it(token) for token in block.managed):
             return True
     resolved = resolved_path(path)

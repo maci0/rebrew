@@ -932,7 +932,7 @@ def _collect_hygiene(
 
     with _lane("link-order"):
         from rebrew.buildsys.link_order import find_sources_block, normalize_listed, order_sources
-        from rebrew.source.discovery import source_exts
+        from rebrew.source.discovery import fold_suffix, source_exts
         from rebrew.utils import resolved_path
 
         cmake = cfg.root / "CMakeLists.txt"
@@ -948,7 +948,7 @@ def _collect_hygiene(
                 key = str(resolved_path(p)) if p.is_absolute() else str(resolved_root / p.name)
                 keys[i] = key
                 by_key[key] = rel_display_path(p, cfg.root) if p.is_absolute() else p.name
-            exts = {ext.lower() for ext in source_exts(cfg)}
+            exts = {fold_suffix(ext) for ext in source_exts(cfg)}
             block = find_sources_block(text, exts)
             if block is not None:
                 current = normalize_listed(cfg.root, block.managed, by_key)

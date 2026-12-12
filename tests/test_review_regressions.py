@@ -231,6 +231,15 @@ class TestExternPlacement:
         assert declared == ["g_table"]
         assert rewritten == original.replace("café;", "café; extern char g_table[];", 1)
 
+    def test_unicode_line_separator_in_string_is_not_a_line_break(self) -> None:
+        # str.splitlines also breaks on U+2028/U+2029/NEL/VT/FF, but
+        # tree-sitter rows break only on \n: splicing by splitlines
+        # index would insert before the extern keyword, not).
+        text = 'const char *s = "a\u2028b";\nextern char g;\nint f(void){return 0;}\n'
+        new, declared = declare_externs(text, ["need_decl"])
+        assert declared == ["need_decl"]
+        assert new == text.replace("extern char g;", "extern char g; extern char need_decl[];", 1)
+
     def test_conditional_extern_is_not_an_anchor(self) -> None:
         text = "#if 0\nextern int other;\n#endif\nint f(void) { return 0; }\n"
         with pytest.raises(ValueError, match="extern|empty"):
