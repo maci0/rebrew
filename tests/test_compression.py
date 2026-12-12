@@ -110,6 +110,17 @@ class TestPrecompress:
         assert workers_seen == [1], "pinned process must not spawn host-sized zstd bands"
         assert pinned == serial
 
+    def test_unknown_encoding_is_rejected(self) -> None:
+        """A typo'd wire encoding must raise, not silently return ``None``.
+
+        ``None`` means "does not shrink" to every caller, so a fall-through
+        on an unsupported encoding would be indistinguishable from a
+        successful no-op; the ``else`` branch raising ``ValueError`` is
+        the only guard.
+        """
+        with pytest.raises(ValueError, match="unknown wire encoding"):
+            precompress(b"hello", "deflate")  # type: ignore[arg-type]
+
     def test_max_effort_beats_a_lower_level(self) -> None:
         """The shared level is the maximum both codecs offer.
 

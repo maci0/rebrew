@@ -144,7 +144,11 @@ class TestDeclaredSizes:
             assert icon["type"] == "image/png"
 
     def test_favicon_file_names_match_dimensions(self) -> None:
-        for path in sorted((ASSETS / "web").glob("favicon-*.png")):
+        favicons = sorted((ASSETS / "web").glob("favicon-*.png"))
+        # Seven sizes ship (16..256); an empty glob would pass the loop
+        # below vacuously if the directory were renamed or emptied.
+        assert len(favicons) == 7, f"expected 7 favicon PNGs, found {len(favicons)}"
+        for path in favicons:
             (width, height), _, _ = _png_info(path.read_bytes())
             named = int(path.stem.rsplit("-", 1)[1])
             assert (width, height) == (named, named), f"{path.name}: name says {named}"
@@ -172,7 +176,7 @@ class TestContainers:
         data = (ASSETS / "web" / "favicon.ico").read_bytes()
         reserved, kind, count = struct.unpack("<HHH", data[:6])
         assert (reserved, kind) == (0, 1)
-        assert count >= 3
+        assert count == 7  # 16, 24, 32, 48, 64, 128, 256 — see test_favicon_file_names_match_dimensions
         seen: set[tuple[int, int]] = set()
         for index in range(count):
             entry = data[6 + index * 16 : 22 + index * 16]
@@ -185,11 +189,12 @@ class TestContainers:
                 f"ICO entry {index}: directory says {width_b}x{height_b}, payload is {width}x{height}"
             )
             # The standalone favicon-<n>.png must be the same image the ICO embeds.
+            # Unconditional: a missing standalone must fail here, not skip the check.
             standalone = ASSETS / "web" / f"favicon-{width}.png"
-            if standalone.is_file():
-                assert standalone.read_bytes() == payload, (
-                    f"favicon-{width}.png differs from the ICO payload at {width}px"
-                )
+            assert standalone.is_file(), f"ICO entry {index} has no standalone {standalone.name}"
+            assert standalone.read_bytes() == payload, (
+                f"favicon-{width}.png differs from the ICO payload at {width}px"
+            )
             seen.add((width, height))
         assert (16, 16) in seen and (32, 32) in seen
 
