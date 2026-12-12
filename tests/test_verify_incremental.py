@@ -251,6 +251,21 @@ class TestCompilerConfigHash:
         monkeypatch.setattr(verify_hash, "_compare_logic_hash", lambda: "0" * 64)
         assert compiler_config_hash(cfg) != before
 
+    def test_logic_hash_cache_path_ignores_relative_xdg(self, monkeypatch: Any) -> None:
+        """A relative XDG_CACHE_HOME must not anchor the cache in the cwd.
+
+        The shared ``utils.xdg_cache_home`` ignores relative values (XDG
+        requires absolute paths); a private reimplementation accepted one,
+        so the same checkout cached under different trees per cwd.
+        """
+        from rebrew.utils import xdg_cache_home
+        from rebrew.verify.hash import _logic_hash_cache_path
+
+        monkeypatch.setenv("XDG_CACHE_HOME", "relative/cache")
+        assert _logic_hash_cache_path() == xdg_cache_home() / "rebrew" / "logic_hash_v1.json"
+        monkeypatch.setenv("XDG_CACHE_HOME", "/abs/cache")
+        assert _logic_hash_cache_path() == Path("/abs/cache/rebrew/logic_hash_v1.json")
+
 
 class TestResolvedOverridesMemo:
     """The override-resolution memo must key every input the resolution reads."""

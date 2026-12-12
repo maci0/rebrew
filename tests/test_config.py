@@ -835,6 +835,35 @@ class TestProjectConfig:
         with pytest.raises(ConfigError):
             cfg.validate()
 
+    @pytest.mark.parametrize(
+        ("env_value", "expected"),
+        [
+            ("podman", "podman"),
+            ("  podman  ", "podman"),
+            ("/opt/bin/podman", "/opt/bin/podman"),
+            ("edera", "edera"),
+            ("", "docker"),
+        ],
+    )
+    def test_as_dict_execution_backend_matches_compile_resolution(
+        self, monkeypatch: pytest.MonkeyPatch, env_value: str, expected: str
+    ) -> None:
+        """as_dict reports the validated effective backend, not the raw env string.
+
+        The old echo reported the raw ``REBREW_CONTAINER_RUNTIME`` text and a
+        hardcoded ``docker`` fallback, so the effective config could name a
+        backend the compile path would reject or resolve differently.
+        """
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", env_value)
+        cfg = ProjectConfig(root=Path("."))
+        assert cfg.as_dict()["execution_backend"] == expected
+
+    def test_as_dict_execution_backend_validates_a_mutated_value(self) -> None:
+        """A backend assigned after load is validated, not echoed raw."""
+        cfg = ProjectConfig(root=Path("."), execution_backend="bogus!!")
+        with pytest.raises(ConfigError, match="REBREW_CONTAINER_RUNTIME='bogus"):
+            cfg.as_dict()
+
 
 # ---------------------------------------------------------------------------
 # PE layout detection

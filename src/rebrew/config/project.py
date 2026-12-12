@@ -103,6 +103,7 @@ lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
     CONTAINERD_SHIMS,
     EXECUTION_BACKEND_ERROR,
+    container_backend,
     load_tomllib,
     resolved_path,
     try_parse_int,
@@ -557,9 +558,15 @@ class ProjectConfig:
             "compiler_profile": self.compiler_profile,
             "compiler_command": self.compiler_command,
             "compiler_runner": self.compiler_runner,
-            "execution_backend": self.execution_backend
-            or os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
-            or "docker",
+            # Resolve through the same validating default the compile path
+            # uses (utils.container_backend): a custom-path runtime reports
+            # as-is, an unset/blank knob reports the docker default, and a
+            # knob mutated after load is validated instead of echoed raw.
+            "execution_backend": (
+                self.execution_backend
+                if self.execution_backend in ("unshare", *CONTAINERD_SHIMS)
+                else container_backend(self.execution_backend or None)
+            ),
             "compiler_includes": str(self.compiler_includes),
             "compiler_libs": str(self.compiler_libs),
             "cflags": self.cflags,

@@ -33,6 +33,7 @@ lazy from rebrew.utils import (
     resolved_path,
     safe_shlex_split,
     sha256_file,
+    xdg_cache_home,
 )
 
 
@@ -489,12 +490,13 @@ _COMPARE_LOGIC_MEMO: OrderedDict[tuple[tuple[str, int, int, int, int, str], ...]
 
 
 def _logic_hash_cache_path() -> Path:
-    """User-cache path for the fingerprint-validated package logic hash."""
-    import os
+    """User-cache path for the fingerprint-validated package logic hash.
 
-    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-    base = Path(xdg) if xdg else Path.home() / ".cache"
-    return base / "rebrew" / "logic_hash_v1.json"
+    Resolves through ``utils.xdg_cache_home`` like every other cache, so a
+    relative ``XDG_CACHE_HOME`` is ignored (the XDG spec requires absolute
+    paths) instead of anchoring the logic-hash cache in the project tree.
+    """
+    return xdg_cache_home() / "rebrew" / "logic_hash_v1.json"
 
 
 def _read_disk_logic_hash(fp_key: str) -> str | None:
