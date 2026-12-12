@@ -287,7 +287,7 @@ def _measure(
         cpu: list[float] = []
         wall: list[float] = []
         child_cpu: list[float] = []
-        for _ in range(_SAMPLES):
+        for sample_index in range(_SAMPLES):
             sample_cpu = 0.0
             sample_child = 0.0
             sample_wall = 0.0
@@ -302,7 +302,7 @@ def _measure(
                 sample_child += (_child_cpu_ns() - k0) / 1e9
                 sample_wall += (time.perf_counter_ns() - w0) / 1e9
                 _refuse_unawaited_work(
-                    thread_baseline, child_baseline, settle_floor_rate, sample_index=_
+                    thread_baseline, child_baseline, settle_floor_rate, sample_index=sample_index
                 )
             cpu.append(sample_cpu)
             child_cpu.append(sample_child)

@@ -43,6 +43,56 @@ def test_measure_refuses_too_few_samples(monkeypatch: pytest.MonkeyPatch) -> Non
         bench._measure(lambda: None, 1)
 
 
+def test_measure_names_outer_sample_in_unawaited_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The refusal names the timed sample that handed work past the clock,
+    # so a gate reader can find the bad sample in the stored list. The
+    # inner loop reuses ``_``; passing it mislabels every refusal with the
+    # inner index instead of the outer sample.
+    import threading
+    import time
+
+    detached: list[threading.Thread] = []
+    calls = 0
+
+    def handoff() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return 42  # prime run only
+
+        def burn() -> None:
+            end = time.process_time() + 0.05
+            while time.process_time() < end:
+                pass
+
+        worker = threading.Thread(target=burn, daemon=True)
+        worker.start()
+        detached.append(worker)
+        return 42
+
+    # Inner=2: prime is call 1, outer sample 0 inner runs are calls 2-3.
+    # Handoff on calls 2+ would name sample 0 either way, so hand off only
+    # on the third timed call (outer sample 1, inner 0).
+    timed_calls = 0
+
+    def handoff_at_sample_one() -> int:
+        nonlocal timed_calls
+        timed_calls += 1
+        if timed_calls <= 3:
+            return 42
+        return handoff()
+
+    monkeypatch.setattr(bench, "_SAMPLES", 3)
+    try:
+        with pytest.raises(RuntimeError, match="timed sample 1"):
+            bench._measure(handoff_at_sample_one, 2)
+    finally:
+        for worker in detached:
+            worker.join(timeout=5)
+
+
 def test_measure_refuses_unawaited_thread_work() -> None:
     # A timed call returning with a detached worker still burning hands
     # the burn past the clock read (see bench_hotpaths.measure).

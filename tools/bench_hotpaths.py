@@ -1067,7 +1067,7 @@ def _refuse_unawaited_work(
     children = _unwaited_child_count()
     if children > baseline_children:
         raise RuntimeError(
-            f"timed work left {children - baseline_children} child process(es)"
+            f"timed sample {sample_index} left {children - baseline_children} child process(es)"
             f" running or unwaited ({baseline_children} -> {children});"
             " refusing a rate over work handed off past the clock read"
             " — wait for child processes inside the timed call"
@@ -1170,7 +1170,7 @@ def _refuse_unawaited_threads(
     live = threading.active_count()
     if live > baseline:
         raise RuntimeError(
-            f"timed work left {live - baseline} thread(s) running unawaited"
+            f"timed sample {sample_index} left {live - baseline} thread(s) running unawaited"
             f" ({baseline} -> {live}); refusing a rate over work handed off"
             " past the clock read — join worker threads inside the timed call"
         )
