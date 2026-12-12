@@ -778,6 +778,11 @@ def execute_data(
             data["offset"] = offset
             data["limit"] = limit
             data["truncated"] = page_truncated(total, offset, len(paged))
+            # Clispec collection envelope: `items` mirrors the paged globals
+            # (already field-projected above); `globals` stays as the dict
+            # view existing consumers read.
+            data["items"] = list(data["globals"].values())
+            data["total"] = total
         json_print(data)
         return
 

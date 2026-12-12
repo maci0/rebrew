@@ -1007,6 +1007,13 @@ def _usage_hint(exc: Any) -> str:
         return ""
     ctx = getattr(exc, "ctx", None)
     command = getattr(ctx, "command", None) if ctx is not None else None
+    if option != "--json" and ctx is not None and not getattr(command, "commands", None):
+        # Leaf: `-o`/`--output` exists only on the root (and as a path flag
+        # on the commands that own it, which never raise this error), so a
+        # leaf rejection is always the misplaced root format flag. `--json`
+        # on a leaf instead stays hintless: the flag is meaningless there
+        # (e.g. `schema`, whose document is already JSON).
+        return "Put '-o json' before the subcommand, e.g. 'rebrew -o json binary imports list'."
     if ctx is not None and not getattr(command, "commands", None):
         return ""
     if option == "--json":
