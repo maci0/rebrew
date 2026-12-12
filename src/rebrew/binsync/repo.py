@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import threading
 from contextlib import contextmanager
+from dataclasses import dataclass
 lazy import hashlib
 lazy import os
 lazy import subprocess
@@ -33,6 +34,7 @@ lazy from rebrew.utils import file_lock, remove_tree
 
 log = logging.getLogger(__name__)
 
+
 #: Per-state-dir thread locks paired with the sidecar ``flock`` for checkout,
 #: export writes/commits, and worktree mutations. On Windows ``msvcrt.locking``
 #: raises after a short retry instead of waiting for another thread of this
@@ -40,21 +42,48 @@ log = logging.getLogger(__name__)
 #: (same pairing as BinSync sync baselines and wineprefix init). Keyed by
 #: resolved state dir so unrelated projects still pull in parallel. Reentrant:
 #: :func:`export.export_state` holds the lock across checkout plus writes and
-#: still calls :func:`checkout_user_branch`.
-_REPO_GIT_THREAD_LOCKS: dict[str, threading.RLock] = {}
+#: still calls :func:`checkout_user_branch`. Refcounted: the entry is
+#: discarded when the last holder releases, so a long-lived process
+#: touching many state dirs does not pin one lock per dir forever.
+@dataclass(slots=True)
+class _RepoGitLock:
+    lock: threading.RLock
+    count: int = 0
+
+
+_REPO_GIT_THREAD_LOCKS: dict[str, _RepoGitLock] = {}
 _REPO_GIT_THREAD_LOCKS_GUARD = threading.Lock()
 _REPO_GIT_HELD = threading.local()
 
 
 def _repo_git_thread_lock(state_dir: Path) -> threading.RLock:
-    """Return the in-process lock that pairs with *state_dir*'s git flock."""
+    """Claim the in-process lock pairing with *state_dir*'s git flock.
+
+    Each claim increments the entry refcount; the matching release is
+    :func:`_release_repo_git_thread_lock`. The entry is discarded only at
+    refcount zero, when no thread holds or waits on it: a waiter claimed
+    before blocking, so its entry (and lock) outlives the holder's exit.
+    """
     key = str(state_dir.resolve())
     with _REPO_GIT_THREAD_LOCKS_GUARD:
-        lock = _REPO_GIT_THREAD_LOCKS.get(key)
-        if lock is None:
-            lock = threading.RLock()
-            _REPO_GIT_THREAD_LOCKS[key] = lock
-        return lock
+        entry = _REPO_GIT_THREAD_LOCKS.get(key)
+        if entry is None:
+            entry = _RepoGitLock(threading.RLock())
+            _REPO_GIT_THREAD_LOCKS[key] = entry
+        entry.count += 1
+        return entry.lock
+
+
+def _release_repo_git_thread_lock(state_dir: Path) -> None:
+    """Release one claim from :func:`_repo_git_thread_lock`."""
+    key = str(state_dir.resolve())
+    with _REPO_GIT_THREAD_LOCKS_GUARD:
+        entry = _REPO_GIT_THREAD_LOCKS.get(key)
+        if entry is None:
+            return
+        entry.count -= 1
+        if entry.count == 0:
+            del _REPO_GIT_THREAD_LOCKS[key]
 
 
 def _repo_git_lock_path(state_dir: Path) -> Path:
@@ -80,22 +109,25 @@ def repo_git_locked(state_dir: Path) -> Generator[None]:
     Same-thread reentry on this state directory shares the outer sidecar lock.
     """
     lock = _repo_git_thread_lock(state_dir)
-    held: dict[threading.RLock, int] | None = getattr(_REPO_GIT_HELD, "locks", None)
-    if held is None:
-        held = {}
-        _REPO_GIT_HELD.locks = held
-    pid = os.getpid()
-    with lock:
-        if held.get(lock) == pid:
-            # A second file descriptor would block on this thread's own flock.
-            yield
-            return
-        with file_lock(_repo_git_lock_path(state_dir)):
-            held[lock] = pid
-            try:
+    try:
+        held: dict[threading.RLock, int] | None = getattr(_REPO_GIT_HELD, "locks", None)
+        if held is None:
+            held = {}
+            _REPO_GIT_HELD.locks = held
+        pid = os.getpid()
+        with lock:
+            if held.get(lock) == pid:
+                # A second file descriptor would block on this thread's own flock.
                 yield
-            finally:
-                del held[lock]
+                return
+            with file_lock(_repo_git_lock_path(state_dir)):
+                held[lock] = pid
+                try:
+                    yield
+                finally:
+                    del held[lock]
+    finally:
+        _release_repo_git_thread_lock(state_dir)
 
 
 #: The BinSync root branch (upstream resolves the state root from it).

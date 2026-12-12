@@ -23,7 +23,7 @@ lazy import os
 lazy import threading
 lazy import tomllib
 lazy import warnings
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -1134,23 +1134,41 @@ def sync_action(
 #: thread of this process, so :func:`file_lock`'s contract requires a companion
 #: thread lock (same pairing as :func:`rebrew.metadata.locking.file_transaction`
 #: and BinSync repo git locks). Keyed by resolved baseline path so unrelated
-#: peer baselines still acknowledge in parallel.
-_SYNC_BASELINE_THREAD_LOCKS: dict[str, threading.Lock] = {}
+#: peer baselines still acknowledge in parallel. Refcounted: the entry is
+#: discarded when the last holder releases, so a long-lived process syncing
+#: many peers does not pin one lock per baseline path forever.
+@dataclass(slots=True)
+class _SyncBaselineLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_SYNC_BASELINE_THREAD_LOCKS: dict[str, _SyncBaselineLock] = {}
 _SYNC_BASELINE_THREAD_LOCKS_GUARD = threading.Lock()
 
 
-def _sync_baseline_thread_lock(path: Path) -> threading.Lock:
-    """Return the in-process lock that pairs with *path*'s baseline flock."""
+@contextlib.contextmanager
+def _sync_baseline_thread_lock(path: Path) -> Generator[None]:
+    """Hold the in-process lock pairing with *path*'s baseline flock."""
     try:
         key = str(path.resolve())
     except OSError:
         key = str(path)
     with _SYNC_BASELINE_THREAD_LOCKS_GUARD:
-        lock = _SYNC_BASELINE_THREAD_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _SYNC_BASELINE_THREAD_LOCKS[key] = lock
-        return lock
+        entry = _SYNC_BASELINE_THREAD_LOCKS.get(key)
+        if entry is None:
+            entry = _SyncBaselineLock(threading.Lock())
+            _SYNC_BASELINE_THREAD_LOCKS[key] = entry
+        entry.count += 1
+        lock = entry.lock
+    try:
+        with lock:
+            yield
+    finally:
+        with _SYNC_BASELINE_THREAD_LOCKS_GUARD:
+            entry.count -= 1
+            if entry.count == 0:
+                del _SYNC_BASELINE_THREAD_LOCKS[key]
 
 
 def acknowledge_sync(

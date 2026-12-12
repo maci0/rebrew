@@ -1959,3 +1959,13 @@ class TestExportHoldsRepoGitLock:
         assert result["empty"] is False
         assert depth == 0
         assert writes_under_lock >= 1
+
+
+def test_repo_git_lock_registry_releases_entries(tmp_path: Path) -> None:
+    from rebrew.binsync.repo import _REPO_GIT_THREAD_LOCKS, repo_git_locked
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    with repo_git_locked(state_dir), repo_git_locked(state_dir):
+        pass
+    assert not _REPO_GIT_THREAD_LOCKS

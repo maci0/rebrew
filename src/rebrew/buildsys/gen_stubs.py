@@ -36,16 +36,18 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 lazy import logging
 lazy import os
 lazy import subprocess
 lazy import sys
 lazy import typing
-lazy from collections.abc import Iterable, Iterator
+lazy from collections.abc import Generator, Iterable, Iterator
 
 import typer
 
@@ -94,25 +96,47 @@ _CMAKE_BACKUP_SUFFIX = ".gen-stubs.orig"
 #: Name ``--exclude`` TUs are moved to while the build runs.
 _EXCLUDED_SUFFIX = ".c.off"
 
+
 #: Per-root thread locks pairing with :func:`rebrew.metadata.locking.file_transaction`
 #: on ``CMakeLists.txt``: two concurrent ``_run_build`` calls on one root would
 #: otherwise race the backup/recover renames and leave the tree blanked.
-_BUILD_ROOT_LOCKS: dict[str, threading.Lock] = {}
+@dataclass(slots=True)
+class _BuildRootLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_BUILD_ROOT_LOCKS: dict[str, _BuildRootLock] = {}
 _BUILD_ROOT_LOCKS_GUARD = threading.Lock()
 
 
-def _build_root_thread_lock(root: Path) -> threading.Lock:
-    """Return the in-process lock that serializes builds on *root*."""
+@contextlib.contextmanager
+def _build_root_thread_lock(root: Path) -> Generator[None]:
+    """Hold the in-process lock serializing builds on one root.
+
+    Refcounted: the entry is discarded when the last holder releases, so
+    a long-lived process building many roots does not pin one lock per
+    root forever.
+    """
     try:
         key = str(root.resolve())
     except OSError:
         key = str(root)
     with _BUILD_ROOT_LOCKS_GUARD:
-        lock = _BUILD_ROOT_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _BUILD_ROOT_LOCKS[key] = lock
-        return lock
+        entry = _BUILD_ROOT_LOCKS.get(key)
+        if entry is None:
+            entry = _BuildRootLock(threading.Lock())
+            _BUILD_ROOT_LOCKS[key] = entry
+        entry.count += 1
+        lock = entry.lock
+    try:
+        with lock:
+            yield
+    finally:
+        with _BUILD_ROOT_LOCKS_GUARD:
+            entry.count -= 1
+            if entry.count == 0:
+                del _BUILD_ROOT_LOCKS[key]
 
 
 # Symbol name helpers ----------------------------------------------------------

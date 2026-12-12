@@ -13,12 +13,14 @@ target field shares the word with the opcode).
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from dataclasses import dataclass
 from typing import NamedTuple
 lazy import bisect
 lazy import struct
 lazy import threading
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -32,10 +34,43 @@ lazy from rebrew.utils import atomic_write_text, file_lock, fold_ident, try_pars
 
 logger = logging.getLogger(__name__)
 
+
 #: Per-destination publish locks for :func:`generate_pat` (write vs
 #: empty-unlink), created once per distinct ``out_path``.
-_PAT_PUBLISH_LOCKS: dict[Path, threading.Lock] = {}
+@dataclass(slots=True)
+class _PatPublishLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_PAT_PUBLISH_LOCKS: dict[Path, _PatPublishLock] = {}
 _PAT_PUBLISH_LOCKS_GUARD = threading.Lock()
+
+
+@contextlib.contextmanager
+def _pat_publish_lock(out_path: Path) -> Generator[None]:
+    """Hold the per-destination publish lock for one output path.
+
+    Refcounted: the entry is discarded when the last holder releases, so
+    a long-lived process publishing to many destinations does not pin
+    one lock per destination forever.
+    """
+    with _PAT_PUBLISH_LOCKS_GUARD:
+        entry = _PAT_PUBLISH_LOCKS.get(out_path)
+        if entry is None:
+            entry = _PatPublishLock(threading.Lock())
+            _PAT_PUBLISH_LOCKS[out_path] = entry
+        entry.count += 1
+        lock = entry.lock
+    try:
+        with lock:
+            yield
+    finally:
+        with _PAT_PUBLISH_LOCKS_GUARD:
+            entry.count -= 1
+            if entry.count == 0:
+                del _PAT_PUBLISH_LOCKS[out_path]
+
 
 app = typer.Typer(
     help="Generate FLIRT .pat files from COFF .lib and ELF .a archives.",
@@ -843,9 +878,7 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
     # lock an empty run could unlink a peer's fresh patterns (or a writing
     # run could resurrect the file an empty peer just removed). Thread lock
     # pairs with a per-destination file_lock for cross-process runs.
-    with _PAT_PUBLISH_LOCKS_GUARD:
-        lock = _PAT_PUBLISH_LOCKS.setdefault(out_path, threading.Lock())
-    with lock, file_lock(out_path.with_suffix(out_path.suffix + ".lock")):
+    with _pat_publish_lock(out_path), file_lock(out_path.with_suffix(out_path.suffix + ".lock")):
         if pat_lines:
             atomic_write_text(
                 out_path, "".join(line + "\n" for line in pat_lines) + "---\n", encoding="utf-8"

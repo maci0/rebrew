@@ -1269,3 +1269,12 @@ def test_coff_shared_string_suffix_name() -> None:
     rows = list(parse_coff_obj(bytes(blob)))
     assert rows[0][0] == "_socket@12"
     assert rows[0][2] == {2, 3, 4, 5}
+
+
+def test_pat_publish_lock_registry_releases_entries() -> None:
+    from rebrew.library.gen_flirt_pat import _PAT_PUBLISH_LOCKS, _pat_publish_lock
+
+    out = Path("never-published.pat")
+    with _pat_publish_lock(out):
+        assert out in _PAT_PUBLISH_LOCKS
+    assert out not in _PAT_PUBLISH_LOCKS

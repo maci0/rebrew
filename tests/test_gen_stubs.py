@@ -2200,3 +2200,14 @@ def test_concurrent_run_builds_do_not_corrupt_cmake_and_exclude(tmp_path: Path) 
     assert cmake.read_text(encoding="utf-8") == 'set(LINK_STUBS "link_stubs.c")\n'
     assert stub.read_text(encoding="utf-8") == "int something = 1;\n"
     assert not (tmp_path / "CMakeLists.txt.gen-stubs.orig").exists()
+
+
+def test_build_root_lock_registry_releases_entries() -> None:
+    import tempfile
+
+    from rebrew.buildsys.gen_stubs import _BUILD_ROOT_LOCKS, _build_root_thread_lock
+
+    root = Path(tempfile.mkdtemp())
+    with _build_root_thread_lock(root):
+        pass
+    assert str(root.resolve()) not in _BUILD_ROOT_LOCKS

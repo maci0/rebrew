@@ -1392,7 +1392,12 @@ def test_wineprefix_thread_lock_aliases_resolved_paths(tmp_path: Path) -> None:
     prefix = tmp_path / "wineprefix"
     prefix.mkdir()
     aliased = tmp_path / "other" / ".." / "wineprefix"
-    assert cmake_tc._wineprefix_thread_lock(prefix) is cmake_tc._wineprefix_thread_lock(aliased)
+    with cmake_tc._wineprefix_thread_lock(prefix):
+        held = next(iter(cmake_tc._WINEPREFIX_THREAD_LOCKS.values())).lock
+        alias_key = str(aliased.resolve())
+        assert alias_key in cmake_tc._WINEPREFIX_THREAD_LOCKS
+        assert cmake_tc._WINEPREFIX_THREAD_LOCKS[alias_key].lock is held
+    assert not cmake_tc._WINEPREFIX_THREAD_LOCKS
 
 
 def test_response_file_error_does_not_poison_later_args(

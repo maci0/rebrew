@@ -26,7 +26,9 @@ when the backend is ``unshare``.
 
 from __future__ import annotations
 
+import contextlib
 import threading
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 lazy import os
@@ -37,6 +39,7 @@ lazy import subprocess
 lazy import sys
 lazy import tempfile
 lazy import uuid
+lazy from collections.abc import Generator
 lazy from contextlib import AbstractContextManager, nullcontext
 lazy from dataclasses import replace
 lazy from typing import Any
@@ -74,18 +77,27 @@ lazy from rebrew.utils import (
 )
 lazy from rebrew.workspace import walk_up_to_root
 
+
 #: Per-prefix thread locks paired with the sidecar ``flock``. On Windows
 #: ``msvcrt.locking`` raises after a short retry instead of waiting for another
 #: thread of this process, so :func:`file_lock`'s contract requires a companion
 #: thread lock (same pairing as BinSync sync baselines). Keyed by prefix path so
-#: unrelated toolchains still compile in parallel; the map stays small (one
-#: entry per toolchain wineprefix this process has touched).
-_WINEPREFIX_THREAD_LOCKS: dict[str, threading.Lock] = {}
+#: unrelated toolchains still compile in parallel. Refcounted: the entry
+#: is discarded when the last holder releases, so a long-lived process
+#: touching many prefixes does not pin one lock per prefix forever.
+@dataclass(slots=True)
+class _WineprefixLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_WINEPREFIX_THREAD_LOCKS: dict[str, _WineprefixLock] = {}
 _WINEPREFIX_THREAD_LOCKS_GUARD = threading.Lock()
 
 
-def _wineprefix_thread_lock(prefix: Path) -> threading.Lock:
-    """Return the in-process lock that pairs with *prefix*'s sidecar flocks.
+@contextlib.contextmanager
+def _wineprefix_thread_lock(prefix: Path) -> Generator[None]:
+    """Hold the in-process lock pairing with *prefix*'s sidecar flocks.
 
     Keyed by the resolved path so ``/cache/p`` and ``/cache/./p`` (or a
     pre-create relative spelling) share one lock; distinct strings for the
@@ -96,11 +108,20 @@ def _wineprefix_thread_lock(prefix: Path) -> threading.Lock:
     except OSError:
         key = str(prefix)
     with _WINEPREFIX_THREAD_LOCKS_GUARD:
-        lock = _WINEPREFIX_THREAD_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _WINEPREFIX_THREAD_LOCKS[key] = lock
-        return lock
+        entry = _WINEPREFIX_THREAD_LOCKS.get(key)
+        if entry is None:
+            entry = _WineprefixLock(threading.Lock())
+            _WINEPREFIX_THREAD_LOCKS[key] = entry
+        entry.count += 1
+        lock = entry.lock
+    try:
+        with lock:
+            yield
+    finally:
+        with _WINEPREFIX_THREAD_LOCKS_GUARD:
+            entry.count -= 1
+            if entry.count == 0:
+                del _WINEPREFIX_THREAD_LOCKS[key]
 
 
 _EPILOG = (

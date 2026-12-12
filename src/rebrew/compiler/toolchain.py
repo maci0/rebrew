@@ -25,6 +25,7 @@ style/object-format conventions the rest of rebrew needs to drive it.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 from dataclasses import dataclass, replace
@@ -39,7 +40,7 @@ lazy import tempfile
 lazy import time
 lazy import tomllib
 lazy import uuid
-lazy from collections.abc import Callable, Iterable, Mapping
+lazy from collections.abc import Callable, Generator, Iterable, Mapping
 lazy from pathlib import Path, PurePosixPath
 lazy from types import MappingProxyType
 
@@ -1336,18 +1337,39 @@ def _restore_image(tag: str, backup: str) -> str:
 #: swap in parallel. On Windows ``msvcrt.locking`` raises after a short
 #: retry instead of waiting for a peer thread, so the thread lock carries
 #: same-process waiters (see :func:`rebrew.utils.file_lock`).
-_SWAP_LOCKS: dict[str, threading.Lock] = {}
+@dataclass(slots=True)
+class _SwapLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_SWAP_LOCKS: dict[str, _SwapLock] = {}
 _SWAP_LOCKS_GUARD = threading.Lock()
 
 
-def _swap_lock(tag: str) -> threading.Lock:
-    """Return the in-process lock that serializes swaps of *tag*."""
+@contextlib.contextmanager
+def _swap_lock(tag: str) -> Generator[None]:
+    """Hold the in-process lock serializing swaps of one tag.
+
+    Refcounted like the coverage write lock: the entry is discarded when
+    the last holder releases, so a long-lived process swapping many tags
+    does not pin one lock per tag forever.
+    """
     with _SWAP_LOCKS_GUARD:
-        lock = _SWAP_LOCKS.get(tag)
-        if lock is None:
-            lock = threading.Lock()
-            _SWAP_LOCKS[tag] = lock
-        return lock
+        entry = _SWAP_LOCKS.get(tag)
+        if entry is None:
+            entry = _SwapLock(threading.Lock())
+            _SWAP_LOCKS[tag] = entry
+        entry.count += 1
+        lock = entry.lock
+    try:
+        with lock:
+            yield
+    finally:
+        with _SWAP_LOCKS_GUARD:
+            entry.count -= 1
+            if entry.count == 0:
+                del _SWAP_LOCKS[tag]
 
 
 def _swap_lock_path(tag: str) -> Path:
