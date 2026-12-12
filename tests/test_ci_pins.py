@@ -6857,7 +6857,7 @@ unshare() {
         text = _pre_commit_config_text()
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh|promo/([^/]+/)*[^/]+\.sh|tests/([^/]+/)*[^/]+\.sh)$"
+            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.(sh|bash)|promo/([^/]+/)*[^/]+\.(sh|bash)|tests/([^/]+/)*[^/]+\.(sh|bash))$"
             in hook
         ), (
             "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts (nested included: the parser globs recursively), promo and tests tracked shell scripts (the parser default globs them too) and its parser"
@@ -6897,6 +6897,7 @@ unshare() {
             Path("Makefile"),
             Path(".pre-commit-config.yaml"),
             *(path.relative_to(ROOT) for path in _tools_sh_files()),
+            *(p.relative_to(ROOT) for p in (ROOT / "tools").rglob("*.bash")),
             *(p.relative_to(ROOT) for p in (ROOT / "promo").rglob("*.sh")),
             *(p.relative_to(ROOT) for p in (ROOT / "promo").rglob("*.bash")),
             *(p.relative_to(ROOT) for p in (ROOT / "tests").rglob("*.sh")),
@@ -6918,6 +6919,8 @@ unshare() {
         nested.mkdir(parents=True)
         (nested / "helper.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
         assert Path("tools/lib/helper.sh") in gate_files(tmp_path)
+        (nested / "helper.bash").write_text("#!/bin/bash\necho hi\n", encoding="utf-8")
+        assert Path("tools/lib/helper.bash") in gate_files(tmp_path)
         # promo/ and tests/ scripts are in the no-argument default too:
         # the selector names them, so a default that never globbed them
         # triggered the hook but parse-checked none of them.
@@ -6926,6 +6929,12 @@ unshare() {
         promo_nested.mkdir(parents=True)
         (promo_nested / "enc.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
         assert Path("promo/sub/enc.sh") in gate_files(tmp_path)
+        # .bash helpers are in the default too (rglob "*.bash" above);
+        # the selector must name them or a broken helper parse-checks
+        # nowhere locally.
+        assert re.search(selector.group(1), "promo/sub/enc.bash")
+        assert re.search(selector.group(1), "tests/helper.bash")
+        assert re.search(selector.group(1), "tools/lib/helper.bash")
         assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
         # A broken workflow run block must fail the parse, not be skipped
         # by a selector that only ever looked at the composite action.

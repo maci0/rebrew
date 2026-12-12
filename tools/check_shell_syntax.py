@@ -2,8 +2,8 @@
 
 Four shell bodies no other syntax gate reads:
 
-* ``tools/**/*.sh`` gate scripts, plus tracked ``promo/**/*.sh`` and
-  ``tests/**/*.sh`` scripts. The ``shellcheck`` hook reaches them only
+* ``tools/**/*.sh`` gate scripts, plus tracked ``promo/**/*.sh``,
+  ``tests/**/*.sh`` and ``*.bash`` scripts. The ``shellcheck`` hook reaches them only
   when shellcheck is installed (otherwise it names a skip and passes).
   This parse runs regardless (``bash -n``, the declared interpreter,
   whenever bash exists), so the defect fails locally.
@@ -380,7 +380,8 @@ def gate_files(root: Path) -> list[Path]:
     # gate script once any hook or recipe runs it, and the shell-syntax
     # selector names nested tools/ paths the same way, so a nested
     # script cannot parse-check nowhere.
-    files += sorted(p.relative_to(root) for p in (root / "tools").rglob("*.sh"))
+    for ext in ("*.sh", "*.bash"):
+        files += sorted(p.relative_to(root) for p in (root / "tools").rglob(ext))
     # promo/ and tests/ tracked scripts too: the hook selector names
     # them (promo/encode.sh publishes the shipped mp4, tests/*.sh are
     # test helpers), so the no-argument default the hook runs must
