@@ -1855,7 +1855,10 @@ class TestWheelSmokeScript:
             missing = check(probe_scripts=False)
         finally:
             monkey.undo()
-        assert [message.split(" ", 2)[2] for message in missing] == [
+        # Declared-side messages are the whole missing set; this test pins
+        # only the named runtime entries.
+        named = [m for m in missing if not m.startswith("missing declared file")]
+        assert [message.split(" ", 2)[2] for message in named] == [
             str(package / entry) for entry, _ in RUNTIME_ENTRIES
         ]
 
@@ -1884,7 +1887,8 @@ class TestWheelSmokeScript:
             missing = check(probe_scripts=False)
         finally:
             monkey.undo()
-        assert missing == [
+        named = [m for m in missing if not m.startswith("missing declared file")]
+        assert named == [
             f"missing file {package / 'agent-skills' / 'rebrew-workflow' / 'SKILL.md'}"
         ]
 
@@ -1924,6 +1928,31 @@ class TestWheelSmokeScript:
             f"unexpected installed file {package / 'bench_stray.py'}",
             f"unexpected installed file {package / 'test_stray.py'}",
         ], missing
+
+    def test_names_missing_declared_files(self, tmp_path: Path) -> None:
+        """A wheel dropping a declared file no ``RUNTIME_ENTRIES`` names fails.
+
+        ``unexpected_installed_files`` names whole-set extras; the declared
+        side must be compared too, or a pattern change dropping e.g. a
+        ``.py`` module passes the smoke while every extra is still named.
+        """
+        from tools.smoke_wheel_install import missing_declared_files
+
+        package = tmp_path / "pkg"
+        package.mkdir()
+        missing = missing_declared_files(package)
+        assert missing, "empty package must miss every declared file"
+        assert all(m.startswith("missing declared file ") for m in missing)
+        rel = missing[0].removeprefix("missing declared file ")
+        assert Path(rel).is_absolute()
+        # A declared file present on disk drops out; others stay named.
+        first = Path(rel).relative_to(package).as_posix()
+        present = package / first
+        present.parent.mkdir(parents=True, exist_ok=True)
+        present.write_text("", encoding="utf-8")
+        after = missing_declared_files(package)
+        assert len(after) == len(missing) - 1
+        assert all(first not in m for m in after)
 
     def test_every_expected_runtime_entry_is_declared(self) -> None:
         from tools.smoke_wheel_install import RUNTIME_ENTRIES

@@ -170,6 +170,24 @@ def unexpected_installed_files(package: Path) -> list[str]:
     return [f"unexpected installed file {package / rel}" for rel in sorted(installed - declared)]
 
 
+def missing_declared_files(package: Path) -> list[str]:
+    """Declared files absent from the installed package.
+
+    Symmetric to :func:`unexpected_installed_files`: without it the gate
+    that compares the whole installed set with the declared deliverables
+    only names additions, so a wheel rule dropping a runtime file that
+    ``RUNTIME_ENTRIES`` does not list (a ``.py`` module, a reference doc)
+    passes the smoke while naming every whole-set extra.
+    """
+    source = Path(__file__).resolve().parent.parent / "src" / "rebrew"
+    declared = declared_installed_files(source)
+    return [
+        f"missing declared file {package / rel}"
+        for rel in sorted(declared)
+        if not (package / rel).is_file()
+    ]
+
+
 def _is_ours(ep: EntryPoint) -> bool:
     """Whether *ep* belongs to the installed rebrew distribution.
 
@@ -242,6 +260,7 @@ def check(probe_scripts: bool = True) -> list[str]:
             missing.append(f"missing {kind} {path}")
     missing.extend(f"missing file {path}" for path in missing_skill_manifests(package))
     missing.extend(unexpected_installed_files(package))
+    missing.extend(missing_declared_files(package))
     if probe_scripts:
         missing.extend(unusable_console_scripts())
     return missing
