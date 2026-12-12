@@ -339,15 +339,26 @@ def parse_import_table(binary_path: Path) -> dict[int, str]:
     return {rec["iat_va"]: rec["name"] for rec in parse_imports(binary_path)}
 
 
-def find_import_stubs(binary_path: Path) -> dict[int, str]:
-    """``{stub_va: api_name}`` for the import stubs :func:`find_import_stub_slots` finds."""
+def find_import_stubs(
+    binary_path: Path,
+    *,
+    table: dict[int, str] | None = None,
+    info: Any = None,
+) -> dict[int, str]:
+    """``{stub_va: api_name}`` for the import stubs :func:`find_import_stub_slots` finds.
+
+    *table*/*info* let a caller that already parsed the import table and the
+    binary share both parses instead of re-copying every record and
+    re-entering ``load_binary``; omitted values are parsed here.
+    """
     # Share one table parse with the slot scan: each ``parse_imports`` copies
     # every record, which on a multi-MB image with hundreds of imports was
     # paid twice per call (plus once in ``parse_import_table``).
-    table = parse_import_table(binary_path)
+    if table is None:
+        table = parse_import_table(binary_path)
     return {
         va: table[slot]
-        for va, slot in _find_import_stub_slots_with_table(binary_path, table).items()
+        for va, slot in _find_import_stub_slots_with_table(binary_path, table, info=info).items()
     }
 
 
@@ -380,17 +391,22 @@ def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
 _UNPACK_I32 = struct.Struct("<i").unpack_from
 
 
-def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str]) -> dict[int, int]:
+def _find_import_stub_slots_with_table(
+    binary_path: Path, table: dict[int, str], *, info: Any = None
+) -> dict[int, int]:
     """``find_import_stub_slots`` over a caller-parsed import *table*."""
     if not table:
         return {}
-    from rebrew.formats.binary_loader import load_binary
+    if info is None:
+        from rebrew.formats.binary_loader import load_binary
 
-    try:
-        info = load_binary(binary_path)
-    except (OSError, KeyError, ValueError) as exc:
-        log.warning("import stub scan: cannot load %s (%s); no stubs reported", binary_path, exc)
-        return {}
+        try:
+            info = load_binary(binary_path)
+        except (OSError, KeyError, ValueError) as exc:
+            log.warning(
+                "import stub scan: cannot load %s (%s); no stubs reported", binary_path, exc
+            )
+            return {}
     if info.format == "elf":
         return _find_elf_import_stub_slots(binary_path, info, table)
     text = info.sections.get(".text")

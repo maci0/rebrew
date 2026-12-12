@@ -1496,7 +1496,7 @@ def _imports_note(target: str, message: str) -> list[tuple[str, str]]:
     return [("imports.html", _note_page("Imports", target, "imports.html", "Imports", message))]
 
 
-def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
+def _render_imports(cfg: ProjectConfig, *, binary_info: Any | None = None) -> list[tuple[str, str]]:
     """Render imports.html and overflow pages for the PE import table and stubs.
 
     Both tables use the index row budget. Stubs stay on the first page when
@@ -1523,7 +1523,19 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         )
     stubs: dict[int, str]
     try:
-        stubs = find_import_stubs(binary)
+        # Share this page's import records as the stub table and the caller's
+        # one binary parse: find_import_stubs would otherwise re-copy every
+        # record and re-enter load_binary for the same target. Without a
+        # caller parse (direct callers/tests stubbing the one-arg form), keep
+        # the plain call.
+        if binary_info is not None:
+            stubs = find_import_stubs(
+                binary,
+                table={rec["iat_va"]: rec["name"] for rec in imports},
+                info=binary_info,
+            )
+        else:
+            stubs = find_import_stubs(binary)
     except (OSError, ValueError) as exc:
         logging.getLogger(__name__).warning("import stub scan failed for %s: %s", binary, exc)
         stubs = {}
@@ -1991,7 +2003,10 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         (name, content, ("cross_references",))
         for name, content in _render_strings(cfg, binary_info=report_binary_info)
     )
-    page_files.extend((name, content, _NO_WITHHELD) for name, content in _render_imports(cfg))
+    page_files.extend(
+        (name, content, _NO_WITHHELD)
+        for name, content in _render_imports(cfg, binary_info=report_binary_info)
+    )
     page_files.append(("graph.html", graph_html, ("call_graph",)))
     declared: dict[str, tuple[SiteDataKind, ...]] = {}
     # The mark every page links, written once per site (with sidecars), not inlined.
