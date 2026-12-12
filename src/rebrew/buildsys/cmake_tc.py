@@ -1008,8 +1008,12 @@ foreach(config DEBUG RELEASE MINSIZEREL RELWITHDEBINFO)
 endforeach()
 # Reproducibility: CMake MSVC Debug defaults inject /Zi (PDB path in
 # every object); pin embedded debug info to /Z7 so objects stay
-# path-free and byte-comparable across checkouts.
+# path-free and byte-comparable across checkouts. RelWithDebInfo gets
+# the same pin (the MSVC pre-19.26 rules cover DEBUG+RELWITHDEBINFO):
+# otherwise a RelWithDebInfo configure silently drops the pin and
+# CMake's Borland defaults decide the debug-info form.
 set(CMAKE_C_FLAGS_DEBUG_INIT "/Z7")
+set(CMAKE_C_FLAGS_RELWITHDEBINFO_INIT "/Z7")
 set(CMAKE_INCLUDE_FLAG_C "-I")
 set(CMAKE_LINK_LIBRARY_FLAG "")
 set(CMAKE_C_COMPILE_OBJECT "<CMAKE_C_COMPILER> <DEFINES> <INCLUDES> <FLAGS> -c -o<OBJECT> <SOURCE>")

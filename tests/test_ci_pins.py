@@ -4356,6 +4356,9 @@ class TestCiPins:
             "-u UV_PYTHON_INSTALL_DIR" in text
             and "uv python find --managed-python --offline" in text
         )
+        # A missing pinned interpreter probes as n/a; verify-dist names that
+        # cause instead of reporting a bare recorded-vs-n/a mismatch.
+        assert "pinned managed interpreter $(PYTHON_PIN) not found offline" in text
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
         text = _makefile_text()

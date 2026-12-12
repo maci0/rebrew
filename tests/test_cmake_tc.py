@@ -503,6 +503,12 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     assert 'string(REPLACE " /Zi" " /Z7"' in rules
     assert '" /INCREMENTAL:NO"' in rules
     assert "else()" in rules
+    # Borland rules carry the same Debug/RelWithDebInfo /Z7 pin, so an
+    # explicit RelWithDebInfo Borland configure stays path-free too.
+    generate_toolchain_file(TOOLCHAINS["borland-5.0"], tmp_path)
+    borland_text = (tmp_path / "rules-rebrew-borland.cmake").read_text(encoding="utf-8")
+    assert 'set(CMAKE_C_FLAGS_RELWITHDEBINFO_INIT "/Z7")' in borland_text
+    assert 'set(CMAKE_C_FLAGS_DEBUG_INIT "/Z7")' in borland_text
 
 
 def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:
