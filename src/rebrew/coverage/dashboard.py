@@ -376,11 +376,6 @@ _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
 # Tie-break for equal positive q-values: zstd (fastest decompress), br
 # (browsers without zstd, e.g. Safari; ~14% under gzip on the entry flight), gzip.
 _ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip")
-#: Filename shape :mod:`rebrew.coverage.toml` writes and reads: one document per
-#: target. The ETag probe matches this prefix/suffix in one scandir pass; it
-#: is also the only place a response names a coverage file.
-_COVERAGE_GLOB = "coverage-*.toml"
-
 #: The only spelling a paging parameter accepts: ASCII digits, optionally under
 #: a minus sign. ``int`` also accepts ``1_0``, ``+``, and Unicode digits, which
 #: would get a real page size instead of the documented fallback.

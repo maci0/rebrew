@@ -854,13 +854,6 @@ def _plain(text: str) -> str:
     return " ".join(plain.split())
 
 
-def _injected_log_flag(param: Any, opts: list[str]) -> bool:
-    """True when *param* is the umbrella log flag, not the command's own."""
-    if getattr(param, "expose_value", True):
-        return False
-    return any(opt in _INJECTED_LOG_OPTS for opt in opts)
-
-
 def _args(cmd: Any) -> list[dict[str, Any]]:
     rendered: list[dict[str, Any]] = []
     for param in getattr(cmd, "params", ()):
@@ -868,7 +861,10 @@ def _args(cmd: Any) -> list[dict[str, Any]]:
         secondary = list(getattr(param, "secondary_opts", ()) or ())
         if opts and all(opt in _HELP_OPTS for opt in opts):
             continue
-        if _injected_log_flag(param, opts):
+        # Skip the umbrella log flag (not exposed), not a command's own.
+        if not getattr(param, "expose_value", True) and any(
+            opt in _INJECTED_LOG_OPTS for opt in opts
+        ):
             continue
         name = opts[0] if opts else (param.name or "arg")
         spec: dict[str, Any] = {"name": name, "type": _arg_type(param)}

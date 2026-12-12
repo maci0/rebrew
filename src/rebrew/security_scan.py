@@ -394,13 +394,6 @@ def _matches(
     raise ValueError(f"unknown check kind {rule.check!r} (expected one of {sorted(_CHECK_KINDS)})")
 
 
-def _snippet(lines: Sequence[str], row: int) -> str:
-    """Trimmed source line at *row*, capped at :data:`_SNIPPET_MAX_CHARS`."""
-    if row < 0 or row >= len(lines):
-        return ""
-    return truncate_text(lines[row].strip(), _SNIPPET_MAX_CHARS)
-
-
 def _scan_source_unsorted(
     text: str,
     *,
@@ -480,7 +473,11 @@ def _scan_source_unsorted(
                 lines = split_source_lines(text)
             if function is None:
                 function = _enclosing_function(call, source_bytes)
-                snippet = _snippet(lines, row)
+                snippet = (
+                    truncate_text(lines[row].strip(), _SNIPPET_MAX_CHARS)
+                    if 0 <= row < len(lines)
+                    else ""
+                )
             findings.append(
                 {
                     "rule": rule.rule,

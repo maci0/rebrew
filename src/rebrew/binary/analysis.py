@@ -666,17 +666,6 @@ def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
     )
 
 
-def _screens_x86_64_operands(info: BinaryInfo, starts: list[int]) -> bool:
-    """Whether the operand screen decides x86-64 instructions to decode.
-
-    Same hex-printing condition as :func:`_screens_operands`; x86-64 also
-    passes RIP-relative operands through the screen (see
-    :func:`_prints_image_address`), whose displacement prints in decimal
-    below 10.
-    """
-    return info.arch == "x86_64" and info.format != "ne" and _every_image_address_prints_hex(starts)
-
-
 def _prints_image_address(op_str: str, starts: list[int], ends: list[int]) -> bool:
     """Whether *op_str* prints a value inside the merged image ranges.
 

@@ -1507,11 +1507,6 @@ def _apply_no_input(ctx: TyperContext, _param: TyperParameter, value: bool) -> N
             _invocation_no_input = True
 
 
-def _declares(cmd: TyperBaseCommand, *names: str) -> bool:
-    """True when *cmd* already declares any of *names* (long or short form)."""
-    return any(name in param.opts for param in cmd.params for name in names)
-
-
 def _option(name: str, annotation: type, declaration: Any) -> TyperOption:
     """Build the option Typer makes from *declaration* on *name* typed *annotation*.
 
@@ -1926,7 +1921,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         ("no_color", ("--no-color",)),
         ("no_input", ("--no-input",)),
     ):
-        if not _declares(cmd, *flags):
+        if not any(name in param.opts for param in cmd.params for name in flags):
             cmd.params.append(copy.copy(_global_option(key)))
     # Typer 0.29 labels a flag <bool> and a repeatable option <list[str]> in help. A flag takes no value
     # and each use of a repeatable option takes one, and the wider labels narrow the flag column until
