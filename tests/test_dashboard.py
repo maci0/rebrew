@@ -2743,7 +2743,10 @@ def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
     # the ETag hash encodes them back to bytes, not UnicodeEncodeError.
     import os
 
+    import pytest
+
     from rebrew.coverage.dashboard import _coverage_etag
+    from rebrew.coverage.toml import CoverageTomlError
 
     weird = os.fsdecode(b"coverage-bad\xff.toml")
     (tmp_path / weird).write_bytes(b"x")
@@ -2753,7 +2756,16 @@ def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
     assert len(etag) == 16
     int(etag, 16)
     assert etag == _coverage_etag(tmp_path)
-    assert etag != _coverage_etag(tmp_path / "absent")
+    # A missing source is the documented empty view, so it hashes as empty;
+    # a source that exists but cannot be listed (here: a file used as a
+    # directory) is an error, not the empty hash: returning "" would let a
+    # conditional request revalidate as 304 against a stale body.
+    assert _coverage_etag(tmp_path / "absent") == hashlib.sha256(b"").hexdigest()[:16]
+    with pytest.raises(CoverageTomlError):
+        _coverage_etag(tmp_path / weird)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert _coverage_etag(empty) != etag
     (tmp_path / weird).write_bytes(b"second write, different size")
     assert _coverage_etag(tmp_path) != etag
 

@@ -356,14 +356,15 @@ def classify_all(
         raise ValueError("C stub generation requires c89 or cpp address_comments.style")
     # One top-level listing replaces per-VA ``Path.exists`` syscalls across the
     # discovery list (thousands of functions on a full intake).
-    existing_stubs: set[str] = set()
-    try:
-        for child in src_dir.iterdir():
-            name = child.name
-            if name.startswith("fcn_") and name.endswith(".c"):
-                existing_stubs.add(name)
-    except OSError:
-        pass
+    # An unlistable directory must fail here: treating it as empty would
+    # make every stub look absent and overwrite user files at fcn_<va>.c
+    # with a fresh STUB, discarding worked source. classify_all is a
+    # writer; fail loudly instead of guessing.
+    existing_stubs = {
+        child.name
+        for child in src_dir.iterdir()
+        if child.name.startswith("fcn_") and child.name.endswith(".c")
+    }
     for va, size, _name in funcs:
         stub_name = f"fcn_{va:08x}.c"
         out = src_dir / stub_name

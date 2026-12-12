@@ -1496,7 +1496,27 @@ def _accept(listener: socket.socket, pool: _SessionPool) -> None:
         try:
             connection, _ = listener.accept()
         except OSError:
-            return  # shut down: the build command has finished
+            # Only a shutdown/close of our own listener ends the loop.
+            # Any other accept failure (e.g. EMFILE under fd pressure)
+            # must be logged and retried, not mistaken for shutdown:
+            # the thread would exit silently while serve_sessions still
+            # runs the wrapped command, whose clients then each pay a
+            # fresh sandbox boot with no warm server at all.
+            fileno = getattr(listener, "fileno", None)
+            if fileno is None:
+                # Not a real socket (test double with no fd to check):
+                # an accept OSError is its shutdown signal.
+                return
+            try:
+                closed = fileno() < 0
+            except OSError, ValueError:
+                closed = True
+            if closed:
+                return  # shut down: the build command has finished
+            logging.getLogger(__name__).warning(
+                "warm session server accept failed; retrying", exc_info=True
+            )
+            continue
         with lock:
             admitted = active[0] < _SESSION_MAX_CONNECTIONS
             if admitted:

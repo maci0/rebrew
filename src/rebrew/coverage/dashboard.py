@@ -726,13 +726,23 @@ def _coverage_etag(source: Path) -> str:
             ),
             key=lambda entry: entry.name,
         )
-    except OSError:
+    except FileNotFoundError:
+        # A missing source is the documented empty view (bootstrap/targets
+        # serve []), so it legitimately hashes as empty. Any other listing
+        # failure (permission, not-a-directory) is NOT empty: hashing it
+        # as "" would revalidate a conditional request as 304 against a
+        # stale body. Raise so the handler maps it to 500 database_error.
         entries = []
+    except OSError as exc:
+        raise CoverageTomlError(f"cannot list coverage source: {exc}") from exc
     for entry in entries:
         try:
             st = entry.stat()
-        except OSError:
-            continue
+        except OSError as exc:
+            # A matched file that cannot be stat'ed (removed mid-listing,
+            # permission) must change the tag, not vanish from it: omitting
+            # it collides with the listing without that file.
+            raise CoverageTomlError(f"cannot stat coverage file {entry.name!r}: {exc}") from exc
         parts.append(
             f"{entry.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
         )
