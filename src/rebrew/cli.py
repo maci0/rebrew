@@ -1260,12 +1260,77 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     print(text)
 
 
+def _report_text_lines(value: Any, *, depth: int = 0) -> list[str]:
+    """Render a report value as human text rows, never a Python repr.
+
+    Rich's ``console.print(dict)`` pretty-prints a Python literal
+    (``{'functions': 0, ...}``, single quotes, ``False``/``None``), which
+    reads as a debugging dump in text mode -- ``docs/CLI.md`` declares text
+    the piped default, so a piped consumer gets that dump verbatim. Scalars
+    become ``key: value`` rows; nested dicts indent under their key; lists
+    of mappings become one row per item (``- key: value, ...``) and other
+    lists join on one line. Values keep :func:`json_print`'s lone-surrogate
+    and non-finite handling via :func:`_json_safe`, but stay unredacted
+    like every other text report row: the paths and digests a report
+    carries are the finding, and ``--json`` is the machine channel.
+    """
+    indent = "  " * depth
+    prefix = "- " if depth else ""
+    if isinstance(value, dict):
+        if not value:
+            return [f"{indent}{prefix}(none)"]
+        lines: list[str] = []
+        for key, item in value.items():
+            label = untrusted_text(replace_lone_surrogates(str(key)))
+            if isinstance(item, dict) and item:
+                lines.append(f"{indent}{prefix}{label}:")
+                lines.extend(_report_text_lines(item, depth=depth + 1))
+            elif isinstance(item, list) and item and all(isinstance(entry, dict) for entry in item):
+                lines.append(f"{indent}{prefix}{label}: {len(item)} item(s)")
+                for entry in item:
+                    lines.extend(_report_text_lines(entry, depth=depth + 1))
+            else:
+                lines.extend(
+                    f"{indent}{prefix}{label}: {line}"
+                    for line in report_scalar_text(item).splitlines() or [""]
+                )
+        return lines
+    if isinstance(value, list):
+        if not value:
+            return [f"{indent}{prefix}(none)"]
+        if all(isinstance(entry, dict) for entry in value):
+            lines = []
+            for entry in value:
+                lines.extend(_report_text_lines(entry, depth=depth))
+            return lines
+        return [f"{indent}{prefix}{report_scalar_text(value)}"]
+    return [f"{indent}{prefix}{line}" for line in report_scalar_text(value).splitlines()]
+
+
+def report_scalar_text(value: Any) -> str:
+    """One report value as a single human string (no Python repr syntax)."""
+    value = _json_safe(value)
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return untrusted_text(value)
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return ", ".join(report_scalar_text(item) for item in value) or "none"
+    if isinstance(value, dict):
+        return ", ".join(
+            f"{untrusted_text(str(key))}: {report_scalar_text(item)}" for key, item in value.items()
+        )
+    return untrusted_text(str(value))
+
+
 def print_report(report: dict[str, Any] | list[Any], *, json_output: bool) -> None:
     """Print *report* as JSON when *json_output*, else as console text."""
     if json_output:
         json_print(report)
     else:
-        console.print(report)
+        console.print("\n".join(_report_text_lines(report)), markup=False)
 
 
 CACHE_STATS_FIELDS = {
@@ -3023,6 +3088,7 @@ __all__ = [
     "print_truncated_notice",
     "refusal_kind",
     "refuse_reference_binary_output",
+    "report_scalar_text",
     "require_config",
     "require_non_negative",
     "require_positive_size",

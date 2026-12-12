@@ -16,10 +16,9 @@ from rebrew.cli import (
     EXIT_MISMATCH,
     EXPECTED_DIGEST_HELP,
     TargetOption,
-    console,
     error_exit,
-    json_print,
     parse_va,
+    print_report,
     require_config,
 )
 lazy from rebrew.c_syntax.parser import (
@@ -884,10 +883,7 @@ def _change(
 
 
 def _emit(result: dict[str, Any], json_output: bool) -> None:
-    if json_output:
-        json_print(result)
-    else:
-        console.print(result)
+    print_report(result, json_output=json_output)
 
 
 def _run_binding_command(

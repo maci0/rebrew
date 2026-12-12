@@ -19,6 +19,8 @@ from rebrew.cli import (
     json_print,
     page_window,
     parse_va,
+    print_report,
+    report_scalar_text,
     require_config,
     require_non_negative,
     require_positive_size,
@@ -530,6 +532,52 @@ class TestJsonPrint:
         assert data["name"] == "caf\ufffd.c"
         assert data["nested"] == ["caf\ufffd.c"]
         assert data["𝄞 café"] == "caf\ufffd.c"
+
+
+class TestPrintReportText:
+    def test_text_mode_renders_rows_not_python_repr(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Text is the piped default: a report must not read as a Python
+        # literal (single quotes, True/False/None) in a pipe.
+        print_report(
+            {
+                "functions": 0,
+                "data": 0,
+                "dry_run": False,
+                "findings": [],
+                "input_hashes": {"/tmp/rebrew-project.toml": "ab12"},
+                "preprocessed": True,
+                "note": None,
+            },
+            json_output=False,
+        )
+        captured = capsys.readouterr()
+        text = captured.err
+        assert "functions: 0" in text
+        assert "dry_run: false" in text
+        assert "findings: none" in text
+        assert "preprocessed: true" in text
+        assert "note: none" in text
+        assert "/tmp/rebrew-project.toml: ab12" in text
+        for pythonism in ("{'", "False", "True", "None"):
+            assert pythonism not in text
+        assert captured.out == ""
+
+    def test_json_mode_reports_on_stdout_unchanged(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        print_report({"functions": 2, "dry_run": True}, json_output=True)
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"functions": 2, "dry_run": True}
+        assert captured.err == ""
+
+    def test_scalar_text_for_config_rows(self) -> None:
+        assert report_scalar_text(False) == "false"
+        assert report_scalar_text(None) == "none"
+        assert report_scalar_text([]) == "none"
+        assert report_scalar_text({"GAME": "/O2 /Gd"}) == "GAME: /O2 /Gd"
+        assert report_scalar_text(["toml"]) == "toml"
 
 
 # ---------------------------------------------------------------------------

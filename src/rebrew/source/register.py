@@ -6,7 +6,7 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import TargetOption, error_exit, print_report, require_config
 lazy from rebrew.c_syntax.parser import find_extern_variables
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import derive_c_symbol
@@ -184,10 +184,7 @@ def main(
             result = {"functions": len(functions), "data": len(data), "dry_run": dry_run}
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(result)
-    else:
-        console.print(result)
+    print_report(result, json_output=json_output)
 
 
 def main_entry() -> None:

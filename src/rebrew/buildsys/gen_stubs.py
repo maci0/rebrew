@@ -59,7 +59,7 @@ lazy from rebrew.c_syntax.parser import (
     mask_msvc_syntax,
 )
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
-lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
+lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print, print_report
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -2706,10 +2706,7 @@ def main(
             "written": not dry_run,
             "output": str(target),
         }
-        if json_output:
-            json_print(result)
-        else:
-            console.print(result)
+        print_report(result, json_output=json_output)
         return
     if expected_digest:
         error_exit(

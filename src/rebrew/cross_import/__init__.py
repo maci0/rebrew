@@ -39,6 +39,7 @@ lazy from rebrew.cli import (
     error_exit,
     json_print,
     parse_va,
+    print_report,
     require_config,
     require_non_negative,
 )
@@ -412,10 +413,7 @@ def main(
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             error_exit(str(exc), json_mode=json_output)
-        if json_output:
-            json_print(report)
-        else:
-            console.print(report, markup=False)
+        print_report(report, json_output=json_output)
         return
 
     if bindiff_review:

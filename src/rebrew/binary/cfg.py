@@ -48,6 +48,7 @@ from rebrew.cli import (
     json_mode_active,
     json_print,
     option_default,
+    report_scalar_text,
 )
 from rebrew.config import (
     ARCH_PRESETS,
@@ -632,7 +633,7 @@ def effective(
         return
     console.print(f"[bold]config[/bold] ({cfg.target_name or 'no target'})")
     for name, value in resolved.items():
-        console.print(f"  {name} = {value}")
+        console.print(f"  {name} = {report_scalar_text(value)}")
     if payload["env_overrides"]:
         console.print(
             "[bold]env vars present[/bold] (name only, values stay in the environment): "

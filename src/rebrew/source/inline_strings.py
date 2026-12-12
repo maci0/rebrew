@@ -46,7 +46,14 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import EXPECTED_DIGEST_HELP, TargetOption, console, json_print, require_config
+from rebrew.cli import (
+    EXPECTED_DIGEST_HELP,
+    TargetOption,
+    console,
+    json_print,
+    print_report,
+    require_config,
+)
 lazy from rebrew.c_syntax.parser import msvc_asm_spans, parse_c_source
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.data.layout import (
@@ -241,7 +248,9 @@ def _report_inline_result(path: Path, result: GLiteralResult | NamedInline) -> N
     for name, n in result.inlined.items():
         console.print(f"  {path}: {untrusted_text(name)} inlined at {n} use(s)")
     for name, why in result.skipped.items():
-        console.print(f"  [yellow]{path}: {untrusted_text(name)} skipped: {untrusted_text(why)}[/yellow]")
+        console.print(
+            f"  [yellow]{path}: {untrusted_text(name)} skipped: {untrusted_text(why)}[/yellow]"
+        )
 
 
 def _rel_of(metadata_dir: Any, path: Path) -> str:
@@ -1306,10 +1315,7 @@ def main(
             report = inline_raw_addresses(cfg, files or [], expected_digest)
         except (OSError, ValueError) as exc:
             error_exit(str(exc), json_mode=json_output)
-        if json_output:
-            json_print(report)
-        else:
-            console.print(report, markup=False)
+        print_report(report, json_output=json_output)
         return
     if named and inline_only:
         error_exit("--named and --inline-only are separate modes", json_mode=json_output)
