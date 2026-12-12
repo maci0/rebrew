@@ -37,14 +37,13 @@ which remains the detailed design and implementation record.
   compiling op's refusal counts every recompile call in flight at the kill
   as unsettled in the worker-owned ledger.
 - **Coverage.** No op parsing tenant data stays in process; an op
-  that cannot move is named in the schema as in-process with explicit input
-  bounds and tests. An op with no ceilings runs in process; the schema
-  publishes none for it, so absence is the in-process marker. A registry
-  test fails when a supervised op declares neither an op ceiling nor a
-  `PARTLY_SUPERVISED` entry in `rebrew.ops.supervise`; the supervised set
-  is ops with ceilings plus `PARTLY_SUPERVISED`, and the test holds each
-  supervised op's schema entry, commands and measured peaks to that
-  declaration.
+  that cannot move is named in-process with explicit input bounds and
+  tests. An op with no ceilings runs in process; the schema publishes
+  none for it, so absence of `ceilings` is the in-process marker (there
+  is no separate in-process schema field). A registry test holds each
+  supervised op — ops with ceilings plus `PARTLY_SUPERVISED` entries in
+  `rebrew.ops.supervise` — to that declaration: its schema entry,
+  commands and measured peaks.
 
 Implementation landed in four independently gated stages: (a) the
 fork-server mechanism with `rebrew.skeleton`; (b) the ops of the
@@ -52,7 +51,8 @@ evidence-table defects; (c) the compiling ops and the
 `rebrew.call_references` scan (still partly supervised: only the scan runs
 in a child); (d) ceilings and resident-memory peaks measured on the largest
 real inputs and published per op. Stage (c) is partial: other parsers still
-run in process, named in-process under the coverage rule.
+run in process; absence of `ceilings` marks them in-process under the
+coverage rule above.
 
 ## Consequences
 

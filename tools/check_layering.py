@@ -601,6 +601,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "source.c_rename",
             "source.discovery",
             "status_style",
+            "telemetry",
             "utils",
             "verify.cache",
             "verify.hash",

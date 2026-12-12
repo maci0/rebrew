@@ -65,7 +65,7 @@ The accepted plan has four independently gated stages: (a) the mechanism with `r
 
 1. **A fork server**, not a fresh child per call. The product's latency target is 20 ms per call.
 2. **A new problem code**, `resource-limit` (422, not retryable, ceiling named in the detail). The backend maps it to its own declared refusal; a compiling op's refusal counts every recompile call in flight at the kill as unsettled.
-3. **No op that parses tenant data stays in process.** An op that cannot move is named in the schema as in-process, and its inputs carry explicit bounds with tests. New ops are supervised by default, and a test over the op registry fails for an op declaring neither.
+3. **No op that parses tenant data stays in process.** An op that cannot move is named in-process, and its inputs carry explicit bounds with tests. An op with no ceilings runs in process; the schema publishes none for it, so absence of `ceilings` is the in-process marker. New ops are supervised by default, and a test over the op registry holds each supervised op (ceilings plus `PARTLY_SUPERVISED`) to its declaration.
 
 ## Fork server (stage a)
 

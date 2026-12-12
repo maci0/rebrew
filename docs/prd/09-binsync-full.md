@@ -202,7 +202,7 @@ rebrew binsync diff ./binsync-state --json > diff.json
 - **Divergent Git merge.** Pull reconciles BinSync peer branches individually and fast-forwards plain repos. Merging divergent upstream Git history remains open, the gap behind the Partial status in the PRD index. Phases 1-6 below shipped, including `binsync pull`'s divergent-history refusal/refetch path, but no divergent merge is performed.
 - **Patch tracking is out of scope.** Revisit if rebrew gains a patch annotation type.
 - **declib version pinning.** v1 pins `declib>=4.5.0,<5` (the `binsync` extra); the upper bound excludes an unreviewed major. As declib evolves, `pull` may need migration code for old state dirs. *(This PRD originally named the pin `libbs>=2.0`.)*
-- **Per-instruction comments.** Native addresses stay dedicated metadata keys. C line mapping is unavailable; no inline ANALYSIS representation is emitted or parsed.
+- **Per-instruction comments.** Native addresses stay dedicated metadata keys. C line mapping is unavailable; no inline ANALYSIS representation is emitted or parsed. Comments round-trip through `comments.toml`; an out-of-range comment needs a known owning `func_addr` (see [BINSYNC_INTEGRATION.md](../BINSYNC_INTEGRATION.md#known-issues)).
 - **Locals annotation discipline.** Without lint validation against tree-sitter-extracted locals, `[locals]` can drift from the C source. Current mitigation: pass imported locals through.
 - **Multi-target state directories.** Per-target by default; multi-target uses `--target` and separate state dirs (BinSync expects one binary per state directory).
 
