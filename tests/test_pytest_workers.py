@@ -119,7 +119,6 @@ class TestSuiteWorkers:
             "4",
             "--dist",
             "worksteal",
-            "--output-sync=target",
             "tests/",
             "-v",
             "--tb=short",
@@ -132,7 +131,7 @@ class TestSuiteWorkers:
         monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 8)
         args = ["-q"]
         pytest_load_initial_conftests(_early([]), None, args)
-        assert args == ["-n", "10", "--dist", "worksteal", "--output-sync=target", "-q"]
+        assert args == ["-n", "10", "--dist", "worksteal", "-q"]
 
     def test_unknown_cpu_count_falls_back_to_auto(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import pytest_ansi_env
@@ -141,7 +140,7 @@ class TestSuiteWorkers:
         monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 0)
         args = ["-q"]
         pytest_load_initial_conftests(_early([]), None, args)
-        assert args == ["-n", "auto", "--dist", "worksteal", "--output-sync=target", "-q"]
+        assert args == ["-n", "auto", "--dist", "worksteal", "-q"]
 
     def test_file_node_collect_and_coverage_stay_serial(
         self, monkeypatch: pytest.MonkeyPatch

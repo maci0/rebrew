@@ -243,7 +243,7 @@ def test_every_cli_option_documented() -> None:
     root = cached_command(app)
     reference = _cli_md()
     headings = list(_CLI_HEADING_RE.finditer(reference))
-    global_options = {"--help", "--version", "--verbose", "--quiet"}
+    global_options = {"--help", "--version", "--verbose", "--quiet", "--no-color", "--no-input"}
     problems: list[str] = []
     arg_name_res: dict[str, re.Pattern[str]] = {}
     for index, heading in enumerate(headings):

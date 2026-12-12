@@ -455,6 +455,10 @@ _EXTERNAL_INTERPRETER_IMPORTS = {
         "tlsh": "user-installed PyPI distribution; fingerprints.py probes it "
         "and omits the tlsh key when absent (see _OPTIONAL_IMPORTS)",
     },
+    "tools/bench_hotpaths.py": {
+        "threadpoolctl": "optional user-installed live pool counter; "
+        "_pin_native_thread_env returns the env pin when it is absent",
+    },
 }
 
 
