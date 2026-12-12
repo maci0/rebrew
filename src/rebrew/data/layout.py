@@ -138,9 +138,7 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
         # Case-insensitive suffix: MSVC/CMake on Windows spell objects
         # ``.OBJ``/``.O``, and this fallback reads their output, not ours.
         objs = sorted(
-            p
-            for p in obj_path.iterdir()
-            if p.is_file() and p.suffix.casefold() in (".obj", ".o")
+            p for p in obj_path.iterdir() if p.is_file() and p.suffix.casefold() in (".obj", ".o")
         )
         if objs:
             return objs

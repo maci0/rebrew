@@ -6285,7 +6285,10 @@ class TestConnectionCap:
                 first.recv(1)
 
     def test_refusing_connection_carries_a_trace_id(
-        self, dashboard: Dashboard, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+        self,
+        dashboard: Dashboard,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """An over-cap refusal mints no handler thread, so nothing else opens
         its span: without one its warning reads ``trace_id=-`` and the

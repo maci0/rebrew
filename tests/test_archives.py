@@ -79,9 +79,7 @@ class TestParseArchiveClose:
         import os
 
         lib = tmp_path / "t.lib"
-        lib.write_bytes(
-            b"!<arch>\n" + _member(b"a.obj/", b"aaaa") + _member(b"b.obj/", b"bbbb")
-        )
+        lib.write_bytes(b"!<arch>\n" + _member(b"a.obj/", b"aaaa") + _member(b"b.obj/", b"bbbb"))
         proc_fd = Path(f"/proc/{os.getpid()}/fd")
         before = len(list(proc_fd.iterdir())) if proc_fd.is_dir() else 0
         members = parse_archive(str(lib))

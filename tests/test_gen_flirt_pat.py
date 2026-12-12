@@ -385,17 +385,13 @@ class TestI386FunctionStartsNonAsciiTarget:
         # Fall-through reaches 5 (insn at 5 is yielded along the way), so a
         # genuine call to 5 would make it a start and no call leaves it a
         # reached, unstarted label inside function 0.
-        starts = self._starts(
-            monkeypatch, [(0, 5, "call", "\u0665"), (5, 1, "ret", "")]
-        )
+        starts = self._starts(monkeypatch, [(0, 5, "call", "\u0665"), (5, 1, "ret", "")])
         assert starts == {0}
 
     def test_jmp_arabic_digit_does_not_reach(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # A genuine jmp to 5 would reach it (no start); the phantom operand
         # must leave 5 unreached, hence its own start.
-        starts = self._starts(
-            monkeypatch, [(0, 2, "jmp", "\u0665"), (5, 1, "ret", "")]
-        )
+        starts = self._starts(monkeypatch, [(0, 2, "jmp", "\u0665"), (5, 1, "ret", "")])
         assert starts == {0, 5}
 
 

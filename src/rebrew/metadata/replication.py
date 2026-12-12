@@ -823,8 +823,7 @@ class RoutedStore:
             # sibling receipt/external-edit paths warn per replica, so
             # match them; nothing here may raise into the read.
             logger.warning(
-                "metadata inputs token failed for %s (%s: %s); "
-                "view cache bypassed for this read",
+                "metadata inputs token failed for %s (%s: %s); view cache bypassed for this read",
                 self.key,
                 type(exc).__name__,
                 exc,

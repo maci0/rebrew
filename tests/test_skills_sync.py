@@ -193,9 +193,7 @@ class TestSkillLinks:
         skills = _skills()
         all_refs = set().union(*(_referenced(name, text) for name, text in skills.items()))
         orphaned = sorted(
-            rel
-            for rel in _files(_SRC)
-            if "/references/" in rel and rel not in all_refs
+            rel for rel in _files(_SRC) if "/references/" in rel and rel not in all_refs
         )
         assert orphaned == [], f"{orphaned} are shipped but no SKILL.md points at them"
 

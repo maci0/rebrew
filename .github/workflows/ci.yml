@@ -567,10 +567,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "REFUSED-CI-COVERAGE-GATE: twelve steps gated to python 3.15.2"
+          echo "REFUSED-CI-COVERAGE-GATE: thirteen steps gated to python 3.15.2"
           echo "(biome cache, its report and install, jq install and per-test timings lookup,"
           echo "timings restore and its report, make coverage, per-test timings"
-          echo "upload, fixture freshness, idempotency sweep, test-step timings upload)"
+          echo "upload, fixture freshness, dispatch schema freshness, idempotency sweep, test-step timings upload)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them" >&2
           echo "ERROR: refusing a green test leg that ran no tests;" >&2
@@ -844,6 +844,17 @@ jobs:
           _rc=0; make gen-fixtures-check || _rc=$?
           printf 'gen-fixtures-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/test-steps.tsv
           printf 'gen-fixtures-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
+      - name: Dispatch schema freshness (checked-in schema matches the generators)
+        if: matrix.python-version == '3.15.2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make gen-dispatch-schema-check || _rc=$?
+          printf 'gen-dispatch-schema-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/test-steps.tsv
+          printf 'gen-dispatch-schema-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$_rc"
       - name: Idempotency sweep (read-only commands and the write commands, run twice)
         if: matrix.python-version == '3.15.2'

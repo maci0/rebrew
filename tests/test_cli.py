@@ -139,10 +139,14 @@ class TestMissingTargetArgument:
         ) -> None:
             pytest.fail("an unknown option must not run a command")
 
-        argv = ["command", "--root", str(project)] + (["--json"] if json_mode else []) + [
-            "--target",
-            "--bogus",
-        ]
+        argv = (
+            ["command", "--root", str(project)]
+            + (["--json"] if json_mode else [])
+            + [
+                "--target",
+                "--bogus",
+            ]
+        )
         result = CliRunner().invoke(app, argv)
         assert result.exit_code == 2, result.output
         assert "--bogus" in result.stderr

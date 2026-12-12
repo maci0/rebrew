@@ -6,7 +6,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing, contextmanager
 from multiprocessing import get_context
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 lazy from collections.abc import Generator
 
 import pytest
@@ -60,8 +60,6 @@ def _require_spawn_pool() -> None:
 
 
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    from typing import Never
-
     # Every SQLite read path (read, text, exists, fingerprint) opens the
     # database through _reader, which raises this error for a real outage.
     @contextmanager
@@ -447,7 +445,7 @@ def test_failed_document_listing_marks_replica_pending(
     session.states["toml"] = {}
 
     class _Store:
-        def documents(self, recursive: bool = False):  # type: ignore[no-untyped-def]
+        def documents(self, recursive: bool = False) -> Never:  # type: ignore[no-untyped-def]
             raise OSError("listing wedged")
 
     monkeypatch.setattr(route, "store", lambda *args: _Store())

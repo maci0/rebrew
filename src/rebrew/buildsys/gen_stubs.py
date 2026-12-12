@@ -2054,9 +2054,7 @@ def _defined_symbols(text: str, extern_vars: typing.Any = None) -> set[str]:
     return funcs | data_vars
 
 
-def _data_definition_texts(
-    text: str, extern_vars: typing.Any = None
-) -> dict[str, str]:
+def _data_definition_texts(text: str, extern_vars: typing.Any = None) -> dict[str, str]:
     """Map each file-scope data definition name in *text* to its declaration text.
 
     *extern_vars* shares a caller's already-parsed extern walk (see
@@ -2066,9 +2064,7 @@ def _data_definition_texts(
         extern_vars = find_extern_variables(
             text, include_definitions=True, function_filter=lambda _line: False
         )
-    return {
-        v.name: v.declaration for v in extern_vars if v.is_definition and v.declaration
-    }
+    return {v.name: v.declaration for v in extern_vars if v.is_definition and v.declaration}
 
 
 def _recover_interrupted_build(

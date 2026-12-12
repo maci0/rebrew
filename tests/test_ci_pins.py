@@ -2045,7 +2045,7 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must fail, not pass untested.
 
-        Twelve test-job steps carry a ``3.15.2`` leg gate (eleven plain,
+        Thirteen test-job steps carry a ``3.15.2`` leg gate (twelve plain,
         # including the biome cache report, plus
         the timings uploads combined with ``always()``);
         the runner applies that filter before the job starts and prints
@@ -2063,7 +2063,7 @@ class TestCiPins:
             step for step in steps if step["name"].startswith("Refuse coverage steps skipped")
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
-        assert "REFUSED-CI-COVERAGE-GATE: twelve steps" in notice["run"]
+        assert "REFUSED-CI-COVERAGE-GATE: thirteen steps" in notice["run"]
         assert "exit 1" in notice["run"]
         # The notice must name the restore steps too: a lookup-only list
         # reads as if the restore/report ran on this leg.
@@ -2073,10 +2073,10 @@ class TestCiPins:
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Eleven plain gates plus the test-step-timings upload (`always() &&`):
+        # Twelve plain gates plus the test-step-timings upload (`always() &&`):
         # the upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 12, [step["name"] for step in gated]
+        assert len(gated) == 13, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
@@ -4092,7 +4092,11 @@ class TestCiPins:
         steps = test_job.split("\n      - name: ")[1:]
         assert steps, "no steps in the test job"
         pinned = _python_version_text().strip()
-        for target in ("make gen-fixtures-check", "make idempotency-check"):
+        for target in (
+            "make gen-fixtures-check",
+            "make gen-dispatch-schema-check",
+            "make idempotency-check",
+        ):
             step = next(block for block in steps if target in block)
             assert f"if: matrix.python-version == '{pinned}'" in step, step
 
@@ -7377,6 +7381,7 @@ unshare() {
             assert record_name in ci, record_name
         assert "printf 'pre-commit-check\\t%s\\t%s\\n'" in ci
         assert "printf 'gen-fixtures-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'gen-dispatch-schema-check\\t%s\\t%s\\n'" in ci
         assert "printf 'idempotency-check\\t%s\\t%s\\n'" in ci
         assert "printf 'package-build\\t%s\\t%s\\n'" in ci
         assert "printf 'package-build-repro\\t%s\\t%s\\n'" in ci
