@@ -24,6 +24,17 @@ from rebrew.status import (
 )
 
 
+def _scalar_merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    spans = sorted(r for r in claimed if r[1] > r[0])
+    out: list[tuple[int, int]] = []
+    for start, end in spans:
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
+    return out
+
+
 def _make_cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
     defaults: dict[str, Any] = {
         "root": tmp_path,
@@ -3203,21 +3214,11 @@ class TestNativeTailAccounting:
 
         from rebrew.status.collect import merge_claimed
 
-        def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
-            spans = sorted(r for r in claimed if r[1] > r[0])
-            out: list[tuple[int, int]] = []
-            for start, end in spans:
-                if out and start <= out[-1][1]:
-                    out[-1] = (out[-1][0], max(out[-1][1], end))
-                else:
-                    out.append((start, end))
-            return out
-
         rng = random.Random(4)
         for n in (4096, 5000, 10000):
             claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
             claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
-            assert merge_claimed(claimed) == _scalar(claimed)
+            assert merge_claimed(claimed) == _scalar_merge_claimed(claimed)
 
     def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Forced NumPy and no-numpy merges equal the scalar merge exactly.
@@ -3235,16 +3236,6 @@ class TestNativeTailAccounting:
         import rebrew.utils as utils
         from rebrew.status.collect import merge_claimed
 
-        def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
-            spans = sorted(r for r in claimed if r[1] > r[0])
-            out: list[tuple[int, int]] = []
-            for start, end in spans:
-                if out and start <= out[-1][1]:
-                    out[-1] = (out[-1][0], max(out[-1][1], end))
-                else:
-                    out.append((start, end))
-            return out
-
         rng = random.Random(41)
         batches: list[list[tuple[int, int]]] = []
         for n in (4096, 5000, 10000):
@@ -3255,12 +3246,12 @@ class TestNativeTailAccounting:
         monkeypatch.setattr(utils, "_NUMPY_CHECKED", True)
         monkeypatch.setattr(utils, "_NUMPY_MOD", None)
         for claimed in batches:
-            assert merge_claimed(claimed) == _scalar(claimed)
+            assert merge_claimed(claimed) == _scalar_merge_claimed(claimed)
 
         np = pytest.importorskip("numpy")
         monkeypatch.setattr(utils, "_NUMPY_MOD", np)
         for claimed in batches:
-            want = _scalar(claimed)
+            want = _scalar_merge_claimed(claimed)
             got = merge_claimed(claimed)
             assert got == want
             # Planted fault: dropping the first merged span must fail.
