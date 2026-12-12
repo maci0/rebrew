@@ -98,11 +98,13 @@ _PROGRESS_TICK = 10_000
 
 
 def apply_statement_budget(connection: sqlite3.Connection) -> None:
-    # Per-statement, not per-connection: the deadline is (re)armed by the
-    # trace callback at each statement start, mirroring PostgreSQL's
-    # ``statement_timeout`` (which resets per statement). A deadline fixed
-    # at connect time would expire 30s after a pooled ``reading()``
-    # connection opened and interrupt every later read on it.
+    """Bound each statement on *connection* to ``_STATEMENT_BUDGET_S`` seconds.
+
+    The deadline resets at each statement start, mirroring PostgreSQL's
+    ``statement_timeout``. A deadline fixed at connect time would expire
+    30 seconds after a pooled ``reading()`` connection opened and
+    interrupt every later read on it.
+    """
     deadline = [time.monotonic() + _STATEMENT_BUDGET_S]
 
     def _guard() -> int:
