@@ -400,6 +400,10 @@ class OpsServer(ThreadingHTTPServer):
                 f"Content-Security-Policy: {_CSP}",
             ]
             try:
+                # Bound the write: this runs on the accept thread, so a peer
+                # that never reads would otherwise freeze every later
+                # connection. SOCKET_TIMEOUT_SECONDS is the handler knob.
+                request.settimeout(SOCKET_TIMEOUT_SECONDS)
                 request.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
             except OSError as exc:
                 logger.info(

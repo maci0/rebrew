@@ -21,7 +21,6 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-lazy import contextlib
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -105,8 +104,13 @@ def _compile_check(cfg: Any, source_text: str, src_hint: Path) -> str | None:
     finally:
         from rebrew.compiler.temp_dirs import remove_temp_dir
 
-        with contextlib.suppress(OSError):
+        try:
             remove_temp_dir(workdir)
+        except OSError as exc:
+            console.print(
+                f"[yellow]warning:[/yellow] could not remove temp dir {workdir} "
+                f"(leaving for stale sweep): {exc}"
+            )
 
 
 @app.callback(invoke_without_command=True)

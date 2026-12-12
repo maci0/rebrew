@@ -1891,6 +1891,10 @@ def _send_over_capacity(
     ]
     lines += [f"{name}: {value}" for name, value in _security_headers("no-store")]
     try:
+        # Bound the write: this runs on the accept thread, so a peer that
+        # never reads would otherwise freeze every later connection.
+        # _KEEPALIVE_IDLE_TIMEOUT_S is the handler socket timeout's own knob.
+        request.settimeout(_KEEPALIVE_IDLE_TIMEOUT_S)
         request.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
     except OSError as exc:
         log.info(

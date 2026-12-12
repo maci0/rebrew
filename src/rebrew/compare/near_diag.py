@@ -9,7 +9,6 @@ CLI surface: argument parsing, the Rich output, BLOCKER metadata writes, and
 
 from __future__ import annotations
 
-lazy import contextlib
 lazy import re
 lazy from pathlib import Path
 lazy from typing import Any
@@ -113,8 +112,13 @@ def _diagnose_one(
     finally:
         from rebrew.compiler.temp_dirs import remove_temp_dir
 
-        with contextlib.suppress(OSError):
+        try:
             remove_temp_dir(workdir)
+        except OSError as exc:
+            console.print(
+                f"[yellow]warning:[/yellow] could not remove temp dir {workdir} "
+                f"(leaving for stale sweep): {exc}"
+            )
 
     # Mask ONLY reloc sites passing the DIR32/REL32 validation `rebrew test` /
     # `rebrew verify` apply: an invalid reloc (wrong call target or global

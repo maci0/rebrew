@@ -783,8 +783,10 @@ def build_candidate_obj_only(
         finally:
             from rebrew.compiler.temp_dirs import remove_temp_dir
 
-            with contextlib.suppress(OSError):
+            try:
                 remove_temp_dir(base)
+            except OSError as exc:
+                log.warning("could not remove temp dir %s (leaving for stale sweep): %s", base, exc)
 
     src_name = f"cand{source_ext}"
     all_flags = safe_shlex_split(cflags)

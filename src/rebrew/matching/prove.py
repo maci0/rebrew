@@ -31,7 +31,6 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Never, cast, override
-lazy import contextlib
 lazy import functools
 lazy import math
 lazy import struct
@@ -2228,8 +2227,10 @@ def _prepare_prove_inputs(
     finally:
         from rebrew.compiler.temp_dirs import remove_temp_dir
 
-        with contextlib.suppress(OSError):
+        try:
             remove_temp_dir(workdir)
+        except OSError as exc:
+            log.warning("could not remove temp dir %s (leaving for stale sweep): %s", workdir, exc)
 
     # Bytes already match → RELOC, not PROVEN. Slice proofs skip this gate.
     # Pass the same name_to_va DIR32 validation that test/verify use:

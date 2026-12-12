@@ -22,7 +22,6 @@ Usage:
 from __future__ import annotations
 
 import threading
-lazy import contextlib
 lazy import copy
 lazy import hashlib
 lazy import json
@@ -2730,8 +2729,10 @@ def _test_multi(
     finally:
         from rebrew.compiler.temp_dirs import remove_temp_dir
 
-        with contextlib.suppress(OSError):
+        try:
             remove_temp_dir(workdir)
+        except OSError as exc:
+            log.warning("could not remove temp dir %s (leaving for stale sweep): %s", workdir, exc)
 
     # Honor the documented exit-code contract (help: "0 EXACT or RELOC
     # match; 1 NEAR_MATCHING or STUB; 2 Build error") — including under
