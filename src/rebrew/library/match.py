@@ -88,6 +88,7 @@ lazy from rebrew.utils import (
     run_process_group,
     sha256_file,
     tail_text,
+    untrusted_ident,
 )
 lazy from rebrew.workspace.config import config_path
 
@@ -760,7 +761,9 @@ def index_objects(objects: list[Path]) -> Index:
         try:
             symbols = parse_coff_obj(path.read_bytes())
         except (OSError, ValueError) as exc:
-            console.print(f"[yellow]skipping unreadable object {path}: {exc}[/yellow]")
+            console.print(
+                f"[yellow]skipping unreadable object {untrusted_ident(path)}: {untrusted_ident(exc)}[/yellow]"
+            )
             continue
         for function in symbols:
             index.setdefault(function.name, []).append(

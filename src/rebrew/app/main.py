@@ -1385,9 +1385,18 @@ def _fast_prepare_run() -> None:
 
 
 def _fast_write_error(kind: str, message: str, hint: str = "") -> None:
-    """Write one clispec error object as the next stderr line (fast path)."""
+    """Write one clispec error object as the next stderr line (fast path).
+
+    Redact personal data like ``cli._write_error``: ``str(exc)`` here carries
+    a home path, email, or URL query from the failing command verbatim into
+    retained stderr.
+    """
     import json
 
+    utils = sys.modules.get("rebrew.utils")
+    if utils is not None:
+        message = utils.redact_log_personal_data(message)
+        hint = utils.redact_log_personal_data(hint)
     sys.stderr.write(
         json.dumps(
             {"error": {"kind": kind, "message": message, "hint": hint}},

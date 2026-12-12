@@ -1263,7 +1263,7 @@ def apply_commands_via_mcp(
                         still_failing.append(cmd)
                     if retry == MCP_STRUCT_RETRY_PASSES - 1:
                         defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
-                        console.print(f"  PERMANENT FAIL (HTTP): {exc} | {defn}")
+                        console.print(f"  PERMANENT FAIL (HTTP): {untrusted_text(exc)} | {defn}")
             resolved = len(struct_failures) - len(still_failing)
             if resolved > 0:
                 console.print(f"  Resolved {resolved} definitions on retry pass {retry + 2}")

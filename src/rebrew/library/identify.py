@@ -457,7 +457,7 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     try:
         matches = match_all(cfg)
     except Exception as exc:  # best-effort backend
-        console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {exc}")
+        console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {untrusted_ident(exc)}")
         return []
     # Same SOURCE spelling as `rebrew library crt-match --fix-source` (file:line for a
     # parsed definition): the two tools write the same key for the same match.
@@ -576,7 +576,9 @@ def _flirt_candidates(
         try:
             return parse_signature_file(base / key)
         except (OSError, SignatureFileError) as exc:  # one bad file must not abort the rest
-            console.print(f"[yellow]warning:[/yellow] unreadable signature {key}: {exc}")
+            console.print(
+                f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(key)}: {untrusted_ident(exc)}"
+            )
             if unreadable is not None:
                 unreadable.append(key)
             return []
@@ -592,7 +594,9 @@ def _flirt_candidates(
             try:
                 compile_signatures(sigs)
             except SignatureFileError as exc:
-                console.print(f"[yellow]warning:[/yellow] unreadable signature {key}: {exc}")
+                console.print(
+                    f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(key)}: {untrusted_ident(exc)}"
+                )
                 if unreadable is not None:
                     unreadable.append(key)
             else:
@@ -723,7 +727,9 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
             if (iat_va := try_parse_int(rec["iat_va"])) is not None
         }
     except Exception as exc:
-        console.print(f"[yellow]warning:[/yellow] import-stub detection skipped: {exc}")
+        console.print(
+            f"[yellow]warning:[/yellow] import-stub detection skipped: {untrusted_ident(exc)}"
+        )
         return []
 
     ordinal_symbols: dict[tuple[str, int], str] | None = None
@@ -775,7 +781,9 @@ def _ordinal_symbols(cfg: Any) -> dict[tuple[str, int], str]:
         try:
             rows = inspect_archive(path, imports_only=True)
         except (OSError, ValueError) as exc:
-            console.print(f"[yellow]warning:[/yellow] cannot read import library {path}: {exc}")
+            console.print(
+                f"[yellow]warning:[/yellow] cannot read import library {untrusted_ident(path)}: {untrusted_ident(exc)}"
+            )
             continue
         for row in rows:
             if row["kind"] == "import" and row["ordinal"] is not None:
@@ -1044,7 +1052,9 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
         except (ValueError, OSError) as exc:
             # One unparseable .lib must not abort sig generation for the rest.
             skipped += 1
-            console.print(f"[yellow]warning:[/yellow] skipped {lib.name}: {exc}")
+            console.print(
+                f"[yellow]warning:[/yellow] skipped {untrusted_ident(lib.name)}: {untrusted_ident(exc)}"
+            )
             continue
         if stats["signatures"] == 0:
             # Import libraries are valid COFF archives with no function

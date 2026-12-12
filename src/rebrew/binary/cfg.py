@@ -71,6 +71,7 @@ lazy from rebrew.utils import (
     clone_plain,
     parse_int_literal,
     preset_module_key,
+    untrusted_ident,
 )
 
 #: Config key suffixes whose values must never be echoed to the terminal /
@@ -613,7 +614,7 @@ def effective(
                 }
             )
             raise typer.Exit(EXIT_ERROR) from exc
-        console.print(f"[bold]config error[/bold]: {exc}")
+        console.print(f"[bold]config error[/bold]: {untrusted_ident(exc)}")
         if env_overrides:
             console.print(
                 "[bold]env vars present[/bold] (name only, values stay in the environment): "

@@ -732,7 +732,7 @@ def _prompt_target_name(binary_name: str, target_name: str) -> str:
             return validate_target_name(answer)
         except ConfigError as exc:
             # Correct at the field, not after every later question in main().
-            console.print(str(exc), style=RICH_STYLES["yellow"], markup=False)
+            console.print(untrusted_ident(exc), style=RICH_STYLES["yellow"], markup=False)
             console.print(
                 "Use a single name without path separators.",
                 style=RICH_STYLES["yellow"],

@@ -900,6 +900,14 @@ def test_fast_callable_generic_failure_and_interrupt_envelopes(
     error = json.loads(capsys.readouterr().err.splitlines()[-1])["error"]
     assert error == {"kind": "failure", "message": "boom", "hint": ""}
 
+    def _raise_personal() -> None:
+        raise ValueError("/home/alice/x.c bob@example.com https://u:p@h/p?q=s")
+
+    with pytest.raises(SystemExit):
+        app_main._run_fast_callable(_raise_personal, json_mode=True)
+    error = json.loads(capsys.readouterr().err.splitlines()[-1])["error"]
+    assert error["message"] == "/x.c [redacted-email] https://h/p"
+
     def _raise_interrupt() -> None:
         raise KeyboardInterrupt
 

@@ -11,7 +11,13 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import atomic_write_text, console, preset_module_key, read_toml_text
+lazy from rebrew.utils import (
+    atomic_write_text,
+    console,
+    preset_module_key,
+    read_toml_text,
+    untrusted_ident,
+)
 
 
 def cflags_key(cflags: str) -> frozenset[str]:
@@ -151,7 +157,9 @@ def drop_redundant_presets(
         try:
             doc = tomlkit.parse(read_toml_text(toml_path))
         except (OSError, ValueError) as exc:
-            console.print(f"[yellow]warning:[/yellow] could not update {toml_path}: {exc}")
+            console.print(
+                f"[yellow]warning:[/yellow] could not update {untrusted_ident(toml_path)}: {untrusted_ident(exc)}"
+            )
             return 0
 
         def _find(table: Any, mod_upper: str) -> tuple[Any, Any]:
