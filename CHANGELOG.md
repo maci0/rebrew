@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Remote compiles keep the source directory when it also appears in the include flags, preserving quoted include resolution.
+
 ## [6.148.0] - 2026-12-12
 
 - **Fixed:** PDB compiler records recognize carriage returns as line endings when extracting versions and flags.

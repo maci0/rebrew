@@ -204,6 +204,24 @@ class TestLocalAndRemoteAgree:
         assert b"wrong" not in Path(local).read_bytes(), "the source's own plant.h wins"
 
     @pytest.mark.usefixtures("host_toolchain")
+    def test_explicit_source_include_dir_keeps_the_source_anchor(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "project"
+        source = _project(root)
+        (root / "plant.h").write_text("#error wrong header\n", encoding="utf-8")
+        cfg = _cfg(root, remote=True)
+        cfg.base_cflags = "-I. -Iinclude -Isrc/common"
+        service = _Recompile(tmp_path / "service")
+        service.install(monkeypatch)
+
+        obj, error = _compile(cfg, source, tmp_path / "remote")
+
+        assert obj is not None, error
+        (sent,) = service.compiles
+        assert sent["source_dir"] == "src/game"
+
+    @pytest.mark.usefixtures("host_toolchain")
     def test_a_bom_header_is_reached_and_ships_without_the_bom(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

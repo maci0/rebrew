@@ -1696,7 +1696,11 @@ def remote_include_bundle(
     ]
     search = [*lead, *extract_include_dirs(flags, tail=tail)]
     anchor = next(
-        (resolved_lead for d in lead if _within((resolved_lead := resolved_path(Path(d))), root)),
+        (
+            candidate
+            for d in (str(src_parent), *(extra_include_dirs or []))
+            if d and _within((candidate := resolved_path(Path(d))), root)
+        ),
         root,
     )
     msvc = spec is None or spec.flags_style == "msvc"
