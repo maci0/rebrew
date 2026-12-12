@@ -368,7 +368,7 @@ separately.
 ```sh
 .venv/bin/python -m pytest -q \
   tests/test_dashboard.py::TestInvisibleControlScrub::test_bootstrap_scrubs_once
-PYTHONHASHSEED=0 .venv/bin/python tools/bench_hotpaths.py --json
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 .venv/bin/python tools/bench_hotpaths.py --json
 .venv/bin/python tools/coverage_shards.py --shards 4 --fail-under 85
 UV_OFFLINE=1 make build verify-dist sdist-check smoke-wheel build-repro sbom
 ```
@@ -608,7 +608,7 @@ workers.
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_report.py tests/test_address_comment_formats.py tests/test_public_surface.py
-.venv/bin/python tools/bench_hotpaths.py --bench status_aggregation
+PYTHONOPTIMIZE=0 .venv/bin/python tools/bench_hotpaths.py --bench status_aggregation
 PYTHONHASHSEED=0 .venv/bin/python tools/public_surface.py > /dev/null
 ```
 
@@ -923,7 +923,7 @@ accessibility and scroll position across page boundaries.
 ### Running the benchmarks and regression gates
 
 ```sh
-.venv/bin/python tools/bench_hotpaths.py --bench cfg_blocks --bench signature_search --json
+PYTHONOPTIMIZE=0 .venv/bin/python tools/bench_hotpaths.py --bench cfg_blocks --bench signature_search --json
 .venv/bin/python -m pytest -q tests/test_cfg_ged.py tests/test_similar.py
 ```
 
@@ -981,7 +981,7 @@ extra decoded pointer in a local check.
 .venv/bin/python -m pytest -q -n 0 \
   tests/test_perf10_matcher.py::TestScoreMatrixParity \
   tests/test_catalog_registry.py::TestIsJumpTable
-taskset -c 10 .venv/bin/python tools/bench_hotpaths.py \
+taskset -c 10 env PYTHONOPTIMIZE=0 .venv/bin/python tools/bench_hotpaths.py \
   --bench binary_similarity --bench ga_scoring --bench status_aggregation --bench compile_cache
 ```
 
@@ -2294,9 +2294,9 @@ prepared outside the timed region, with one untimed warmup. Reproduce the
 controls and named-inlining workload:
 
 ```sh
-PYTHONHASHSEED=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans named_string_reuse
-PYTHONHASHSEED=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans include_scan
-PYTHONHASHSEED=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans struct_scan
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans named_string_reuse
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans include_scan
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans struct_scan
 ```
 
 Query conversions for includes and struct discovery raised latency about
@@ -2665,7 +2665,7 @@ speedup). `--json` emits one JSON document with no terminal table first.
 
 ```sh
 mkdir -p docs/benchmarks
-uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
+PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
 # A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
 # side's sample spread, or at/under the 5% verdict floor) and ``speedup``
@@ -2675,7 +2675,7 @@ uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py 
 # sleep/lock regression otherwise read as faster. A wall speedup never
 # upgrades a verdict, and unverifiable wall figures fail a would-be
 # speedup closed to ``inconclusive``.
-uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
+PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
 
 A ``--compare`` verdict is only as trustworthy as its baseline protocol. The

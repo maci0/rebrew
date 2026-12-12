@@ -42,7 +42,7 @@ Run from candidate `b8ea2696` with its Python 3.15 environment:
 
 ```sh
 for domain in analysis formats metadata workflow matcher; do
-  PYTHONPATH="$PWD/src:$PWD" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  PYTHONPATH="$PWD/src:$PWD" PYTHONOPTIMIZE=0 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
     .venv/bin/python "tools/bench_perf10_${domain}.py" --json
 done
 ```
