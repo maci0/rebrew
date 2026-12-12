@@ -6805,7 +6805,7 @@ unshare() {
             r"files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.sh|promo/([^/]+/)*[^/]+\.sh|tests/([^/]+/)*[^/]+\.sh)$"
             in hook
         ), (
-            "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts (nested included: the parser globs recursively), promo and tests tracked shell scripts (the parser judges them only when named explicitly) and its parser"
+            "shell-syntax hook must select the Makefile, its own config, .shellcheckrc, composite actions, workflows, tool scripts (nested included: the parser globs recursively), promo and tests tracked shell scripts (the parser default globs them too) and its parser"
         )
         assert "tools/check_shell_syntax.py" in hook
         # The entry runs the tool's no-argument default (the parser is
@@ -6842,6 +6842,10 @@ unshare() {
             Path("Makefile"),
             Path(".pre-commit-config.yaml"),
             *(path.relative_to(ROOT) for path in _tools_sh_files()),
+            *(p.relative_to(ROOT) for p in (ROOT / "promo").rglob("*.sh")),
+            *(p.relative_to(ROOT) for p in (ROOT / "promo").rglob("*.bash")),
+            *(p.relative_to(ROOT) for p in (ROOT / "tests").rglob("*.sh")),
+            *(p.relative_to(ROOT) for p in (ROOT / "tests").rglob("*.bash")),
             *(path.relative_to(ROOT) for path in _github_workflow_files()),
             *(path.relative_to(ROOT) for path in _github_action_files()),
         }
@@ -6859,6 +6863,14 @@ unshare() {
         nested.mkdir(parents=True)
         (nested / "helper.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
         assert Path("tools/lib/helper.sh") in gate_files(tmp_path)
+        # promo/ and tests/ scripts are in the no-argument default too:
+        # the selector names them, so a default that never globbed them
+        # triggered the hook but parse-checked none of them.
+        assert Path("promo/encode.sh") in DEFAULT_GATE_FILES
+        promo_nested = tmp_path / "promo" / "sub"
+        promo_nested.mkdir(parents=True)
+        (promo_nested / "enc.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+        assert Path("promo/sub/enc.sh") in gate_files(tmp_path)
         assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
         # A broken workflow run block must fail the parse, not be skipped
         # by a selector that only ever looked at the composite action.
@@ -7636,6 +7648,7 @@ unshare() {
             r"|src/(.*/)?\.clang-tidy"
             r"|tools/([^/]+/)*\.clang-(format|tidy)"
             r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
+            r"|tests/test_c_compile_cost\.py"
             r"|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$"
         ), hook["files"]
         # The compile-cost tool and its baseline copy are inputs the
@@ -7650,6 +7663,7 @@ unshare() {
         assert "make --no-print-directory c-compile-cost" in hook["entry"]
         tool_pat = hook["files"]
         assert re.match(tool_pat, "tools/c_compile_cost.py")
+        assert re.match(tool_pat, "tests/test_c_compile_cost.py")
         assert re.match(
             tool_pat,
             "tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c",

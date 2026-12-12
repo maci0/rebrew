@@ -2,7 +2,8 @@
 
 Four shell bodies no other syntax gate reads:
 
-* ``tools/**/*.sh`` gate scripts. The ``shellcheck`` hook reaches them only
+* ``tools/**/*.sh`` gate scripts, plus tracked ``promo/**/*.sh`` and
+  ``tests/**/*.sh`` scripts. The ``shellcheck`` hook reaches them only
   when shellcheck is installed (otherwise it names a skip and passes).
   This parse runs regardless (``bash -n``, the declared interpreter,
   whenever bash exists), so the defect fails locally.
@@ -323,7 +324,7 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                     (f"{rel}: {target}", "sh", reduce_make_expressions(body))
                     for target, body in extract_makefile_groups(text)
                 ]
-            elif rel.suffix == ".sh":
+            elif rel.suffix in {".sh", ".bash"}:
                 # Whole file is one shell body (tools/*.sh gate scripts).
                 groups = [(f"{rel}: {rel.name}", "bash", text)]
             elif rel.suffix in {".yml", ".yaml"}:
@@ -380,6 +381,17 @@ def gate_files(root: Path) -> list[Path]:
     # selector names nested tools/ paths the same way, so a nested
     # script cannot parse-check nowhere.
     files += sorted(p.relative_to(root) for p in (root / "tools").rglob("*.sh"))
+    # promo/ and tests/ tracked scripts too: the hook selector names
+    # them (promo/encode.sh publishes the shipped mp4, tests/*.sh are
+    # test helpers), so the no-argument default the hook runs must
+    # parse them as well -- a selector-only trigger outside the
+    # default read as a checked gate while `check_files` judged none
+    # of them. rglob so a nested tests/ helper is reached the same way.
+    for sub in ("promo", "tests"):
+        base = root / sub
+        if base.is_dir():
+            files += sorted(p.relative_to(root) for p in base.rglob("*.sh"))
+            files += sorted(p.relative_to(root) for p in base.rglob("*.bash"))
     files += sorted(p.relative_to(root) for p in (root / ".github" / "workflows").glob("*.y*ml"))
     files += sorted(
         p.relative_to(root) for p in (root / ".github" / "actions").glob("*/action.y*ml")

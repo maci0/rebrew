@@ -365,12 +365,11 @@ repos:
       # globs Makefile, this config's hook entries, tool shell scripts,
       # workflows and actions so a new gate file is parse-checked
       # without editing this entry. promo/ and tests/ tracked shell
-      # scripts too: check_shell_syntax.py judges them only when named
-      # explicitly (its no-argument collector never globs them --
-      # promo/encode.sh publishes the shipped mp4 atomically and its
+      # scripts too: the default collector globs them beside tools/
+      # (promo/encode.sh publishes the shipped mp4 atomically and its
       # staged-publish promise is pinned by test_asset_pipeline.py), so
-      # a syntax-only edit there must still trigger this hook locally
-      # rather than failing only at its next manual encode run.
+      # a syntax-only edit there parse-checks here instead of failing
+      # only at its next manual encode run.
       - id: shell-syntax
         name: Shell syntax (Makefile recipes, workflow/action run blocks)
         entry: >-
@@ -589,7 +588,13 @@ repos:
       # gate plus these compiles, never a second full `make check` run.
       # Baseline headers match too: a baseline .c compiles against the
       # headers beside it, so a header-only baseline edit must re-run
-      # the cost gate instead of triggering nothing. Nested
+      # the cost gate instead of triggering nothing. The cost gate's
+      # own test matches too: tests/test_c_compile_cost.py imports
+      # tools/c_compile_cost.py and pins its MAX_GROWTH / flag-table
+      # reading of the Makefile recipes, so a test-only edit loosening
+      # an assertion must re-run the cost gate locally instead of
+      # passing every hook while CI's lint job (which runs
+      # c-compile-cost itself) catches it. Nested
       # .clang-format/.clang-tidy under src/ match too: clang-format
       # resolves the nearest style file upward per source, so a nested
       # style judges its subtree in CI while the root-only pattern
@@ -613,7 +618,7 @@ repos:
         # pin-only bump changes their verdicts tree-wide while touching
         # no C source, style file or recipe -- without it the bump
         # passed locally and only CI's apt install + lint caught it.
-        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/(.*/)?\.clang-tidy|tools/([^/]+/)*\.clang-(format|tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$
+        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/(.*/)?\.clang-tidy|tools/([^/]+/)*\.clang-(format|tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tests/test_c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines
