@@ -1371,6 +1371,33 @@ def test_prune_backup_generations_keeps_newest_and_canonical(tmp_path: Path) -> 
     verify_backup_manifest(newest)
 
 
+def test_prune_keeps_verifiable_fallback_when_newest_kept_is_corrupt(tmp_path: Path) -> None:
+    # With --keep 1 the kept generation is the only fallback if the newest
+    # bundle proves corrupt. Pruning before verifying deleted the last good
+    # generation to retain a corrupt one; verify first, widen to the next
+    # verifiable generation, and delete the corrupt kept one instead.
+    dest = _off_tree(tmp_path, "backups")
+    published = []
+    for version in range(4):
+        (tmp_path / "rebrew-functions.toml").write_text(
+            f"format=3\n# v{version}\n", encoding="utf-8"
+        )
+        published.append(backup_metadata_toml(tmp_path, dest))
+    canonical, older, newer, newest = published
+    for index, generation in enumerate(published):
+        os.utime(generation, (1_700_000_000 + index * 10, 1_700_000_000 + index * 10))
+    corrupt = newer / "rebrew-functions.toml"
+    corrupt.chmod(0o644)
+    corrupt.write_text("not toml [[[\n", encoding="utf-8")
+    removed = prune_backup_generations(dest, "toml", 1, exclude=newest)
+    assert removed == [newer]
+    assert older.is_dir()
+    assert not newer.exists()
+    assert canonical.is_dir()
+    assert newest.is_dir()
+    verify_backup_manifest(older)
+
+
 def test_prune_backup_generations_sqlite(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
@@ -1585,6 +1612,79 @@ class TestBackupManifest:
             '{"version": 1, "stamp": [], "identity": "", "files": {}}\n'
         )
         assert doc.read_text(encoding="utf-8") == '{"version": 1, "fingerprint": []}\n'
+
+    def test_nested_metadata_dir_durable_extras_ride_along(self, tmp_path: Path) -> None:
+        # Writers keyed by metadata_dir (extern-names) and by the route root
+        # (journal, replication, verify caches, sync baselines, uploads,
+        # prune snapshots) sit beside a nested store, not at the project
+        # root. Root-only collection left a nested tree's pending-write
+        # journal and verify state unbacked while its stores rode along.
+        nested = tmp_path / "src" / "game"
+        (nested / ".rebrew" / "sync").mkdir(parents=True)
+        (nested / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        journal = nested / ".rebrew" / "metadata-journal.toml"
+        journal.write_text("x = 1\n", encoding="utf-8")
+        replication = nested / ".rebrew" / "metadata-replication.toml"
+        replication.write_text("x = 1\n", encoding="utf-8")
+        extern = nested / ".rebrew" / "extern-names.json"
+        extern.write_text('{"version": 1}\n', encoding="utf-8")
+        verify_cache = nested / ".rebrew" / "verify_cache.toml"
+        verify_cache.write_text("entries = {}\n", encoding="utf-8")
+        baseline = nested / ".rebrew" / "verify_baseline.toml"
+        baseline.write_text("entries = {}\n", encoding="utf-8")
+        target_cache = nested / ".rebrew" / "targets" / "abc123" / "verify_cache.toml"
+        target_cache.parent.mkdir(parents=True, exist_ok=True)
+        target_cache.write_text("entries = {}\n", encoding="utf-8")
+        sync_baseline = nested / ".rebrew" / "sync" / "foo.toml"
+        sync_baseline.write_text("x = 1\n", encoding="utf-8")
+        uploads = nested / ".rebrew" / "decompme-uploads.json"
+        uploads.write_text(
+            '{"a": {"slug": "s", "claim_token": "t", "api": "a", "at": "1"}}\n',
+            encoding="utf-8",
+        )
+        prune_snapshot = (
+            nested / ".rebrew" / "prune-snapshots" / "rebrew-functions.toml.before-prune"
+        )
+        prune_snapshot.parent.mkdir(parents=True, exist_ok=True)
+        prune_snapshot.write_text("format=3\n", encoding="utf-8")
+        corpus = nested / ".rebrew" / "custom-corpus.jsonl"
+        corpus.write_text("{}\n", encoding="utf-8")
+        ga_log = nested / ".rebrew" / "ga_runs.jsonl"
+        ga_log.write_text("{}\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        checked = verify_backup_manifest(bundle)
+        for rel in (
+            "src/game/.rebrew/metadata-journal.toml",
+            "src/game/.rebrew/metadata-replication.toml",
+            "src/game/.rebrew/extern-names.json",
+            "src/game/.rebrew/verify_cache.toml",
+            "src/game/.rebrew/verify_baseline.toml",
+            "src/game/.rebrew/targets/abc123/verify_cache.toml",
+            "src/game/.rebrew/sync/foo.toml",
+            "src/game/.rebrew/decompme-uploads.json",
+            "src/game/.rebrew/prune-snapshots/rebrew-functions.toml.before-prune",
+            "src/game/.rebrew/custom-corpus.jsonl",
+            "src/game/.rebrew/ga_runs.jsonl",
+        ):
+            assert rel in checked, rel
+        for path in (
+            journal,
+            replication,
+            extern,
+            verify_cache,
+            baseline,
+            target_cache,
+            sync_baseline,
+            uploads,
+            prune_snapshot,
+            corpus,
+            ga_log,
+        ):
+            path.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert journal.read_text(encoding="utf-8") == "x = 1\n"
+        assert verify_cache.read_text(encoding="utf-8") == "entries = {}\n"
+        assert uploads.stat().st_mode & 0o777 == 0o600
 
     def test_corrupt_durable_extra_fails_backup_before_publish(self, tmp_path: Path) -> None:
         # A bundle that restore would refuse must not be published as if

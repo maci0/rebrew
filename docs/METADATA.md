@@ -293,7 +293,13 @@ journal and replication state, whose local files are mode 0444 at rest. See
 ## Backup and restore
 
 For TOML or SQLite, `rebrew metadata backup --dir <off-tree>` saves managed
-state and `rebrew-project.toml` in a verified bundle. Preserve:
+state and `rebrew-project.toml` in a verified bundle. Every item below
+also rides beside a nested `metadata_dir` (the store directory the config
+resolves, below the root): `extern-names.json` is written under
+`metadata_dir`, and the journal, replication state, verify caches, sync
+baselines, snapshots and uploads ledger key off the same root, so a
+nested project's pending-write journal is not the only copy left behind
+on the restored tree. Preserve:
 
 - The four logical stores and their TOML drop-ins, or `rebrew-metadata.sqlite3`
   for SQLite.
@@ -437,9 +443,11 @@ Generations accumulate one per changed backup, so a scheduled backup should pass
 `--keep N` to retain only the newest N beside the canonical bundle (the
 just-published one is always kept); otherwise the destination grows until the
 backup target fills. Retention never drops below the newest generation (library
-callers asking `keep=0` keep one), and an attached prune verifies each kept
-generation against its manifest and names any failing restore verification, so
-the sole pre-corruption fallback is never silently kept as if usable.
+callers asking `keep=0` keep one), and an attached prune verifies the kept
+generations against their manifests before deleting anything, naming any that
+fail and widening retention to the next verifiable generation — so a corrupt
+sole fallback is dropped rather than kept while the last good generation is
+deleted around it.
 
 A TOML restore replaces each included collection, preserving destination-only
 drop-ins as `.before-restore` files and removing them from the active

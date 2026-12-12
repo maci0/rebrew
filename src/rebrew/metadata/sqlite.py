@@ -2780,6 +2780,14 @@ def extra_durable_sources(root: Path) -> list[Path]:
       checkpoints (``checkpoints/*.json``) and champion sources
       (``best.c``, ``<symbol>.best.c``). Losing them restarts a hours-long
       search from scratch on the restored tree.
+    - Every root-name above also rides beside a nested ``metadata_dir``
+      (the store directory the config resolves, below the root):
+      ``extern-names.json`` is written under ``metadata_dir`` and the
+      scan caches beside each store were already collected that way.
+      Root-only collection left a nested project's journal, verify
+      caches, sync baselines, prune/transfer snapshots and uploads
+      ledger unbacked while its stores rode along — the pending-write
+      journal is the only copy of unreconciled writes on that tree.
     """
     sources: list[Path] = []
     # Path membership for dedup: each ``p not in sources`` used to rescan the
@@ -2796,61 +2804,161 @@ def extra_durable_sources(root: Path) -> list[Path]:
         for path in paths:
             _add_source(path)
 
-    ga_runs = root / _GA_RUNS_REL
-    if _kept(ga_runs):
-        _add_source(ga_runs)
-    rebrew_dir_root = root / ".rebrew"
-    if rebrew_dir_root.is_dir():
-        # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
-        # convention (``--collect-pairs <.rebrew/x.jsonl>``). ``ga_runs.jsonl``
-        # rides above, the ``<name>.jsonl.lock`` sidecar is not state, and
-        # ``_kept`` drops ``.before-restore`` copies.
-        _add_sources(
-            sorted(
-                p
-                for p in rebrew_dir_root.iterdir()
-                if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p)
+    # State bases: the project root plus every directory holding a managed
+    # store (a nested ``metadata_dir``). Writers keyed by ``metadata_dir``
+    # (extern-names, the scan caches) and by the replication/journal
+    # route root sit beside the stores, not necessarily at the root;
+    # root-only collection left a nested tree's journal, verify caches,
+    # sync baselines and snapshots unbacked while its stores rode along.
+    # Store dirs come from the TOML walk (nested projects skipped, so a
+    # sibling checkout is never swept in); the SQLite database rides at
+    # the root and its beside-the-database snapshots follow it there.
+    state_bases: list[Path] = [root]
+    for _directory, _tree in toml_store_trees(root):
+        if _directory not in state_bases:
+            state_bases.append(_directory)
+
+    def _add_base_extras(base: Path) -> None:
+        ga_runs = base / _GA_RUNS_REL
+        if _kept(ga_runs):
+            _add_source(ga_runs)
+        rebrew_dir_root = base / ".rebrew"
+        if rebrew_dir_root.is_dir():
+            # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
+            # convention (``--collect-pairs <.rebrew/x.jsonl>``). ``ga_runs.jsonl``
+            # rides above, the ``<name>.jsonl.lock`` sidecar is not state, and
+            # ``_kept`` drops ``.before-restore`` copies.
+            _add_sources(
+                sorted(
+                    p
+                    for p in rebrew_dir_root.iterdir()
+                    if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p)
+                )
             )
-        )
-    uploads = root / _UPLOADS_REL
-    if _kept(uploads):
-        _add_source(uploads)
-    for name in ("metadata-journal.toml", "metadata-replication.toml"):
-        state = root / ".rebrew" / name
-        if _kept(state):
-            _add_source(state)
-    for rel in (_VERIFY_CACHE_REL, _VERIFY_BASELINE_REL):
-        candidate = root / rel
-        if _kept(candidate):
-            _add_source(candidate)
-    targets_dir = root / _VERIFY_TARGETS_REL
-    if targets_dir.is_dir():
-        # One walk collects all four carried names (not four rglob passes);
-        # bucket order matches the former per-pattern extends.
-        carried: dict[str, list[Path]] = {
-            "verify_cache.toml": [],
-            "verify_baseline.toml": [],
-            "verify_cache.json": [],
-            "verify_baseline.toml.json": [],
-        }
-        for p in targets_dir.rglob("*"):
-            bucket = carried.get(p.name)
-            if bucket is not None and _kept(p):
-                bucket.append(p)
-        # A carried verify cache's per-target JSON sidecar rides with it, as
-        # the root one does below (losing it costs a re-parse, never a wrong
-        # verdict). The baseline has no JSON writer, but restore clears its
-        # sidecar too, so a stray one rides, else restore would silently drop
-        # bytes a manual copy kept.
-        for bucket in carried.values():
-            _add_sources(sorted(bucket))
-    ghidra_state = root / _GHIDRA_SYNC_STATE_REL
-    if _kept(ghidra_state):
-        _add_source(ghidra_state)
-    for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL, _INCLUDE_CLOSURES_REL):
-        candidate = root / rel
-        if _kept(candidate):
-            _add_source(candidate)
+        uploads = base / _UPLOADS_REL
+        if _kept(uploads):
+            _add_source(uploads)
+        for name in ("metadata-journal.toml", "metadata-replication.toml"):
+            state = base / ".rebrew" / name
+            if _kept(state):
+                _add_source(state)
+        for rel in (_VERIFY_CACHE_REL, _VERIFY_BASELINE_REL):
+            candidate = base / rel
+            if _kept(candidate):
+                _add_source(candidate)
+        targets_dir = base / _VERIFY_TARGETS_REL
+        if targets_dir.is_dir():
+            # One walk collects all four carried names (not four rglob passes);
+            # bucket order matches the former per-pattern extends.
+            carried: dict[str, list[Path]] = {
+                "verify_cache.toml": [],
+                "verify_baseline.toml": [],
+                "verify_cache.json": [],
+                "verify_baseline.toml.json": [],
+            }
+            for p in targets_dir.rglob("*"):
+                bucket = carried.get(p.name)
+                if bucket is not None and _kept(p):
+                    bucket.append(p)
+            # A carried verify cache's per-target JSON sidecar rides with it, as
+            # the root one does below (losing it costs a re-parse, never a wrong
+            # verdict). The baseline has no JSON writer, but restore clears its
+            # sidecar too, so a stray one rides, else restore would silently drop
+            # bytes a manual copy kept.
+            for bucket in carried.values():
+                _add_sources(sorted(bucket))
+        for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL, _INCLUDE_CLOSURES_REL):
+            candidate = base / rel
+            if _kept(candidate):
+                _add_source(candidate)
+        ghidra_state = base / _GHIDRA_SYNC_STATE_REL
+        if _kept(ghidra_state):
+            _add_source(ghidra_state)
+        sync_dir = base / _SYNC_DIR_REL
+        if sync_dir.is_dir():
+            _add_sources(
+                sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p))
+            )
+        pgsql_snapshots = base / _PGSQL_SNAPSHOT_DIR_REL
+        if pgsql_snapshots.is_dir():
+            # ``*.toml`` is the latest snapshot; ``*.toml.<n>`` are the copies a
+            # later transfer rotated aside so they were not overwritten.
+            _add_sources(
+                sorted(p for p in pgsql_snapshots.rglob("*") if _kept(p) and ".toml" in p.suffixes)
+            )
+        prune_snapshots = base / _PRUNE_SNAPSHOT_DIR_REL
+        if prune_snapshots.is_dir():
+            # ``*.before-prune`` is the latest snapshot, ``*.before-prune.<n>``
+            # rotated ones; ``_kept`` admits them as the only copy of deleted rows.
+            _add_sources(
+                sorted(
+                    p
+                    for p in prune_snapshots.rglob("*")
+                    if p.is_file() and _kept(p) and _PRUNE_SNAPSHOT_SUFFIX in p.name
+                )
+            )
+        rebrew_dir = base / ".rebrew"
+        # Database snapshots live under ``.rebrew/`` beside their database
+        # (transfer) and beside the database itself (prune/restore rotated
+        # copies). Collect each base's copies, or the nested ones (only
+        # copy of pruned or restore-displaced rows) are silently dropped.
+        for snapshot_dir in (rebrew_dir, base):
+            if snapshot_dir.is_dir():
+                _add_sources(
+                    sorted(
+                        p
+                        for pattern in (
+                            _BEFORE_TRANSFER_GLOB,
+                            _BEFORE_PRUNE_GLOB,
+                            _BEFORE_RESTORE_GLOB,
+                        )
+                        for p in snapshot_dir.glob(pattern)
+                        if p.is_file() and _kept(p)
+                    )
+                )
+        if rebrew_dir.is_dir():
+            # ``preserve_corrupt`` salvage of a metadata database itself
+            # (``<db>.corrupt`` / ``<db>.<ns>.corrupt`` under ``.rebrew/``):
+            # opaque bytes like the TOML-store salvage beside each store.
+            _add_sources(
+                sorted(
+                    p
+                    for pattern in (
+                        DATABASE_FILENAME + ".corrupt",
+                        DATABASE_FILENAME + ".*.corrupt",
+                    )
+                    for p in rebrew_dir.glob(pattern)
+                    if p.is_file() and _kept(p)
+                )
+            )
+        source_backups = base / _SOURCE_BACKUP_DIR_REL
+        if source_backups.is_dir():
+            # Kept pre-images of hand-edited sources a destructive command
+            # rewrote or deleted (shared import, skeleton --force).  An
+            # in-flight climb/qualifier copy is removed on a clean finish, so
+            # what remains is the only copy of bytes the live tree no longer
+            # holds.  ``*.before-restore`` is what the last restore displaced
+            # and is not a second source of truth.
+            _add_sources(
+                sorted(
+                    p
+                    for p in source_backups.iterdir()
+                    if p.is_file()
+                    and p.suffix.casefold() == ".orig"
+                    and not p.name.casefold().endswith(".before-restore")
+                )
+            )
+        verify_json = base / _VERIFY_JSON_REL
+        if _kept(verify_json):
+            _add_source(verify_json)
+        # Root baseline sidecar: no current writer, but restore clears one beside
+        # a restored baseline (below), so it rides the bundle to stay restorable.
+        baseline_json = base / Path(str(_VERIFY_BASELINE_REL) + ".json")
+        if _kept(baseline_json):
+            _add_source(baseline_json)
+
+    for _base in state_bases:
+        _add_base_extras(_base)
     # Scan/document caches sit beside the stores (metadata_dir, possibly
     # nested); collect at root and every dir holding one. Walk-based, not
     # toml_store_trees, so SQLite bundles (no TOML trees) find the same dirs.
@@ -2876,77 +2984,6 @@ def extra_durable_sources(root: Path) -> list[Path]:
             # Parsed-document caches carry input fingerprints; a
             # stale copy degrades to a re-parse, never a wrong verdict.
             _add_sources(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
-    sync_dir = root / _SYNC_DIR_REL
-    if sync_dir.is_dir():
-        _add_sources(
-            sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p))
-        )
-    pgsql_snapshots = root / _PGSQL_SNAPSHOT_DIR_REL
-    if pgsql_snapshots.is_dir():
-        # ``*.toml`` is the latest snapshot; ``*.toml.<n>`` are the copies a
-        # later transfer rotated aside so they were not overwritten.
-        _add_sources(
-            sorted(p for p in pgsql_snapshots.rglob("*") if _kept(p) and ".toml" in p.suffixes)
-        )
-    prune_snapshots = root / _PRUNE_SNAPSHOT_DIR_REL
-    if prune_snapshots.is_dir():
-        # ``*.before-prune`` is the latest snapshot, ``*.before-prune.<n>``
-        # rotated ones; ``_kept`` admits them as the only copy of deleted rows.
-        _add_sources(
-            sorted(
-                p
-                for p in prune_snapshots.rglob("*")
-                if p.is_file() and _kept(p) and _PRUNE_SNAPSHOT_SUFFIX in p.name
-            )
-        )
-    rebrew_dir = root / ".rebrew"
-    # Database snapshots live under ``.rebrew/`` (transfer) and beside the
-    # live database at root (``<db>.before-prune`` / ``<db>.before-restore``).
-    # Collect both, or the root copies (only copy of pruned or
-    # restore-displaced rows) are silently dropped.
-
-    for snapshot_dir in (rebrew_dir, root):
-        if snapshot_dir.is_dir():
-            _add_sources(
-                sorted(
-                    p
-                    for pattern in (_BEFORE_TRANSFER_GLOB, _BEFORE_PRUNE_GLOB, _BEFORE_RESTORE_GLOB)
-                    for p in snapshot_dir.glob(pattern)
-                    if p.is_file() and _kept(p)
-                )
-            )
-    if rebrew_dir.is_dir():
-        # ``preserve_corrupt`` salvage of the metadata database itself
-        # (``<db>.corrupt`` / ``<db>.<ns>.corrupt`` under ``.rebrew/``):
-        # opaque bytes like the TOML-store salvage beside each store.
-        _add_sources(
-            sorted(
-                p
-                for pattern in (
-                    DATABASE_FILENAME + ".corrupt",
-                    DATABASE_FILENAME + ".*.corrupt",
-                )
-                for p in rebrew_dir.glob(pattern)
-                if p.is_file() and _kept(p)
-            )
-        )
-    source_backups = root / _SOURCE_BACKUP_DIR_REL
-    if source_backups.is_dir():
-        # Kept pre-images of hand-edited sources a destructive command
-        # rewrote or deleted (shared import, skeleton --force).  An
-        # in-flight climb/qualifier copy is removed on a clean finish, so
-        # what remains is the only copy of bytes the live tree no longer
-        # holds.  ``*.before-restore`` is what the last restore displaced
-        # and is not a second source of truth.
-        _add_sources(
-            sorted(
-                p
-                for p in source_backups.iterdir()
-                if p.is_file()
-                and p.suffix.casefold() == ".orig"
-                and not p.name.casefold().endswith(".before-restore")
-            )
-        )
 
     def _add_coverage_tomls(directory: Path) -> None:
         for p in sorted(directory.iterdir(), key=os.fspath):
@@ -3005,14 +3042,6 @@ def extra_durable_sources(root: Path) -> list[Path]:
             corrupt = store_file.parent / (store_file.name + ".corrupt")
             if _kept(corrupt):
                 _add_source(corrupt)
-    verify_json = root / _VERIFY_JSON_REL
-    if _kept(verify_json):
-        _add_source(verify_json)
-    # Root baseline sidecar: no current writer, but restore clears one beside
-    # a restored baseline (below), so it rides the bundle to stay restorable.
-    baseline_json = root / Path(str(_VERIFY_BASELINE_REL) + ".json")
-    if _kept(baseline_json):
-        _add_source(baseline_json)
     flirt_ledger = root / _FLIRT_LEDGER_REL
     if _kept(flirt_ledger):
         _add_source(flirt_ledger)
@@ -3559,14 +3588,12 @@ class _StagedBackup:
                 # only the rename durable. Deepest first: a subdirectory
                 # entry is durable only once its parent is fsynced, so the
                 # root alone would lose nested names (``.rebrew/…``).
+                # ``fsync_path`` warns on failure (never suppress): a
+                # silently skipped directory sync reads as a durable
+                # backup when the bundle names may not survive a crash.
                 _dirs = [stage, *(p for p in stage.rglob("*") if p.is_dir())]
                 for _dir in sorted(_dirs, key=lambda p: len(p.parts), reverse=True):
-                    with contextlib.suppress(OSError):
-                        fd = os.open(_dir, os.O_RDONLY)
-                        try:
-                            os.fsync(fd)
-                        finally:
-                            os.close(fd)
+                    fsync_path(_dir)
                 # Identical rerun: converge on the published generation
                 # (canonical bundle or earlier uuid sibling); the staged
                 # duplicate dies with the staging tree.
@@ -3579,12 +3606,7 @@ class _StagedBackup:
                     self.published = reused
                 else:
                     stage.rename(published)
-                    with contextlib.suppress(OSError):
-                        fd = os.open(published.parent, os.O_RDONLY)
-                        try:
-                            os.fsync(fd)
-                        finally:
-                            os.close(fd)
+                    fsync_path(published.parent)
         finally:
             self._cleanup(suppress_error=exc_type is not None)
 
@@ -4087,11 +4109,12 @@ def prune_backup_generations(
     pre-corruption point-in-time copy the docs tell operators to rely
     on; the CLI already requires ``--keep >= 1``, this makes the
     library agree instead of silently ratcheting retention to zero.
-    Kept generations are verified against their manifest before the
-    prune returns: with ``--keep 1`` the survivor is the only
+    Kept generations are verified against their manifest before
+    anything is deleted: with ``--keep 1`` the survivor is the only
     fallback if the newest bundle proves corrupt, so a survivor that
-    fails ``verify_backup_bundle`` is named in a warning rather than
-    silently retained as if it were a usable restore point.
+    fails ``verify_backup_bundle`` is named in a warning and the next
+    verifiable generation below it is retained instead — pruning must
+    never delete the last good restore point to keep a corrupt one.
     """
     if keep < 0:
         raise ValueError(f"keep must be non-negative, got {keep}")
@@ -4127,8 +4150,41 @@ def prune_backup_generations(
         return (mtime, path.name)
 
     generations.sort(key=newest_first, reverse=True)
+    # Verify the kept fallback generations before deleting anything:
+    # ``--keep 1`` keeps exactly one, and pruning first and verifying
+    # after would delete the last good restore point to retain a corrupt
+    # one, leaving no usable generation at all. Each unverifiable kept
+    # generation is named, then the retention target widens to the
+    # nearest verifiable fallback below it (still bounded by the live
+    # generations present). Verification never fails the prune itself.
+    # The check is the manifest/integrity drill (``_verify_backup_manifest``
+    # plus the restore-time staged-store parse), not the full bundle
+    # drill: a generation backed up while its target binary was absent
+    # is still a usable fallback for the metadata it carries, and
+    # treating it as corrupt would prune every good generation.
+
+    def _generation_usable(path: Path) -> bool:
+        try:
+            _verify_backup_manifest(path)
+        except Exception as exc:
+            logger.warning("backup generation %s failed restore verification: %s", path, exc)
+            return False
+        return True
+
+    keep_verified: list[Path] = []
+    for kept_gen in generations[:keep]:
+        if _generation_usable(kept_gen):
+            keep_verified.append(kept_gen)
+    if len(keep_verified) < keep:
+        for candidate in generations[keep:]:
+            if len(keep_verified) >= keep:
+                break
+            if _generation_usable(candidate):
+                keep_verified.append(candidate)
+    protected = {path.resolve() for path in keep_verified}
+    removable = [gen for gen in generations if gen.resolve() not in protected]
     removed: list[Path] = []
-    for stale in reversed(generations[keep:]):
+    for stale in reversed(removable):
 
         def _retry(func: Any, path: str, _exc: BaseException) -> None:
             with contextlib.suppress(OSError):
@@ -4145,17 +4201,6 @@ def prune_backup_generations(
             logger.warning("could not prune backup generation %s: %s", stale, exc)
             continue
         removed.append(stale)
-    # Kept fallback generations are the only restore points if the newest
-    # bundle is corrupt; name unverifiable ones instead of reporting success.
-    for kept_gen in generations[:keep]:
-        try:
-            # SQLite generations are directories holding the DB file;
-            # ``verify_backup_bundle`` accepts either form.
-            verify_backup_bundle(kept_gen)
-        except Exception as exc:  # kept-gen drill must never fail a completed backup
-            logger.warning(
-                "kept backup generation %s failed restore verification: %s", kept_gen, exc
-            )
     return removed
 
 
