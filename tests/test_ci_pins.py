@@ -9992,7 +9992,7 @@ class TestBenchBuildModeGate:
         # Same wrapper bridge for bare-default build/test drivers: a
         # ``timeout``/``nice``/``taskset`` ahead of ``cargo build``
         # prices that build the way ``time cargo build`` does.
-        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cargo|go|gradlew|gradle|mvn|zig|dotnet|xcodebuild|bazel|buck2?)\b"
+        r"|\b(?:timeout|nice|taskset)\b(?:\s+\S+){0,4}?\s+(?:cargo|go|swift|gradle|mvn|zig|dotnet|xcodebuild|bazel|bazelisk|buck2?|(?:\S*/)?gradlew|(?:\S*/)?mvnw)\b"
         # Same wrapper bridge for the configure-time generators and
         # test runners: ``timeout 60 ninja`` / ``nice ctest`` price
         # the planted tree the way ``time ninja`` does, so the
@@ -10060,19 +10060,24 @@ class TestBenchBuildModeGate:
     # ``ninja test``, ``ctest``, bare ``cmake --build``) stay
     # unclassified here like the bare cmake form.
     _GENERIC_WRONG_MODE = re.compile(
-        r"\b(?:bazel|buck2?)\b[^|;&]*?(?:-c\s+(?:dbg|fastbuild)\b|compilation_mode[= ]+(?:dbg|fastbuild)\b)"
+        r"\b(?:bazel|bazelisk|buck2?)\b[^|;&]*?(?:-c\s+(?:dbg|fastbuild)\b|compilation_mode[= ]+(?:dbg|fastbuild)\b)"
         r"|\bxcodebuild\b[^|;&]*?(?:-configuration\s+[\"\']?Debug\b|CONFIGURATION\s*=\s*[\"\']?Debug\b)"
         r"|\bdotnet\b[^|;&]*?(?:-c\s+Debug\b|--configuration\s+Debug\b)"
         r"|\bzig\s+build\b[^|;&]*?-Doptimize\s*=\s*(?:Debug|ReleaseSafe)\b"
         r"|\bswift\s+build\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"\']?release\b)"
         r"|\bcargo\s+build\b(?![^|;&]*(?:--release\b|--profile(?:=|\s+)[\"\']?(?:[Rr]elease|[Bb]ench|[Tt]est)\b))"
+        r"|\bcargo\s+test\b(?![^|;&]*(?:--release\b|--profile(?:=|\s+)[\"\']?(?:[Rr]elease|[Bb]ench|[Tt]est)\b))"
+        r"|\bswift\s+test\b(?![^|;&]*(?:-c|--configuration)(?:=|\s+)[\"\']?release\b)"
+        r"|\bbuck2?\s+test\b"
         r"|\bgo\s+(?:test|build)\b[^|;&]*?(?:-race\b|-gcflags=(?:\"|'|`)?[^\s\"']*-N\b)"
+        r"|\bGOFLAGS\s*=\s*(?:\"|'|`)?[^\s\"'`;|&]*-(?:race)\b[^|;&]*?\bgo\s+(?:test|build)\b"
+        r"|\bgo\s+(?:test|build)\b[^|;&]*?\bGOFLAGS\s*=\s*(?:\"|'|`)?[^\s\"'`;|&]*-(?:race)\b"
         r"|\b(?:gradle|mvn)(?:\.exe)?\b"
-        r"|\bgradlew\b"
+        r"|\bgradlew\b|\bmvnw\b"
         r"|\bzig\s+build\b(?![^|;&]*?-Doptimize\s*=\s*(?:ReleaseFast|ReleaseSmall|ReleaseSafe)\b)"
         r"|\bdotnet\s+(?:test|build)\b(?![^|;&]*(?:-c\s+(?:Release|opt)\b|--configuration\s+(?:Release|opt)\b))"
         r"|\bxcodebuild\b(?![^|;&]*(?:-configuration\s+[\"\']?(?:Release|opt)\b|CONFIGURATION\s*=\s*[\"\']?(?:Release|opt)\b))"
-        r"|\b(?:bazel|buck2?)\s+build\b(?![^|;&]*?(?:-c\s+opt\b|compilation_mode[= ]+opt\b|--compilation_mode=opt\b))"
+        r"|\b(?:bazel|bazelisk|buck2?)\s+build\b(?![^|;&]*?(?:-c\s+opt\b|compilation_mode[= ]+opt\b|--compilation_mode=opt\b))"
     )
     # ``--profile <name>`` selection on a cargo figure command, for
     # deciding which ``CARGO_PROFILE_<PROFILE>_*`` env pins reprice it:
@@ -12686,6 +12691,44 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_wrapped_bare_default_wrong_mode(self, tmp_path: Path) -> None:
+        # A ``timeout``/``nice``/``taskset`` wrapper ahead of a
+        # bare-default driver prices that build the way ``time``
+        # does, so ``timeout 60 cargo test`` / ``nice swift test`` /
+        # ``timeout 60 ./gradlew test`` and the mirror spellings
+        # ``mvnw``, ``bazelisk``, ``buck2 test`` and env-carried
+        # ``GOFLAGS=-race`` named no wrapper the generic-timed scan
+        # recognized and read clean while ``time cargo test`` /
+        # ``time ./gradlew test`` already failed. Shipped profiles
+        # (cargo bench / cargo test --release, swift release,
+        # bazelisk -c opt), uninstrumented go, and untimed forms stay
+        # clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "timeout 60 cargo test\n"
+            "nice cargo test\n"
+            "taskset -c 0 cargo test\n"
+            "timeout 60 swift test\n"
+            "timeout 60 ./gradlew test\n"
+            "time ./mvnw test\n"
+            "timeout 60 mvnw test\n"
+            "time bazelisk build //...\n"
+            "time bazelisk build -c dbg //...\n"
+            "time buck2 test //...\n"
+            "hyperfine 'buck2 test //...'\n"
+            "time GOFLAGS=-race go test ./...\n"
+            "timeout 60 cargo bench\n"
+            "cargo test\n"
+            "time bazelisk build -c opt //...\n"
+            "timeout 60 cargo test --release\n"
+            "time swift test -c release\n"
+            "time go test ./...\n"
+            "swift test\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 12, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
