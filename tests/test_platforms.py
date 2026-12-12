@@ -254,12 +254,14 @@ def test_fsync_path_skips_directory_on_windows(
 ) -> None:
     """Windows cannot open a directory for sync: no warning per atomic write."""
     import logging
+    from typing import override
 
     from rebrew.utils import fsync_path
 
     warnings: list[logging.LogRecord] = []
 
     class _Handler(logging.Handler):
+        @override
         def emit(self, record: logging.LogRecord) -> None:
             warnings.append(record)
 

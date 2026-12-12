@@ -1543,8 +1543,8 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                 text += f"  {escape_log_text(line)}\n"
             out.write(text)
 
-        _redacting_showwarning._rebrew_redacting = True  # ty: ignore[missing-attribute]
-        warnings.showwarning = _redacting_showwarning  # ty: ignore[invalid-assignment]
+        _redacting_showwarning._rebrew_redacting = True  # ty: ignore[missing-attribute] -- marker attr on the stdlib hook
+        warnings.showwarning = _redacting_showwarning  # ty: ignore[invalid-assignment] -- stdlib hook replacement
 
 
 def _apply_verbose(ctx: TyperContext, _param: TyperParameter, value: int) -> None:
@@ -2350,7 +2350,7 @@ def _remap_completion_exit() -> None:
             return EXIT_ERROR
         return rv
 
-    _completion.shell_complete = shell_complete  # ty: ignore[invalid-assignment]
+    _completion.shell_complete = shell_complete  # ty: ignore[invalid-assignment] -- click completion hook seam
 
 
 def sanitize_columns_env() -> None:

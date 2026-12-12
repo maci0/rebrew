@@ -519,7 +519,7 @@ def _mutation_weight_list(
 # ``_mutation_weight_list.cache_clear()``; keep that spelling pointing at
 # :func:`_clear_weight_memo` (production clears under the lock in
 # :func:`refresh_mutations`). Not a general cache API.
-_mutation_weight_list.cache_clear = _clear_weight_memo  # ty: ignore[missing-attribute]
+_mutation_weight_list.cache_clear = _clear_weight_memo  # ty: ignore[missing-attribute] -- test-reset seam named above
 
 
 def _finite_positive_weight(value: float) -> bool:
