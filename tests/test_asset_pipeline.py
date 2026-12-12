@@ -202,6 +202,11 @@ class TestPngStructure:
     def test_shipped_pngs_decode(self) -> None:
         pngs = _all_pngs()
         assert len(pngs) >= 20, "asset tree shrank unexpectedly; update this floor"
+        # Each tree must contribute: a broken ``_all_pngs`` root (e.g. BRAND
+        # renamed) would otherwise pass on the remaining trees' files while
+        # a whole role's PNGs silently stop being decoded-checked.
+        for root in (ASSETS, BRAND, PROMO):
+            assert list(root.rglob("*.png")), f"no PNGs under {root}"
         for path in pngs:
             _png_info(path.read_bytes())
 
@@ -556,7 +561,9 @@ class TestSvg:
     def test_shipped_svgs_parse(self) -> None:
         svgs: list[Path] = []
         for root in (ASSETS, BRAND, PROMO):
-            svgs.extend(sorted(root.rglob("*.svg")))
+            root_svgs = sorted(root.rglob("*.svg"))
+            assert root_svgs, f"no SVGs under {root}"
+            svgs.extend(root_svgs)
         assert len(svgs) >= 10
         for path in svgs:
             parser = ParserCreate()

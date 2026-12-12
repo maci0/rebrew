@@ -25,6 +25,7 @@ def test_workspace_without_compression_dependency(
     }
 
     public = importlib.import_module("rebrew.workspace")
+    assert public.__all__, "re-export list is empty; this test would check nothing"
     for name in public.__all__:
         assert getattr(public, name, None) is not None, name
     (tmp_path / public.CONFIG_NAME).write_text("[project]\n", encoding="utf-8")

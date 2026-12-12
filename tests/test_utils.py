@@ -1027,8 +1027,10 @@ class TestWatchFiles:
         monkeypatch.setattr(time, "sleep", _sleep)
         # watch_files catches KeyboardInterrupt itself ("Watch stopped.").
         watch_files([f], _retest, interval=0.01)
-        # Retest ran at least twice; the first failure was swallowed.
-        assert calls["n"] >= 2
+        # Exactly one run per edit: the failing run was swallowed (a third
+        # sleep raises KeyboardInterrupt), so a loop that re-ran on a
+        # spurious fingerprint change or skipped the second edit fails here.
+        assert calls["n"] == 2
 
 
 class TestStripCommentBlocks:

@@ -89,13 +89,21 @@ class TestCountStatusesInvariants:
 
     @given(annotation_list())
     def test_no_phantom_counts(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
-        """Only the five known buckets are ever returned, each non-negative."""
+        """Only the five known buckets are ever returned, each non-negative.
+
+        The bucket total never exceeds the number of function VAs: a
+        counter incremented per binding instead of per VA (or for a
+        GLOBAL/DATA-only VA) inflates the total there, while the
+        ``>= 0`` check alone passes any over-count.
+        """
         by_va: dict[int, list[SourceBinding]] = {}
         for a in annos:
             by_va.setdefault(a.va, []).append(a)
         counts = count_statuses(by_va)
         assert set(counts) == {"EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "STUB"}
         assert all(v >= 0 for v in counts.values())
+        function_vas = sum(1 for vas in by_va.values() if any(e.is_function for e in vas))
+        assert sum(counts.values()) <= function_vas
 
     @given(annotation_list())
     def test_global_data_markers_excluded(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
