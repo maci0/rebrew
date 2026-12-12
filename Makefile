@@ -413,8 +413,8 @@ ensure-uv:
 	if [ ! -d "$$uv_python_data_dir/uv/python" ] && ! mkdir -p "$$uv_python_data_dir/uv/python" 2>/dev/null; then \
 	  echo "ERROR: cannot create $$uv_python_data_dir/uv/python (the pinned Python $(PYTHON_PIN) there)."; \
 	  echo "Point the data dir at a writable location, sync once, then re-run:"; \
-	  echo "  XDG_DATA_HOME=$$PWD/.uv-data make setup"; \
-	  echo "  XDG_DATA_HOME=$$PWD/.uv-data make doctor"; \
+	  echo "  XDG_DATA_HOME=$(CURDIR)/.uv-data make setup"; \
+	  echo "  XDG_DATA_HOME=$(CURDIR)/.uv-data make doctor"; \
 	  exit 1; \
 	fi
 
