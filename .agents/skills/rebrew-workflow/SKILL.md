@@ -5,16 +5,15 @@ description: >-
   Rebrew target (not first-time intake): pick work with todo, generate
   skeletons, edit/test/diff C, verify progress, manage metadata, reorganize
   sources.
-  Trigger: "reverse this function", "decompile this", "disassemble this",
-  "generate a skeleton", "rebrew skeleton", "rebrew decompile",
-  "rebrew test", "rebrew diff", "rebrew verify", "it won't compile",
-  "compile error", "how close is this match", "byte-exact",
+  Trigger: "reverse/decompile/disassemble this function",
+  "generate a skeleton", "rebrew skeleton/decompile/test/diff/verify",
+  "it won't compile", "how close is this match", "byte-exact",
   "rebrew binary asm show", "what next", "rebrew todo",
-  "split or merge this file", "rename this function", "round-trip splice",
-  "recover structs", "rebrew types recover", "call graph", "rebrew lint",
-  "coverage dashboard", "show progress".
-  Use rebrew-init for new-project scaffolding, rebrew-intake for first-time
-  binary onboarding, rebrew-matching for stalled byte matches,
+  "split/merge/reorganize this file", "rename this function",
+  "round-trip splice", "recover structs", "rebrew types recover",
+  "call graph", "rebrew lint", "coverage dashboard", "show progress".
+  Use rebrew-init for scaffolding, rebrew-intake for first-time
+  onboarding, rebrew-matching for stalled byte matches,
   rebrew-data-analysis for globals, rebrew-ghidra-sync for sync.
 license: MIT
 ---
@@ -178,11 +177,8 @@ project AGENTS.md CLI Tools.
 
 **`--dry-run` previews without applying changes.** `test` single-file: compile
 + preview STATUS; `test --all --dry-run`: list only; `prove` / `verify`:
-preview STATUS and cache writes. `rebrew match batch --dry-run` lists selected
-functions without compiling. `rebrew match run --seed-llm --dry-run` previews
-the seed request; `match run` otherwise rejects `--dry-run`. `rebrew match qualifiers --dry-run`
-lists declarations without compiling. `match flags` and `match toolchains` take
-`--count` to estimate compiles without running them.
+preview STATUS and cache writes. (`match batch`/`run --seed-llm`/`qualifiers`
+dry-runs and `match flags`/`toolchains --count`: see `rebrew-matching`.)
 
 `--watch` on `test`/`verify`/`diff`/`prove`/`match run`, like `sync watch`
 (rebrew-ghidra-sync), runs a terminal loop: start only when requested, stop

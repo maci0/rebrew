@@ -4,18 +4,16 @@ description: >-
   Analyze and verify Rebrew globals and data (dedicated data metadata,
   complete extents, BSS gaps, dispatch tables/vtables, relocation mismatches,
   missing globals, and cross-TU type conflicts). Covers data layout repairs
-  and stored verdict accounting. Trigger: "fix this global", "missing global",
+  and stored verdict accounting. Trigger: "fix/missing/wrong global",
   "XX rows", "missing_globals", "relocation mismatch", "BSS gap",
-  "vtable/dispatch table", "data layout", "type conflict",
-  "data drift", "wrong data bytes", "data mismatch", "DISPLACED global",
-  "verify data bytes", "data verdict",
-  "duplicate storage", "header consolidation", "one owner per global",
-  "rebrew data", "rebrew verify --data", "rebrew data audit-literals",
-  "rebrew data resolve", "rebrew data pair", "data dispatch",
-  "rebrew data dispatch", "global variables", "vtable", "this global is wrong".
-  Already-onboarded targets only; use rebrew-intake for first-time
-  onboarding, rebrew-ghidra-sync for external data imports, and
-  rebrew-workflow for function bodies.
+  "vtable/dispatch table", "data layout", "type conflict", "data drift",
+  "wrong data bytes", "data mismatch", "DISPLACED global",
+  "verify data bytes", "data verdict", "duplicate storage",
+  "header consolidation", "one owner per global", "rebrew data",
+  "rebrew verify --data", "rebrew data audit-literals/resolve/pair/dispatch",
+  "global variables".
+  Already-onboarded targets only; use rebrew-intake for onboarding,
+  rebrew-ghidra-sync for external data imports, rebrew-workflow for bodies.
 license: MIT
 ---
 

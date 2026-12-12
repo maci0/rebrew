@@ -4,18 +4,15 @@ description: >-
   Resolve stalled or near Rebrew byte matches (stuck, NEAR_MATCHING, almost
   EXACT, GA not converging) with structural diffs, compiler flag sweeps, GA,
   statement/qualifier search, symbolic proving, library flag overrides, and
-  objdiff export. Trigger: "stuck byte match", "near match", "almost matches",
-  "run GA / flag sweep", "function won't match", "rebrew match", "rebrew prove",
-  "rebrew diagnose near/drift/gap", "prove this function", "make this function
-  EXACT", "objdiff", "run match batch", "statement search", "qualifier sweep",
-  "compare toolchains", "climb this function", "rebrew match run",
-  "rebrew match flags", "rebrew match qualifiers", "angr", "symbolic
-  equivalence", "library flag override", "how close to exact",
-  "bytes still differ".
-  Use only after ordinary C edits stop improving a match on an
-  already-onboarded target; for the routine edit/test/diff loop and first
-  byte-diff reading use rebrew-workflow, for first-time onboarding
-  rebrew-intake.
+  objdiff export. Trigger: "stuck/near/almost byte match",
+  "run GA/flag sweep", "function won't match", "rebrew match/prove/diagnose",
+  "prove this function", "make this function EXACT", "objdiff",
+  "run match batch", "statement search", "qualifier sweep",
+  "compare toolchains", "climb this function", "rebrew match run/flags/",
+  "qualifiers", "angr", "symbolic equivalence", "library flag override",
+  "how close to exact", "bytes still differ".
+  Use only after ordinary C edits stop improving a match; for the routine
+  edit/test/diff loop use rebrew-workflow, for onboarding rebrew-intake.
 license: MIT
 ---
 
@@ -130,6 +127,10 @@ Key flags: `-g/--generations` (default 100), `-p/--pop-size` (64), `-j/--jobs`,
 Best source goes to `best.c` under `--output`; review it before updating the
 input, then retest. Inspect saved wins with `rebrew match solutions`.
 Exit: `0` match · `1` no match · `2` build/config error.
+`match batch --dry-run` lists the selection without compiling;
+`match run --seed-llm --dry-run` previews the seed request (`match run`
+otherwise rejects `--dry-run`); `match qualifiers --dry-run` lists
+candidates; `match flags`/`toolchains --count` estimates compiles.
 
 ## 3. Flag Sweep
 
