@@ -148,6 +148,9 @@ class TestResolveIncludeFlags:
             str(sys_root.resolve()),
             "missing_dir",
         ]
+        assert extract_include_dirs(
+            [*out, "-Iuser", f"-I{sys_root.resolve()}"], tail=["configured"]
+        ) == ["user", "configured", str(sys_src.resolve()), str(sys_root.resolve()), "missing_dir"]
 
     def test_include_forced_header_relative_paths(self, tmp_path: Path) -> None:
         src_parent = tmp_path / "src"

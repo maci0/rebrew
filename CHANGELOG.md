@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- **Fixed:** Package provenance verification uses the same managed Python lookup as the build. Package timing logs survive the build-directory cleanup.
+
+- **Fixed:** Package CI seeds the hash-pinned build backend before verifying it can build offline from a cold cache.
+
+- **Fixed:** The coverage gate recognizes recorded missing-tool skips for four optional integration suites. Other entirely skipped files still fail the gate.
+
+- **Breaking:** `rebrew.compiler.cache.CACHE_SCHEMA_VERSION` is now 20 and invalidates existing entries because dependency keys now account for POSIX include flags. Rebrew rebuilds entries as needed.
+
+- **Breaking:** Import `capstone_mode_for_arch` from `rebrew.formats.binary_loader`. The name is no longer available from `rebrew.compare.diff`.
+
 ## [6.147.0] - 2026-12-12
 
 - **Fixed:** `make setup` and every locked CI sync (`.github/workflows/ci.yml`, `toolchain-sync.yml`) pass `--group dev`: with `default-groups = []` recorded in `uv.lock`, a plain locked sync installed no dev group, so the CI test job had no slipcover (every coverage shard failed with `No module named slipcover`) and a fresh `make setup` had no pytest or ruff. The `make setup` hints in `tools/require_extras.py` and `tests/pytest_ansi_env.py` name the group too. Pinned in `tests/test_ci_pins.py::TestCiUvSync::test_locked_syncs_name_the_dev_group`.

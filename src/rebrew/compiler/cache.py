@@ -90,7 +90,7 @@ from rebrew.utils import (
 logger = logging.getLogger(__name__)
 
 # Bump on key semantics changes to invalidate stale entries.
-CACHE_SCHEMA_VERSION = 19
+CACHE_SCHEMA_VERSION = 20
 
 # Warn once per process per operation: a corrupt/contended store degrades
 # every get/put, and per-lookup lines would flood a GA batch log. Keying on

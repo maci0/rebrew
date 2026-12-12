@@ -639,6 +639,38 @@ def test_junit_problems_refuse_file_whose_every_case_skipped(tmp_path: Path) -> 
     assert problems == ["no testcase ran from tests/test_alpha.py"], problems
 
 
+@pytest.mark.parametrize(
+    ("skip", "expected"),
+    [
+        (
+            '<skipped type="pytest.skip" message="vendored Turbo C++ 3.1 toolchain not present"/>',
+            [],
+        ),
+        (
+            '<skipped type="pytest.skip" message="unrelated skip"/>',
+            ["no testcase ran from tests/test_borland31_roundtrip.py"],
+        ),
+        (
+            '<skipped type="pytest.xfail" message="vendored Turbo C++ 3.1 toolchain not present"/>',
+            ["no testcase ran from tests/test_borland31_roundtrip.py"],
+        ),
+    ],
+)
+def test_junit_problems_only_accepts_documented_optional_tool_skip(
+    tmp_path: Path, skip: str, expected: list[str]
+) -> None:
+    path = tmp_path / "tests" / "test_borland31_roundtrip.py"
+    path.parent.mkdir()
+    path.write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><properties><property name="build_mode" value="standard"/></properties>'
+        '<testcase classname="tests.test_borland31_roundtrip" name="test_case" time="0">'
+        f"{skip}</testcase></testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert junit_problems(tmp_path, tmp_path, [path]) == expected
+
+
 def test_junit_problems_name_file_never_handed_out(tmp_path: Path) -> None:
     # A stale record naming a file this run never handed out fails by
     # name; it neither covers the file nor rides along.
