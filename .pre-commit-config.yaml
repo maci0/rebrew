@@ -459,6 +459,19 @@ repos:
       # the dashboard_ prefix must trigger this hook too -- the
       # selector otherwise matched only dashboard_*.mjs under src/,
       # so a plain-named shipped script's edit ran no local hook.
+      # tests/biome-html.jsonc and tests/html_validate.py too:
+      # html_validate passes --config-path=tests/biome-html.jsonc to
+      # `biome check` for the dashboard shell and reports, a strictness
+      # the root biome.json does not carry, so a rules edit there or in
+      # the helper that drives it must re-run this gate (same biome
+      # binary) instead of passing the commit stage untouched and
+      # failing only in the pre-push pytest hook.
+      # tools/ci_install_bun.sh and .bun-version too: they pin the bun
+      # runtime the dashboard interaction tests execute the linted
+      # scripts through (`bun tests/dashboard_*.mjs`), so a pin-only
+      # bump must re-run this check locally. (bun itself is not passed
+      # to `biome check`; the trigger is the pin carrier, mirroring
+      # tools/ci_install_biome.sh below.)
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
@@ -474,7 +487,7 @@ repos:
         # its subtree in CI while the root-only pattern triggered no
         # hook. The hook still runs the root `biome check` (biome.json
         # includes selects the set); the nested edit is the trigger.
-        files: ^(Makefile|tests/([^/]+/)*dashboard_[^/]+\.mjs|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/([^/]+/)*[^/]+\.mjs|src/.*\.mjs)$
+        files: ^(Makefile|tests/([^/]+/)*dashboard_[^/]+\.mjs|tests/biome-html\.jsonc|tests/html_validate\.py|((tests|src)/([^/]+/)*)?biome\.json|tools/ci_install_biome\.sh|tools/ci_install_bun\.sh|\.bun-version|src/rebrew/coverage/dashboard(_assets)?\.py|src/rebrew/coverage/([^/]+/)*[^/]+\.mjs|src/.*\.mjs)$
 
       - id: ty
         name: ty type check

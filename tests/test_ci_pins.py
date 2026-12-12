@@ -5240,6 +5240,21 @@ class TestCiPins:
         # untouched while CI's --all-files run lints it.
         assert re.match(biome_files, "src/rebrew/coverage/plain_script.mjs"), biome_files
         assert re.match(biome_files, "src/rebrew/other/tool.mjs"), biome_files
+        # tests/biome-html.jsonc is the config html_validate passes to
+        # `biome check --config-path` for the dashboard shell and
+        # reports (tests/html_validate.py), a strictness the root
+        # biome.json does not carry: an edit there or in the helper
+        # driving it must trigger this hook, not only the pre-push
+        # pytest hook. Same for the bun pin carriers: the dashboard
+        # interaction tests execute the linted scripts through the
+        # pinned bun, so a pin-only bump re-runs the check here.
+        for carrier in (
+            "tests/biome-html.jsonc",
+            "tests/html_validate.py",
+            "tools/ci_install_bun.sh",
+            ".bun-version",
+        ):
+            assert re.match(biome_files, carrier), carrier
         # dashboard.py renders both shipped scripts into the wire copy
         # (placeholder/hash replacement in dashboard_assets.py, injected
         # into the shell here), so an edit weakening that rendering must
