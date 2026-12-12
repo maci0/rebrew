@@ -2308,6 +2308,23 @@ class TestToolchainRuntime:
         spec = ToolchainSpec(name="probe-1.0", image=None, flags_style="posix", arg_style="dos")
         assert spec.effective_arg_style == "dos"
 
+    def test_arg_style_from_str_rejects_non_strings(self) -> None:
+        """``arg_style_from_str`` stringifies before checking membership.
+
+        Only ``"bogus"`` was tested (via ``ToolchainSpec``); ``None`` /
+        ``True`` / ``5`` stringify to ``"None"`` / ``"True"`` / ``"5"``
+        and must raise ``ValueError`` naming the stringified value — a
+        regression accepting them (e.g. ``str(value)`` of a valid style's
+        enum) would silently mis-dialect every compile.
+        """
+        from rebrew.compiler.toolchain_spec import arg_style_from_str
+
+        for bad in (None, True, 5, ["msvc"], "MSVC", " msvc", ""):
+            with pytest.raises(ValueError, match="arg_style must be one of"):
+                arg_style_from_str(bad)  # type: ignore[arg-type]
+        for good in ("msvc", "posix", "dos", "borland", "watcom", "pipeline"):
+            assert arg_style_from_str(good) == good
+
     def test_direct_construction_rejects_unknown_bits(self) -> None:
         for bad in (0, 7, 61, -1):
             with pytest.raises(ValueError, match="bits must be 8, 16, 32, or 64"):

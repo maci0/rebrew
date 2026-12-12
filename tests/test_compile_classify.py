@@ -1,6 +1,7 @@
 """Tests for compiler/compile.py classification: the central status decisions."""
 
 import random
+lazy from pathlib import Path
 
 import pytest
 
@@ -588,6 +589,28 @@ class TestIsMatched:
         unmatched = ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH", "", "COMPILE_ERROR", "PROVEN")
         for status in unmatched:
             assert is_matched(status) is False, status
+
+    def test_clears_blocker_requires_matched_and_no_inline_asm(self, tmp_path: Path) -> None:
+        """``clears_blocker`` gates BLOCKER removal on promotion.
+
+        No direct test called it: a regression clearing the blocker for
+        PROVEN/NEAR_MATCHING, or clearing it while the source still has
+        inline asm the blocker documents (or cannot be read), passed
+        because promotion paths only use matched statuses on readable
+        sources.
+        """
+        from rebrew.compiler.compile import clears_blocker
+
+        source = tmp_path / "game.c"
+        source.write_text("int f(void) { return 0; }", encoding="utf-8")
+        assert clears_blocker("EXACT", source) is True
+        assert clears_blocker("RELOC", source) is True
+        assert clears_blocker("PROVEN", source) is False
+        assert clears_blocker("NEAR_MATCHING", source) is False
+        assert clears_blocker("bogus", source) is False
+        source.write_text("void f(void) { __asm { nop } }", encoding="utf-8")
+        assert clears_blocker("EXACT", source) is False
+        assert clears_blocker("EXACT", tmp_path / "missing.c") is False
 
     def test_real_tiny_function_not_stub(self) -> None:
         """A genuinely tiny candidate (5B) against a small target (8B) is not

@@ -8543,6 +8543,23 @@ class TestSurrogatePaths:
             assert (refused.to_dict()["file"], refused.to_dict()["line"]) == (file, 3)
         assert OpsError("bad", file="src/f.c", line=0).line is None
 
+    def test_address_va_rejects_non_int_and_negative(self) -> None:
+        """``address_va`` is the ops trust boundary for request VAs.
+
+        Handlers only pass ``req.va`` from validated requests in tests, so
+        the documented refusal (bool/float/str/None/negative → ``OpsError``)
+        was never directly exercised: ``True`` becoming VA 1, ``1.0``
+        becoming VA 1, or ``-1`` wrapping downstream would pass.
+        """
+        from rebrew.ops import address_va
+        from rebrew.ops.core import OpsError
+
+        assert address_va(0) == 0
+        assert address_va(4096) == 4096
+        for bad in (-1, True, False, 1.0, "4096", None):
+            with pytest.raises(OpsError, match="va must be a non-negative integer"):
+                address_va(bad)  # type: ignore[arg-type]
+
     def test_call_scans_answers_uncacheable_answer_without_crashing(self) -> None:
         """An answer carrying surrogateescape text is served, just not kept."""
         from rebrew.ops.core import CallScans

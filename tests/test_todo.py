@@ -3122,6 +3122,34 @@ class TestCallerBoost:
 
         assert caller_boost("helper", {"_helper": 1}) == 5.0
 
+    def test_boost_for_count_refuses_invalid_types(self) -> None:
+        """The valid→invalid boundary of ``caller_boost_for_count``.
+
+        ``caller_boost`` only ever passes a clean int sum, so the bool /
+        non-integral-float / negative coercion documented on
+        ``caller_boost_for_count`` itself was never exercised: ``True``
+        granting +5.0 (bool is an int subclass), ``2.5`` inventing a
+        fractional bonus, and ``-2.0`` subtracting from ROI all passed
+        while only ``caller_boost`` was tested.
+        """
+        from rebrew.todo.models import caller_boost_for_count
+
+        assert caller_boost_for_count(True) == 0.0
+        assert caller_boost_for_count(False) == 0.0
+        assert caller_boost_for_count(2.5) == 0.0
+        assert caller_boost_for_count(-2.0) == 0.0
+        assert caller_boost_for_count("nope") == 0.0  # type: ignore[arg-type]
+        assert caller_boost_for_count(None) == 0.0  # type: ignore[arg-type]
+        assert caller_boost_for_count(float("inf")) == 0.0
+        assert caller_boost_for_count(float(2**60)) == 0.0
+        # Integral floats and digit strings coerce through try_parse_int.
+        assert caller_boost_for_count(2.0) == 10.0
+        assert caller_boost_for_count("3") == 15.0  # type: ignore[arg-type]
+        assert caller_boost_for_count(0) == 0.0
+        assert caller_boost_for_count(1) == 5.0
+        assert caller_boost_for_count(2) == 10.0
+        assert caller_boost_for_count(3) == 15.0
+
 
 class TestPlaceholderLaneVerifyState:
     """A placeholder (FUN_/empty) name does not change routing of a measured
