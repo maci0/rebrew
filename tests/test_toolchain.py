@@ -2351,9 +2351,15 @@ class TestToolchainRuntime:
         from rebrew.compiler.toolchain import toolchain_from_toml
         from rebrew.registry import RegistryError
 
-        for bad in ("win", "WINE", "bogus-runner", ""):
+        for bad in ("win", "bogus-runner", ""):
             with pytest.raises(RegistryError, match="runtime must be one of"):
                 toolchain_from_toml("probe-1.0", {"runtime": bad}, "test.toml")
+        # Case/whitespace is spelling, not a different runtime: the gates
+        # switch on the exact string, so normalize at declaration.
+        assert toolchain_from_toml("probe-1.0", {"runtime": "WINE"}, "test.toml").runtime == "wine"
+        assert (
+            toolchain_from_toml("probe-1.0", {"runtime": " exec "}, "test.toml").runtime == "native"
+        )
 
     def test_toml_normalizes_manifest_exec_spelling(self) -> None:
         from rebrew.compiler.toolchain import toolchain_from_toml
@@ -2381,19 +2387,29 @@ class TestToolchainRuntime:
     def test_arg_style_from_str_rejects_non_strings(self) -> None:
         """``arg_style_from_str`` stringifies before checking membership.
 
-        Only ``"bogus"`` was tested (via ``ToolchainSpec``); ``None`` /
-        ``True`` / ``5`` stringify to ``"None"`` / ``"True"`` / ``"5"``
-        and must raise ``ValueError`` naming the stringified value — a
-        regression accepting them (e.g. ``str(value)`` of a valid style's
-        enum) would silently mis-dialect every compile.
+        ``None`` / ``True`` / ``5`` stringify to ``"None"`` / ``"True"`` /
+        ``"5"`` and must raise ``ValueError`` naming the stringified value —
+        a regression accepting them would silently mis-dialect every
+        compile. Case/whitespace normalize: ``"MSVC"`` is ``"msvc"``.
         """
-        from rebrew.compiler.toolchain_spec import arg_style_from_str
+        from rebrew.compiler.toolchain_spec import (
+            arg_style_from_str,
+            flags_style_from_str,
+            source_layout_from_str,
+        )
 
-        for bad in (None, True, 5, ["msvc"], "MSVC", " msvc", ""):
+        for bad in (None, True, 5, ["msvc"], ""):
             with pytest.raises(ValueError, match="arg_style must be one of"):
                 arg_style_from_str(bad)  # type: ignore[arg-type]
         for good in ("msvc", "posix", "dos", "borland", "watcom", "pipeline"):
             assert arg_style_from_str(good) == good
+        assert arg_style_from_str("MSVC") == "msvc"
+        assert arg_style_from_str(" msvc ") == "msvc"
+        assert flags_style_from_str("POSIX") == "posix"
+        assert flags_style_from_str(" msvc ") == "msvc"
+        with pytest.raises(ValueError, match="flags_style must be"):
+            flags_style_from_str("")
+        assert source_layout_from_str("TAR-STRIP1") == "tar-strip1"
 
     def test_direct_construction_rejects_unknown_bits(self) -> None:
         for bad in (0, 7, 61, -1):

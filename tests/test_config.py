@@ -777,6 +777,33 @@ class TestRunnerField:
         assert cfg.compiler_command == command
 
 
+class TestPeRunnerOverride:
+    """``REBREW_RUNNER`` bare spellings normalize; paths refuse."""
+
+    def test_bare_spellings_normalize(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.config.env import pe_runner_override
+
+        for raw, expected in (
+            ("wine", "wine"),
+            ("WINE", "wine"),
+            ("Wine", "wine"),
+            ("wine.exe", "wine"),
+            (" wine ", "wine"),
+            ("", ""),
+        ):
+            monkeypatch.setenv("REBREW_RUNNER", raw)
+            assert pe_runner_override() == expected
+
+    def test_path_and_typo_refuse(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.config import ConfigError
+        from rebrew.config.env import pe_runner_override
+
+        for raw in ("tools/wine", "tools\\wibo", "wien"):
+            monkeypatch.setenv("REBREW_RUNNER", raw)
+            with pytest.raises(ConfigError, match="REBREW_RUNNER must be"):
+                pe_runner_override()
+
+
 class TestProjectConfig:
     def test_arch_derived_values_track_arch(self) -> None:
         """pointer_size/padding_bytes read the preset table, not a stored copy.

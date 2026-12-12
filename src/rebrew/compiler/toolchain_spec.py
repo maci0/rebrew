@@ -21,10 +21,12 @@ def flags_style_from_str(value: object) -> FlagsStyle:
 
     ``None`` (absent) defaults to ``"msvc"``; anything else but ``"posix"``,
     including ``""``, raises ``ValueError`` so a misdeclared toolchain fails at
-    load instead of silently taking MSVC flag axes."""
-    style = "msvc" if value is None else str(value)
+    load instead of silently taking MSVC flag axes. Surrounding whitespace
+    and case are spelling, not meaning: a hand-written overlay's ``"POSIX"``
+    is the same declaration, so it normalizes rather than failing load."""
+    style = ("msvc" if value is None else str(value)).strip().lower()
     if style not in ("msvc", "posix"):
-        raise ValueError(f"flags_style must be 'msvc' or 'posix', got {style!r}")
+        raise ValueError(f"flags_style must be 'msvc' or 'posix', got {value!r}")
     return style
 
 
@@ -41,9 +43,9 @@ ARG_STYLES: frozenset[str] = frozenset(get_args(ArgStyle))
 
 def arg_style_from_str(value: object) -> ArgStyle:
     """Validate a declared ``arg_style``; ``None`` leaves it derived."""
-    style = str(value)
+    style = str(value).strip().lower()
     if style not in ARG_STYLES:
-        raise ValueError(f"arg_style must be one of {sorted(ARG_STYLES)}, got {style!r}")
+        raise ValueError(f"arg_style must be one of {sorted(ARG_STYLES)}, got {value!r}")
     return cast("ArgStyle", style)
 
 
@@ -64,11 +66,11 @@ def toolchain_runtime_from_str(value: object) -> ToolchainRuntime:
     The manifest's ``exec`` normalizes to ``"native"``. Anything else raises
     ``ValueError`` so a misdeclared toolchain fails at load instead of silently
     missing the PE-runner override and the dosemu2 KVM and wine gates."""
-    raw = "native" if value is None else str(value)
+    raw = ("native" if value is None else str(value)).strip().lower()
     runtime = "native" if raw == "exec" else raw
     if runtime not in TOOLCHAIN_RUNTIMES:
         raise ValueError(
-            f"runtime must be one of {sorted(TOOLCHAIN_RUNTIMES | {'exec'})}, got {raw!r}"
+            f"runtime must be one of {sorted(TOOLCHAIN_RUNTIMES | {'exec'})}, got {value!r}"
         )
     return cast("ToolchainRuntime", runtime)
 
@@ -84,9 +86,9 @@ SOURCE_LAYOUTS_KNOWN: frozenset[str] = frozenset(get_args(SourceLayout))
 
 def source_layout_from_str(value: object) -> SourceLayout:
     """Validate a declared source ``layout``; ``None`` defaults to ``"tar"``."""
-    layout = "tar" if value is None else str(value)
+    layout = ("tar" if value is None else str(value)).strip().lower()
     if layout not in SOURCE_LAYOUTS_KNOWN:
-        raise ValueError(f"layout must be one of {sorted(SOURCE_LAYOUTS_KNOWN)}, got {layout!r}")
+        raise ValueError(f"layout must be one of {sorted(SOURCE_LAYOUTS_KNOWN)}, got {value!r}")
     return cast("SourceLayout", layout)
 
 

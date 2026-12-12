@@ -901,15 +901,24 @@ def pe_runner_name(value: str) -> str:
 
 
 def _check_pe_runner(raw: str) -> None:
-    if raw.strip() and raw.strip() not in PE_RUNNERS:
+    value = raw.strip()
+    # A separator makes it a path, and this knob names a loader choice, never
+    # a host executable: refuse it rather than extracting its basename.
+    if value and ("/" in value or "\\" in value or pe_runner_name(value) not in PE_RUNNERS):
         raise ConfigError("REBREW_RUNNER must be wine, wibo, or zine")
 
 
 def pe_runner_override() -> str:
-    """Return the selected PE loader, or empty to keep the compiler's default."""
+    """Return the selected PE loader, or empty to keep the compiler's default.
+
+    Spellings :func:`pe_runner_name` already recognizes elsewhere (``WINE``,
+    ``wine.exe``) normalize to the bare runner name here too: the value is
+    forwarded as in-image env and cache identity, so it must be the canonical
+    name, not the operator's spelling of it. A path (``tools/wine``) is still
+    refused — this knob names a loader choice, never a host executable."""
     runner = os.environ.get("REBREW_RUNNER", "").strip()
     _check_pe_runner(runner)
-    return runner
+    return pe_runner_name(runner) if runner else ""
 
 
 def source_date_epoch() -> str | None:
