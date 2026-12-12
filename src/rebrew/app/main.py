@@ -2141,10 +2141,12 @@ def _fast_todo_json(
     )
     if cache_path is not None and cache_key is not None and not verify_statuses:
         iter_source_strs = _load_cmd_main("rebrew.source.discovery", "iter_source_strs")
+        earned_statuses = _import_mod("rebrew.workspace.status").EARNED_STATUSES
         matched_files = {
             info["filename"]
             for info in existing.values()
-            if info.get("status") in {"EXACT", "RELOC", "PROVEN"} and info.get("filename")
+            if canonical_status(str(info.get("status") or "")) in earned_statuses
+            and info.get("filename")
         }
         base_root = os.fspath(Path(cfg.reversed_dir)).rstrip("/\\")
         base_prefix = f"{base_root}/" if (os.sep == "/" and base_root) else ""
