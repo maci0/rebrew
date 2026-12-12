@@ -2126,9 +2126,10 @@ class TestToolchainsRepoResolver:
     """toolchains_repo() resolves the toolchains build source: the
     sibling checkout by default, REBREW_TOOLCHAINS_DIR otherwise."""
 
-    def test_default_is_sibling(self) -> None:
+    def test_default_is_sibling(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.compiler.toolchain_paths import toolchains_repo
 
+        monkeypatch.delenv("REBREW_TOOLCHAINS_DIR", raising=False)
         repo = Path(__file__).resolve().parents[1]
         assert toolchains_repo() == repo.parent / "recompile-toolchains"
 
