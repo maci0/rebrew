@@ -175,10 +175,12 @@ log = logging.getLogger(__name__)
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
-#: Query vocabulary of ``/api/functions`` (``docs/dashboard-api.yaml``): a name
-#: outside it answers 400 ``invalid_status``, like a status outside the
-#: filter vocabulary.
+#: Query vocabularies of the paged list routes (``docs/dashboard-api.yaml``):
+#: a name outside its route's vocabulary answers 400 ``invalid_status``,
+#: like a status outside the filter vocabulary.
 _FUNCTION_QUERY_PARAMS = frozenset({"target", "status", "module", "q", "limit", "offset"})
+_GLOBAL_QUERY_PARAMS = frozenset({"target", "module", "q", "limit", "offset"})
+_HISTORY_QUERY_PARAMS = frozenset({"target", "q", "limit", "offset"})
 #: Maximum function rows in the bootstrap response. Pagination resumes at loadedCount.
 _BOOTSTRAP_FUNCTION_LIMIT = 40
 #: Bound the number of open handler threads and their sockets.
@@ -1230,6 +1232,11 @@ class Dashboard:
             status = _opt_query(query, "status")
             if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
                 return False
+        elif path == "/api/globals":
+            if set(query) - _GLOBAL_QUERY_PARAMS:
+                return False
+        elif path == "/api/history" and set(query) - _HISTORY_QUERY_PARAMS:
+            return False
         return True
 
     def response_etag(self, path: str) -> str:
@@ -1372,11 +1379,12 @@ class Dashboard:
             limit = _int_param(query, "limit", _DEFAULT_LIMIT)
             offset = _offset_param(query)
             if parsed.path == "/api/functions":
-                # The spec's one InvalidRequest: a parameter name outside this
-                # route's vocabulary is a client mistake (400), like an unknown
-                # status below, not a silently ignored filter. A typo'd
-                # ``statsu=STUB`` otherwise answers the unfiltered page and
-                # reads as "no functions in that status".
+                # The spec's InvalidRequest (shared by the three paged list
+                # routes): a parameter name outside this route's vocabulary
+                # is a client mistake (400), like an unknown status below,
+                # not a silently ignored filter. A typo'd ``statsu=STUB``
+                # otherwise answers the unfiltered page and reads as "no
+                # functions in that status".
                 unknown = sorted(set(query) - _FUNCTION_QUERY_PARAMS)
                 if unknown:
                     return self._error(
@@ -1407,6 +1415,14 @@ class Dashboard:
                     ),
                 )
             if parsed.path == "/api/globals":
+                unknown = sorted(set(query) - _GLOBAL_QUERY_PARAMS)
+                if unknown:
+                    return self._error(
+                        400,
+                        "invalid_status",
+                        f"unknown query parameter {unknown[0]!r} "
+                        f"(expected one of {sorted(_GLOBAL_QUERY_PARAMS)})",
+                    )
                 return self._json(
                     200,
                     self.globals(
@@ -1415,6 +1431,14 @@ class Dashboard:
                 )
             # Guard against registering a target route without a handler.
             if parsed.path == "/api/history":
+                unknown = sorted(set(query) - _HISTORY_QUERY_PARAMS)
+                if unknown:
+                    return self._error(
+                        400,
+                        "invalid_status",
+                        f"unknown query parameter {unknown[0]!r} "
+                        f"(expected one of {sorted(_HISTORY_QUERY_PARAMS)})",
+                    )
                 return self._json(200, self.history(target, q=q, limit=limit, offset=offset))
             # Unreachable while ``_KNOWN_ROUTES`` and these branches agree. 404,
             # not a raise (500 ``internal_error``), for an unserved path.

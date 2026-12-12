@@ -200,7 +200,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "32d6b4f3fd65d1c4e7d63dce7716c3530b4b57454cb32002ffca695f297919c4"
+DISPATCH_SCHEMA_SHA256 = "d9fdb916c4c37e7da3eb51fa364882066fd3c243afcc095be5f1d11207dbfb6b"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -791,7 +791,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     IDEMPOTENCY_KEY_IN_PROGRESS: (409,),
     HOST_NOT_ALLOWED: (403,),
     CROSS_ORIGIN: (403,),
-    ENGINE_ERROR: (500,),
+    ENGINE_ERROR: (500, 503),
     WORKER_BUSY: (503,),
     CALLER_GONE: (499,),
     DEADLINE_EXCEEDED: (504,),

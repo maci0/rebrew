@@ -1638,6 +1638,24 @@ class TestHandle:
         )
         assert status == 200
 
+    def test_paged_list_routes_unknown_query_parameter_400(self, dashboard: Dashboard) -> None:
+        """Globals/history reject a typo'd filter like functions does."""
+        for path, typo, known in (
+            ("/api/globals", "modul", {"module": ["SERVER"], "q": ["x"], "limit": ["10"]}),
+            ("/api/history", "limti", {"q": ["x"], "limit": ["10"], "offset": ["0"]}),
+            # ``status`` is functions-only: on history it is outside the vocabulary.
+            ("/api/history", "status", {}),
+        ):
+            query = {"target": ["server_dll"], typo: ["x"]}
+            status, _, body = dashboard.handle("GET", path, query)
+            assert status == 400, path
+            payload = json.loads(body)
+            assert payload["code"] == "invalid_status", path
+            assert typo in payload["error"], path
+            assert dashboard.has_representation(path, query) is False, path
+            status, _, _ = dashboard.handle("GET", path, {"target": ["server_dll"], **known})
+            assert status == 200, path
+
     def test_api_functions_unknown_status_400(self, dashboard: Dashboard) -> None:
         """A typo in ``status`` is a client error, not an empty result page."""
         status, _, body = dashboard.handle(
@@ -7164,7 +7182,14 @@ module = "SERVER"
                 "invalid_status",
             ),
             ("/api/globals", {}, 400, "missing_target"),
+            (
+                "/api/globals",
+                {"target": ["server_dll"], "modul": ["SERVER"]},
+                400,
+                "invalid_status",
+            ),
             ("/api/globals", {"target": ["nope"]}, 404, "unknown_target"),
+            ("/api/history", {"target": ["server_dll"], "limti": ["10"]}, 400, "invalid_status"),
         ):
             answered, _, body = dashboard.handle("GET", path, query)
             assert answered == status, path

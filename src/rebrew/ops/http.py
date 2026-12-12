@@ -1626,6 +1626,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "errors": snapshot["error_count"],
                     "server_errors": snapshot["server_error_count"],
                     "client_errors": snapshot["client_error_count"],
+                    "latency_ms_total": round(_finite_latency_ms(snapshot["latency_ms_total"]), 3),
                     "latency_ms_avg": round(_finite_latency_ms(snapshot["latency_ms_avg"]), 3),
                     "latency_ms_max": round(_finite_latency_ms(snapshot["latency_ms_max"]), 3),
                     "uptime_seconds": round(_finite_latency_ms(snapshot["uptime_seconds"]), 3),

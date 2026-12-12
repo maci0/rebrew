@@ -7918,6 +7918,10 @@ class TestHttpTransport:
             assert payload["requests"] == 0
             assert isinstance(payload["latency_ms_avg"], float)
             assert payload["latency_ms_avg"] >= 0.0
+            # The JSON probe carries the same total the exposition prints,
+            # so avg is checkable as total/requests without scraping both.
+            assert isinstance(payload["latency_ms_total"], float)
+            assert payload["latency_ms_total"] >= 0.0
             assert isinstance(payload["uptime_seconds"], float)
             assert payload["uptime_seconds"] >= 0.0
         finally:
