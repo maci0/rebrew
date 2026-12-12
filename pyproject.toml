@@ -1391,6 +1391,8 @@ include = [
     "tests/test_fuzz_verify_cache.py",
     "tests/fuzz_metadata_sqlite.py",
     "tests/test_fuzz_metadata_sqlite.py",
+    "tests/fuzz_toolchain_detect.py",
+    "tests/test_fuzz_toolchain_detect.py",
     "tests/test_property_binary_loader.py",
     "tests/test_property_address_anchors.py",
     "tests/test_property_c_ast.py",
