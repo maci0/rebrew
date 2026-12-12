@@ -835,6 +835,27 @@ class TestRewriteParamType:
         out = rewrite_param_type(src, "foo", 1, "Player *")
         assert out == "int __cdecl foo(int a, Player *p) { return a; }\n"
 
+    def test_reapplying_same_type_is_byte_stable(self) -> None:
+        from rebrew.c_syntax.types import rewrite_param_type
+
+        src = "int __cdecl foo(int a, void *p) { return a; }\n"
+        once = rewrite_param_type(src, "foo", 0, "int")
+        twice = rewrite_param_type(once, "foo", 0, "int") if once is not None else None
+        assert twice == once
+
+    def test_unnamed_param_rewrite_is_byte_stable(self) -> None:
+        from rebrew.c_syntax.types import rewrite_param_type
+
+        # ``void`` params have no declarator; the separator injected on the
+        # first rewrite must not accumulate on every rerun.
+        src = "int __cdecl foo(void) { return 0; }\n"
+        once = rewrite_param_type(src, "foo", 0, "int")
+        twice = rewrite_param_type(once, "foo", 0, "int") if once is not None else None
+        thrice = rewrite_param_type(twice, "foo", 0, "int") if twice is not None else None
+        assert once == "int __cdecl foo(int) { return 0; }\n"
+        assert twice == once
+        assert thrice == once
+
     def test_missing_function_returns_none(self) -> None:
         from rebrew.c_syntax.types import rewrite_param_type
 

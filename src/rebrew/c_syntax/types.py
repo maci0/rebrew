@@ -745,4 +745,9 @@ def rewrite_param_type(
         return before + stripped + " " + after
     if stripped.endswith("*"):
         return before + stripped + after
+    # Unnamed parameter: ``after`` is the rest of the parameter list
+    # (``)``/``,`` plus its original leading gap). Re-emitting ``stripped``
+    # plus a fresh separator would grow that gap on every rerun.
+    if after[:1].isspace() or after[:1] in (")", ",", "["):
+        return before + stripped + after
     return before + stripped + " " + after
