@@ -34,6 +34,15 @@ class TestParseCompile3:
         assert frontend == "20.1.2.0"
         assert flags == []
 
+    def test_carriage_returns_end_compile_fields(self) -> None:
+        text = (
+            "S_COMPILE3 [size = 132]\r\n"
+            " frontend = 13.10.3077, backend = 13.10.3077\r"
+            " flags = /O2 | /MT\r"
+            " S_ENVBLOCK [size = 40]\r flags = unrelated"
+        )
+        assert _parse_compile3(text) == ("13.10.3077", "13.10.3077", ["/O2", "/MT"])
+
     def test_no_record(self) -> None:
         assert _parse_compile3("no records here") == ("", "", [])
 

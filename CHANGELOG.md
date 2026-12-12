@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** PDB compiler records recognize carriage returns as line endings when extracting versions and flags.
+
 - **Breaking:** `rebrew.coverage.dashboard.INDEX_HTML` and `rebrew.coverage.dashboard_assets.INDEX_HTML` now use the Espresso icon in the heading. Consumers that select `h1 .mark` should select `h1 img` and serve the linked `/favicon.svg` asset.
 
 - **Changed:** The README features the Espresso mascot and cartoon. Coverage dashboards and reports share the espresso machine and `0x` cup mark.

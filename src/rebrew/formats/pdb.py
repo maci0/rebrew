@@ -91,6 +91,7 @@ _FLAGS_SPLIT_RE = re.compile(r"[|\s]+")
 
 def parse_compile3(text: str) -> tuple[str, str, list[str]]:
     """Extract frontend/backend versions + flags from an S_COMPILE3 block."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     start = text.find(_COMPILE3_TAG)
     if start < 0:
         return "", "", []
