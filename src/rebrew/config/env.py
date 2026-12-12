@@ -398,7 +398,12 @@ def check_env_ops_token(raw: str, *, name: str = "REBREW_OPS_TOKEN") -> None:
     here, so a token serve would refuse is named at config time.
     """
     stripped = raw.strip()
-    if stripped and len(stripped.encode("utf-8")) < 32:
+    # surrogateescape: a token read from an env value carrying a raw
+    # non-UTF-8 byte arrives as a lone surrogate; strict utf-8 here
+    # raised UnicodeEncodeError past the ConfigError this validator
+    # (and env_knob_errors, which collects only ValueError) relies on.
+    # The byte count is over the bytes the value actually carries.
+    if stripped and len(stripped.encode("utf-8", errors="surrogateescape")) < 32:
         raise ConfigError(f"{name} must contain at least 32 bytes")
     if stripped and len(set(stripped)) < 8:
         raise ConfigError(

@@ -3222,6 +3222,10 @@ class TestEnvKnobValidators:
         # Byte length, not code-point count: sixteen distinct two-byte
         # chars are 32 bytes and pass.
         assert not env_knob_errors({"REBREW_OPS_TOKEN": "éàüöâêîôûäëïÿæœç"})
+        # A lone surrogate (raw non-UTF-8 byte in the env value) is
+        # reported through the byte-count rule, not raised past
+        # env_knob_errors' ValueError collect as UnicodeEncodeError.
+        assert "REBREW_OPS_TOKEN" in env_knob_errors({"REBREW_OPS_TOKEN": "x\udce9"})
         assert not env_knob_errors({"REBREW_OPS_ALLOWED_HOSTS": "example.com:8080"})
         # serve folds hosts (casefold + IDNA, fold_host) before this regex, so
         # mixed-case and IDN names are valid.

@@ -689,16 +689,16 @@ def scratch_digest(payload: dict[str, Any], api: str) -> str:
     idempotency check.
     """
     h = hashlib.sha256()
-    h.update(api.encode("utf-8"))
+    h.update(api.encode("utf-8", errors="surrogateescape"))
     for key in sorted(payload.get("data", {})):
-        h.update(key.encode("utf-8"))
+        h.update(str(key).encode("utf-8", errors="surrogateescape"))
         h.update(b"\0")
         h.update(str(payload["data"][key]).encode("utf-8", errors="surrogateescape"))
         h.update(b"\0")
     for key in sorted(payload.get("files", {})):
         entry = payload["files"][key]
         filename, blob = entry[0], entry[1]
-        h.update(key.encode("utf-8"))
+        h.update(str(key).encode("utf-8", errors="surrogateescape"))
         h.update(b"\0")
         h.update(str(filename).encode("utf-8", errors="surrogateescape"))
         h.update(b"\0")

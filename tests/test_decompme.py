@@ -1100,6 +1100,18 @@ class TestUploadLedger:
             "files": {"target_obj": ("f.o", blob, "application/octet-stream")},
         }
 
+    def test_digest_tolerates_surrogateescape_fields(self) -> None:
+        """A lone surrogate in any hashed field still digests, never raises.
+
+        Values and filenames already used ``surrogateescape``; the API
+        URL and the field/file keys did not, so a non-UTF-8 byte in one
+        of those crashed the idempotency check with UnicodeEncodeError.
+        """
+        payload = self._payload()
+        payload["data"]["k\udce9"] = "v"
+        digest = decompme.scratch_digest(payload, "https://x\udce9")
+        assert digest == decompme.scratch_digest(payload, "https://x\udce9")
+
     def test_digest_tracks_every_field(self) -> None:
         base = decompme.scratch_digest(self._payload(), "https://decomp.me")
         assert base == decompme.scratch_digest(self._payload(), "https://decomp.me")

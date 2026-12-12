@@ -38,6 +38,7 @@ lazy import stat
 lazy import subprocess
 lazy import sys
 lazy import tempfile
+lazy import unicodedata
 lazy import uuid
 lazy from collections.abc import Generator
 lazy from contextlib import AbstractContextManager, nullcontext
@@ -504,6 +505,22 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
 _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
+def _inside_root_nfc(source: Path, root: Path) -> bool:
+    """Whether *source* sits under *root* once both are NFC-normalized.
+
+    The byte-level ``is_relative_to`` misses the same directory spelled
+    NFD by the volume and NFC by CMake; normalizing only for this
+    membership question keeps non-UTF-8 bytes (surrogateescape) intact.
+    """
+    src = str(source)
+    dst = str(root)
+    if src.isascii() and dst.isascii():
+        return False
+    src_nfc = src if src.isascii() else unicodedata.normalize("NFC", src)
+    dst_nfc = dst if dst.isascii() else unicodedata.normalize("NFC", dst)
+    return PurePosixPath(src_nfc).is_relative_to(PurePosixPath(dst_nfc))
+
+
 def _response_source(raw: str, root: Path) -> Path:
     """The response file *raw* names, when it is a regular file inside *root*.
 
@@ -529,7 +546,15 @@ def _response_source(raw: str, root: Path) -> Path:
         source = candidate.resolve()
     except OSError as exc:
         raise ValueError(f"cannot read response file: {candidate}") from exc
-    if not source.is_relative_to(root_resolved):
+    # Byte-level containment under NFC: a decomposing volume hands back
+    # NFD spellings of the same directory CMake recorded in NFC (and a
+    # normalizing filesystem resolves both to one file), so a plain
+    # ``is_relative_to`` refuses an inside-project file.  Compare NFC
+    # forms; a surrogateescape byte survives NFC untouched, and a
+    # surrogate in ``root_resolved`` bytes cannot match a path without
+    # it, so the escape check keeps its teeth.
+    inside = source.is_relative_to(root_resolved) or _inside_root_nfc(source, root_resolved)
+    if not inside:
         raise ValueError(f"response file escapes the project: {source}")
     if info.st_size > _MAX_RESPONSE_BYTES:
         raise ValueError(f"response file exceeds {_MAX_RESPONSE_BYTES} bytes: {source}")
@@ -655,8 +680,23 @@ def _borland_args(
         " ".join(fields[".res"]),
     ]
     assert directory is not None  # _response_dir stages one for every Borland link
+    # TLINK32 reads the response file in the ANSI code page (its sibling
+    # ``_response_source`` path already round-trips raw bytes via
+    # surrogateescape), so write Windows-1252, not ASCII: a ``café.obj``
+    # or a raw 0xE9 byte from disk must reach the linker, not raise
+    # ``UnicodeEncodeError``.  A character outside Windows-1252 (CJK)
+    # cannot be named to TLINK at all; name it in a ConfigError rather
+    # than crashing with a codec error.
+    try:
+        payload = ("\r\n".join(lines) + "\r\n").encode("cp1252", errors="surrogateescape")
+    except UnicodeEncodeError as exc:
+        bad = exc.object[exc.start]  # type: ignore[index]
+        raise ConfigError(
+            f"TLINK32 response file cannot name {bad!r} in Windows-1252: "
+            "the Borland linker takes ANSI paths only"
+        ) from exc
     response = directory / (uuid.uuid4().hex + ".rsp")
-    response.write_text("\r\n".join(lines) + "\r\n", encoding="ascii", newline="")
+    response.write_bytes(payload)
     return ["@" + _to_w(str(response))]
 
 

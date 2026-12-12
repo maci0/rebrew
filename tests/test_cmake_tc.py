@@ -1269,6 +1269,62 @@ def test_borland_link_writes_a_tlink32_response_file(
     ]
 
 
+def test_borland_link_response_file_is_windows1252(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A non-ASCII object name reaches TLINK32 in ANSI bytes, not a codec crash.
+
+    ``café.obj`` (one Unicode name) and a raw 0xE9 filename byte
+    (surrogateescape) both write cp1252 ``caf\xe9.obj``; a CJK name
+    TLINK32 cannot name at all is a ConfigError, not UnicodeEncodeError.
+    """
+    _borland_project(tmp_path, monkeypatch)
+    seen: list[bytes] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        path = Path(cmd[-1][3:].replace("\\", "/"))
+        seen.append(path.read_bytes())
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    raw_name = os.fsdecode(b"caf\xe9.obj")
+    for name in ("café.obj", raw_name):
+        seen.clear()
+        assert _docker_run(TOOLCHAINS["borland-5.0"], "link", [name, "/OUT:game.exe"]) == 0
+        assert b"caf\xe9.obj" in seen[0]
+    from rebrew.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="Windows-1252"):
+        _docker_run(TOOLCHAINS["borland-5.0"], "link", ["名前.obj", "/OUT:game.exe"])
+
+
+def test_response_file_inside_project_under_nfd_spelling(tmp_path: Path) -> None:
+    """A decomposing volume's NFD root matches CMake's NFC response path.
+
+    The file is inside the project either way; only the spelling differs.
+    A sibling directory sharing the NFC prefix is still refused.
+    """
+    import unicodedata
+
+    from rebrew.buildsys.cmake_tc import _response_source
+
+    nfc_root = tmp_path / unicodedata.normalize("NFC", "caféproj")
+    nfd_bytes = (
+        os.fsencode(str(tmp_path)) + b"/" + unicodedata.normalize("NFD", "caféproj").encode()
+    )
+    nfd_root = Path(os.fsdecode(nfd_bytes))
+    nfd_root.mkdir(parents=True)
+    response = nfd_root / unicodedata.normalize("NFC", "café.rsp")
+    response.write_text("/MACHINE:I386\n", encoding="utf-8")
+    _response_source(str(response), nfc_root)
+    sibling = tmp_path / (unicodedata.normalize("NFC", "caféproj") + "-evil")
+    sibling.mkdir()
+    outside = sibling / "x.rsp"
+    outside.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="escapes the project"):
+        _response_source(str(outside), nfc_root)
+
+
 @pytest.mark.parametrize(
     ("mode", "args", "message"),
     [
