@@ -290,6 +290,14 @@ class TestSearchTerm:
 
     @given(term=_REQUEST_TEXT)
     @settings(max_examples=300)
+    # Random request text (up to 600 chars over codepoints 0–0x2FF) essentially
+    # never spells a ≤16-char pure-hex address (0/300 sampled), so without
+    # pinned accepted examples every draw returns at the ``va is None`` guard
+    # and the usability asserts below never run — a ``_va_query`` returning
+    # ``va + 1`` for accepted input would pass unseen.
+    @example(term="0x00401000")
+    @example(term="00401000")
+    @example(term="  0X401000  ")
     def test_va_query_is_none_or_a_usable_address(self, term: str) -> None:  # type: ignore[misc]
         va = _va_query(term)
         if va is None:

@@ -301,7 +301,12 @@ class TestPngStructure:
             _png_info(path.read_bytes())
 
     def test_shipped_pngs_declare_srgb_without_author_paths(self) -> None:
-        for path in _all_pngs():
+        # Same non-vacuity guard as ``test_shipped_pngs_decode``: an empty
+        # ``_all_pngs()`` (a renamed asset root) would pass the loop below
+        # having checked nothing.
+        pngs = _all_pngs()
+        assert len(pngs) >= 20, "asset tree shrank unexpectedly; update this floor"
+        for path in pngs:
             _assert_png_conventions(path.read_bytes(), str(path.relative_to(ROOT)))
 
     def test_undeclared_colour_fixture_is_refused(self) -> None:

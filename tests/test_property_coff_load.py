@@ -20,7 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.binary_loader import object_arch
@@ -53,6 +53,12 @@ def _load_coff_or_none(data: bytes) -> tuple[object, list[Any], list[str]] | Non
 class TestLoadCoffFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
+    # Pure random bytes essentially never parse as COFF (0/200 sampled: the
+    # machine-type/section-count header fields must line up), so without a
+    # pinned accepted example every draw returns at the ``out is None``
+    # guard and the name-contract asserts below never run — a ``load_coff``
+    # that invented or dropped names on accepted input would pass unseen.
+    @example(_MINI_OBJ_BYTES)
     def test_raw_bytes_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         out = _load_coff_or_none(data)
         if out is None:
@@ -76,6 +82,10 @@ class TestLoadCoffFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=512))
+    # Same vacuity as ``test_raw_bytes_never_crashes`` above: random bytes
+    # essentially never reach the accepted branch, so pin the seed corpus
+    # example that does.
+    @example(_MINI_OBJ_BYTES)
     def test_names_agree_with_raw_reader(self, data: bytes) -> None:  # type: ignore[misc]
         out = _load_coff_or_none(data)
         if out is None:
