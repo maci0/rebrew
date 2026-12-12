@@ -145,8 +145,8 @@ def _suggest_profile(binary: Path) -> tuple[str, str, str, list[str]]:
         )
     elif family == "delphi":
         notes.append(
-            "binary looks Borland Delphi — no rebrew compiler profile can byte-match it; "
-            "intake will document functions as blockers"
+            "binary looks Borland Delphi — using the delphi-1.0 profile "
+            "(whole-program NE builds; verdicts compare each function's span)"
         )
     if profile is None:
         if family == "unknown" and _native_format_and_arch(binary) == ("elf", "x86_64"):
@@ -186,8 +186,8 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
         return "Short body or unknown size — pending native review and decompilation"
     if family == "delphi":
         return (
-            "Borland Delphi application code — Delphi ABI not reproducible with rebrew "
-            "compilers; documented"
+            "Borland Delphi application code — compare the whole-program NE build "
+            "span; setting up Pascal sources is pending"
         )
     if family in ("mingw", "zig"):
         # The hint carries PDB/DIE strings from the binary into a ``/* ... */``

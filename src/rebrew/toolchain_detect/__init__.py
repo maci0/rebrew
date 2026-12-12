@@ -30,7 +30,9 @@ Families:
   ``mingw`` with a note when no PDB is available.
 - ``delphi`` — Borland Delphi.  Evidence: Delphi RTL strings
   (``ClassType``, ``InheritsFrom``, ``EOutOfMemory``, ...) and Borland-style
-  ``CODE``/``DATA``/``BSS`` section names.
+  ``CODE``/``DATA``/``BSS`` section names. Byte-matching: ``delphi-1.0``
+  builds the whole program and compares each function's NE span
+  (``rebrew.compiler.delphi_compare``); it emits no per-function object.
 - ``borlandc`` — Borland C/C++ (Turbo C, C++Builder).  Same ``CODE``/``DATA``/
   ``BSS`` layout as Delphi but no Delphi RTL strings; runtime imports
   (``CW32.DLL``, ``CC3250MT.DLL``, ``BORLNDMM.DLL``) or Borland runtime strings.
@@ -824,11 +826,6 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
     if compatible is None:
         if info.family == "unknown":
             return True, None  # unknown family: don't second-guess the user
-        if info.family == "delphi":
-            return (
-                False,
-                "Borland Delphi ABI: no rebrew compiler profile can match; document as blocker.",
-            )
         return False, (
             f"{info.family} ABI: no rebrew compiler profile can match; document as blocker "
             "(no supported toolchain)."

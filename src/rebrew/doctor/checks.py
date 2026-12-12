@@ -644,19 +644,9 @@ def check_toolchain_alignment(
                 name="Toolchain alignment", status=WARN, message=detail, fix=explanation
             )
         return CheckResult(name="Toolchain alignment", status=OK, message=detail)
-    # Families no rebrew compiler profile can ever match (e.g. Borland
-    # Delphi) are a documented-blocker situation, not a broken project:
-    # intake already marks their functions BLOCKER and analysis works.
-    # Downgrade to a warning so `rebrew doctor` reports a healthy analysis
-    # project instead of a misleading hard failure.
-    if info.family == "delphi":
-        return CheckResult(
-            name="Toolchain alignment",
-            status=WARN,
-            message=detail,
-            fix=explanation
-            or "Delphi functions are documented as blockers — analysis works, matching does not.",
-        )
+    # A misconfigured Delphi profile (anything except delphi-1.0) cannot
+    # compare the NE spans, so alignment fails hard below like any other
+    # family mismatch; the fix names delphi-1.0.
     return CheckResult(
         name="Toolchain alignment",
         status=FAIL,

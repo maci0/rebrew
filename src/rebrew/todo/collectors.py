@@ -291,7 +291,7 @@ def collect_active_functions(
         if info is None:
             info = {}
 
-        # Documented non-targets (IAT import thunks, Delphi application code):
+        # Documented non-targets (IAT import thunks):
         # not decomp work, so never a "5B diff, try flag sweep" quick-win.
         # Listed under their own category so the decision stays auditable.
         blocker = info.get("blocker", "")

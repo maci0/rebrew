@@ -394,7 +394,9 @@ PROFILE_COMPAT: dict[str, set[str] | None] = {
     "mingw": {"mingw-16.2.0"},
     "zig": {"mingw-16.2.0"},  # may match structurally only (LLVM vs GCC codegen)
     "watcom": {"watcom-2.0-win32", "watcom-2.0-win16"},  # wcc386 (32-bit) + wcc (16-bit DOS)
-    "delphi": None,
+    # Delphi 1.0 verdicts compare a whole-program NE build span by span
+    # (``compiler.delphi_compare``); there is no per-function object.
+    "delphi": {"delphi-1.0"},
     # Every packaged Borland/Turbo C profile; the arch check separates the
     # 16-bit DOS compilers from the 32-bit bcc32 ones.
     "borlandc": {

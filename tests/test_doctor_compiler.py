@@ -623,10 +623,9 @@ class TestCheckToolchainAlignment:
         assert "mingw" in result.message
         assert "does not align" in (result.fix or "")
 
-    def test_delphi_mismatch_warns(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        """A Delphi target has no matchable profile at all (ADR-001-style:
-        documented blockers, analysis-only) — the alignment check downgrades
-        to a warning instead of failing the project."""
+    def test_delphi_mismatch_fails(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """A Delphi target with the default msvc-6.0 profile fails alignment;
+        delphi-1.0 is the profile that compares the NE spans."""
         from rebrew.doctor import check_toolchain_alignment
         from rebrew.toolchain_detect import ToolchainInfo
 
@@ -637,9 +636,9 @@ class TestCheckToolchainAlignment:
             ),
         )
         result = check_toolchain_alignment(self._cfg_with_binary(tmp_path))
-        assert result.status == WARN
+        assert result.status == FAIL
         assert "delphi" in result.message
-        assert "Delphi" in (result.fix or "")
+        assert "delphi-1.0" in (result.fix or "")
 
     def test_aligned_passes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         from rebrew.doctor import check_toolchain_alignment

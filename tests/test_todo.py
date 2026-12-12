@@ -824,8 +824,10 @@ class TestCollectors:
         assert "not a decomp target" in items[0].description
         assert items[0].command == ""  # no suggested action
 
-    def test_active_functions_delphi_blocker_is_documented(self) -> None:
-        """Delphi application code is documented non-reproducible: audit-only, like IAT thunks."""
+    def test_active_functions_delphi_blocker_is_actionable(self) -> None:
+        """Delphi spans compare through whole-program builds: a stale
+        not-reproducible blocker from an older intake is actionable work,
+        not a documented non-target."""
         existing = {
             0x2000: {
                 "status": "STUB",
@@ -839,7 +841,7 @@ class TestCollectors:
         }
         items = _collect_active_functions(existing, {0x2000: 120}, {}, {})
         assert len(items) == 1
-        assert items[0].category == CAT_DOCUMENTED
+        assert items[0].category != CAT_DOCUMENTED
 
     def test_active_functions_generic_blocker_still_actionable(self) -> None:
         """'Application code — pending per-function decompilation' is a pending

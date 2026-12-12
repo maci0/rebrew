@@ -521,9 +521,9 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
     },
     "delphi-1.0": {
         # Docker-only (rebrew/delphi:1.0-win16); the image check blanks
-        # command/includes/libs and compile_ne stages DCC.CFG. Matching is NOT
-        # wired for Delphi (ADR-001): a research project (compile + NE parse)
-        # whose functions stay blockers.
+        # command/includes/libs and compile_ne stages DCC.CFG. Verdicts
+        # compare the target spans of the whole-program build
+        # (rebrew.compiler.delphi_compare), not per-function objects.
         "runner": "",
         "command": "",
         "includes": "",
@@ -698,7 +698,7 @@ BORLAND_CONSTRAINTS = """- **C89-compatible C**: declare variables at block top;
 
 DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C — there is no C source to write
 - **Whole-program build**: `rebrew build delphi PROGRAM.DPR` runs DCC inside the Docker image; no host DOSBox fallback
-- **Comparison scope**: `rebrew binary ne-compare` separates exact file/segment agreement from content overlap. Per-function C/COFF matching is not supported for Pascal
+- **Comparison scope**: `rebrew binary ne-compare` separates exact file/segment agreement from content overlap. Per-function verdicts compare the target span against the same segment and offset in a whole-program build; there is no per-function COFF object
 - **Forms**: `rebrew binary forms` decodes supported Delphi 1 streams and verifies exact re-encoding; event names are evidence, not recovered bodies
 - **Public API**: `rebrew.compiler.delphi16.compile_ne` preserves source bytes, current sibling units, switches and a same-invocation map"""
 

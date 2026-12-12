@@ -1206,7 +1206,7 @@ class TestToolchainDetectorRegistry:
         self._patch(monkeypatch)
         compat = td.merged_profile_compat()
         assert "mytc" in compat["msvc"]
-        assert compat["delphi"] == {"mytc"}  # un-matchable family opened
+        assert "mytc" in compat["delphi"]  # plugin family opened
         _publish_detection_tables(monkeypatch, profile_compat=compat)
         info = td.ToolchainInfo(
             family="msvc", arch="x86_32", msvc_version="6.0", suggested_profiles=None

@@ -65,9 +65,9 @@ PROVE_MAX_DIFF_BYTES = 8
 PROVE_MAX_FUNC_BYTES = 500
 
 #: Blocker substrings that mark a STUB as a documented *non-target* (intake /
-#: document-unmatched write these for IAT import thunks and Delphi application
-#: code). Never suggested as fix-delta quick-wins or flag-sweep targets.
-NON_TARGET_MARKERS = ("not a decomp target", "not reproducible")
+#: document-unmatched write these for IAT import thunks). Never suggested
+#: as fix-delta quick-wins or flag-sweep targets.
+NON_TARGET_MARKERS = ("not a decomp target",)
 
 DATA_CATEGORIES = frozenset({CAT_DATA_DRIFT, CAT_START_DATA})
 

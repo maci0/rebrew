@@ -97,9 +97,22 @@ class TestProfileMatches:
         assert aligned is False
         assert "mingw-16.2.0" in (expl or "")
 
-    def test_delphi_never_matches(self) -> None:
+    def test_delphi_profile_mismatch(self) -> None:
+        # Only delphi-1.0 compares Delphi NE spans; another 16-bit-capable
+        # profile is also the wrong compiler for the span.
         info = ToolchainInfo(family="delphi")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
+        assert aligned is False
+        assert "delphi-1.0" in (expl or "")
+
+    def test_delphi_1_0_matches_delphi(self) -> None:
+        info = ToolchainInfo(family="delphi", arch="x86_16")
+        aligned, expl = profile_matches_detection("delphi-1.0", info)
+        assert aligned is True
+
+    def test_delphi_1_0_rejects_32bit_binary(self) -> None:
+        info = ToolchainInfo(family="delphi", arch="x86_32")
+        aligned, _ = profile_matches_detection("delphi-1.0", info)
         assert aligned is False
 
     def test_msvc152_profile_matches_msvc(self) -> None:

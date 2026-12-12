@@ -891,7 +891,7 @@ triage: a loop caching a small constant in ebx, esi, or edi (the pre-6.0
 constant-caching fingerprint) is a reason to try MSVC 4.x or 5.0.
 
 The alignment check fails when the detected family has no compatible profile
-(Delphi: document blockers) and passes with a warning for families that may only match
+and passes with a warning for families that may only match
 structurally (Zig under `mingw-16.2.0`). It is **arch-aware**: a 16-bit
 NE/DOS binary (for example Windows 3.x games) accepts only profiles with registry
 `bits = 16` (for example `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s
@@ -1300,8 +1300,7 @@ relocation methods and COMDAT-to-COFF section support. Build it with
 Format details: [OMF notes](OMF_NOTES.md).
 
 16-bit workflow: `rebrew intake <ne.exe>` (enumerates and documents every
-function as a STUB blocker; Delphi functions are audit-only in
-`rebrew todo --category documented`), `rebrew binary analyze <ne.exe>` for the
+function as a STUB blocker), `rebrew binary analyze <ne.exe>` for the
 dossier (format, toolchain family, imports, strings), and
 `rebrew binary asm show <va>` for disassembly. For byte matching, set
 `compiler.profile` to a `bits = 16` profile emitting a per-function object
@@ -1313,7 +1312,7 @@ short-circuits with a notice and exits 2. In the recorded SkiFree run, the
 
 For Delphi applications such as `holiday.exe`, see
 [Delphi 1.0 builds](#delphi-10-16-bit-ne-whole-program-builds) for the Pascal
-whole-program workflow and C comparison limits.
+whole-program workflow.
 
 ---
 
