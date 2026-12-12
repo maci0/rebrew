@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "assets/index.html"
+        ],
+        "createdAt": "2026-12-12T06:13:07.248Z",
+        "reason": "Design review: Chromium measured 14.7px of section padding and 12.8px page inset at 320px, increasing to 29.4px and 51.2px at 1280px. Both color panels keep labels clear of edges."
+      }
+    ]
+  }
+}

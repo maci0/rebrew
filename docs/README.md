@@ -1,5 +1,7 @@
 # Rebrew documentation
 
+[Espresso cartoon](../promo/espresso.svg) · [Promotional videos](../promo/README.md) · [Logos and icons](../assets/README.md)
+
 [Getting started](GETTING_STARTED.md): first byte match. [Project setup](ONBOARDING.md): manual
 setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple targets, and CI.
 

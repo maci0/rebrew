@@ -1,0 +1,27 @@
+# Rebrew Espresso promo
+
+## Cartoon
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="espresso-poster.png">
+  <img src="espresso.svg" alt="The Rebrew barista pulls a shot of espresso into a 0x cup." width="800">
+</picture>
+
+[Silent 10-second loop](espresso.svg) · [Watch with sound](espresso-cartoon.mp4) · [Still image](espresso-poster.png)
+
+The SVG includes all artwork and uses system monospace lettering for the hopper and tagline.
+
+## Blender
+
+Play [rebrew.mp4](rebrew.mp4) for the finished 10-second spot at 1280 × 720, 24 fps.
+
+Open espresso.blend in Blender 5.3.1 for the animated shots. Render frames 1–168 to frames/frame-######.png. The end card and soundtrack are separate so the text and timing can change without rendering the scene again.
+
+Run these commands from this directory with Blender and FFmpeg on PATH. The encode step replaces rebrew.mp4.
+
+```sh
+blender -b --disable-autoexec espresso.blend -o //frames/frame-###### -F PNG -x 1 -f 1..168
+./encode.sh
+```
+
+The edit dissolves into end-card.png at 6.5 seconds and finishes at 10 seconds. espresso.wav contains the full mix.

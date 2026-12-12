@@ -107,7 +107,7 @@ INDEX_HTML = """<!doctype html>
   h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
-  h1 .mark { font-size: var(--rb-size-heading); color: var(--rb-mark); }
+  h1 img { vertical-align: middle; }
   h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
     min-height: 4.3rem; }
@@ -202,7 +202,7 @@ __STATUS_FORCED__
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <main id="main" tabindex="-1">
-<h1><span class="mark" aria-hidden="true">0x</span> Rebrew coverage</h1>
+<h1><img src="__FAVICON__" width="32" height="32" alt="" fetchpriority="low"> Rebrew coverage</h1>
 <p id="boot-status" role="status">Loading coverage…</p>
 <p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
@@ -678,20 +678,12 @@ BOOT_GUARD_HASH = (
 #: Cold-load requests for the document and its clients, in document order;
 #: their wire bytes share one initial congestion window.
 ENTRY_PATHS = ("/", APP_JS_URL)
-#: The mark, linked not inlined: a data URI adds 443 B of near-incompressible
-#: payload to the cold flight, and a tab icon is not first paint.
-#: Content-hashed like the client, so it is immutable and fetched once
-#: (``private, no-cache`` cost a revalidation round trip per page).
-#: ``fetchpriority="low"``: it shares the cold connection with the two entry
-#: assets and preloaded bootstrap, and unprioritized it would spend 324 raw
-#: bytes plus ~600 B header reserve of the initial window ahead of them.
-#: Precompressed (324 B raw -> 188 B br / 226 B zstd / 232 B gzip); fetched
-#: once, so encoding cache variants cost no repeat transfer.
+#: The tab and heading share a low-priority, content-hashed request.
 FAVICON_SVG_BYTES, FAVICON_VERSION, FAVICON_ETAG, FAVICON_URL = _versioned_asset(
     FAVICON_SVG, FAVICON_PATH
 )
 #: Share card, content-hashed and precompressed like the mark (crawlers fetch
-#: once; a token retune is a new URL): 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
+#: once; a token retune is a new URL).
 SOCIAL_SVG_BYTES, SOCIAL_VERSION, SOCIAL_ETAG, _ = _versioned_asset(SOCIAL_SVG, SOCIAL_PATH)
 
 
@@ -716,7 +708,7 @@ _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")
 # The shell is a cold-flight entry asset, so served markup drops inter-tag line
 # breaks. Only whitespace between ``>`` and the next ``<`` goes, never text
-# (``0x</span> Rebrew``, the noscript note, control help), so rendering is
+# (the noscript note, control help), so rendering is
 # unchanged. The template keeps its line breaks for the reader.
 _BODY_WS_RE = re.compile(r">\s*\n\s*<")
 # Squeeze the head before _style_start too. The style is whitespace-significant

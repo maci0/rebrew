@@ -7,6 +7,7 @@ gates are what keep a palette change from trading accessibility for identity.
 import itertools
 import math
 import re
+from pathlib import Path
 from typing import NamedTuple
 lazy from collections.abc import Mapping
 
@@ -223,6 +224,8 @@ class TestFavicon:
 
         assert FAVICON_SVG.startswith("<svg ") and FAVICON_SVG.endswith("</svg>")
         assert f'fill="{TOKENS["ink"]}"' in FAVICON_SVG
+        mark = (Path(__file__).parents[1] / "assets/mark.svg").read_text(encoding="utf-8")
+        assert "".join(mark.splitlines()[1:-1]) in FAVICON_SVG
         # The chip takes the shared 2px radius token, not a one-off corner.
         assert f'rx="{TOKENS["radius"][:-2]}"' in FAVICON_SVG
 

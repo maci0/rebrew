@@ -394,6 +394,7 @@ def _squeezed_stylesheet() -> str:
     css = inline(
         _render_template(
             "report.css.j2",
+            favicon_version=_favicon_version(),
             status_text_css=status_text_css(),
             status_forced="  .st",
         )

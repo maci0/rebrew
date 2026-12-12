@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Rebrew"><rect width="512" height="512" rx="110" fill="#251814"/><g transform="scale(32)">
+<path fill="#251814" stroke="#251814" stroke-width="1.5" stroke-linejoin="round" d="M3 2H10L9 4H14V6H11V8H15V12L14 15H2V4H4Z"/>
+<path fill="#40e89c" d="M3 2H10L9 4H4Z"/>
+<path fill="#ffc15b" d="M2 1H11V2H2ZM2 4H14V6H5V14H14V15H2Z"/>
+<path fill="#df7426" d="M2 6H5V14H2Z"/>
+<circle cx="3.5" cy="5" r=".75" fill="#251814"/>
+<path fill="#fff1d4" d="M6 8H15V12Q15 14 13 14H8Q6 14 6 12Z"/>
+<g fill="none" stroke="#251814" stroke-width="1" stroke-linecap="round"><rect x="7.5" y="9.5" width="2" height="3" rx="1"/><path d="M11.4 10.3L13.6 12.5M13.6 10.3L11.4 12.5"/></g>
+<path fill="#ffc15b" d="M9 6H12V7H9Z"/>
+</g></svg>

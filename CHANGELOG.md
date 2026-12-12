@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Changed:** The README features the Espresso mascot and cartoon. Coverage dashboards and reports share the espresso machine and `0x` cup mark.
+
+- **Fixed:** Scope codegen rule B7 to the `alloc_addr` summation loop. Document the VC 10.0 SP1 byte-matching reconstruction, the effect of `/Oy-`, and the address-taking probes from [#98](https://github.com/maci0/rebrew/issues/98).
+
 ## [6.147.0] - 2026-12-12
 
 - **Fixed:** `make setup` and every locked CI sync (`.github/workflows/ci.yml`, `toolchain-sync.yml`) pass `--group dev`: with `default-groups = []` recorded in `uv.lock`, a plain locked sync installed no dev group, so the CI test job had no slipcover (every coverage shard failed with `No module named slipcover`) and a fresh `make setup` had no pytest or ruff. The `make setup` hints in `tools/require_extras.py` and `tests/pytest_ansi_env.py` name the group too. Pinned in `tests/test_ci_pins.py::TestCiUvSync::test_locked_syncs_name_the_dev_group`.

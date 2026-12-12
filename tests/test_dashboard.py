@@ -1306,7 +1306,7 @@ class TestHandle:
             (int(level), re.sub(r"<[^>]+>", "", text).strip())
             for level, text in re.findall(r"<h([1-6])[^>]*>(.*?)</h\1>", html, re.S)
         ]
-        assert [text for level, text in outline if level == 1] == ["0x Rebrew coverage"]
+        assert [text for level, text in outline if level == 1] == ["Rebrew coverage"]
         assert [level for level, _ in outline[1:]] == [2] * (len(outline) - 1)
         # Every view panel is named, so tab switches stay in the outline. The
         # Functions heading rides the shell; lazy panels' headings ride /views.js
@@ -3157,7 +3157,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11278), ("br", 10011), ("gzip", None)],
+        [("zstd", 11291), ("br", 10012), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3902,6 +3902,7 @@ class TestHostValidation:
             f'<link rel="icon" href="/favicon.svg?v={FAVICON_VERSION}" type="image/svg+xml"'
             ' sizes="any" fetchpriority="low">' in html
         )
+        assert f'<img src="/favicon.svg?v={FAVICON_VERSION}"' in html
         assert "data:image/svg+xml" not in html
 
     def test_icon_does_not_queue_ahead_of_the_painting_assets(self, dashboard: Dashboard) -> None:

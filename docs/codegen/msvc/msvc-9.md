@@ -109,7 +109,8 @@ Small static helpers inline at /O2 and /O1 (the VC 7.0+ era marker). Verified in
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 allocator/conventions**: `-1` register form; **address-taken params force FOUR callee-saves (ebx/ebp/esi/edi)**; the most aggressive of any version.  See RULES.md B7.
+- Probe17 uses the register form for `-1` stores. At `/O2` the `alloc_addr`
+  summation loop saves EBX, EBP, ESI and EDI. See B7 in [the codegen rules](../RULES.md).
 
 ## Probe22: guild-rule verification (round 19)
 

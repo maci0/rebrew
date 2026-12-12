@@ -2916,13 +2916,13 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 10011 bytes br-11 against 11553 gzip-9. HTML shell and `/app.js` are
+measures 10012 bytes br-11 against 11565 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3532 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2915).
+Shell HTML (zstd-19): 3545 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2920).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged; spaces after a closing quote and
@@ -2939,7 +2939,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11278 bytes zstd / 10011 br / 11553 gzip, excluding the lazy
+totaled 11291 bytes zstd / 10012 br / 11565 gzip, excluding the lazy
 `/views.js` chunk (4280 zstd / 3761 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
@@ -2961,8 +2961,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11553 of 13600 budgeted body bytes, leaving 2047 (zstd 2322, br
-3589). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11565 of 13600 budgeted body bytes, leaving 2035 (zstd 2309, br
+3588). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total about 13000 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
@@ -3010,11 +3010,11 @@ Gates:
 
 Repeat loads: the shell links `/app.js?v=<content hash>` and
 `/favicon.svg?v=<content hash>`, both served
-`private, max-age=31536000, immutable` (the 324 B mark and 644 B
-`/og.svg?v=<content hash>` card are precompressed too: 188 B br / 226 B
-zstd / 232 B gzip and 252 B br / 306 B zstd / 307 B gzip; favicon/og cases
-gated in `test_handler_serves_precompressed_static`). The mark comes from
-that route, not an implicit `/favicon.ico` (a no-store 404). A warm reload
+`private, max-age=31536000, immutable` (the 802 B mark and 1263 B
+`/og.svg?v=<content hash>` card are precompressed too, at 372 B br / 418 B
+zstd / 413 B gzip and 515 B br / 594 B zstd / 587 B gzip respectively).
+`test_handler_serves_precompressed_static` checks both assets. The tab and
+heading share the versioned mark URL. An implicit `/favicon.ico` would return a no-store 404. A warm reload
 is two requests (shell 304, bootstrap 200); client and mark come from the
 browser cache without a request. Gates:
 `test_handler_caches_only_hashed_client_urls_immutable`,

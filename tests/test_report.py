@@ -199,6 +199,7 @@ class TestReportCli:
             f"<link rel='icon' href='favicon.svg?v={FAVICON_VERSION}' type='image/svg+xml' sizes='any' fetchpriority='low'>"
             in index
         )
+        assert f'url("favicon.svg?v={FAVICON_VERSION}")' in index
         assert "data:image/svg+xml," not in index
         from rebrew.theme import TOKENS
 

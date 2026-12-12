@@ -7,8 +7,7 @@ palette, and small on purpose: these surfaces are read for addresses and
 bytes, so nothing here competes with the data. A role named here renders
 the same way on every surface that uses it, so the report, dashboard and
 call graph read as one tool. Display sizes step at 1.5625 above the 16px
-body step (25 / 18.75 / 15px): the title band holds ``0x`` at mono size
-one step above the heading it rides in, headings sit a step above card
+body step (25 / 18.75 / 15px): headings sit a step above card
 values, and name cells carry body size, so no level reads as a framework
 default. ``ink`` on ``surface`` is the title band both HTML surfaces open
 with (the report's ``header``, the dashboard's heading, same padding).
@@ -154,18 +153,24 @@ RICH_STYLES = MappingProxyType(
     }
 )
 
-#: The rebrew mark: the mascot's ``0x`` mug, in phosphor green on the harness
-#: leather (the ``ink`` token, so the tab and the page cannot drift apart).
-#: One source for both surfaces.  Both link it rather than inlining it: the
-#: dashboard as a same-origin route, the report as a ``favicon.svg`` beside the
-#: pages, so neither document carries the percent-encoded payload a data-URI
-#: favicon would need, which the browser cannot cache or compress.
+# Keep the vector paths in sync with assets/mark.svg (checked by test_theme).
+_ESPRESSO = (
+    '<path fill="#251814" stroke="#251814" stroke-width="1.5" stroke-linejoin="round" d="M3 2H10L9 4H14V6H11V8H15V12L14 15H2V4H4Z"/>'
+    '<path fill="#40e89c" d="M3 2H10L9 4H4Z"/>'
+    '<path fill="#ffc15b" d="M2 1H11V2H2ZM2 4H14V6H5V14H14V15H2Z"/>'
+    '<path fill="#df7426" d="M2 6H5V14H2Z"/>'
+    '<circle cx="3.5" cy="5" r=".75" fill="#251814"/>'
+    '<path fill="#fff1d4" d="M6 8H15V12Q15 14 13 14H8Q6 14 6 12Z"/>'
+    '<g fill="none" stroke="#251814" stroke-width="1" stroke-linecap="round"><rect x="7.5" y="9.5" width="2" height="3" rx="1"/><path d="M11.4 10.3L13.6 12.5M13.6 10.3L11.4 12.5"/></g>'
+    '<path fill="#ffc15b" d="M9 6H12V7H9Z"/>'
+)
+
+#: Both HTML surfaces reuse the same cacheable mark in the tab and title band.
 FAVICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="16" height="16" viewBox="0 0 16 16">'
-    "<title>Rebrew</title>"
-    '<rect width="16" height="16" rx="' + TOKENS["radius"][:-2] + '" fill="' + TOKENS["ink"] + '"/>'
-    '<text x="8.2" y="12.1" font-family="monospace" font-size="12" font-weight="bold"'
-    ' text-anchor="middle" letter-spacing="-0.6" fill="' + TOKENS["mark"] + '">0x</text></svg>'
+    "<title>Rebrew espresso machine with 0x cup</title>"
+    f'<rect width="16" height="16" rx="{TOKENS["radius"][:-2]}" fill="{TOKENS["ink"]}"/>'
+    f"{_ESPRESSO}</svg>"
 )
 
 #: The share card: the title band at card size, painted by the same tokens.
@@ -179,8 +184,9 @@ SOCIAL_SVG = (
     "<title>Rebrew coverage</title>"
     "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
     f'<rect width="1200" height="630" fill="{TOKENS["ink"]}"/>'
-    f'<text x="96" y="290" font-family="monospace" font-size="110" font-weight="bold"'
-    f' letter-spacing="-0.02em" fill="{TOKENS["mark"]}">0x</text>'
+    f'<g transform="translate(96 90) scale(12)">{_ESPRESSO}</g>'
+    f'<text x="315" y="227" font-family="monospace" font-size="110" font-weight="bold"'
+    f' fill="{TOKENS["mark"]}">0x</text>'
     f'<text x="96" y="420" font-family="monospace" font-size="96" font-weight="bold"'
     f' letter-spacing="-0.02em" fill="{TOKENS["surface"]}">Rebrew coverage</text>'
     f'<text x="96" y="510" font-family="monospace" font-size="40"'
