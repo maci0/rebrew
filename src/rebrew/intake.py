@@ -292,7 +292,7 @@ def _repair_free_text_names(
 
 
 def _auto_stub_body(name: str, reason: str) -> str:
-    return f"void {name}(void)\n{{\n    /* {reason} */\n}}\n"
+    return f"void {name}(void)\n{{\n    /* {c_comment_safe(reason)} */\n}}\n"
 
 
 def classify_all(

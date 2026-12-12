@@ -170,7 +170,7 @@ def _render_skeleton(
         if decomp_code:
             lines.append(f"    /* Ghidra name: {c_comment_safe(ghidra_name)} */\n")
         elif todo_text:
-            lines.append(f"    /* TODO: {todo_text} */\n")
+            lines.append(f"    /* TODO: {c_comment_safe(todo_text)} */\n")
             if convention_note:
                 lines.append(f"    /* {c_comment_safe(convention_note)} */\n")
             lines.append(f"    /* Ghidra name: {c_comment_safe(ghidra_name)} */\n")

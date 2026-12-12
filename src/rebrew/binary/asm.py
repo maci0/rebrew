@@ -82,6 +82,7 @@ lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES
 lazy from rebrew.utils import (
     atomic_write_text,
+    c_comment_safe,
     floor_pct,
     parse_int_literal,
     resolved_path,
@@ -1713,7 +1714,7 @@ def generate_inline_c(
     if is_gcc:
         lines.append("    __asm__(")
         for addr, sz, mnem, op_str in insns:
-            comment = f" /* {mnem} {op_str} */".rstrip()
+            comment = f" /* {c_comment_safe(mnem)} {c_comment_safe(op_str)} */".rstrip()
             raw_bytes = code[addr - va : addr - va + sz]
             byte_list = ", ".join(f"0x{b:02x}" for b in raw_bytes)
             lines.append(f'        ".byte {byte_list}{comment}\\n"')
@@ -1725,7 +1726,7 @@ def generate_inline_c(
         emit_table = _EMIT_BYTE_LINES
         lines.append("    __asm {")
         for addr, sz, mnem, op_str in insns:
-            comment = f" /* {mnem} {op_str} */".rstrip()
+            comment = f" /* {c_comment_safe(mnem)} {c_comment_safe(op_str)} */".rstrip()
             raw_bytes = code[addr - va : addr - va + sz]
             if raw_bytes:
                 lines.append(f"{emit_table[raw_bytes[0]]}{comment}")

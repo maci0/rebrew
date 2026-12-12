@@ -509,6 +509,13 @@ class TestBlockers:
         assert "*/ system(" not in reason
         assert '* / system("pwned"); /*' in reason
 
+    def test_auto_stub_body_reason_cannot_break_out(self) -> None:
+        from rebrew.intake import _auto_stub_body
+
+        body = _auto_stub_body("f", 'x*/ system("pwned"); /*')
+        assert "*/ system(" not in body
+        assert '* / system("pwned"); /*' in body
+
 
 class TestSuggestProfile:
     def test_watcom_routes_to_watcom_profile(self, monkeypatch) -> None:

@@ -1463,6 +1463,14 @@ class TestSkeletonNameInjection:
         assert block.count("*/") <= 3
         assert "name* / int injected" in block
 
+    def test_todo_text_cannot_break_comment(self) -> None:
+        from rebrew.skeleton import _render_skeleton
+
+        hostile = "x*/ int pwned(void){return 42;} /*"
+        content = _render_skeleton(None, None, "", "f", "g", todo_text=hostile)
+        assert "*/ int pwned" not in content
+        assert "* / int pwned" in content
+
 
 class TestSkeletonCliEndpointValidation:
     """The --endpoint CLI argument must be validated as an HTTP/HTTPS URL."""
