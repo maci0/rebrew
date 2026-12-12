@@ -290,7 +290,7 @@ def _signature_version(meta: Any) -> tuple[int, int]:
     )
 
 
-def _local_signature_path(base: Path, key: str) -> Path:
+def _local_signature_path(base: Path, key: str, *, resolved_base: Path | None = None) -> Path:
     # ReconDB ships POSIX filenames containing literal backslashes. The folded
     # spelling is the portable relative path portable_path_parts validates
     # (the raw key is refused there for its backslashes on every platform);
@@ -300,7 +300,9 @@ def _local_signature_path(base: Path, key: str) -> Path:
     if not portable_path_parts(folded):
         raise ConfigError(f"signature path {key!r} leaves {base}")
     path = base.joinpath(*folded.split("/")) if os.sep == "\\" else base / key
-    if not path.resolve().is_relative_to(base.resolve()):
+    if not path.resolve().is_relative_to(
+        resolved_base if resolved_base is not None else base.resolve()
+    ):
         raise ConfigError(f"signature path {key!r} leaves {base}")
     return path
 
@@ -336,6 +338,8 @@ def _sync_project_sigs(
     Returns ``(copied, replaced, removed, preserved)``.
     """
     base = _sig_base(repo)
+    resolved_base = base.resolve()
+    resolved_dest = dest.resolve()
     index = _read_sig_index(base)
     files = index["files"] if index is not None else {}
     listed = {base: list(files)} if index is not None else None
@@ -350,15 +354,28 @@ def _sync_project_sigs(
     for key, entry in sorted(withdrawn.items()):
         digest, replacement, reason = _withdrawal(key, entry, files)
         if replacement is None:
-            if _remove_withdrawn(dest, key, digest, reason, installed, preserved):
+            if _remove_withdrawn(
+                dest, key, digest, reason, installed, preserved, resolved_dest=resolved_dest
+            ):
                 removed.append({"old": key, "reason": reason})
-        elif _refresh_withdrawn(base, dest, key, digest, replacement, files, installed, preserved):
+        elif _refresh_withdrawn(
+            base,
+            dest,
+            key,
+            digest,
+            replacement,
+            files,
+            installed,
+            preserved,
+            resolved_base=resolved_base,
+            resolved_dest=resolved_dest,
+        ):
             replaced.append({"old": key, "replacement": replacement})
     if index is not None:
         # A stock copy of a key the index lists neither as a file nor as withdrawn: a later
         # index dropped it.  An edited copy stays and keeps its recorded architecture.
         for key, record in sorted(installed.items()):
-            path = _local_signature_path(dest, key)
+            path = _local_signature_path(dest, key, resolved_base=resolved_dest)
             if key not in files and key not in withdrawn and _stock_copy(path, record["sha256"]):
                 path.unlink()
                 del installed[key]
@@ -368,8 +385,10 @@ def _sync_project_sigs(
     for source_base, key in _sig_entries([repo], listed):
         if wanted is not None and key not in wanted:
             continue
-        src = _local_signature_path(source_base, key)
-        target = _local_signature_path(dest, key)
+        src = _local_signature_path(
+            source_base, key, resolved_base=resolved_base if source_base == base else None
+        )
+        target = _local_signature_path(dest, key, resolved_base=resolved_dest)
         if target.exists() or target.is_symlink():
             continue
         data = src.read_bytes()
@@ -425,9 +444,11 @@ def _remove_withdrawn(
     reason: str,
     installed: dict[str, dict[str, Any]],
     preserved: dict[str, str],
+    *,
+    resolved_dest: Path | None = None,
 ) -> bool:
     """Remove one proven stock copy of a collection recondb withdrew without a replacement."""
-    local_sig = _local_signature_path(dest, key)
+    local_sig = _local_signature_path(dest, key, resolved_base=resolved_dest)
     if not local_sig.exists() and not local_sig.is_symlink():
         return False
     if not _stock_copy(local_sig, installed.get(key, {}).get("sha256", digest)):
@@ -447,11 +468,14 @@ def _refresh_withdrawn(
     files: dict[str, Any],
     installed: dict[str, dict[str, Any]],
     preserved: dict[str, str],
+    *,
+    resolved_base: Path | None = None,
+    resolved_dest: Path | None = None,
 ) -> bool:
     """Replace one proven stock copy only after its published replacement is ready."""
-    source_pat = _local_signature_path(base, replacement)
-    local_sig = _local_signature_path(dest, key)
-    local_pat = _local_signature_path(dest, replacement)
+    source_pat = _local_signature_path(base, replacement, resolved_base=resolved_base)
+    local_sig = _local_signature_path(dest, key, resolved_base=resolved_dest)
+    local_pat = _local_signature_path(dest, replacement, resolved_base=resolved_dest)
     new_version = _signature_version(files.get(replacement))
     if not all(new_version):
         raise ConfigError(f"withdrawn {key!r} has no indexed OMF pattern replacement with versions")

@@ -241,7 +241,8 @@ def bind_source_cmd(
             json_mode=json_output,
         )
     candidate = (cfg.root / source).resolve()
-    if not candidate.is_relative_to(cfg.root.resolve()) or not candidate.is_file():
+    resolved_root = cfg.root.resolve()
+    if not candidate.is_relative_to(resolved_root) or not candidate.is_file():
         error_exit(
             "Library source must be an existing file inside the project", json_mode=json_output
         )
@@ -292,7 +293,7 @@ def bind_source_cmd(
             json_mode=json_output,
         )
     identity = {
-        "file": candidate.relative_to(cfg.root.resolve()).as_posix(),
+        "file": candidate.relative_to(resolved_root).as_posix(),
         "symbol": symbol,
         "kind": "LIBRARY",
     }

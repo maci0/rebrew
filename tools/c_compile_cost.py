@@ -245,12 +245,15 @@ def compiler_identity(cc: str) -> str:
     unreadable binary reads ``unreadable`` rather than failing the
     timing run over provenance alone.
     """
+    cc_path = Path(cc)
     try:
-        resolved = str(Path(cc).resolve())
+        resolved_path = cc_path.resolve()
+        resolved = str(resolved_path)
     except OSError:
+        resolved_path = cc_path
         resolved = cc
     try:
-        digest = hashlib.sha256(Path(cc).resolve().read_bytes()).hexdigest()
+        digest = hashlib.sha256(resolved_path.read_bytes()).hexdigest()
     except OSError:
         digest = "unreadable"
     try:
