@@ -9,6 +9,7 @@ writable, else a real-disk fallback; see :func:`make_sandbox_dir`).
 from __future__ import annotations
 
 import itertools
+import logging
 import threading
 lazy import atexit
 lazy import shutil
@@ -19,6 +20,28 @@ from rebrew.errors import RebrewError
 
 class DosboxError(RebrewError, RuntimeError):
     """No DOSBox sandbox directory could be created."""
+
+
+log = logging.getLogger(__name__)
+
+
+def remove_sandbox_tree(path: Path) -> None:
+    """Delete *path*, warning when it survives (busy mount, permissions).
+
+    ``ignore_errors=True`` alone strands a multi-GB sandbox with no trace
+    when the delete fails for a reason other than a vanished tree; the
+    stale sweep is the only later reclaim, so the failure must be visible.
+    """
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        if path.exists():
+            log.warning(
+                "could not remove DOSBox sandbox %s (leaving for stale sweep): %s", path, exc
+            )
+        return
 
 
 #: Sandboxes created by :func:`make_sandbox_dir` (default 16-bit workdirs).
@@ -143,7 +166,7 @@ def make_sandbox_dir(prefix: str) -> Path:
         if existing is not None and existing.is_dir():
             existing_hit = existing
     for path in doomed:
-        shutil.rmtree(path, ignore_errors=True)
+        remove_sandbox_tree(path)
     if existing_hit is not None:
         return existing_hit
 
@@ -157,7 +180,7 @@ def make_sandbox_dir(prefix: str) -> Path:
     # argument and add conf commands.  Refuse rather than sanitize, matching
     # the project-dir refusal in decompiler.py.
     if any(ch in str(sandbox) for ch in '"\r\n'):
-        shutil.rmtree(sandbox, ignore_errors=True)
+        remove_sandbox_tree(sandbox)
         raise DosboxError(
             f"temp base directory {str(sandbox)!r} has unsafe characters for a DOSBox conf"
         )
@@ -171,9 +194,9 @@ def make_sandbox_dir(prefix: str) -> Path:
             global _SANDBOX_ATEXIT_REGISTERED
             if not _SANDBOX_ATEXIT_REGISTERED:
                 try:
-                    # ignore_errors=True: a still-mounted sandbox ("Device or
-                    # resource busy") must not turn interpreter shutdown into
-                    # a traceback.
+                    # _cleanup_sandboxes warns-and-continues per dir: a
+                    # still-mounted sandbox ("Device or resource busy")
+                    # must not turn interpreter shutdown into a traceback.
                     atexit.register(_cleanup_sandboxes)
                 except BaseException as exc:
                     # Register before publishing: a failed registration
@@ -186,7 +209,7 @@ def make_sandbox_dir(prefix: str) -> Path:
                 _SANDBOX_BY_PREFIX[cache_key] = sandbox
                 _SANDBOXES.append(sandbox)
                 return sandbox
-    shutil.rmtree(sandbox, ignore_errors=True)
+    remove_sandbox_tree(sandbox)
     if register_error is not None:
         raise register_error
     return existing
@@ -237,7 +260,7 @@ def release_sandbox(path: Path) -> None:
     Idempotent: unknown or already-removed paths are ignored.  A directory
     that is still busy stays tracked so a later release or atexit can retry.
     """
-    shutil.rmtree(path, ignore_errors=True)
+    remove_sandbox_tree(path)
     if path.exists():
         return
     resolved = path.resolve()
@@ -261,7 +284,7 @@ def _cleanup_sandboxes() -> None:
         _SANDBOX_BY_PREFIX.clear()
         _SANDBOX_OWNER.clear()
     for path in dirs:
-        shutil.rmtree(path, ignore_errors=True)
+        remove_sandbox_tree(path)
 
 
 def read_uppercase(sandbox: Path, name: str) -> str:
@@ -277,6 +300,7 @@ __all__ = [
     "make_sandbox_dir",
     "read_uppercase",
     "release_sandbox",
+    "remove_sandbox_tree",
     "tracked_sandbox_paths",
     "untrack_sandbox",
 ]

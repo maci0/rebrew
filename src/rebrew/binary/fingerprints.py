@@ -644,7 +644,8 @@ def _make_streamer(streamer_cls: Any) -> Any | None:
         return None
     try:
         streamer = streamer_cls()
-    except Exception:
+    except Exception as exc:
+        log.warning("fuzzy-hash streamer %s failed to construct: %s", streamer_cls, exc)
         return None
     if not callable(getattr(streamer, "update", None)):
         return None

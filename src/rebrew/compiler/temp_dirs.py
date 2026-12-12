@@ -226,8 +226,14 @@ def sweep_stale_temp_dirs(
         from rebrew.compiler.dosbox import tracked_sandbox_paths
 
         _live_tracked = tracked_sandbox_paths()
-    except Exception:
-        _live_tracked = frozenset()
+    except Exception as exc:
+        # Fail-open here would sweep a live batch's base: the hourly
+        # re-sweep deletes tracked sandboxes however idle their mtimes.
+        # Refuse the whole sweep (``_sweep_base_once`` leaves the base
+        # unclaimed and retries) instead of deleting with no live set.
+        raise OSError(
+            f"stale temp-dir sweep of {base} aborted: live sandbox registry unreadable: {exc}"
+        ) from exc
     for entry in entries:
         if not entry.name.startswith(prefixes) or entry.is_symlink():
             continue

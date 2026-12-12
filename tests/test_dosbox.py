@@ -326,3 +326,26 @@ class TestSandboxLifecycle:
         assert dosbox._SANDBOXES == []
         assert dosbox._SANDBOX_BY_PREFIX == {}
         assert target.resolve() not in dosbox.tracked_sandbox_paths()
+
+    def test_remove_sandbox_tree_warns_when_busy(
+        self, monkeypatch, tmp_path: Path, caplog
+    ) -> None:
+        """A failed rmtree warns instead of silently stranding the sandbox."""
+        import logging
+        import shutil
+
+        from rebrew.compiler.dosbox import remove_sandbox_tree
+
+        target = tmp_path / "delphi16-busy"
+        target.mkdir()
+        (target / "f").write_text("x", encoding="utf-8")
+
+        def busy_rmtree(path: Path, *args: object, **kwargs: object) -> None:
+            raise PermissionError("device busy")
+
+        monkeypatch.setattr(shutil, "rmtree", busy_rmtree)
+        with caplog.at_level(logging.WARNING, logger="rebrew.compiler.dosbox"):
+            remove_sandbox_tree(target)
+        assert "could not remove DOSBox sandbox" in caplog.text
+        assert "device busy" in caplog.text
+        assert target.exists()

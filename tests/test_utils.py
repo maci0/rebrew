@@ -3634,6 +3634,25 @@ class TestSweepStaleTempDirs:
         finally:
             dosbox._SANDBOXES.clear()
 
+    def test_sweep_aborts_when_live_registry_unreadable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A broken tracked-sandbox registry refuses the sweep, not sweeps live work."""
+        import rebrew.compiler.dosbox as dosbox
+
+        tracked = tmp_path / "delphi16-live"
+        tracked.mkdir()
+        (tracked / "f").write_text("x", encoding="utf-8")
+        self._age(tracked, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
+
+        def broken() -> frozenset[Path]:
+            raise RuntimeError("registry broken")
+
+        monkeypatch.setattr(dosbox, "tracked_sandbox_paths", broken)
+        with pytest.raises(OSError, match="live sandbox registry unreadable"):
+            temp_dirs.sweep_stale_temp_dirs(tmp_path)
+        assert tracked.exists()
+
     def test_second_thread_waits_for_the_walk(self, tmp_path: Path, monkeypatch) -> None:
         """The base is claimed only after the walk, so a peer waits for it.
 

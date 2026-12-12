@@ -38,6 +38,24 @@ MINI_PE_IMPHASH = "27abfd9cfda7519d5efb3f08a2a4f3ce"
 
 runner = CliRunner()
 
+
+class TestMakeStreamer:
+    def test_constructor_failure_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A broken native streamer warns instead of silently degrading."""
+        import logging
+
+        from rebrew.binary.fingerprints import _make_streamer
+
+        class BadStreamer:
+            def __init__(self) -> None:
+                raise RuntimeError("native broken")
+
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.fingerprints"):
+            assert _make_streamer(BadStreamer) is None
+        assert "failed to construct" in caplog.text
+        assert "native broken" in caplog.text
+
+
 # DOS-stub bytes 0x80..0xDF of MSVC 6.0 cl.exe: an on-disk Rich header
 # (``DanS``, padding, and entries XORed with the key; ``Rich`` + key plain).
 CL_EXE_RICH = bytes.fromhex(

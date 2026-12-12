@@ -13,6 +13,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.compiler.dosbox import (
     make_sandbox_dir,
     read_uppercase,
+    remove_sandbox_tree,
     untrack_sandbox,
 )
 lazy from rebrew.compiler.toolchain import ToolchainError, get_toolchain, run_toolchain
@@ -71,7 +72,7 @@ def _stage_unit_sources(source: Path, sandbox: Path) -> None:
 
 
 def _discard_sandbox(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+    remove_sandbox_tree(path)
     if not path.exists():
         # A swept build dir is a subdir of a dosbox-tracked base, never the
         # tracked path itself; untracking is a no-op for such paths but
