@@ -4,7 +4,7 @@
 
 Rebrew is **Beta** (`Development Status :: 4 - Beta` in
 [`pyproject.toml`](pyproject.toml)) and **MIT**-licensed
-(`License :: OSI Approved :: MIT License` classifier, commit 22ecdcd1b;
+(`License-Expression: MIT` in [`pyproject.toml`](pyproject.toml);
 [`LICENSE`](LICENSE)). Security fixes land on `main` and its
 next release; no LTS track or backports to older tags.
 
