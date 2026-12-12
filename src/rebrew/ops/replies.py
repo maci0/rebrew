@@ -143,11 +143,29 @@ def _response_schemas() -> types.MappingProxyType[str, object]:
 
 
 def reply_schema_error(name: str, reply: bytes) -> str | None:
-    """Check the emitted JSON and describe any schema violation without exposing values."""
+    """Check the emitted JSON and describe any schema violation without exposing values.
+
+    Malformed JSON, an unknown op name, and nesting too deep to walk all
+    answer as a violation string, never an exception: ``dispatch`` turns
+    the returned text into the refusal, so a decode failure here would
+    escape past that refusal as a crash.
+    """
     try:
-        _validate(_response_schemas()[name], msgspec.json.decode(reply), "$")
+        schema = _response_schemas().get(name)
+    except _ReplySchemaError as exc:  # a published schema the loader now refuses
+        return str(exc)
+    if schema is None:
+        return f"$: unknown op {name!r}"
+    try:
+        decoded = msgspec.json.decode(reply)
+    except ValueError:
+        return "$: malformed JSON"
+    try:
+        _validate(schema, decoded, "$")
     except _ReplySchemaError as exc:
         return str(exc)
+    except RecursionError:
+        return "$: nesting too deep"
     return None
 
 
