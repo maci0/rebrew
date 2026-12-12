@@ -401,7 +401,10 @@ channel) by hand; the attestation identifies what CI built. See the
   `REBREW_OTLP_ENDPOINT` is operator environment configuration.
   `telemetry.configure` **refuses** plain `http://` to any host other than
   `localhost`/`127.0.0.1`/`::1` with `ValueError` (commit 066b0f54c,
-  `src/rebrew/telemetry.py`); `configure_from_env` calls it on the CLI, ops
+  `src/rebrew/telemetry.py`) unless the operator sets
+  `REBREW_OTLP_ALLOW_HTTP=1` (commit b0f454066), which admits a plain-http
+  cluster collector with a one-time warning; `configure_from_env` calls it
+  on the CLI, ops
   serve, and dashboard serve paths, which refuse at startup. Loopback `http`
   stays allowed for a local dev collector. The `cfg effective` knob check
   (`_otlp_endpoint` in `src/rebrew/config/env.py`) only shape-checks the URL
@@ -532,13 +535,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   effective`), and `src/rebrew/telemetry.py` `ENDPOINT_ENV` aliases that
   single source. That knob check is shape-only and admits plain `http`;
   `telemetry.configure` (commit 066b0f54c, above) refuses `http://` to a
-  non-loopback host (loopback `http` allowed, else `https`). The same knob
+  non-loopback host (loopback `http` allowed, else `https`) unless
+  `REBREW_OTLP_ALLOW_HTTP=1` (commit b0f454066). The same knob
   table in `src/rebrew/config/env.py` validates `REBREW_RUNNER`;
   `TRACEPARENT` (version-00 W3C, non-zero ids; blank valid);
   `SSL_CERT_FILE`/`SSL_CERT_DIR` (existing absolute file/directory; blank
   valid); `REBREW_XVFB_AUTH` (absolute path; blank valid);
   `SOURCE_DATE_EPOCH` (ASCII decimal seconds, at most 12 significant
-  digits, in `0..253402300799`; the `Makefile` additionally hard-fails a non-decimal / multi-word / out-of-range value with `$(error)` before any target runs, commit db3c073d9); `REBREW_PROGRESS_FD`;
+  digits, in `0..253402300799`; the `Makefile` additionally hard-fails a non-decimal / multi-word / out-of-range value with `$(error)` before any target runs, commit db3c073d9); `REBREW_PROGRESS_FD` and its dispatch twin `RELUMEA_DISPATCH_PROGRESS_FD` (`DISPATCH_PROGRESS_FD_ENV` in `src/rebrew/ops/core.py`; same open-FD `check_env_progress_fd` parser in `src/rebrew/config/env.py`, commit 81c3c6af7);
   `REBREW_CALL_DEADLINE` and `REBREW_CALL_REMAINING` (the monotonic
   remaining-seconds companion, which wins when both are set so a wall-clock
   step cannot shift a child's deadline; `check_env_unix_time` refuses a
@@ -804,14 +808,22 @@ These are checked behaviors, not guarantees beyond their stated scope.
   case-insensitive since commit d84700d8f — `_LOG_URL_RE` compiles
   `re.IGNORECASE`, so `HTTP://…`/`hTtPs://user:pass@…` strip the same);
   POSIX (`/home/<user>/…`, `/Users/…`, `~`) and Windows
-  (`C:\Users\<user>\…`) home
-  paths lose the user-name component. `retry_log_detail` and the LLM
+  (`C:\Users\<user>\…`, UNC `\\server\share\home\<user>\…`) home
+  paths lose the user-name component; a chained `a@b@evil` tail and a
+  `user@[ipv6]` literal are replaced with the email, and `/users/<name>/`
+  plus `/~<name>/` segments (with query/fragment) drop from any URL token,
+  including non-http(s) ones (commit cb1f0e3c7). `retry_log_detail` and the LLM
   `sanitize_log_value` redact before cutting. Ops refusal text for remote
   callers is redacted too (`error_body`, `bounded`, `bounded_lines`,
   `without_host_paths` in `src/rebrew/ops/core.py`, commit 2eba2f1ad), so an
   exception naming the operator cannot pass through verbatim; Ghidra MCP span
   errors redact before export (`redact_log_personal_data` in
-  `src/rebrew/ghidra/client.py`, commit 301fe54ae).
+  `src/rebrew/ghidra/client.py`, commit 301fe54ae). Remote recompile reply
+  text — answered detail, failed/successful compile `log` and
+  `compiler_version`, artifact-refusal detail, and re-raised exception
+  text — redacts the same way whether or not an API key is configured,
+  before the key/Bearer replacement (`src/rebrew/compiler/recompile_client.py`,
+  commit cb1f0e3c7).
 - **Verdicts refused against unpersisted metadata.** `rebrew test` refuses to
   record a verdict when persisting the promoted `SIZE`, `CFLAGS`, or
   `TOOLCHAIN` fails (`error_exit` in `src/rebrew/verify/test.py`, commit
@@ -859,7 +871,20 @@ These are checked behaviors, not guarantees beyond their stated scope.
   logs a refused fsync instead of failing a call already sent; the GA
   solutions log (`_append_durable` in `src/rebrew/matcher/solutions.py`)
   opens `O_NOFOLLOW` so a planted symlink cannot redirect the append outside
-  the project, fsyncs the file, and fsyncs the parent directory on create.
+  the project, fsyncs the file, and fsyncs the parent directory on create;
+  a replayed solution stamps `solved_at`/`ts` from the injected run `now`
+  (`save_solution`/`save_solutions` `now=` in
+  `src/rebrew/matcher/solutions.py`, threaded via `_now_instant` in
+  `src/rebrew/matching/run.py`, commit 7b06f03e6) rather than a fresh
+  wall-clock read, so the same seed writes byte-identical stamps.
+- **DFM AnsiString charset and BOM-tolerant text reads.** Delphi 1 DFM
+  `AnsiString` values decode as cp1252 with the five undefined bytes kept as
+  their latin1 code points (lossless; `_decode_ansi`/`_encode_ansi` in
+  `src/rebrew/formats/dfm.py`, commit 17fae066a) — only the `ansi=True`
+  string arms use it, identifiers stay latin1. `read_toml_text` /
+  `read_json_text` in `src/rebrew/utils.py` decode `utf-8-sig`, so a
+  BOM-carrying source hashes identically to its BOM-less twin
+  (`_read_disk_logic_hash` in `src/rebrew/verify/hash.py`).
 - **HTTP reply charset decoding.** `decode_http_body` in
   `src/rebrew/utils.py` (commit a6317a076) decodes capped recompile/Ghidra-MCP
   reply bytes with BOM precedence over the declared `charset`, honours a
