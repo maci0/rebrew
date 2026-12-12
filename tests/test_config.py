@@ -2741,19 +2741,6 @@ profile = "msvc-6.0"
                 r"content_window \(65537\) must be 1\.\.65536, the largest NE",
             ),
             ("lint_max_line_length", -1, r"lint_max_line_length \(-1\) must be >= 0"),
-        ],
-    )
-    def test_project_config_validate_rejects_bad_field(
-        self, tmp_path: Path, field: str, value: Any, message: str
-    ) -> None:
-        cfg = load_config(_make_project(tmp_path, self.BASE_TOML))
-        setattr(cfg, field, value)
-        with pytest.raises(ConfigError, match=message):
-            cfg.validate()
-
-    @pytest.mark.parametrize(
-        ("field", "value", "message"),
-        [
             ("default_jobs", True, r"project\.jobs must be an integer, got True"),
             ("default_jobs", "5", r"project\.jobs must be an integer, got '5'"),
             ("compile_timeout", "60", r"compiler\.timeout must be an integer, got '60'"),
@@ -2769,7 +2756,7 @@ profile = "msvc-6.0"
             ),
         ],
     )
-    def test_project_config_validate_rejects_non_integer_field(
+    def test_project_config_validate_rejects_bad_field(
         self, tmp_path: Path, field: str, value: Any, message: str
     ) -> None:
         cfg = load_config(_make_project(tmp_path, self.BASE_TOML))

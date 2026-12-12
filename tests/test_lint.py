@@ -3504,7 +3504,6 @@ class TestW031MetadataStore:
         )
         messages = self._warnings(self._cfg(tmp_path))
         assert "format = 7" in messages
-        assert "format = 7" in messages
 
     def test_unknown_top_level_key_is_reported(self, tmp_path: Path) -> None:
         write_store_fixture(

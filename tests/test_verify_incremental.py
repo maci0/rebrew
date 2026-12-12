@@ -604,11 +604,12 @@ class TestLoadVerifyCache:
     @pytest.mark.parametrize(
         "overrides",
         [
-            {"version": 99},
             {"target": "OTHER"},
             {"compiler_hash": "deadbeef"},
+            {"binary_id": "outdated_binary_digest"},
+            {"version": 99},
         ],
-        ids=["version", "target", "compiler_hash"],
+        ids=["target", "compiler_hash", "binary_id", "version"],
     )
     def test_reject_foreign_identity(self, tmp_path: Path, overrides: dict[str, Any]) -> None:
         cfg = _make_cfg(tmp_path)
@@ -792,21 +793,6 @@ class TestLoadVerifyCacheIdentity:
         assert entry.passed is True
         assert entry.filepath == "func_b.c"
         assert entry.match_percent == 100.0
-
-    @pytest.mark.parametrize(
-        "overrides",
-        [
-            {"target": "OTHER"},
-            {"compiler_hash": "deadbeef"},
-            {"binary_id": "outdated_binary_digest"},
-            {"version": 99},
-        ],
-        ids=["target", "compiler_hash", "binary_id", "version"],
-    )
-    def test_wrong_identity_rejected(self, tmp_path: Path, overrides: dict[str, Any]) -> None:
-        cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, **overrides)
-        assert load_verify_cache(cache_path, cfg) is None
 
     def test_missing_cache_rejected(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
