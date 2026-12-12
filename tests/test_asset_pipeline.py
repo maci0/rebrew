@@ -196,6 +196,23 @@ def _image_size(path: Path) -> tuple[int, int]:
     return width, height
 
 
+def _assert_case_exact(path: Path) -> None:
+    """Refuse a reference differing from its file only in case.
+
+    ``is_file()`` passes a wrong-case name on case-insensitive filesystems
+    (default macOS, Windows) while Linux and most archives refuse it, so
+    the shipped preview would load for the author and 404 for everyone
+    else. Walk the resolved path component by component against the
+    on-disk names.
+    """
+    resolved = path.resolve()
+    current = Path(resolved.anchor)
+    for part in resolved.parts[1:]:
+        names = {entry.name for entry in current.iterdir()} if current.is_dir() else set()
+        assert part in names, f"{path}: component {part!r} matches no on-disk name exactly"
+        current /= part
+
+
 class TestPngStructure:
     """Every shipped PNG decodes; the tree ships at least one per role."""
 
@@ -285,6 +302,7 @@ class TestDeclaredSizes:
             )
             path = ASSETS / "web" / src
             assert path.is_file(), f"manifest icon {src!r} missing"
+            _assert_case_exact(path)
             (width, height), _, _ = _png_info(path.read_bytes())
             assert icon["sizes"] == f"{width}x{height}", (
                 f"{src}: manifest says {icon['sizes']}, file is {width}x{height}"
@@ -569,6 +587,30 @@ class TestSvg:
             parser = ParserCreate()
             parser.Parse(path.read_bytes(), True)
 
+    def test_svg_internal_references_resolve(self) -> None:
+        # Shipped SVGs are self-contained: a dangling ``url(#x)``/``href="#x"``
+        # renders that shape invisible and an external href fetches (or
+        # fails) outside the package, silently on both counts. The animated
+        # cartoon also names its title/desc via aria-labelledby.
+        checked = 0
+        for root in (ASSETS, BRAND, PROMO):
+            for path in sorted(root.rglob("*.svg")):
+                text = path.read_text(encoding="utf-8")
+                ids = set(re.findall(r'id="([^"]+)"', text))
+                refs = set(re.findall(r'href="#([^"]+)"', text))
+                refs |= set(re.findall(r"url\(#([^)]+)\)", text))
+                for labelledby in re.findall(r'aria-labelledby="([^"]+)"', text):
+                    refs |= set(labelledby.split())
+                assert refs <= ids, f"{path}: dangling internal references {sorted(refs - ids)}"
+                external = [
+                    target
+                    for target in re.findall(r'(?:href|xlink:href)="([^"]+)"', text)
+                    if not target.startswith(("#", "data:"))
+                ]
+                assert not external, f"{path}: external references {external}"
+                checked += 1
+        assert checked >= 10, f"only {checked} SVGs checked; the tree moved"
+
 
 class TestHtmlReferences:
     """Local references and declared sizes in the shipped preview pages."""
@@ -584,6 +626,7 @@ class TestHtmlReferences:
                 continue
             path = ASSETS / target
             assert path.is_file(), f"assets/index.html references missing {target!r}"
+            _assert_case_exact(path)
             width = re.search(r'\bwidth="(\d+)"', tag)
             height = re.search(r'\bheight="(\d+)"', tag)
             assert width and height, f"img {target!r} declares no width/height"
@@ -598,8 +641,77 @@ class TestHtmlReferences:
                 if not target or target.startswith(("http://", "https://", "data:", "#")):
                     continue
                 assert (ASSETS / target).is_file(), f"srcset references missing {target!r}"
+                _assert_case_exact(ASSETS / target)
                 checked += 1
+        # Non-img local references carry the hero animation and its still:
+        # a missing or wrong-case target there is a broken hero, not a
+        # missing thumbnail, so they get the same resolve check plus the
+        # size the page declares for the object.
+        for tag in re.findall(r"<object[^>]*>", html):
+            data = re.search(r'data="([^"]+)"', tag)
+            assert data, f"object without data: {tag[:80]}"
+            target = data.group(1)
+            if target.startswith(("http://", "https://", "data:", "#")):
+                continue
+            path = ASSETS / target
+            assert path.is_file(), f"assets/index.html object references missing {target!r}"
+            _assert_case_exact(path)
+            width = re.search(r'\bwidth="(\d+)"', tag)
+            height = re.search(r'\bheight="(\d+)"', tag)
+            assert width and height, f"object {target!r} declares no width/height"
+            assert _image_size(path) == (int(width.group(1)), int(height.group(1))), (
+                f"object {target!r}: attributes say {width.group(1)}x{height.group(1)}"
+            )
+            checked += 1
+        for href in re.findall(r'<a[^>]*href="([^"]+)"', html):
+            if href.startswith(("http://", "https://", "data:", "#", "mailto:")):
+                continue
+            path = ASSETS / href
+            assert path.is_file(), f"assets/index.html link references missing {href!r}"
+            _assert_case_exact(path)
+            checked += 1
         assert checked >= 10, f"only {checked} local references checked; the page moved"
+
+    def test_promo_readme_references_resolve(self) -> None:
+        # promo/README.md is the page players land on from the root README:
+        # its <object>, <source srcset> and markdown links must resolve
+        # case-exactly beside it, and the object must declare the cartoon's
+        # 1280x720 aspect (800x450 display keeps that ratio, so the check
+        # is ratio, not equality, for this page).
+        text = (PROMO / "README.md").read_text(encoding="utf-8")
+        checked = 0
+        for tag in re.findall(r'<object[^>]*data="[^"]*"[^>]*>', text):
+            data = re.search(r'data="([^"]+)"', tag)
+            assert data, f"object without data: {tag[:80]}"
+            path = PROMO / data.group(1)
+            assert path.is_file(), f"promo/README.md object missing {data.group(1)!r}"
+            _assert_case_exact(path)
+            width = re.search(r'\bwidth="(\d+)"', tag)
+            height = re.search(r'\bheight="(\d+)"', tag)
+            assert width and height, "promo object declares no width/height"
+            svg_w, svg_h = _image_size(path)
+            assert int(width.group(1)) * svg_h == int(height.group(1)) * svg_w, (
+                f"promo object {width.group(1)}x{height.group(1)} distorts {svg_w}x{svg_h}"
+            )
+            checked += 1
+        for attr in ("srcset", "href"):
+            for target_group in re.findall(attr + r'="([^"]+)"', text):
+                for candidate in target_group.split(","):
+                    target = candidate.strip().split()[0] if candidate.strip() else ""
+                    if not target or target.startswith(("http://", "https://", "data:", "#")):
+                        continue
+                    path = PROMO / target
+                    assert path.is_file(), f"promo/README.md {attr} missing {target!r}"
+                    _assert_case_exact(path)
+                    checked += 1
+        for target in re.findall(r"\]\(([^)]+)\)", text):
+            if target.startswith(("http://", "https://", "#")):
+                continue
+            path = PROMO / target
+            assert path.is_file(), f"promo/README.md link missing {target!r}"
+            _assert_case_exact(path)
+            checked += 1
+        assert checked >= 4, f"only {checked} promo references checked; the page moved"
 
     def test_brand_index_embeds_match_their_attributes(self) -> None:
         # brand/index.html is a self-contained preview: every image is a data
@@ -664,8 +776,8 @@ class TestPromoVideo:
                 fields.setdefault(key, value)
         return fields
 
-    def test_rebrew_mp4_contract(self) -> None:
-        fields = self._probe("rebrew.mp4")
+    def _assert_mp4_contract(self, name: str) -> None:
+        fields = self._probe(name)
         assert fields["codec_name"] == "h264"
         assert (fields["width"], fields["height"]) == ("1280", "720")
         assert fields["avg_frame_rate"] == "24/1"
@@ -677,6 +789,15 @@ class TestPromoVideo:
         assert fields.get("colorspace", "bt709") == "bt709"
         assert fields["sample_rate"] == "48000"
         assert abs(float(fields["duration"]) - 10.0) <= 0.01
+
+    def test_rebrew_mp4_contract(self) -> None:
+        self._assert_mp4_contract("rebrew.mp4")
+
+    def test_espresso_cartoon_mp4_contract(self) -> None:
+        # Root README links this file as "Video with sound"; it shipped
+        # with untagged colour (primaries/range unknown) while rebrew.mp4
+        # is pinned bt709/tv, so players guessed its colour conversion.
+        self._assert_mp4_contract("espresso-cartoon.mp4")
 
     def test_espresso_wav_source_contract(self) -> None:
         # encode.sh mixes this file; a wrong-rate or stereo replacement would
