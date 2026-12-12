@@ -851,13 +851,19 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
 
 
 def _write_error(kind: str, message: str, hint: str) -> None:
-    """Write one clispec error object as the next stderr line."""
+    """Write one clispec error object as the next stderr line.
+
+    Redact personal data here too: this is the egress for errors that never
+    went through :func:`error_exit` (an uncaught exception's text, a usage
+    error), and the JSON envelope must not keep an email, URL query, or home
+    path verbatim in a retained stderr log.
+    """
     global _error_written
     payload = {
         "error": {
             "kind": replace_lone_surrogates(kind),
-            "message": replace_lone_surrogates(message),
-            "hint": replace_lone_surrogates(hint),
+            "message": replace_lone_surrogates(redact_log_personal_data(message)),
+            "hint": replace_lone_surrogates(redact_log_personal_data(hint)),
         }
     }
     line = json.dumps(payload, separators=(",", ":")) + "\n"
@@ -1167,9 +1173,15 @@ def error_exit(
     On the text branch *msg* is rendered literally (markup escaped, terminal
     control characters other than tab/newline shown as ``\\xNN``): error text
     often embeds file contents, paths, and remote responses that must not be
-    interpreted as markup or escape sequences. The JSON branch carries *msg*
-    verbatim, because the value is JSON-escaped and a consumer parses it.
+    interpreted as markup or escape sequences. Personal data (emails, URL
+    queries, home paths) is redacted from *msg* and *hint* first: this is the
+    one egress every command error crosses, in-process callers read
+    ``CommandExit.message``, and a retained stderr log must not keep the
+    operator's name or a query token verbatim. The JSON branch still carries
+    the (redacted) value JSON-escaped, because a consumer parses it.
     """
+    msg = redact_log_personal_data(msg)
+    hint = redact_log_personal_data(hint)
     use_json = json_mode or json_mode_active()
     if code == EXIT_MISMATCH:
         _emit_outcome(msg, json_mode=use_json)
@@ -2354,7 +2366,8 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
             _write_error("failure", str(e), "")
         else:
             console.print(
-                f"[red]error:[/red] {untrusted_text(str(e))}", soft_wrap=not console.is_terminal
+                f"[red]error:[/red] {untrusted_text(redact_log_personal_data(str(e)))}",
+                soft_wrap=not console.is_terminal,
             )
         raise SystemExit(EXIT_ERROR) from None
 

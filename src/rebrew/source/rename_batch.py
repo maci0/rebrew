@@ -31,7 +31,12 @@ lazy from rebrew.metadata.bindings import (
     strict_bindings,
 )
 lazy from rebrew.source.rename_ops import reuse_bound_sources
-lazy from rebrew.utils import rel_display_path, safe_shlex_split, split_source_lines
+lazy from rebrew.utils import (
+    redact_log_personal_data,
+    rel_display_path,
+    safe_shlex_split,
+    split_source_lines,
+)
 
 #: Options a plan line may not carry: the batch sets the first two for every line.
 _LINE_REFUSED_OPTIONS = ("--dry-run", "--json", "--help", "-h")
@@ -93,14 +98,15 @@ def _run_line(
                 json_output=True,
             )
     except CommandExit as exc:
-        return {"error": exc.message}
+        # Already redacted at error_exit; a CommandExit built elsewhere is not.
+        return {"error": redact_log_personal_data(exc.message)}
     except typer.Exit as exc:
         return {"error": f"rename exited with code {exc.exit_code}"}
     except BindingConflictError as exc:
-        return {"error": str(exc)}
+        return {"error": redact_log_personal_data(str(exc))}
     # The failures `run_cli` turns into one error line for a single command.
     except (ValueError, OSError, KeyError, RuntimeError) as exc:
-        return {"error": f"{type(exc).__name__}: {exc}"}
+        return {"error": redact_log_personal_data(f"{type(exc).__name__}: {exc}")}
     return {**plan.as_dict(getattr(cfg, "root", None)), **extra, "files_updated": updated}
 
 
@@ -133,11 +139,20 @@ def main(
                 # raise_on_error refuses a line with an unbalanced quote.
                 arguments = safe_shlex_split(line, comments=True, raise_on_error=True)
             except ValueError as exc:
-                items.append({"line": number, "arguments": [], "error": f"unparsable line: {exc}"})
+                items.append(
+                    {
+                        "line": number,
+                        "arguments": [],
+                        "error": redact_log_personal_data(f"unparsable line: {exc}"),
+                    }
+                )
                 continue
             if arguments:
                 outcome = _run_line(command, arguments, target, dry_run)
-                items.append({"line": number, "arguments": arguments, **outcome})
+                # Plan-line arguments are operator text (paths, names): redact
+                # personal data before the batch report is printed/retained.
+                shown_arguments = [redact_log_personal_data(arg) for arg in arguments]
+                items.append({"line": number, "arguments": shown_arguments, **outcome})
     refused = sum(1 for item in items if "error" in item)
     if json_output:
         json_print(

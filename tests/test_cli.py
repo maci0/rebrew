@@ -257,6 +257,32 @@ class TestErrorExit:
         assert data == {"error": {"kind": "failure", "message": "failed via auto json", "hint": ""}}
         assert captured.out == ""
 
+    def test_redacts_personal_data_in_json_and_text(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Error text names a staged file and a remote reply: the JSON envelope
+        # (and CommandExit.message an in-process caller reads) must not keep
+        # the operator's email, home path, or URL query verbatim.
+        with pytest.raises(typer.Exit) as exc_info:
+            error_exit(
+                "cannot read /home/alice/proj john@example.com https://h/p?token=secret",
+                json_mode=True,
+                hint="see /home/bob/x",
+            )
+        captured = capsys.readouterr()
+        data = json.loads(captured.err)
+        assert data["error"]["message"] == "cannot read /proj [redacted-email] https://h/p"
+        assert "/home/alice" not in captured.err
+        assert "token=secret" not in captured.err
+        assert "bob" not in data["error"]["hint"]
+        assert exc_info.value.message == data["error"]["message"]  # type: ignore[attr-defined]
+        with pytest.raises(typer.Exit):
+            error_exit("cannot read /home/alice/proj john@example.com")
+        err = capsys.readouterr().err
+        assert "/home/alice" not in err
+        assert "john@example.com" not in err
+        assert "[redacted-email]" in err
+
     def test_plain_neutralizes_terminal_escapes(self, capsys: pytest.CaptureFixture[str]) -> None:
         # Remote response text (decomp.me, recompile service) reaches error_exit;
         # an OSC/CSI sequence must print inert, while newlines/tabs survive.

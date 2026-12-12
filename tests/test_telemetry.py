@@ -645,6 +645,35 @@ def test_a_failing_command_fails_its_span_with_the_exit_code(
     assert _attributes(wire)["rebrew.exit_code"] == "2"
 
 
+def test_exported_span_redacts_personal_data(collector: _Collector) -> None:
+    # The OTLP exporter is the one egress every span crosses: a name, string
+    # attribute, or failure message built from request-derived text must not
+    # carry an email, URL query/userinfo, or home path to the collector.
+    stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
+    try:
+        with telemetry.span(
+            "ghidra.mcp.tool_for_jane.doe@example.com", kind=telemetry.KIND_CLIENT
+        ) as opened:
+            opened.set("ghidra.tool", "x john@example.com")
+            opened.set("http.route", "/home/alice/x?token=secret")
+            opened.set("rebrew.exit_code", 0)
+            opened.fail("failed for john@example.com /home/alice https://user:p@h/p?token=x")
+    finally:
+        stop()
+    wire = collector.spans[-1]
+    assert "jane.doe" not in wire["name"]
+    assert "example.com" not in wire["name"]
+    attrs = _attributes(wire)
+    assert attrs["ghidra.tool"] == "x [redacted-email]"
+    assert "alice" not in attrs["http.route"]
+    assert attrs["rebrew.exit_code"] == "0"
+    message = wire["status"]["message"]
+    assert "john@example.com" not in message
+    assert "/home/alice" not in message
+    assert "token=x" not in message
+    assert "user:p@" not in message
+
+
 def test_span_name_excludes_positional_operands() -> None:
     from rebrew.app.main import _span_name
 

@@ -33,7 +33,7 @@ lazy import httpx
 from rebrew.config import OTLP_ALLOW_HTTP_ENV as ALLOW_HTTP_ENV
 from rebrew.config import OTLP_ENDPOINT_ENV as ENDPOINT_ENV
 from rebrew.config import parse_env_bool
-lazy from rebrew.utils import escape_log_text
+lazy from rebrew.utils import escape_log_text, redact_log_personal_data
 
 logger = logging.getLogger(__name__)
 
@@ -300,14 +300,20 @@ def _value(value: Attribute) -> dict[str, Any]:
         # JSON has no NaN/Infinity; one non-finite attribute would fail the
         # whole batch POST, so send it as unmeasured 0.0.
         return {"doubleValue": value if math.isfinite(value) else 0.0}
-    return {"stringValue": value}
+    # A string attribute is exported verbatim to the collector: redact
+    # personal data (email, URL query/userinfo, home path) here, the one
+    # egress every attribute crosses, as the retained-log path does.
+    return {"stringValue": redact_log_personal_data(value)}
 
 
 def _wire(opened: Span) -> dict[str, Any]:
     wire: dict[str, Any] = {
         "traceId": opened.trace_id,
         "spanId": opened.span_id,
-        "name": opened.name,
+        # Span names are normally bounded (method + route, tool name), but a
+        # name built from request-derived text must not carry personal data
+        # to the collector either.
+        "name": redact_log_personal_data(opened.name),
         "kind": opened.kind,
         "startTimeUnixNano": str(opened.start_ns),
         "endTimeUnixNano": str(opened.end_ns),
@@ -316,7 +322,10 @@ def _wire(opened: Span) -> dict[str, Any]:
     if opened.parent_id:
         wire["parentSpanId"] = opened.parent_id
     if opened.error is not None:
-        wire["status"] = {"code": STATUS_ERROR, "message": opened.error}
+        wire["status"] = {
+            "code": STATUS_ERROR,
+            "message": redact_log_personal_data(opened.error),
+        }
     return wire
 
 
