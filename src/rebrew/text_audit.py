@@ -67,7 +67,7 @@ def exported_symbol_vas(binary: Path) -> dict[str, int]:
     """
     import lief
 
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     try:
         pe = lief.PE.parse(str(binary))
@@ -94,7 +94,7 @@ def exported_symbol_vas(binary: Path) -> dict[str, int]:
 
 def map_function_vas(symbols: Iterable[LinkSymbol]) -> dict[str, int]:
     """C function names and linked VAs from the parsed MSVC map."""
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     actual: dict[str, int] = {}
     for symbol in symbols:

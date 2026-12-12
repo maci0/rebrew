@@ -46,8 +46,8 @@ lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declara
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import files_with_ext
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import atomic_write_text as atomic_write_text
 lazy from rebrew.utils import (
     fold_ident,

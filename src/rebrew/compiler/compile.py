@@ -133,6 +133,9 @@ from rebrew.compiler.result import (
 from rebrew.compiler.result import (
     matched_byte_count as matched_byte_count,
 )
+from rebrew.compiler.result import (
+    service_unavailable as service_unavailable,
+)
 from rebrew.formats.binary_model import (
     BinaryInfo as BinaryInfo,
 )
@@ -1066,24 +1069,6 @@ _RECOMPILE_RETIRED_MAX = 16
 _recompile_inflight: dict[int, int] = {}
 #: Evicted clients still held by a caller, closed on release (or at exit).
 _recompile_retired: list[Any] = []
-
-
-def service_unavailable(error: RebrewError | None) -> bool:
-    """Whether *error* is a remote compile that gave no verdict on the source.
-
-    Every :class:`~rebrew.compiler.recompile_client.RecompileError` is one: the
-    toolchain's verdict is a ``RecompileResult`` with ``ok`` false
-    (``toolchain_failure``), never an error.  An error is the service, the jobs
-    owner's mediator or the client refusing or failing the compile (capacity, a
-    timeout, a runner unavailable, a 4xx such as a 429 or a spent job budget, a
-    5xx, a reply it cannot read), a request that could not be sent (headers a
-    bundle cannot ship, a flag over the service's bound), an unreachable host,
-    or a ``deadline`` that left no time to send it.  A
-    :class:`~rebrew.compiler.toolchain.CompilerNotOffered` is one too: the compile
-    was refused before anything ran.
-    """
-
-    return isinstance(error, (RecompileError, CompilerNotOffered))
 
 
 #: Environment variable carrying the call deadline of a child command

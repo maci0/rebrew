@@ -20,7 +20,7 @@ lazy from pathlib import Path, PureWindowsPath
 
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import read_source_bindings
-lazy from rebrew.source.rename_ops import c_name_from_symbol
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import fold_ident, resolved_path, try_parse_int
 
 # ---------------------------------------------------------------------------

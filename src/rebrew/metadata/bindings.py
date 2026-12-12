@@ -404,7 +404,7 @@ def find_source_binding_by_symbol(
     A decorated symbol (``hook@@12``) also answers ``hook``, and ``__foo``
     answers ``_foo`` rather than ``foo``.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     want = fold_ident(symbol.strip())
     for binding in bindings:

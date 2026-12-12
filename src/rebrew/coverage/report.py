@@ -824,7 +824,7 @@ def _display_name(ann: SourceBinding, src: Path) -> str:
     if ann.name:
         return ann.name
     if ann.symbol:
-        from rebrew.source.rename_ops import c_name_from_symbol
+        from rebrew.source.c_rename import c_name_from_symbol
 
         return c_name_from_symbol(ann.symbol)
     return src.stem

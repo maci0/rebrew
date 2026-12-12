@@ -2015,7 +2015,7 @@ def _resolve_watched_dir32(
             exc_info=True,
         )
         return {}
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     for rec in records:
         if rec.format != "coff-i386" or rec.type != 0x06:  # IMAGE_REL_I386_DIR32

@@ -637,7 +637,7 @@ def check_W020_asm_dump(
     """
     if not any("__asm" in code or "_emit" in code for code in code_lines):
         return
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     target_key = preset_module_key(target_module_name) if target_module_name else ""
     selected_rows = [

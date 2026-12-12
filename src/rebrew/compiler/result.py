@@ -281,10 +281,32 @@ _STUB_TARGET_MIN_BYTES = 12
 _FLOORED_PERCENT_STEP = 1e-6
 
 
+def service_unavailable(error: RebrewError | None) -> bool:
+    """Whether *error* is a remote compile that gave no verdict on the source.
+
+    Every :class:`~rebrew.compiler.recompile_client.RecompileError` is one: the
+    toolchain's verdict is a ``RecompileResult`` with ``ok`` false
+    (``toolchain_failure``), never an error.  An error is the service, the jobs
+    owner's mediator or the client refusing or failing the compile (capacity, a
+    timeout, a runner unavailable, a 4xx such as a 429 or a spent job budget, a
+    5xx, a reply it cannot read), a request that could not be sent (headers a
+    bundle cannot ship, a flag over the service's bound), an unreachable host,
+    or a ``deadline`` that left no time to send it.  A
+    :class:`~rebrew.compiler.toolchain.CompilerNotOffered` is one too: the compile
+    was refused before anything ran.
+
+    Lives here, not in ``rebrew.compiler.compile``: this module is the leaf
+    ``compile`` re-exports, so defining the predicate above it forced a
+    function-local import back up into the compile stack.
+    """
+    from rebrew.compiler.recompile_client import RecompileError
+    from rebrew.compiler.toolchain import CompilerNotOffered
+
+    return isinstance(error, (RecompileError, CompilerNotOffered))
+
+
 def _result_unavailable(error: RebrewError | None) -> bool:
     """True when *error* came from a remote/unoffered compiler that gave no verdict."""
-    from rebrew.compiler.compile import service_unavailable
-
     return service_unavailable(error)
 
 

@@ -25,6 +25,7 @@ from rebrew.cli import (
 )
 from rebrew.metadata.bindings import strict_bindings
 lazy from rebrew.catalog import scan_reversed_dir
+lazy from rebrew.source.c_rename import redecorated_symbol
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.source.rename_ops import (
     KIND_DATA,
@@ -40,7 +41,6 @@ lazy from rebrew.source.rename_ops import (
     plan_header_row_rename,
     plan_symbol_rename,
     plan_type_rename,
-    redecorated_symbol,
     rename_source_name,
 )
 lazy from rebrew.utils import read_source_text, rel_display_path, resolved_path, try_parse_int

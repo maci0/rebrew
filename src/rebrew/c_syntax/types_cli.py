@@ -337,7 +337,7 @@ def _named_function(cfg: Any, source_path: Path, target_ident: str, names: list[
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     for candidate in (target_ident, c_name_from_symbol(target_ident)):
         if candidate in names:

@@ -39,7 +39,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
-lazy from rebrew.source.rename_ops import c_name_from_symbol
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_locked,
     file_lock,

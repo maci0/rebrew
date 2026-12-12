@@ -2772,7 +2772,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
             return found
 
     if va_int is None:
-        from rebrew.source.rename_ops import c_name_from_symbol
+        from rebrew.source.c_rename import c_name_from_symbol
         from rebrew.utils import fold_ident
 
         want = fold_ident(arg_norm.strip())

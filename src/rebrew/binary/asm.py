@@ -77,8 +77,8 @@ lazy from rebrew.config import ProjectConfig, inventory_path_for, load_config, t
 lazy from rebrew.formats.binary_loader import capstone_config_for
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.bindings import read_source_bindings
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES
 lazy from rebrew.utils import (
     atomic_write_text,

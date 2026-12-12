@@ -262,8 +262,7 @@ def run_single_ga(
         )
         from rebrew.decompiler import kuna_seed_source
         from rebrew.matching.llm_seed import MAX_SEED_CHARS
-        from rebrew.source.c_rename import rename_function_source
-        from rebrew.source.rename_ops import c_name_from_symbol
+        from rebrew.source.c_rename import c_name_from_symbol, rename_function_source
 
         rejection = ""
         try:

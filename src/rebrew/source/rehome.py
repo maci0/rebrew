@@ -172,7 +172,7 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
         record_function_rows,
         validate_identity_file,
     )
-    from rebrew.source.rename_ops import redecorated_symbol
+    from rebrew.source.c_rename import redecorated_symbol
 
     module = target_module(cfg) or ""
     metadata_dir = cfg.metadata_dir

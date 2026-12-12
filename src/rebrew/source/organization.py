@@ -21,10 +21,9 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.pe_headers import SECTION_ENTRY_SIZE, pe_layout
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
 lazy from rebrew.metadata.storage import input_exists, metadata_store_paths, snapshot_input
-lazy from rebrew.source.c_rename import ParsedSource
+lazy from rebrew.source.c_rename import ParsedSource, c_name_from_symbol
 lazy from rebrew.source.contracts import contract_contexts
 lazy from rebrew.source.discovery import iter_sources, scan_files
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,

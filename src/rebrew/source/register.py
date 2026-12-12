@@ -116,7 +116,7 @@ def plan_registration(
                     row["fill"] = {"type": variables[anchor.name].type_str}
                 data_rows.append(row)
             else:
-                from rebrew.source.rename_ops import c_name_from_symbol
+                from rebrew.source.c_rename import c_name_from_symbol
 
                 stored_symbol = str(entry.get("symbol") or "")
                 derived = derive_c_symbol(anchor.name, anchor.prototype) if anchor.prototype else ""

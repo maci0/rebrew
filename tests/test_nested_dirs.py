@@ -52,7 +52,7 @@ def _make_c(
     filepath = directory / filename
     filepath.parent.mkdir(parents=True, exist_ok=True)
     sym = symbol or f"_func_{va:08x}"
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     fields = {"status": status, "size": size, "cflags": "/O2 /Gd", "symbol": sym}
     if blocker:

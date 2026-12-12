@@ -55,8 +55,8 @@ from rebrew.cli import (
 )
 lazy from rebrew.c_syntax.parser import function_definition_spans
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     TerminalTable,
     floor_places,

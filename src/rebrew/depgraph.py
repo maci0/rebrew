@@ -37,8 +37,8 @@ from rebrew.cli import (
 )
 from rebrew.theme import TOKENS
 lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
 lazy from rebrew.utils import atomic_write_text, fold_ident, read_source_text, try_parse_int
 lazy from rebrew.workspace.names import is_placeholder_name

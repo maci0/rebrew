@@ -140,7 +140,7 @@ def row_labels(entry: dict[str, Any]) -> set[str]:
     ``hook``, and ``__foo`` matches ``_foo``. Stripping one ``_`` from
     the name turned the C function ``_foo`` into ``foo``.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     names: set[str] = set()
     for key in ("symbol", "name"):

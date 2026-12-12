@@ -42,7 +42,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 lazy from rebrew.library.flirt import unstated_marks
-lazy from rebrew.source.rename_ops import c_name_from_symbol
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
     floor_places,

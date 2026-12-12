@@ -58,8 +58,8 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import read_imports
 lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.metadata.functions import as_metadata_int, get_entry, load_metadata
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import TerminalTable, try_parse_int
 
 logger = logging.getLogger(__name__)

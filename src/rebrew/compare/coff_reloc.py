@@ -19,8 +19,8 @@ lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, cast
 
 from rebrew.errors import RebrewError
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     binary_fingerprint,
     numpy_module,

@@ -648,7 +648,7 @@ class TestCollectSpliceSet:
         STATUS, SIZE, and CFLAGS live in ``rebrew-functions.toml``.
         """
 
-        from rebrew.source.rename_ops import c_name_from_symbol
+        from rebrew.source.c_rename import c_name_from_symbol
 
         path = cfg.reversed_dir / f"{symbol}.c"
         fields = {"status": status, "size": size, "symbol": symbol}

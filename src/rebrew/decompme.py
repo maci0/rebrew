@@ -75,7 +75,7 @@ lazy from rebrew.config import (
     validate_http_url,
 )
 lazy from rebrew.metadata.locking import file_transaction
-lazy from rebrew.source.rename_ops import c_name_from_symbol
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
     close_response,

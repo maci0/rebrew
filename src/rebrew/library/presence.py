@@ -38,7 +38,7 @@ from rebrew.cli import (
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.library.gen_flirt_pat import parse_coff_obj
-lazy from rebrew.source.rename_ops import c_name_from_symbol
+lazy from rebrew.source.c_rename import c_name_from_symbol
 
 
 def _require_presence_ratio(min_ratio: float) -> Fraction:

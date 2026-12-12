@@ -299,7 +299,7 @@ def strip_cdecl_prefix(name: str) -> str:
     ``@@N`` and ``@name@N`` decorations in place, so a stub of either
     was not a C identifier.
     """
-    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.source.c_rename import c_name_from_symbol
 
     return c_name_from_symbol(name)
 

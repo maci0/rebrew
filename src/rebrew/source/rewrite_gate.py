@@ -171,7 +171,7 @@ def apply_verified_rewrite(
 
     baseline = measure()
     if required_functions:
-        from rebrew.source.rename_ops import c_name_from_symbol
+        from rebrew.source.c_rename import c_name_from_symbol
 
         measured = {
             (source, target, c_name_from_symbol(measurement["symbol"]))

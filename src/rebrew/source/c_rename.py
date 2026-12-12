@@ -95,6 +95,10 @@ WORD_BYTES = rb"A-Za-z0-9_$\x80-\xff"
 #: pattern cache without limit; a miss only recompiles one pattern.
 _NAME_REGEX_CACHE_MAX = 1024
 
+#: MSVC ``@N`` suffix. Vectorcall is ``name@@N`` and fastcall is ``@name@N``;
+#: stripping one ``@N`` is not enough to rebuild either spelling.
+_AT_DECORATION_RE = re.compile(r"@\d+$")
+
 
 @lru_cache(maxsize=_NAME_REGEX_CACHE_MAX)
 def name_regex(name: str) -> re.Pattern[bytes]:
@@ -105,6 +109,50 @@ def name_regex(name: str) -> re.Pattern[bytes]:
     """
     escaped = re.escape(name.encode("utf-8", errors="surrogateescape"))
     return re.compile(rb"(?<![" + WORD_BYTES + rb"])" + escaped + rb"(?![" + WORD_BYTES + rb"])")
+
+
+def redecorated_symbol(old_sym: str, new_name: str, *, underscore: bool | None = None) -> str:
+    """Keep MSVC decoration when the C name changes.
+
+    ``_old@12`` stays ``_new@12``. ``old@@12`` stays ``new@@12``.
+    ``@old@4`` stays ``@new@4``.
+
+    ``underscore=True`` is the cdecl ``_`` the rename JSON reports. Leaving it
+    None copies whether *old_sym* already had one.
+    """
+    suffix = _AT_DECORATION_RE.search(old_sym)
+    tail = suffix.group(0) if suffix else ""
+    body = old_sym[: suffix.start()] if suffix else old_sym
+    if body.endswith("@"):
+        return f"{new_name}@{tail}"
+    if body.startswith("@") and not body.startswith("@@"):
+        return f"@{new_name}{tail}"
+    if underscore is None:
+        underscore = old_sym.startswith("_")
+    return f"{'_' if underscore else ''}{new_name}{tail}"
+
+
+@lru_cache(maxsize=8192)
+def c_name_from_symbol(symbol: str) -> str:
+    """C identifier inside an MSVC decorated symbol.
+
+    ``_foo`` and ``_foo@8`` are ``foo``. ``foo@@12`` is ``foo``.
+    ``@foo@4`` is ``foo``. One leading underscore is the cdecl
+    decoration; ``__foo`` is the function ``_foo``.
+
+    Symbol spellings repeat whole-tree (reloc passes probe each name and
+    its bare form, and ``build_name_to_va`` re-derives bare names for
+    every key on the ambiguous path), so memoize the pure fold. The
+    cache is case-sensitive: ``_Foo`` and ``_foo`` are distinct keys
+    with distinct results. Exceptions are not cached by ``lru_cache``.
+    """
+    name = symbol[1:] if symbol.startswith("_") else symbol
+    name = _AT_DECORATION_RE.sub("", name)
+    if name.endswith("@"):
+        name = name[:-1]
+    elif name.startswith("@") and not name.startswith("@@"):
+        name = name[1:]
+    return name
 
 
 @dataclass(frozen=True, slots=True)

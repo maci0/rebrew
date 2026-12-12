@@ -4,7 +4,7 @@ Live project coverage views, portable `coverage-*.toml` documents, HTML coverage
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `binary.analysis`, `binary.sections`, `catalog.loaders`, `catalog.pipeline`, `cli`, `compression`, `config`, `data.ownership`, `data.scan`, `depgraph`, `errors`, `formats.binary_loader`, `formats.import_table`, `formats.ne_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.discovery`, `source.rename_ops`, `status.collect`, `status_style`, `status`, `telemetry`, `theme`, `utils`, `verify.cache`, `verify.hash`, `workspace`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `binary.analysis`, `binary.sections`, `catalog.loaders`, `catalog.pipeline`, `cli`, `compression`, `config`, `data.ownership`, `data.scan`, `depgraph`, `errors`, `formats.binary_loader`, `formats.import_table`, `formats.ne_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.c_rename`, `source.discovery`, `status.collect`, `status_style`, `status`, `telemetry`, `theme`, `utils`, `verify.cache`, `verify.hash`, `workspace`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

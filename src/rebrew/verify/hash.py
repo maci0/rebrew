@@ -829,8 +829,8 @@ def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, i
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import iter_source_bindings
+    from rebrew.source.c_rename import c_name_from_symbol
     from rebrew.source.discovery import iter_sources
-    from rebrew.source.rename_ops import c_name_from_symbol
 
     target_module_name = target_module(cfg)
     out: dict[str, tuple[int, int]] = {}

@@ -61,6 +61,7 @@ lazy from rebrew.source.c_rename import (
     ROLE_TYPENAME,
     ParsedSource,
     TypeIndex,
+    c_name_from_symbol,
     declares_ordinary,
     definitions,
     file_scope_type,
@@ -69,6 +70,7 @@ lazy from rebrew.source.c_rename import (
     name_regex,
     non_external_function_declarations,
     occurrences,
+    redecorated_symbol,
     rewrite,
 )
 lazy from rebrew.source.discovery import iter_sources_and_headers
@@ -84,10 +86,6 @@ lazy from rebrew.utils import (
 )
 
 logger = logging.getLogger(__name__)
-
-# MSVC ``@N`` suffix. Vectorcall is ``name@@N`` and fastcall is ``@name@N``;
-# stripping one ``@N`` is not enough to rebuild either spelling.
-_AT_DECORATION_RE = re.compile(r"@\d+$")
 
 #: Linker response-file options whose symbol operand a rename rewrites.
 _LINKER_OPTION_RE = re.compile(
@@ -152,50 +150,6 @@ KIND_FIELD = "field"
 _COLLISION_SITE_LIMIT = 5
 
 _HEADER_SUFFIX = ".h"
-
-
-def redecorated_symbol(old_sym: str, new_name: str, *, underscore: bool | None = None) -> str:
-    """Keep MSVC decoration when the C name changes.
-
-    ``_old@12`` stays ``_new@12``. ``old@@12`` stays ``new@@12``.
-    ``@old@4`` stays ``@new@4``.
-
-    ``underscore=True`` is the cdecl ``_`` the rename JSON reports. Leaving it
-    None copies whether *old_sym* already had one.
-    """
-    suffix = _AT_DECORATION_RE.search(old_sym)
-    tail = suffix.group(0) if suffix else ""
-    body = old_sym[: suffix.start()] if suffix else old_sym
-    if body.endswith("@"):
-        return f"{new_name}@{tail}"
-    if body.startswith("@") and not body.startswith("@@"):
-        return f"@{new_name}{tail}"
-    if underscore is None:
-        underscore = old_sym.startswith("_")
-    return f"{'_' if underscore else ''}{new_name}{tail}"
-
-
-@lru_cache(maxsize=8192)
-def c_name_from_symbol(symbol: str) -> str:
-    """C identifier inside an MSVC decorated symbol.
-
-    ``_foo`` and ``_foo@8`` are ``foo``. ``foo@@12`` is ``foo``.
-    ``@foo@4`` is ``foo``. One leading underscore is the cdecl
-    decoration; ``__foo`` is the function ``_foo``.
-
-    Symbol spellings repeat whole-tree (reloc passes probe each name and
-    its bare form, and ``build_name_to_va`` re-derives bare names for
-    every key on the ambiguous path), so memoize the pure fold. The
-    cache is case-sensitive: ``_Foo`` and ``_foo`` are distinct keys
-    with distinct results. Exceptions are not cached by ``lru_cache``.
-    """
-    name = symbol[1:] if symbol.startswith("_") else symbol
-    name = _AT_DECORATION_RE.sub("", name)
-    if name.endswith("@"):
-        name = name[:-1]
-    elif name.startswith("@") and not name.startswith("@@"):
-        name = name[1:]
-    return name
 
 
 def rename_source_name(old_name: str, old_sym: str) -> str:
