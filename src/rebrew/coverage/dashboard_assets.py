@@ -512,7 +512,7 @@ def script_for_wire(source: str) -> str:
         # Blank lines are source layout only.
         if dedented:
             kept.append(_squeeze_script_spaces(dedented))
-    if chr(96) in "\n".join(kept):
+    if any("`" in line for line in kept):
         raise ValueError("script_for_wire: template literal would make dedenting unsafe")
     if not kept:
         wire = ""

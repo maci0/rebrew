@@ -183,6 +183,10 @@ def _collect_splice_set(
     proven: list[_SpliceFn] = []
     other_count = 0
     entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    # Resolved once outside the per-annotation loop: an in-loop import pays a
+    # sys.modules lookup (plus attribute walk) for every function in the tree.
+    from rebrew.compiler.overrides import resolve_compile_overrides_cached
+
     for path, anns in iter_source_bindings(
         iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
         target=target_module(cfg),
@@ -190,7 +194,10 @@ def _collect_splice_set(
         project_root=getattr(cfg, "root", None),
     ):
         for ann in anns:
-            if symbol_filter and symbol_filter not in resolve_symbol(ann, path):
+            # Resolved once: the filter probe and the _SpliceFn below need
+            # the same symbol, and resolution may derive it from the prototype.
+            symbol = resolve_symbol(ann, path)
+            if symbol_filter and symbol_filter not in symbol:
                 continue
             md = entries.get((ann.module, ann.va), {})
             # ann.status is the CANONICALIZED, metadata-merged value (the raw
@@ -201,8 +208,6 @@ def _collect_splice_set(
             # nearest rebrew-libraries.toml → module cflags preset → project
             # cflags → "/O2 /Gd" (the manual chain here skipped the preset and
             # the default, so round-trip compiled different bytes than verify).
-            from rebrew.compiler.overrides import resolve_compile_overrides_cached
-
             toolchain, resolved_cflags = resolve_compile_overrides_cached(
                 cfg,
                 path.parent,
@@ -211,7 +216,7 @@ def _collect_splice_set(
                 getattr(ann, "module", ""),
             )
             fn = _SpliceFn(
-                symbol=resolve_symbol(ann, path),
+                symbol=symbol,
                 va=ann.va,
                 size=try_parse_int(getattr(ann, "size", 0) or 0)
                 or try_parse_int(md.get("size", 0) or 0)

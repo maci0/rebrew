@@ -305,6 +305,10 @@ _SOURCE_FILE_SEGMENT = r"[^/\\:\x00-\x1f]*[^/\\:.\x00-\x1f][^/\\:\x00-\x1f]*"
 #: A refusal's ``file``: a project-relative path, so no leading ``/`` and no ``..``. RE2
 #: syntax, without lookahead, so the backend's validator compiles the published copy.
 SOURCE_FILE_PATTERN = f"^{_SOURCE_FILE_SEGMENT}(/{_SOURCE_FILE_SEGMENT})*$"
+#: Precompiled form of :data:`SOURCE_FILE_PATTERN` for the per-refusal check
+#: in :class:`OpsError`; ``re.fullmatch`` re-resolves the cached pattern and
+#: re-anchors on every call. Keep the published string above unchanged.
+_SOURCE_FILE_RE = re.compile(SOURCE_FILE_PATTERN)
 #: Characters a refusal's ``file`` may hold; a longer path is left out.
 SOURCE_FILE_MAX_CHARS = 1024
 
@@ -525,7 +529,7 @@ class OpsError(RebrewError):
             # an NFD path otherwise loses its file name at half the length.
             and within_char_limit(file, SOURCE_FILE_MAX_CHARS)
             and not has_lone_surrogate(file)
-            and re.fullmatch(SOURCE_FILE_PATTERN, file)
+            and _SOURCE_FILE_RE.fullmatch(file)
         ):
             self.file = file
         if self.file is not None and line is not None and line >= 1:
