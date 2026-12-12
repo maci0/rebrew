@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 lazy import hashlib
 lazy import importlib
 lazy import importlib.util
@@ -519,8 +520,15 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
 
 #: Probe results for :func:`_optional_backend`, keyed by module name.
 #: Bounded by the two callers shipped here; a plugin caller naming many
-#: modules would grow it per distinct name only.
+#: modules would grow it per distinct name only. Positive results are
+#: immortal (an imported module stays imported); a negative ``None`` is
+#: only trusted for :data:`_OPTIONAL_BACKEND_NEGATIVE_TTL_S`, matching the
+#: repo's 30s runtime-probe window, so a backend installed into a
+#: long-lived ops process mid-session is picked up without re-probing
+#: ``find_spec`` on every per-request fingerprint.
 _OPTIONAL_BACKEND_CACHE: dict[str, Any] = {}
+_OPTIONAL_BACKEND_NEGATIVE_AT: dict[str, float] = {}
+_OPTIONAL_BACKEND_NEGATIVE_TTL_S = 30.0
 _OPTIONAL_BACKEND_LOCK = threading.Lock()
 _OPTIONAL_BACKEND_MISSING: Any = object()
 
@@ -547,7 +555,16 @@ def _optional_backend(module: str) -> Any | None:
             return loaded if loaded is not None else None
         cached = _OPTIONAL_BACKEND_CACHE.get(module, _OPTIONAL_BACKEND_MISSING)
         if cached is not _OPTIONAL_BACKEND_MISSING:
-            return cached
+            if cached is not None:
+                return cached
+            probed_at = _OPTIONAL_BACKEND_NEGATIVE_AT.get(module)
+            if (
+                probed_at is not None
+                and time.monotonic() - probed_at < _OPTIONAL_BACKEND_NEGATIVE_TTL_S
+            ):
+                return None
+            _OPTIONAL_BACKEND_CACHE.pop(module, None)
+            _OPTIONAL_BACKEND_NEGATIVE_AT.pop(module, None)
         try:
             if importlib.util.find_spec(module) is None:
                 resolved = None
@@ -556,6 +573,10 @@ def _optional_backend(module: str) -> Any | None:
         except ImportError, ValueError:
             resolved = None
         _OPTIONAL_BACKEND_CACHE[module] = resolved
+        if resolved is None:
+            _OPTIONAL_BACKEND_NEGATIVE_AT[module] = time.monotonic()
+        else:
+            _OPTIONAL_BACKEND_NEGATIVE_AT.pop(module, None)
         return resolved
 
 

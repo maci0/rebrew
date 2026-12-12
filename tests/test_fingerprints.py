@@ -724,6 +724,28 @@ class TestUnparseablePE:
             thread.join()
         assert probes == ["tlsh_probe_xyz"]
 
+    def test_optional_backend_negative_probe_expires(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A missing backend is re-probed after the negative TTL, not forever."""
+        import rebrew.binary.fingerprints as fingerprints_mod
+
+        name = "tlsh_probe_missing_xyz"
+        monkeypatch.delitem(fingerprints_mod._OPTIONAL_BACKEND_CACHE, name, raising=False)
+        monkeypatch.delitem(fingerprints_mod._OPTIONAL_BACKEND_NEGATIVE_AT, name, raising=False)
+        probes: list[str] = []
+
+        def _missing_find_spec(spec_name: str, package: str | None = None) -> None:
+            probes.append(spec_name)
+
+        monkeypatch.setattr(fingerprints_mod.importlib.util, "find_spec", _missing_find_spec)
+        assert fingerprints_mod._optional_backend(name) is None
+        assert fingerprints_mod._optional_backend(name) is None
+        assert probes == [name]
+        # Expire the negative entry: the next call re-probes.
+        with fingerprints_mod._OPTIONAL_BACKEND_LOCK:
+            fingerprints_mod._OPTIONAL_BACKEND_NEGATIVE_AT[name] = 0.0
+        assert fingerprints_mod._optional_backend(name) is None
+        assert probes == [name, name]
+
     def test_cli_exits_error_with_cause(self, corrupt: Path) -> None:
         result = runner.invoke(
             rebrew.app.main.app, ["binary", "fingerprints", str(corrupt), "--json"]

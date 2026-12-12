@@ -106,6 +106,7 @@ lazy from rebrew.utils import (
     container_backend,
     load_tomllib,
     resolved_path,
+    stat_identity,
     try_parse_int,
 )
 lazy from rebrew.utils import available_cpus as _available_cpus
@@ -139,32 +140,37 @@ def _content_window(value: Any, target: str) -> int:
     return parsed
 
 
-#: Memoized ``ProjectConfig.metadata_dir`` walks, keyed by ``(root, reversed_dir, target)``.
+#: Memoized ``ProjectConfig.metadata_dir`` walks, keyed by ``(root, reversed_dir,
+#: target, candidate-existence tuple)``.
 #: The walk stats every ancestor until ``root`` (measured ~0.6ms per access)
 #: and callers probe it per file throughout a command. Bounded: one pair per
 #: target in practice; a long-lived ops worker clears rather than growing
-#: past imported-snapshot pairs. A store created mid-process is picked up
-#: by the next process. Locked: parallel probes clear-then-store as one
+#: past imported-snapshot pairs. The existence tuple is re-probed per access
+#: (one ``exists()`` per ancestor, no walk), so a store created or removed
+#: mid-process re-resolves instead of pinning the pre-creation directory for
+#: the process life — a long-lived worker would otherwise keep reading and
+#: writing metadata in the wrong project directory after the first store
+#: appears. Locked: parallel probes clear-then-store as one
 #: check-then-act, so an unlocked clear can drop a peer's just-stored entry
 #: (and races the dict itself on free-threaded builds).
-_METADATA_DIR_CACHE: dict[tuple[Path, Path, str], Path] = {}
+_METADATA_DIR_CACHE: dict[tuple[Path, Path, str, tuple[bool, ...]], Path] = {}
 _METADATA_DIR_CACHE_LOCK = threading.Lock()
 
 #: Memoized ``ProjectConfig.capstone_*`` resolves, keyed by the inputs that
 #: determine them. Per-item passes read these properties per function, so
 #: re-deriving them (and re-sniffing the image header) per access is pure
-#: invariant work. Keyed on arch/binary path, not object identity, so
-#: retargeting a config resolves afresh; bounded for long-lived workers.
-#: A replaced image at the same path is picked up only on eviction, as with
-#: the ``metadata_dir`` memo above.
-_CAPSTONE_RESOLVE_CACHE: dict[tuple[str, str, str], int] = {}
+#: invariant work. Keyed on arch/binary path plus the image's stat identity
+#: (``stat_identity``), not object identity, so retargeting a config and
+#: replacing the image at the same path both resolve afresh; bounded for
+#: long-lived workers.
+_CAPSTONE_RESOLVE_CACHE: dict[tuple[Any, ...], int] = {}
 _CAPSTONE_RESOLVE_CACHE_LOCK = threading.Lock()
 _CAPSTONE_RESOLVE_CACHE_MAX = 64
 
 
 def _capstone_const(name: str) -> int:
     """``int(capstone.<name>)``, memoized by constant name."""
-    key = ("", "", name)
+    key = ("", "", name, (0, 0, 0, 0))
     with _CAPSTONE_RESOLVE_CACHE_LOCK:
         cached = _CAPSTONE_RESOLVE_CACHE.get(key)
         if cached is not None:
@@ -432,9 +438,13 @@ class ProjectConfig:
         arch = getattr(self, "arch", "") or ""
         binary = getattr(self, "target_binary", None)
         binary_key = str(binary) if binary is not None else ""
-        # The sniff outcome depends only on (arch, binary path): a warm hit
-        # skips the deferred import, the header open, and the bit folding.
-        key = (arch, binary_key, "mode")
+        # The sniff outcome depends on (arch, binary path, binary identity):
+        # a warm hit skips the deferred import, the header open, and the bit
+        # folding. The stat identity keeps a replaced/rebuilt image at the
+        # same path from serving the prior image's endianness for the
+        # process life (one stat per access, already paid by sibling memos).
+        stamp = stat_identity(Path(binary)) if binary is not None else (0, 0, 0, 0)
+        key = (arch, binary_key, "mode", stamp)
         with _CAPSTONE_RESOLVE_CACHE_LOCK:
             cached = _CAPSTONE_RESOLVE_CACHE.get(key)
             if cached is not None:
@@ -466,7 +476,7 @@ class ProjectConfig:
         path.
         """
         # target_name joins the key: the pgsql branch validates per target.
-        key = (self.root, self.reversed_dir, self.target_name)
+        key = (self.root, self.reversed_dir, self.target_name, self._metadata_candidate_stamp())
         with _METADATA_DIR_CACHE_LOCK:
             cached = _METADATA_DIR_CACHE.get(key)
             if cached is not None:
@@ -481,6 +491,33 @@ class ProjectConfig:
                 _METADATA_DIR_CACHE.clear()
             _METADATA_DIR_CACHE[key] = resolved
             return resolved
+
+    def _metadata_candidate_stamp(self) -> tuple[bool, ...]:
+        """Existence of a store at every directory :meth:`_resolve_metadata_dir` probes.
+
+        The memo key carries this per-access probe, so a store appearing or
+        disappearing mid-process (first ``rebrew init``/``register`` in a
+        long-lived worker, an external ``rm``) changes the key and the walk
+        re-runs, instead of the immortal pre-creation answer routing every
+        later metadata read/write to the wrong directory.
+        """
+        candidates: list[Path] = []
+        candidate = (
+            self.reversed_dir if self.root == self.reversed_dir else self.reversed_dir.parent
+        )
+        while True:
+            candidates.append(candidate)
+            if candidate == candidate.parent:
+                break
+            if self.root is not None:
+                if candidate == self.root:
+                    break
+                if self.root not in candidate.parents:
+                    break
+            candidate = candidate.parent
+        if self.reversed_dir != candidate and self.reversed_dir not in candidates:
+            candidates.insert(0, self.reversed_dir)
+        return tuple(metadata_store(c / METADATA_FILENAME).exists() for c in candidates)
 
     def _resolve_metadata_dir(self) -> Path:
         parent = self.reversed_dir.parent
