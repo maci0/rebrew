@@ -455,6 +455,27 @@ class TestDefinitionFileScan:
         assert "enum.Color" in records
         assert "typedef.uint_alias" in records
 
+    def test_type_records_warn_on_unreadable_definition_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from rebrew.binsync import state
+
+        cfg = self._cfg(tmp_path)
+        real_read = state.read_source_bytes_text
+
+        def flaky(path: Any) -> Any:
+            if Path(path).name == "point.h":
+                raise OSError("simulated unreadable")
+            return real_read(path)
+
+        monkeypatch.setattr(state, "read_source_bytes_text", flaky)
+        with caplog.at_level(logging.WARNING, logger="rebrew.binsync.state"):
+            records = state.type_sync_records(cfg)  # ty: ignore[invalid-argument-type]
+        assert records == {}
+        assert "point.h" in caplog.text and "unreadable" in caplog.text
+
     def test_watch_paths_walk_the_tree_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

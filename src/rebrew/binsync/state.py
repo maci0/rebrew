@@ -2421,7 +2421,13 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
             # would, so collect_struct_definitions reuses this read instead
             # of a second open+decode per file (read_bytes bypasses the memo).
             code_bytes, _text, _enc = read_source_bytes_text(path)
-        except OSError:
+        except OSError as exc:
+            # An unreadable definition file contributes no types, but the
+            # empty block alone reads as "this file defines nothing": warn
+            # (like the extraction failure below and collect_struct_definitions)
+            # so a permission/deleted-mid-scan file is not silently dropped
+            # from the sync projection.
+            log.warning("type definition file unreadable, skipped: %s: %s", path, exc)
             type_blocks[path] = ([], [], [])
             continue
         try:

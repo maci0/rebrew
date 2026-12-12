@@ -6,6 +6,7 @@ and render CMake per-file compile flags without importing Click/Pydantic.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 lazy import os
 lazy import re
@@ -28,6 +29,8 @@ lazy from rebrew.utils import (
     resolved_parent_str,
     resolved_path,
 )
+
+log = logging.getLogger(__name__)
 
 CMAKE_TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
 
@@ -332,7 +335,8 @@ def collect_str(
             for src_str, parent_str, res_src_str in unindexed:
                 try:
                     raw = Path(src_str).read_bytes()
-                except OSError:
+                except OSError as exc:
+                    log.warning("skipping unreadable source %s: %s", src_str, exc)
                     continue
                 if not custom_syntax:
                     if b"ADDRESS:" not in raw:

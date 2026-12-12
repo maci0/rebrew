@@ -510,7 +510,8 @@ def build_graph(
                 # path+mtime memo instead of paying a second full-file read.
                 try:
                     text = read_source_text(cfile)[0]
-                except OSError:
+                except OSError as exc:
+                    log.warning("skipping unreadable source %s: %s", cfile, exc)
                     continue
                 if not custom_syntax:
                     if "ADDRESS:" not in text:
