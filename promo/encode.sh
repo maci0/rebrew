@@ -42,13 +42,31 @@ trap 'rm -f "${staged}"' EXIT INT TERM
 # Reproducibility: ffmpeg's mp4 muxer embeds a wall-clock creation_time
 # in the mvhd/tkhd atoms (and, on some builds, a @timezone tag) unless
 # SOURCE_DATE_EPOCH pins it, so two encodes of the same frames differ
-# byte-for-byte. Default it from the frames' mtime: a clean checkout's
-# git-archive/export time, not encode time. An explicit
-# SOURCE_DATE_EPOCH in the environment wins.
-if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
-  SOURCE_DATE_EPOCH=$(stat -c %Y end-card.png 2>/dev/null || stat -f %m end-card.png 2>/dev/null || printf '0')
-  export SOURCE_DATE_EPOCH
-fi
+# byte-for-byte. Default it to 0 and honour an explicit
+# SOURCE_DATE_EPOCH in the environment; never derive it from file
+# mtimes, which record checkout/copy time (git sets them to checkout
+# time), not source content. Pin locale/timezone for the same reason:
+# an ambient TZ/locale must not leak into the container bytes.
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
+export SOURCE_DATE_EPOCH
+TZ=UTC
+export TZ
+LC_ALL=C
+export LC_ALL
+
+# Encoder version float: libx264/ffmpeg builds differ legitimately
+# (see the validate step below: the contract is probed fields, not
+# bytes), so warn on stdout when the muxer differs from the shipped
+# Lavf60.16.100 (ffmpeg 6.1) instead of silently re-encoding with a
+# different toolchain. A hard pin would refuse every newer distro
+# ffmpeg; the warning keeps the drift visible in build logs.
+ffmpeg_version=$(ffmpeg -hide_banner -version 2>/dev/null | head -n 1 || true)
+case "${ffmpeg_version}" in
+  *"ffmpeg version 6.1"*) ;;
+  *)
+    printf 'WARNING: ffmpeg "%s" differs from the pinned promo toolchain (ffmpeg version 6.1 / Lavf60.16.100); output bytes will differ from the shipped video\n' "${ffmpeg_version}" >&2
+    ;;
+esac
 
 # Colour is declared, not guessed: the Blender renders are sRGB frames, so the
 # encode names bt709 primaries/transfer/matrix and tv range on the frames

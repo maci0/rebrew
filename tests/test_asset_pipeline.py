@@ -1000,6 +1000,21 @@ class TestPromoVideo:
             if "ffmpeg" in line and "rebrew.mp4" in line and '"${staged}"' not in line:
                 raise AssertionError(f"ffmpeg writes the destination directly: {line}")
 
+    def test_encode_pins_reproducible_clock_locale_and_toolchain(self) -> None:
+        # mtime-derived SOURCE_DATE_EPOCH recorded checkout time (git sets
+        # mtimes to checkout time), so two clean encodes differed; the
+        # shipped encode must default to 0, honour an explicit epoch, and
+        # pin TZ/LC_ALL like Makefile build / ci_uv_sync.sh do.
+        script = (PROMO / "encode.sh").read_text(encoding="utf-8")
+        assert "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}" in script
+        assert "stat -c %Y" not in script and "stat -f %m" not in script, (
+            "encode epoch must not derive from file mtimes (checkout time)"
+        )
+        assert "TZ=UTC" in script and "LC_ALL=C" in script
+        # Floating encoder warning: the shipped Lavf60.16.100 (ffmpeg 6.1)
+        # toolchain must be named so a distro bump is visible, not silent.
+        assert "Lavf60.16.100" in script and "ffmpeg version 6.1" in script
+
     def test_encode_refuses_partial_frame_sequence(self, tmp_path: Path) -> None:
         if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
             pytest.skip(
