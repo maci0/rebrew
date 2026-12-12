@@ -523,6 +523,8 @@ def _unpack_archive(archive: Path, destination: Path) -> None:
                     raise UnshareError(f"unsafe image archive path: {member.name}")
                 directories.append((target, member.mode & 0o1777, member.mtime))
             elif member.isfile():
+                if target.exists() and target.is_symlink():
+                    raise UnshareError(f"unsafe image archive path: {member.name}")
                 if target.parent.exists() and target.parent.is_symlink():
                     raise UnshareError(f"unsafe image archive path: {member.name}")
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -547,7 +549,9 @@ def _unpack_archive(archive: Path, destination: Path) -> None:
         # writes, so an image cannot redirect extraction onto the host.
         for member in sorted(links, key=lambda row: row.issym()):
             target = destination / member.name
-            if not target.parent.resolve().is_relative_to(destination):
+            if target.exists() and target.is_symlink():
+                raise UnshareError(f"unsafe image archive path: {member.name}")
+            if not target.parent.resolve().is_relative_to(resolved_destination):
                 raise UnshareError(f"image link parent escapes rootfs: {member.name}")
             target.parent.mkdir(parents=True, exist_ok=True)
             if member.issym():
@@ -558,7 +562,10 @@ def _unpack_archive(archive: Path, destination: Path) -> None:
                 if hardlink.is_absolute() or ".." in hardlink.parts or not hardlink.parts:
                     raise UnshareError(f"unsafe image hard link: {member.name}")
                 original = destination.joinpath(*hardlink.parts)
-                if not original.resolve().is_relative_to(destination) or not original.is_file():
+                if (
+                    not original.resolve().is_relative_to(resolved_destination)
+                    or not original.is_file()
+                ):
                     raise UnshareError(f"unsafe image hard link: {member.name}")
                 os.link(original, target)
     for directory, mode, mtime in reversed(directories):

@@ -411,6 +411,23 @@ class TestUnshareArchive:
             unshare._unpack(archive, rootfs)
         assert not (outside / "payload").exists()
 
+    def test_refuses_file_write_through_preexisting_symlink(self, tmp_path: Path) -> None:
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        victim = outside / "victim"
+        victim.write_bytes(b"ORIGINAL")
+        rootfs = tmp_path / "rootfs"
+        rootfs.mkdir()
+        (rootfs / "payload").symlink_to(victim)
+        archive = tmp_path / "image.tar"
+        with tarfile.open(archive, "w") as out:
+            member = tarfile.TarInfo("payload")
+            member.size = 1
+            out.addfile(member, io.BytesIO(b"x"))
+        with pytest.raises(unshare.UnshareError, match="unsafe"):
+            unshare._unpack(archive, rootfs)
+        assert victim.read_bytes() == b"ORIGINAL"
+
     def test_absolute_links_installed_after_regular_bytes(self, tmp_path: Path) -> None:
         archive = tmp_path / "image.tar"
         with tarfile.open(archive, "w") as out:

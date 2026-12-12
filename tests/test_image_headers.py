@@ -50,6 +50,28 @@ def runtime(monkeypatch):
     return state, calls
 
 
+def test_image_headers_refuse_symlink_parent_escape(runtime, tmp_path):
+    """A symlink member must not redirect a later file write outside the tree."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "victim.h").write_bytes(b"ORIGINAL")
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as tar:
+        info = tarfile.TarInfo("link")
+        info.type = tarfile.SYMTYPE
+        info.linkname = str(outside)
+        tar.addfile(info)
+        data = b"PWNED"
+        info = tarfile.TarInfo("link/victim.h")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    state, _ = runtime
+    state["archive"] = output.getvalue()
+    with ImageHeaders() as images, pytest.raises(ValueError, match="header"):
+        images.get("msvc-6.0")
+    assert (outside / "victim.h").read_bytes() == b"ORIGINAL"
+
+
 def test_image_headers_are_fresh_and_extracted_from_immutable_id(runtime):
     _, calls = runtime
     with ImageHeaders() as images:

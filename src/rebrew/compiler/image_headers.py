@@ -155,7 +155,12 @@ class ImageHeaders:
                     if entry.isdir():
                         if path.parts:
                             directories.add(path.as_posix())
-                            root.joinpath(*path.parts).mkdir(parents=True, exist_ok=True)
+                            dir_target = root.joinpath(*path.parts)
+                            if dir_target.exists() and dir_target.is_symlink():
+                                raise ValueError("unsafe image header path")
+                            dir_target.mkdir(parents=True, exist_ok=True)
+                            if not dir_target.resolve().is_relative_to(root.resolve()):
+                                raise ValueError("unsafe image header path")
                         continue
                     if not entry.isfile() or not path.parts or entry.size > 100_000_000:
                         raise ValueError("unsupported image header entry")
@@ -169,7 +174,16 @@ class ImageHeaders:
                         data = stream.read()
                     manifest[key] = hashlib.sha256(data).hexdigest()
                     destination = root.joinpath(*path.parts)
+                    if destination.exists() and destination.is_symlink():
+                        raise ValueError("unsafe image header path")
+                    if destination.parent.exists() and destination.parent.is_symlink():
+                        raise ValueError("unsafe image header path")
                     destination.parent.mkdir(parents=True, exist_ok=True)
+                    # A hostile image can plant a symlink as a parent via a
+                    # directory member's later alias; resolve before writing
+                    # so the bytes cannot land outside the fresh tree.
+                    if not destination.parent.resolve().is_relative_to(root.resolve()):
+                        raise ValueError("unsafe image header path")
                     destination.write_bytes(data)
         except (OSError, tarfile.TarError) as exc:
             _remove_tree_quietly(root)
