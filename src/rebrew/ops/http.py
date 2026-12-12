@@ -1652,11 +1652,23 @@ class OpsHandler(BaseHTTPRequestHandler):
                     payload["unmeasured_latency_count"] = int(
                         snapshot.get("unmeasured_latency_count", 0)
                     )
+                # Trace export health, like the dashboard: spans lost since
+                # the collector last accepted a batch degrade the probe so
+                # an operator does not read "up" while the traces that
+                # explain failures never leave the process. Draining wins
+                # (readiness already refuses new calls).
+                _losing = telemetry.export_losing()
+                if _losing and not snapshot.get("draining"):
+                    payload["status"] = "degraded"
                 body = msgspec.json.encode(payload)
                 # Draining answers 503, not 200: probes read the status
                 # code, so a 200 would keep routing new calls to a server
-                # already refusing them. Body unchanged for debuggers.
-                self._send(503 if snapshot.get("draining") else 200, body)
+                # already refusing them. Degraded (trace loss) likewise
+                # answers 503. Body unchanged for debuggers.
+                self._send(
+                    503 if snapshot.get("draining") or payload["status"] == "degraded" else 200,
+                    body,
+                )
                 return
             _sorted_per_op = sorted(per_op.items())
             _cumulative: list[int] = []
@@ -1744,7 +1756,11 @@ class OpsHandler(BaseHTTPRequestHandler):
                     )
                     for i, bound in enumerate(LATENCY_BUCKETS_MS)
                 ),
-                f"rebrew_ops_latency_count {snapshot['request_count']}",
+                # Histogram _count must equal the +Inf bucket (measured
+                # samples only), like the dashboard: an unmeasured stand-in
+                # bumps request_count without a bucket, so using it here
+                # makes histogram_quantile read a count above every bucket.
+                f"rebrew_ops_latency_count {_cumulative[-1] if _cumulative else 0}",
                 f"rebrew_ops_latency_sum {_finite_latency_ms(snapshot['latency_ms_total']):.3f}",
                 "# HELP rebrew_ops_per_op_requests_total Requests per op (bounded by the op set).",
                 "# TYPE rebrew_ops_per_op_requests_total counter",

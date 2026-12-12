@@ -10983,3 +10983,105 @@ def test_a_child_without_an_error_line_or_report_is_named_so(tmp_path: Path) -> 
         _child_report("test", tmp_path, 0, "not json", "", outcome_exit=False)
     with pytest.raises(OpsError, match="not an object"):
         _child_report("test", tmp_path, 0, "[]", "", outcome_exit=False)
+
+
+def test_ops_health_degrades_on_trace_loss(tmp_path: Path) -> None:
+    """Current trace loss degrades /health (503), like the dashboard.
+
+    Lifetime dropped/failed counters ride along either way; only loss
+    since the collector last accepted a batch flips status, so a past
+    outage does not keep a recovered server degraded.
+    """
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, TOKEN, 1)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+
+        def _health() -> tuple[int, dict[str, Any]]:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                conn.request("GET", "/health", headers=auth)
+                resp = conn.getresponse()
+                payload: dict[str, Any] = json.loads(resp.read())
+                return resp.status, payload
+            finally:
+                conn.close()
+
+        code, payload = _health()
+        assert code == 200
+        assert payload["status"] == "up"
+        original = telemetry.export_losing
+        try:
+            telemetry.export_losing = lambda: True  # type: ignore[misc]
+            code, payload = _health()
+            assert code == 503
+            assert payload["status"] == "degraded"
+            assert "trace_spans_dropped" in payload
+        finally:
+            telemetry.export_losing = original  # type: ignore[misc]
+        code, payload = _health()
+        assert code == 200
+        assert payload["status"] == "up"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=WAIT_SECONDS)
+
+
+def test_ops_latency_count_matches_inf_bucket_after_unmeasured(
+    tmp_path: Path,
+) -> None:
+    """Histogram _count equals +Inf bucket even with unmeasured samples.
+
+    An unmeasured stand-in bumps request_count without entering buckets;
+    rendering request_count as _count would put it above +Inf and break
+    histogram_quantile. The dashboard already renders measured-only.
+    """
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, TOKEN, 1)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        server.record_request(200, 5.0, "/health")
+        server.record_request(200, float("nan"), "/health")
+        port = server.server_address[1]
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+        try:
+            conn.request("GET", "/metrics", headers=auth)
+            resp = conn.getresponse()
+            text = resp.read().decode()
+            assert resp.status == 200
+        finally:
+            conn.close()
+        count_line = next(
+            line
+            for line in text.splitlines()
+            if line.startswith("rebrew_ops_latency_count ")
+        )
+        inf_line = next(
+            line
+            for line in text.splitlines()
+            if line.startswith('rebrew_ops_latency_bucket{le="+Inf"}')
+        )
+        inf_value = int(inf_line.split(" # ")[0].rsplit(" ", 1)[1])
+        assert int(count_line.rsplit(" ", 1)[1]) == inf_value == 1
+        requests_line = next(
+            line
+            for line in text.splitlines()
+            if line.startswith("rebrew_ops_requests_total ")
+        )
+        assert int(requests_line.rsplit(" ", 1)[1]) == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=WAIT_SECONDS)
