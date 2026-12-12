@@ -1,0 +1,1 @@
+{"targets": {"game": {"functions_checked": 2, "results": [{"module": "game", "va": "0x00401000", "status": "EXACT"}, {"module": "game", "va": "0x00402000", "status": "STUB", "size": 4, "obj_size": 4}]}}}

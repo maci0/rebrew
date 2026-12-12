@@ -50,7 +50,7 @@ def _child_failure_detail(stderr: str) -> str:
     for line in reversed(lines):
         try:
             parsed: Any = json.loads(line)
-        except ValueError:
+        except ValueError, RecursionError:
             continue
         error = parsed.get("error") if isinstance(parsed, dict) else None
         if isinstance(error, dict) and isinstance(error.get("message"), str):
@@ -78,9 +78,12 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
         # as U+FEFF and tomllib rejects it; the file readers strip it.
         blob_text = git_text(root, "cat-file", "blob", sha).lstrip("\ufeff")
         try:
-            raw_doc = rtoml.loads(blob_text)
-        except rtoml.TomlParsingError:
-            raw_doc = tomllib.loads(blob_text)
+            try:
+                raw_doc = rtoml.loads(blob_text)
+            except rtoml.TomlParsingError, RecursionError, OverflowError, ValueError:
+                raw_doc = tomllib.loads(blob_text)
+        except (RecursionError, OverflowError) as exc:
+            raise ValueError(f"{path}: metadata document too deeply nested at {revision}") from exc
         parsed = parse_metadata_doc(
             raw_doc,
             source=path,
@@ -159,7 +162,7 @@ def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
                     measured[key]["status"], 0
                 ):
                     measured[key] = row
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, RecursionError, OverflowError) as exc:
         raise ValueError(f"incomplete checkpoint verification: {exc}") from exc
     return measured
 

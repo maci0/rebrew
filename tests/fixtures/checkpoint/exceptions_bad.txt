@@ -1,0 +1,3 @@
+game 0xZZZ not hex
+game 0x00401000 ok
+game 0x00401000 duplicate

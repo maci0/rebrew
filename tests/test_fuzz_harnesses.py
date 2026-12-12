@@ -32,6 +32,7 @@ if TYPE_CHECKING:  # avoids importing atheris in the ordinary pytest run
     from fuzz_binsync_serial import TestOneInput as _BinsyncSerial
     from fuzz_build_check import TestOneInput as _BuildCheck
     from fuzz_c_ast import TestOneInput as _CAst
+    from fuzz_checkpoint import TestOneInput as _Checkpoint
     from fuzz_coverage_toml import TestOneInput as _CoverageToml
     from fuzz_discover_eh import TestOneInput as _DiscoverEh
     from fuzz_flirt_pat import TestOneInput as _FlirtPat
@@ -77,6 +78,7 @@ else:
     _SkillsFrontmatter = load_harness("fuzz_skills_frontmatter").TestOneInput
     _SplatConfig = load_harness("fuzz_splat_config").TestOneInput
     _VerifyCache = load_harness("fuzz_verify_cache").TestOneInput
+    _Checkpoint = load_harness("fuzz_checkpoint").TestOneInput
     _Xtensa = load_harness("fuzz_xtensa").TestOneInput
 
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -174,6 +176,13 @@ _SEEDS: tuple[tuple[str, Callable[[bytes], object], tuple[str, ...]], ...] = (
         tuple(
             f"verify_cache/{n}"
             for n in sorted(p.name for p in (_FIXTURES / "verify_cache").glob("*.toml"))
+        ),
+    ),
+    (
+        "checkpoint",
+        _Checkpoint,
+        tuple(
+            f"checkpoint/{n}" for n in sorted(p.name for p in (_FIXTURES / "checkpoint").glob("*"))
         ),
     ),
     # xtensa drives structured RELA records through mocks, not a seed
