@@ -3917,6 +3917,14 @@ class TestCiPins:
             # pr-check accepts without moving a shipped byte, so dist/ must
             # rebuild rather than re-verify under the new comparator.
             "tools/public_surface.py",
+            # ruff_runnable.py is the `make check` probe that decides
+            # whether the ruff hooks run or skip: an edit there changes
+            # which gates accept a tree without moving a shipped byte.
+            "tools/ruff_runnable.py",
+            # dependabot.yml names the action/pre-commit pin refresh
+            # cadence CI verifies; an edit there changes what the
+            # toolchain-sync and lint jobs accept.
+            ".github/dependabot.yml",
             # bin_util / html_validate build the test binaries and run the
             # W3C validator; the dispatch schema ships in the wheel, so an
             # edit to any of them changes what the gates accept or ship.
