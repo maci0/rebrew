@@ -3456,7 +3456,11 @@ class TestCiPins:
         assert "-fsanitize=address,undefined" in recipe
         assert "-fno-sanitize-recover=all" in recipe
         assert "unshare_runner.c" in recipe
-        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        # find -> list file, then sort the file: the piped form took
+        # sort's exit status (POSIX sh has no pipefail), so a failing
+        # find read as an empty C set and the gate passed on nothing.
+        assert "find src -name '*.c' -print > \"$$tmp/c.list\"" in recipe
+        assert 'set -- $$(LC_ALL=C sort "$$tmp/c.list")' in recipe
         assert " -c " in recipe
         # The shipped helper (compiler/unshare.py) builds with fortify,
         # stack protector, PIE, full RELRO, noexecstack, and CET; the
@@ -3847,6 +3851,14 @@ class TestCiPins:
             "tests/biome-html.jsonc",
             "tests/fixtures/dispatch/rebrew.schema.json",
             ".shellcheckrc",
+            # .yamllint.yml (yamllint-config hook) and .clang-format/.clang-tidy
+            # (clang-config hook, clang-format/tidy-check in `make all`) are
+            # gate rule sets like .shellcheckrc: an edit there changes what
+            # pr-check accepts without moving a shipped byte, so dist/ must
+            # rebuild rather than re-verify under the old rules.
+            ".yamllint.yml",
+            ".clang-format",
+            ".clang-tidy",
         ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
 
@@ -7901,7 +7913,10 @@ unshare() {
         # changes object bytes under one SOURCE_DATE_EPOCH.
         assert "-fno-ident" in recipe
         assert "-Wdate-time" in recipe
-        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        # find -> list file first: the piped form took sort's status, so
+        # a failing find passed as an empty set (no pipefail in sh).
+        assert "find src -name '*.c' -print > \"$$tmp/c.list\"" in recipe
+        assert 'set -- $$(LC_ALL=C sort "$$tmp/c.list")' in recipe
         shipped = _shipped_c_names()
         assert shipped, "no shipped C source under src/"
         # No file the wheel ships is named by hand: a second hard-coded
@@ -7946,7 +7961,11 @@ unshare() {
             # would pay each twice on exactly that edit.
             assert target not in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
-            assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
+            # find -> list file first: piped into sort it reported
+            # sort's status (no pipefail in sh), so a failing find
+            # passed as an empty set.
+            assert "find src -name '*.c' -print > \"$$tmp/c.list\"" in recipe, target
+            assert 'set -- $$(LC_ALL=C sort "$$tmp/c.list")' in recipe, target
             # Both C gates scrub the ambient compiler/cache env like every
             # sibling compile gate: an inherited CPATH/CFLAGS/CC wrapper
             # must not be able to change the verdict under one pin.
@@ -8231,7 +8250,8 @@ unshare() {
         assert "no file/line" in shipped_src and "no function names" in shipped_src
         assert "pkg-config --cflags --libs json-c" in recipe
         assert "unshare_runner.c" in recipe
-        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        assert "find src -name '*.c' -print > \"$$tmp/c.list\"" in recipe
+        assert 'set -- $$(LC_ALL=C sort "$$tmp/c.list")' in recipe
         assert "-c" in recipe
         assert '-o "$$tmp/runner"' in recipe
         assert "env -u CPATH" in recipe

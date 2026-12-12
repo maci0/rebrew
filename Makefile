@@ -164,7 +164,7 @@ ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check d
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/public_surface.py tools/ruff_runnable.py tests/bin_util.py tests/html_validate.py tests/biome-html.jsonc tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .github/dependabot.yml .pre-commit-config.yaml \
+	.python-version .bun-version biome.json rust-toolchain.toml tools/__init__.py tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/smoke_wheel_install.py tools/gen_dispatch_schema.py tools/render_skills.py tools/sync_decomp_flags.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh tools/ci_install_biome.sh tools/ci_install_bun.sh tools/ci_clone_resembl.sh tools/check_shell_syntax.py tools/coverage_shards.py tools/check_idempotency.py tools/check_layering.py tools/detect_cycles.py tools/gen_fixtures.py tools/release_check.py tools/require_extras.py tools/validate_skill_commands.py tools/public_surface.py tools/ruff_runnable.py tests/bin_util.py tests/html_validate.py tests/biome-html.jsonc tests/fixtures/dispatch/rebrew.schema.json tools/c_compile_cost.py tools/c-compile-baseline/src/rebrew/compiler/unshare_runner.c .shellcheckrc .yamllint.yml .clang-format .clang-tidy .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .github/dependabot.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -1781,7 +1781,9 @@ biome-format-check:
 clang-format-check:
 	@set -eu; \
 	if command -v clang-format >/dev/null 2>&1; then \
-	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  find src -name '*.c' -print > "$$tmp/c.list"; \
+	  set -- $$(LC_ALL=C sort "$$tmp/c.list"); \
 	  [ "$$#" -gt 0 ]; \
 	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
@@ -1799,7 +1801,9 @@ clang-format-check:
 clang-tidy-check:
 	@set -eu; \
 	if command -v clang-tidy >/dev/null 2>&1; then \
-	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  find src -name '*.c' -print > "$$tmp/c.list"; \
+	  set -- $$(LC_ALL=C sort "$$tmp/c.list"); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
@@ -1957,9 +1961,10 @@ c-unoptimized-check:
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
-	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
-	  [ "$$#" -gt 0 ]; \
 	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  find src -name '*.c' -print > "$$tmp/c.list"; \
+	  set -- $$(LC_ALL=C sort "$$tmp/c.list"); \
+	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    echo "cc -O0 (unoptimized): $$c_src"; \
 	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
@@ -2002,7 +2007,8 @@ c-optimized-check:
 	    && pkg-config --exists json-c; then \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$$tmp"' EXIT; \
-	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  find src -name '*.c' -print > "$$tmp/c.list"; \
+	  set -- $$(LC_ALL=C sort "$$tmp/c.list"); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    echo "cc -O2 (optimized, shipped flags): $$c_src"; \
@@ -2062,7 +2068,8 @@ c-sanitizer-check:
 	    && pkg-config --exists json-c; then \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$$tmp"' EXIT; \
-	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  find src -name '*.c' -print > "$$tmp/c.list"; \
+	  set -- $$(LC_ALL=C sort "$$tmp/c.list"); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    echo "gcc -O1 (sanitizer): $$c_src"; \
