@@ -257,3 +257,45 @@ class TestSandboxLifecycle:
         )
         sandbox = Path(r.stdout.strip())
         assert not sandbox.exists()
+
+    def test_cleanup_rearms_atexit_hook(self, monkeypatch) -> None:
+        """A direct _cleanup_sandboxes call must not strand later sandboxes.
+
+        The once-guard stayed set after a manual cleanup, so the next
+        sandbox registered no exit hook and survived process exit.
+        """
+        import rebrew.compiler.dosbox as dosbox
+
+        registered: list = []
+        monkeypatch.setattr(
+            "rebrew.compiler.dosbox.atexit.register", lambda fn, *a: registered.append(fn)
+        )
+        monkeypatch.setattr(dosbox, "_SANDBOX_ATEXIT_REGISTERED", False)
+        monkeypatch.setattr(dosbox, "_SANDBOXES", [])
+        monkeypatch.setattr(dosbox, "_SANDBOX_BY_PREFIX", {})
+        first = make_sandbox_dir("rebrew-test-rearm-")
+        dosbox._cleanup_sandboxes()
+        assert not first.exists()
+        second = make_sandbox_dir("rebrew-test-rearm2-")
+        assert len(registered) == 2
+        dosbox._cleanup_sandboxes()
+        assert not second.exists()
+
+    def test_untrack_sandbox_drops_registries_without_deleting(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        """Out-of-band deletes untrack, so swept paths do not linger to exit."""
+        import rebrew.compiler.dosbox as dosbox
+        from rebrew.compiler.dosbox import untrack_sandbox
+
+        monkeypatch.setattr(dosbox, "_SANDBOXES", [])
+        monkeypatch.setattr(dosbox, "_SANDBOX_BY_PREFIX", {})
+        target = tmp_path / "delphi16-swept"
+        target.mkdir()
+        dosbox._SANDBOXES.append(target)
+        dosbox._SANDBOX_BY_PREFIX[("delphi16-", 7)] = target
+        untrack_sandbox(target)
+        assert target.exists()
+        assert dosbox._SANDBOXES == []
+        assert dosbox._SANDBOX_BY_PREFIX == {}
+        assert target.resolve() not in dosbox.tracked_sandbox_paths()

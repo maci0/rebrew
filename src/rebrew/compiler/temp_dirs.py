@@ -100,13 +100,19 @@ _TEMP_DIR_PREFIXES: tuple[str, ...] = (
 )
 
 _TEMP_SWEEP_LOCK = threading.Lock()
-#: Bases already swept once by this process.  A long-lived worker visiting
-#: many project roots can name unbounded distinct bases (one ``.cache`` per
-#: checkout), so the registry is capped: evicting the oldest only costs that
-#: base a re-walk on its next use, never a missed sweep.  Insertion order is
-#: the eviction order (dict preserves it); membership stays O(1).
+#: Bases already swept by this process, with the sweep time.  A long-lived
+#: worker visiting many project roots can name unbounded distinct bases
+#: (one ``.cache`` per checkout), so the registry is capped: evicting the
+#: oldest only costs that base a re-walk on its next use.  Insertion order
+#: is the eviction order (dict preserves it); membership stays O(1).
+#: A claimed base is re-swept once this long has passed: sandboxes a peer
+#: process strands after our first sweep (SIGKILL mid-batch) otherwise
+#: accumulate in a long-lived worker until it exits, however often it
+#: compiles.  An hour bounds the re-walk cost (one ``iterdir`` plus
+#: stat-per-entry per base per hour) far below the 24h staleness threshold.
+_TEMP_SWEEP_INTERVAL_S = 3600.0
 _TEMP_SWEPT_BASES_MAX = 32
-_temp_swept_bases: dict[Path, None] = {}
+_temp_swept_bases: dict[Path, float] = {}
 
 
 def _newest_mtime(root: Path) -> float | None:
@@ -213,6 +219,15 @@ def sweep_stale_temp_dirs(
         # transiently unreadable (or not yet created) base would never be
         # retried and its abandoned sandboxes would accumulate silently.
         raise OSError(f"stale temp-dir sweep could not list {base}: {exc}") from exc
+    # Bases this process still owns (dosbox-tracked) are never swept, however
+    # idle their mtimes: the hourly re-sweep must not remove a live batch's
+    # base mid-run. A peer's orphan is not tracked here and is reclaimed.
+    try:
+        from rebrew.compiler.dosbox import tracked_sandbox_paths
+
+        _live_tracked = tracked_sandbox_paths()
+    except Exception:
+        _live_tracked = frozenset()
     for entry in entries:
         if not entry.name.startswith(prefixes) or entry.is_symlink():
             continue
@@ -221,6 +236,12 @@ def sweep_stale_temp_dirs(
                 continue
             touched = _newest_mtime(entry)
         except OSError:
+            continue
+        try:
+            _resolved_entry = entry.resolve()
+        except OSError:
+            _resolved_entry = entry
+        if _resolved_entry in _live_tracked:
             continue
         # A future timestamp leaves the true age unknown. The extra tolerance
         # after age_s protects live sandboxes from forward clock steps.
@@ -242,6 +263,12 @@ def sweep_stale_temp_dirs(
                             continue
                         directory.chmod(mode_uid.st_mode | 0o700)
             remove_tree(entry)
+            # A swept entry may be a dosbox-tracked sandbox base (its
+            # ``delphi16-`` prefix is in the sweep table): drop it from the
+            # dosbox registries, or the dead path is retained until exit.
+            from rebrew.compiler.dosbox import untrack_sandbox
+
+            untrack_sandbox(entry)
         except OSError as exc:
             # Busy mount or a peer recreated it: leave it for the next run
             # instead of failing the compile. WARNING, not DEBUG: an
@@ -256,17 +283,20 @@ def sweep_stale_temp_dirs(
 
 
 def _sweep_base_once(base: Path) -> None:
-    """Sweep *base* of abandoned sandboxes, the first time this process uses it.
+    """Sweep *base* of abandoned sandboxes, at most once an hour per process.
 
     Every compile asks for a workdir, so an unguarded sweep would re-walk the
     base (and re-``stat`` every leftover in it) once per compile.  The lock is
     held across the walk, not just the claim, so a second thread waits instead
     of creating its sandbox in a base this thread is still removing entries
-    from.  Concurrent processes each sweep once, and the losers simply find the
-    dir already gone.
+    from.  Concurrent processes each sweep at most hourly, and the losers
+    simply find the dir already gone.  The hourly re-arm bounds sandboxes a
+    peer strands after our first sweep; without it a long-lived worker never
+    reclaims them (see :data:`_TEMP_SWEEP_INTERVAL_S`).
     """
     with _TEMP_SWEEP_LOCK:
-        if base in _temp_swept_bases:
+        swept_at = _temp_swept_bases.get(base)
+        if swept_at is not None and time.monotonic() - swept_at < _TEMP_SWEEP_INTERVAL_S:
             return
         try:
             sweep_stale_temp_dirs(base)
@@ -280,7 +310,9 @@ def _sweep_base_once(base: Path) -> None:
             return
         # Claimed only after the walk, so a peer thread that arrives mid-sweep
         # still waits for this one instead of walking the base in parallel.
-        _temp_swept_bases[base] = None
+        # Re-insert on re-sweep so eviction stays oldest-first.
+        _temp_swept_bases.pop(base, None)
+        _temp_swept_bases[base] = time.monotonic()
         while len(_temp_swept_bases) > _TEMP_SWEPT_BASES_MAX:
             del _temp_swept_bases[next(iter(_temp_swept_bases))]
 

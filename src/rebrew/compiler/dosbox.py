@@ -180,6 +180,45 @@ def make_sandbox_dir(prefix: str) -> Path:
     return existing
 
 
+def tracked_sandbox_paths() -> frozenset[Path]:
+    """Snapshot of live tracked sandbox bases, resolved where possible.
+
+    ``temp_dirs.sweep_stale_temp_dirs`` consults this so an hourly re-sweep
+    in a long-lived worker never removes a base this process still owns,
+    however idle its mtimes have gone.
+    """
+    with _SANDBOX_LOCK:
+        paths = set(_SANDBOXES) | set(_SANDBOX_BY_PREFIX.values())
+    resolved_paths: set[Path] = set()
+    for path in paths:
+        try:
+            resolved_paths.add(path.resolve())
+        except OSError:
+            resolved_paths.add(path)
+    return frozenset(resolved_paths)
+
+
+def untrack_sandbox(path: Path) -> None:
+    """Drop *path* from the registries without deleting it.
+
+    Pair with an out-of-band delete (see ``delphi16._discard_sandbox``):
+    without it the swept path stays in the atexit list and the per-thread
+    map for the process lifetime, one dead entry per swept build in a
+    long-lived worker.
+    """
+    with _SANDBOX_LOCK:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        stale_prefixes = [
+            p for p, s in _SANDBOX_BY_PREFIX.items() if s == path or s.resolve() == resolved
+        ]
+        for p in stale_prefixes:
+            _SANDBOX_BY_PREFIX.pop(p, None)
+        _untrack_sandbox(path)
+
+
 def release_sandbox(path: Path) -> None:
     """Remove a sandbox previously returned by :func:`make_sandbox_dir`.
 
@@ -199,7 +238,12 @@ def release_sandbox(path: Path) -> None:
 
 def _cleanup_sandboxes() -> None:
     """atexit: remove every sandbox created by :func:`make_sandbox_dir`."""
+    global _SANDBOX_ATEXIT_REGISTERED
     with _SANDBOX_LOCK:
+        # A test or embedder invoking this directly must not strand later
+        # sandboxes without an exit hook: re-arm so the next creation
+        # re-registers (see make_sandbox_dir's once-guard).
+        _SANDBOX_ATEXIT_REGISTERED = False
         dirs = list(_SANDBOXES)
         _SANDBOXES.clear()
         _SANDBOX_BY_PREFIX.clear()
@@ -221,4 +265,6 @@ __all__ = [
     "make_sandbox_dir",
     "read_uppercase",
     "release_sandbox",
+    "tracked_sandbox_paths",
+    "untrack_sandbox",
 ]

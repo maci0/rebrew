@@ -3589,6 +3589,49 @@ class TestSweepStaleTempDirs:
             shutil.rmtree(first, ignore_errors=True)
             shutil.rmtree(second, ignore_errors=True)
 
+    def test_base_re_swept_after_interval(self, tmp_path: Path, monkeypatch) -> None:
+        """Sandboxes stranded by a killed peer after the first sweep are reclaimed.
+
+        Sweep-once-per-process left a long-lived worker blind to orphans a
+        peer stranded mid-batch; the hourly re-arm sweeps again while a
+        fresh claim still suppresses the walk.
+        """
+        import time as _time
+
+        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", {})
+        base = tmp_path / "rebrew" / "tmp"
+        base.mkdir(parents=True)
+        temp_dirs._sweep_base_once(base)
+        lost = base / "rebrew_batch_lost"
+        lost.mkdir()
+        (lost / "main.c").write_text("x", encoding="utf-8")
+        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
+        temp_dirs._sweep_base_once(base)
+        assert lost.exists(), "fresh claim suppresses the re-walk"
+        with temp_dirs._TEMP_SWEEP_LOCK:
+            temp_dirs._temp_swept_bases[base] = (
+                _time.monotonic() - temp_dirs._TEMP_SWEEP_INTERVAL_S - 1
+            )
+        temp_dirs._sweep_base_once(base)
+        assert not lost.exists()
+
+    def test_tracked_sandbox_base_is_never_swept(self, tmp_path: Path, monkeypatch) -> None:
+        """A dosbox-tracked base this process owns survives the hourly re-sweep."""
+        import rebrew.compiler.dosbox as dosbox
+
+        monkeypatch.setattr(dosbox, "_SANDBOXES", [])
+        monkeypatch.setattr(dosbox, "_SANDBOX_BY_PREFIX", {})
+        tracked = tmp_path / "delphi16-live"
+        tracked.mkdir()
+        (tracked / "f").write_text("x", encoding="utf-8")
+        self._age(tracked, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
+        dosbox._SANDBOXES.append(tracked)
+        try:
+            assert temp_dirs.sweep_stale_temp_dirs(tmp_path) == []
+            assert tracked.exists()
+        finally:
+            dosbox._SANDBOXES.clear()
+
     def test_second_thread_waits_for_the_walk(self, tmp_path: Path, monkeypatch) -> None:
         """The base is claimed only after the walk, so a peer waits for it.
 

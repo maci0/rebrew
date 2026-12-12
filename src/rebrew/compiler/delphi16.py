@@ -10,7 +10,11 @@ lazy import tempfile
 lazy from collections.abc import Sequence
 
 from rebrew.errors import RebrewError
-lazy from rebrew.compiler.dosbox import make_sandbox_dir, read_uppercase
+lazy from rebrew.compiler.dosbox import (
+    make_sandbox_dir,
+    read_uppercase,
+    untrack_sandbox,
+)
 lazy from rebrew.compiler.toolchain import ToolchainError, get_toolchain, run_toolchain
 lazy from rebrew.utils import fold_ident
 
@@ -68,6 +72,11 @@ def _stage_unit_sources(source: Path, sandbox: Path) -> None:
 
 def _discard_sandbox(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
+    if not path.exists():
+        # A swept build dir is a subdir of a dosbox-tracked base, never the
+        # tracked path itself; untracking is a no-op for such paths but
+        # keeps the registries honest if a tracked base is ever discarded.
+        untrack_sandbox(path)
 
 
 #: Reused-base subdirectories kept between successful :func:`compile_ne`
