@@ -70,7 +70,7 @@ dependencies = [
     "tree-sitter>=0.27.0,<1",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
     "tree-sitter-c>=0.24.2,<1",  # C grammar for tree-sitter
     "typer>=0.29.3,<1",  # CLI framework (every main_entry); floor tracks lock
-    "brotli>=1.2.1,<2",
+    "brotli>=1.2.1,<2",  # dashboard/report .br precompression (compression.py, coverage/dashboard.py)
 ]
 
 [project.optional-dependencies]
@@ -88,7 +88,7 @@ binsync = [
     "declib>=4.5.0,<5",
 ]
 pgsql = [
-    "psycopg>=3.3.9,<4",
+    "psycopg>=3.3.9,<4",  # PostgreSQL metadata backend (metadata/pgsql.py); needs system libpq (see README)
 ]
 
 [project.scripts]
@@ -98,6 +98,7 @@ rebrew = "rebrew.app.main:main"
 [project.urls]
 Homepage = "https://github.com/maci0/rebrew"
 Repository = "https://github.com/maci0/rebrew"
+Documentation = "https://github.com/maci0/rebrew/blob/main/docs/README.md"
 Issues = "https://github.com/maci0/rebrew/issues"
 Changelog = "https://github.com/maci0/rebrew/blob/main/CHANGELOG.md"
 Security = "https://github.com/maci0/rebrew/blob/main/SECURITY.md"
