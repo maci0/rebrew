@@ -116,25 +116,43 @@ def _warnings_for(
     return warnings
 
 
-def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
+def diagnose_source(
+    cfg: ProjectConfig,
+    source: Path,
+    *,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    preset_table: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any]:
     """The full resolution trace + validation for one source file.
 
     Walks every function annotation in *source* (metadata merged), resolves
     each through the shared fallback chain, and validates the declarations.
-    A file with no annotations still reports the project-default chain."""
+    A file with no annotations still reports the project-default chain.
+
+    A batch caller diagnosing a whole page passes one read-only snapshot of
+    both stores (*function_entries* / *data_entries*, ``deepcopy=False``) and
+    the preset table, so the walk fingerprints each store once instead of
+    once per source; omitted arguments are read here as before."""
     from rebrew.buildsys.check import target_file_pin
     from rebrew.compiler.overrides import resolve_overrides_steps
     from rebrew.compiler.toolchain import TOOLCHAINS
     from rebrew.metadata.functions import all_library_presets
 
     annos = read_source_bindings(
-        source, metadata_dir=cfg.metadata_dir, project_root=getattr(cfg, "root", None)
+        source,
+        metadata_dir=cfg.metadata_dir,
+        project_root=getattr(cfg, "root", None),
+        function_entries=function_entries,
+        data_entries=data_entries,
     )
     # The CMake per-file pin, as `rebrew test` reads it (`verify/test.py`
     # `_cmake_pin_for`): it fills in what the metadata leaves unset.
     pin_toolchain, pin_cflags = target_file_pin(source, cfg)
-    # One registry load for every function in this source (not once per VA).
-    preset_table = all_library_presets()
+    # One registry load for every function in this source (not once per VA);
+    # a batch caller shares one table across the page.
+    if preset_table is None:
+        preset_table = all_library_presets()
     known_toolchains = ", ".join(sorted(TOOLCHAINS))
 
     # Same (module, toolchain, cflags) share one parent-walk result; a multi-
@@ -276,8 +294,25 @@ def main(
         paged = paged[:limit_val]
     truncated = page_truncated(total, offset_val, len(paged))
     # Diagnose only the page: a directory walk can name thousands of sources,
-    # and each one re-reads bindings and library overrides.
-    results = [diagnose_source(cfg, src) for src in paged]
+    # and each one re-reads bindings and library overrides. One read-only
+    # snapshot of both stores (and the preset table) serves the whole page,
+    # so the walk fingerprints each store once, not once per source.
+    from rebrew.metadata.data import load_data_metadata
+    from rebrew.metadata.functions import all_library_presets, load_metadata
+
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    preset_table = all_library_presets()
+    results = [
+        diagnose_source(
+            cfg,
+            src,
+            function_entries=function_entries,
+            data_entries=data_entries,
+            preset_table=preset_table,
+        )
+        for src in paged
+    ]
     if json_output:
         json_print(
             {

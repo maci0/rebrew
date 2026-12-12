@@ -867,10 +867,13 @@ class Dashboard:
         dedicated endpoints after the first paint.  The nested reads share one
         pinned snapshot.
         """
-        # Every member, whichever branch built it: a failure's key is a target
-        # name from the project file.  The route scrubs once, in `_json`.
-        scrubbed: dict[str, Any] = _scrub_invisible(self._bootstrap_payload())
-        return scrubbed
+        # Only the failures member needs scrubbing here (its keys are target
+        # names from the project file); the route scrubs the whole payload
+        # once in `_json`, so scrubbing the first page twice is pure waste.
+        payload = self._bootstrap_payload()
+        if failures := payload.get("failures"):
+            payload["failures"] = _scrub_invisible(failures)
+        return payload
 
     def _bootstrap_payload(self) -> dict[str, Any]:
         """Build the bootstrap payload before response sanitization."""

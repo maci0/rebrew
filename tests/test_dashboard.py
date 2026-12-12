@@ -6403,7 +6403,9 @@ class TestInvisibleControlScrub:
         status, _, body = dashboard.handle("GET", "/api/bootstrap", {})
         assert status == 200
         assert passes == 1
-        assert body == json.dumps(direct, separators=(",", ":"))
+        # bootstrap() scrubs only failures now; the route scrubs the rest.
+        # Compare against the fully-scrubbed direct payload.
+        assert body == json.dumps(scrub(direct), separators=(",", ":"))
         assert direct["failures"] == {"bad": "unreadable"}
 
 
