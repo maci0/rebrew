@@ -580,7 +580,10 @@ repos:
       # .clang-format/.clang-tidy under src/ match too: clang-format
       # resolves the nearest style file upward per source, so a nested
       # style judges its subtree in CI while the root-only pattern
-      # triggered no hook.
+      # triggered no hook. Nested .clang-tidy matches too: clang-tidy
+      # resolves the nearest .clang-tidy upward per source (the
+      # `.*\.(clang-format|clang-tidy)` arm needs a basename before the
+      # dot, so `src/sub/.clang-tidy` alone matched nothing).
       - id: clang-config
         name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
@@ -597,7 +600,7 @@ repos:
         # pin-only bump changes their verdicts tree-wide while touching
         # no C source, style file or recipe -- without it the bump
         # passed locally and only CI's apt install + lint caught it.
-        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$
+        files: ^(Makefile|\.clang-format|\.clang-tidy|tools/ci_apt_install\.sh|src/.*\.(c|h)|src/.*\.(clang-format|clang-tidy)|src/(.*/)?\.clang-tidy|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$
 
       - id: validate-skill-commands
         name: Validate SKILL.md command lines

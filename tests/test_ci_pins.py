@@ -7391,6 +7391,7 @@ unshare() {
             r"^(Makefile|\.clang-format|\.clang-tidy"
             r"|tools/ci_apt_install\.sh|src/.*\.(c|h)"
             r"|src/.*\.(clang-format|clang-tidy)"
+            r"|src/(.*/)?\.clang-tidy"
             r"|src/rebrew/compiler/unshare\.py|tools/c_compile_cost\.py"
             r"|tools/c-compile-baseline/.*\.(c|h|clang-format|clang-tidy))$"
         ), hook["files"]
@@ -7427,6 +7428,7 @@ unshare() {
         # no hook.
         assert re.match(tool_pat, "src/rebrew/compiler/.clang-format")
         assert re.match(tool_pat, "src/sub/.clang-tidy")
+        assert re.match(tool_pat, "src/rebrew/compiler/.clang-tidy")
         # Baseline style files match too: clang-format resolves the
         # nearest .clang-format upward per baseline copy, so a nested
         # style beside a baseline copy judges it in CI while a
