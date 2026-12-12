@@ -39,10 +39,12 @@ from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
     iat_slot_vas,
-    va_to_file_offset,
 )
 lazy from rebrew.formats.binary_loader import (
     capstone_handle as capstone_handle,
+)
+lazy from rebrew.formats.binary_loader import (
+    va_to_file_offset as va_to_file_offset,
 )
 lazy from rebrew.formats.binary_model import (
     BinaryInfo,
@@ -587,16 +589,20 @@ def extract_bytes(info: BinaryInfo, va: int, size: int) -> bytes:
     if size <= 0:
         return b""
     data = info.data
-    offset = va_to_file_offset(info, va)
-    if offset < 0 or offset >= len(data):
-        return b""
-    avail = len(data) - offset
-    # Same containment rule as va_to_file_offset: a section with virtual
-    # size 0 maps its raw size, and must still clamp to it.
+    # One section_at_va lookup serves both the offset and the raw clamp;
+    # va_to_file_offset repeats it (lock + index + bisect per call), and
+    # this runs once per function/disasm window over whole images.
     section = section_at_va(info, va)
     if section is not None:
-        avail = max(0, section.raw_size - (va - section.va))
-    return data[offset : offset + min(size, avail)]
+        offset = section.file_offset + (va - section.va)
+        avail = section.raw_size - (va - section.va)
+    else:
+        # Same .text fallback as va_to_file_offset when no section holds va.
+        offset = va - info.text_va + info.text_raw_offset
+        avail = len(data) - offset
+    if offset < 0 or offset >= len(data):
+        return b""
+    return data[offset : offset + min(size, max(avail, 0))]
 
 
 def section_range(info: BinaryInfo, name: str) -> tuple[int, int] | None:

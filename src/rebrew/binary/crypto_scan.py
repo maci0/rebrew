@@ -257,10 +257,42 @@ _NAME_MATCHERS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
     for group, pattern in _NAME_PATTERNS
 )
 
+#: One literal every matching name must contain, per pattern: the whole
+#: pattern for a substring test, the first non-empty ``*``-segment for a
+#: glob.  A name holding none of them matches no pattern, so its 18
+#: fullmatches collapse to this one scan; a name holding one still runs
+#: the regexes in order, which stay the authority (newline, anchoring).
+#: ``None`` when some pattern needs no literal (``*`` / empty) — then
+#: the filter would skip real hits and stays disabled.
+_ANY_LITERAL_RE: re.Pattern[str] | None = (
+    re.compile(
+        "|".join(
+            re.escape(
+                pattern.lower()
+                if "*" not in pattern
+                else next(seg for seg in pattern.lower().split("*") if seg)
+            )
+            for _group, pattern in _NAME_PATTERNS
+        )
+    )
+    if all(
+        pattern.lower()
+        if "*" not in pattern
+        else next((s for s in pattern.lower().split("*") if s), "")
+        for _group, pattern in _NAME_PATTERNS
+    )
+    else None
+)
+
 
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
     lowered = name.lower()
+    # No necessary literal present: no pattern can match, so skip all
+    # fullmatches.  The converse is not claimed — the loop below
+    # re-checks through the regexes in order.
+    if _ANY_LITERAL_RE is not None and _ANY_LITERAL_RE.search(lowered) is None:
+        return None
     for group, pattern, regex in _NAME_MATCHERS:
         if regex.fullmatch(lowered):
             return group, pattern
