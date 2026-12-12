@@ -935,3 +935,82 @@ def test_pure_reports_are_read_only_in_schema(schema_document: dict) -> None:
     assert commands["build cmake-sources"]["effects"] == "non_idempotent"
     # source graph writes with --output and has no output --fields selector.
     assert commands["source graph"]["effects"] == "non_idempotent"
+
+
+def test_schema_unknown_path_error_follows_declared_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``schema`` prints JSON, so its errors are JSON unless ``-o text``.
+
+    The bare ``error:`` prose named neither the invocation nor where help
+    lives; text keeps the usage lines every other text usage error has.
+    """
+    clean = _invoke(["schema", "no-such-command-xyz"], tmp_path, monkeypatch)
+    assert clean.exit_code == 2
+    assert not clean.stdout
+    assert clean.stderr.strip().startswith('{"error":')
+    assert '"kind":"usage"' in clean.stderr
+
+    text = _invoke(["-o", "text", "schema", "no-such-command-xyz"], tmp_path, monkeypatch)
+    assert text.exit_code == 2
+    assert not text.stdout
+    assert text.stderr.startswith("Usage: rebrew schema")
+    assert "Try 'rebrew schema --help' for help." in text.stderr
+    assert "no command matches 'no-such-command-xyz'" in text.stderr
+
+
+def test_subgroup_help_verb_mirrors_root_help(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``rebrew binary help functions`` shows the leaf help, like the root verb."""
+    leaf = _invoke(["binary", "help", "functions"], tmp_path, monkeypatch)
+    assert leaf.exit_code == 0, leaf.output
+    assert "binary functions [OPTIONS]" in " ".join(leaf.stdout.split())
+
+    group = _invoke(["binary", "help"], tmp_path, monkeypatch)
+    assert group.exit_code == 0, group.output
+    assert "binary [OPTIONS] COMMAND" in " ".join(group.stdout.split())
+
+    unknown = _invoke(["binary", "help", "nosuch"], tmp_path, monkeypatch)
+    assert unknown.exit_code == 2
+    assert "No such command 'nosuch'" in unknown.stderr
+
+    json_unknown = _invoke(["-o", "json", "binary", "help", "nosuch"], tmp_path, monkeypatch)
+    assert json_unknown.exit_code == 2
+    assert json_unknown.stderr.strip().startswith('{"error":')
+
+
+def test_fast_dispatch_log_lines_use_cli_formatter(tmp_path: Path) -> None:
+    """Fast-path log lines carry timestamp/level/logger name.
+
+    Regression: ``status --json`` warned through logging's bare
+    ``lastResort`` handler while ``-o json`` used the formatted handler
+    from ``configure_logging``.
+    """
+    import os
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "game"\n\n'
+        '[targets.game]\nbinary = "game.exe"\nmodule = "GAME"\n'
+        'reversed_dir = "missing-src"\narch = "x86_32"\n',
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["REBREW_LOG_LEVEL"] = "DEBUG"
+    result = subprocess.run(
+        [sys.executable, "-m", "rebrew.app.main", "status", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    json.loads(result.stdout)
+    line = next(
+        (text for text in result.stderr.splitlines() if "skipping unreadable" in text),
+        "",
+    )
+    assert " WARNING rebrew.source.discovery: " in line, result.stderr
+    assert " UTC " in line, result.stderr

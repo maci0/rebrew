@@ -50,6 +50,37 @@ def main(
     from rebrew.cli import error_exit, json_mode_active, json_print
     from rebrew.clispec import build_schema, command_names
 
+    def _schema_unknown(message: str) -> None:
+        """Report an unknown path in this command's format.
+
+        ``schema`` always prints JSON on stdout, so its errors are JSON
+        unless ``-o text`` was explicitly chosen, which stays text like
+        every other command. Text keeps the usage lines every other text
+        usage error carries; the bare ``error:`` prose named neither the
+        invocation nor where help lives.
+        """
+        import sys
+
+        from typer._click.globals import get_current_context
+
+        from rebrew.cli import console
+
+        hint = "Run rebrew schema with no path to list every command."
+        choice = "auto"
+        ctx = get_current_context(silent=True)
+        while ctx is not None:
+            param = (ctx.params or {}).get("output_format")
+            if param is not None:
+                choice = str(param)
+                break
+            ctx = ctx.parent
+        if json_mode_active() or choice != "text":
+            error_exit(message, json_mode=True, kind="usage", hint=hint)
+        sys.stderr.write("Usage: rebrew schema [OPTIONS] [command]...\n")
+        sys.stderr.write("Try 'rebrew schema --help' for help.\n")
+        console.print(f"[red bold]error:[/red bold] {message}\n{hint}")
+        raise typer.Exit(code=2)
+
     words = [word for arg in command or [] for word in arg.split()]
     joined = " ".join(words)
     document = build_schema(root, path=joined or None)
@@ -86,12 +117,7 @@ def main(
         # A single unmatched token cannot be several paths: read names only.
         if len(words) < 2:
             candidates = command_names(root)
-            error_exit(
-                _unknown_message(candidates),
-                json_mode=json_mode_active(),
-                kind="usage",
-                hint="Run rebrew schema with no path to list every command.",
-            )
+            _schema_unknown(_unknown_message(candidates))
         # Fall back to several complete paths given as separate words
         # (`schema test verify`): segment the words into known commands,
         # longest first, so `schema binary functions` stays one path.
@@ -100,12 +126,7 @@ def main(
         if len(wanted) > 1:
             document = build_schema(root, paths=wanted)
         else:
-            error_exit(
-                _unknown_message(names),
-                json_mode=json_mode_active(),
-                kind="usage",
-                hint="Run rebrew schema with no path to list every command.",
-            )
+            _schema_unknown(_unknown_message(names))
     json_print(document)
 
 

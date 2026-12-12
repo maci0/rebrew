@@ -1339,8 +1339,17 @@ def _fast_prepare_run() -> None:
     honors them on the ``run_cli`` path, so a fast text report piped to a
     file would otherwise gain ANSI from a cached color verdict.
     """
+    import contextlib
     import warnings
 
+    # ``run_cli`` installs the logging handler through the root callback;
+    # fast dispatch never parses it, so warnings fell back to logging's
+    # bare ``lastResort`` handler (no timestamp/level/logger name, no
+    # redaction) unless a root token such as ``-o`` forced the full parse.
+    # ``-v``/``-q`` cannot appear here (the fast scanner rejects them), so
+    # the defaults apply, including ``REBREW_LOG_LEVEL``.
+    with contextlib.suppress(Exception):
+        _import_mod("rebrew.cli").configure_logging()
     constants = sys.modules.get("rebrew.config.constants")
     if constants is None:
         try:

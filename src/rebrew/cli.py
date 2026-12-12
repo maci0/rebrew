@@ -1644,6 +1644,63 @@ def _unknown_command_message(cmd: TyperBaseCommand, name: str) -> str:
     return message
 
 
+def _rewrite_group_help(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> list[str]:
+    """Rewrite a subgroup ``help`` route to ``--help``, like the root verb.
+
+    ``rebrew binary help functions`` mirrors ``rebrew help binary
+    functions``: the root group owns the verb at the top level, and every
+    subgroup owns it below. A trailing ``--help``/``-h`` is dropped first
+    (the root rewrite does the same). Only the first non-option token is
+    the verb, so a leaf's own ``help`` operand after its command word is
+    untouched; an unknown route word is a usage error naming this group.
+    """
+    children = getattr(cmd, "commands", {}) or {}
+    if not children:
+        return args
+    options = {
+        opt
+        for param in cmd.params
+        if isinstance(param, TyperOption) and not (param.is_flag or param.count)
+        for opt in param.opts
+    }
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            return args
+        if word in options:
+            index += 2
+            continue
+        if word.startswith("-"):
+            index += 1
+            continue
+        break
+    else:
+        return args
+    if word != "help":
+        return args
+    route = args[index + 1 :]
+    if route and route[-1] in ("--help", "-h"):
+        route = route[:-1]
+    head = args[:index]
+    if not route or route == ["help"]:
+        return [*head, "--help"]
+    command: TyperBaseCommand | None = cmd
+    for position, name in enumerate(route):
+        siblings = getattr(command, "commands", {}) or {}
+        command = siblings.get(name)
+        if command is None or command.hidden:
+            import difflib
+
+            message = f"No such command {' '.join(route)!r}."
+            match = difflib.get_close_matches(name, sorted(siblings), n=1)
+            if match:
+                corrected = " ".join([*route[:position], match[0], *route[position + 1 :]])
+                message += f" Did you mean {corrected!r}?"
+            raise TyperUsageError(message, ctx)
+    return [*head, *route, "--help"]
+
+
 def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> list[str]:
     """Give help priority over validation while preserving the command route.
 
@@ -1741,6 +1798,12 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 # otherwise lend ``--help`` as its value.
                 VersionedGroup._reject_missing_root_output(args, ctx)
                 VersionedGroup._reject_bad_root_output(args, ctx)
+                # The root group rewrites ``help`` itself; subgroups (plain
+                # TyperGroup commands) get the verb here, in the wrapper
+                # every command carries. Root ctx has no parent: skip, as
+                # ``_RootGroup.parse_args`` already rewrote it.
+                if ctx.parent is not None:
+                    args = _rewrite_group_help(cmd, args, ctx)
             args = _help_args(cmd, args, ctx)
             # A bare group mirrors the bare root: help on stdout, exit 0 --
             # unless JSON was requested, which keeps the usage envelope.
