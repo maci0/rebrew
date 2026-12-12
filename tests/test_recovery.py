@@ -992,6 +992,23 @@ class TestSqliteBackup:
         rels = [str(p.relative_to(tmp_path)) for p in extra_durable_sources(tmp_path)]
         assert ".rebrew/Pairs.JSONL" in rels
 
+    def test_nested_collect_pairs_corpus_rides_along(self, tmp_path: Path) -> None:
+        # ``--collect-pairs .rebrew/data/train.jsonl`` is accepted (any path
+        # under .rebrew/), and its pairs are the only copy; a top-level-only
+        # scan silently drops the corpus from every backup.
+        from rebrew.metadata.sqlite import extra_durable_sources
+
+        nested = tmp_path / ".rebrew" / "data" / "train.jsonl"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("{}\n", encoding="utf-8")
+        # Transient workdirs stay excluded even when nested.
+        excluded = tmp_path / ".rebrew" / "data" / "probe" / "scratch.jsonl"
+        excluded.parent.mkdir(parents=True)
+        excluded.write_text("{}\n", encoding="utf-8")
+        rels = [str(p.relative_to(tmp_path)) for p in extra_durable_sources(tmp_path)]
+        assert ".rebrew/data/train.jsonl" in rels
+        assert ".rebrew/data/probe/scratch.jsonl" not in rels
+
     def test_corrupt_backup_rejected(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)

@@ -2824,17 +2824,26 @@ def extra_durable_sources(root: Path) -> list[Path]:
             _add_source(ga_runs)
         rebrew_dir_root = base / ".rebrew"
         if rebrew_dir_root.is_dir():
-            # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
-            # convention (``--collect-pairs <.rebrew/x.jsonl>``). ``ga_runs.jsonl``
-            # rides above, the ``<name>.jsonl.lock`` sidecar is not state, and
-            # ``_kept`` drops ``.before-restore`` copies.
-            _add_sources(
-                sorted(
-                    p
-                    for p in rebrew_dir_root.iterdir()
-                    if p.is_file() and p.suffix.casefold() == ".jsonl" and _kept(p)
-                )
-            )
+            # ``--collect-pairs`` corpora sit under ``.rebrew/`` (``--collect-pairs
+            # <.rebrew/x.jsonl>`` or a nested ``<.rebrew/data/train.jsonl>``).
+            # Recollecting them costs the run that produced them, so carry
+            # nested corpora too, not only top-level ones. ``ga_runs.jsonl``
+            # rides above, the ``<name>.jsonl.lock`` sidecar is not ``.jsonl``,
+            # and ``_kept`` drops ``.before-restore`` copies. Transient tool
+            # workdirs and BinSync peer worktrees are excluded: their bytes are
+            # re-derivable (recompile, re-fetch) and carrying them would bloat
+            # every bundle with scratch.
+            _transient = {"probe", "gaptrace", "qualsweep", "climb-state"}
+
+            def _is_corpus(path: Path) -> bool:
+                if not path.is_file() or path.suffix.casefold() != ".jsonl" or not _kept(path):
+                    return False
+                parts = path.relative_to(base).parts
+                if any(part in _transient for part in parts[1:-1]):
+                    return False
+                return parts[:3] != (".rebrew", "sync", "peers")
+
+            _add_sources(sorted(p for p in rebrew_dir_root.rglob("*") if _is_corpus(p)))
         uploads = base / _UPLOADS_REL
         if _kept(uploads):
             _add_source(uploads)
