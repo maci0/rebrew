@@ -997,6 +997,16 @@ class TestSourceAutoWritable:
         match = self._match(42, 0.5)
         assert source_auto_writable(match) is False
 
+    def test_best_by_va_nonfinite_first_does_not_pin(self) -> None:
+        """NaN/inf first at a VA must not block a later finite 0.95."""
+        from rebrew.library.crt_match import best_matches_by_va
+
+        for corrupt in (float("nan"), float("inf")):
+            picked = best_matches_by_va([self._match(42, corrupt), self._match(42, 0.95)])
+            assert picked[0x1000].confidence == 0.95
+        picked = best_matches_by_va([self._match(42, 0.95), self._match(42, float("nan"))])
+        assert picked[0x1000].confidence == 0.95
+
     def test_fix_source_skips_filename_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

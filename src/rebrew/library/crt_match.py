@@ -649,6 +649,26 @@ def source_auto_writable(match: CrtMatch) -> bool:
     )
 
 
+def best_matches_by_va(matches: list[CrtMatch]) -> dict[int, CrtMatch]:
+    """Highest-confidence match per VA.
+
+    Comparable confidence only: NaN ``>`` x is always false, so a NaN row
+    first would pin the slot and a later finite 0.95 never wins
+    (``0.95 > nan`` is false); ``inf`` likewise ranks a corrupt row first.
+    Non-finite reads as 0.0 for ranking, matching :func:`source_auto_writable`.
+    """
+    best_by_va: dict[int, CrtMatch] = {}
+    for match in matches:
+        best = best_by_va.get(match.va)
+        ranked = match.confidence if math.isfinite(match.confidence) else 0.0
+        best_ranked = (
+            best.confidence if best is not None and math.isfinite(best.confidence) else 0.0
+        )
+        if best is None or ranked > best_ranked:
+            best_by_va[match.va] = match
+    return best_by_va
+
+
 def _render_index_table(entries: list[CrtSourceEntry]) -> None:
     table = TerminalTable(title="CRT Source Index")
     table.add_column("Module")
@@ -846,11 +866,7 @@ def main(
         from rebrew.metadata.functions import load_metadata, set_fields_batch
 
         function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
-        best_by_va: dict[int, CrtMatch] = {}
-        for match in matches:
-            best = best_by_va.get(match.va)
-            if best is None or match.confidence > best.confidence:
-                best_by_va[match.va] = match
+        best_by_va = best_matches_by_va(matches)
 
         batch: list[dict[str, Any]] = []
         updates = 0
