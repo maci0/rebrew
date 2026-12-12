@@ -30,6 +30,7 @@ lazy import time
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Mapping
 lazy from contextlib import nullcontext
+lazy from datetime import datetime
 lazy from email.utils import parsedate_to_datetime
 lazy from urllib.parse import urljoin, urlparse
 
@@ -855,8 +856,18 @@ def _read_capped(
     return _CappedReply(resp.status_code, resp.headers, content, text, json_data)
 
 
-def _retry_after(value: str | None) -> float | None:
-    """Seconds a ``Retry-After`` header asks to wait: delta-seconds or an HTTP-date."""
+def _retry_after(value: str | None, *, date_value: str | None = None) -> float | None:
+    """Seconds a ``Retry-After`` header asks to wait: delta-seconds or an HTTP-date.
+
+    An HTTP-date is an instant on the *server's* clock, so subtracting the
+    local wall clock makes the wait wrong by the host's clock skew: a client
+    an hour ahead reads a 60s holdoff as 0 and retries into the throttle,
+    one an hour behind waits the cap instead.  Anchor to the same response's
+    ``Date`` header when present (RFC 9110 §10.2.3: recipients SHOULD use it
+    to interpret a date-form Retry-After): ``retry_at - date`` is the server's
+    own interval, skew-free.  A missing or unparseable ``Date`` falls back to
+    the local wall clock, as before.
+    """
     if value is None:
         return None
     text = value.strip()
@@ -868,19 +879,38 @@ def _retry_after(value: str | None) -> float | None:
         seconds = float(significant) if len(significant) <= 20 else float(MAX_RETRY_AFTER_SECONDS)
     else:
         try:
-            when = parsedate_to_datetime(text)
-            if when.tzinfo is None:
-                # ``-0000`` (RFC 5322: zone unknown) and other zone-less
-                # spellings parse naive. An HTTP-date is GMT by definition
-                # (RFC 9110 §5.6.7), so read it as UTC instead of dropping
-                # the server-directed wait and retrying into the throttle.
-                from datetime import UTC
-
-                when = when.replace(tzinfo=UTC)
-            seconds = max(0.0, when.timestamp() - time.time())
+            when = _http_date(text)
+            if when is None:
+                return None
+            reference = _http_date(date_value) if date_value is not None else None
+            if reference is not None:
+                seconds = max(0.0, (when - reference).total_seconds())
+            else:
+                seconds = max(0.0, when.timestamp() - time.time())
         except TypeError, ValueError, OverflowError, OSError:
             return None
     return min(seconds, float(MAX_RETRY_AFTER_SECONDS))
+
+
+def _http_date(text: str | None) -> datetime | None:
+    """An HTTP-date as an aware datetime, or ``None`` when it does not parse.
+
+    One reader for both ``Retry-After`` dates and the ``Date`` anchor:
+    ``-0000`` (RFC 5322: zone unknown) and other zone-less spellings parse
+    naive, and an HTTP-date is GMT by definition (RFC 9110 §5.6.7), so a
+    naive result reads as UTC rather than local time.
+    """
+    if text is None:
+        return None
+    try:
+        when = parsedate_to_datetime(text.strip())
+    except TypeError, ValueError, OverflowError, OSError:
+        return None
+    if when.tzinfo is None:
+        from datetime import UTC
+
+        when = when.replace(tzinfo=UTC)
+    return when
 
 
 class ServiceGate:
@@ -1103,7 +1133,9 @@ def _download_artifact(
             kind="http",
             status_code=art.status_code,
             error_code=code,
-            retry_after=_retry_after(art.headers.get("Retry-After")),
+            retry_after=_retry_after(
+                art.headers.get("Retry-After"), date_value=art.headers.get("Date")
+            ),
         )
     # A declared length made of digits that is not a plain number: a Unicode
     # digit, or a digit string past int's conversion limit, is a protocol
@@ -1727,7 +1759,9 @@ def compile_source(
                             kind="http",
                             status_code=resp.status_code,
                             error_code=code,
-                            retry_after=_retry_after(resp.headers.get("Retry-After")),
+                            retry_after=_retry_after(
+                                resp.headers.get("Retry-After"), date_value=resp.headers.get("Date")
+                            ),
                         )
                     # A 200 not yet read may be the key's billed result.
                     read(_LOST_REPLY)
@@ -1791,7 +1825,9 @@ def compile_source(
                             rule,
                             kind="service",
                             error_code=code,
-                            retry_after=_retry_after(resp.headers.get("Retry-After")),
+                            retry_after=_retry_after(
+                                resp.headers.get("Retry-After"), date_value=resp.headers.get("Date")
+                            ),
                         )
                     artifact_url = body.get("artifact_url")
                     if not artifact_url:

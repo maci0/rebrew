@@ -503,6 +503,25 @@ def test_recorded_weights_ignore_stale_content_timestamp(
     assert "stale junit-0.xml" in capsys.readouterr().err
 
 
+def test_recorded_weights_ignore_stale_naive_timestamp(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A naive testsuite timestamp (older junit writers emit local wall time
+    # with no offset) still names the record's age: skipping it fell back to
+    # the mtime a CI restore resets to now, reviving a month-old record.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite timestamp="2020-01-01T00:00:00">'
+        '<properties><property name="build_mode" value="standard"/></properties>'
+        '<testcase classname="tests.test_alpha" name="test_a" time="600"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert recorded_weights(tmp_path, tmp_path) == {}
+    assert "stale junit-0.xml" in capsys.readouterr().err
+
+
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")

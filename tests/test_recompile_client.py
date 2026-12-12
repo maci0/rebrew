@@ -1630,6 +1630,36 @@ class TestServicePacing:
             wait = _retry_after(f"{when} {zone}")
             assert wait == 120.0, zone
 
+    def test_retry_after_http_date_anchors_to_response_date(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A skewed local wall clock must not shrink or stretch the holdoff.
+
+        The server's ``Date`` and its date-form ``Retry-After`` share one
+        clock, so their difference is the interval the server named. The old
+        local-clock subtraction read a 60s holdoff as 0 for a client an hour
+        ahead (retrying into the throttle) and capped it for one behind.
+        """
+        from datetime import UTC, datetime
+
+        import rebrew.compiler.recompile_client as rc
+        from rebrew.compiler.recompile_client import _retry_after
+
+        fixed_now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC).timestamp()
+        monkeypatch.setattr(rc.time, "time", lambda: fixed_now)
+        fmt = "%a, %d %b %Y %H:%M:%S GMT"
+        server_now = datetime.fromtimestamp(fixed_now - 3600, UTC)
+        retry_at = datetime.fromtimestamp(fixed_now - 3600 + 60, UTC)
+        assert _retry_after(retry_at.strftime(fmt), date_value=server_now.strftime(fmt)) == 60.0
+        # An unparseable ``Date`` keeps the local-clock reading (120s here).
+        assert (
+            _retry_after(
+                datetime.fromtimestamp(fixed_now + 120, UTC).strftime(fmt),
+                date_value="not a date",
+            )
+            == 120.0
+        )
+
     def test_holdoff_applies_to_an_attempt_already_queued(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -442,7 +442,13 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             except ValueError:
                 continue
             if stamp.tzinfo is None:
-                continue
+                # A naive stamp names the writing host's local wall time
+                # (older junit writers emit no offset). ``astimezone()`` on a
+                # naive value reads it as local time, folding the host zone
+                # (DST offset included) into the instant; skipping it instead
+                # fell back to the mtime a CI restore resets to now, reviving
+                # month-old records as fresh.
+                stamp = stamp.astimezone()
             age_s = time.time() - stamp.timestamp()
             # A future timestamp (corruption, clock skew) is treated as stale.
             if age_s < 0:
