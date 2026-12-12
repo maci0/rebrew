@@ -45,11 +45,17 @@ listeners, trusted inputs, and mitigations.
 
 Use trusted backup and restore paths. A TOML restore replaces the live
 project configuration, changing metadata and service settings for later
-runs. Restore checks file digests against the bundle manifest and keeps the
-old store as `.before-restore`; since commit bc5f2dc07 every later bundle
-includes those displaced database copies (`_BEFORE_RESTORE_GLOB` in
-`src/rebrew/metadata/sqlite.py`), so a backup no longer excludes the only
-copy of restore-replaced rows. On a PostgreSQL-backed project
+runs. Restore checks file digests against the bundle manifest, installs
+only verified files, and keeps the old store as `.before-restore`; since
+commit bc5f2dc07 every later bundle includes those displaced database
+copies (`_BEFORE_RESTORE_GLOB` in `src/rebrew/metadata/sqlite.py`), so a
+backup no longer excludes the only copy of restore-replaced rows. The
+restore drill additionally refuses a durable bundle file absent from its
+manifest (never hashed at publish) by name, and `rebrew doctor`
+verifies the bundle the backup receipt records, so a fresh receipt over
+a since-damaged bundle reads stale instead of ready (commit 1bca11126,
+`verify_backup_bundle` / `backup_receipt_bundle` in
+`src/rebrew/metadata/sqlite.py`). On a PostgreSQL-backed project
 `rebrew metadata backup` refuses instead of exiting 0 over a TOML/SQLite
 tree-scan guess (commit b7d28ec8c), and a drill of such a bundle refuses
 instead of passing. The recovery guide lists what the bundle covers and
@@ -276,7 +282,11 @@ channel) by hand; the attestation identifies what CI built. See the
   recognised as PE loaders. For an image-backed toolchain the value goes
   into the container and cache identity, never executed on the host. The
   separate `[compiler] runner` project setting names the host runner for
-  image-less compiles, as above.
+  image-less compiles, as above; a bare value naming no PE loader and no
+  path (a typo such as `wien`) is refused at config load instead of at
+  compile launch (commit a71ec338b, `split_compiler_runner` in
+  `src/rebrew/config/schema.py` via `pe_runner_name` in
+  `src/rebrew/config/env.py`; a `/`- or `\`-spelled path still passes).
 - Neither the dashboard nor the ops worker retains a client/peer address in
   its logs (commit 220a03009): the dashboard access line (`log_message` in
   `src/rebrew/coverage/dashboard.py`) and ops refusal/error lines
@@ -348,7 +358,13 @@ channel) by hand; the attestation identifies what CI built. See the
   refused without being held whole. A client without a streaming `stream`
   method has already buffered its body; only its length is checked.
   `read_capped_body` closes the response on every exit, including
-  over-limit, returning the connection. The compile cache `size_limit`
+  over-limit, returning the connection. A date-form `Retry-After` is
+  anchored to the same response's `Date` header rather than the local
+  wall clock (commit 09598f009, `_retry_after` in
+  `src/rebrew/compiler/recompile_client.py`), so host clock skew cannot
+  shrink a throttle holdoff to zero or stretch it to the cap; delta-seconds
+  stay bounded before conversion, and a missing/unparseable `Date` falls
+  back to local time. The compile cache `size_limit`
   bounds only locally compiled objects, and the project sets it:
   `[cache] size_limit_mib` in `rebrew-project.toml` replaces the 500 MiB
   default (`_DEFAULT_SIZE_LIMIT` in `src/rebrew/compiler/cache.py`) with no
@@ -624,6 +640,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   and NFD spellings of one text pass/fail a character limit (ops
   file/cflags/address-comment caps, metadata evidence/reason caps)
   identically; `fold_ident` applies the same discipline to identifiers.
+  The catalog 4,096-character function-name cap counts the same way
+  (commit 502048793, `function_name_problem` in
+  `src/rebrew/catalog/models.py`), where a raw `len()` let the NFD
+  spelling of a just-at-limit name read over-long.
 - **Boundary casts and pointer width validated.** `_hash_str` in
   `src/rebrew/binary/fingerprints.py` (commit 96c45fb26) declines a backend
   hash that is not text or ASCII bytes instead of cast-manufacturing a
@@ -720,7 +740,15 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `tests/fuzz_rich_header.py` (Rich-header decoder over the DOS stub),
   `tests/fuzz_pe_image.py`, `tests/fuzz_http_body.py` (HTTP reply charset
   decoder `decode_http_body`, commit a6317a076; seed corpus
-  `tests/fixtures/http_body/`).
+  `tests/fixtures/http_body/`), `tests/fuzz_reply_schema.py` (ops
+  reply-schema validator `reply_schema_error` in
+  `src/rebrew/ops/replies.py`: malformed JSON, an unknown op name and
+  too-deep nesting answer as a violation string, never an exception past
+  the refusal path, commit 5e61876a8), and `tests/fuzz_toolchain_detect.py`
+  (whole-file toolchain detection `detect_toolchain` in
+  `src/rebrew/toolchain_detect/__init__.py`: crafted headers keep the documented
+  never-raises verdict and answer identically on re-detection, commit
+  b0490d91b).
 - **Ops idempotency reclaim.** An `Idempotency-Key` claim still held when the
   handler produces no reply is freed (`_abandon_idempotency` in
   `src/rebrew/ops/http.py`, commit 00f4048fa), so retries do not get
@@ -734,7 +762,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   refuses a bearer-supplied flag string that names a file, path or output,
   passes through to another program, or uses long `--` spellings,
   file-writing/inspection forms, plugin-arg forms or a bare `-`/`--`; only a
-  normalized plain-token string is written.
+  normalized plain-token string is written. The MSVC arm is matched
+  case-insensitively (`_CFLAGS_REFUSED` compiles `re.IGNORECASE`, commit
+  e7f478494), so a case-variant such as `/fobuild.obj` is refused exactly
+  as `/Fo` is (CL option names are case-insensitive; the POSIX arm stays
+  case-sensitive).
 - **Parser load failures are logged, not swallowed.** These warn instead of
   silently reporting a negative: `find_import_stub_slots`
   (`src/rebrew/formats/import_table.py`) when `load_binary` fails;
