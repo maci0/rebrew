@@ -4433,6 +4433,7 @@ class TestCiPins:
         # describes bytes the shipped archives do not have.
         assert 'echo "python-zlib=$$zlib_ver"' in text
         assert "rec python-zlib" in text
+        assert "env -u UV_PYTHON_INSTALL_DIR uv python find --managed-python --offline" in text
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
         text = _makefile_text()
@@ -4678,7 +4679,11 @@ class TestCiPins:
         pushing.
         """
         wheel = self._fake_dist_tree(tmp_path)
-        run_env = {**os.environ, "SOURCE_DATE_EPOCH": "0"}
+        run_env = {
+            **os.environ,
+            "SOURCE_DATE_EPOCH": "0",
+            "UV_PYTHON_INSTALL_DIR": str(tmp_path / "unused-python-cache"),
+        }
 
         def verify() -> subprocess.CompletedProcess[str]:
             return subprocess.run(

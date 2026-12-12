@@ -1184,9 +1184,9 @@ jobs:
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C PYTHONHASHSEED=0
-          mkdir -p build/ci-timings
           _t0=$SECONDS
           _rc=0; { make build && make verify-dist && ls -la dist/; } || _rc=$?
+          mkdir -p build/ci-timings
           printf 'package-build\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/package-steps.tsv
           printf 'package-build: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$_rc"

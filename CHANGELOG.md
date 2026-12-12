@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Package provenance verification uses the same managed Python lookup as the build. Package timing logs survive the build-directory cleanup.
+
 - **Fixed:** Package CI seeds the hash-pinned build backend before verifying it can build offline from a cold cache.
 
 - **Fixed:** The coverage gate recognizes recorded missing-tool skips for four optional integration suites. Other entirely skipped files still fail the gate.

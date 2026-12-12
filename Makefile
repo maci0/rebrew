@@ -2612,7 +2612,7 @@ verify-dist: require-dist ensure-uv
 	rec python-version; check python-version "$$RECORDED" "$(PYTHON_PIN)"; \
 	rec python-zlib; \
 	zlib_recorded=$$RECORDED; \
-	zlib_installed=$$("$(shell uv python find --managed-python --offline $(PYTHON_PIN) 2>/dev/null)" -c 'import zlib; print(zlib.ZLIB_VERSION)' 2>/dev/null || echo n/a); \
+	zlib_installed=$$("$(shell env -u UV_PYTHON_INSTALL_DIR uv python find --managed-python --offline $(PYTHON_PIN) 2>/dev/null)" -c 'import zlib; print(zlib.ZLIB_VERSION)' 2>/dev/null || echo n/a); \
 	[ "$$zlib_recorded" = "$$zlib_installed" ] || { echo "ERROR: python-zlib: buildinfo records $$zlib_recorded, installed interpreter reports $$zlib_installed" >&2; exit 1; }; \
 	rec uv-version; check uv-version "$$RECORDED" "$(UV_VERSION)"; \
 	rec rust-version; check rust-version "$$RECORDED" "$(RUST_VERSION)"; \
