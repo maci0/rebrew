@@ -1247,7 +1247,11 @@ class TestPackagingMetadata:
         # Docs outside the README must not carry the floating form either:
         # an unpinned git URL silently tracks the default branch, so the
         # documented install differs from the tested/pinned release.
-        for doc in ("docs/PYTHON_API.md", "docs/BINSYNC_INTEGRATION.md"):
+        for doc in (
+            "docs/PYTHON_API.md",
+            "docs/BINSYNC_INTEGRATION.md",
+            "docs/GETTING_STARTED.md",
+        ):
             body = (ROOT / doc).read_text(encoding="utf-8")
             assert f"rebrew.git@v{version}" in body, doc
             assert "rebrew.git' " not in body.replace("rebrew.git@v", "")
