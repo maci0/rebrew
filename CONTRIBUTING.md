@@ -7,9 +7,11 @@ and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 ## Bootstrap (clean clone)
 
 `make doctor` labels failed checks and warnings `CHECK`, details below. It
-exits nonzero only on missing required host tools (uv, bash, git, and Rust
+exits nonzero only on missing required host tools (uv missing entirely,
+bash, git, and Rust
 where the python-flirt sdist builds); suite-only and CI-gate gaps, a missing
-sibling checkout, and missing venv extras exit zero so bootstrap can
+sibling checkout, missing venv extras, and a present-but-drifted uv exit
+zero so bootstrap can
 continue, and suggest `make clone-resembl` and `make setup`. Rerun after
 setup. Make targets check their own prerequisites. uv selects Python from
 `.python-version`. The bootstrap assumes a Linux x86_64 host (or WSL2 on

@@ -5883,8 +5883,8 @@ unshare() {
         """
         text = _makefile_text()
         recipe = text.split("\ndoctor:\n", 1)[1].split("\n# ", 1)[0]
-        assert "ensure-resembl|ensure-extras) bucket=setup" in recipe, (
-            "doctor must bucket the two checks the bootstrap steps install"
+        assert "ensure-resembl|ensure-extras|warn-uv-version) bucket=setup" in recipe, (
+            "doctor must bucket the checks the bootstrap steps install (sibling, extras, uv pin)"
         )
         assert "ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite" in recipe, (
             "suite-only gaps must not block the setup path"

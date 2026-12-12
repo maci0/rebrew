@@ -1284,19 +1284,23 @@ warn-test-extras: ensure-uv
 	fi
 
 # Whole-environment preflight. Installs nothing and leaves .venv intact.
-# Each failed check prints its fix. Required host-tool failures (uv, bash,
+# Each failed check prints its fix. Required host-tool failures (uv
+# missing entirely, bash,
 # git, Rust where the sdist builds) exit 1 and block setup. Suite-only
 # gaps (nasm/bun/patch/native-runner+userns) and CI-gate tools
 # (ensure-local-gates) print CHECK but exit 0 so bootstrap continues —
 # setup and test-one only warn on those. Missing ../resembl or venv
-# extras alone also exit 0 and name the setup targets.
+# extras alone also exit 0 and name the setup targets; a present-but-
+# drifted uv is the same shape (warn-uv-version already names the pin
+# and the UV_VERSION=<installed> override, and day-to-day frozen runs
+# work on a drifted uv), so it buckets as setup, not host.
 # Wall clock: run ensure-uv first (uv-dependent skips need it), fan the
 # rest out in parallel, then print in list order. .NOTPARALLEL: pr-check
 # only serializes that goal's direct prerequisites; shell jobs inside this
 # recipe are fine either way.
 doctor:
 	@set -u; \
-	rc=0; setup_rc=0; suite_rc=0; gates_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
+	rc=0; setup_rc=0; suite_rc=0; gates_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; uv_pin_rc=0; \
 	tmpdir=$$(mktemp -d); \
 	trap 'rm -rf "$$tmpdir"' EXIT; \
 	out=$$($(MAKE) --no-print-directory ensure-uv 2>&1); \
@@ -1360,7 +1364,7 @@ doctor:
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
-	    ensure-resembl|ensure-extras) bucket=setup ;; \
+	    ensure-resembl|ensure-extras|warn-uv-version) bucket=setup ;; \
 	    ensure-nasm|ensure-bun|ensure-patch|ensure-unshare-build) bucket=suite ;; \
 	    ensure-local-gates|ensure-clean-tree) bucket=gates ;; \
 	    *) bucket=host ;; \
@@ -1394,6 +1398,7 @@ doctor:
 	    esac; \
 	    if [ $$check = ensure-resembl ]; then resembl_rc=1; fi; \
 	    if [ $$check = ensure-extras ]; then extras_rc=1; fi; \
+	    if [ $$check = warn-uv-version ]; then uv_pin_rc=1; fi; \
 	  fi; \
 	done; \
 	if [ $$rc -ne 0 ]; then \
@@ -1402,8 +1407,11 @@ doctor:
 	  exit 1; \
 	fi; \
 	if [ $$setup_rc -ne 0 ]; then \
-	  echo 'host tools ok: the sibling resembl checkout and the venv extras are what the'; \
-	  echo 'bootstrap steps install, so this host is ready for them:'; \
+	  echo 'host tools ok (or uv present at a non-CI pin): bootstrap steps below'; \
+	  echo 'install what setup/suite gaps remain, so this host is ready for them:'; \
+	  if [ "$$uv_pin_rc" -ne 0 ]; then \
+	    echo "  install uv $(UV_VERSION) exactly, or pass UV_VERSION=<installed> to make setup/build"; \
+	  fi; \
 	  if [ "$$resembl_rc" -ne 0 ]; then \
 	    echo "  make clone-resembl    # sibling resembl at $(RESEMBL_DIR)"; \
 	  fi; \
