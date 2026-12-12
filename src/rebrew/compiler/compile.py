@@ -644,8 +644,8 @@ def resolve_include_flags(flags: list[str], src_parent: Path, cfg_root: Path) ->
     return resolved
 
 
-def extract_include_dirs(flags: list[str]) -> list[str]:
-    """Return the include dirs named by ``/I``/``-I``/``-isystem`` flags, in order.
+def extract_include_dirs(flags: list[str], *, tail: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Return the include dirs named by ``/I``/``-I``/``-isystem`` flags in compiler search order.
 
     Handles the attached (``/Ipath``, ``-isystempath``) and two-token
     (``/I path``, ``-isystem path``) forms. *flags* must already be
@@ -656,6 +656,7 @@ def extract_include_dirs(flags: list[str]) -> list[str]:
     """
     merged = list(_merged_include_tokens(flags))
     dirs: list[str] = []
+    system_dirs: list[str] = []
     i = 0
     while i < len(merged):
         flag = merged[i]
@@ -668,7 +669,7 @@ def extract_include_dirs(flags: list[str]) -> list[str]:
             if nxt is not None and not nxt.startswith("-"):
                 stripped = nxt.strip('"').strip("'")
                 if stripped:
-                    dirs.append(stripped)
+                    system_dirs.append(stripped)
                 i += 2
                 continue
             i += 1
@@ -676,11 +677,12 @@ def extract_include_dirs(flags: list[str]) -> list[str]:
         if flag.startswith("-isystem") and len(flag) > len("-isystem"):
             stripped = flag[len("-isystem") :].strip('"').strip("'")
             if stripped:
-                dirs.append(stripped)
+                system_dirs.append(stripped)
             i += 1
             continue
         i += 1
-    return dirs
+    system_paths = set(system_dirs)
+    return [*(path for path in (*dirs, *tail) if path not in system_paths), *system_dirs]
 
 
 # ``(spelling, mtime_ns, size, ino)`` -> vendored verdict, plus the resolved
@@ -1692,7 +1694,7 @@ def remote_include_bundle(
         if _within((resolved_d := resolved_path(Path(d))), root)
         and not resolved_d.is_relative_to(toolchain_dir)
     ]
-    search = [*lead, *extract_include_dirs(flags), *tail]
+    search = [*lead, *extract_include_dirs(flags, tail=tail)]
     anchor = next(
         (resolved_lead for d in lead if _within((resolved_lead := resolved_path(Path(d))), root)),
         root,
@@ -2232,7 +2234,7 @@ def _cache_key_for(
     # the header it hashes for a name is the one the compiler opens and the
     # one a remote include bundle ships.
     lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs)
-    include_dirs = list(dict.fromkeys([*lead, *extract_include_dirs(all_flags), *tail]))
+    include_dirs = list(dict.fromkeys([*lead, *extract_include_dirs(all_flags, tail=tail)]))
     return compile_cache_key(
         source_content=source_content,
         source_filename=src_name,

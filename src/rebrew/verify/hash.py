@@ -1049,6 +1049,7 @@ def entry_headers_fp(
     )
     flags = resolve_include_flags(flags, source_dir, cfg.root)
     flag_dirs = extract_include_dirs(flags)
+    additional_dirs: list[str] = []
     shared = getattr(cfg, "shared_dir", None)
     if shared is not None:
         try:
@@ -1056,7 +1057,7 @@ def entry_headers_fp(
             if path_is_relative_to(resolved_path(Path(source_dir)), shared_path):
                 shared_str = str(shared_path)
                 if shared_str not in flag_dirs:
-                    flag_dirs.append(shared_str)
+                    additional_dirs.append(shared_str)
         except (OSError, ValueError) as exc:
             # Dropping shared_dir here hashes the source over a different
             # include path than the compile used, so the mismatch is silent.
@@ -1071,9 +1072,10 @@ def entry_headers_fp(
     # the flags' /I dirs, then [compiler] includes, so the header hashed for a
     # name is the one the compiler opens and the one an include bundle ships.
     lead, tail = local_include_order(
-        cfg, source_dir, flags, None, known_include_dirs=set(flag_dirs)
+        cfg, source_dir, flags, None, known_include_dirs={*flag_dirs, *additional_dirs}
     )
-    include_dirs = list(dict.fromkeys([*lead, *flag_dirs, *tail]))
+    ordered_dirs = extract_include_dirs(flags, tail=[*additional_dirs, *tail])
+    include_dirs = list(dict.fromkeys([*lead, *ordered_dirs]))
 
     try:
         if source_bytes is None:
