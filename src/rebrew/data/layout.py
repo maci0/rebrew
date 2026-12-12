@@ -542,16 +542,19 @@ class _IndexedReferences(list[tuple[Path, dict[str, int]]]):
         return self[best_idx][0] if best_idx >= 0 else None
 
 
-def reference_counts(files: list[Path]) -> list[tuple[Path, dict[str, int]]]:
+def reference_counts(
+    files: list[Path], texts: list[tuple[Path, str]] | None = None
+) -> list[tuple[Path, dict[str, int]]]:
     """AST identifier reference counts for each readable file, in *files* order.
 
     ``fill_data`` and ``own_data_globals`` ask for an owner once per symbol.
     Counting ``tree-sitter-c`` ``identifier`` nodes once answers every later
-    owner query while ignoring comments and string literals.
+    owner query while ignoring comments and string literals. *texts* shares
+    one read of *files* with a sibling scan (see :func:`_existing_pad_names`).
     """
 
     indexed = _IndexedReferences()
-    for f, text in _read_sources_or_fail(files):
+    for f, text in texts if texts is not None else _read_sources_or_fail(files):
         tree, data = parse_c_source(mask_msvc_syntax(text))
         counts: dict[str, int] = {}
         stack = [tree.root_node]
@@ -1085,14 +1088,22 @@ def audit_layout(
 _PAD_DECL_RE = re.compile(r"unsigned char (_dpad_[0-9a-f]+)\s*\[")
 
 
-def _existing_pad_names(files: Sequence[Path]) -> set[str]:
+def _existing_pad_names(
+    files: Sequence[Path], texts: Sequence[tuple[Path, str]] | None = None
+) -> set[str]:
     """Names of pads this tree already declares, in any owner TU.
 
     A pad is identified by its address, not by its current owner: when the
     most-referencing TU changes between runs, re-emitting the pad would declare
-    one address twice with different sizes in two files.
+    one address twice with different sizes in two files. *texts* shares the
+    read already done for :func:`reference_counts` instead of re-reading
+    every file.
     """
     names: set[str] = set()
+    if texts is not None:
+        for _path, text in texts:
+            names.update(_PAD_DECL_RE.findall(text))
+        return names
     for path in files:
         try:
             text, _encoding = read_source_text(path)
@@ -1151,8 +1162,9 @@ def fill_data(
     if not by_addr:
         return {"init_pads": 0, "bss_pads": 0}
     files = scan_files(src_dir, shared_dir)
-    references = reference_counts(files)
-    known_pads = _existing_pad_names(files)
+    texts = _read_sources_or_fail(files)
+    references = reference_counts(files, texts)
+    known_pads = _existing_pad_names(files, texts)
 
     # Buffer each owner TU once, as in own_data_globals: insert_definition
     # re-parses the whole TU per pad, so a TU absorbing many pads paid one

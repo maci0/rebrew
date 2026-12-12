@@ -411,11 +411,20 @@ def _source_decls_by_va(
         # first declarator of a multi-declarator declaration is claimed,
         # matching the per-declaration probe's first hit.
         anchored: list[tuple[int, int, int]] = []  # (va, comment offset, 1-based line)
+        # finditer offsets increase, so count newlines only since the last
+        # kept match: one pass over the text instead of a fresh count from
+        # offset 0 per anchor.
+        last_offset = 0
+        last_line = 1
         for m in _VA_COMMENT_RE.finditer(text):
             va = int(m.group(1), 16)
             if va in found:
                 continue
-            anchored.append((va, m.start(), text.count("\n", 0, m.start()) + 1))
+            offset = m.start()
+            line_no = last_line + text.count("\n", last_offset, offset)
+            anchored.append((va, offset, line_no))
+            last_offset = offset
+            last_line = line_no
         if not anchored:
             continue
         try:

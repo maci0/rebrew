@@ -602,6 +602,45 @@ def function_unit(
     return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
 
 
+def function_units(cfg: Any, vas: Any) -> dict[int, FunctionUnit | None]:
+    """Normalized units for each VA in *vas*, keyed by VA (``None`` = unavailable).
+
+    One registry build and one batched byte read serve every VA, instead of
+    a registry rebuild plus a per-VA load for each :func:`function_unit` call.
+    """
+    registry = _registry(cfg)
+    cs_arch, cs_mode = _cs_pair(cfg)
+    wanted: list[int] = []
+    seen: set[int] = set()
+    for va in vas:
+        if va not in seen:
+            seen.add(va)
+            wanted.append(va)
+    rows: list[tuple[int, int, str]] = []
+    result: dict[int, FunctionUnit | None] = dict.fromkeys(wanted)
+    for va in wanted:
+        entry = registry.get(va)
+        if entry is None:
+            continue
+        size = try_parse_int(entry.get("canonical_size", 0)) or 0
+        if size <= 0:
+            continue
+        rows.append((va, size, str(entry.get("list_name") or "")))
+    if rows:
+        from rebrew.formats.binary_loader import extract_bytes_many
+
+        codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in rows])
+        for (va, size, name), code in zip(rows, codes, strict=True):
+            if code:
+                result[va] = FunctionUnit(
+                    va=va,
+                    size=size,
+                    name=name,
+                    instructions=normalized_instructions(code, va, cs_arch, cs_mode),
+                )
+    return result
+
+
 def _select_eligible_by_va(
     candidates: list[tuple[int, int, str]],
     limit: int,

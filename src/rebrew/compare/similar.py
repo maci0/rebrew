@@ -32,7 +32,7 @@ from rebrew.compare.instruction_clones import (
     MIN_RUN_INSTRUCTIONS,
     cluster_units,
     find_common_runs,
-    function_unit,
+    function_units,
     load_function_units,
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
@@ -674,10 +674,11 @@ def submatch_report(
     left_instructions, right_instructions, runs}``; ``runs`` is empty when
     the two functions share no run of at least *min_run* instructions.
     """
-    left = function_unit(cfg, left_va)
+    units = function_units(cfg, (left_va, right_va))
+    left = units[left_va]
     if left is None:
         raise ValueError(f"No function found at VA 0x{left_va:08x}")
-    right = function_unit(cfg, right_va)
+    right = units[right_va]
     if right is None:
         raise ValueError(f"No function found at VA 0x{right_va:08x}")
 
