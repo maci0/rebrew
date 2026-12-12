@@ -1154,7 +1154,9 @@ def _filter_recently_run(
     """
     from datetime import UTC, datetime, timedelta
 
-    end = now if now is not None else datetime.now(UTC)
+    from rebrew.utils import wall_clock
+
+    end = now if now is not None else wall_clock()
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
     # ``timedelta(hours=...)`` raises OverflowError past C int range (and

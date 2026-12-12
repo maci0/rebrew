@@ -1951,9 +1951,10 @@ def build_report(
     """
     if now is None:
         from rebrew.config import source_date_epoch
+        from rebrew.utils import wall_clock
 
         epoch = source_date_epoch()
-        _now = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
+        _now = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else wall_clock()
     else:
         _now = now
     _now = _now.replace(tzinfo=UTC) if _now.tzinfo is None else _now.astimezone(UTC)
