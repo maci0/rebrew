@@ -1251,8 +1251,8 @@ _CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[tuple[str, int], ...]]] | 
 _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
     "_CALL_REALPATH_CACHE", default=None
 )
-#: Set only by :func:`shadow_unchanged` probes: bypass the listing caches so a
-#: create+``utime``-restore (same directory identity, new children) is seen.
+#: Bypass the process-wide listing index during a shadow proof so a
+#: create+``utime``-restore is visible.
 #: A ContextVar, not a parameter, so the walk signature stays stable for
 #: callers that wrap ``_walk_include_path_checked``.
 _CALL_FRESH_LISTING: ContextVar[bool] = ContextVar("_CALL_FRESH_LISTING", default=False)
@@ -1273,15 +1273,13 @@ def _folded_children(
     """Child ``(path, kind)`` pairs of *directory*, grouped by :func:`fold_name` of their names.
 
     *st* is the caller's ``os.stat(directory)`` when it already took one.
-    Under :data:`_CALL_FRESH_LISTING` both caches are bypassed and the
-    directory re-lists (republishing under the usual racy gate): the
-    closure proof sets it, because a create+``utime``-restore keeps the
-    cached identity while changing the children.
+    A shadow proof starts with an empty per-call cache and bypasses the
+    process-wide index. Each directory is listed once within the proof.
     """
     global _dir_index_names
     fresh = _CALL_FRESH_LISTING.get()
     call_cache = _CALL_DIR_CACHE.get()
-    if call_cache is not None and not fresh:
+    if call_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
             hit = call_cache.get(directory)
         if hit is not None:
@@ -1362,7 +1360,7 @@ def _walk_include_path_checked(
             cached_listing = candidate in call_cache
     else:
         cached_listing = False
-    if cached_listing and not _CALL_FRESH_LISTING.get():
+    if cached_listing:
         st = None
     else:
         try:
@@ -1784,7 +1782,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     memo key nor a reached-header stat sees it. Nested quoted includes use
     the winning spelling and can also search its canonical parent.
     """
-    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    token = _CALL_DIR_CACHE.set({})
     fresh_token = _CALL_FRESH_LISTING.set(True)
     try:
         # Reuse Path roots for a shared search-dir tuple across distinct probes.
@@ -1826,8 +1824,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
         return True
     finally:
         _CALL_FRESH_LISTING.reset(fresh_token)
-        if token is not None:
-            _CALL_DIR_CACHE.reset(token)
+        _CALL_DIR_CACHE.reset(token)
 
 
 def _include_closure_valid(closure: _Closure) -> bool:

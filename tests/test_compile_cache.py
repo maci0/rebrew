@@ -1072,6 +1072,33 @@ class TestIncludePathResolution:
         (tmp_path / "gone.h").write_text("int value;\n")
         assert not cache_module.unresolved_still_missing([miss, miss])
 
+    def test_shadow_proof_reuses_only_its_own_fresh_listings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scans = []
+        original = os.scandir
+
+        def counted(path: str) -> Any:
+            scans.append(path)
+            return original(path)
+
+        probes = [("find", name, (str(tmp_path),)) for name in ("first.h", "second.h")]
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "scandir", counted)
+            token = cache_module._CALL_DIR_CACHE.set({})
+            try:
+                cache_module._folded_children(str(tmp_path))
+                scans.clear()
+                assert cache_module.shadow_unchanged(probes)
+                assert scans == [str(tmp_path)]
+                previous = tmp_path.stat()
+                (tmp_path / "second.h").touch()
+                os.utime(tmp_path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+                assert not cache_module.shadow_unchanged(probes)
+                assert scans == [str(tmp_path)] * 2
+            finally:
+                cache_module._CALL_DIR_CACHE.reset(token)
+
     def test_msvc_backslash_missing_probe_rechecks_normalized_path(self, tmp_path: Path) -> None:
         misses = []
         paths, _, _, _ = cache_module.scan_include_closure(
