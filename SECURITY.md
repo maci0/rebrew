@@ -196,12 +196,14 @@ channel) by hand; the attestation identifies what CI built. See the
   `--security-opt=no-new-privileges`, `--pids-limit=256`, `--memory=2g` and
   `--cpus=2`. Compile, compile-only (`pull` keyword dropped), and CMake
   bridge runs and the containerd shims always add `--pull=never`;
-  `rebrew toolchain build` passes `--pull=false` on every build it runs
-  (commit 84d16e2ff, `docker_build(..., pull=False)` in
-  `src/rebrew/toolchain_cli/__init__.py` / `smoke.py`), so a `rebrew/` base
-  must resolve locally and a stale local base is not silently reused — the
-  digest-pinned distribution base at the chain bottom is still pulled by
-  its Dockerfile `FROM`; `rebrew toolchain pull` stays explicit. A profile requesting KVM passes `--device /dev/kvm` when
+  `rebrew toolchain build` passes `--pull=false` on every build in the local
+  chain (commit 84d16e2ff, `docker_build(..., pull=False)` in
+  `src/rebrew/toolchain_cli/__init__.py` / `smoke.py`), so a missing local
+  `rebrew/` base (and the target itself) fails the build instead of being
+  fetched under the tag and a stale local base is not silently reused — the
+  digest-pinned distribution base at the bottom of the chain is still pulled
+  by its Dockerfile `FROM`; `rebrew toolchain pull` stays explicit. A profile
+  requesting KVM passes `--device /dev/kvm` when
   available. Experimental `edera` and `sbx` select their shim with
   `--runtime` and use `offline-vm-seccomp.json`; `sbx` also sets
   `--snapshotter=erofs`. Other container backends can select a registered
@@ -319,14 +321,19 @@ channel) by hand; the attestation identifies what CI built. See the
   project. It arrives by filestore key or presigned URL like any other ops
   binary input, under the same bearer token and workspace confinement.
 - `REBREW_RUNNER` accepts only the bare names `wine`, `wibo`, and `zine`
-  (`PE_RUNNERS` in `src/rebrew/config/env.py`): a `/`- or `\`-spelled path
-  (`tools\wibo`) is refused rather than basename-extracted, because this
-  knob names a loader choice, never a host executable, while case/`.exe`
-  spellings (`WINE`, `wine.exe`) normalize to the bare name
-  (`pe_runner_override` / `_check_pe_runner` there, commit 5495a2e33).
-  Separately, `pe_runner_name` recognition elsewhere still normalizes
-  separators, case and a trailing `.exe`, so vendored spellings stay
-  recognised as PE loaders at those sites. For an image-backed toolchain the value goes
+  (`PE_RUNNERS` in `src/rebrew/config/env.py`; `_check_pe_runner` refuses
+  any value carrying `/` or `\`, e.g. `tools/wine`/`tools\wibo`, and any
+  bare spelling naming no runner, e.g. `wien`, at `cfg effective`; a
+  `/`- or `\`-spelled path is refused rather than basename-extracted,
+  because this knob names a loader choice, never a host executable, commit
+  5495a2e33). Bare spellings still normalize (`WINE`, `Wine`, `wine.exe`,
+  surrounding whitespace; case/`.exe` spellings such as `WINE`/`wine.exe`
+  normalize to the bare name) via `pe_runner_name`/`pe_runner_override`
+  there, so they stay recognised as PE loaders; paths do not pass this knob
+  — it names a loader choice, never a host executable. Separately,
+  `pe_runner_name` recognition elsewhere still normalizes separators, case
+  and a trailing `.exe`, so vendored spellings stay recognised as PE
+  loaders at those sites. For an image-backed toolchain the value goes
   into the container and cache identity, never executed on the host. The
   separate `[compiler] runner` project setting names the host runner for
   image-less compiles, as above; a bare value naming no PE loader and no
@@ -1187,6 +1194,31 @@ These are checked behaviors, not guarantees beyond their stated scope.
   refcount-bounded (commit 44062cb30). The dist comparator and `verify-dist`
   zlib probe drop ambient steering (commit 031593945); the sdist prunes the
   dev trees (commit 22ecdcd1b).
+
+- **Post-sync hardening (2026-12-13, commits since bc2022e45).**
+  `REBREW_RUNNER` now refuses path spellings (`tools/wine`, `tools\wibo`)
+  and bare typos (`wien`) at check time (`_check_pe_runner` in
+  `src/rebrew/config/env.py`, commit 5495a2e33) instead of extracting a
+  basename; bare spellings still normalize (`WINE`, `wine.exe`).
+  `rebrew toolchain build` passes `--pull=false` on every local-chain build
+  (commit 84d16e2ff), so a missing/stale local `rebrew/` base fails rather
+  than being fetched under the tag. Discovered `link.txt` templates refuse
+  brace fields other than `{out}`/`{options}` before `str.format`
+  (`link_command_template` in `src/rebrew/utils.py`, commit 5ab306566).
+  BinSync git guard probes fail closed when the config listing or
+  attributes resolution never ran (`_program_settings` in
+  `src/rebrew/binsync/git.py`, commit 53667e96b); replica listing failures
+  mark the replica pending and log (`_mark_pending` in
+  `src/rebrew/metadata/replication.py`). Delphi targets align to
+  `delphi-1.0` with whole-program verdicts (commit bb14091e3). Shared lazy
+  state is lock-guarded under free-threading (commit 972875b83); eager
+  `--version`/`-V` keeps priority over a bare `--target` swallow (commit
+  199d8d1af). `metadata backup` warns when retention would accumulate
+  without bound, and `coverage export --output` off-tree warns of an
+  uncarried export (commit 5d0959803). Dashboard page dead-ends
+  (`/index.html`, `/favicon.ico`) serve the shell with a way back instead of
+  the raw-JSON `not_found` envelope (`_PAGE_ALIASES` in
+  `src/rebrew/coverage/dashboard.py`, commit 427139295).
 - **Post-sync hardening (2026-12-12).** Toolchain pin lookup
   (`live_commit_sha` in `src/rebrew/toolchain_cli/updates.py`, commit
   767f07673) segment-validates and quotes owner/repo/branch (branch keeps
