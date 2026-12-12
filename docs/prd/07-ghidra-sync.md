@@ -87,7 +87,8 @@ Reversers split attention between Ghidra and a text editor. Without sync:
 
 - `sync create-functions`: requests a Ghidra function for every inventory VA
   with a canonical size, skipping IAT thunks; Ghidra's "already exists"
-  counts as done. `sync pull --create-functions` creates the imported VAs in Ghidra.
+  counts as done. `sync pull --create-functions` creates the imported stubs'
+  functions in Ghidra through the configured structural backend.
 - `sync bookmarks`: sets status bookmarks in Ghidra via ReVa MCP.
 - `sync pull-data`: pulls Ghidra data labels and generates `rebrew_globals.h`.
 - `--endpoint URL` overrides the ReVa MCP default
