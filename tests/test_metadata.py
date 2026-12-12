@@ -1836,6 +1836,17 @@ class TestIdentityFileValidator:
             with pytest.raises(ValueError):
                 validate_identity_file(bad)
 
+    def test_windows_reserved_and_illegal_components_raise(self) -> None:
+        from rebrew.metadata.functions import validate_identity_file
+        from rebrew.metadata.source_schema import _is_canonical_identity_file
+
+        for bad in ("aux.c", "dir/NUL.c", "con ", "dir /file.c", "file<.c", "COM1"):
+            with pytest.raises(ValueError, match="Windows file identity"):
+                validate_identity_file(bad)
+            assert not _is_canonical_identity_file(bad)
+        assert validate_identity_file("console.c") == "console.c"
+        assert _is_canonical_identity_file("console.c")
+
     def test_migrate_markers_refuses_an_escaping_path(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import record_function_rows
 

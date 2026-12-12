@@ -41,7 +41,7 @@ lazy import time
 lazy import tomllib
 lazy import uuid
 lazy from collections.abc import Callable, Generator, Iterable, Mapping
-lazy from pathlib import Path, PurePosixPath
+lazy from pathlib import Path, PurePosixPath, PureWindowsPath
 lazy from types import MappingProxyType
 
 from rebrew.errors import RebrewError
@@ -1655,9 +1655,26 @@ def bind_mount(host: str | Path, container: str | Path, *, readonly: bool = Fals
     prefixes a temp dir or a project checkout behind, so the path docker
     reports back matches the one rebrew wrote.
 
-    *container* is always POSIX and absolute, so it never needs converting.
+    *container* is always POSIX and absolute, so it never needs converting,
+    except a same-path bind (``bind_mount(root, root)``) where the container
+    side is the host path itself: on Windows both sides carry a drive colon
+    (``C:\\src:C:\\src``), which docker/podman parse by drive letter only
+    when the host side uses forward slashes.
     """
-    return f"{Path(host).resolve()}:{container}{':ro' if readonly else ''}"
+    resolved = Path(host).resolve()
+    host_text = str(resolved)
+    # Drive-letter paths only (``C:/...``): UNC spellings have no colon to
+    # split on and docker accepts them verbatim, so leave those alone.
+    if len(PureWindowsPath(host_text).drive) == 2 and PureWindowsPath(host_text).is_absolute():
+        host_text = PureWindowsPath(host_text).as_posix()
+    container_text = str(container)
+    if (
+        len(PureWindowsPath(container_text).drive) == 2
+        and len(PureWindowsPath(host_text).drive) == 2
+    ):
+        # Same-path bind: keep both sides in the one drive-letter form.
+        container_text = PureWindowsPath(container_text).as_posix()
+    return f"{host_text}:{container_text}{':ro' if readonly else ''}"
 
 
 def docker_hardening_args(

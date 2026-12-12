@@ -2929,7 +2929,13 @@ def fsync_path(path: Path) -> None:
     mounts, Windows without ``O_RDONLY`` on a directory) must not fail an
     otherwise successful write. The failure is logged: a silently skipped
     fsync reads as durable when the write may not survive a crash.
+
+    Windows cannot open a directory for sync at all, so the parent-dir
+    sync after every atomic replace would warn on every write; the file
+    sync (``FlushFileBuffers``) is the durability Windows offers here.
     """
+    if os.name == "nt" and path.is_dir():
+        return
     fd: int | None = None
     try:
         fd = os.open(path, os.O_RDONLY)

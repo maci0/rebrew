@@ -418,6 +418,16 @@ class TestBindMount:
     def test_readonly_appends_the_ro_suffix(self, tmp_path: Path) -> None:
         assert bind_mount(tmp_path, "/work", readonly=True) == f"{tmp_path.resolve()}:/work:ro"
 
+    def test_windows_drive_host_uses_forward_slashes(self, tmp_path: Path, monkeypatch) -> None:
+        # utils.Path on POSIX cannot spell C:\...; exercise the pure path.
+        from rebrew.compiler.toolchain import bind_mount as bm
+
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.Path.resolve", lambda self: self, raising=False
+        )
+        got = bm(r"C:\Users\a\proj", "/work")
+        assert got == "C:/Users/a/proj:/work"
+
     def test_container_path_is_left_verbatim(self, tmp_path: Path) -> None:
         # The container-side path is what the toolchain sees; the host resolve
         # must not rewrite it.

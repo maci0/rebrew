@@ -249,6 +249,31 @@ def test_coordinated_publish_readonly_mode_on_windows_unlink(
     assert not list(tmp_path.glob(".rebrew-rollback-*"))
 
 
+def test_fsync_path_skips_directory_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows cannot open a directory for sync: no warning per atomic write."""
+    import logging
+
+    from rebrew.utils import fsync_path
+
+    warnings: list[logging.LogRecord] = []
+
+    class _Handler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            warnings.append(record)
+
+    monkeypatch.setattr("rebrew.utils.os.name", "nt")
+    logger = logging.getLogger("rebrew.utils")
+    handler = _Handler(level=logging.WARNING)
+    logger.addHandler(handler)
+    try:
+        fsync_path(tmp_path)
+    finally:
+        logger.removeHandler(handler)
+    assert warnings == []
+
+
 def test_remove_temp_dir_clears_readonly_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

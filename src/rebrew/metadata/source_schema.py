@@ -8,6 +8,17 @@ lazy from typing import Any
 
 lazy from rebrew.utils import is_safe_c_ident, preset_module_key, within_char_limit
 
+_WIN_RESERVED_STEMS = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{n}" for n in range(1, 10)),
+        *(f"LPT{n}" for n in range(1, 10)),
+    }
+)
+
 
 def validate_identity_file(value: str) -> str:
     """Validate and return a trimmed, relative file identity.
@@ -31,6 +42,20 @@ def validate_identity_file(value: str) -> str:
     normalised = text.replace("\\", "/") if "\\" in text else text
     if normalised.startswith("/") or (len(normalised) > 1 and normalised[1] == ":"):
         raise ValueError(f"file {value!r} must be relative to the project, not absolute")
+    # Windows reserves these device names per component (``aux.c``,
+    # ``dir/NUL``), strips trailing dots/spaces from each component
+    # (``dir /file.c`` resolves as ``dir/file.c``), and rejects
+    # ``<>:"|?*`` in names; an identity passing here must resolve to the
+    # same file on every claimed host. Mirrors the lint W034 fast-path
+    # regex in ``lint.metadata_rules``.
+    for part in normalised.split("/"):
+        stem = part.rstrip(" .").split(".", 1)[0].upper()
+        if (
+            stem in _WIN_RESERVED_STEMS
+            or not set(part).isdisjoint('<>:"|?*')
+            or (part not in ("", ".", "..") and part[-1] in " .")
+        ):
+            raise ValueError(f"file {value!r} is not a valid Windows file identity")
     # Parse path components only when the spelling could contain a parent segment.
     if ".." in normalised and ".." in PurePosixPath(normalised).parts:
         raise ValueError(f"file {value!r} must not escape the project with '..'")
@@ -68,13 +93,19 @@ def _is_canonical_identity_file(file: Any) -> bool:
         or (len(file) > 1 and file[1] == ":")
         or file[0].isspace()
         or file[-1].isspace()
+        or any(p and p[-1] in " ." for p in file.split("/"))
+        or not set(file).isdisjoint('<>:"|?*')
+        or any(p.split(".", 1)[0].upper() in _WIN_RESERVED_STEMS for p in file.split("/"))
     ):
         # Rare spellings keep the legacy verdicts (and raises) exactly.
-        return (
-            validate_identity_file(file) == file
-            and PurePosixPath(file).as_posix() == file
-            and "\\" not in file
-        )
+        try:
+            return (
+                validate_identity_file(file) == file
+                and PurePosixPath(file).as_posix() == file
+                and "\\" not in file
+            )
+        except ValueError:
+            return False
     # Canonical POSIX spellings have no empty or ``.`` component and no
     # trailing slash (``PurePosixPath`` would rewrite them).
     return not (
