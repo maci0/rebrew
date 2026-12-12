@@ -320,13 +320,14 @@ class TestContentNegotiation:
     # gzip/br/zstd, so without this example the loop asserts nothing and a
     # parser returning {} for every header would pass unseen.
     @example(header="gzip;q=0.5, br;q=2, zstd")
+    @example(header="0gzip")
     def test_parsed_weights_are_bounded(self, header: str) -> None:  # type: ignore[misc]
         accepted = _parse_accept_encoding(header)
         for coding, weight in accepted.items():
             assert coding in ("gzip", "br", "zstd", "*")
             assert 0.0 <= weight <= 1.0
-        if "gzip" in header or "zstd" in header:
-            assert accepted, header
+        tokens = {part.partition(";")[0].strip().lower() for part in header.split(",")}
+        assert accepted.keys() == tokens.intersection({"gzip", "br", "zstd", "*"})
 
     @given(header=_HEADER_TEXT)
     @settings(max_examples=300)
