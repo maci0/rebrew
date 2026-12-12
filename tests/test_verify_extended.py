@@ -2207,6 +2207,29 @@ class TestRemoteServiceFailureIsNoVerdict:
         cached = tomllib.loads(path.read_text(encoding="utf-8"))["entries"]["0x00001000"]
         assert cached["status"] == "NEAR_MATCHING"
 
+    def test_batch_cache_patch_failure_is_best_effort(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A cache-write failure warns and continues, like sibling callers.
+
+        STATUS is already persisted by the batch; the cache is a derived
+        view. Propagating would crash ``test --all`` after promotion and
+        lose its JSON report and exit-code contract.
+        """
+        import logging
+
+        import rebrew.verify.cache as vc_mod
+        from rebrew.verify.cli import patch_cache_from_results
+
+        def _denied(_cfg: object, _patches: object) -> None:
+            raise OSError("cache locked: disk full")
+
+        monkeypatch.setattr(vc_mod, "patch_verify_cache_entries", _denied)
+        cfg = SimpleNamespace(root=tmp_path, target_name="GAME", reversed_dir=tmp_path)
+        with caplog.at_level(logging.WARNING, logger="rebrew.verify.cli"):
+            patch_cache_from_results(cfg, [{"va": "0x00001000", "status": "EXACT", "delta": 0}])
+        assert "Verify-cache patch failed for 1 entries" in caplog.text
+
 
 class TestProvenIsNotAPass:
     """PROVEN is semantic equivalence, not a byte match: verify reports and

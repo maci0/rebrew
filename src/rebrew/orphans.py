@@ -360,8 +360,16 @@ def find_orphans(
             if not custom_syntax:
                 try:
                     raw = path.read_bytes()
-                except OSError:
-                    continue
+                except OSError as exc:
+                    # Fail closed like a corrupt inventory: this scan is the
+                    # last claim check before prune deletes rows, so an
+                    # unreadable source's anchors are invisible here and its
+                    # live rows would classify as orphans and be pruned.
+                    raise OrphanInventoryError(
+                        f"Cannot read source {path}: {exc}. Refusing to classify "
+                        "orphans — its ADDRESS anchors cannot be checked, so a "
+                        "live row would look orphaned and pruning would delete it."
+                    ) from exc
                 if b"ADDRESS:" not in raw:
                     continue
                 hit = False
@@ -382,8 +390,12 @@ def find_orphans(
             else:
                 try:
                     text, _encoding = read_source_text(path)
-                except OSError:
-                    continue
+                except OSError as exc:
+                    raise OrphanInventoryError(
+                        f"Cannot read source {path}: {exc}. Refusing to classify "
+                        "orphans — its ADDRESS anchors cannot be checked, so a "
+                        "live row would look orphaned and pruning would delete it."
+                    ) from exc
             syntax = address_comments_for_file(path, project_root=cfg.root)
             for anchor in parse_address_anchors(text, syntax=syntax):
                 key = (anchor.module, anchor.va)

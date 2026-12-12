@@ -679,6 +679,83 @@ class TestCorruptInventoryFailClosed:
         # Earned STATUS must survive; prune must not run.
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "EXACT"
 
+    def test_unreadable_source_refuses_to_prune(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # bar.c's row carries no stored file, so only the anchor scan in
+        # find_orphans can claim it. An unreadable bar.c must refuse (like a
+        # corrupt inventory), not silently classify its live row orphaned.
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        src = tmp_path / "reversed"
+        src.mkdir(exist_ok=True)
+        (src / FUNCTION_STRUCTURE_JSON).write_text("[]", encoding="utf-8")
+        write_source(
+            src / "foo.c",
+            "/* ADDRESS: SERVER 0x1000 */\nint foo(void){return 0;}\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        write_source(
+            src / "bar.c",
+            "/* ADDRESS: SERVER 0x2000 */\nint bar(void){return 0;}\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x2000": {"kind": "FUNCTION"}},
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["SERVER.0x1000"]\nstatus = "STUB"\nsize = 16\n\n["SERVER.0x2000"]\nstatus = "STUB"\nsize = 16\n',
+            encoding="utf-8",
+        )
+        real_read_bytes = Path.read_bytes
+
+        def _denied(self: Path) -> bytes:
+            if self.name == "bar.c":
+                raise PermissionError("denied: bar.c")
+            return real_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", _denied)
+        res = CliRunner().invoke(app, ["prune"])
+        assert res.exit_code != 0
+        assert "bar.c" in res.output
+        assert "Refusing" in res.output
+        # The live row must survive; prune must not run.
+        assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
+
+    def test_unreadable_source_refuses_to_list(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        src = tmp_path / "reversed"
+        src.mkdir(exist_ok=True)
+        (src / FUNCTION_STRUCTURE_JSON).write_text("[]", encoding="utf-8")
+        write_source(
+            src / "bar.c",
+            "/* ADDRESS: SERVER 0x2000 */\nint bar(void){return 0;}\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x2000": {"kind": "FUNCTION"}},
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["SERVER.0x2000"]\nstatus = "STUB"\nsize = 16\n',
+            encoding="utf-8",
+        )
+        real_read_bytes = Path.read_bytes
+
+        def _denied(self: Path) -> bytes:
+            if self.name == "bar.c":
+                raise PermissionError("denied: bar.c")
+            return real_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", _denied)
+        res = CliRunner().invoke(app, ["list"])
+        assert res.exit_code != 0
+        assert "Refusing" in res.output
+
 
 class TestSupportFileOrphans:
     """A support-file purpose whose file is gone is an orphan of its own module."""

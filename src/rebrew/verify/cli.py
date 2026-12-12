@@ -2519,7 +2519,18 @@ def patch_cache_from_results(
         if pct is not None:
             patch["match_percent"] = pct
         patches.append(patch)
-    patch_verify_cache_entries(cfg, patches)
+    try:
+        patch_verify_cache_entries(cfg, patches)
+    except Exception:  # cache is best-effort; STATUS already persisted
+        # Sibling callers (test single-file, prove, GA) warn and continue:
+        # STATUS is the persisted verdict, the cache is a derived view a
+        # later verify rebuilds. Propagating would crash `test --all`
+        # after promotion and lose its JSON report and exit-code contract.
+        log.warning(
+            "Verify-cache patch failed for %d entries (status may be stale)",
+            len(patches),
+            exc_info=True,
+        )
 
 
 def scope_entries(
