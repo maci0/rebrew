@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.147.0] - 2026-12-12
+
 - **Fixed:** `make setup` and every locked CI sync (`.github/workflows/ci.yml`, `toolchain-sync.yml`) pass `--group dev`: with `default-groups = []` recorded in `uv.lock`, a plain locked sync installed no dev group, so the CI test job had no slipcover (every coverage shard failed with `No module named slipcover`) and a fresh `make setup` had no pytest or ruff. The `make setup` hints in `tools/require_extras.py` and `tests/pytest_ansi_env.py` name the group too. Pinned in `tests/test_ci_pins.py::TestCiUvSync::test_locked_syncs_name_the_dev_group`.
 - **Fixed:** the full-suite xdist injection is checked by a real child pytest run (`tests/test_pytest_workers.py::test_injected_worker_args_parse_in_a_real_run`), so an argument no installed plugin registers fails that test instead of every `make test` and the pre-push hook.
 
