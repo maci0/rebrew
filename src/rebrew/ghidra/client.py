@@ -641,33 +641,46 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
             "clientInfo": {"name": "rebrew sync push", "version": "1.0.0"},
         },
     }
-    try:
-        resp = client.post(
-            endpoint, json=init_payload, headers=MCP_HEADERS, timeout=MCP_REQUEST_TIMEOUT_S
-        )
-    except httpx.HTTPError as exc:
-        raise McpError(
-            f"Failed to initialize MCP session: {exc}",
-            kind="network",
-            retryable=True,
-        ) from exc
-    try:
-        resp.raise_for_status()
-        session_id = str(resp.headers.get("Mcp-Session-Id", ""))
-        # A hostile endpoint must not smuggle CR/LF into the header echoed on
-        # later requests: drop an unprintable id and continue sessionless.
-        return session_id if _valid_session_id(session_id) else ""
-    except httpx.HTTPStatusError as exc:
-        response = exc.response
-        code = response.status_code if response is not None else None
-        raise McpError(
-            f"Failed to initialize MCP session: HTTP {code}",
-            kind="http",
-            status_code=code,
-            retryable=code in RETRYABLE_HTTP_STATUS if code is not None else False,
-        ) from exc
-    finally:
-        close_response(resp)
+    # One client span like every tools/call: session init is the request
+    # that decides whether a batch can proceed, and a hanging or refused
+    # initialize otherwise leaves no span naming which leg failed.
+    with telemetry.span("ghidra.mcp.initialize", kind=telemetry.KIND_CLIENT) as opened:
+        opened.set("http.request.method", "POST")
+        opened.set("http.route", "/mcp")
+        try:
+            resp = client.post(
+                endpoint, json=init_payload, headers=MCP_HEADERS, timeout=MCP_REQUEST_TIMEOUT_S
+            )
+        except httpx.HTTPError as exc:
+            opened.fail(type(exc).__name__)
+            raise McpError(
+                f"Failed to initialize MCP session: {exc}",
+                kind="network",
+                retryable=True,
+            ) from exc
+        try:
+            _status = getattr(resp, "status_code", None)
+            if isinstance(_status, int) and not isinstance(_status, bool):
+                opened.set("http.response.status_code", _status)
+            resp.raise_for_status()
+            session_id = str(resp.headers.get("Mcp-Session-Id", ""))
+            # A hostile endpoint must not smuggle CR/LF into the header echoed on
+            # later requests: drop an unprintable id and continue sessionless.
+            return session_id if _valid_session_id(session_id) else ""
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            code = response.status_code if response is not None else None
+            if isinstance(code, int):
+                opened.set("http.response.status_code", code)
+            opened.fail(f"status {code}" if code is not None else "initialize failed")
+            raise McpError(
+                f"Failed to initialize MCP session: HTTP {code}",
+                kind="http",
+                status_code=code,
+                retryable=code in RETRYABLE_HTTP_STATUS if code is not None else False,
+            ) from exc
+        finally:
+            close_response(resp)
 
 
 def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> None:
@@ -684,19 +697,29 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
 
     if not session_id or not _valid_session_id(session_id):
         return
-    try:
-        resp = client.delete(
-            endpoint,
-            headers={**MCP_HEADERS, "Mcp-Session-Id": session_id},
-            timeout=MCP_SESSION_END_TIMEOUT_S,
-        )
-    except (httpx.HTTPError, ValueError) as exc:
-        # WARNING, not DEBUG (dropped without a DEBUG handler): this fault has
-        # no other symptom, yet unreleased sessions accumulate server-side
-        # until new ones are refused. Must not raise: this is cleanup.
-        logger.warning("MCP session %s termination failed at %s: %s", session_id, endpoint, exc)
-        return
-    close_response(resp)
+    # Best-effort cleanup still gets a span: a termination that hangs or
+    # fails is the leak operators chase when sessions accumulate, and the
+    # warning below names it without a trace.
+    with telemetry.span("ghidra.mcp.session_end", kind=telemetry.KIND_CLIENT) as opened:
+        opened.set("http.request.method", "DELETE")
+        opened.set("http.route", "/mcp")
+        try:
+            resp = client.delete(
+                endpoint,
+                headers={**MCP_HEADERS, "Mcp-Session-Id": session_id},
+                timeout=MCP_SESSION_END_TIMEOUT_S,
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            opened.fail(type(exc).__name__)
+            # WARNING, not DEBUG (dropped without a DEBUG handler): this fault has
+            # no other symptom, yet unreleased sessions accumulate server-side
+            # until new ones are refused. Must not raise: this is cleanup.
+            logger.warning("MCP session %s termination failed at %s: %s", session_id, endpoint, exc)
+            return
+        _status = getattr(resp, "status_code", None)
+        if isinstance(_status, int) and not isinstance(_status, bool):
+            opened.set("http.response.status_code", _status)
+        close_response(resp)
 
 
 def _paginate_mcp_list(
@@ -1084,19 +1107,30 @@ def apply_commands_via_mcp(
             headers["Mcp-Session-Id"] = session_id
 
         # Best-effort: ReVa does not require this notification to succeed.
-        try:
-            notify = http.post(
-                endpoint,
-                json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-                headers=headers,
-                timeout=timeout,
-            )
+        # Spanned like init/tool calls so a slow best-effort leg is visible
+        # in the trace instead of a gap operators cannot time.
+        with telemetry.span(
+            "ghidra.mcp.notifications_initialized", kind=telemetry.KIND_CLIENT
+        ) as opened:
+            opened.set("http.request.method", "POST")
+            opened.set("http.route", "/mcp")
             try:
-                notify.raise_for_status()
-            finally:
-                close_response(notify)
-        except httpx.HTTPError as exc:
-            logger.warning("Failed to send initialized notification to %s: %s", endpoint, exc)
+                notify = http.post(
+                    endpoint,
+                    json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    headers=headers,
+                    timeout=timeout,
+                )
+                try:
+                    _status = getattr(notify, "status_code", None)
+                    if isinstance(_status, int) and not isinstance(_status, bool):
+                        opened.set("http.response.status_code", _status)
+                    notify.raise_for_status()
+                finally:
+                    close_response(notify)
+            except httpx.HTTPError as exc:
+                opened.fail(type(exc).__name__)
+                logger.warning("Failed to send initialized notification to %s: %s", endpoint, exc)
 
         def _send_cmd(
             cmd: dict[str, Any],

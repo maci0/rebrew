@@ -434,6 +434,50 @@ class TestUpload:
         assert calls["data"] == {"compiler": "x"}
         assert closed == [True]
 
+    def test_upload_span(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A successful upload exports one client span with its status."""
+        from rebrew import telemetry
+
+        submitted: list = []
+
+        class _CaptureExporter:
+            def submit(self, opened) -> None:
+                submitted.append(opened)
+
+        monkeypatch.setattr(telemetry, "_exporter", _CaptureExporter())
+        monkeypatch.setattr(
+            "httpx.post",
+            lambda url, **kw: SimpleNamespace(
+                status_code=201,
+                json=lambda: {"slug": "abc123", "claim_token": "tok"},
+                close=lambda: None,
+            ),
+        )
+        decompme.upload_scratch({"data": {}, "files": {}})
+        assert [s.name for s in submitted] == ["decompme.scratch"]
+        assert submitted[0].error is None
+        assert submitted[0].attributes["http.response.status_code"] == 201
+
+    def test_upload_failure_span(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A refused upload fails its span; a green span must not hide it."""
+        from rebrew import telemetry
+
+        submitted: list = []
+
+        class _CaptureExporter:
+            def submit(self, opened) -> None:
+                submitted.append(opened)
+
+        monkeypatch.setattr(telemetry, "_exporter", _CaptureExporter())
+        monkeypatch.setattr(
+            "httpx.post",
+            lambda url, **kw: SimpleNamespace(status_code=503, text="down", close=lambda: None),
+        )
+        with pytest.raises(RuntimeError, match="503"):
+            decompme.upload_scratch({"data": {}, "files": {}})
+        assert [s.name for s in submitted] == ["decompme.scratch"]
+        assert submitted[0].error is not None
+
     def test_http_error_surfaced(self, monkeypatch: pytest.MonkeyPatch) -> None:
         closed: list[bool] = []
 

@@ -68,6 +68,7 @@ from rebrew.cli import (
     select_annotation,
 )
 from rebrew.errors import RebrewError
+lazy from rebrew import telemetry
 lazy from rebrew.config import (
     DECOMPME_API_ENV,
     validate_http_url,
@@ -382,7 +383,26 @@ def _post_scratch(
     kw: dict[str, Any],
     stream_fn: Any = None,
 ) -> dict[str, Any]:
-    """One upload attempt: POST *payload* and validate the reply.
+    """One upload attempt under a client span; see :func:`_post_scratch_attempt`."""
+    # One client span per attempt so a slow/refused upload is attributable
+    # in the caller's trace (retries log a warning per attempt, but nothing
+    # timed the POST itself). The route is bounded; the URL's query (the
+    # caller-chosen api base) is never an attribute.
+    with telemetry.span("decompme.scratch", kind=telemetry.KIND_CLIENT) as opened:
+        opened.set("http.request.method", "POST")
+        opened.set("http.route", "/api/scratch")
+        return _post_scratch_attempt(post_fn, url, payload, kw, stream_fn, opened)
+
+
+def _post_scratch_attempt(
+    post_fn: Any,
+    url: str,
+    payload: dict[str, Any],
+    kw: dict[str, Any],
+    stream_fn: Any,
+    opened: telemetry.Span,
+) -> dict[str, Any]:
+    """POST *payload* and validate the reply, recording status on *opened*.
 
     With *stream_fn* (an injected ``httpx.Client.stream``) the reply is read
     through :data:`_MAX_REPLY_BYTES` as it arrives; the module-level
@@ -392,8 +412,10 @@ def _post_scratch(
     try:
         if stream_fn is not None:
             with stream_fn("POST", url, data=payload["data"], files=payload["files"], **kw) as resp:
-                body = read_capped_body(resp, _MAX_REPLY_BYTES)
                 status_code = resp.status_code
+                if isinstance(status_code, int) and not isinstance(status_code, bool):
+                    opened.set("http.response.status_code", status_code)
+                body = read_capped_body(resp, _MAX_REPLY_BYTES)
                 text = "" if body is None else body.decode("utf-8", errors="replace")
                 data: Any = None
                 if body is not None and 200 <= status_code < 300:
@@ -426,6 +448,9 @@ def _post_scratch(
         else:
             resp = post_fn(url, data=payload["data"], files=payload["files"], **kw)
             try:
+                _status = getattr(resp, "status_code", None)
+                if isinstance(_status, int) and not isinstance(_status, bool):
+                    opened.set("http.response.status_code", _status)
                 content = getattr(resp, "content", None)
                 if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
                     raise DecompmeError(
@@ -456,9 +481,18 @@ def _post_scratch(
                     ) from exc
             finally:
                 close_response(resp)
-    except DecompmeError:
+    except DecompmeError as exc:
+        # A protocol/HTTP refusal fails the span too: the status attr alone
+        # would read green for a dead dependency in the trace.
+        if exc.kind in ("http", "protocol", "network"):
+            opened.fail(
+                f"status {exc.status_code}"
+                if exc.status_code is not None
+                else f"decompme.{exc.kind}"
+            )
         raise
     except Exception as exc:
+        opened.fail(type(exc).__name__)
         raise DecompmeError(
             f"decomp.me request failed: {exc}",
             kind="network",
@@ -572,13 +606,14 @@ def upload_scratch(
             # the log never says which dependency is faulting or how long the
             # wait is.
             log.warning(
-                "decomp.me %s attempt %d/%d failed (%s%s), retrying in %.2fs: %s",
+                "decomp.me %s attempt %d/%d failed (%s%s), retrying in %.2fs trace_id=%s: %s",
                 api,
                 rs.attempt_number,
                 attempts,
                 exc.kind,
                 "" if exc.status_code is None else f" {exc.status_code}",
                 delay,
+                telemetry.current_trace_id(),
                 retry_log_detail(exc),
             )
 
@@ -892,6 +927,24 @@ def verify_compiler(
         kw["timeout"] = _http_timeout(timeout, default=15.0)
         kw["trust_env"] = False
     stream_fn = getattr(client, "stream", None) if client is not None else None
+    # One client span for the registry probe either transport: a refused or
+    # slow probe is otherwise only a console warning with no trace/timing.
+    with telemetry.span("decompme.compiler_registry", kind=telemetry.KIND_CLIENT) as opened:
+        opened.set("http.request.method", "GET")
+        opened.set("http.route", "/api/compiler")
+        _verify_compiler_with_span(compiler, get_fn, kw, stream_fn, opened, api=api)
+        return
+
+
+def _verify_compiler_with_span(
+    compiler: str,
+    get_fn: Any,
+    kw: dict[str, Any],
+    stream_fn: Any,
+    opened: telemetry.Span,
+    *,
+    api: str,
+) -> None:
     body: bytes | None = None
     status_code: int
     registry_data: Any = None
@@ -899,15 +952,19 @@ def verify_compiler(
     try:
         if callable(stream_fn):
             with stream_fn("GET", f"{api}/api/compiler", **kw) as resp:
-                body = read_capped_body(resp, _MAX_REPLY_BYTES)
                 status_code = resp.status_code
+                if isinstance(status_code, int) and not isinstance(status_code, bool):
+                    opened.set("http.response.status_code", status_code)
+                body = read_capped_body(resp, _MAX_REPLY_BYTES)
             if body is None:
+                opened.fail("registry reply too large")
                 console.print(
                     "[yellow]warning:[/yellow] decomp.me registry reply too large "
                     "— skipping compiler check"
                 )
                 return
             if status_code >= 400:
+                opened.fail(f"status {status_code}")
                 console.print(
                     f"[yellow]warning:[/yellow] decomp.me registry unavailable "
                     f"(HTTP {status_code}) — skipping compiler check"
@@ -916,6 +973,7 @@ def verify_compiler(
             try:
                 streamed_data: Any = json.loads(body)
             except ValueError:
+                opened.fail("registry not valid JSON")
                 console.print(
                     "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
                     "— skipping compiler check"
@@ -926,6 +984,7 @@ def verify_compiler(
         else:
             resp = get_fn(f"{api}/api/compiler", **kw)
     except Exception as exc:
+        opened.fail(type(exc).__name__)
         console.print(
             f"[yellow]warning:[/yellow] decomp.me registry unreachable "
             f"({exc.__class__.__name__}) — skipping compiler check"
@@ -937,14 +996,19 @@ def verify_compiler(
         _check_registry_payload(compiler, registry_data)
         return
     try:
+        _status = getattr(resp, "status_code", None)
+        if isinstance(_status, int) and not isinstance(_status, bool):
+            opened.set("http.response.status_code", _status)
         content = getattr(resp, "content", None)
         if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
+            opened.fail("registry reply too large")
             console.print(
                 "[yellow]warning:[/yellow] decomp.me registry reply too large "
                 "— skipping compiler check"
             )
             return
         if resp.status_code >= 400:
+            opened.fail(f"status {resp.status_code}")
             console.print(
                 f"[yellow]warning:[/yellow] decomp.me registry unavailable "
                 f"(HTTP {resp.status_code}) — skipping compiler check"
@@ -953,6 +1017,7 @@ def verify_compiler(
         try:
             data = resp.json()
         except ValueError:
+            opened.fail("registry not valid JSON")
             console.print(
                 "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
                 "— skipping compiler check"

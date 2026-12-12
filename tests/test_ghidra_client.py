@@ -370,6 +370,61 @@ class TestCallMcpToolBranches:
         assert "user:pass@" not in error
 
 
+class TestMcpSessionSpans:
+    """Session legs are spanned like tools/call: init decides proceed-or-not."""
+
+    def _capture(self, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+        from rebrew import telemetry
+
+        submitted: list[Any] = []
+
+        class _CaptureExporter:
+            def submit(self, opened: Any) -> None:
+                submitted.append(opened)
+
+        monkeypatch.setattr(telemetry, "_exporter", _CaptureExporter())
+        return submitted
+
+    def test_init_success_span(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.ghidra.client import init_mcp_session
+
+        submitted = self._capture(monkeypatch)
+        resp = SimpleNamespace(
+            status_code=200,
+            text="",
+            headers={"Mcp-Session-Id": "sess-1"},
+            raise_for_status=lambda: None,
+        )
+        assert init_mcp_session(_poster(lambda *a, **k: resp), "http://x") == "sess-1"
+        assert [s.name for s in submitted] == ["ghidra.mcp.initialize"]
+        assert submitted[0].error is None
+        assert submitted[0].attributes["http.response.status_code"] == 200
+
+    def test_init_failure_span(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import httpx
+
+        from rebrew.ghidra.client import McpError, init_mcp_session
+
+        submitted = self._capture(monkeypatch)
+
+        def _post(*_a: object, **_k: object) -> object:
+            raise httpx.ConnectError("conn refused")
+
+        with pytest.raises(McpError):
+            init_mcp_session(_poster(_post), "http://x")  # type: ignore[arg-type]
+        assert [s.name for s in submitted] == ["ghidra.mcp.initialize"]
+        assert submitted[0].error is not None
+
+    def test_end_session_span(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.ghidra.client import end_mcp_session
+
+        submitted = self._capture(monkeypatch)
+        fake = _FakeClient([])
+        end_mcp_session(fake, "http://x", "sess-9")  # type: ignore[arg-type]
+        assert [s.name for s in submitted] == ["ghidra.mcp.session_end"]
+        assert submitted[0].error is None
+
+
 class TestMcpResponseSizeLimit:
     """A tool result is untrusted text rebrew parses into source, so an
     oversized body is refused, not parsed and embedded."""

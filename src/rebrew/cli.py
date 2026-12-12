@@ -3018,6 +3018,7 @@ __all__ = [
     "no_input_requested",
     "option_default",
     "page_truncated",
+    "page_window",
     "parse_va",
     "print_report",
     "print_truncated_if",
