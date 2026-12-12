@@ -1,7 +1,118 @@
 #!/bin/sh
-# Run from promo/ after rendering frames/frame-000001.png through frame-000168.png.
+# Encode rebrew.mp4 from rendered frames, staged and validated before publish.
+#
+# Run from promo/ after rendering frames/frame-000001.png through
+# frame-000168.png (see README.md). The frames encode to a temporary file in
+# this directory; the staged file is decoded and probed, and only a pass
+# replaces rebrew.mp4 (one rename). Any refusal leaves the previous video
+# untouched and exits nonzero naming the failing check.
 set -eu
-ffmpeg -hide_banner -loglevel error -y -framerate 24 -start_number 1 -i "${1:-frames}/frame-%06d.png" \
+
+cd "$(dirname "$0")"
+
+frames_dir=${1:-frames}
+first_frame=1
+last_frame=168
+expected_video_frames=240
+dest=rebrew.mp4
+
+die() {
+  printf 'encode.sh: %s\n' "$1" >&2
+  exit 1
+}
+
+command -v ffmpeg >/dev/null 2>&1 || die "ffmpeg not found on PATH"
+command -v ffprobe >/dev/null 2>&1 || die "ffprobe not found on PATH"
+
+# The edit is timed for exactly frames 1..168 at 24 fps (7 s of scene, an
+# xfade into the end card at 6.5 s, trimmed to 10 s). A shorter sequence used
+# to encode "successfully" and overwrite the shipped video with a wrong one.
+n=0
+while [ "${n}" -lt "${last_frame}" ]; do
+  n=$((n + 1))
+  frame=$(printf '%s/frame-%06d.png' "${frames_dir}" "${n}")
+  [ -f "${frame}" ] || die "missing ${frame} (expected every frame ${first_frame}..${last_frame} in ${frames_dir})"
+done
+[ -f end-card.png ] || die "missing end-card.png"
+[ -f espresso.wav ] || die "missing espresso.wav"
+
+staged=$(mktemp .rebrew.mp4.tmp.XXXXXX)
+trap 'rm -f "${staged}"' EXIT INT TERM
+
+# Colour is declared, not guessed: the Blender renders are sRGB frames, so the
+# encode names bt709 primaries/transfer/matrix and tv range on the frames
+# themselves (setparams) instead of leaving each ffmpeg build to choose or
+# drop the tags (an untagged encode decodes with player-dependent defaults
+# and shifts colour).
+ffmpeg -hide_banner -loglevel error -y -framerate 24 -start_number 1 -i "${frames_dir}/frame-%06d.png" \
   -loop 1 -framerate 24 -i end-card.png -i espresso.wav \
-  -filter_complex '[0:v]format=yuv444p,fade=in:0:5[scene];[1:v]format=yuv444p[card];[scene][card]xfade=transition=fade:duration=0.5:offset=6.5,format=yuv420p[v]' \
-  -map '[v]' -map 2:a -t 10 -c:v libx264 -crf 16 -preset medium -c:a aac -b:a 160k -movflags +faststart rebrew.mp4
+  -filter_complex '[0:v]format=yuv444p,fade=in:0:5[scene];[1:v]format=yuv444p[card];[scene][card]xfade=transition=fade:duration=0.5:offset=6.5,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]' \
+  -map '[v]' -map 2:a -t 10 -c:v libx264 -crf 16 -preset medium -c:a aac -b:a 160k \
+  -movflags +faststart -f mp4 "${staged}" \
+  || die "ffmpeg encode failed; ${dest} unchanged"
+
+# Validate the staged file with the same decoders a player uses: a full decode
+# (catches corrupt frames ffprobe headers hide) plus the stream contract the
+# README promises (1280x720, 24 fps, 240 frames, bt709 tags, 48 kHz mono AAC,
+# 10 s). Compare fields, not bytes: encoder builds differ legitimately.
+ffmpeg -hide_banner -loglevel error -i "${staged}" -f null - \
+  || die "staged encode does not decode cleanly; ${dest} unchanged"
+
+probe_field() {  # always exits 0: empty output on a missing field is the refusal signal,
+  # and the caller compares the assembled string against the expected contract
+  # ffprobe prints one "key=value" per line (default format); read one field
+  # by name so field order and unset fields (omitted in csv mode)
+  # cannot make the check pass or fail spuriously.
+  printf '%s\n' "$2" | while IFS='=' read -r key value; do
+    if [ "${key}" = "$1" ]; then
+      printf '%s\n' "${value}"
+      return 0
+    fi
+  done
+  return 0
+}
+
+video_probe=$(ffprobe -v error -select_streams v:0 \
+  -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames,color_primaries,color_trc,colorspace,color_range \
+  -of default=noprint_wrappers=1:nokey=0 "${staged}")
+v_codec_name=$(probe_field codec_name "${video_probe}")
+v_width=$(probe_field width "${video_probe}")
+v_height=$(probe_field height "${video_probe}")
+v_rate=$(probe_field avg_frame_rate "${video_probe}")
+v_frames=$(probe_field nb_frames "${video_probe}")
+v_primaries=$(probe_field color_primaries "${video_probe}")
+v_trc=$(probe_field color_trc "${video_probe}")
+v_colorspace=$(probe_field colorspace "${video_probe}")
+v_range=$(probe_field color_range "${video_probe}")
+video="${v_codec_name},${v_width},${v_height},${v_rate},${v_frames},${v_primaries}"
+expected_video="h264,1280,720,24/1,${expected_video_frames},bt709"
+# Transfer/matrix: H.264 VUI defaults both to the primaries when unspecified,
+# and ffmpeg's mp4 muxer drops the setparams values on some builds, so accept
+# bt709 or unset here -- but only with primaries pinned above, never unknown.
+[ "${v_range}" = "tv" ] || die "staged colour range '${v_range}' is not tv; ${dest} unchanged"
+case "${v_trc},${v_colorspace}" in
+  "bt709,bt709"|"bt709,"|",bt709"|",") ;;
+  *) die "staged colour transfer/matrix '${v_trc}/${v_colorspace}' is not bt709 (primaries bt709); ${dest} unchanged" ;;
+esac
+[ "${video}" = "${expected_video}" ] \
+  || die "staged video stream '${video}' != expected '${expected_video}'; ${dest} unchanged"
+
+audio_probe=$(ffprobe -v error -select_streams a:0 \
+  -show_entries stream=codec_name,sample_rate,channels \
+  -of default=noprint_wrappers=1:nokey=0 "${staged}")
+a_codec_name=$(probe_field codec_name "${audio_probe}")
+a_sample_rate=$(probe_field sample_rate "${audio_probe}")
+a_channels=$(probe_field channels "${audio_probe}")
+audio="${a_codec_name},${a_sample_rate},${a_channels}"
+[ "${audio}" = "aac,48000,1" ] \
+  || die "staged audio stream '${audio}' != expected 'aac,48000,1'; ${dest} unchanged"
+
+duration_probe=$(ffprobe -v error -show_entries format=duration \
+  -of default=noprint_wrappers=1:nokey=0 "${staged}")
+duration=$(probe_field duration "${duration_probe}")
+awk -v d="${duration}" 'BEGIN { exit !(d >= 9.99 && d <= 10.01) }' \
+  || die "staged duration '${duration}s' is not 10s; ${dest} unchanged"
+
+mv "${staged}" "${dest}"
+trap - EXIT INT TERM
+printf 'encode.sh: wrote %s (validated staged encode)\n' "${dest}"
