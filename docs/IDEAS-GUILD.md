@@ -5101,3 +5101,11 @@ and `rebrew library inspect LIBCMT --member exsup3.obj --target server_de.dll`.
 Implemented in released Rebrew 6.105.1 (status) and 6.105.2 (live and exported
 section grids). On this project the status comparison verifies all eight bytes,
 and Recoverage serves one eight-byte data cell at the reference address.
+
+## 2026-12-13: Let a checkpoint finish or fail clearly on a slow full verify
+
+Problem: `metadata checkpoint` measures with a child `verify --all-targets --no-promote --json` under a fixed `timeout=3600` (`src/rebrew/verify/checkpoint.py`, `_measure`). On 2026-12-12 in guild-rebrew, a checkpoint on a cold compile cache with `REBREW_RUNNER` unset (Wine, 8 jobs, about 70 compiles per minute) was killed after 60 minutes. The child printed nothing, so the caller saw a JSON decode error instead of a verdict or a timeout. Under Wine each compile also runs `wineboot --init`, which costs 14 s or more per compile here.
+
+Proposed capability: take the verify limit from a project setting or a flag, or derive it from the number of compiles and jobs. On expiry, fail with a named "verify timed out, no verdict" error that reports the limit, jobs and runner, never an empty stdout. Optionally warn at checkpoint start when the PE runner is Wine and wibo is available for the profile.
+
+Evidence/replay: in guild-rebrew with `.rebrew/compile_cache` removed and `REBREW_RUNNER` unset, run `uv run --frozen rebrew metadata checkpoint --base HEAD --exceptions docs/checkpoint-exceptions.txt --json`. With `REBREW_RUNNER=wibo` and `SOURCE_DATE_EPOCH` unset (`Makefile`, `scripts/gate.sh`), one `rebrew test` returned the same SIZE_MISMATCH verdict (76.419965) in 3.7 s.
