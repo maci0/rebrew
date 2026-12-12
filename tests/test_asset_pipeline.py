@@ -8,18 +8,24 @@ ship silently, and ``promo/encode.sh`` overwrote ``rebrew.mp4`` in place with
 whatever a partial frame sequence produced.
 
 This module is the one validator for that tree. It decodes every shipped
-image structurally (signature, chunk CRCs, full IDAT inflate), checks each
-file against the dimensions its consumers declare (manifest ``sizes``, ICO
-directory entries, the README placement table, favicon file names), and pins
-the promo encode contract. Hand-written fixtures prove each refusal trips.
+image structurally (signature, chunk CRCs, full IDAT inflate at the exact
+length the IHDR geometry requires), checks each file against the dimensions
+its consumers declare (manifest ``sizes``, ICO directory entries, the README
+placement table, favicon and icon file names, SVG siblings, HTML ``width`` /
+``height`` attributes and the embedded images in ``brand/index.html``), and
+pins the promo encode contract. Hand-written fixtures prove each refusal
+trips.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import shutil
 import struct
 import subprocess
+import wave
 import zlib
 from pathlib import Path
 from xml.parsers.expat import ParserCreate
@@ -32,6 +38,8 @@ BRAND = ROOT / "brand"
 PROMO = ROOT / "promo"
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_PNG_BIT_DEPTHS = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
 
 
 def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
@@ -39,11 +47,13 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
 
     Returns ``(width, height), bit_depth, color_type``. Raises ``ValueError``
     naming the defect; a header-only check would pass a file whose image data
-    no longer inflates.
+    no longer inflates, a second ``IHDR``, bytes trailing ``IEND``, or pixel
+    data whose inflated length disagrees with the ``IHDR`` geometry.
     """
     if data[:8] != _PNG_SIGNATURE:
         raise ValueError("bad PNG signature")
-    width = height = bit_depth = color_type = 0
+    width = height = bit_depth = color_type = interlace = 0
+    ihdr_count = 0
     idat = bytearray()
     offset = 8
     saw_iend = False
@@ -52,28 +62,82 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
             raise ValueError(f"truncated chunk at offset {offset}")
         (length,) = struct.unpack(">I", data[offset : offset + 4])
         ctype = data[offset + 4 : offset + 8]
+        if offset + 12 + length > len(data):
+            raise ValueError(f"truncated {ctype!r} chunk at offset {offset}")
         chunk = data[offset + 8 : offset + 8 + length]
         (crc,) = struct.unpack(">I", data[offset + 8 + length : offset + 12 + length])
         if zlib.crc32(ctype + chunk) & 0xFFFFFFFF != crc:
             raise ValueError(f"CRC mismatch in {ctype!r} chunk")
+        if ihdr_count == 0 and ctype != b"IHDR":
+            raise ValueError(f"first chunk is {ctype!r}, not IHDR")
         if ctype == b"IHDR":
+            ihdr_count += 1
+            if ihdr_count > 1:
+                raise ValueError("duplicate IHDR chunk")
+            if length != 13:
+                raise ValueError(f"IHDR length {length} != 13")
             width, height = struct.unpack(">II", chunk[:8])
             bit_depth, color_type = chunk[8], chunk[9]
-            if (width, height) == (0, 0):
+            compression, filter_method, interlace = chunk[10], chunk[11], chunk[12]
+            if width == 0 or height == 0:
                 raise ValueError("zero-size IHDR")
+            if color_type not in _PNG_CHANNELS or bit_depth not in _PNG_BIT_DEPTHS[color_type]:
+                raise ValueError(f"invalid bit depth {bit_depth} for color type {color_type}")
+            if compression != 0 or filter_method != 0 or interlace not in (0, 1):
+                raise ValueError(
+                    f"invalid IHDR methods compression={compression} "
+                    f"filter={filter_method} interlace={interlace}"
+                )
         elif ctype == b"IDAT":
             idat.extend(chunk)
         elif ctype == b"IEND":
             saw_iend = True
+            if offset + 12 + length != len(data):
+                raise ValueError(f"{len(data) - offset - 12 - length} trailing bytes after IEND")
             break
         offset += 12 + length
     if not saw_iend:
         raise ValueError("missing IEND")
     try:
-        zlib.decompress(bytes(idat))
+        raw = zlib.decompress(bytes(idat))
     except zlib.error as exc:
         raise ValueError(f"IDAT does not inflate: {exc}") from exc
+    expected = _png_raw_length(width, height, bit_depth, color_type, interlace)
+    if len(raw) != expected:
+        raise ValueError(
+            f"inflated IDAT is {len(raw)} bytes, IHDR geometry {width}x{height} "
+            f"bit_depth={bit_depth} color_type={color_type} interlace={interlace} "
+            f"requires {expected}"
+        )
     return (width, height), bit_depth, color_type
+
+
+def _png_raw_length(
+    width: int, height: int, bit_depth: int, color_type: int, interlace: int
+) -> int:
+    """Bytes per PNG spec: one filter byte per scanline, packed samples."""
+
+    def rows(pixels_wide: int, pixels_high: int) -> int:
+        bits_per_pixel = _PNG_CHANNELS[color_type] * bit_depth
+        return pixels_high * (1 + (pixels_wide * bits_per_pixel + 7) // 8)
+
+    if interlace == 0:
+        return rows(width, height)
+    total = 0
+    for x_start, y_start, x_step, y_step in (
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ):
+        pass_wide = (width - x_start + x_step - 1) // x_step if width > x_start else 0
+        pass_high = (height - y_start + y_step - 1) // y_step if height > y_start else 0
+        if pass_wide and pass_high:
+            total += rows(pass_wide, pass_high)
+    return total
 
 
 def _hand_png(width: int, height: int) -> bytes:
@@ -104,6 +168,34 @@ def _all_pngs() -> list[Path]:
     return found
 
 
+def _svg_root_size(data: bytes) -> tuple[int, int]:
+    """Root ``<svg>`` width/height as integers; anything else is a refusal."""
+    parser = ParserCreate()
+    size: list[tuple[int, int]] = []
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        if name == "svg" and not size:
+            width, height = attrs.get("width", ""), attrs.get("height", "")
+            if not (width.isdigit() and height.isdigit()):
+                raise ValueError(f"svg width/height {width!r}x{height!r} are not integer pixels")
+            size.append((int(width), int(height)))
+
+    parser.StartElementHandler = start
+    parser.Parse(data, True)
+    if not size:
+        raise ValueError("no root <svg> element")
+    return size[0]
+
+
+def _image_size(path: Path) -> tuple[int, int]:
+    """Declared pixel size of a shipped PNG or SVG by its own header."""
+    data = path.read_bytes()
+    if path.suffix == ".svg":
+        return _svg_root_size(data)
+    (width, height), _, _ = _png_info(data)
+    return width, height
+
+
 class TestPngStructure:
     """Every shipped PNG decodes; the tree ships at least one per role."""
 
@@ -126,22 +218,85 @@ class TestPngStructure:
         with pytest.raises(ValueError, match="CRC"):
             _png_info(bytes(data))
 
+    def test_short_pixel_data_is_refused(self) -> None:
+        # IHDR promises 3x2 but the IDAT inflates to a single scanline: the
+        # old inflate-only check passed this file a decoder cannot rasterize.
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0)
+        short = b"\x00" + b"\x00\x00\x00\xff" * 3
+        data = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(short))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(ValueError, match="inflated IDAT"):
+            _png_info(data)
+
+    def test_trailing_bytes_after_iend_are_refused(self) -> None:
+        with pytest.raises(ValueError, match="trailing"):
+            _png_info(_hand_png(3, 2) + b"junk")
+
+    def test_zero_width_ihdr_is_refused(self) -> None:
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 0, 2, 8, 6, 0, 0, 0)
+        data = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(b""))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(ValueError, match="zero-size"):
+            _png_info(data)
+
 
 class TestDeclaredSizes:
     """Dimensions named by consumers must equal the real IHDR dimensions."""
 
     def test_webmanifest_sizes_match_files(self) -> None:
-        manifest = json.loads((ASSETS / "web" / "site.webmanifest").read_text(encoding="utf-8"))
+        manifest = _strict_webmanifest(
+            (ASSETS / "web" / "site.webmanifest").read_text(encoding="utf-8")
+        )
         icons = manifest["icons"]
-        assert icons, "webmanifest declares no icons"
+        assert isinstance(icons, list) and icons, "webmanifest declares no icons"
         for icon in icons:
-            path = ASSETS / "web" / icon["src"]
-            assert path.is_file(), f"manifest icon {icon['src']!r} missing"
+            src = icon["src"]
+            assert isinstance(src, str) and src and "/" not in src and "\\" not in src, (
+                f"manifest icon src {src!r} must name a file beside the manifest"
+            )
+            path = ASSETS / "web" / src
+            assert path.is_file(), f"manifest icon {src!r} missing"
             (width, height), _, _ = _png_info(path.read_bytes())
             assert icon["sizes"] == f"{width}x{height}", (
-                f"{icon['src']}: manifest says {icon['sizes']}, file is {width}x{height}"
+                f"{src}: manifest says {icon['sizes']}, file is {width}x{height}"
             )
             assert icon["type"] == "image/png"
+
+    def test_webmanifest_rejects_unknown_and_duplicate_keys(self) -> None:
+        # A typo'd key (``"size"``) used to fall back to no check at all.
+        bad_unknown = '{"icons": [{"src": "icon-512.png", "size": "512x512", "type": "image/png"}]}'
+        with pytest.raises(ValueError, match="unknown"):
+            _strict_webmanifest(bad_unknown)
+        bad_duplicate = (
+            '{"icons": [{"src": "icon-512.png", "src": "icon-192.png",'
+            ' "sizes": "512x512", "type": "image/png"}]}'
+        )
+        with pytest.raises(ValueError, match="duplicate"):
+            _strict_webmanifest(bad_duplicate)
 
     def test_favicon_file_names_match_dimensions(self) -> None:
         favicons = sorted((ASSETS / "web").glob("favicon-*.png"))
@@ -152,6 +307,37 @@ class TestDeclaredSizes:
             (width, height), _, _ = _png_info(path.read_bytes())
             named = int(path.stem.rsplit("-", 1)[1])
             assert (width, height) == (named, named), f"{path.name}: name says {named}"
+
+    def test_named_icon_sizes_match_file_names(self) -> None:
+        # brand/ ships icon-<variant>-<n>.png and unnumbered icon-<variant>.png
+        # (the 512 master the numbered sizes derive from); assets/web ships
+        # icon-<n>.png. A wrong-size render under a right-looking name loads
+        # at the wrong size on every surface that trusts the name.
+        named: list[Path] = []
+        for root in (ASSETS, BRAND):
+            for path in sorted(root.rglob("icon-*.png")):
+                match = re.search(r"-(\d+)\.png$", path.name)
+                (width, height), _, _ = _png_info(path.read_bytes())
+                if match:
+                    size = int(match.group(1))
+                    assert (width, height) == (size, size), f"{path}: name says {size}"
+                else:
+                    assert (width, height) == (512, 512), f"{path}: unnumbered icon is not 512x512"
+                named.append(path)
+        assert named, "no named icon PNGs found; the tree moved"
+
+    def test_every_banner_is_1500x500(self) -> None:
+        # assets/README.md promises 1500x500 banners; the brand/ editions
+        # ship under the same *banner* names and the same promise.
+        banners: list[Path] = []
+        for root in (ASSETS, BRAND):
+            banners.extend(sorted(root.rglob("*banner*.png")))
+        assert banners, "no banner PNGs found; the tree moved"
+        for path in banners:
+            (width, height), _, _ = _png_info(path.read_bytes())
+            assert (width, height) == (1500, 500), (
+                f"{path}: banner is {width}x{height}, not 1500x500"
+            )
 
     def test_readme_banner_and_social_sizes(self) -> None:
         # assets/README.md promises 1500x500 banners and 1200x630 link cards.
@@ -168,25 +354,106 @@ class TestDeclaredSizes:
         (width, height), _, _ = _png_info((ASSETS / "web" / "apple-touch-icon.png").read_bytes())
         assert (width, height) == (180, 180)
 
+    def test_promo_still_sizes(self) -> None:
+        # encode.sh xfades the scene into end-card.png and README/assets
+        # present espresso-poster.png as the 1280x720 still; sizes are
+        # substituted silently by ffmpeg scalers if they drift.
+        for name in ("end-card.png", "espresso-poster.png"):
+            (width, height), _, _ = _png_info((PROMO / name).read_bytes())
+            assert (width, height) == (1280, 720), f"{name}: is {width}x{height}, not 1280x720"
+
+    def test_svg_siblings_match_png_dimensions(self) -> None:
+        # Where an SVG and a PNG ship side by side under one stem, consumers
+        # pick either; the SVG root size must name the PNG's pixels.
+        checked = 0
+        for root in (ASSETS, BRAND, PROMO):
+            for svg in sorted(root.rglob("*.svg")):
+                png = svg.with_suffix(".png")
+                if not png.is_file():
+                    continue
+                assert _svg_root_size(svg.read_bytes()) == _image_size(png), (
+                    f"{svg}: root size disagrees with {png.name}"
+                )
+                checked += 1
+        assert checked >= 10, f"only {checked} svg/png siblings; the tree moved"
+
+
+def _strict_webmanifest(text: str) -> dict[str, object]:
+    """Parse the webmanifest refusing duplicate and unknown keys throughout.
+
+    ``json.loads`` silently keeps the last duplicate and drops unknown keys
+    into a dict nobody reads, so a typo'd ``sizes`` key passed unchecked.
+    """
+
+    def no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        seen: dict[str, object] = {}
+        for key, value in pairs:
+            if key in seen:
+                raise ValueError(f"duplicate key {key!r} in webmanifest")
+            seen[key] = value
+        return seen
+
+    manifest = json.loads(text, object_pairs_hook=no_duplicates)
+    if not isinstance(manifest, dict):
+        raise ValueError("webmanifest is not a JSON object")
+    unknown = set(manifest) - {"name", "short_name", "theme_color", "background_color", "icons"}
+    if unknown:
+        raise ValueError(f"unknown webmanifest keys {sorted(unknown)}")
+    icons = manifest.get("icons")
+    if not isinstance(icons, list) or not icons:
+        raise ValueError("webmanifest declares no icons")
+    for index, icon in enumerate(icons):
+        if not isinstance(icon, dict):
+            raise ValueError(f"webmanifest icon {index} is not an object")
+        unknown_icon = set(icon) - {"src", "sizes", "type", "purpose"}
+        if unknown_icon:
+            raise ValueError(f"unknown keys {sorted(unknown_icon)} in webmanifest icon {index}")
+        for required in ("src", "sizes", "type"):
+            if required not in icon:
+                raise ValueError(f"webmanifest icon {index} lacks {required!r}")
+        sizes = icon["sizes"]
+        if not isinstance(sizes, str) or not re.fullmatch(r"[1-9]\d*x[1-9]\d*", sizes):
+            raise ValueError(f"webmanifest icon {index} sizes {sizes!r} is not WxH")
+        purpose = icon.get("purpose", "any")
+        if (
+            not isinstance(purpose, str)
+            or not purpose.split()
+            or any(token not in {"any", "maskable", "monochrome"} for token in purpose.split())
+        ):
+            raise ValueError(f"webmanifest icon {index} purpose {purpose!r} is not recognized")
+    return manifest
+
 
 class TestContainers:
     """ICO/ICNS directory entries must describe their embedded payloads."""
 
-    def test_ico_entries_match_embedded_pngs(self) -> None:
-        data = (ASSETS / "web" / "favicon.ico").read_bytes()
+    def _ico_entries(self, path: Path) -> list[tuple[int, int, bytes]]:
+        data = path.read_bytes()
+        if len(data) < 6:
+            raise ValueError(f"{path.name}: truncated ICO header")
         reserved, kind, count = struct.unpack("<HHH", data[:6])
-        assert (reserved, kind) == (0, 1)
-        assert count == 7  # 16, 24, 32, 48, 64, 128, 256 — see test_favicon_file_names_match_dimensions
-        seen: set[tuple[int, int]] = set()
+        assert (reserved, kind) == (0, 1), f"{path.name}: reserved/kind {(reserved, kind)}"
+        assert len(data) >= 6 + count * 16, f"{path.name}: directory overruns file"
+        entries: list[tuple[int, int, bytes]] = []
         for index in range(count):
             entry = data[6 + index * 16 : 22 + index * 16]
             width_b, height_b, _colors, _res, _planes, _bpp, size, offset = struct.unpack(
                 "<BBBBHHII", entry
             )
-            payload = data[offset : offset + size]
+            assert offset + size <= len(data) and size > 0, f"{path.name} entry {index} overruns"
+            entries.append((width_b or 256, height_b or 256, data[offset : offset + size]))
+        return entries
+
+    def test_ico_entries_match_embedded_pngs(self) -> None:
+        entries = self._ico_entries(ASSETS / "web" / "favicon.ico")
+        assert (
+            len(entries) == 7
+        )  # 16, 24, 32, 48, 64, 128, 256 — see test_favicon_file_names_match_dimensions
+        seen: set[tuple[int, int]] = set()
+        for index, (dir_width, dir_height, payload) in enumerate(entries):
             (width, height), _, _ = _png_info(payload)
-            assert (width_b or 256, height_b or 256) == (width, height), (
-                f"ICO entry {index}: directory says {width_b}x{height_b}, payload is {width}x{height}"
+            assert (dir_width, dir_height) == (width, height), (
+                f"ICO entry {index}: directory says {dir_width}x{dir_height}, payload is {width}x{height}"
             )
             # The standalone favicon-<n>.png must be the same image the ICO embeds.
             # Unconditional: a missing standalone must fail here, not skip the check.
@@ -197,6 +464,40 @@ class TestContainers:
             )
             seen.add((width, height))
         assert (16, 16) in seen and (32, 32) in seen
+
+    def test_desktop_ico_dib_entries_match_directory(self) -> None:
+        # assets/icon.ico embeds BMP/DIB payloads, not PNGs, so the PNG branch
+        # above never checked the Windows desktop icon at all. A DIB entry
+        # declares width and twice the height (XOR + AND masks); its pixel
+        # bytes must fill exactly that geometry at 32 bpp.
+        entries = self._ico_entries(ASSETS / "icon.ico")
+        assert len(entries) == 7  # 16..256, same ladder as the web favicon
+        seen: set[tuple[int, int]] = set()
+        for index, (width, height, payload) in enumerate(entries):
+            assert payload[:8] != _PNG_SIGNATURE, f"icon.ico entry {index}: expected DIB, got PNG"
+            assert len(payload) >= 40, f"icon.ico entry {index}: truncated DIB header"
+            header_size, dib_width, dib_height, planes, bpp, _comp, image_size = struct.unpack(
+                "<IiiHHII", payload[:24]
+            )
+            assert header_size == 40, f"icon.ico entry {index}: DIB header {header_size} != 40"
+            assert (dib_width, dib_height) == (width, 2 * height), (
+                f"icon.ico entry {index}: DIB is {dib_width}x{dib_height}, "
+                f"directory says {width}x{height}"
+            )
+            assert (planes, bpp) == (1, 32), f"icon.ico entry {index}: planes/bpp {(planes, bpp)}"
+            xor_bytes = width * height * 4
+            and_bytes = ((width + 31) // 32) * 4 * height
+            # biSizeImage counts the XOR mask; the 1-bpp AND mask follows it
+            # in the ICO payload but outside that field.
+            assert image_size == xor_bytes, (
+                f"icon.ico entry {index}: image size {image_size} != XOR mask {xor_bytes}"
+            )
+            assert len(payload) == 40 + xor_bytes + and_bytes, (
+                f"icon.ico entry {index}: payload {len(payload)} bytes for "
+                f"{xor_bytes + and_bytes} image bytes"
+            )
+            seen.add((width, height))
+        assert (16, 16) in seen and (256, 256) in seen
 
     def test_icns_chunks_tile_the_file(self) -> None:
         data = (ASSETS / "icon.icns").read_bytes()
@@ -212,6 +513,42 @@ class TestContainers:
             offset += length
         assert {b"icp4", b"ic10"} <= chunks  # 16px and 1024px members present
 
+    def test_icns_payloads_match_their_types(self) -> None:
+        # Each ICNS chunk type names one pixel size; a 512 payload filed under
+        # the 128 type ships the wrong icon to macOS at that size.
+        expected = {
+            b"icp4": (16, 16),
+            b"icp5": (32, 32),
+            b"icp6": (64, 64),
+            b"ic07": (128, 128),
+            b"ic08": (256, 256),
+            b"ic09": (512, 512),
+            b"ic10": (1024, 1024),
+        }
+        data = (ASSETS / "icon.icns").read_bytes()
+        # .icns appears once in this tree; discover it rather than hardcode
+        # the path so a rename cannot vacuate the check.
+        icns_files = sorted(ASSETS.rglob("*.icns"))
+        assert icns_files == [ASSETS / "icon.icns"]
+        seen: dict[bytes, bytes] = {}
+        offset = 8
+        while offset < len(data):
+            chunk_type = data[offset : offset + 4]
+            (length,) = struct.unpack(">I", data[offset + 4 : offset + 8])
+            payload = data[offset + 8 : offset + length]
+            assert chunk_type not in seen, f"duplicate ICNS chunk {chunk_type!r}"
+            seen[chunk_type] = payload
+            assert (
+                struct.unpack(">II", payload[16:24]) if payload[:8] == _PNG_SIGNATURE else None
+            ) == expected[chunk_type], f"ICNS {chunk_type!r}: payload is not {expected[chunk_type]}"
+            _png_info(payload)
+            offset += length
+        assert set(seen) == set(expected), f"ICNS chunk types {sorted(seen)} != shipped ladder"
+        # The 512@1x member is the standalone icon.png the README ships.
+        assert seen[b"ic09"] == (ASSETS / "icon.png").read_bytes(), (
+            "icon.icns 512px payload differs from icon.png"
+        )
+
 
 class TestSvg:
     """Shipped SVGs parse as XML (a truncated or mismatched tag refuses)."""
@@ -226,10 +563,70 @@ class TestSvg:
             parser.Parse(path.read_bytes(), True)
 
 
+class TestHtmlReferences:
+    """Local references and declared sizes in the shipped preview pages."""
+
+    def test_assets_index_references_resolve_and_match(self) -> None:
+        html = (ASSETS / "index.html").read_text(encoding="utf-8")
+        checked = 0
+        for tag in re.findall(r"<img[^>]*>", html):
+            src = re.search(r'src="([^"]+)"', tag)
+            assert src, f"img without src: {tag[:80]}"
+            target = src.group(1)
+            if target.startswith(("http://", "https://", "data:", "#")):
+                continue
+            path = ASSETS / target
+            assert path.is_file(), f"assets/index.html references missing {target!r}"
+            width = re.search(r'\bwidth="(\d+)"', tag)
+            height = re.search(r'\bheight="(\d+)"', tag)
+            assert width and height, f"img {target!r} declares no width/height"
+            assert _image_size(path) == (int(width.group(1)), int(height.group(1))), (
+                f"img {target!r}: attributes say {width.group(1)}x{height.group(1)}, "
+                f"file is {_image_size(path)}"
+            )
+            checked += 1
+        for srcset in re.findall(r'srcset="([^"]+)"', html):
+            for candidate in srcset.split(","):
+                target = candidate.strip().split()[0] if candidate.strip() else ""
+                if not target or target.startswith(("http://", "https://", "data:", "#")):
+                    continue
+                assert (ASSETS / target).is_file(), f"srcset references missing {target!r}"
+                checked += 1
+        assert checked >= 10, f"only {checked} local references checked; the page moved"
+
+    def test_brand_index_embeds_match_their_attributes(self) -> None:
+        # brand/index.html is a self-contained preview: every image is a data
+        # URI, so nothing on disk backs it. The embedded PNG/SVG must still
+        # decode and name the size its <img> attributes declare.
+        html = (BRAND / "index.html").read_text(encoding="utf-8")
+        tags = re.findall(r"<img[^>]*>", html)
+        assert len(tags) >= 30, f"only {len(tags)} embedded imgs; the page shrank"
+        for tag in tags:
+            width = re.search(r'\bwidth="(\d+)"', tag)
+            height = re.search(r'\bheight="(\d+)"', tag)
+            assert width and height, f"img declares no width/height: {tag[:80]}"
+            declared = (int(width.group(1)), int(height.group(1)))
+            png = re.search(r'src="data:image/png;base64,([^"]+)"', tag)
+            svg = re.search(r'src="data:image/svg\+xml;base64,([^"]+)"', tag)
+            if png:
+                size, _, _ = _png_info(base64.b64decode(png.group(1)))
+                assert size == declared, f"embedded PNG {size} != declared {declared}"
+            elif svg:
+                raw = base64.b64decode(svg.group(1))
+                ParserCreate().Parse(raw, True)
+                svg_width, svg_height = _svg_root_size(raw)
+                # Display sizes may downscale an SVG, but never distort it.
+                assert declared[0] * svg_height == declared[1] * svg_width, (
+                    f"embedded SVG {svg_width}x{svg_height} distorted by {declared}"
+                )
+            else:
+                raise AssertionError(f"img is neither an embedded PNG nor SVG: {tag[:120]}")
+
+
 class TestPromoVideo:
     """The shipped promo matches the contract promo/README.md promises."""
 
-    def _probe(self) -> dict[str, str]:
+    def _probe(self, name: str) -> dict[str, str]:
         if shutil.which("ffprobe") is None:
             pytest.skip("ffprobe not on PATH")
         raw = subprocess.run(
@@ -244,7 +641,7 @@ class TestPromoVideo:
                 "format=duration",
                 "-of",
                 "default=nw=1:nk=0",
-                str(PROMO / "rebrew.mp4"),
+                str(PROMO / name),
             ],
             capture_output=True,
             text=True,
@@ -258,7 +655,7 @@ class TestPromoVideo:
         return fields
 
     def test_rebrew_mp4_contract(self) -> None:
-        fields = self._probe()
+        fields = self._probe("rebrew.mp4")
         assert fields["codec_name"] == "h264"
         assert (fields["width"], fields["height"]) == ("1280", "720")
         assert fields["avg_frame_rate"] == "24/1"
@@ -270,6 +667,15 @@ class TestPromoVideo:
         assert fields.get("colorspace", "bt709") == "bt709"
         assert fields["sample_rate"] == "48000"
         assert abs(float(fields["duration"]) - 10.0) <= 0.01
+
+    def test_espresso_wav_source_contract(self) -> None:
+        # encode.sh mixes this file; a wrong-rate or stereo replacement would
+        # only surface as a wrong pitch/channel count in the shipped mp4.
+        with wave.open(str(PROMO / "espresso.wav")) as wav:
+            assert wav.getnchannels() == 1
+            assert wav.getframerate() == 48000
+            assert wav.getcomptype() == "NONE"
+            assert wav.getnframes() == 480000  # exactly 10 s at 48 kHz
 
     def test_encode_script_stages_validates_and_publishes_atomically(self) -> None:
         script = (PROMO / "encode.sh").read_text(encoding="utf-8")
