@@ -928,7 +928,8 @@ def build_cmd(
         "[bold]Exit codes:[/bold] 0 when every pin is current or static-never "
         "republished (no drift, no check failure, no unpinned source); 1 when "
         "any pin drifted, failed its check, or is unpinned (same finding the "
-        "nightly toolchain-sync gate reads from the JSON)."
+        "nightly toolchain-sync gate reads from the JSON); 2 usage error; "
+        "130 interrupted; 141 output pipe closed."
     ),
 )
 def check_updates_cmd(

@@ -2094,6 +2094,18 @@ class TestToolchainSources:
         assert "exits 1 after printing the report, `--json` included" in section
         assert "a network error included" in section
 
+    def test_check_updates_help_names_full_exit_code_map(self) -> None:
+        """Help names 2/130/141 like every other command, not only 0/1."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--help"])
+        assert result.exit_code == 0, result.output
+        rendered = " ".join(result.stdout.split())
+        assert "130 interrupted" in rendered
+        assert "141 output pipe closed" in rendered
+
 
 class TestCompatLinksRemoved:
     """The legacy `tools/<name> → toolchain/<dir>` symlinks are gone (trees
