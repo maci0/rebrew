@@ -1109,16 +1109,6 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _int(value: Any, default: int) -> int:
-    """An integer column, *default* when missing or not an int (excluding ``bool``)."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
-
-
-def _opt_int(value: Any) -> int | None:
-    """An optional integer column: absent (``""``) and wrong-typed both read None."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def _str_tuple(value: Any) -> tuple[str, ...]:
     if isinstance(value, list | tuple):
         return tuple(str(item) for item in value)
