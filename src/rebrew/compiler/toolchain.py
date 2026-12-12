@@ -72,6 +72,7 @@ lazy from rebrew.utils import (
     container_backend,
     container_oci_runtime,
     container_runtime,
+    file_lock,
     find_install_tool,
     fold_ident,
     process_env_snapshot,
@@ -1324,6 +1325,37 @@ def _restore_image(tag: str, backup: str) -> str:
     return f"; previous image NOT restored{detail}; retag {backup} manually"
 
 
+#: Per-tag thread locks pairing with the swap ``flock``. Two concurrent
+#: swaps of one tag (threads or processes) would otherwise interleave
+#: backup→swap→rollback: a failing swap restoring its stale backup over a
+#: peer's successful replacement. Keyed by tag so unrelated images still
+#: swap in parallel. On Windows ``msvcrt.locking`` raises after a short
+#: retry instead of waiting for a peer thread, so the thread lock carries
+#: same-process waiters (see :func:`rebrew.utils.file_lock`).
+_SWAP_LOCKS: dict[str, threading.Lock] = {}
+_SWAP_LOCKS_GUARD = threading.Lock()
+
+
+def _swap_lock(tag: str) -> threading.Lock:
+    """Return the in-process lock that serializes swaps of *tag*."""
+    with _SWAP_LOCKS_GUARD:
+        lock = _SWAP_LOCKS.get(tag)
+        if lock is None:
+            lock = threading.Lock()
+            _SWAP_LOCKS[tag] = lock
+        return lock
+
+
+def _swap_lock_path(tag: str) -> Path:
+    """Cross-process ``flock`` path for *tag* swaps (digest avoids ``/``/``:``)."""
+    import hashlib
+
+    return (
+        Path(tempfile.gettempdir())
+        / f"rebrew-image-swap-{hashlib.sha256(tag.encode()).hexdigest()}.lock"
+    )
+
+
 def swap_toolchain_image(tag: str, op: Callable[[], None]) -> str:
     """Transactionally replace the docker image under *tag* (backup→swap→rollback).
 
@@ -1340,7 +1372,17 @@ def swap_toolchain_image(tag: str, op: Callable[[], None]) -> str:
     *tag* so a subsequent ``image_present`` / compile-cache key reflects the
     post-swap image (a build after a cached miss must not keep reporting
     absent, and objects must not stay keyed under the pre-swap content id).
+
+    Serialized per tag across threads and processes: concurrent swaps would
+    interleave backup→swap→rollback, letting a failing peer restore its
+    stale backup over a successful replacement.
     """
+    with _swap_lock(tag), file_lock(_swap_lock_path(tag)):
+        return _swap_toolchain_image_locked(tag, op)
+
+
+def _swap_toolchain_image_locked(tag: str, op: Callable[[], None]) -> str:
+    """Body of :func:`swap_toolchain_image`, run under the per-tag swap locks."""
     # Presence + digest before the swap: callers may have memoized a miss
     # (or an old content id) that must not outlive the tag mutation.
     _drop_image_presence(tag)

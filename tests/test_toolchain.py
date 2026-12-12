@@ -1500,6 +1500,51 @@ class TestSwapToolchainImage:
         assert state["id"] == "sha256:OLD"
         assert any(c[:2] == ["docker", "tag"] for c in calls)
 
+    def test_concurrent_swaps_serialize(self, monkeypatch) -> None:
+        """A failing swap must not restore its stale backup over a peer's success."""
+        import threading
+
+        from rebrew.compiler.toolchain import ToolchainError, swap_toolchain_image
+
+        state, _calls = self._fake_docker(monkeypatch, "sha256:OLD")
+        entered = threading.Event()
+        peer_entered = threading.Event()
+        release = threading.Event()
+
+        def _slow_fail() -> None:
+            entered.set()
+            assert release.wait(timeout=10)
+            state["id"] = None
+            raise ToolchainError("slow build died")
+
+        def _ok_op() -> None:
+            peer_entered.set()
+            state["id"] = "sha256:NEW"
+
+        outcomes: dict[str, str] = {}
+
+        def _run(name: str, op) -> None:
+            try:
+                swap_toolchain_image(self.TAG, op)
+                outcomes[name] = "ok"
+            except ToolchainError:
+                outcomes[name] = "failed"
+
+        failing = threading.Thread(target=_run, args=("fail", _slow_fail))
+        succeeding = threading.Thread(target=_run, args=("new", _ok_op))
+        failing.start()
+        assert entered.wait(timeout=10)
+        succeeding.start()
+        # Bounded wait: without serialization the peer reaches its op at
+        # once; with it the peer parks on the swap lock and this wait times
+        # out, after which releasing the failing swap still serializes them.
+        peer_entered.wait(timeout=0.5)
+        release.set()
+        failing.join(timeout=10)
+        succeeding.join(timeout=10)
+        assert outcomes == {"fail": "failed", "new": "ok"}
+        assert state["id"] == "sha256:NEW"
+
     def test_no_backup_failure_propagates_without_retag(self, monkeypatch) -> None:
         from rebrew.compiler.toolchain import ToolchainError, swap_toolchain_image
 
