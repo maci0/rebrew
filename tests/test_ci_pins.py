@@ -688,16 +688,17 @@ class TestCiPins:
         toolchain, so bumping RUST_VERSION (tools/ci_install_rust.sh,
         rust-toolchain.toml, Makefile) would restore the previous flirt
         build from cache under the new pin. The composite action folds the
-        pin files into ``cache-credential-key``; the suffix split between
-        dependency sets must survive.
+        pin files into ``cache-suffix``, the only free-form key input
+        setup-uv reads (it ignores unknown inputs with a warning); the
+        suffix split between dependency sets must survive.
         """
 
         steps = _uv_env_action()["runs"]["steps"]
         step = next(s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
         with_ = step["with"]
-        assert with_["cache-suffix"] == "${{ inputs.cache-suffix }}"
-        credential = with_["cache-credential-key"]
-        assert credential.startswith("${{ inputs.cache-suffix }}")
+        assert "cache-credential-key" not in with_
+        credential = with_["cache-suffix"]
+        assert credential.startswith("${{ inputs.cache-suffix }}-")
         assert "tools/ci_install_rust.sh" in credential
         assert "build-constraints.txt" in credential
         assert "rust-toolchain.toml" in credential
@@ -1168,7 +1169,7 @@ class TestCiPins:
     def test_all_extras_jobs_keep_their_own_uv_cache(self) -> None:
         """One shared key held the first job's packages only, never the extras' builds."""
 
-        assert "cache-suffix: ${{ inputs.cache-suffix }}" in _uv_env_action_text()
+        assert "cache-suffix: >-\n          ${{ inputs.cache-suffix }}-" in _uv_env_action_text()
         suffixes, all_extras = {}, set()
         for name, job in _ci_yml()["jobs"].items():
             for step in job["steps"]:
