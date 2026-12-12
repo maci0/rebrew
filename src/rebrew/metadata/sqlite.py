@@ -2289,8 +2289,8 @@ def _validate_extra(source: Path) -> None:
         ):
             return
         check = sqlite3.connect(_sqlite_ro_uri(source), uri=True, timeout=30)
-        apply_connection_pragmas(check)
         try:
+            apply_connection_pragmas(check)
             _check_isolated_schema(check, source)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{source}: corrupt backup: integrity check failed")
@@ -2646,8 +2646,8 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
             )
         database = root_dir / database_rel
         check = sqlite3.connect(_sqlite_ro_uri(database), uri=True, timeout=30)
-        apply_connection_pragmas(check)
         try:
+            apply_connection_pragmas(check)
             _check_isolated_schema(check, database)
             if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise MetadataStorageError(f"{database}: corrupt backup: integrity check failed")
@@ -3926,8 +3926,8 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
             ) from exc
     with file_transaction(location.parent, location.name):
         db_source = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        apply_connection_pragmas(db_source)
         try:
+            apply_connection_pragmas(db_source)
             with contextlib.closing(sqlite3.connect(dest, timeout=30)) as target:
                 apply_connection_pragmas(target)
                 db_source.backup(target)
@@ -3952,8 +3952,8 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
             os.close(dir_fd)
     Path(dest).chmod(0o444)
     check = sqlite3.connect(_sqlite_ro_uri(dest), uri=True, timeout=30)
-    apply_connection_pragmas(check)
     try:
+        apply_connection_pragmas(check)
         _check_database_schema(check, dest)
         if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise MetadataStorageError(f"{dest}: backup integrity check failed")
@@ -3966,8 +3966,8 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
         # An empty database is a valid state only if the source is empty;
         # re-check the source so a torn copy cannot pass silently.
         src = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-        apply_connection_pragmas(src)
         try:
+            apply_connection_pragmas(src)
             src_count = src.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
         finally:
             src.close()
@@ -4170,8 +4170,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     if Path(backup.name) not in verified:
         raise MetadataStorageError(f"{backup}: database is absent from the backup manifest")
     check = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
-    apply_connection_pragmas(check)
     try:
+        apply_connection_pragmas(check)
         _check_isolated_schema(check, backup)
         integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
         try:
@@ -4286,8 +4286,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             def _snapshot_file(db: Path) -> tuple[tuple[str, str], ...] | None:
                 try:
                     conn = sqlite3.connect(_sqlite_ro_uri(db), uri=True, timeout=30)
-                    apply_connection_pragmas(conn)
                     try:
+                        apply_connection_pragmas(conn)
                         return _snapshot(db, conn)
                     finally:
                         conn.close()
@@ -4347,8 +4347,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                             f"for replacement: {exc}"
                         ) from exc
                 source = sqlite3.connect(_sqlite_ro_uri(location), uri=True, timeout=30)
-                apply_connection_pragmas(source)
                 try:
+                    apply_connection_pragmas(source)
                     with contextlib.closing(sqlite3.connect(staged, timeout=30)) as target:
                         apply_connection_pragmas(target)
                         source.backup(target)
@@ -4396,8 +4396,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         published = False
         try:
             db_source = sqlite3.connect(_sqlite_ro_uri(backup), uri=True, timeout=30)
-            apply_connection_pragmas(db_source)
             try:
+                apply_connection_pragmas(db_source)
                 with contextlib.closing(
                     sqlite3.connect(tmp, timeout=30, isolation_level=None)
                 ) as target:
@@ -4412,8 +4412,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 db_source.close()
             # Verify the staged copy before it becomes the live database.
             check = sqlite3.connect(_sqlite_ro_uri(tmp), uri=True, timeout=30)
-            apply_connection_pragmas(check)
             try:
+                apply_connection_pragmas(check)
                 _check_database_schema(check, tmp)
                 staged_integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
                 staged_count = check.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[
