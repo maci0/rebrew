@@ -10,6 +10,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.compare.alignment import AlignedMatcher as SequenceMatcher
+lazy from rebrew.compare.alignment import floored_dice_percent
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.cross_import.matching import (
     matched_source_bytes,
@@ -45,7 +46,7 @@ def _size_within_band(size: int, reference: int) -> bool:
     return 5 * size >= 4 * reference and 4 * size <= 5 * reference
 
 
-def _quick_below(matcher: SequenceMatcher[str], cut: float) -> bool:
+def _quick_below(matcher: SequenceMatcher, cut: float) -> bool:
     """True when the quick-ratio percent is below *cut*, in shortest-repr decimals.
 
     The float product sits 1 ulp below an exact decimal boundary
@@ -265,7 +266,7 @@ def pairing_candidates(
                     # 57.5 gate its exact score meets.
                     _matches = sum(block.size for block in matcher.get_matching_blocks())
                     _total = len(content) + len(donors[source].mnemonics)
-                    score = (200_000_000 * _matches // _total) / 1_000_000 if _total else 0.0
+                    score = floored_dice_percent(_matches, _total)
                     scored.append((score, source))
                 ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
@@ -349,7 +350,7 @@ def global_pair_candidates(
             # and would floor below a gate its exact score meets.
             _matches = sum(block.size for block in matcher.get_matching_blocks())
             _total = len(left.mnemonics) + len(right_mnems)
-            score = (200_000_000 * _matches // _total) / 1_000_000 if _total else 0.0
+            score = floored_dice_percent(_matches, _total)
             by_source[source].append((score, destination))
             by_destination[destination].append((score, source))
     for ranked in (*by_source.values(), *by_destination.values()):

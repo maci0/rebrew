@@ -4,7 +4,7 @@ Cross-target function matching, shared-tree promotion, source import, and byte-l
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `angr_analysis`, `binary.analysis`, `c_syntax.parser`, `catalog`, `catalog.loaders`, `cli`, `compare.coff_reloc`, `compare.similar`, `compiler.cache`, `compiler.compile`, `compiler.overrides`, `config`, `formats.binary_loader`, `formats.relocations`, `matcher.scoring`, `metadata.anchors`, `metadata.binding_history`, `metadata.bindings`, `metadata.coordinated`, `metadata.data`, `metadata.functions`, `source.discovery`, `source.layout`, `source.split`, `utils`, `verify.cli`, `workspace.status`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `angr_analysis`, `binary.analysis`, `c_syntax.parser`, `catalog`, `catalog.loaders`, `cli`, `compare.alignment`, `compare.coff_reloc`, `compare.similar`, `compiler.cache`, `compiler.compile`, `compiler.overrides`, `config`, `formats.binary_loader`, `formats.relocations`, `matcher.scoring`, `metadata.anchors`, `metadata.binding_history`, `metadata.bindings`, `metadata.coordinated`, `metadata.data`, `metadata.functions`, `source.discovery`, `source.layout`, `source.split`, `utils`, `verify.cli`, `workspace.status`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

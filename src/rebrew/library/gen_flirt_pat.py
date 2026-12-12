@@ -139,7 +139,7 @@ def _i386_function_starts(
     """
     import capstone
 
-    from rebrew.formats.binary_loader import capstone_handle
+    from rebrew.formats.binary_loader import capstone_handle, parse_branch_immediate
 
     md_lite = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
     mv = memoryview(content)
@@ -177,36 +177,19 @@ def _i386_function_starts(
                     base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
                     is_call = base_mnem in ("call", "lcall")
                     if is_call:
-                        if in_place and op_str and (
-                            op_str.startswith("0x")
-                            or (op_str[0].isascii() and op_str[0].isdigit())
-                        ):
-                            try:
-                                target = int(op_str, 0)
-                            except ValueError:
-                                target = None
-                            if target is not None:
-                                called.add(target)
+                        if in_place and (target := parse_branch_immediate(op_str)) is not None:
+                            called.add(target)
                     else:
                         if (
                             in_place
-                            and op_str
                             and (
                                 base_mnem[0] == "j"
                                 or base_mnem.startswith("loop")
                                 or base_mnem == "ljmp"
                             )
-                            and (
-                                op_str.startswith("0x")
-                                or (op_str[0].isascii() and op_str[0].isdigit())
-                            )
+                            and (target := parse_branch_immediate(op_str)) is not None
                         ):
-                            try:
-                                target = int(op_str, 0)
-                            except ValueError:
-                                target = None
-                            if target is not None:
-                                work.append(target)
+                            work.append(target)
                         if refs:
                             for field in range(addr, end):
                                 if field in refs and (cases := table(*refs[field])):

@@ -195,7 +195,11 @@ def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
     import capstone
 
     from rebrew.binary.analysis import capstone_handle
-    from rebrew.formats.binary_loader import capstone_config_for, load_binary
+    from rebrew.formats.binary_loader import (
+        capstone_config_for,
+        load_binary,
+        parse_branch_immediate,
+    )
 
     try:
         info = load_binary(binary)
@@ -271,17 +275,8 @@ def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
                 # ``0x``); the NumPy prefilter already matches those VAs as
                 # integers, so the verify pass must parse the same forms or
                 # a low call target that passed the lane hint is dropped.
-                # ASCII digit only: Arabic-Indic digits parse under int()
-                # to a phantom target Capstone never printed (same guard as
-                # binary.analysis reachable code).
-                if mnem == "call" and op_str and (
-                    op_str.startswith("0x")
-                    or (op_str[0].isascii() and op_str[0].isdigit())
-                ):
-                    try:
-                        target = int(op_str, 0) & addr_mask
-                    except ValueError:
-                        continue
+                if mnem == "call" and (parsed := parse_branch_immediate(op_str)) is not None:
+                    target = parsed & addr_mask
                     if candidates is None or target in candidates:
                         found.add(target)
                 next_pos = off + int(size)

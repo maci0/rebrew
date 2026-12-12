@@ -170,6 +170,20 @@ class AlignedMatcher(SequenceMatcher[str]):
         return list(super().get_opcodes())
 
 
+def floored_dice_percent(matched_blocks: int, total_symbols: int) -> float:
+    """``200 * matched_blocks / total_symbols`` floored to 6dp in integers.
+
+    The percent-scale form of the Dice coefficient (``2 * matches /
+    (len(a) + len(b))``) that the gated scores share: the float product
+    ``100 * ratio()`` can sit 1 ulp below an exact decimal score
+    (57.5 reads as 57.49999999999999) and floor below a gate its exact
+    score meets. Returns 0.0 when either side is empty.
+    """
+    if total_symbols <= 0 or matched_blocks <= 0:
+        return 0.0
+    return (200_000_000 * matched_blocks // total_symbols) / 1_000_000
+
+
 def align_texts(target: list[str], candidate: list[str]) -> dict[str, int | float]:
     """Count normalized matching instructions and non-equal alignment hunks."""
     aligner = AlignedMatcher(a=candidate, b=target, autojunk=False)
@@ -231,7 +245,7 @@ def record_alignment(
     _total = int(result.alignment["target_instructions"]) + int(
         result.alignment["candidate_instructions"]
     )
-    result.similarity = (200_000_000 * _pairs // _total) / 1_000_000 if _total else 0.0
+    result.similarity = floored_dice_percent(_pairs, _total)
     if evidence is not None:
         evidence.update(result.alignment)
         evidence["similarity"] = result.similarity

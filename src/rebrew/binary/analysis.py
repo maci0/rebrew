@@ -39,6 +39,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
     iat_slot_vas,
+    parse_branch_immediate,
 )
 lazy from rebrew.formats.binary_loader import (
     capstone_handle as capstone_handle,
@@ -1288,19 +1289,8 @@ def reachable_code(
                     stopped = True
                     break
                 if base_mnem[0] == "j" or base_mnem.startswith("loop") or base_mnem == "ljmp":
-                    # ASCII digit only: ``"²".isdigit()`` is true but
-                    # ``int()`` raises on it, and Arabic-Indic digits
-                    # (``"١٢"``) parse to a phantom target Capstone never
-                    # printed -- same guard as ``_parse_decimal_imm``.
-                    if op_str and (
-                        op_str.startswith("0x") or (op_str[0].isascii() and op_str[0].isdigit())
-                    ):
-                        try:
-                            target = int(op_str, 0)
-                        except ValueError:
-                            target = None
-                        if target is not None:
-                            pending.append(target)
+                    if (target := parse_branch_immediate(op_str)) is not None:
+                        pending.append(target)
                     if mnem in {"jmp", "ljmp"}:
                         stopped = True
                         break

@@ -1348,6 +1348,26 @@ def capstone_handle(
     return md
 
 
+def parse_branch_immediate(op_str: str) -> int | None:
+    """Parse a direct branch/call target printed by Capstone, or None.
+
+    Capstone prints immediates of 9 or less in decimal (no ``0x``) and
+    larger ones in hex, so both forms parse here; anything else (registers,
+    memory operands, signed or compound expressions) returns None.
+    ASCII digit only: Arabic-Indic digits parse under ``int()`` to a
+    phantom target Capstone never printed, and ``"²".isdigit()`` is true
+    while ``int()`` raises on it.
+    """
+    if not op_str:
+        return None
+    if not (op_str.startswith("0x") or (op_str[0].isascii() and op_str[0].isdigit())):
+        return None
+    try:
+        return int(op_str, 0)
+    except ValueError:
+        return None
+
+
 #: x86 conditional-jump mnemonics (CS_GRP_JUMP excluding unconditional jmp/ljmp).
 X86_COND_JUMPS = frozenset(
     [

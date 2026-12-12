@@ -370,6 +370,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "catalog",
             "catalog.loaders",
             "cli",
+            "compare.alignment",
             "compare.coff_reloc",
             "compare.similar",
             "compiler.cache",
