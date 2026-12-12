@@ -1005,7 +1005,7 @@ def sync_baseline_path(cfg: ProjectConfig, state_dir: Path) -> Path:
     return root / ".rebrew" / "sync" / f"{key}.toml"
 
 
-_BINARY_IDENTITY_CACHE: dict[tuple[str, int, int, int], str] = {}
+_BINARY_IDENTITY_CACHE: dict[tuple[str, int, int, int, int], str] = {}
 _BINARY_IDENTITY_CACHE_MAX = 8
 #: Locked: concurrent ops dispatch (and verify/GA workers) share the memo;
 #: an unlocked clear-then-store drops a peer's just-stored entry and races
@@ -1019,10 +1019,11 @@ def binary_identity(cfg: ProjectConfig) -> str:
 
     One export/import calls this from ``sync_health``, ``acknowledge_sync``
     and ``load_sync_baseline`` (plus a manifest read), each re-MD5ing the
-    whole target binary. Memoize on ``(path, ino, size, mtime_ns)`` so a
-    content edit or replacement misses; a same-size same-mtime rewrite
-    would serve stale — the same stat-identity trade the resolved-path
-    and source-text memos make.
+    whole target binary. Memoize on ``(path, ino, size, mtime_ns,
+    ctime_ns)`` — the full stat identity every sibling memo keys on — so a
+    content edit, replacement, or same-size rewrite that only restored
+    ``mtime_ns`` misses; only an equal-stat rewrite (inside the racily
+    fresh window, where even ``ctime_ns`` ties) would serve stale.
     """
     from rebrew.utils import md5_file
 
@@ -1034,7 +1035,7 @@ def binary_identity(cfg: ProjectConfig) -> str:
         st = path.stat()
     except OSError:
         return ""
-    key = (str(path), st.st_ino, st.st_size, st.st_mtime_ns)
+    key = (str(path), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     with _BINARY_IDENTITY_CACHE_LOCK:
         cached = _BINARY_IDENTITY_CACHE.get(key)
         if cached is not None:

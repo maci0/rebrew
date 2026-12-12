@@ -632,6 +632,37 @@ class TestImportMechanics:
         assert len(ci_matching._ANNOTATION_CACHE) <= ci_matching._ANNOTATION_CACHE_MAX
         assert len(ci_matching._LIBRARY_VA_CACHE) <= ci_matching._ANNOTATION_CACHE_MAX
 
+    def test_walk_cache_rewalks_after_store_edit_and_cfg_mutation(self, tmp_path: Path) -> None:
+        """A store edit or ``external_libs`` mutation must not serve the old walk.
+
+        Regression: ``_cfg_walk_key`` held only ``id(cfg)`` plus three fields,
+        so a status write landing mid-process (or a retargeted
+        ``external_libs``) kept serving the pre-edit annotations/library set
+        for the process life in long-lived ops hosts.
+        """
+        cfg = self._cfg(tmp_path, "fixture.dll", tmp_path / "a.exe", module="FIXT")
+        write_source(
+            cfg.reversed_dir / "f1.c",
+            "/* ADDRESS: FIXT 0x00401040 */\n\nint f1(void){ return 1; }\n",
+            metadata_fields={"FIXT.0x00401040": {"kind": "FUNCTION", "size": 11}},
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["FIXT.0x00401040"]\nstatus = "EXACT"\nsize = 11\n',
+        )
+        assert ci.annotations_by_va(cfg) == {0x401040: ("EXACT", "f1.c")}
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["FIXT.0x00401040"]\nstatus = "STUB"\nsize = 11\n',
+        )
+        assert ci.annotations_by_va(cfg) == {0x401040: ("STUB", "f1.c")}
+        # Sibling generations of one config must not accumulate: the publish
+        # drops the superseded key before storing the fresh one.
+        assert len([k for k in ci_matching._ANNOTATION_CACHE if k[0] == id(cfg)]) == 1
+        key_before = ci_matching._cfg_walk_key(cfg)
+        cfg.external_libs = ["D3DX8"]
+        assert ci_matching._cfg_walk_key(cfg) != key_before
+
     def test_source_symbol_comes_from_the_definition(self) -> None:
         """A leading prototype or ``extern`` must not name the import.
 

@@ -211,6 +211,22 @@ class TestParsedDocumentCache:
         assert load_metadata(tmp_path)[("GAME", 0x1000)]["status"] == "STUB"
         assert peered
 
+    def test_fingerprint_token_does_not_hand_out_live_cached_list(self) -> None:
+        """Mutating one token must not poison later tokens for the field set.
+
+        Regression: ``_fingerprint_token`` returned the
+        ``_KNOWN_FIELDS_SORTED_CACHE`` list itself into the sidecar token, so
+        a caller mutating it rewrote the cached field order for every later
+        read of that store.
+        """
+        import rebrew.metadata.document as document
+
+        fingerprint = (("x.toml", 1, 2, 3, 4),)
+        known = frozenset({"b", "a"})
+        token = document._fingerprint_token(fingerprint, known)
+        token[1].append("POISON")
+        assert document._fingerprint_token(fingerprint, known)[1] == ["a", "b"]
+
 
 class TestSimilarityReadersAfterSlimSidecar:
     """Readers of stored similarity see ``verification`` in a process that finds

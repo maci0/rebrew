@@ -13,7 +13,7 @@ lazy from typing import Any
 
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_function_opener
 lazy from rebrew.catalog import RegistryEntry
-lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
+lazy from rebrew.config import METADATA_FILENAME, ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import preset_module_key, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -23,12 +23,23 @@ _log = logging.getLogger(__name__)
 # One source walk per config identity per process: a cross-import command
 # asks for annotations/library VAs of both targets several times (dest
 # eligibility, donor selection, sizeless split, apply), and each ask re-walked
-# ``reversed_dir`` and re-parsed every source. Keyed by ``id(cfg)`` plus the
-# fields the walk reads, so a mutated or replaced config re-walks; bounded.
-_ANNOTATION_CACHE: dict[
-    tuple[int, str, str, str], tuple[ProjectConfig, dict[int, tuple[str, str]]]
-] = {}
-_LIBRARY_VA_CACHE: dict[tuple[int, str, str, str], tuple[ProjectConfig, set[int]]] = {}
+# ``reversed_dir`` and re-parsed every source. Keyed by ``id(cfg)`` plus every
+# field either walk reads (``external_libs`` included: ``library_vas`` folds
+# it into the result, so a mutated config must re-walk, not serve the
+# pre-mutation set) and the store fingerprint, so a metadata edit landing
+# mid-process (status write, then a donor re-ask in a long-lived ops host)
+# re-walks instead of serving the pre-edit annotations for the process life.
+# Bounded.
+_WalkKey = tuple[
+    int,
+    str,
+    str,
+    str,
+    str,
+    tuple[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str], ...],
+]
+_ANNOTATION_CACHE: dict[_WalkKey, tuple[ProjectConfig, dict[int, tuple[str, str]]]] = {}
+_LIBRARY_VA_CACHE: dict[_WalkKey, tuple[ProjectConfig, set[int]]] = {}
 _ANNOTATION_CACHE_MAX = 8
 #: Guards both walk caches. Long-lived threaded hosts (ops HTTP handlers,
 #: parallel verify) can call ``annotations_by_va``/``library_vas`` from
@@ -44,17 +55,30 @@ _WALK_CACHE_LOCK = threading.Lock()
 _COMPARE_CHUNK = 4 * 1024 * 1024
 
 
-def _cfg_walk_key(cfg: ProjectConfig) -> tuple[int, str, str, str]:
+def _cfg_walk_key(cfg: ProjectConfig) -> _WalkKey:
+    from rebrew.metadata.functions import metadata_store
+
+    metadata_dir = str(getattr(cfg, "metadata_dir", "") or "")
     return (
         id(cfg),
         str(getattr(cfg, "reversed_dir", "")),
-        str(getattr(cfg, "metadata_dir", "")),
+        metadata_dir,
         str(target_module(cfg) or ""),
+        "\x00".join(sorted(str(m) for m in (getattr(cfg, "external_libs", None) or ()))),
+        metadata_store(cfg.metadata_dir / METADATA_FILENAME).fingerprint() if metadata_dir else (),
     )
 
 
-def _cache_put[K, V](cache: MutableMapping[K, V], key: K, value: V) -> None:
-    """Store *value*, evicting oldest-first past the bound. Caller holds the lock."""
+def _cache_put[K: _WalkKey, V](cache: MutableMapping[K, V], key: K, value: V) -> None:
+    """Store *value*, evicting oldest-first past the bound. Caller holds the lock.
+
+    Sibling generations of the same config (a mutated ``external_libs`` or an
+    edited store changed the key) are dropped first: without this, repeated
+    edits fill every slot with dead generations and the live walk is evicted
+    by its own predecessors.
+    """
+    for stale in [k for k in cache if k[0] == key[0]]:
+        del cache[stale]
     if key not in cache and len(cache) >= _ANNOTATION_CACHE_MAX:
         cache.pop(next(iter(cache)))
     cache[key] = value

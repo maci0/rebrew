@@ -377,11 +377,16 @@ def _fingerprint_token(
     fields_list: list[str] | None = None
     if known_fields is not None:
         with _METADATA_DOC_CACHE_LOCK:
-            fields_list = _KNOWN_FIELDS_SORTED_CACHE.get(known_fields)
-            if fields_list is None:
+            # Hand out a copy: the token is persisted into the sidecar
+            # payload, and the live cached list would let one caller's
+            # mutation poison every later token for this field set.
+            cached_fields = _KNOWN_FIELDS_SORTED_CACHE.get(known_fields)
+            if cached_fields is None:
                 fields_list = sorted(known_fields)
                 if len(_KNOWN_FIELDS_SORTED_CACHE) < 64:
-                    _KNOWN_FIELDS_SORTED_CACHE[known_fields] = fields_list
+                    _KNOWN_FIELDS_SORTED_CACHE[known_fields] = list(fields_list)
+            else:
+                fields_list = list(cached_fields)
     return [
         [list(part) for part in fingerprint],
         fields_list,

@@ -47,6 +47,29 @@ class TestBinaryIdentityCache:
         assert errors == []
         assert len(state._BINARY_IDENTITY_CACHE) <= state._BINARY_IDENTITY_CACHE_MAX
 
+    def test_same_size_rewrite_restoring_mtime_misses(self, tmp_path: Path) -> None:
+        """A same-size rewrite that only restored mtime must re-hash.
+
+        Regression: the memo key omitted ``ctime_ns``, the one stat field a
+        mtime-restoring rewrite still moves, so BinSync compared against the
+        pre-rewrite binary identity until eviction.
+        """
+        import os
+        import time
+
+        from rebrew.binsync import state
+
+        binary = tmp_path / "t.exe"
+        binary.write_bytes(b"A" * 64)
+        cfg: Any = SimpleNamespace(target_binary=binary)
+        first = state.binary_identity(cfg)
+        stat = binary.stat()
+        time.sleep(0.05)  # cross a coarse timestamp tick so ctime moves
+        binary.write_bytes(b"B" * 64)
+        os.utime(binary, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert binary.stat().st_ctime_ns != stat.st_ctime_ns
+        assert state.binary_identity(cfg) != first
+
 
 class TestRemoteSyncRecords:
     def test_identity_order_exact_suffix_and_comments(
