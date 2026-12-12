@@ -90,6 +90,9 @@ def _callable_name(obj: Any) -> str:
     return type(obj).__name__
 
 
+_PENDING_ACLOSE_TASKS: set[Any] = set()
+
+
 def _check_sync_result(result: Any, target: Any, operation: str) -> None:
     """Ensure a synchronous lifecycle call did not return an awaitable or async generator."""
     if inspect.isawaitable(result) or inspect.isasyncgen(result):
@@ -98,6 +101,9 @@ def _check_sync_result(result: Any, target: Any, operation: str) -> None:
         if inspect.isasyncgen(result):
             # Refused here synchronously, so schedule its close instead of
             # abandoning it to GC: aclose() runs the generator's finally.
+            # Retain the task until done: create_task holds only a weak
+            # reference, so an unretained task (and its asyncgen) can be
+            # collected before aclose() ever runs.
             import asyncio
             import contextlib
 
@@ -105,7 +111,9 @@ def _check_sync_result(result: Any, target: Any, operation: str) -> None:
             # thread with no loop; without one there is nothing that could
             # ever run aclose(), so the asyncgen is left to its finalizer.
             with contextlib.suppress(RuntimeError):
-                asyncio.get_running_loop().create_task(result.aclose())
+                task = asyncio.get_running_loop().create_task(result.aclose())
+                _PENDING_ACLOSE_TASKS.add(task)
+                task.add_done_callback(_PENDING_ACLOSE_TASKS.discard)
         name = _callable_name(target)
         target_type = type(target).__name__
         raise ComponentError(
