@@ -853,13 +853,44 @@ useless-overload-body = "error"
 # surface, and a possibly-missing import must not merge unseen.
 # possibly-missing-attribute, possibly-unresolved-reference,
 # missing-type-argument and the unsound-* rules still fire and stay off.
+# abstract-class-instantiation, abstract-method-call, not-callable,
+# invalid-context-manager/-exception-caught/-explicit-return/-implicit-return/
+# -match-pattern/-type-guard-definition/-type-variable-bound/-constraints/
+# -default/-typed-dict-key/-typed-dict-statement/-generic-class,
+# isinstance-against-protocol/-typed-dict, assert-type-unspellable-subtype,
+# missing-module-member, missing-overload-implementation,
+# parameter-already-assigned and cyclic-type-alias-definition promoted
+# (verified tree-clean with `--error <rule>` on the full ty-checked
+# scope, 2026-12): each is a defect class (instantiating an abstract
+# class, calling a non-callable, catching a non-exception, a malformed
+# type guard or TypedDict key) that must not merge as a scroll-past
+# warning. Pinning error keeps them blocking if --error-on-warning is
+# ever dropped.
+abstract-class-instantiation = "error"
+abstract-method-call = "error"
 ambiguous-protocol-member = "error"
+assert-type-unspellable-subtype = "error"
+cyclic-type-alias-definition = "error"
 dynamic-function-decorator-return = "error"
 experimental-syntax = "error"
 ineffective-final = "error"
+invalid-context-manager = "error"
 invalid-enum-member-annotation = "error"
+invalid-exception-caught = "error"
+invalid-explicit-return = "error"
+invalid-generic-class = "error"
+invalid-implicit-return = "error"
 invalid-legacy-positional-parameter = "error"
+invalid-match-pattern = "error"
 invalid-named-tuple-override = "error"
+invalid-type-guard-definition = "error"
+invalid-type-variable-bound = "error"
+invalid-type-variable-constraints = "error"
+invalid-type-variable-default = "error"
+invalid-typed-dict-key = "error"
+invalid-typed-dict-statement = "error"
+isinstance-against-protocol = "error"
+isinstance-against-typed-dict = "error"
 mismatched-enum-name = "error"
 mismatched-namedtuple-name = "error"
 mismatched-sentinel-name = "error"
@@ -871,7 +902,11 @@ mismatched-typeddict-name = "error"
 # `metadata/bindings.py`; a missing @override is a silent contract
 # drift, not a warning to scroll past. Pinning error keeps it blocking
 # if --error-on-warning is ever dropped.
+missing-module-member = "error"
+missing-overload-implementation = "error"
 missing-override-decorator = "error"
+not-callable = "error"
+parameter-already-assigned = "error"
 possibly-missing-implicit-call = "error"
 possibly-missing-import = "error"
 pydantic-discarded-extra-argument = "error"

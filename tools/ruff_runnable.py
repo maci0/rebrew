@@ -17,7 +17,7 @@ lazy import sys
 def main() -> int:
     """Return 0 when ruff resolves, 1 with the error printed otherwise."""
     try:
-        import ruff  # ruff: ignore[unused-import]
+        import ruff  # ruff: ignore[unused-import] -- resolution probe; imported for its presence, never used
     except Exception as exc:
         print(f"ruff not runnable: {exc}", file=sys.stderr)
         return 1

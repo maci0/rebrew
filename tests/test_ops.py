@@ -8558,7 +8558,7 @@ class TestSurrogatePaths:
         assert address_va(4096) == 4096
         for bad in (-1, True, False, 1.0, "4096", None):
             with pytest.raises(OpsError, match="va must be a non-negative integer"):
-                address_va(bad)  # type: ignore[arg-type]
+                address_va(bad)  # ty: ignore[invalid-argument-type] -- refusal case
 
     def test_call_scans_answers_uncacheable_answer_without_crashing(self) -> None:
         """An answer carrying surrogateescape text is served, just not kept."""
