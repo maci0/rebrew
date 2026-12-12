@@ -39,8 +39,15 @@ def test_plain_flags_are_kept(given_flags: str, expected: str) -> None:
         "/I",
         "/Ifoo",
         "/Yu",
-        "/Tc",
-        "/Tp",
+        "/Tcfoo.c",
+        "/Tpfoo.cpp",
+        # CL option names are case-insensitive: the lowercase spellings name
+        # the same output/include/linker options as the uppercase ones.
+        "/fobuild.obj",
+        "/yx.h",
+        "/tcfoo.c",
+        "/analyze:PLUGIN=x.dll",
+        "/Export:foo",
         "/link",
         "/LINK",
         "/LD",

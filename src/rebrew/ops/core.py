@@ -624,7 +624,7 @@ def address_comment_refused(detail: str) -> OpsError:
 #: output, or changes the command, is refused (the backend applies the same rule).
 CFLAGS_MAX_CHARS = 256
 _CFLAGS_TOKEN = re.compile(r"[/-][A-Za-z0-9_:=.+-]+")
-# Case-sensitive: /O1 and /MT are flags, /Fo names an output. MSVC-style options
+# ``/O1`` and ``/MT`` are flags, ``/Fo`` names an output. MSVC-style options
 # first, then the GCC-style options that take a path or run another program.
 # The POSIX side also refuses the options that consume a following argv
 # token as a path, sysroot, overlay, plugin or pass-through: a token tail
@@ -640,11 +640,18 @@ _CFLAGS_TOKEN = re.compile(r"[/-][A-Za-z0-9_:=.+-]+")
 # ``--specs`` read or write the named file), so the single-dash list is
 # matched with an optional second dash. ``check_cflags`` is the gate for
 # caller flags reaching a local compiler; the remote backend revalidates.
+# The MSVC arm (``/``-prefixed) is matched case-insensitively: CL option
+# names are case-insensitive, so ``/fobuild.obj`` names an output exactly
+# as ``/Fo`` does. The POSIX arm stays case-sensitive (``-I`` and ``-i``
+# are different gcc options).
 _CFLAGS_REFUSED = re.compile(
-    r"/(?:F|I|Y|AI|Tc|Tp|LD)|/(?:E|EP|P)$|/[Ll][Ii][Nn][Kk]"
+    r"/(?:F(?![pP](?:[:]|$))|I|Y|AI|LD)|/(?:Tc|Tp).+|/(?:E|EP|P)$|/link"
     r"|/(?:export|ALTERNATENAME|merge)(?:[:=]|$)"
-    r"|/analyze:plugin"
-    r"|-{1,2}(?:o|I|L|l|B|T|x|M|include|isystem|iquote|specs|wrapper"
+    r"|/analyze:plugin",
+    re.IGNORECASE,
+)
+_CFLAGS_REFUSED_POSIX = re.compile(
+    r"-{1,2}(?:o|I|L|l|B|T|x|M|include|isystem|iquote|specs|wrapper"
     r"|Xlinker|fplugin|dump|output|save-temps|aux-info|dumpbase|dumpdir"
     r"|print-prog-name|print-file-name|print-search-dirs|dependency-file)"
     r"|-{1,2}(?:imacros|idirafter|iwithprefix|iwithprefixbefore|iprefix|isysroot|sysroot"
@@ -693,7 +700,7 @@ def checked_cflags(text: str) -> str:
     for token in tokens:
         if not _CFLAGS_TOKEN.fullmatch(token):
             raise invalid_request(f"invalid-cflags: {token[:40]!r} is not a plain option token")
-        if _CFLAGS_REFUSED.match(token):
+        if _CFLAGS_REFUSED.match(token) or _CFLAGS_REFUSED_POSIX.match(token):
             raise invalid_request(f"invalid-cflags: {token!r} names a file or changes the command")
     return " ".join(tokens)
 
