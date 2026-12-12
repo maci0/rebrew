@@ -7119,6 +7119,14 @@ module = "SERVER"
             assert "not_found" in documented(path, 404), path
             answered, _, body = dashboard.handle("GET", path, {"target": ["nope"]})
             assert (answered, json.loads(body)["code"]) == (404, "unknown_target"), path
+        # `/api/metrics` is the one path whose 404 is never `unknown_target`:
+        # it takes no `target`, and without server totals it answers
+        # `not_found`.  Its declared response must name that code, or a
+        # generated client branches on a code this route never sends.
+        assert "not_found" in documented("/api/metrics", 404)
+        assert "unknown_target" not in documented("/api/metrics", 404)
+        answered, _, body = dashboard.handle("GET", "/api/metrics", {})
+        assert (answered, json.loads(body)["code"]) == (404, "not_found")
 
     def test_va_pattern_accepts_a_64_bit_address(self, tmp_path: Path) -> None:
         """A `va` past 32 bits serializes to more than eight hex digits.

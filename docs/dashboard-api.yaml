@@ -307,7 +307,7 @@ paths:
             text/plain:
               schema: { type: string }
         "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "404": { $ref: "#/components/responses/UnknownTarget" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
         "500": { $ref: "#/components/responses/DatabaseError" }
         "503": { $ref: "#/components/responses/ServerBusy" }
@@ -1468,6 +1468,21 @@ components:
         (`unknown_target`).  A path the
         server does not serve answers this same status with `not_found`
         whatever the method, since there is no resource to list methods for.
+      headers:
+        Vary: { $ref: "#/components/headers/Vary" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+    NotFound:
+      description: |
+        The path is not served (`not_found`), whatever the method, since
+        there is no resource to list methods for.  This names the case when
+        it is declared on a path: a `Dashboard` built without server totals
+        answers it on `/api/metrics`.  An unknown path answers this same
+        status and envelope wherever it is requested.
       headers:
         Vary: { $ref: "#/components/headers/Vary" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
