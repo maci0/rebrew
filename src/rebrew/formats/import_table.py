@@ -108,10 +108,14 @@ def _cache_key(binary_path: Path) -> str | None:
     key = f"{resolved_path(binary_path)}:{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
 
     if is_racy_stat(st.st_mtime_ns):
-        import contextlib
-
-        with contextlib.suppress(OSError):
+        try:
             key += f":{sha256_file(binary_path)}"
+        except OSError as exc:
+            # No hash suffix would read exactly like an aged key, so a
+            # same-tick rewrite could hit the cached import table for
+            # other bytes. The marker keeps the key distinct.
+            log.debug("import-table cache key: cannot hash %s: %s", binary_path, exc)
+            key += ":unreadable"
     return key
 
 

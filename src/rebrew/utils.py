@@ -2497,8 +2497,14 @@ def binary_fingerprint(binary: str | Path) -> str:
         return ""
     fingerprint = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
     if is_racy_stat(st.st_mtime_ns):
-        with contextlib.suppress(OSError):
+        try:
             fingerprint += f":{sha256_file(path)}"
+        except OSError as exc:
+            # No hash suffix would read exactly like an aged fingerprint,
+            # so a same-tick rewrite could hit a cache minted for other
+            # bytes. The marker keeps the key distinct (metadata rule).
+            logger.debug("binary fingerprint: cannot hash %s: %s", path, exc)
+            fingerprint += ":unreadable"
     return fingerprint
 
 

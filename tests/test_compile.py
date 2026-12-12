@@ -3157,6 +3157,28 @@ class TestPrecompileBatchCleanup:
         assert [busy] == compile_mod._BATCH_OBJ_DIRS
         assert registered and registered[0][0] is compile_mod._cleanup_at_exit
 
+    def test_discard_logs_the_deferred_removal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A busy sandbox deferred to the retry queue is named, not silent."""
+        import logging
+
+        import rebrew.compiler.compile as compile_mod
+
+        busy = tmp_path / "rebrew_cmp_busy_log"
+        busy.mkdir()
+        monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [])
+        monkeypatch.setattr(
+            "rebrew.compiler.temp_dirs.remove_temp_dir",
+            lambda path, retries=5, delay=0.2: (_ for _ in ()).throw(
+                OSError("Device or resource busy")
+            ),
+        )
+        with caplog.at_level(logging.DEBUG, logger="rebrew.compiler.compile"):
+            compile_mod.discard_temp_dir(busy)
+        assert str(busy) in caplog.text
+        assert "still busy" in caplog.text
+
     def test_discard_leaves_no_handle_when_the_remove_succeeds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

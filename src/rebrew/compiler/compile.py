@@ -3133,8 +3133,13 @@ def discard_temp_dir(path: Path) -> None:
     try:
         remove_temp_dir(path)
         return
-    except OSError:
-        pass
+    except OSError as exc:
+        # Deferred cleanup is silent unless named here: with no handle the
+        # sandbox would strand until the 24 h stale sweep. DEBUG, because the
+        # retry queue below owns the surfacing if it never drains.
+        logging.getLogger(__name__).debug(
+            "temp dir %s still busy, deferred to cleanup queue: %s", path, exc
+        )
     with _BATCH_OBJ_DIRS_LOCK:
         _BATCH_OBJ_DIRS.append(path)
         overflow = len(_BATCH_OBJ_DIRS) > _BATCH_OBJ_DIRS_MAX
@@ -3191,7 +3196,10 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
     for path in pending:
         try:
             remove_temp_dir(path)
-        except OSError:
+        except OSError as exc:
+            logging.getLogger(__name__).debug(
+                "temp dir %s still busy on cleanup pass, re-queued: %s", path, exc
+            )
             remaining.append(path)
     if remaining:
         # A peer sweep may have removed a claimed dir while this sweep's

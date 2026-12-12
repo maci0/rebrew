@@ -1178,6 +1178,32 @@ class TestParseFailureIsNotMemoized:
         assert import_table.parse_imports(target) == []
         assert calls["n"] == 2, "a partial PE import table was memoized as a successful parse"
 
+    def test_unhashable_fresh_image_key_gets_unreadable_marker(self, tmp_path, monkeypatch) -> None:
+        """A failed racy-window hash must not collapse to the aged key form.
+
+        The bare stat identity is exactly what an aged key looks like, so
+        swallowing the hash error would serve a same-tick rewrite the
+        import table cached for other bytes.
+        """
+        from rebrew.formats import import_table
+        from rebrew.utils import sha256_file as real_sha256
+
+        target = tmp_path / "app.exe"
+        target.write_bytes(b"MZ" + b"\x00" * 64)
+        # Fresh mtime: racy window, so the content hash joins the key.
+        key = import_table._cache_key(target)
+        assert key is not None and key.count(":") == 5
+
+        def _unreadable(_path: Path) -> str:
+            raise OSError("permission denied")
+
+        monkeypatch.setattr("rebrew.utils.sha256_file", _unreadable)
+        # _cache_key imports sha256_file at call time from rebrew.utils.
+        bad = import_table._cache_key(target)
+        assert bad is not None and bad.endswith(":unreadable")
+        assert bad.count(":") == 5
+        assert real_sha256(target)  # sanity: real hasher still works
+
     def test_successful_parse_is_memoized(self, tmp_path, monkeypatch) -> None:
         from rebrew.formats import import_table
 

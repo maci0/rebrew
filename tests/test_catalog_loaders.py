@@ -719,6 +719,31 @@ class TestCachedFunctionList:
         cfg = SimpleNamespace(reversed_dir=str(tmp_path))
         assert loaders_mod.cached_function_list(cfg) == ({"va": 0x1000, "size": 8, "name": "a"},)
 
+    def test_unhashable_fresh_inventory_gets_unreadable_marker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed racy-window hash must not collapse to the aged form.
+
+        The bare stat identity is exactly what an aged fingerprint looks
+        like, so swallowing the hash error would serve a same-tick rewrite
+        the inventory cached for other bytes.
+        """
+        from rebrew.catalog import loaders as loaders_mod
+        from rebrew.config import FUNCTION_STRUCTURE_JSON
+
+        inv = tmp_path / FUNCTION_STRUCTURE_JSON
+        inv.write_text(json.dumps([{"va": "0x1000", "size": 8, "name": "a"}]), encoding="utf-8")
+        # Fresh mtime: racy window, so the content hash joins the key.
+        assert loaders_mod._inventory_fingerprint(str(inv)).count(":") == 4
+
+        def _unreadable(_path: Path) -> str:
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(loaders_mod, "sha256_file", _unreadable)
+        fp = loaders_mod._inventory_fingerprint(str(inv))
+        assert fp.endswith(":unreadable")
+        assert fp.count(":") == 4
+
     def test_evicts_when_full(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from types import SimpleNamespace
 

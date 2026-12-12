@@ -398,13 +398,16 @@ def _inventory_fingerprint(path: str) -> str:
         return ""
     fingerprint = f"{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}"
     if is_racy_stat(st.st_mtime_ns):
-        import contextlib
-
         # Streamed sha256_file, not read_bytes().hex(): hex held the inventory
         # in memory twice over and drifted from sibling fingerprints
         # (binary_fingerprint, metadata_fingerprint).
-        with contextlib.suppress(OSError):
+        try:
             fingerprint += f":{sha256_file(Path(path))}"
+        except OSError:
+            # No hash suffix would read exactly like an aged fingerprint,
+            # so a same-tick rewrite could hit the cached inventory for
+            # other bytes. The marker keeps the key distinct.
+            fingerprint += ":unreadable"
     return fingerprint
 
 

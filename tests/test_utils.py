@@ -3926,6 +3926,30 @@ class TestBinaryFingerprint:
     def test_missing_file_is_empty(self, tmp_path: Path) -> None:
         assert binary_fingerprint(tmp_path / "absent.exe") == ""
 
+    def test_unhashable_fresh_file_gets_unreadable_marker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed racy-window hash must not collapse to the aged form.
+
+        The bare stat identity is exactly what an aged fingerprint looks
+        like, so swallowing the hash error would let a same-tick rewrite
+        hit a cache minted for other bytes.
+        """
+        import rebrew.utils as utils_mod
+
+        binary = tmp_path / "app.exe"
+        binary.write_bytes(b"MZAA")
+        # Fresh mtime: racy window, so the content hash joins the key.
+        assert binary_fingerprint(binary).count(":") == 4
+
+        def _unreadable(_path: Path) -> str:
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(utils_mod, "sha256_file", _unreadable)
+        fp = binary_fingerprint(binary)
+        assert fp.endswith(":unreadable")
+        assert fp.count(":") == 4
+
 
 class TestPathIsRelativeTo:
     """The parts check must answer what ``Path.is_relative_to`` answers."""
