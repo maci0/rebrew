@@ -38,7 +38,7 @@ from rebrew.cli import (
     option_default,
     require_config,
 )
-lazy from rebrew.formats.binary_loader import capstone_mode_for_arch
+lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matching.sweep import print_structural_similarity
 
 # ---------------------------------------------------------------------------
@@ -451,8 +451,7 @@ def run_diff(
         # Both halves of the capstone engine: the mode alone still decodes with
         # the x86 architecture, so a MIPS/PPC/ARM/SH target disassembles as
         # garbage and every row below (and the structural exit code) is wrong.
-        cs_arch = getattr(p.cfg, "capstone_arch", capstone.CS_ARCH_X86)
-        cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
+        cs_arch, cs_mode = capstone_target_config(p.cfg)
     ptr_size = getattr(p.cfg, "pointer_size", 4)
     reloc_widths = {
         rec.offset: rec.width for rec in (getattr(res, "typed_relocs", None) or []) if rec.width

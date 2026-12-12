@@ -270,6 +270,8 @@ _ARCH_PRESET_ROWS: tuple[tuple[str, str, str, int, tuple[int, ...]], ...] = (
     ("x86_32", "CS_ARCH_X86", "CS_MODE_32", 4, (0xCC, 0x90)),
     ("x86_64", "CS_ARCH_X86", "CS_MODE_64", 8, (0xCC, 0x90)),
     ("arm32", "CS_ARCH_ARM", "CS_MODE_ARM", 4, (0x00,)),
+    ("arm32-thumb", "CS_ARCH_ARM", "CS_MODE_THUMB", 4, (0x00,)),
+    ("thumb", "CS_ARCH_ARM", "CS_MODE_THUMB", 4, (0x00,)),
     ("arm64", "CS_ARCH_ARM64", "CS_MODE_ARM", 8, (0x00,)),
     ("mips32", "CS_ARCH_MIPS", "CS_MODE_MIPS32", 4, (0x00,)),
     ("mips64", "CS_ARCH_MIPS", "CS_MODE_MIPS64", 8, (0x00,)),

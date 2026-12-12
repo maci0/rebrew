@@ -44,7 +44,6 @@ if TYPE_CHECKING:
     from rebrew.compiler.context import CompileContext
 
 import typer
-lazy import capstone
 lazy from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 lazy from rich.text import Text
 
@@ -453,9 +452,10 @@ def verify_entry(
         # Coverage export includes diff_lines for unmatched functions.
         # Leave it unset if disassembly fails.
         try:
-            from rebrew.formats.binary_loader import capstone_mode_for_arch
+            from rebrew.formats.binary_loader import capstone_target_config
             from rebrew.matcher import diff_functions
 
+            cs_arch, cs_mode = capstone_target_config(cfg)
             d = diff_functions(
                 target_bytes,
                 result.obj_bytes,
@@ -472,10 +472,10 @@ def verify_entry(
                 register_aware=getattr(cfg, "arch", "") == "x86_32",
                 # Same arch wiring as rebrew.compare.diff / rebrew.matching.sweep: 16-bit targets
                 # need cs_mode + 2-byte reloc slots, not the 32-bit defaults,
-                # and a non-x86 arch needs its own CS_ARCH or the counts come
-                # from a mis-decode.
-                cs_arch=getattr(cfg, "capstone_arch", capstone.CS_ARCH_X86),
-                cs_mode=capstone_mode_for_arch(getattr(cfg, "arch", "")),
+                # and a non-x86 arch needs its own CS_ARCH/CS_MODE or the counts
+                # come from a mis-decode.
+                cs_arch=cs_arch,
+                cs_mode=cs_mode,
                 pointer_size=getattr(cfg, "pointer_size", 4),
             )
             if d is not None:

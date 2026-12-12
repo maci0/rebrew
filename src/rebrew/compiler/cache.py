@@ -1483,7 +1483,7 @@ type _Closure = tuple[
 # source-digest memo below and ``rebrew.verify.hash._SOURCE_MEMO``. Values
 # carry their cost so eviction never re-measures the key.
 _INCLUDE_CLOSURE_MEMO: dict[
-    tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+    tuple[str, str | None, tuple[str, ...], bool, tuple[int, ...]],
     tuple[
         tuple[str, ...],
         bool,
@@ -1494,8 +1494,8 @@ _INCLUDE_CLOSURE_MEMO: dict[
     ],
 ] = {}
 _INCLUDE_CLOSURE_BY_PREFIX: dict[
-    tuple[str, str | None, tuple[str, ...]],
-    tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+    tuple[str, str | None, tuple[str, ...], bool],
+    tuple[str, str | None, tuple[str, ...], bool, tuple[int, ...]],
 ] = {}
 _INCLUDE_CLOSURE_MEMO_MAX_BYTES = 32 * BYTES_PER_MIB
 _include_closure_memo_chars = 0
@@ -1862,7 +1862,11 @@ def _resolve_include_paths(
 
 
 def _resolve_include_paths_with_stats(
-    source_content: str, source_dir: str | None, include_dirs: tuple[str, ...]
+    source_content: str,
+    source_dir: str | None,
+    include_dirs: tuple[str, ...],
+    *,
+    check_msvc: bool = True,
 ) -> tuple[tuple[str, ...], bool, tuple[tuple[int, int, int, int, str], ...] | None]:
     """Resolve the transitive ``#include`` closure of one translation unit.
 
@@ -1872,7 +1876,7 @@ def _resolve_include_paths_with_stats(
     Callers then fingerprint search directories. Ordinary host misses can refer
     to the immutable image's own headers and are tracked for later rechecks.
 
-    Memoized on ``(source, dirs, dir_mtimes)`` and reused only while every
+    Memoized on ``(source, dirs, check_msvc, dir_mtimes)`` and reused only while every
     reached header keeps its metadata and content digest and every missed include
     still misses: a header created later in a searched dir bumps that
     directory's mtime, an in-place header edit
@@ -1886,9 +1890,15 @@ def _resolve_include_paths_with_stats(
     A still-valid peer entry is kept instead of overwritten, so parallel
     flag-sweep workers cannot clobber a fresher closure with a slower scan.
     """
-    prefix = (source_content, source_dir, include_dirs)
-    key = (source_content, source_dir, include_dirs, _search_dir_mtimes(source_dir, include_dirs))
-    racy_key = any(m < 0 for m in key[3])
+    prefix = (source_content, source_dir, include_dirs, check_msvc)
+    key = (
+        source_content,
+        source_dir,
+        include_dirs,
+        check_msvc,
+        _search_dir_mtimes(source_dir, include_dirs),
+    )
+    racy_key = any(m < 0 for m in key[4])
     with _INCLUDE_CLOSURE_LOCK:
         cached = _include_closure_memo_get(key, prefix, racy_key)
         if cached is not None and racy_key and key not in _INCLUDE_CLOSURE_MEMO:
@@ -1938,9 +1948,9 @@ def _resolve_include_paths_with_stats(
             probes=misses,
             shadow=shadows,
             read_cache=read_cache,
-            msvc_differs_out=msvc_differs_flag,
+            msvc_differs_out=msvc_differs_flag if check_msvc else None,
         )
-        if msvc_differs_flag[0] or not consistent:
+        if check_msvc and (msvc_differs_flag[0] or not consistent):
             msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = _scan_include_closure_impl(
                 source_content,
                 source_dir,
@@ -2004,8 +2014,8 @@ def _resolve_include_paths_with_stats(
 
 
 def _include_closure_memo_get(
-    key: tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
-    prefix: tuple[str, str | None, tuple[str, ...]],
+    key: tuple[str, str | None, tuple[str, ...], bool, tuple[int, ...]],
+    prefix: tuple[str, str | None, tuple[str, ...], bool],
     racy_key: bool,
 ) -> (
     tuple[
@@ -2030,7 +2040,7 @@ def _include_closure_memo_get(
 
 
 def _include_closure_cost(
-    key: tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+    key: tuple[str, str | None, tuple[str, ...], bool, tuple[int, ...]],
     paths: tuple[str, ...],
     shadows: tuple[_ShadowProbe, ...],
 ) -> int:
@@ -2045,7 +2055,7 @@ def _include_closure_cost(
 
 
 def _store_include_closure_locked(
-    key: tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
+    key: tuple[str, str | None, tuple[str, ...], bool, tuple[int, ...]],
     paths: tuple[str, ...],
     fallback: bool,
     observed: tuple[tuple[int, int, int, int, str], ...],
@@ -2060,7 +2070,7 @@ def _store_include_closure_locked(
     if stale is not None:
         _include_closure_memo_chars -= stale[5]
     _INCLUDE_CLOSURE_MEMO[key] = (paths, fallback, observed, misses, shadows, cost)
-    _INCLUDE_CLOSURE_BY_PREFIX[key[0], key[1], key[2]] = key
+    _INCLUDE_CLOSURE_BY_PREFIX[key[0], key[1], key[2], key[3]] = key
     _include_closure_memo_chars += cost
     # Keep the newest entry even if its source alone exceeds the budget.
     while (
@@ -2069,7 +2079,7 @@ def _store_include_closure_locked(
     ):
         evicted_key = next(iter(_INCLUDE_CLOSURE_MEMO))
         _include_closure_memo_chars -= _INCLUDE_CLOSURE_MEMO.pop(evicted_key)[5]
-        evicted_prefix = (evicted_key[0], evicted_key[1], evicted_key[2])
+        evicted_prefix = (evicted_key[0], evicted_key[1], evicted_key[2], evicted_key[3])
         if _INCLUDE_CLOSURE_BY_PREFIX.get(evicted_prefix) == evicted_key:
             _INCLUDE_CLOSURE_BY_PREFIX.pop(evicted_prefix, None)
     if not _INCLUDE_CLOSURE_MEMO:
@@ -2644,6 +2654,7 @@ def _resolved_carries_time_macros(
     include_dirs: tuple[str, ...],
     *,
     pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
+    check_msvc: bool = True,
 ) -> bool:
     """Check whether any header reached from *text* carries a time macro.
 
@@ -2660,7 +2671,7 @@ def _resolved_carries_time_macros(
     else:
         try:
             _paths, fallback, observed = _resolve_include_paths_with_stats(
-                text, source_dir, include_dirs
+                text, source_dir, include_dirs, check_msvc=check_msvc
             )
         except ValueError:
             fallback, observed, rescan = False, None, True
@@ -2676,7 +2687,8 @@ def _resolved_carries_time_macros(
                     rescan = True
         if not rescan:
             return False
-    for msvc_parents in (False, True):
+    modes = (False, True) if check_msvc else (False,)
+    for msvc_parents in modes:
         contents: dict[str, bytes] = {}
         _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
             text,
@@ -2699,6 +2711,7 @@ def _closure_carries_time_macros(
     cflags: list[str],
     *,
     pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
+    flags_style: str | None = None,
 ) -> bool:
     """Whether any reached or forced header text carries a time macro.
 
@@ -2710,9 +2723,10 @@ def _closure_carries_time_macros(
     """
     if _TIME_VARYING_RE.search(source_content.encode("utf-8", "surrogateescape")):
         return True
+    check_msvc = flags_style != "posix"
     inc_tuple = tuple(include_dirs)
     if _resolved_carries_time_macros(
-        source_content, source_dir, inc_tuple, pre_resolved=pre_resolved
+        source_content, source_dir, inc_tuple, pre_resolved=pre_resolved, check_msvc=check_msvc
     ):
         return True
     # Forced includes (/FI, -include) are not part of the source closure;
@@ -2722,7 +2736,9 @@ def _closure_carries_time_macros(
         return True
     if not directives:
         return False
-    return _resolved_carries_time_macros("\n".join(directives), source_dir, inc_tuple)
+    return _resolved_carries_time_macros(
+        "\n".join(directives), source_dir, inc_tuple, check_msvc=check_msvc
+    )
 
 
 #: Flag prefixes that inject a header the source never ``#include``s:
@@ -2809,7 +2825,11 @@ def _header_digest_ident(
 
 
 def header_dependency_hash(
-    source_content: str, source_dir: str | None, include_dirs: list[str]
+    source_content: str,
+    source_dir: str | None,
+    include_dirs: list[str],
+    *,
+    flags_style: str | None = None,
 ) -> str:
     """SHA-256 over the translation unit's reached-header dependencies.
 
@@ -2830,17 +2850,22 @@ def header_dependency_hash(
     both caches invalidate on exactly the same header dependency.
     """
     digest, _closure = _header_dependency_hash_with_closure(
-        source_content, source_dir, include_dirs
+        source_content, source_dir, include_dirs, flags_style=flags_style
     )
     return digest
 
 
 def _header_dependency_hash_with_closure(
-    source_content: str, source_dir: str | None, include_dirs: list[str]
+    source_content: str,
+    source_dir: str | None,
+    include_dirs: list[str],
+    *,
+    flags_style: str | None = None,
 ) -> tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]]:
     """Compute :func:`header_dependency_hash` and return ``(digest, (fallback, observed))``."""
+    check_msvc = flags_style != "posix"
     paths, fallback, observed = _resolve_include_paths_with_stats(
-        source_content, source_dir, tuple(include_dirs)
+        source_content, source_dir, tuple(include_dirs), check_msvc=check_msvc
     )
     if fallback:
         return dir_fingerprint_hash(source_dir, include_dirs), (True, observed)
@@ -2910,6 +2935,8 @@ def compile_cache_key(
     toolchain_id: str,
     source_ext: str = ".c",
     source_dir: str | None = None,
+    *,
+    flags_style: str | None = None,
 ) -> str:
     """Compute a SHA-256 cache key from compilation inputs.
 
@@ -2960,7 +2987,7 @@ def compile_cache_key(
     h.update(f"\0cflags={chr(0).join(cflags)}\0".encode("utf-8", errors="surrogateescape"))
     h.update(f"\0includes={chr(0).join(include_dirs)}\0".encode("utf-8", errors="surrogateescape"))
     headers, closure_obs = _header_dependency_hash_with_closure(
-        source_content, source_dir, include_dirs
+        source_content, source_dir, include_dirs, flags_style=flags_style
     )
     forced = forced_include_fingerprint(source_content, cflags, source_dir, include_dirs)
     h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
@@ -2970,7 +2997,12 @@ def compile_cache_key(
     epoch = source_date_epoch()
     h.update(f"\0source_date_epoch={epoch}\0".encode())
     if epoch is None and _closure_carries_time_macros(
-        source_content, source_dir, include_dirs, cflags, pre_resolved=closure_obs
+        source_content,
+        source_dir,
+        include_dirs,
+        cflags,
+        pre_resolved=closure_obs,
+        flags_style=flags_style,
     ):
         # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
         # clock (and, for ``__DATE__``, the host zone), so the same source

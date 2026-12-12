@@ -1098,6 +1098,8 @@ _M2C_TARGETS: dict[str, str] = {
     "ppc32": "ppc-mwcc-c",
     "ppc64": "ppc-mwcc-c",
     "arm32": "arm-gcc-c",
+    "arm32-thumb": "arm-gcc-c",
+    "thumb": "arm-gcc-c",
     "sh2": "sh2-gcc-c",
 }
 

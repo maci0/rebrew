@@ -688,8 +688,8 @@ def _find_elf_import_stub_slots(
         (".plt.sec", 0, 16),
         (
             ".plt",
-            20 if arch == "arm32" else 32 if arch == "arm64" else 16,
-            12 if arch == "arm32" else 16,
+            20 if arch in ("arm32", "arm32-thumb", "thumb") else 32 if arch == "arm64" else 16,
+            12 if arch in ("arm32", "arm32-thumb", "thumb") else 16,
         ),
         (".MIPS.stubs", 0, 16),
     )
