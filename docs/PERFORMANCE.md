@@ -3145,13 +3145,13 @@ comparing exit codes and parsed JSON after recursively removing
 is compared verbatim. It neither proves raw byte identity nor covers
 invocations outside that list. See [CI.md](CI.md).
 
-It also runs each of its 26 mutating commands (`source register`,
+It also runs each of its 28 mutating commands (`source register`,
 `source document-unmatched`, `build link-stubs`, both `skeleton` forms, `coverage export`, `coverage import-history`, `export symbols`,
 `build cmake-toolchain`, `source fix`, `export context`, both `blocker set` forms, both
 `library set` forms, `coverage report`, the four `data` forms: `header`,
-`set --type`, `set --section`, `annotate`, plus `blocker clear`, and the five `cfg` forms that write
+`set --type`, `set --section`, `annotate`, plus `blocker clear`, the five `cfg` forms that write
 `rebrew-project.toml`: `set`, `target set-compiler`, `module add`, `module set-cflags`,
-`target add`) twice, each against a fresh fixture project, and
+`target add`, plus `metadata migrate` and `orphans prune`) twice, each against a fresh fixture project, and
 content-digests the tree after each run, excluding the `.rebrew` runtime
 cache. A command that appends an address anchor, stub or metadata row on
 every run fails. So does a first run that changes nothing: exiting 0 twice

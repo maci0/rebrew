@@ -469,6 +469,14 @@ WRITE_COMMANDS = [
     # cannot be written the way it is documented.
     "cfg module set-cflags -t SERVER -- GAME -O2",
     "cfg target add CLIENT --binary original/mini_pe.exe",
+    # Switches the metadata backend once: the second run migrates an
+    # already-SQLite store, which must converge rather than re-seed rows,
+    # drop documents, or rewrite the replica.
+    "metadata migrate sqlite",
+    # Prunes stale auto-stub rows the prior inventory recorded: a doc sweep
+    # that appended a stub each run would grow the tree, and a prune that
+    # rewrote rows on a second pass would churn the metadata.
+    "orphans prune",
     # ``inline-strings`` is deliberately absent: it reads the layout package
     # that ``rebrew build layout`` writes, and that needs a reference binary the
     # read-only fixture does not ship.  It exited 2 on every run, which the
