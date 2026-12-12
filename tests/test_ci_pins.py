@@ -9524,11 +9524,14 @@ class TestContributorToolPins:
         assert "uvx ty" not in agents
         # Omitting `--group dev` leaves `ty` uninstalled on a fresh venv
         # (`Failed to spawn: ty`); the line must spell the dev group and
-        # the managed-python pin like every Makefile gate.
+        # the managed-python pin like every Makefile gate. AGENTS.md reads
+        # the pin from `.python-version` (`$(cat .python-version)`) so a
+        # patch bump cannot drift the documented invocation from the lock.
         assert (
-            "uv run --frozen --managed-python --python 3.15.2 "
+            "uv run --frozen --managed-python --python $(cat .python-version) "
             "--no-default-groups --group dev ty check"
         ) in agents
+        assert _python_version_text().strip() == "3.15.2"
 
     def test_executable_python_tools_pin_the_interpreter(self) -> None:
         """Executable tools/*.py must not float to the host python3.
