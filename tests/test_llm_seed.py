@@ -113,6 +113,17 @@ class TestLlmConfig:
         conf = llm_config(cfg)
         assert conf == {"endpoint": "https://cfg.example/v1", "api_key": "cfg-key"}
 
+    def test_empty_env_endpoint_disables_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Present-but-empty env disables a stale TOML endpoint (loader rule).
+
+        A cfg built before the export still carries the TOML endpoint; without
+        presence handling the run kept seeding to the project host the operator
+        tried to switch off with ``REBREW_LLM_ENDPOINT=``.
+        """
+        monkeypatch.setenv("REBREW_LLM_ENDPOINT", "")
+        monkeypatch.delenv("REBREW_LLM_API_KEY", raising=False)
+        assert llm_config(_cfg(endpoint="https://cfg.example/v1")) is None
+
     def test_api_key_env_wins_over_toml(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """REBREW_LLM_API_KEY must override a committed TOML key (rotation)."""
         monkeypatch.delenv("REBREW_LLM_ENDPOINT", raising=False)
@@ -2535,9 +2546,20 @@ class TestResolveModel:
         monkeypatch.setenv("REBREW_LLM_MODEL", "local-qwen-7b")
         assert _resolve_model(_cfg()) == "local-qwen-7b"
 
-    def test_config_wins_over_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_env_wins_over_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Present env wins, matching load_config's fold (docs/CONFIG.md).
+
+        The old cfg-first order billed the TOML pin even when the operator
+        exported a different model for the run, so ``cfg effective`` and the
+        billed model disagreed.
+        """
         monkeypatch.setenv("REBREW_LLM_MODEL", "from-env")
-        assert _resolve_model(_cfg(model="from-toml")) == "from-toml"
+        assert _resolve_model(_cfg(model="from-toml")) == "from-env"
+
+    def test_empty_env_clears_config_pin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Present-but-empty env clears the TOML pin; the default applies."""
+        monkeypatch.setenv("REBREW_LLM_MODEL", "")
+        assert _resolve_model(_cfg(model="from-toml")) == _DEFAULT_MODEL
 
     def test_rejects_unpinned_alias(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("REBREW_LLM_MODEL", "latest")

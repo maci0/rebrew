@@ -607,8 +607,10 @@ def _reject_control_chars_in_key(api_key: str) -> None:
 def llm_config(cfg: Any) -> dict[str, str] | None:
     """Return ``{"endpoint": ..., "api_key": ...}`` or None when not configured.
 
-    Endpoint / model: ``[llm]`` TOML wins, then the matching ``REBREW_LLM_*``
-    env var.  API key: when ``REBREW_LLM_API_KEY`` is **present** in the
+    Endpoint: ``[llm]`` TOML wins, then ``REBREW_LLM_ENDPOINT``; a
+    present-but-empty ``REBREW_LLM_ENDPOINT`` disables seeding for the run.
+    Model: ``REBREW_LLM_MODEL`` when present wins (see
+    :func:`_resolve_model`).  API key: when ``REBREW_LLM_API_KEY`` is **present** in the
     environment it wins (even if empty — clears a committed TOML key for
     the run); otherwise the TOML value.  A non-empty endpoint that is not
     http(s) with a host and a valid port raises ``ValueError`` (same rule
@@ -623,14 +625,19 @@ def llm_config(cfg: Any) -> dict[str, str] | None:
     the destination and takes precedence over ``REBREW_LLM_ENDPOINT``, so a
     hostile tree would otherwise collect the key as a bearer token.
     """
-    endpoint = str(getattr(cfg, "llm_endpoint", "") or "").strip()
     # load_config has already folded REBREW_LLM_ENDPOINT into cfg.llm_endpoint,
     # so the merged string alone cannot say who named the host. Trust follows
     # the recorded source: an operator endpoint is the analyst's own, while a
-    # [llm].endpoint in a checked-out tree may point anywhere.
+    # [llm].endpoint in a checked-out tree may point anywhere. On a cfg built
+    # without load_config (no fold), present-but-empty env disables a stale
+    # TOML endpoint for the run, matching the loader; otherwise TOML-first.
     from_project = bool(getattr(cfg, "llm_endpoint_from_project", False))
-    if not endpoint:
-        endpoint = os.environ.get("REBREW_LLM_ENDPOINT", "").strip()
+    endpoint = str(getattr(cfg, "llm_endpoint", "") or "").strip()
+    if "REBREW_LLM_ENDPOINT" in os.environ and not os.environ["REBREW_LLM_ENDPOINT"].strip():
+        endpoint = ""
+        from_project = False
+    elif not endpoint and "REBREW_LLM_ENDPOINT" in os.environ:
+        endpoint = os.environ["REBREW_LLM_ENDPOINT"].strip()
         from_project = False
     # Secret: env presence wins so an empty export clears a TOML key.
     if "REBREW_LLM_API_KEY" in os.environ:
@@ -878,15 +885,18 @@ def _consume_request_slot() -> bool:
 def _resolve_model(cfg: Any) -> str:
     """Pinned model id for the chat-completions payload.
 
-    ``cfg.llm_model`` (then ``REBREW_LLM_MODEL``) overrides the default.  Bare
-    aliases like ``latest`` / ``auto`` and ids outside a conservative charset
-    raise ``ValueError``: substituting the default would bill a model the
-    operator did not choose, and a floating alias lets provider updates
-    silently change seeding behaviour.
+    ``REBREW_LLM_MODEL`` when present wins over ``cfg.llm_model`` (even
+    empty, clearing the TOML pin so the built-in default applies), matching
+    ``load_config`` and the API-key rule in :func:`llm_config`; otherwise the
+    cfg value.  Bare aliases like ``latest`` / ``auto`` and ids outside a
+    conservative charset raise ``ValueError``: substituting the default
+    would bill a model the operator did not choose, and a floating alias
+    lets provider updates silently change seeding behaviour.
     """
-    model = str(getattr(cfg, "llm_model", "") or "").strip()
-    if not model:
-        model = os.environ.get("REBREW_LLM_MODEL", "").strip()
+    if "REBREW_LLM_MODEL" in os.environ:
+        model = os.environ["REBREW_LLM_MODEL"].strip()
+    else:
+        model = str(getattr(cfg, "llm_model", "") or "").strip()
     if not model:
         return _DEFAULT_MODEL
     return validate_llm_model(model)
