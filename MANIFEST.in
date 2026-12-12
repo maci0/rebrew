@@ -19,6 +19,11 @@ prune .pytest_cache
 prune .ruff_cache
 prune build
 prune dist
+prune assets
+prune brand
+prune promo
+prune cmake
+prune .impeccable
 prune .venv
 prune venv
 prune rebrew.egg-info
