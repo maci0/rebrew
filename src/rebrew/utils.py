@@ -9,7 +9,7 @@ groups its commonly used helpers by purpose.
   ``ascii_slug``, ``preset_module_key``, ``toml_safe``,
   ``parse_int_literal``, ``parse_c_integer_literal``, ``clamped_nonneg_int``,
   ``source_newline``,
-  ``safe_shlex_split``, ``untrusted_literal`` / ``untrusted_text`` /
+  ``safe_shlex_split``, ``shell_quote``, ``untrusted_literal`` / ``untrusted_text`` /
   ``untrusted_ident``
 - **Source and config reading**: ``read_source_text`` / ``read_compile_source``
   (with the LRU memo and its ``clear_source_text_memo`` reset),
@@ -70,6 +70,7 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Self, override
+lazy import shlex
 lazy import signal
 lazy import stat
 lazy import subprocess
@@ -3735,6 +3736,21 @@ def safe_shlex_split(
         if raise_on_error:
             raise
         return command.split()
+
+
+def shell_quote(text: str) -> str:
+    """*text* quoted for the host shell: POSIX single quotes, or cmd/PowerShell
+    double quotes on Windows.
+
+    POSIX ``shlex.quote`` wraps a Windows path containing a space in single
+    quotes, which cmd does not treat as quoting at all, and a pasted hint
+    then splits the path at the space.  On Windows a value holding a space,
+    tab or double quote is double-quoted (the spelling ``shlex.join``'s
+    Windows-aware callers and ``doctor``'s ``_windows_quote`` already use).
+    """
+    if os.name == "nt":
+        return f'"{text}"' if any(ch in text for ch in (" ", "\t", '"')) else text
+    return shlex.quote(text)
 
 
 def argv_operand(path: Path | str) -> str:

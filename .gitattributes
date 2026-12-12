@@ -44,3 +44,8 @@ Makefile text eol=lf
 *.wasm binary
 *.so binary
 *.dylib binary
+*.blend binary
+*.ico binary
+*.icns binary
+*.mp4 binary
+*.wav binary

@@ -6,7 +6,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 lazy import importlib.util
 lazy import math
-lazy import shlex
 lazy import sys
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
@@ -28,7 +27,7 @@ lazy from rebrew.naming import (
     parse_byte_delta,
 )
 lazy from rebrew.status.collect import copied_span_index, find_built_image
-lazy from rebrew.utils import console, truncate_text, try_parse_int
+lazy from rebrew.utils import console, shell_quote, truncate_text, try_parse_int
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
     FUZZY_STATUSES,
@@ -1491,7 +1490,7 @@ def collect_all(
         if raw_link is not None and Path(raw_link).is_file():
             command = (
                 "rebrew verify --text --raw-link "
-                f"--built {shlex.quote(str(raw_link))} --target {shlex.quote(cfg.target_name)}"
+                f"--built {shell_quote(str(raw_link))} --target {shell_quote(cfg.target_name)}"
             )
             next_step = "compare the configured raw linker image"
         for item in items:

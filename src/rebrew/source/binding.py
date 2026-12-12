@@ -6,7 +6,6 @@ from typing import TypedDict
 lazy import hashlib
 lazy import json
 lazy import re
-lazy import shlex
 lazy import threading
 lazy from pathlib import Path
 lazy from typing import Any
@@ -49,6 +48,7 @@ lazy from rebrew.utils import (
     read_json_text,
     read_source_text,
     resolved_path,
+    shell_quote,
     split_source_lines,
     try_parse_int,
 )
@@ -292,7 +292,7 @@ def _is_call_target(binary: Path, va: int) -> bool:
 
 def _rename_first_hint(cfg: ProjectConfig, name: str) -> str:
     """The command that clears a name refusal: rename the replacement definition, then rebind."""
-    target = f" --target {shlex.quote(cfg.target_name)}" if getattr(cfg, "target_name", "") else ""
+    target = f" --target {shell_quote(cfg.target_name)}" if getattr(cfg, "target_name", "") else ""
     return (
         f"rename the replacement definition first: `rebrew source rename {name} <new name>{target}"
         " --dry-run` (rows of other targets bound to that definition follow the rename), then"

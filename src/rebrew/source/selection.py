@@ -23,7 +23,10 @@ _COMPILED_KINDS = frozenset({"FUNCTION", "LIBRARY"})
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="surrogateescape")
+    # newline="" keeps CRLF bytes: the default universal-newline read
+    # collapses them to LF, and any later write-back of this source would
+    # silently change its line endings (read_compile_source's contract).
+    return path.read_text(encoding="utf-8", errors="surrogateescape", newline="")
 
 
 def collect_target_source_strs(

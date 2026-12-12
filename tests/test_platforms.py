@@ -503,3 +503,32 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
     finally:
         server.terminate()
         server.wait(timeout=WAIT_SECONDS)
+
+
+def test_shell_quote_matches_host_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pasted hint must quote for cmd/PowerShell on Windows, not POSIX sh.
+
+    ``shlex.quote`` single-quotes a spaced Windows path; cmd treats single
+    quotes as literal characters, so the hint splits at the space.
+    """
+    from rebrew.utils import shell_quote
+
+    monkeypatch.setattr("rebrew.utils.os.name", "nt")
+    assert shell_quote(r"C:\Users\Alice Smith\game.exe") == r'"C:\Users\Alice Smith\game.exe"'
+    assert shell_quote(r"C:\Users\Alice\game.exe") == r"C:\Users\Alice\game.exe"
+    monkeypatch.setattr("rebrew.utils.os.name", "posix")
+    assert shell_quote("a b") == "'a b'"
+    assert shell_quote("plain") == "plain"
+
+
+def test_source_selection_read_preserves_crlf(tmp_path: Path) -> None:
+    """The selection scan reads source without collapsing CRLF to LF.
+
+    A default universal-newline read drops the CR bytes, so a later
+    write-back of that source silently changes its line endings.
+    """
+    from rebrew.source.selection import _read
+
+    source = tmp_path / "game.c"
+    source.write_bytes(b"int a;\r\nint b;\r\n")
+    assert _read(source) == "int a;\r\nint b;\r\n"

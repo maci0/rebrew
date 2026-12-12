@@ -4,7 +4,6 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-lazy import shlex
 lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from typing import Any
@@ -32,6 +31,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     resolved_path,
+    shell_quote,
     untrusted_ident,
 )
 lazy from rebrew.workspace.status import EARNED_STATUSES, KNOWN_STATUSES
@@ -1441,7 +1441,7 @@ def check_W037_data_definition(
                     f"[0x{hole[0]:08x}, 0x{hole[1]:08x}) uncovered before "
                     f"{untrusted_ident(hole[2])}; define the missing piece and record it "
                     "with rebrew data set --storage-kind 0xVA=alias and "
-                    f"rebrew data set --backing {shlex.quote(f'0xVA={name}')}",
+                    f"rebrew data set --backing {shell_quote(f'0xVA={name}')}",
                 )
                 continue
             source_type = f"{source_type} plus {len(tiles)} backed definition(s)"
@@ -1450,7 +1450,7 @@ def check_W037_data_definition(
             fixes.append(
                 f"rebrew data set --type 0x{va:08x}=TYPE ({source_size} bytes)"
                 if tiles
-                else f"rebrew data set --type {shlex.quote(f'0x{va:08x}={source_type}')}"
+                else f"rebrew data set --type {shell_quote(f'0x{va:08x}={source_type}')}"
             )
         if row_size and row_size != source_size:
             fixes.append(f"rebrew data set --size 0x{va:08x}={source_size}")
