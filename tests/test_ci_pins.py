@@ -1548,7 +1548,7 @@ class TestCiPins:
         # The clone lands beside dest and is renamed over it only after the SHA
         # check, so a rejected or failed attempt cannot delete a checkout.
         assert text.index(
-            'staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.'
+            'staging_root="$(mktemp -d "$(dirname -- "${dest}")/.resembl.clone.'
         ) < text.index('rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"')
         assert "bash tools/ci_clone_resembl.sh" in _uv_env_action_text()
         for path in (CI_YML, SYNC_YML):
@@ -2173,12 +2173,40 @@ class TestCiPins:
             ("tools/ci_clone_resembl.sh", ".resembl.clone.XXXXXX"),
         ):
             text = _repo_text(ROOT / helper)
-            assert f'mktemp -d -- "$(dirname -- "${{dest}}")/{marker}"' in text, helper
+            # No ``--``: stock macOS/BSD mktemp rejects it (GNU-only), and
+            # the template cannot start with ``-`` (it is a path under
+            # dirname), so ``mktemp -d <template>`` is portable.
+            assert f'mktemp -d "$(dirname -- "${{dest}}")/{marker}"' in text, helper
             code = "\n".join(
                 line for line in text.splitlines() if not line.lstrip().startswith("#")
             )
             assert ".incoming.$$" not in code, helper
             assert ".clone.$$" not in code, helper
+
+    def test_install_helpers_fall_back_without_flock(self) -> None:
+        """Stock macOS/Git Bash have no ``flock``; helpers must not hard-fail.
+
+        biome/bun/rust previously exited when ``flock`` was absent, unlike
+        the clone helper which waits on an atomic ``mkdir`` directory lock.
+        The fallback must hold the same critical section and release it on
+        exit (including via the later ``trap cleanup EXIT`` in biome/bun,
+        which otherwise shadows the lock trap and strands the lock dir).
+        """
+        for helper, release in (
+            ("tools/ci_install_biome.sh", "release_biome_lock"),
+            ("tools/ci_install_bun.sh", "release_bun_lock"),
+            ("tools/ci_install_rust.sh", "release_rust_lock"),
+        ):
+            text = _repo_text(ROOT / helper)
+            code = "\n".join(
+                line for line in text.splitlines() if not line.lstrip().startswith("#")
+            )
+            assert "flock not on PATH" not in code, helper
+            assert "command -v flock" in code, helper
+            assert "_lock_file=" in code and "_lock_file}.d" in code, helper
+            assert f"{release} EXIT" in code or f"  {release}\n" in code, helper
+            if "cleanup()" in text:
+                assert f"  {release}\n" in code, helper
 
     def test_downloads_abort_on_stalled_mirror(self) -> None:
         """A hung mirror fails the attempt, not the whole job timeout.

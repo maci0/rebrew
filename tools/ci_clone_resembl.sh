@@ -184,7 +184,7 @@ fi
 # A linked git worktree whose parent dir is not writable (common under
 # agent worktree managers) fails mktemp with a bare "Permission denied";
 # name the layout and the RESEMBL_DIR reuse path instead.
-if ! staging_root="$(mktemp -d -- "$(dirname -- "${dest}")/.resembl.clone.XXXXXX" 2>/dev/null)"; then
+if ! staging_root="$(mktemp -d "$(dirname -- "${dest}")/.resembl.clone.XXXXXX" 2>/dev/null)"; then
   unwritable_parent
 fi
 staging="${staging_root}/checkout"

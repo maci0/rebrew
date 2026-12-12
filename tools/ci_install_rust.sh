@@ -59,20 +59,16 @@ if ! command -v rustup >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! command -v flock >/dev/null 2>&1; then
-  echo "ERROR: flock not on PATH, so concurrent rust installs cannot be serialized" >&2
-  echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04; util-linux)." >&2
-  exit 1
-fi
-
 # Serialize concurrent installers sharing RUSTUP_HOME (make -j / parallel CI
 # cache restores): without this, two helpers race `rustup toolchain install`
 # into the same toolchain dir and `rustup default` writes the same
-# settings.toml, leaving a peer a half-installed toolchain. The fd lock
+# settings.toml, leaving a peer a half-installed toolchain. The lock
 # lives in RUSTUP_HOME and is held until this process exits, so the install
 # loop, the default write, and the pin verdict below are one critical
 # section; a peer that waited re-checks nothing it must redo (install of a
-# present pin is a no-op).
+# present pin is a no-op). flock is optional: stock macOS and Git Bash lack
+# it, so fall back to the atomic directory lock tools/ci_clone_resembl.sh
+# uses.
 rustup_home="${RUSTUP_HOME:-${HOME}/.rustup}"
 if ! mkdir -p -- "${rustup_home}" 2>/dev/null || [[ ! -w "${rustup_home}" ]]; then
   echo "ERROR: RUSTUP_HOME ${rustup_home} is not writable, so rustup cannot install there" >&2
@@ -80,16 +76,41 @@ if ! mkdir -p -- "${rustup_home}" 2>/dev/null || [[ ! -w "${rustup_home}" ]]; th
   echo "Note: 'make setup' builds python-flirt with RUSTUP_HOME unset, so the toolchain must also be reachable under the default ~/.rustup (see CONTRIBUTING.md)." >&2
   exit 1
 fi
-# -w can lie (mode bits writable but the filesystem refuses creates,
-# e.g. a system rustup home in a container image layer), so probe the
-# lock file itself instead of dying on the exec redirect below.
-if ! { exec 9>"${rustup_home}/.install.lock"; } 2>/dev/null; then
-  echo "ERROR: cannot create ${rustup_home}/.install.lock, so rustup cannot install under RUSTUP_HOME ${rustup_home}" >&2
-  echo "Point RUSTUP_HOME at a writable directory (e.g. export RUSTUP_HOME=\"\${HOME}/.rustup\" and re-run, or unset it to use the default), or make ${rustup_home} writable." >&2
-  echo "Note: 'make setup' builds python-flirt with RUSTUP_HOME unset, so the toolchain must also be reachable under the default ~/.rustup (see CONTRIBUTING.md)." >&2
-  exit 1
+_lock_file="${rustup_home}/.install.lock"
+_lock_dir=""
+release_rust_lock() {
+  if [[ -n "${_lock_dir}" ]]; then
+    rmdir -- "${_lock_dir}"
+  fi
+}
+if command -v flock >/dev/null 2>&1; then
+  # -w can lie (mode bits writable but the filesystem refuses creates,
+  # e.g. a system rustup home in a container image layer), so probe the
+  # lock file itself instead of dying on the exec redirect below.
+  if ! { exec 9>"${_lock_file}"; } 2>/dev/null; then
+    echo "ERROR: cannot create ${_lock_file}, so rustup cannot install under RUSTUP_HOME ${rustup_home}" >&2
+    echo "Point RUSTUP_HOME at a writable directory (e.g. export RUSTUP_HOME=\"\${HOME}/.rustup\" and re-run, or unset it to use the default), or make ${rustup_home} writable." >&2
+    echo "Note: 'make setup' builds python-flirt with RUSTUP_HOME unset, so the toolchain must also be reachable under the default ~/.rustup (see CONTRIBUTING.md)." >&2
+    exit 1
+  fi
+  flock 9
+else
+  # Stock macOS and Git Bash lack flock. Wait for the atomic directory lock.
+  for ((waited = 0; waited < 120; waited++)); do
+    if mkdir -- "${_lock_file}.d" 2>/dev/null; then
+      _lock_dir="${_lock_file}.d"
+      break
+    fi
+    sleep 1
+  done
+  if [[ -z "${_lock_dir}" ]]; then
+    echo "ERROR: cannot acquire rust install lock ${_lock_file}.d" >&2
+    exit 1
+  fi
+  trap release_rust_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 fi
-flock 9
 
 # rustup floats with the runner image, the last unpinned link: a bump can
 # resolve the pin differently. Record it like the buildinfo `rustup=` line
