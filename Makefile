@@ -705,7 +705,11 @@ ensure-patch:
 # rustc that only runs with a custom rustup home fails here, not in the sync.
 ensure-rust:
 	@set -eu; \
-	case "$$(uname -s 2>/dev/null || echo unknown)-$$(uname -m 2>/dev/null || echo unknown)" in \
+	host="$$(uname -s 2>/dev/null || echo unknown)-$$(uname -m 2>/dev/null || echo unknown)"; \
+	case "$$host" in \
+	  Darwin-arm64) \
+	    echo "SKIPPED-rust: wheel-qualified host ($$host); python-flirt installs its prebuilt wheel, so no Rust toolchain is required"; \
+	    exit 0 ;; \
 	  Linux-x86_64|Linux-aarch64) \
 	    libc_ver=$$(getconf GNU_LIBC_VERSION 2>/dev/null || true); \
 	    if [ -n "$$libc_ver" ]; then \

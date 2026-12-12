@@ -2,6 +2,7 @@
 
 import logging
 import os
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,19 @@ class TestDisplayAlive:
         monkeypatch.setattr(headless, "_XVFB_SOCKET_DIR", Path("/nonexistent"))
         assert not _display_alive(":99")
         assert not _display_alive("99")
+
+    def test_default_socket_dir_is_tempdir_based(self) -> None:
+        """Unpatched, the probe follows the live TMPDIR on every platform.
+
+        The default must be ``gettempdir()/.X11-unix`` (``/tmp/.X11-unix``
+        on POSIX, a ``%TEMP%``-based path on Windows), never a frozen
+        POSIX literal: a sentinel compare against ``/tmp/...`` would
+        never match on Windows and pin the probe to the wrong dir.
+        """
+        from rebrew.compiler import headless
+
+        assert headless._XVFB_SOCKET_DIR == headless._XVFB_DEFAULT_SOCKET_DIR
+        assert headless._xvfb_socket_dir() == Path(tempfile.gettempdir()) / ".X11-unix"
 
     def test_display_without_colon(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.compiler import headless

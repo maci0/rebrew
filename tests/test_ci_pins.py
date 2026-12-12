@@ -5087,6 +5087,10 @@ class TestCiPins:
         # unqualified hosts still gate on a working rustc.
         assert "GNU_LIBC_VERSION" in recipe
         assert "Linux-x86_64|Linux-aarch64" in recipe
+        # macOS ARM64 is wheel-qualified too (macosx_11_0_arm64 in
+        # pyproject.toml): Darwin silicon skips the cargo gate like glibc
+        # Linux, while Darwin x86_64 (no wheel) still gates.
+        assert "Darwin-arm64) " in recipe
         # rustup drift warns here too (Makefile RUSTUP_VERSION), not only
         # in tools/ci_install_rust.sh, so a local setup names the same
         # floating binary CI names; a broken rustup warns, never fails.
@@ -5155,6 +5159,57 @@ class TestCiPins:
         assert result.returncode != 0, (result.stdout, result.stderr)
         assert "rustc on PATH does not run" in result.stdout
         assert "with RUSTUP_HOME and CARGO_HOME unset" in result.stdout
+
+    def test_makefile_ensure_rust_skips_cargo_on_darwin_arm64(self, tmp_path: Path) -> None:
+        """Darwin-ARM64 selects python-flirt's prebuilt wheel, so ensure-rust
+        must skip the cargo gate there; Darwin-x86_64 (sdist) must still gate.
+
+        A fake ``uname`` (Darwin/arm64) with no cargo/rustc on PATH exits 0
+        with SKIPPED-rust; the same fake at x86_64 hard-fails naming cargo.
+        PATH drops every dir holding a real cargo/rustc so absence is real.
+        """
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir()
+
+        def _run(os_name: str, machine: str) -> subprocess.CompletedProcess[str]:
+            fake_uname = fake_bin / "uname"
+            fake_uname.write_text(
+                "#!/bin/sh\n"
+                'case "$1" in\n'
+                f"  -s) echo {os_name} ;;\n"
+                f"  -m) echo {machine} ;;\n"
+                "  *) echo unknown ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            fake_uname.chmod(0o755)
+            kept = [
+                entry
+                for entry in os.environ.get("PATH", "").split(os.pathsep)
+                if entry
+                and not (Path(entry) / "cargo").exists()
+                and not (Path(entry) / "rustc").exists()
+            ]
+            env = dict(os.environ)
+            env["PATH"] = os.pathsep.join([str(fake_bin), *kept])
+            return subprocess.run(
+                ["make", "--no-print-directory", "ensure-rust"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+
+        arm = _run("Darwin", "arm64")
+        assert arm.returncode == 0, (arm.stdout, arm.stderr)
+        assert "SKIPPED-rust:" in arm.stdout
+        intel = _run("Darwin", "x86_64")
+        assert intel.returncode != 0, (intel.stdout, intel.stderr)
+        assert "Rust toolchain (cargo + rustc) not on PATH" in intel.stdout
 
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
