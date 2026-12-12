@@ -120,6 +120,33 @@ class TestOpToArgs:
     def test_unknown_tool_returns_none(self) -> None:
         assert _op_to_args({"tool": "nope", "args": {}}) is None
 
+    def test_dash_led_binary_text_is_refused(self) -> None:
+        """A dash-led label/comment/definition is a ghidra-cli option, not a
+        positional: a crafted target-binary name must not smuggle flags."""
+        assert (
+            _op_to_args(
+                {"tool": "create-label", "args": {"addressOrSymbol": "0x1", "labelName": "--help"}}
+            )
+            is None
+        )
+        assert (
+            _op_to_args(
+                {"tool": "set-comment", "args": {"addressOrSymbol": "0x1", "comment": "-oEvil"}}
+            )
+            is None
+        )
+        assert (
+            _op_to_args(
+                {"tool": "set-bookmark", "args": {"addressOrSymbol": "0x1", "category": "-x"}}
+            )
+            is None
+        )
+        assert _op_to_args({"tool": "parse-c-structure", "args": {"cDefinition": "--help"}}) is None
+        # Ordinary values in the same slots still translate.
+        assert _op_to_args(
+            {"tool": "create-label", "args": {"addressOrSymbol": "0x1", "labelName": "foo"}}
+        ) == ["symbol", "create", "0x1", "foo"]
+
     def test_real_producer_output_translates(self) -> None:
         """Integration: the kept structural-op producers (bookmarks, function
         creation) must translate to non-empty ghidra-cli argv (regression for

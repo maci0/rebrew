@@ -15,6 +15,33 @@ from rebrew.source.rewrite_gate import apply_verified_rewrite, reviewed_link_che
 pytestmark = pytest.mark.skipif(shutil.which("clang") is None, reason="requires Clang")
 
 
+class TestClangOperand:
+    def test_dash_led_source_name_is_an_operand(self, tmp_path: Path) -> None:
+        from rebrew.source.dead_casts import _clang_ast
+        from rebrew.utils import argv_operand
+
+        assert argv_operand(Path("-oEvil.c")) == "./-oEvil.c"
+        seen: list[str] = []
+
+        def fake_run(argv: list[str], **_kwargs: object) -> object:
+            seen.append(str(argv[-1]))
+            import json as _j
+
+            return type(
+                "P",
+                (),
+                {
+                    "returncode": 0,
+                    "stdout": _j.dumps({"kind": "TranslationUnitDecl"}).encode(),
+                    "stderr": b"",
+                },
+            )()
+
+        with patch("rebrew.source.dead_casts.run_process_group", fake_run):
+            _clang_ast("clang", tmp_path, Path("-oEvil.c"), ())
+        assert seen == ["./-oEvil.c"]
+
+
 class TestDeadCasts:
     def test_fixed_array_bound_and_copy_report(self, tmp_path: Path) -> None:
         path = tmp_path / "unit.c"

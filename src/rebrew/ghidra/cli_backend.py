@@ -58,12 +58,23 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
     def _addr() -> str:
         return str(args.get("address") or args.get("addressOrSymbol") or args.get("location") or "")
 
+    # A value beginning with "-" would parse as a ghidra-cli option, not a
+    # positional: symbol/label text comes from the target binary, so refuse
+    # the op rather than let a crafted name smuggle flags (``--help`` shows
+    # the CLI parses options anywhere). "--comment-type" is an operator-set
+    # enum from rebrew's own producers, not binary text, so it keeps its slot.
     if tool == "create-function":
         return ["function", "create", _addr()]
     if tool == "create-label":
-        return ["symbol", "create", _addr(), str(args.get("labelName") or args.get("name") or "")]
+        label = str(args.get("labelName") or args.get("name") or "")
+        if label.startswith("-"):
+            return None
+        return ["symbol", "create", _addr(), label]
     if tool == "set-comment":
-        cmd = ["comment", "set", _addr(), str(args.get("comment") or "")]
+        comment = str(args.get("comment") or "")
+        if comment.startswith("-"):
+            return None
+        cmd = ["comment", "set", _addr(), comment]
         ctype = args.get("commentType")
         if ctype:
             cmd += ["--comment-type", str(ctype)]
@@ -76,11 +87,16 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
         text = category
         if args.get("comment"):
             text = f"{category}: {args['comment']}"
+        if text.startswith("-"):
+            return None
         return ["comment", "set", addr, text, "--comment-type", "PLATE"]
     if tool == "parse-c-structure":
         # Note: ghidra-cli `type create` has no --category; the producer's
         # "/rebrew" category is intentionally dropped for the cli backend.
-        return ["type", "create", str(args.get("cDefinition") or "")]
+        definition = str(args.get("cDefinition") or "")
+        if definition.startswith("-"):
+            return None
+        return ["type", "create", definition]
     if tool == "set-function-prototype":
         return [
             "function",

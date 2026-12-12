@@ -37,6 +37,7 @@ lazy from rebrew.source.rewrite_gate import (
 )
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
+    argv_operand,
     atomic_write_bytes,
     detect_source_encoding,
     file_bytes_equal,
@@ -625,8 +626,10 @@ def _clang_ast(
         argv.extend(("-ivfsoverlay", str(overlay)))
     # run_process_group kills the whole session on timeout (and other exits);
     # plain subprocess.run kills only clang, orphaning any driver children.
+    # argv_operand: a dash-led relative source name must reach clang as the
+    # input file, not as an option (-o/-Xclang smuggling).
     result = run_process_group(
-        [*argv, str(path)],
+        [*argv, argv_operand(path)],
         cwd=root,
         capture_output=True,
         timeout=90,
