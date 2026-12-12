@@ -820,12 +820,25 @@ _HEADERS_HASH_CACHE: dict[tuple[tuple[str, int, int, int, int] | str, ...], str]
 _HEADERS_HASH_CACHE_MAX = 8  # one entry per distinct header-tree state
 
 
-def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, int]]:
+def expected_text_function_extents(
+    cfg: ProjectConfig,
+    *,
+    scanned: Any = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> dict[str, tuple[int, int]]:
     """Return ``{C name: (VA, reference size)}`` for visible function bindings.
 
     Use the first binding encountered per C name. Bindings can come from
     metadata with optional ADDRESS anchors. If the symbol is absent or ``?``,
     use the source file stem. An unrecorded size is zero.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for
+    ``cfg.reversed_dir`` and *function_entries* a preloaded
+    ``load_metadata(..., slim=True)`` store; a caller that already paid for
+    either (``verify --data --text`` loads the stores and walks sources for
+    its other blocks) passes them so this inventory does not re-walk the
+    tree and re-load the store a second time. ``None`` keeps the one-shot
+    walk-and-load.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import iter_source_bindings
@@ -835,11 +848,13 @@ def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, i
     target_module_name = target_module(cfg)
     out: dict[str, tuple[int, int]] = {}
     for path, annos in iter_source_bindings(
-        iter_sources(cfg.reversed_dir, cfg),
+        iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
         inventory_only=True,
+        function_entries=function_entries,
+        include_evidence=False,
     ):
         for ann in annos:
             if not ann.is_function:
@@ -849,13 +864,24 @@ def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, i
     return out
 
 
-def expected_text_functions(cfg: ProjectConfig) -> dict[str, int]:
+def expected_text_functions(
+    cfg: ProjectConfig,
+    *,
+    scanned: Any = None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> dict[str, int]:
     """Return ``{C name: VA}`` from :func:`expected_text_function_extents`.
 
     Shared by verify and ``build check-text-placement``. Keys use C names,
     so ``__foo`` becomes ``_foo`` and ``hook@@12`` becomes ``hook``.
+    *scanned* / *function_entries* are forwarded there.
     """
-    return {name: va for name, (va, _size) in expected_text_function_extents(cfg).items()}
+    return {
+        name: va
+        for name, (va, _size) in expected_text_function_extents(
+            cfg, scanned=scanned, function_entries=function_entries
+        ).items()
+    }
 
 
 #: One header-tree entry: ``(path, rel_path, fingerprint_name, stat identity)``.

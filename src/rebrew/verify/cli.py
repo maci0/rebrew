@@ -1237,6 +1237,9 @@ def main(
             console.print(f"[yellow]warning:[/yellow] {untrusted_ident(diff_warning)}")
 
     orphans_pruned = 0
+    # The prune block's store snapshot, reused by the text block below so
+    # --prune-orphans --text loads rebrew-functions.toml once, not twice.
+    _verify_fn_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     if prune_orphans:
         from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import load_metadata
@@ -1251,6 +1254,7 @@ def main(
             # One snapshot serves classification and the status lookups in
             # split_prunable; without it orphan_dicts re-read both stores.
             fn_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+            _verify_fn_entries = fn_entries
             data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
             fn_orphans, data_orphans = find_orphans(
                 cfg, fn_entries=fn_entries, data_entries=data_entries
@@ -1517,7 +1521,21 @@ def main(
 
         built_path = _require_built_path(cfg, built, json_output=json_output)
         text_built = built_path
-        expected = expected_text_functions(cfg)
+        # Slim store for the inventory walk: load once here (the prune
+        # snapshot above is a full deepcopy=False load of the same store;
+        # either satisfies iter_source_bindings, slim just skips evidence
+        # cloning the VA-only inventory never reads).
+        if _verify_fn_entries is None:
+            from rebrew.metadata.functions import load_metadata as _lm
+
+            _verify_fn_entries = _lm(cfg.metadata_dir, deepcopy=False, slim=True)
+        from rebrew.source.discovery import scan_files as _scan_files
+
+        expected = expected_text_functions(
+            cfg,
+            scanned=_scan_files(cfg.reversed_dir),
+            function_entries=_verify_fn_entries,
+        )
         # Linked-EXACT placement: the link map names the symbol the linker put
         # at each address, so prefer it over the object walk, which assumes
         # plain concatenation in link order.

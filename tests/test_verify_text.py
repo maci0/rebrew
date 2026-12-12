@@ -81,7 +81,7 @@ def _patch_text(
 ) -> None:
     monkeypatch.setattr(
         "rebrew.verify.cli.expected_text_functions",
-        lambda cfg: dict(expected if expected is not None else {"f": 0x1000}),
+        lambda cfg, **_kw: dict(expected if expected is not None else {"f": 0x1000}),
     )
     monkeypatch.setattr(
         "rebrew.text_audit.collect_actual_vas",
