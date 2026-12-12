@@ -303,9 +303,11 @@ on the restored tree. Preserve:
 
 - The four logical stores and their TOML drop-ins, or `rebrew-metadata.sqlite3`
   for SQLite.
-- `.rebrew/ga_runs.jsonl`, BinSync baselines in `.rebrew/sync/*.toml`, the
-  sensitive `.rebrew/decompme-uploads.json` ledger, and Ghidra dedup state in
-  `.rebrew/ghidra_sync_state.json`.
+- `.rebrew/ga_runs.jsonl` with its pruned-loss tombstones in
+  `.rebrew/ga_runs.pruned-keys` (one run-key per line; a restored log without
+  them resurrects pruned losses on replay), BinSync baselines in
+  `.rebrew/sync/*.toml`, the sensitive `.rebrew/decompme-uploads.json` ledger,
+  and Ghidra dedup state in `.rebrew/ghidra_sync_state.json`.
 - `--collect-pairs` corpora under `.rebrew/*.jsonl` (any `.jsonl` but
   `ga_runs.jsonl`): a training run's source/binary pairs, fsynced per record
   since recollecting costs the compile-and-compare run. A corpus elsewhere is in
@@ -849,6 +851,7 @@ verification baselines are TOML files. Other artifacts have their own formats.
 | `sigs/index.json` (FLIRT pack) | the signature pack that ships it |
 | `src/<target>/function_structure.json`, `ghidra_data_labels.json`, `ghidra_switchdata.json` | the Ghidra scripts that export and re-import them |
 | `.rebrew/ga_runs.jsonl` | Append-only GA history (`rebrew.matcher.solutions`); keeps winning fingerprints, prunes older non-winning records. See [backup and restore](#backup-and-restore). |
+| `.rebrew/ga_runs.pruned-keys` | Pruned-loss tombstones (`rebrew.matcher.solutions`): one canonical-JSON run-key per line so a replayed pruned loss stays dropped. See [backup and restore](#backup-and-restore). |
 | `.rebrew/*.jsonl` (`--collect-pairs`) | Append-only source/binary training pairs (`rebrew.matching.ga`); each record is fsynced before the run advances; readers skip unparseable and torn-tail lines. See [backup and restore](#backup-and-restore). |
 | `.rebrew/sync/*.toml` | Binary-scoped integration baselines. See [baseline and freshness](#integration-baseline-and-freshness). |
 | declib BinSync state files | declib |

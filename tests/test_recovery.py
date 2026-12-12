@@ -1908,6 +1908,35 @@ class TestTomlBackup:
         assert (dest / "rebrew-functions.toml.before-transfer").is_file()
         assert (dest / "db" / "coverage-game.toml").is_file()
 
+    def test_backup_carries_ga_pruned_keys_tombstones(self, tmp_path: Path) -> None:
+        # ``matcher.solutions._record_pruned_keys`` writes one run-key per
+        # line to ``ga_runs.pruned-keys`` beside the GA log, and
+        # ``extra_durable_sources`` carries it. Every backup on a tree
+        # that pruned losses must still publish: the validator has to
+        # accept the sidecar (and refuse a NUL-bearing one) instead of
+        # rejecting it as unrecognized, which left the stores unprotected.
+        _project(tmp_path, "toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "game.exe").write_bytes(b"MZ-reference")
+        _seed_log(tmp_path)
+        sidecar = tmp_path / ".rebrew" / "ga_runs.pruned-keys"
+        sidecar.write_text('{"symbol": "_malloc"}\n{"symbol": "_free"}\n', encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        carried = bundle / ".rebrew" / "ga_runs.pruned-keys"
+        assert carried.read_text(encoding="utf-8") == sidecar.read_text(encoding="utf-8")
+        assert carried.stat().st_mode & 0o777 == 0o644
+        assert ".rebrew/ga_runs.pruned-keys" in verify_backup_bundle(bundle)["checked"]
+        dest = tmp_path / "restore-target"
+        dest.mkdir()
+        restore_metadata_toml(bundle, dest)
+        assert (dest / ".rebrew" / "ga_runs.pruned-keys").read_text(
+            encoding="utf-8"
+        ) == sidecar.read_text(encoding="utf-8")
+        sidecar.chmod(0o644)
+        sidecar.write_bytes(b"key\x00with-nul\n")
+        with pytest.raises(MetadataStorageError, match="corrupt backup"):
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree-2"))
+
     def test_backup_copies_under_the_restore_locks(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

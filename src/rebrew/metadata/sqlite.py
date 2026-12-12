@@ -2370,6 +2370,20 @@ def _validate_extra(source: Path) -> None:
         finally:
             check.close()
         return
+    elif source.name == _GA_PRUNED_KEYS_REL.name:
+        # Pruned-loss tombstones: one run-key (canonical JSON) per line, no
+        # trailing newline required. A torn final line from a crash mid-append
+        # is unparseable and dropped by ``_pruned_keys``'s readers, so carry
+        # the bytes opaque apart from UTF-8: refusing would block every later
+        # backup until hand surgery, leaving the stores unprotected after the
+        # very crash the tombstones record. Newlines are the only structure.
+        raw = _read_bytes()
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        if b"\x00" in raw:
+            raise MetadataStorageError(f"{source}: corrupt backup: NUL byte in tombstone file")
     elif source.suffix.casefold() == ".json" or source.name.casefold().endswith(".toml.json"):
         # JSON extras must parse as objects; the uploads ledger reader
         # validates claim-token entries itself. `.toml.json`
@@ -2429,6 +2443,9 @@ def _extra_mode(source: Path) -> int:
     if source.name == "include-closures.json":
         return _INCLUDE_CLOSURES_MODE
     if source.name == _GA_RUNS_REL.name:
+        return _GA_RUNS_MODE
+    if source.name == _GA_PRUNED_KEYS_REL.name:
+        # Matches its writer ``matcher.solutions._record_pruned_keys``.
         return _GA_RUNS_MODE
     if source.name.casefold().endswith(".jsonl"):
         return _COLLECT_PAIRS_MODE
