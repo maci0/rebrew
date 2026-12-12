@@ -481,9 +481,9 @@ ensure-resembl: ensure-uv
 	fi; \
 	bridge_link=0; \
 	if [ "$(RESEMBL_DIR)" != "$(RESEMBL_LINK)" ]; then \
-	  dir_real=$$(readlink -f "$(RESEMBL_DIR)" 2>/dev/null || echo "$(RESEMBL_DIR)"); \
+	  dir_real=$$(readlink -f "$(RESEMBL_DIR)" 2>/dev/null || (CDPATH='' cd -- "$(RESEMBL_DIR)" 2>/dev/null && pwd -P) || echo "$(RESEMBL_DIR)"); \
 	  if [ -e "$(RESEMBL_LINK)" ] || [ -L "$(RESEMBL_LINK)" ]; then \
-	    link_real=$$(readlink -f "$(RESEMBL_LINK)" 2>/dev/null || echo "$(RESEMBL_LINK)"); \
+	    link_real=$$(readlink -f "$(RESEMBL_LINK)" 2>/dev/null || (CDPATH='' cd -- "$(RESEMBL_LINK)" 2>/dev/null && pwd -P) || echo "$(RESEMBL_LINK)"); \
 	    if [ "$$link_real" != "$$dir_real" ]; then \
 	      echo "ERROR: RESEMBL_DIR=$(RESEMBL_DIR) conflicts with existing $(RESEMBL_LINK)"; \
 	      echo "pyproject.toml [tool.uv.sources] resolves ../resembl regardless of RESEMBL_DIR, so a locked sync would read the wrong checkout. Point RESEMBL_DIR at $(RESEMBL_LINK), or replace that checkout/link with this one, then re-run."; \

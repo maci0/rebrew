@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `make setup`'s `ensure-resembl` canonicalizes `RESEMBL_DIR`/`RESEMBL_LINK` with POSIX `cd` + `pwd -P` when GNU `readlink -f` is absent (BSD/macOS readlink rejects `-f`), so a resolved checkout and an unresolved link to it (macOS `/tmp` -> `/private/tmp`) no longer read as a phantom conflict. Pinned in `tests/test_ci_pins.py`.
 - **Perf:** The brand-assets hero image now carries `fetchpriority="high"`, matching the brand index hero, so the eager first-paint SVG is not queued behind default-priority work. Pinned in `tests/test_dashboard.py::TestStaticBrandAssets`.
 - **Fixed:** Dashboard precompressed-asset blobs build once under concurrent first requests: each blob's lazy build now takes its own lock, so simultaneous handler threads no longer each run max-effort compression for the same asset and encoding.
 - **Fixed:** The dashboard OpenAPI declares `Server-Timing` on every 200 (entry assets included) and `br` in the 406/`Vary` text, matching the handler; the spec previously hid a header every 200 sends and omitted an encoding the server negotiates.

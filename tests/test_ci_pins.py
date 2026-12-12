@@ -6044,6 +6044,23 @@ unshare() {
                 assert "ensure-resembl" not in _makefile_prereqs(target), target
                 assert "warn-resembl" not in _makefile_prereqs(target), target
 
+    def test_ensure_resembl_canonicalizes_without_gnu_readlink(self) -> None:
+        """``readlink -f`` is GNU-only; BSD/macOS readlink rejects it.
+
+        ``ensure-resembl`` compares ``RESEMBL_DIR`` with the ``../resembl``
+        link the lock resolves. Without canonicalization the literal
+        fallback false-positives on macOS, where ``/tmp`` is a symlink to
+        ``/private/tmp``: a resolved dir and an unresolved link to it
+        compare unequal and ``make setup`` aborts on a phantom conflict.
+        ``cd`` + ``pwd -P`` is POSIX and resolves every prefix symlink, so
+        it must back up ``readlink -f`` before the literal fallback.
+        """
+        text = _makefile_text()
+        for marker in ("dir_real=$$(readlink", "link_real=$$(readlink"):
+            canon = next(line for line in text.splitlines() if marker in line)
+            assert "pwd -P" in canon, f"{marker} lacks the POSIX fallback: {canon!r}"
+            assert canon.index("pwd -P") < canon.rindex("|| echo"), canon
+
     def test_uv_pin_fails_on_version_drift(self) -> None:
         """warn-uv-version must exit 1 on a mismatch, not warn and ship.
 
