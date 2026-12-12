@@ -1,0 +1,9 @@
+format = 1
+binary_hash = "0123456789abcdef0123456789abcdef"
+
+[records."function.0x1000"]
+name = "foo"
+size = 16
+
+[records."struct.Point"]
+definition = { size = 8, members = { x = { offset = 0, size = 4 }, y = { offset = 4, size = 4 } } }

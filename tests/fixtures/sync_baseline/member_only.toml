@@ -1,0 +1,6 @@
+format = 1
+binary_hash = "0123456789abcdef0123456789abcdef"
+
+[records."struct.Point".definition]
+x = { offset = 0, size = 4 }
+y = { offset = 4, size = 4 }

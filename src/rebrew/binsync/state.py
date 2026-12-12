@@ -1073,8 +1073,11 @@ def load_sync_baseline(
         return {}
     try:
         doc = rtoml.loads(text)
-    except rtoml.TomlParsingError:
-        doc = tomllib.loads(text)
+    except rtoml.TomlParsingError, RecursionError:
+        try:
+            doc = tomllib.loads(text)
+        except RecursionError as exc:
+            raise ValueError(f"invalid sync baseline {path}") from exc
     if doc.get("format") != 1 or not isinstance(doc.get("records"), dict):
         raise ValueError(f"invalid sync baseline {path}")
     expected_hash = binary_identity(cfg) if binary_hash is None else binary_hash
@@ -1089,14 +1092,17 @@ def load_sync_baseline(
         if (
             key.startswith("struct.")
             and isinstance(definition, dict)
-            and not isinstance(definition.get("size"), int)
+            and not (type(definition.get("size")) is int and definition["size"] >= 0)
         ):
             # Old baselines shared only the member extent, without tail padding.
+            # A bool or negative size is damaged, not an extent: bool is an
+            # int subclass, so ``isinstance(True, int)`` would keep it.
+            if "size" in definition:
+                raise ValueError(f"invalid sync baseline struct {key} in {path}")
             if any(
                 not isinstance(member, dict)
                 or not all(
-                    isinstance(member.get(k), int) and not isinstance(member.get(k), bool)
-                    for k in ("offset", "size")
+                    type(member.get(k)) is int and member[k] >= 0 for k in ("offset", "size")
                 )
                 for member in definition.values()
             ):
