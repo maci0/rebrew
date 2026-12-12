@@ -8588,6 +8588,40 @@ class TestSurrogatePaths:
         assert scans.answer(("/root", "abc"), scan) == {"path": "caf\udce9"}
         assert calls == 2
 
+    def test_call_scans_clear_wakes_followers_without_rescanning(self) -> None:
+        """``clear()`` at shutdown wakes followers, which refuse, never rescan.
+
+        A follower with no cancellation context waits on the leader event
+        with only a cancellation poll; without the wake it hangs until the
+        leader scan finishes, and the ``_scanning`` claim outlives the cache.
+        """
+        from rebrew.ops.core import CallScans, OpsError
+
+        scans = CallScans(max_entries=8, max_bytes=1 << 20)
+        started, release = threading.Event(), threading.Event()
+        scanned = 0
+
+        def scan() -> tuple[Mapping[str, Any], bool]:
+            nonlocal scanned
+            scanned += 1
+            started.set()
+            assert release.wait(timeout=WAIT_SECONDS)
+            return {"references": []}, True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            leader = pool.submit(scans.answer, ("root", "digest"), scan)
+            assert started.wait(timeout=WAIT_SECONDS)
+            follower = pool.submit(scans.answer, ("root", "digest"), scan)
+            # Let the follower reach its wait, then stop the worker.
+            time.sleep(0.1)
+            scans.clear()
+            with pytest.raises(OpsError, match="stopping"):
+                follower.result(timeout=WAIT_SECONDS)
+            release.set()
+            assert leader.result(timeout=WAIT_SECONDS) == {"references": []}
+        assert scanned == 1
+        assert not scans._scanning
+
     def test_dispatch_refuses_answer_carrying_surrogateescape(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

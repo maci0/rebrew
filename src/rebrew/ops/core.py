@@ -1408,6 +1408,7 @@ class CallScans:
         self._entries: dict[CallScanKey, bytes] = {}
         self._bytes = 0
         self._scanning: dict[CallScanKey, threading.Event] = {}
+        self._closed = False
 
     def answer(
         self, key: CallScanKey, scan: Callable[[], tuple[Mapping[str, Any], bool]]
@@ -1416,6 +1417,8 @@ class CallScans:
         event = threading.Event()
         while True:
             with self._lock:
+                if self._closed:
+                    raise OpsError("the worker is stopping", code=ENGINE_ERROR, status=503)
                 kept = self._entries.pop(key, None)
                 if kept is not None:
                     self._entries[key] = kept
@@ -1440,7 +1443,9 @@ class CallScans:
             return answer
         finally:
             with self._lock:
-                del self._scanning[key]
+                # ``clear()`` may have dropped the claim already; pop, not
+                # del, so the leader's exit never raises over the answer.
+                self._scanning.pop(key, None)
             event.set()
 
     def _keep(self, key: CallScanKey, answer: Mapping[str, Any]) -> None:
@@ -1463,10 +1468,22 @@ class CallScans:
                 self._bytes -= len(self._entries.pop(next(iter(self._entries))))
 
     def clear(self) -> None:
-        """Release every kept answer (the worker is stopping)."""
+        """Release every kept answer and wake followers (the worker is stopping).
+
+        Followers wait on the leader's event with only a cancellation poll:
+        a follower with no cancellation context (batch/direct callers) would
+        otherwise hang until the leader scan finishes, and the ``_scanning``
+        claims would outlive the cache that owned them. Waking them lets
+        each re-check the closed flag and refuse instead of rescanning.
+        """
         with self._lock:
+            self._closed = True
             self._entries.clear()
             self._bytes = 0
+            scanning = list(self._scanning.values())
+            self._scanning.clear()
+        for event in scanning:
+            event.set()
 
 
 @dataclass(frozen=True, slots=True)

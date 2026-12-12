@@ -2346,6 +2346,38 @@ class TestServeSessionsAcceptThread:
         assert joined, "accept thread was never joined"
         assert closed == [True]
 
+    def test_failed_accept_start_still_closes_pool_and_tempdir(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed accept-thread ``start()`` must not skip pool/temp cleanup.
+
+        ``join`` on a never-started thread raises RuntimeError; the finally
+        must skip the join, not propagate it over ``pool.close()`` and the
+        session temp dir removal (leaked sandboxes on that path).
+        """
+        import threading
+
+        closed: list[bool] = []
+        removed: list[Path] = []
+
+        class _FakePool:
+            def close(self) -> None:
+                closed.append(True)
+
+        real_thread = threading.Thread
+
+        class _UnstartableThread(real_thread):  # type: ignore[type-arg]
+            def start(self) -> None:
+                raise RuntimeError("cannot start thread")
+
+        monkeypatch.setattr(unshare, "_SessionPool", lambda _limit: _FakePool())
+        monkeypatch.setattr(threading, "Thread", _UnstartableThread)
+        monkeypatch.setattr(unshare, "remove_temp_dir", removed.append)
+        with pytest.raises(RuntimeError, match="cannot start thread"):
+            unshare.serve_sessions(["wrapped"], workers=1)
+        assert closed == [True]
+        assert removed, "session temp dir was never removed"
+
     def test_interrupt_bounds_the_wrapped_command_wait(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

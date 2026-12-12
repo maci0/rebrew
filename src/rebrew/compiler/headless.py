@@ -701,9 +701,19 @@ def _ensure_xvfb_locked() -> str | None:
         # From here the pair is the reaper's responsibility: an interrupt before
         # the socket appears must not bypass cleanup either.
         _owned_xvfb.append((proc, cookie))
-        if not _xvfb_atexit_registered:
-            atexit.register(_release_owned_xvfb)
-            _xvfb_atexit_registered = True
+        try:
+            if not _xvfb_atexit_registered:
+                atexit.register(_release_owned_xvfb)
+                _xvfb_atexit_registered = True
+        except BaseException:
+            # Registration failed (interpreter shutting down): the atexit
+            # reaper would never learn this pair, so the Xvfb child and its
+            # cookie outlive the caller. Release them now instead.
+            _shutdown_xvfb(proc)
+            with contextlib.suppress(ValueError):
+                _owned_xvfb.remove((proc, cookie))
+            _drop_cookie(cookie)
+            raise
         try:
             came_up = _wait_for_socket(display, proc=proc)
         except BaseException:

@@ -1544,12 +1544,21 @@ def _accept(listener: socket.socket, pool: _SessionPool) -> None:
             continue
         try:
             threading.Thread(target=answer, args=(connection,), daemon=True).start()
-        except BaseException:
+        except BaseException as exc:
             with lock:
                 active[0] -= 1
             with contextlib.suppress(OSError):
                 connection.close()
-            raise
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            # A failed thread start must not kill the accept loop: it would
+            # exit silently while serve_sessions still believes a warm
+            # server is listening. Refuse this one connection (its client
+            # falls back to a fresh sandbox) and keep accepting.
+            logging.getLogger(__name__).warning(
+                "warm session server could not start an answer thread; refusing connection",
+                exc_info=True,
+            )
 
 
 def serve_sessions(command: list[str], *, workers: int) -> int:
@@ -1643,8 +1652,10 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         listener.close()
         # Join the accept thread before closing the pool: it wakes on the
         # shutdown above, and joining proves no connection is mid-answer
-        # starting a sandbox while pool.close() tears workers down.
-        if "accept_thread" in locals():
+        # starting a sandbox while pool.close() tears workers down. It may
+        # never have started (a failed ``start()`` above): joining then
+        # raises RuntimeError, which must not skip the pool/temp cleanup.
+        if "accept_thread" in locals() and accept_thread.is_alive():
             accept_thread.join(timeout=5)
         pool.close()
         remove_temp_dir(directory)

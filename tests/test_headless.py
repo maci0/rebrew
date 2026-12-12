@@ -539,6 +539,50 @@ class TestEnsureXvfb:
         assert headless._owned_xvfb == []
         assert not cookie.exists()
 
+    def test_failed_atexit_registration_releases_child_and_cookie(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Registration failure must reap Xvfb now, not leak it past exit.
+
+        The pair is appended before ``atexit.register``; a raise there
+        (interpreter shutting down) previously left the child running and
+        its cookie on disk with no reaper ever learning about them.
+        """
+        from rebrew.compiler import headless
+
+        class _Proc:
+            terminated = False
+
+            def poll(self) -> None:
+                return None
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def wait(self, timeout: float = 2) -> int:
+                return 0
+
+            def kill(self) -> None:
+                pass
+
+        proc = _Proc()
+        cookie = tmp_path / "cookie-1"
+        cookie.write_bytes(b"cookie")
+        monkeypatch.setattr(headless, "_pick_free_display", lambda: ":97")
+        monkeypatch.setattr(headless, "_new_cookie", lambda _display: cookie)
+        monkeypatch.setattr(headless.subprocess, "Popen", lambda *a, **k: proc)
+
+        def _broken_register(*_a: Any, **_k: Any) -> None:
+            raise RuntimeError("shutting down")
+
+        monkeypatch.setattr(headless.atexit, "register", _broken_register)
+        monkeypatch.delenv(headless.XVFB_DISPLAY_ENV, raising=False)
+        with pytest.raises(RuntimeError, match="shutting down"):
+            ensure_xvfb()
+        assert proc.terminated is True
+        assert headless._owned_xvfb == []
+        assert not cookie.exists()
+
     def test_release_is_atomic_against_concurrent_owner(self, tmp_path: Path) -> None:
         """``_release_owned_xvfb`` must not race ``ensure_xvfb``'s append.
 
