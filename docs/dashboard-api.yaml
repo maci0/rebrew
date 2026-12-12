@@ -941,6 +941,7 @@ components:
         - trace_spans_failed
         - trace_spans_queued
         - latency_buckets
+        - latency_exemplar
       properties:
         failures:
           type: object
@@ -1099,6 +1100,24 @@ components:
             Non-cumulative latency histogram counts (one per bound:
             100, 1000, 10000, 60000 ms, +Inf), so a scrape can compute
             percentiles rather than only mean and maximum.
+        latency_exemplar:
+          type: array
+          items: { type: string }
+          maxItems: 2
+          description: >-
+            `[trace_id, span_id]` of the slowest measured request; both
+            empty strings before any request has been measured.
+        unmeasured_latency_count:
+          type: integer
+          minimum: 0
+          description: >-
+            Metrics-only counterpart in the totals dict; stripped from the
+            probe body, so absent here in served responses.
+        latency_figures_decide_nothing:
+          type: boolean
+          description: >-
+            Metrics-only counterpart in the totals dict; stripped from the
+            probe body, so absent here in served responses.
 
     Summary:
       type: object

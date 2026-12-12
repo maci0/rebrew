@@ -3141,6 +3141,100 @@ def parse_header_q(parameters: Sequence[str], default: float = 1.0) -> float:
     return default
 
 
+def allowed_hosts_for(host: str, port: int, local_ips: Callable[[], set[str]]) -> frozenset[str]:
+    """Host-header values accepted for a server bound to *host*:*port*.
+
+    Loopback binds also accept their numeric/localhost aliases; wildcard
+    binds additionally accept *local_ips* (the host's own addresses, resolved
+    by the caller on a bounded thread). Anything else is rejected, which
+    keeps browser-based attackers (DNS rebinding against ``127.0.0.1``,
+    cross-site reads) from reaching the server. The dashboard and the ops
+    worker share this classification and :func:`local_interface_ips`;
+    each passes its own ``_DNS_SLOTS`` cap.
+    """
+    wildcard = host in ("0.0.0.0", "::", "")  # ruff: ignore[hardcoded-bind-all-interfaces] -- host classification, not a bind
+    loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
+    names = {host} if host else set()
+    if loopback:
+        names |= {"127.0.0.1", "localhost", "::1"}
+    if wildcard:
+        names |= local_ips()
+    hosts: set[str] = set()
+    for name in names:
+        display = f"[{name}]" if ":" in name else name
+        hosts.add(fold_host(f"{display}:{port}"))
+        if port == 80:  # default port may be omitted in a Host header
+            hosts.add(fold_host(display))
+    return frozenset(hosts)
+
+
+def local_interface_ips(
+    slots: threading.BoundedSemaphore,
+    *,
+    timeout_s: float,
+    limit: int,
+    label: str,
+    log: logging.Logger,
+) -> set[str]:
+    """The host's own addresses, resolved on a bounded thread.
+
+    ``getaddrinfo`` blocks with no timeout, so a hung resolver would pin
+    startup for the kernel timeout: resolve on a daemon thread, join for
+    *timeout_s*, and retain at most *limit* hung resolvers (filling every
+    slot falls back to loopback aliases with a *label*-prefixed warning).
+    """
+    import socket
+
+    _result: list[Any] = []
+    _error: list[BaseException] = []
+    if not slots.acquire(blocking=False):
+        log.warning(
+            "%s: local interface resolution skipped (%d hung); "
+            "host allow-list falls back to loopback aliases",
+            label,
+            limit,
+        )
+        return set()
+    _resolve_entered = threading.Event()
+
+    def _resolve() -> None:
+        _resolve_entered.set()
+        try:
+            _result.append(socket.getaddrinfo(socket.gethostname(), None))
+        except BaseException as exc:
+            _error.append(exc)
+        finally:
+            slots.release()
+
+    try:
+        _thread = threading.Thread(target=_resolve, daemon=True)
+        _thread.start()
+    except BaseException:
+        # ``_resolve`` releases in ``finally`` when it runs; release here
+        # only when it never entered, or the slot releases twice and the
+        # ``BoundedSemaphore`` cap inflates.
+        if not _resolve_entered.is_set():
+            slots.release()
+        raise
+    _thread.join(timeout_s)
+    if _thread.is_alive():
+        log.warning(
+            "%s: local interface resolution timed out; "
+            "host allow-list falls back to loopback aliases",
+            label,
+        )
+        return set()
+    if _error:
+        log.warning(
+            "%s: local interface resolution failed (%s); "
+            "host allow-list falls back to loopback aliases",
+            label,
+            _error[0],
+        )
+        return set()
+    return {str(info[4][0]) for info in _result[0] if info[4]}
+
+
 def ascii_slug(value: str) -> str:
     """*value* reduced to the ASCII a C identifier, path, or target name can hold.
 

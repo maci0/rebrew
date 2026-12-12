@@ -71,7 +71,9 @@ from rebrew.ops.core import (
 lazy from rebrew import telemetry
 lazy from rebrew.errors import EXITS as _EXITS
 lazy from rebrew.utils import SECURITY_HEADERS as _SECURITY_HEADERS
+lazy from rebrew.utils import allowed_hosts_for as _shared_allowed_hosts_for
 lazy from rebrew.utils import fold_host, parse_header_q
+lazy from rebrew.utils import local_interface_ips as _local_interface_ips_impl
 
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 #: The one JSON media type this server answers with, charset included (the
@@ -166,6 +168,17 @@ class _IdempotencyEntry:
         self.key = key
 
 
+def _local_interface_ips() -> set[str]:
+    """The host's own addresses, for a wildcard bind's Host allow-list."""
+    return _local_interface_ips_impl(
+        _DNS_SLOTS,
+        timeout_s=DNS_TIMEOUT_SECONDS,
+        limit=_DNS_RESOLUTION_LIMIT,
+        label="ops",
+        log=logger,
+    )
+
+
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     """Host-header values the ops server must answer (DNS-rebinding guard).
 
@@ -173,75 +186,7 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     and localhost aliases; a wildcard bind also accepts the machine's own
     addresses. Anything else gets 403 before the bearer check.
     """
-    wildcard = host in ("0.0.0.0", "::", "")  # ruff: ignore[hardcoded-bind-all-interfaces] -- host classification, not a bind
-    loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
-    names = {host} if host else set()
-    if loopback:
-        names |= {"127.0.0.1", "localhost", "::1"}
-    if wildcard:
-        # getaddrinfo blocks with no timeout: a hung resolver would pin server
-        # startup for the kernel timeout, so resolve on a thread and fall back
-        # to loopback aliases (see DNS_TIMEOUT_SECONDS). A timed-out resolver
-        # cannot be cancelled, so retain at most _DNS_RESOLUTION_LIMIT of
-        # them and fall back until one finishes.
-        _result: list[Any] = []
-        _error: list[BaseException] = []
-
-        _resolve_entered = threading.Event()
-
-        def _resolve() -> None:
-            _resolve_entered.set()
-            try:
-                import socket as _socket
-
-                _result.append(_socket.getaddrinfo(_socket.gethostname(), None))
-            except BaseException as exc:
-                _error.append(exc)
-            finally:
-                _DNS_SLOTS.release()
-
-        _started = _DNS_SLOTS.acquire(blocking=False)
-        if not _started:
-            logger.warning(
-                "ops: local interface resolution skipped (%d hung); "
-                "host allow-list falls back to loopback aliases",
-                _DNS_RESOLUTION_LIMIT,
-            )
-        else:
-            try:
-                _thread = threading.Thread(target=_resolve, daemon=True)
-                _thread.start()
-            except BaseException:
-                # ``_resolve`` releases in ``finally`` when it runs; release
-                # here only when it never entered, or the slot releases
-                # twice and the ``BoundedSemaphore`` cap inflates.
-                if not _resolve_entered.is_set():
-                    _DNS_SLOTS.release()
-                raise
-            _thread.join(DNS_TIMEOUT_SECONDS)
-        if not _started:
-            pass
-        elif _thread.is_alive():
-            logger.warning(
-                "ops: local interface resolution timed out after %ss; "
-                "host allow-list falls back to loopback aliases",
-                DNS_TIMEOUT_SECONDS,
-            )
-        elif _error:
-            logger.warning(
-                "ops: local interface resolution failed (%s); "
-                "host allow-list falls back to loopback aliases",
-                _error[0],
-            )
-        else:
-            names |= {str(info[4][0]) for info in _result[0] if info[4]}
-    hosts: set[str] = set()
-    for name in names:
-        display = f"[{name}]" if ":" in name else name
-        hosts.add(fold_host(f"{display}:{port}"))
-        if port == 80:
-            hosts.add(fold_host(display))
-    return frozenset(hosts)
+    return _shared_allowed_hosts_for(host, port, _local_interface_ips)
 
 
 class OpsServer(ThreadingHTTPServer):

@@ -1634,9 +1634,18 @@ class TestListingRenderer:
 
         asm._listing_renderer_cached.cache_clear()
         asm._nasm_present.cache_clear()
+        monkeypatch.setattr(asm, "_listing_renderer_at", None)
+        monkeypatch.setattr(asm, "_nasm_present_at", None)
         monkeypatch.setattr(shutil, "which", lambda _name: None)
         assert asm.listing_renderer().endswith("+nasm-none")
         monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/nasm")
+        monkeypatch.setattr(
+            asm,
+            "run_process_group",
+            lambda _cmd, **_kw: __import__("subprocess").CompletedProcess(
+                _cmd, 0, stdout=b"NASM version 2.16.03"
+            ),
+        )
         assert not asm.listing_renderer().endswith("+nasm-none")
 
 

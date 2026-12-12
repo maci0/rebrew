@@ -148,12 +148,18 @@ lazy from rebrew.utils import (
     SECURITY_HEADERS as _SECURITY_HEADERS,
 )
 lazy from rebrew.utils import (
+    allowed_hosts_for as _shared_allowed_hosts_for,
+)
+lazy from rebrew.utils import (
     escape_log_text,
     floor_pct,
     fold_host,
     html_safe_text,
     parse_header_q,
     preset_module_key,
+)
+lazy from rebrew.utils import (
+    local_interface_ips as _local_interface_ips_impl,
 )
 lazy from rebrew.workspace import VA_MAX
 lazy from rebrew.workspace.status import COVERAGE_DB_STATUSES
@@ -1487,58 +1493,9 @@ def _local_interface_ips() -> set[str]:
     Resolve the local hostname for addresses used on wildcard binds.
     An unresolvable hostname yields an empty set.
     """
-    # getaddrinfo blocks with no timeout: a hung resolver would pin server
-    # startup for the kernel timeout, so resolve on a thread with a bound join.
-    _result: list[Any] = []
-    _error: list[BaseException] = []
-
-    if not _DNS_SLOTS.acquire(blocking=False):
-        log.warning(
-            "dashboard: local interface resolution skipped (%d hung); "
-            "host allow-list falls back to loopback aliases",
-            _DNS_RESOLUTION_LIMIT,
-        )
-        return set()
-
-    _resolve_entered = threading.Event()
-
-    def _resolve() -> None:
-        _resolve_entered.set()
-        try:
-            _result.append(socket.getaddrinfo(socket.gethostname(), None))
-        except BaseException as exc:
-            _error.append(exc)
-        finally:
-            _DNS_SLOTS.release()
-
-    try:
-        _thread = threading.Thread(target=_resolve, daemon=True)
-        _thread.start()
-    except BaseException:
-        # ``_resolve`` releases its slot in ``finally`` when it runs, so a
-        # start that fails after the thread ran would double-release and
-        # inflate the ``BoundedSemaphore`` past its cap. Release here only
-        # when ``_resolve`` never entered (and so never released); if it
-        # entered, its ``finally`` already released or will release on an
-        # uncancellable hung lookup.
-        if not _resolve_entered.is_set():
-            _DNS_SLOTS.release()
-        raise
-    _thread.join(10)
-    if _thread.is_alive():
-        log.warning(
-            "dashboard: local interface resolution timed out; host allow-list "
-            "falls back to loopback aliases"
-        )
-        return set()
-    if _error:
-        log.warning(
-            "dashboard: local interface resolution failed (%s); host allow-list "
-            "falls back to loopback aliases",
-            _error[0],
-        )
-        return set()
-    return {str(info[4][0]) for info in _result[0] if info[4]}
+    return _local_interface_ips_impl(
+        _DNS_SLOTS, timeout_s=10, limit=_DNS_RESOLUTION_LIMIT, label="dashboard", log=log
+    )
 
 
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
@@ -1554,20 +1511,7 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     Wildcard binds also accept loopback aliases and IP addresses resolved
     for the local host.
     """
-    wildcard = host in ("0.0.0.0", "::", "")  # ruff: ignore[hardcoded-bind-all-interfaces] -- host classification, not a bind
-    loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
-    names = {host} if host else set()
-    if loopback:
-        names |= {"127.0.0.1", "localhost", "::1"}
-    if wildcard:
-        names |= _local_interface_ips()
-    hosts: set[str] = set()
-    for name in names:
-        display = f"[{name}]" if ":" in name else name
-        hosts.add(fold_host(f"{display}:{port}"))
-        if port == 80:  # default port may be omitted in a Host header
-            hosts.add(fold_host(display))
-    return frozenset(hosts)
+    return _shared_allowed_hosts_for(host, port, _local_interface_ips)
 
 
 def _host_allowed(host_header: str, allowed: frozenset[str]) -> bool:
