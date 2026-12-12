@@ -714,7 +714,7 @@ rebrew receives.
   decompiler (`rebrew.vocabulary` lists it `not-installed`, `no-endpoint`), and
   `rebrew decompile` and `rebrew doctor` use `http://localhost:8080/mcp/message`.
 - `REBREW_FLIRT_SIGS_DIR`: path to the `recondb` checkout, release `v4.0.0`
-  (3.0.0 or later loads; an older checkout's `sigs/index.json` keys files by name and is refused).
+  (Recondb index schemas 3 and 4 load, starting with Recondb 3.0.0).
   Default: the sibling of the rebrew source checkout, which a wheel install
   has none of, so a packaged rebrew needs this set. When set, a path that is
   not a directory fails `rebrew library scan-signatures` instead of scanning without library

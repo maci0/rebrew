@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** FLIRT reads Recondb schema 4 indexes alongside schema 3. Signature selection uses the current architecture recorded for each file.
+
 ## [6.148.1] - 2026-12-12
 
 - **Fixed:** Remote compiles keep the source directory when it also appears in the include flags, preserving quoted include resolution.

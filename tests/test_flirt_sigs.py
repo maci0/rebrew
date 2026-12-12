@@ -107,15 +107,19 @@ def _checkout(tmp_path: Path, files: dict[str, str], schema_version: int | str |
     index: dict[str, object] = {"files": {key: {"arch": arch} for key, arch in files.items()}}
     if schema_version is not None:
         index["schema_version"] = schema_version
+    if schema_version == 4:
+        index["relabelled"] = {"gcc/x86/lib.pat": [{"arch": "arm", "until": "4.0.1"}]}
     (repo / "sigs" / "index.json").write_text(json.dumps(index), encoding="utf-8")
     return repo
 
 
+@pytest.mark.parametrize("schema_version", [3, 4])
 @pytest.mark.parametrize(("arch", "loaded"), [("x86", 1), ("arm", 2), ("", 0)])
 def test_two_files_of_one_name_each_load_for_their_own_architecture(
-    tmp_path: Path, arch: str, loaded: int
+    tmp_path: Path, arch: str, loaded: int, schema_version: int
 ) -> None:
-    assert len(flirt.load_signatures_for([_checkout(tmp_path, _BOTH)], arch)) == loaded
+    repo = _checkout(tmp_path, _BOTH, schema_version)
+    assert len(flirt.load_signatures_for([repo], arch)) == loaded
 
 
 @pytest.mark.parametrize(("native", "loaded"), [("sh2", 4), ("riscv32", 0)])
@@ -145,15 +149,15 @@ def test_one_file_per_stem_per_directory_with_the_sig_preferred(tmp_path: Path) 
         ({"lib.pat": "x86"}, None),  # recondb 1.x: keyed by file name
         (_BOTH, None),  # recondb 2.0.0: keyed by path, no version member
         (_BOTH, 2),
-        (_BOTH, 4),
+        (_BOTH, 5),
         (_BOTH, "3"),
     ],
-    ids=["names", "paths-2.0.0", "version-2", "version-4", "version-text"],
+    ids=["names", "paths-2.0.0", "version-2", "version-5", "version-text"],
 )
 def test_an_index_of_another_format_is_refused_with_the_release_it_needs(
     tmp_path: Path, files: dict[str, str], schema_version: int | str | None
 ) -> None:
-    """Only schema_version 3 is read; its absence or any other value is not guessed at."""
+    """An absent or unsupported schema version is refused."""
     repo = _checkout(tmp_path, files, schema_version)
     with pytest.raises(ConfigError, match=r"recondb 3\.0\.0 or later"):
         flirt.load_signatures_for([repo], "x86")

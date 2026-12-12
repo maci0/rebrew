@@ -108,11 +108,10 @@ def _no_library_hint() -> str:
     )
 
 
-#: The ``schema_version`` of the ``sigs/index.json`` rebrew reads (published as
-#: ``sigs/index.schema.json``), and the first recondb release that writes it: each
-#: file keyed by its path relative to ``sigs/``.  An index without the member or with
-#: another value is refused, never read by guessing its shape.
+#: The first index schema rebrew supports, introduced in recondb 3.0.0.
 SIGNATURE_INDEX_SCHEMA_VERSION = 3
+#: Schema 4 adds optional relabel history. The current architecture is still in files.
+_SIGNATURE_INDEX_SCHEMA_VERSIONS = (SIGNATURE_INDEX_SCHEMA_VERSION, 4)
 RECONDB_INDEX_RELEASE = "3.0.0"
 _INSTALLED_SIGNATURES = ".rebrew-installed.json"
 _SIGNATURE_INSTALL_LOCK = Lock()
@@ -727,12 +726,12 @@ def _read_sig_index(base: Path) -> dict[str, Any] | None:
     if (
         not isinstance(data, dict)
         or type(version) is not int
-        or version != SIGNATURE_INDEX_SCHEMA_VERSION
+        or version not in _SIGNATURE_INDEX_SCHEMA_VERSIONS
     ):
+        versions = " or ".join(map(str, _SIGNATURE_INDEX_SCHEMA_VERSIONS))
         raise ConfigError(
-            f"signature index {candidate} is not schema_version "
-            f"{SIGNATURE_INDEX_SCHEMA_VERSION}; update the checkout to recondb "
-            f"{RECONDB_INDEX_RELEASE} or later"
+            f"signature index {candidate} must use schema_version {versions}; "
+            f"use a checkout of recondb {RECONDB_INDEX_RELEASE} or later with a supported schema"
         )
     if not isinstance(data.get("files"), dict):
         raise ConfigError(f"signature index {candidate} has no object of files")
@@ -779,8 +778,7 @@ def _arch_index(dirs: list[Path]) -> tuple[dict[str, str], dict[Path, list[str]]
     not state (:func:`select_signature_files`).  An earlier root's entry wins.  A
     root without an index (a project's ``flirt_sigs/``, a user's own directory)
     has none to read.  Raises :class:`ConfigError` for an index that cannot be
-    read, whose ``schema_version`` is not :data:`SIGNATURE_INDEX_SCHEMA_VERSION`
-    (a recondb before :data:`RECONDB_INDEX_RELEASE`), or that lists a key outside
+    read, uses an unsupported schema version, or lists a key outside
     its directory (:class:`SignatureIndexKeyError`, :func:`_index_key_inside`).
     """
     index: dict[str, str] = {}
