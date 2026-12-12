@@ -1219,6 +1219,23 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`/index.html`, `/favicon.ico`) serve the shell with a way back instead of
   the raw-JSON `not_found` envelope (`_PAGE_ALIASES` in
   `src/rebrew/coverage/dashboard.py`, commit 427139295).
+- **Post-sync hardening (2026-12-13, commits since 93e5ab784).**
+  Over-capacity refusal writes on both HTTP servers are time-bounded
+  (`_send_over_capacity` in `src/rebrew/coverage/dashboard.py` and
+  `_refuse_connection` in `src/rebrew/ops/http.py` set a socket timeout
+  before `sendall`, commit 496f6acf6), so a peer that never reads cannot
+  freeze the accept thread. A present `REBREW_LLM_MODEL` wins over the
+  TOML pin and a present-but-empty `REBREW_LLM_ENDPOINT` disables a stale
+  config in `llm_config`/`_resolve_model` (`src/rebrew/matching/llm_seed.py`,
+  commit 2f6e8c1d0). Scratch-cleanup failures warn at WARNING instead of
+  vanishing (`remove_sandbox_tree` in `src/rebrew/compiler/dosbox.py`,
+  commit 27e7f8449), and an eager `--version` answers without importing
+  Typer (`_render_version_fast` in `src/rebrew/app/main.py`, commit
+  7af8c42e5). CI's gated step count rises to thirteen with dispatch-schema
+  freshness (`make gen-dispatch-schema-check`, commit 33b05ae32).
+  `tests/fuzz_checked_cflags.py` (commit 4c8ccba49) fuzzes the caller-supplied
+  cflags gate described above; see
+  [the threat model](docs/THREAT_MODEL.md#9-review-ledger).
 - **Post-sync hardening (2026-12-12).** Toolchain pin lookup
   (`live_commit_sha` in `src/rebrew/toolchain_cli/updates.py`, commit
   767f07673) segment-validates and quotes owner/repo/branch (branch keeps
