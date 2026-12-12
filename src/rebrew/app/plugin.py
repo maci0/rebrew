@@ -90,7 +90,28 @@ def _callable_name(obj: Any) -> str:
     return type(obj).__name__
 
 
+# Strong refs to fire-and-forget aclose() tasks: asyncio holds only a
+# weak ref to a task, so an unreferenced task may be collected before
+# aclose() runs and the asyncgen's finally never executes (docs: "Save a
+# strong reference to tasks"). The set is bounded by refusal count and
+# each entry drops itself via done-callback on completion.
 _PENDING_ACLOSE_TASKS: set[Any] = set()
+
+
+def _schedule_asyncgen_close(result: Any) -> None:
+    """Schedule ``result.aclose()`` keeping a strong ref until it completes."""
+    import asyncio
+
+    try:
+        # get_running_loop avoids the deprecated get_event_loop on a
+        # thread with no loop; without one there is nothing that could
+        # ever run aclose(), so the asyncgen is left to its finalizer.
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return  # No loop could ever run aclose(); finalizer owns it.
+    task = loop.create_task(result.aclose())
+    _PENDING_ACLOSE_TASKS.add(task)
+    task.add_done_callback(_PENDING_ACLOSE_TASKS.discard)
 
 
 def _check_sync_result(result: Any, target: Any, operation: str) -> None:
@@ -101,19 +122,7 @@ def _check_sync_result(result: Any, target: Any, operation: str) -> None:
         if inspect.isasyncgen(result):
             # Refused here synchronously, so schedule its close instead of
             # abandoning it to GC: aclose() runs the generator's finally.
-            # Retain the task until done: create_task holds only a weak
-            # reference, so an unretained task (and its asyncgen) can be
-            # collected before aclose() ever runs.
-            import asyncio
-            import contextlib
-
-            # get_running_loop avoids the deprecated get_event_loop on a
-            # thread with no loop; without one there is nothing that could
-            # ever run aclose(), so the asyncgen is left to its finalizer.
-            with contextlib.suppress(RuntimeError):
-                task = asyncio.get_running_loop().create_task(result.aclose())
-                _PENDING_ACLOSE_TASKS.add(task)
-                task.add_done_callback(_PENDING_ACLOSE_TASKS.discard)
+            _schedule_asyncgen_close(result)
         name = _callable_name(target)
         target_type = type(target).__name__
         raise ComponentError(
