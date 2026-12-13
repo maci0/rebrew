@@ -1515,7 +1515,12 @@ def lint_file(
                     # text.count("{", 0, ls) rescanned the whole prefix for
                     # every function (O(functions x file size)).
                     line_starts = [0]
-                    line_starts.extend(m.end() for m in re.finditer(r"\n", text))
+                    # str.find scan: measured faster than re.finditer for
+                    # a single-char delimiter (no match objects per line).
+                    _nl = text.find("\n")
+                    while _nl >= 0:
+                        line_starts.append(_nl + 1)
+                        _nl = text.find("\n", _nl + 1)
                     brace_prefix: list[tuple[int, int]] = []
                     opens = closes = 0
                     cursor = 0

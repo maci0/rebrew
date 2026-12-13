@@ -257,6 +257,11 @@ def index_library(path: Path) -> Index:
     return index
 
 
+def _masked_runs(masked: set[int], n: int) -> list[int]:
+    """In-window mask offsets, ascending, for a comparison of width *n*."""
+    return sorted(off for off in masked if 0 <= off < n)
+
+
 def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
     """True when *data* and *body* differ only at *masked* offsets.
 
@@ -270,9 +275,18 @@ def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
         return data[:n] == body[:n]
     n = min(len(data), len(body))
     prev = 0
-    for off in sorted(masked):
-        if off < 0 or off >= n:
-            continue
+    for off in _masked_runs(masked, n):
+        if off > prev and data[prev:off] != body[prev:off]:
+            return False
+        prev = off + 1
+    return data[prev:n] == body[prev:n]
+
+
+def _equal_under_runs(data: bytes, body: bytes, runs: list[int]) -> bool:
+    """_equal_under_mask against pre-sorted in-window *runs*."""
+    n = min(len(data), len(body))
+    prev = 0
+    for off in runs:
         if off > prev and data[prev:off] != body[prev:off]:
             return False
         prev = off + 1
@@ -285,6 +299,92 @@ def _record_match(
     if candidate not in seen:
         seen.add(candidate)
         matches.append(candidate)
+
+
+#: Bucketed view of an Index: entries grouped by first-byte signature.
+#: The matchers scanned every entry per probe (doctor probes once per
+#: span, so an N-function binary paid entries x spans); a probe now
+#: touches only bodies whose unmasked first two bytes can match.
+#: Bodies with a reloc at 0 or 1 sit in the wildcard bucket.
+_Entry = tuple[int, str, str, bytes, set[int]]
+_Buckets = dict[tuple[int, int], list[_Entry]]
+
+
+#: Memoized buckets for the last index object: doctor probes the same
+#: index once per span, so rebuilding buckets per probe cost more than
+#: the scan saved (measured on a 5000-entry index). The cache holds the
+#: index itself so its ``id`` cannot be recycled for a different index,
+#: and a mutated index (entries appended between probes) is detected by
+#: entry count. One slot: interleaved indexes rebuild, never wrong.
+_LAST_BUCKETS: tuple[Index, int, _Buckets] | None = None
+
+
+def _bucket_index(index: Index) -> _Buckets:
+    """Entries by (byte0, byte1); reloc-masked heads go to ``(-1, -1)``."""
+    global _LAST_BUCKETS
+    total = sum(len(entries) for entries in index.values())
+    cached = _LAST_BUCKETS
+    if cached is not None and cached[0] is index and cached[1] == total:
+        return cached[2]
+    buckets: _Buckets = {}
+    seq = 0
+    for sym, entries in index.items():
+        for obj, body, relocs in entries:
+            key = (-1, -1) if len(body) < 2 or 0 in relocs or 1 in relocs else (body[0], body[1])
+            buckets.setdefault(key, []).append((seq, sym, obj, body, relocs))
+            seq += 1
+    _LAST_BUCKETS = (index, total, buckets)
+    return buckets
+
+
+def _bucket_candidates(buckets: _Buckets, d0: int, d1: int) -> list[_Entry]:
+    """Wildcard + exact-head entries, restored to index order by *seq*.
+
+    Insertion order is the verdict order callers and tests observe, so
+    the wildcard-first concatenation is re-sorted by the sequence stamped
+    at bucket build. The sort touches only candidates, not the index.
+    """
+    out = list(buckets.get((-1, -1), ()))
+    if d0 >= 0 and d1 >= 0:
+        out.extend(buckets.get((d0, d1), ()))
+    elif d0 >= 0:
+        for (b0, _b1), entries in buckets.items():
+            if b0 == d0:
+                out.extend(entries)
+    elif d1 >= 0:
+        for (_b0, b1), entries in buckets.items():
+            if b1 == d1:
+                out.extend(entries)
+    else:
+        for key, entries in buckets.items():
+            if key != (-1, -1):
+                out.extend(entries)
+    out.sort(key=lambda entry: entry[0])
+    return out
+
+
+def _masked_count(relocs: set[int], n: int, cache: dict[tuple[int, int], int]) -> int:
+    """In-window reloc count for *relocs* under *n*, memoized per probe.
+
+    Keyed by ``id(relocs)``: the index's sets are long-lived for the scan,
+    and the caller holds the index, so an id cannot be recycled mid-probe.
+    """
+    key = (id(relocs), n)
+    hit = cache.get(key)
+    if hit is None:
+        hit = sum(1 for i in relocs if 0 <= i < n)
+        cache[key] = hit
+    return hit
+
+
+def _runs_for(relocs: set[int], n: int, cache: dict[tuple[int, int], list[int]]) -> list[int]:
+    """Sorted in-window masks for *relocs*, memoized like the count."""
+    key = (id(relocs), n)
+    hit = cache.get(key)
+    if hit is None:
+        hit = sorted(i for i in relocs if 0 <= i < n)
+        cache[key] = hit
+    return hit
 
 
 def _matches_fixed(
@@ -343,18 +443,24 @@ def match_bytes(
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
     cut = _ratio_cut(min_fixed_fraction)
-    for sym, entries in index.items():
-        for obj_name, body, relocs in entries:
-            if len(body) < n_data:
-                continue
-            if not relocs:
-                # ``startswith`` compares in place; the slice copied the
-                # whole prefix per candidate before memcmp could reject it.
-                if body.startswith(data):
-                    _record_match(matches, seen, (sym, obj_name))
-                continue
-            if _matches_fixed(body, relocs, data, d0, d1, min_fixed_fraction, cut):
+    counts: dict[tuple[int, int], int] = {}
+    runs: dict[tuple[int, int], list[int]] = {}
+    for _seq, sym, obj_name, body, relocs in _bucket_candidates(_bucket_index(index), d0, d1):
+        if len(body) < n_data:
+            continue
+        if not relocs:
+            # ``startswith`` compares in place; the slice copied the
+            # whole prefix per candidate before memcmp could reject it.
+            if body.startswith(data):
                 _record_match(matches, seen, (sym, obj_name))
+            continue
+        # Head bucket already guarantees the d0/d1 tests _matches_fixed
+        # repeats; the fixed-share gate and masked compare stay.
+        fixed_count = n_data - _masked_count(relocs, n_data, counts)
+        if not _meets_cut(fixed_count, n_data, cut):
+            continue
+        if _equal_under_runs(data, body, _runs_for(relocs, n_data, runs)):
+            _record_match(matches, seen, (sym, obj_name))
     return matches
 
 
@@ -394,12 +500,24 @@ def match_complete_body(
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
     cut = _ratio_cut(min_fixed_fraction)
-    for sym, entries in index.items():
-        for obj, body, relocs in entries:
-            if not (n_data <= len(body) <= n_data + 15):
-                continue
-            if _body_matches_complete(body, relocs, data, n_data, d0, d1, min_fixed_fraction, cut):
+    counts: dict[tuple[int, int], int] = {}
+    runs: dict[tuple[int, int], list[int]] = {}
+    for _seq, sym, obj, body, relocs in _bucket_candidates(_bucket_index(index), d0, d1):
+        if not (n_data <= len(body) <= n_data + 15):
+            continue
+        if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
+            continue
+        if relocs and any(i >= n_data for i in relocs):
+            continue
+        if not relocs:
+            if body.startswith(data):
                 _record_match(matches, seen, (sym, obj))
+            continue
+        fixed_count = n_data - _masked_count(relocs, n_data, counts)
+        if not _meets_cut(fixed_count, n_data, cut):
+            continue
+        if _equal_under_runs(data, body, _runs_for(relocs, n_data, runs)):
+            _record_match(matches, seen, (sym, obj))
     return matches
 
 
@@ -433,34 +551,31 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
     cut = _ratio_cut(MIN_FIXED_FRACTION)
-    for sym, entries in index.items():
-        for obj_name, body, relocs in entries:
-            n = len(body)
-            if n < MIN_BYTES or n > n_data or n < best_size:
+    counts: dict[tuple[int, int], int] = {}
+    runs: dict[tuple[int, int], list[int]] = {}
+    for _seq, sym, obj_name, body, relocs in _bucket_candidates(_bucket_index(index), d0, d1):
+        n = len(body)
+        if n < MIN_BYTES or n > n_data or n < best_size:
+            continue
+        if relocs:
+            # Same exact-zero skip as _matches_fixed: the fixed share
+            # reads only *relocs* and ``n``, so it decides before the
+            # per-byte walk rather than after it.
+            fixed = n - _masked_count(relocs, n, counts)
+            if not _meets_cut(fixed, n, cut):
                 continue
-            if relocs:
-                if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
-                    d1 >= 0 and body[1] != d1 and 1 not in relocs
-                ):
-                    continue
-                # Same exact-zero skip as _matches_fixed: the fixed share
-                # reads only *relocs* and ``n``, so it decides before the
-                # per-byte walk rather than after it.
-                fixed = n - sum(1 for i in relocs if 0 <= i < n)
-                if not _meets_cut(fixed, n, cut):
-                    continue
-                matched = _equal_under_mask(data, body, relocs)
-            else:
-                matched = data.startswith(body)
-            if matched:
-                if n > best_size:
-                    best_size = n
-                    matches.clear()
-                    seen.clear()
-                candidate = (sym, obj_name)
-                if candidate not in seen:
-                    seen.add(candidate)
-                    matches.append(candidate)
+            matched = _equal_under_runs(data, body, _runs_for(relocs, n, runs))
+        else:
+            matched = data.startswith(body)
+        if matched:
+            if n > best_size:
+                best_size = n
+                matches.clear()
+                seen.clear()
+            candidate = (sym, obj_name)
+            if candidate not in seen:
+                seen.add(candidate)
+                matches.append(candidate)
     return matches
 
 
