@@ -2741,7 +2741,11 @@ def compile_to_obj(
 
     try:
         if not in_place:
-            local_src.write_bytes(compile_text.encode("utf-8", errors="surrogateescape"))
+            local_src.write_bytes(
+                source_bytes
+                if context is None
+                else compile_text.encode("utf-8", errors="surrogateescape")
+            )
     except OSError as e:
         return _not_run(
             backend_errors,
@@ -3911,7 +3915,12 @@ def precompile_batch(
         # publish into its own root, and a peer run may be extracting).
         cleanup_batch_obj_dirs()
     batch_jobs = max(1, min(getattr(cfg, "default_jobs", 4) or 4, len(batchable)))
-    with interruptible_pool(batch_jobs) as pool:
+    session_ctx: Any = (
+        toolchain_registry.warm_session_scope(workers=batch_jobs)
+        if getattr(cfg, "execution_backend", "") == "unshare"
+        else contextlib.nullcontext()
+    )
+    with session_ctx, interruptible_pool(batch_jobs) as pool:
         future_map = {
             pool.submit(_compile_group, tc, gf, sd, ms): (tc, gf)
             for (tc, gf, sd), ms in batchable.items()

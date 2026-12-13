@@ -2275,7 +2275,7 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
             env.get("REBREW_RUNNER") == "wibo"
             and spec.family in ("msvc", "borland")
             and spec.tool_root
-            and entrypoint in ("/usr/local/bin/cl", "/usr/local/bin/bcc32")
+            and entrypoint in ("/usr/local/bin/cl", "/usr/local/bin/bcc", "/usr/local/bin/bcc32")
         ):
             tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
             entrypoint = "/usr/local/bin/wibo"
