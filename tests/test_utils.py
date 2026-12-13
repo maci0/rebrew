@@ -3581,6 +3581,29 @@ class TestSweepStaleTempDirs:
         assert temp_dirs.sweep_stale_temp_dirs(tmp_path) == []
         assert future_dir.is_dir()
 
+    def test_one_far_future_file_does_not_pin_stale_sandbox(self, tmp_path: Path) -> None:
+        """One implausibly future-dated file must not pin an abandoned tree.
+
+        A restored tarball entry or a stamp from a since-corrected clock
+        reads years ahead; treating it as liveness blocks every sweep
+        until that date arrives.  Stamps past now + step tolerance are
+        ignored for the newest computation, so the genuinely stale rest
+        of the tree still sweeps — while a tree whose stamps are *all*
+        future (a backward clock step) stays kept above.
+        """
+        stale_dir = tmp_path / "rebrew_batch_stale"
+        stale_dir.mkdir()
+        (stale_dir / "main.c").write_text("x", encoding="utf-8")
+        (stale_dir / "restored").write_text("x", encoding="utf-8")
+        now = time.time()
+        # Past the threshold plus the sweep's step tolerance (half the
+        # 24h age, clamped to 12h), so only the future stamp can keep it.
+        self._age(stale_dir, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
+        far_future = now + 10 * 365 * 86400
+        os.utime(stale_dir / "restored", (far_future, far_future))
+        assert temp_dirs.sweep_stale_temp_dirs(tmp_path, now=now) == [stale_dir]
+        assert not stale_dir.is_dir()
+
     def test_keeps_a_sandbox_whose_root_mtime_is_stale_but_work_is_live(
         self, tmp_path: Path
     ) -> None:

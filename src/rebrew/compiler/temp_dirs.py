@@ -114,7 +114,7 @@ _TEMP_SWEPT_BASES_MAX = 32
 _temp_swept_bases: dict[Path, float] = {}
 
 
-def _newest_mtime(root: Path) -> float | None:
+def _newest_mtime(root: Path, *, not_after: float | None = None) -> float | None:
     """The newest mtime anywhere under *root*, or ``None`` when it cannot be read.
 
     A directory's mtime records the last change to its own entry list, not to
@@ -122,13 +122,25 @@ def _newest_mtime(root: Path) -> float | None:
     and then only writes files below it therefore keeps a creation-time root
     mtime for the whole run, so liveness is measured over the whole subtree.
     An unreadable subtree leaves the age unknown, so the sandbox is kept.
+
+    *not_after* bounds plausible mtimes: a stamp past it (a restored tarball
+    entry, a file stamped under a since-corrected clock) is corrupt evidence,
+    not liveness, and is ignored for the newest computation — otherwise one
+    far-future file pins an abandoned sandbox against every future sweep.
+    Stamps within the bound still count, and a tree whose every stamp is past
+    it reads ``None`` (age unknown, kept), as a backward-stepped live tree
+    must.
     """
+
+    def _plausible(stamp: float) -> bool:
+        return not_after is None or stamp <= not_after
 
     def unreadable(error: OSError) -> None:
         raise error
 
     try:
-        newest = root.stat().st_mtime
+        root_mtime = root.stat().st_mtime
+        newest: float | None = root_mtime if _plausible(root_mtime) else None
         for parent, directories, files in os.walk(root, onerror=unreadable):
             current = Path(parent)
             # Recognize overlay-work/work at any depth so its mode-000
@@ -146,7 +158,9 @@ def _newest_mtime(root: Path) -> float | None:
                     if info.st_uid == os.getuid() and info.st_mode & 0o777 == 0:
                         metadata.chmod(0o700)
             for path in (current, *(current / name for name in files)):
-                newest = max(newest, path.stat().st_mtime)
+                stamp = path.stat().st_mtime
+                if _plausible(stamp) and (newest is None or stamp > newest):
+                    newest = stamp
     except OSError:
         return None
     return newest
@@ -239,7 +253,11 @@ def sweep_stale_temp_dirs(
         try:
             if not entry.is_dir():
                 continue
-            touched = _newest_mtime(entry)
+            # Mtimes past now + step tolerance name no plausible write: a
+            # live write under a backward-stepped clock lands within the
+            # tolerance, so anything beyond it is corrupt evidence that
+            # must not pin the sandbox forever (see _newest_mtime).
+            touched = _newest_mtime(entry, not_after=now + _CLOCK_STEP_TOLERANCE_S)
         except OSError:
             continue
         try:
