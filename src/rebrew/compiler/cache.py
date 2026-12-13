@@ -1318,15 +1318,15 @@ def _folded_children(
     """Child ``(path, kind)`` pairs of *directory*, grouped by :func:`fold_name` of their names.
 
     *st* is the caller's ``os.stat(directory)`` when it already took one.
-    Under :data:`_CALL_FRESH_LISTING` both caches are bypassed and the
-    directory re-lists (republishing under the usual racy gate): the
-    closure proof sets it, because a create+``utime``-restore keeps the
-    cached identity while changing the children.
+    Under :data:`_CALL_FRESH_LISTING` the cross-call :data:`_DIR_INDEX` is
+    bypassed (republishing under the usual racy gate) while the caller's fresh
+    per-call :data:`_CALL_DIR_CACHE` still deduplicates repeated probes of the
+    same directory within that single validation call.
     """
     global _dir_index_names
     fresh = _CALL_FRESH_LISTING.get()
     call_cache = _CALL_DIR_CACHE.get()
-    if call_cache is not None and not fresh:
+    if call_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
             hit = call_cache.get(directory)
         if hit is not None:
@@ -1417,7 +1417,7 @@ def _walk_include_path_checked(
             cached_listing = candidate in call_cache
     else:
         cached_listing = False
-    if cached_listing and not _CALL_FRESH_LISTING.get():
+    if cached_listing:
         st = None
     else:
         try:
@@ -1839,7 +1839,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     memo key nor a reached-header stat sees it. Nested quoted includes use
     the winning spelling and can also search its canonical parent.
     """
-    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    token = _CALL_DIR_CACHE.set({})
     fresh_token = _CALL_FRESH_LISTING.set(True)
     try:
         # Reuse Path roots for a shared search-dir tuple across distinct probes.
@@ -1881,8 +1881,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
         return True
     finally:
         _CALL_FRESH_LISTING.reset(fresh_token)
-        if token is not None:
-            _CALL_DIR_CACHE.reset(token)
+        _CALL_DIR_CACHE.reset(token)
 
 
 def _include_closure_valid(closure: _Closure) -> bool:
@@ -2993,18 +2992,34 @@ def forced_include_fingerprint(
     # the include path. The staged working directory has no project headers.
     # A header absent on the host (<windows.h> in the toolchain image) is
     # pinned by the toolchain id, as in header_dependency_hash.
-    paths, fallback, stats, consistent = scan_include_closure(
-        "\n".join(directives), source_dir, tuple(include_dirs)
+    inc_tuple = tuple(include_dirs)
+    paths, fallback, observed = _resolve_include_paths_with_stats(
+        "\n".join(directives), source_dir, inc_tuple, check_msvc=False
     )
+    if observed is None:
+        return os.urandom(32).hex()
     if fallback:
         return dir_fingerprint_hash(source_dir, include_dirs)
-    if not consistent:
-        return os.urandom(32).hex()
     # A forced header can define a macro used as a later include operand.
     # That closure is unknown to the literal scanner and cannot be cached.
     if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
         return os.urandom(32).hex()
-    return _hash_header_entries(paths, stats, source_dir, include_dirs)
+    if not paths:
+        return _NO_DEPS_HASH
+    ident = (
+        paths,
+        source_dir,
+        inc_tuple,
+        None if source_dir is None else _path_stat_id(source_dir),
+        tuple(_path_stat_id(directory) for directory in inc_tuple),
+        observed,
+    )
+    cached = _HEADER_DIGESTS.get(ident)
+    if cached is not None:
+        return cached
+    digest = _hash_header_entries(paths, observed, source_dir, include_dirs)
+    _HEADER_DIGESTS.put(ident, digest)
+    return digest
 
 
 def compile_cache_key(

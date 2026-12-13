@@ -3048,124 +3048,159 @@ def prepare_entries(
     )
     cached_count = 0
     images_by_toolchain: dict[str, str] = {}
+    from rebrew.compiler.overrides import batch_override_scope
+    from rebrew.verify.hash import EntryFingerprint, cflags_equivalent, entry_fingerprint
 
-    for entry in unique_entries:
-        va_key = f"0x{entry.va:08x}"
-        cached_entry = entries_cache.get(va_key)
-        if cached_entry is None:
-            continue
+    expected_context_hash = context.sha256 if context is not None else None
+    check_known = bool(getattr(cfg, "check_known_bindings", False))
+    is_mips = getattr(cfg, "arch", "") in {"mips32", "mips64"}
+    # Multi-function TUs share source bytes, resolved overrides, and header closure.
+    # Reuse the TU fingerprint while the file's stat identity still matches.
+    tu_fps: dict[tuple[str, str, str, str], tuple[EntryFingerprint, tuple[int, int, int, int]]] = {}
 
-        # The cache holds byte verdicts only.  A PROVEN row is not one (an
-        # older rebrew cached it as a pass); re-verify it once.
-        if cached_entry.status == "PROVEN":
-            continue
+    with batch_override_scope():
+        for entry in unique_entries:
+            va_key = f"0x{entry.va:08x}"
+            cached_entry = entries_cache.get(va_key)
+            if cached_entry is None:
+                continue
 
-        if cached_entry.filepath != getattr(entry, "filepath", ""):
-            continue
-        if cached_entry.symbol != _entry_symbol(entry):
-            continue
+            # The cache holds byte verdicts only.  A PROVEN row is not one (an
+            # older rebrew cached it as a pass); re-verify it once.
+            if cached_entry.status == "PROVEN":
+                continue
 
-        # Same VA re-annotated under another module is a different function
-        # for STATUS purposes — a stale verdict earned under the old module
-        # must not be served (legacy rows without a module still hit).
-        # preset_module_key, like every other module comparison in this file:
-        # byte equality made a spelling difference re-verify the whole target.
-        if cached_entry.module and preset_module_key(cached_entry.module) != preset_module_key(
-            getattr(entry, "module", "")
-        ):
-            continue
+            entry_filepath = getattr(entry, "filepath", "") or ""
+            if cached_entry.filepath != entry_filepath:
+                continue
+            if cached_entry.symbol != _entry_symbol(entry):
+                continue
 
-        # One shared identity check (see rebrew.verify.hash.entry_fingerprint):
-        # resolved toolchain/cflags, defines, size, per-entry header closure,
-        # and source hash.  Legacy entries ("" / -1 fields) are re-verified
-        # once.  Cosmetic-only CFLAGS differences (reorder, dedup) still hit.
-        from rebrew.verify.hash import cflags_equivalent, entry_fingerprint
+            # Same VA re-annotated under another module is a different function
+            # for STATUS purposes — a stale verdict earned under the old module
+            # must not be served (legacy rows without a module still hit).
+            # preset_module_key, like every other module comparison in this file:
+            # byte equality made a spelling difference re-verify the whole target.
+            entry_module = getattr(entry, "module", "") or ""
+            if cached_entry.module and preset_module_key(cached_entry.module) != preset_module_key(
+                entry_module
+            ):
+                continue
 
-        fp = entry_fingerprint(cfg, entry)
-        if fp is None:
-            continue
-        if not cached_entry.toolchain or cached_entry.toolchain != fp.toolchain:
-            continue
-        if not cached_entry.image_id:
-            continue
-        if fp.toolchain not in images_by_toolchain:
-            images_by_toolchain[fp.toolchain] = current_compiler_image(cfg, fp.toolchain)
-        if cached_entry.image_id != images_by_toolchain[fp.toolchain]:
-            continue
-        if not cached_entry.defines or cached_entry.defines != fp.defines:
-            continue
-        if not cflags_equivalent(cached_entry.cflags, fp.cflags):
-            continue
-        if cached_entry.size != fp.size:
-            continue
-        if not cached_entry.headers_fp or cached_entry.headers_fp != fp.headers_fp:
-            continue
-        # Context digest must match exactly: a cached verdict earned bare
-        # (None) is a different compile input than one earned under
-        # declarations, and vice versa.  Legacy entries record the hit only
-        # when the current run is also context-free (pre-digest rows carry
-        # None and were only ever written by bare-source runs).
-        if cached_entry.context_hash != (context.sha256 if context is not None else None):
-            continue
-        try:
-            # The fingerprint just resolved this path. Stat it again so a
-            # delete in between is a miss, without resolving the roots twice.
-            Path(fp.path).stat()
-        except OSError:
-            continue
-        if fp.source_hash != cached_entry.source_hash:
-            continue
-        # Known-binding mode refuses a row whose operand proof is missing or
-        # whose catalog VA moved. Conflicts stay cached while bound_va is the
-        # same value. Masked rows have no bound_va and miss.
-        bindings = cached_entry.relocation_bindings
-        if (
-            getattr(cfg, "check_known_bindings", False)
-            or getattr(cfg, "arch", "") in {"mips32", "mips64"}
-        ) and not binding_evidence_current(bindings, name_to_va):
-            continue
-        if (
-            not getattr(cfg, "check_known_bindings", False)
-            and cached_entry.catalog_hash != current_catalog
-        ):
-            continue
-        # A function with linked EXACT evidence is served from the cache only
-        # as EXACT over the same image; otherwise recompile so the object
-        # verdict and the evidence are rechecked together.
-        verification = getattr(entry, "verification", None) or {}
-        if verification.get("linked_image_hash") and not (
-            cached_entry.status == "EXACT" and linked_image_current(cfg, verification)
-        ):
-            continue
+            # Reject cheap identity mismatches before running entry_fingerprint.
+            entry_size = getattr(entry, "size", 0) or 0
+            if (
+                not cached_entry.toolchain
+                or not cached_entry.image_id
+                or not cached_entry.defines
+                or not cached_entry.headers_fp
+                or cached_entry.size != entry_size
+                or cached_entry.context_hash != expected_context_hash
+            ):
+                continue
 
-        entry.verify_snapshot = {
-            "source_hash": fp.source_hash,
-            "headers_hash": fp.headers_fp,
-            "toolchain": fp.toolchain,
-            "cflags": fp.cflags,
-            "defines": fp.defines,
-            "compiler_hash": snapshot_compiler_hash,
-            "context_hash": context.sha256 if context is not None else None,
-            "size": entry.size,
-            "module": getattr(entry, "module", ""),
-            "binary_id": getattr(verify_cache_obj, "binary_id", ""),
-            "image_id": cached_entry.image_id,
-            "catalog_hash": current_catalog,
-        }
-        # A cached row ran no compile in this run: no compile record.
-        results.append(
-            {
-                **cached_entry.result_row(),
-                "source": _project_source(cfg, Path(fp.path)),
-                "compile": None,
+            # One shared identity check (see rebrew.verify.hash.entry_fingerprint):
+            # resolved toolchain/cflags, defines, size, per-entry header closure,
+            # and source hash.  Legacy entries ("" / -1 fields) are re-verified
+            # once.  Cosmetic-only CFLAGS differences (reorder, dedup) still hit.
+            tu_key = (
+                entry_filepath,
+                getattr(entry, "toolchain", "") or "",
+                getattr(entry, "cflags", "") or "",
+                entry_module,
+            )
+            fp: EntryFingerprint | None = None
+            cached_tu = tu_fps.get(tu_key)
+            if cached_tu is not None:
+                base_fp, base_stat = cached_tu
+                try:
+                    st = Path(base_fp.path).stat()
+                except OSError:
+                    tu_fps.pop(tu_key, None)
+                    continue
+                if (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns) == base_stat:
+                    fp = EntryFingerprint(
+                        toolchain=base_fp.toolchain,
+                        cflags=base_fp.cflags,
+                        defines=base_fp.defines,
+                        size=entry_size,
+                        headers_fp=base_fp.headers_fp,
+                        source_hash=base_fp.source_hash,
+                        mtime_ns=base_fp.mtime_ns,
+                        path=base_fp.path,
+                    )
+                else:
+                    tu_fps.pop(tu_key, None)
+            if fp is None:
+                fp = entry_fingerprint(cfg, entry)
+                if fp is None:
+                    continue
+                try:
+                    # The fingerprint just resolved this path. Stat it again so a
+                    # delete in between is a miss, without resolving the roots twice.
+                    st = Path(fp.path).stat()
+                except OSError:
+                    continue
+                tu_fps[tu_key] = (fp, (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns))
+            if cached_entry.toolchain != fp.toolchain:
+                continue
+            if fp.toolchain not in images_by_toolchain:
+                images_by_toolchain[fp.toolchain] = current_compiler_image(cfg, fp.toolchain)
+            if cached_entry.image_id != images_by_toolchain[fp.toolchain]:
+                continue
+            if cached_entry.defines != fp.defines:
+                continue
+            if not cflags_equivalent(cached_entry.cflags, fp.cflags):
+                continue
+            if cached_entry.headers_fp != fp.headers_fp:
+                continue
+            if fp.source_hash != cached_entry.source_hash:
+                continue
+            # Known-binding mode refuses a row whose operand proof is missing or
+            # whose catalog VA moved. Conflicts stay cached while bound_va is the
+            # same value. Masked rows have no bound_va and miss.
+            bindings = cached_entry.relocation_bindings
+            if (check_known or is_mips) and not binding_evidence_current(bindings, name_to_va):
+                continue
+            if not check_known and cached_entry.catalog_hash != current_catalog:
+                continue
+            # A function with linked EXACT evidence is served from the cache only
+            # as EXACT over the same image; otherwise recompile so the object
+            # verdict and the evidence are rechecked together.
+            verification = getattr(entry, "verification", None) or {}
+            if verification.get("linked_image_hash") and not (
+                cached_entry.status == "EXACT" and linked_image_current(cfg, verification)
+            ):
+                continue
+
+            entry.verify_snapshot = {
+                "source_hash": fp.source_hash,
+                "headers_hash": fp.headers_fp,
+                "toolchain": fp.toolchain,
+                "cflags": fp.cflags,
+                "defines": fp.defines,
+                "compiler_hash": snapshot_compiler_hash,
+                "context_hash": expected_context_hash,
+                "size": entry.size,
+                "module": entry_module,
+                "binary_id": getattr(verify_cache_obj, "binary_id", ""),
+                "image_id": cached_entry.image_id,
+                "catalog_hash": current_catalog,
             }
-        )
-        if cached_entry.passed:
-            passed += 1
-        else:
-            failed += 1
-            fail_details.append((entry, str(cached_entry.message)))
-        cached_count += 1
+            # A cached row ran no compile in this run: no compile record.
+            results.append(
+                {
+                    **cached_entry.result_row(),
+                    "source": _project_source(cfg, Path(fp.path)),
+                    "compile": None,
+                }
+            )
+            if cached_entry.passed:
+                passed += 1
+            else:
+                failed += 1
+                fail_details.append((entry, str(cached_entry.message)))
+            cached_count += 1
 
     if verify_cache_obj is not None and not json_output:
         fresh_count = len(unique_entries) - cached_count

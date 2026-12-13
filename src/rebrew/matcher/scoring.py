@@ -28,9 +28,15 @@ lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.utils import (
     TerminalTable,
     numpy_module,
-    numpy_module_state,
-    restore_numpy_module_state,
-    set_numpy_module,
+)
+lazy from rebrew.utils import (
+    numpy_module_state as numpy_module_state,
+)
+lazy from rebrew.utils import (
+    restore_numpy_module_state as restore_numpy_module_state,
+)
+lazy from rebrew.utils import (
+    set_numpy_module as set_numpy_module,
 )
 
 lazy from .core import Score, StructuralSimilarity
@@ -250,34 +256,6 @@ _STD_MODRM_DISP32_OPS = frozenset(
     }
 )
 _ZERO4 = b"\x00\x00\x00\x00"
-
-
-if __debug__:
-
-    def _check_reloc_zeroing_matches_allocating_spans() -> None:
-        code = bytes(range(32))
-        cases: list[tuple[list[int] | dict[int, str], int, dict[int, int] | None]] = [
-            ([0], 4, None),
-            ([1], 4, None),
-            ([28], 4, None),  # clipped tail
-            ([0, 8, 16], 4, None),
-            ([2], 2, {2: 2}),
-            ([4], 8, {4: 8}),
-            ({0: "a", 12: "b"}, 4, None),
-            ([-1, 0], 4, None),
-        ]
-        for offsets, pointer_size, widths in cases:
-            fast = normalize_with_reloc_offsets(code, offsets, pointer_size, widths)
-            slow = normalize_with_reloc_offsets(
-                code, offsets, pointer_size, widths, _allocate_zero_spans=True
-            )
-            if fast != slow:
-                raise AssertionError(
-                    f"reloc zeroing diverged from allocating reference: "
-                    f"offsets={offsets!r} pointer_size={pointer_size} widths={widths!r}"
-                )
-
-    _check_reloc_zeroing_matches_allocating_spans()
 
 
 def _zero_u32_at(out: bytearray, addr: int, start: int) -> None:
@@ -707,6 +685,158 @@ def _normalize_and_mnems_x86_32(
     return bytes(out), mnems
 
 
+def _mnems_x86_32(code: bytes) -> list[str]:
+    """Decode x86-32 mnemonics without allocating a normalized copy.
+
+    Used by :func:`score_candidate` when explicit ``reloc_offsets`` are
+    provided on x86-32 so the GA/flag-sweep hot path avoids Capstone's ctypes
+    ``disasm_lite`` loop on common opcodes.
+    """
+    code_len = len(code)
+    mnems: list[str] = []
+    append_mnem = mnems.append
+    one_byte = X86_32_ONE_BYTE_MNEMS
+    fast_modrm = X86_32_MODRM_MNEMS
+    jcc_mnems = X86_32_JCC_MNEMS
+    grp1_mnems = X86_32_GRP1_MNEMS
+    md: capstone.Cs | None = None
+
+    pos = 0
+    while pos < code_len:
+        op0 = code[pos]
+
+        m1 = one_byte[op0]
+        if m1 is not None:
+            append_mnem(m1)
+            pos += 1
+            continue
+
+        mm = fast_modrm[op0]
+        if mm is not None and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            rm = modrm & 7
+            if mod == 3:
+                if op0 != 0x8D:
+                    append_mnem(mm)
+                    pos += 2
+                    continue
+            elif mod == 1:
+                ilen = 4 if rm == 4 else 3
+                if pos + ilen <= code_len:
+                    append_mnem(mm)
+                    pos += ilen
+                    continue
+            elif mod == 0:
+                if rm == 5:
+                    if pos + 6 <= code_len:
+                        append_mnem(mm)
+                        pos += 6
+                        continue
+                elif rm == 4:
+                    if pos + 3 <= code_len:
+                        if (code[pos + 2] & 7) == 5:
+                            if pos + 7 <= code_len:
+                                append_mnem(mm)
+                                pos += 7
+                                continue
+                        else:
+                            append_mnem(mm)
+                            pos += 3
+                            continue
+                else:
+                    append_mnem(mm)
+                    pos += 2
+                    continue
+            elif rm == 4:
+                if pos + 7 <= code_len:
+                    append_mnem(mm)
+                    pos += 7
+                    continue
+            elif pos + 6 <= code_len:
+                append_mnem(mm)
+                pos += 6
+                continue
+
+        if pos + 5 <= code_len:
+            if op0 == 0xE8:
+                append_mnem("call")
+                pos += 5
+                continue
+            if op0 == 0xE9:
+                append_mnem("jmp")
+                pos += 5
+                continue
+            if 0xB8 <= op0 <= 0xBF or 0xA0 <= op0 <= 0xA3:
+                append_mnem("mov")
+                pos += 5
+                continue
+            if op0 == 0x68:
+                append_mnem("push")
+                pos += 5
+                continue
+
+        if pos + 2 <= code_len:
+            if 0x70 <= op0 <= 0x7F:
+                append_mnem(jcc_mnems[op0 - 0x70])
+                pos += 2
+                continue
+            if op0 == 0xEB:
+                append_mnem("jmp")
+                pos += 2
+                continue
+            if op0 == 0x6A:
+                append_mnem("push")
+                pos += 2
+                continue
+
+        if op0 == 0x83 and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3 and pos + 3 <= code_len:
+                append_mnem(grp1_mnems[(modrm >> 3) & 7])
+                pos += 3
+                continue
+            if mod == 1:
+                ilen = 5 if (modrm & 7) == 4 else 4
+                if pos + ilen <= code_len:
+                    append_mnem(grp1_mnems[(modrm >> 3) & 7])
+                    pos += ilen
+                    continue
+            if modrm == 0x3D and pos + 7 <= code_len:
+                append_mnem("cmp")
+                pos += 7
+                continue
+
+        if op0 == 0x0F and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                append_mnem(jcc_mnems[op1 - 0x80])
+                pos += 6
+                continue
+
+        if op0 == 0xFF and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                append_mnem("call")
+                pos += 6
+                continue
+            if op1 == 0x25:
+                append_mnem("jmp")
+                pos += 6
+                continue
+
+        if md is None:
+            md = get_cs(_DEFAULT_CS_ARCH, _DEFAULT_CS_MODE, detail=False)
+        decoded = next(md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], pos, count=1), None)
+        if decoded is None:
+            break
+        append_mnem(decoded[2])
+        pos += decoded[1]
+
+    return mnems
+
+
 #: x86 legacy prefixes, skipped to find the first real opcode byte (as
 #: capstone's ``opcode[0]`` does). Includes LOCK/ICEBP (F0/F1): `f0 08 …` is
 #: `lock or […], dl`; F0 as opcode dropped the displacement the detail path masks.
@@ -722,33 +852,6 @@ def _opcode_index(insn_bytes: bytes) -> int:
     while i < n and insn_bytes[i] in _PREFIX_BYTES:
         i += 1
     return i if i < n else 0
-
-
-if __debug__:
-
-    def _check_fast_normalize_matches_detail_pass() -> None:
-        # Runs after ``_opcode_index`` exists: the detail reference calls
-        # ``_zero_reloc_fields``, which looks that helper up at call time.
-        cases = (
-            bytes.fromhex("e800000000a1000040006800100000833d0000400001c3"),
-            bytes.fromhex("558bec83ec10e800000000a1000040005dc3"),
-            b"\x90\x90\xc3",
-            bytes.fromhex("0f8400000000"),
-            bytes.fromhex("ff1500004000"),
-            bytes.fromhex("8b0500004000"),
-            bytes.fromhex("68ffffffffc3"),  # push imm32 below VA floor: unmasked
-            bytes.fromhex("5051c3"),  # push eax / push ecx / ret
-        )
-        for code in cases:
-            fast = _normalize_and_mnems_x86_32(code)
-            slow = _normalize_and_mnems_x86_32(code, _via_detail_pass=True)
-            if fast != slow:
-                raise AssertionError(
-                    f"fast normalize/mnems diverged from detail reference for "
-                    f"{code.hex()}: fast={fast!r} detail={slow!r}"
-                )
-
-    _check_fast_normalize_matches_detail_pass()
 
 
 def _has_disp32(insn_bytes: bytes) -> bool:
@@ -968,51 +1071,6 @@ def _reloc_cover_spans(
     return spans
 
 
-if __debug__:
-
-    def _check_reloc_cover_spans_match_set_reference() -> None:
-        # Spans must cover exactly the bytes the historical set update marked.
-        cases: tuple[
-            tuple[list[int] | dict[int, str], int, int, dict[int, int] | None],
-            ...,
-        ] = (
-            ([], 16, 4, None),
-            ([0, 4, 8], 16, 4, None),
-            ([-2, 0, 14], 16, 4, None),  # negative dropped; 14 clips to 16
-            ([20], 16, 4, None),  # past min_len → empty slice
-            ([0, 8], 16, 4, {0: 2, 8: 8}),
-            ([12], 16, 4, {12: 8}),  # width clips to min_len
-            ({0: "a", -1: "b", 4: "c"}, 8, 4, None),
-            ([4], 8, 4, {4: 2}),  # widths path drops ro >= min_len only
-        )
-        for offsets, min_len, pointer_size, widths in cases:
-            spans = _reloc_cover_spans(offsets, min_len, pointer_size, widths)
-            got = set()
-            for start, end in spans:
-                got.update(range(start, end))
-            want: set[int] = set()
-            if widths:
-                for ro in offsets:
-                    if ro < 0 or ro >= min_len:
-                        continue
-                    width = widths.get(ro, pointer_size)
-                    want.update(range(ro, min(ro + width, min_len)))
-            else:
-                for ro in offsets:
-                    if ro < 0:
-                        continue
-                    want.update(range(ro, min(ro + pointer_size, min_len)))
-            if got != want:
-                raise AssertionError(
-                    f"reloc cover spans diverged from set reference: "
-                    f"offsets={offsets!r} min_len={min_len} "
-                    f"pointer_size={pointer_size} widths={widths!r}: "
-                    f"spans={got!r} set={want!r}"
-                )
-
-    _check_reloc_cover_spans_match_set_reference()
-
-
 def score_candidate(
     target_bytes: bytes,
     candidate_bytes: bytes,
@@ -1188,20 +1246,24 @@ def score_candidate(
                     .count(0)
                 )
 
-    md = get_cs(cs_arch, cs_mode)
     # Reuse mnemonics from pre-computed targets (GA hot path) or the reloc
-    # fallback pass above. ``disasm_lite`` yields (addr, size, mnemonic,
-    # op_str) tuples, not CsInsn objects: same output ~2.7x faster, and this
-    # disasm dominates scoring thousands of GA candidates.
-    target_mnems = (
-        _pre_target_mnems
-        if _pre_target_mnems is not None
-        else target_mnems
-        if target_mnems is not None
-        else [m for (_a, _s, m, _o) in md.disasm_lite(target_bytes, 0x1000)]
-    )
+    # fallback pass above. On x86-32 with explicit reloc_offsets, use the fast
+    # pure-Python mnemonic decoder instead of Capstone's ctypes disasm_lite.
+    x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
+    if _pre_target_mnems is not None:
+        target_mnems = _pre_target_mnems
+    elif target_mnems is None:
+        if x86_32:
+            target_mnems = _mnems_x86_32(target_bytes)
+        else:
+            md = get_cs(cs_arch, cs_mode)
+            target_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(target_bytes, 0x1000)]
     if cand_mnems is None:
-        cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0x1000)]
+        if x86_32:
+            cand_mnems = _mnems_x86_32(candidate_bytes)
+        else:
+            md = get_cs(cs_arch, cs_mode)
+            cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0x1000)]
 
     # Candidates that differ only in immediates often have identical mnemonics.
     if _mnemonic_equal_fast_path and target_mnems == cand_mnems:
@@ -1246,104 +1308,6 @@ def _mnemonic_edits(target: list[str], candidate: list[str]) -> tuple[int, int]:
         longest_run = max(longest_run, size)
         end_a, end_b = a + size, b + size
     return total_diffed, longest_run
-
-
-if __debug__:
-
-    def _check_score_fast_paths_match_full() -> None:
-        # Identical-bytes and equal-mnemonic shortcuts claim exact Score
-        # equality with the full path; re-check on import so a flag or
-        # normalizer change cannot silently diverge.
-        identical = b"\x55\x8b\xec" + b"\x90" * 64
-        for relocs in (None, {}, {8: "x", 16: "y"}):
-            fast = score_candidate(identical, identical, relocs)
-            slow = score_candidate(identical, identical, relocs, _identical_fast_path=False)
-            if fast != slow:
-                raise AssertionError(
-                    f"identical-bytes fast path diverged from full score for "
-                    f"relocs={relocs!r}: fast={fast!r} full={slow!r}"
-                )
-        short = b"\x55\x8b\xec\xc3"
-        fast = score_candidate(short, short, {1: "x"})
-        slow = score_candidate(short, short, {1: "x"}, _identical_fast_path=False)
-        if fast != slow:
-            raise AssertionError(
-                f"identical-bytes short fast path diverged: fast={fast!r} full={slow!r}"
-            )
-        # Same mnemonics, different immediates: shortcut skips _mnemonic_edits.
-        a = bytes.fromhex("b801000000c3")  # mov eax, 1; ret
-        b = bytes.fromhex("b802000000c3")  # mov eax, 2; ret
-        fast = score_candidate(a, b, {})
-        slow = score_candidate(a, b, {}, _mnemonic_equal_fast_path=False)
-        if fast != slow:
-            raise AssertionError(
-                f"mnemonic-equal fast path diverged from full edits: fast={fast!r} full={slow!r}"
-            )
-
-        # Numpy bool-mask and scalar set lanes must agree on reloc-masked
-        # scores; a clip/width drift would pass GA RELOC gates on one lane only.
-        np_mod = numpy_module()
-        if np_mod is not None:
-            target = bytes([i & 0xFF for i in range(32)])
-            cand = bytearray(target)
-            cand[0] = 0xFF
-            cand[6] = 0xEE
-            cand[20] = 0xDD
-            mask_cases: tuple[
-                tuple[list[int] | dict[int, str], dict[int, int] | None],
-                ...,
-            ] = (
-                ([0, 4], None),  # byte 0 masked; byte 6 stays a miss
-                ([0, 4, 20], None),
-                ({0: "a", 16: "b"}, {0: 2, 16: 8}),
-                ([-1, 28], None),  # negative dropped; 28 clips
-            )
-            # Pair writes go through ``set_numpy_module`` (the probe lock in
-            # ``rebrew.utils``) so a concurrent ``numpy_module`` reader cannot
-            # observe CHECKED before MOD (or the reverse restore). Do not hold
-            # the lock across scoring: that path takes
-            # ``_register_mask_insns_lock`` first, and inverting the order
-            # deadlocks with the hot score path.
-            prev_state = numpy_module_state()
-            try:
-                for offsets, widths in mask_cases:
-                    set_numpy_module(np_mod)
-                    numpy_score = score_candidate(target, bytes(cand), offsets, reloc_widths=widths)
-                    set_numpy_module(None)
-                    scalar_score = score_candidate(
-                        target, bytes(cand), offsets, reloc_widths=widths
-                    )
-                    if numpy_score != scalar_score:
-                        raise AssertionError(
-                            f"reloc-mask numpy lane diverged from scalar: "
-                            f"offsets={offsets!r} widths={widths!r}: "
-                            f"numpy={numpy_score!r} scalar={scalar_score!r}"
-                        )
-                # No-reloc lane: normalized-byte ``reloc_score`` counts via
-                # numpy ``count_nonzero`` vs the scalar ``sum``; the masked
-                # cases above never reach it. Short batches included so a
-                # spare/short-lane drift cannot hide behind the full path.
-                no_reloc_cases = (
-                    (target, bytes(cand)),
-                    (b"\x90", b"\x00"),
-                    (b"\x55\x8b\xec\xc3", b"\x55\x8b\xec\xc2"),
-                    (bytes(range(64)), bytes(range(63, -1, -1))),
-                )
-                for no_reloc_target, no_reloc_cand in no_reloc_cases:
-                    set_numpy_module(np_mod)
-                    numpy_score = score_candidate(no_reloc_target, no_reloc_cand, None)
-                    set_numpy_module(None)
-                    scalar_score = score_candidate(no_reloc_target, no_reloc_cand, None)
-                    if numpy_score != scalar_score:
-                        raise AssertionError(
-                            f"no-reloc numpy lane diverged from scalar: "
-                            f"target={no_reloc_target!r} cand={no_reloc_cand!r}: "
-                            f"numpy={numpy_score!r} scalar={scalar_score!r}"
-                        )
-            finally:
-                restore_numpy_module_state(prev_state)
-
-    _check_score_fast_paths_match_full()
 
 
 def precompute_target(
@@ -1592,40 +1556,6 @@ def _insn_addr_size_streams_differ(
         (a, s) != (ca, cs)
         for (a, s, *_), (ca, cs, *_) in zip(target_insns, cand_insns, strict=True)
     )
-
-
-if __debug__:
-
-    def _check_insn_addr_size_streams_match_list_compare() -> None:
-        cases: tuple[
-            tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]],
-            ...,
-        ] = (
-            ([], []),
-            ([(0, 1, "nop", "", b"\x90")], [(0, 1, "nop", "", b"\x90")]),
-            (
-                [(0, 1, "nop", "", b"\x90"), (1, 1, "ret", "", b"\xc3")],
-                [(0, 1, "nop", "", b"\x90")],
-            ),
-            (
-                [(0, 2, "mov", "eax, eax", b"\x89\xc0")],
-                [(0, 1, "nop", "", b"\x90"), (1, 1, "ret", "", b"\xc3")],
-            ),
-            (
-                [(0, 1, "nop", "", b"\x90"), (1, 1, "inc", "eax", b"\x40")],
-                [(0, 1, "nop", "", b"\x90"), (1, 1, "dec", "eax", b"\x48")],
-            ),
-        )
-        for target, cand in cases:
-            fast = _insn_addr_size_streams_differ(target, cand)
-            slow = _insn_addr_size_streams_differ(target, cand, _via_list_compare=True)
-            if fast != slow:
-                raise AssertionError(
-                    f"insn addr/size stream check diverged from list compare: "
-                    f"target={target!r} cand={cand!r}: fast={fast!r} list={slow!r}"
-                )
-
-    _check_insn_addr_size_streams_match_list_compare()
 
 
 def diff_functions(

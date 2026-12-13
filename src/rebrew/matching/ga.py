@@ -108,17 +108,21 @@ def _pair_fingerprint(src: str, obj_bytes: bytes, cflags: str, symbol: str) -> s
     return h.hexdigest()
 
 
-def _scan_pair_keys(path: Path) -> set[str]:
+def _scan_pair_keys(path: Path, *, offset: int = 0) -> set[str]:
     """Fingerprint every record in the ``--collect-pairs`` JSONL at *path*.
 
-    Streams line by line: the corpus embeds full source plus hex obj bytes
-    per record, so reading it whole cost two copies of the file (text plus
-    ``splitlines()`` list) for a value that is one 64-char string per record.
+    Streams line by line from *offset*: the corpus embeds full source plus hex
+    obj bytes per record, so reading it whole cost two copies of the file (text
+    plus ``splitlines()`` list) for a value that is one 64-char string per
+    record.  Passing the previously observed file size scans only newly
+    appended tail records in O(delta) instead of O(N) per append.
     """
     keys: set[str] = set()
-    with Path(path).open(encoding="utf-8", errors="surrogateescape") as handle:
-        for line in handle:
-            line = line.strip()
+    with Path(path).open("rb") as handle:
+        if offset > 0:
+            handle.seek(offset)
+        for raw_line in handle:
+            line = raw_line.strip()
             if not line:
                 continue
             try:
@@ -1128,10 +1132,21 @@ class BinaryMatchingGA:
             elif key not in self._pair_keys and self._pair_keys_stale():
                 # A sibling stub may have appended this pair since keys
                 # loaded: revalidate under the append locks, or overlapping
-                # stubs re-append duplicates. ``_load_pair_keys``'s
-                # stat-validated memo re-scans only when the file changed.
-                fresh = self._load_pair_keys()
-                self._pair_keys_stat = self._corpus_stat()
+                # stubs re-append duplicates. When the file simply grew on the
+                # same inode, scan only the appended tail bytes instead of
+                # re-parsing the entire corpus from byte 0.
+                current_stat = self._corpus_stat()
+                prev_stat = getattr(self, "_pair_keys_stat", None)
+                if (
+                    current_stat is not None
+                    and prev_stat is not None
+                    and current_stat[2] == prev_stat[2]
+                    and current_stat[1] > prev_stat[1]
+                ):
+                    fresh = _scan_pair_keys(self.collect_pairs_path, offset=prev_stat[1])
+                else:
+                    fresh = self._load_pair_keys()
+                self._pair_keys_stat = current_stat
                 # Union, never replace: ``fresh`` holds this run's durable
                 # appends, but a memo row another writer published mid-scan
                 # must not drop a key written here and not yet republished.
@@ -1269,7 +1284,8 @@ class BinaryMatchingGA:
                 # skip compile_source and its per-generation cache lookup.
                 # Full SHA-256 hex key: 32-bit truncation gives ~10 collision
                 # pairs at ~300k sources (birthday bound), mixing scores.
-                futures: dict[Future[BuildResult], tuple[str, str]] = {}
+                submitted: dict[str, Future[BuildResult]] = {}
+                pending: list[tuple[Future[BuildResult], str, str]] = []
                 for src in self.population:
                     src_hash = source_digest(src)
                     with self._memo_lock:
@@ -1277,11 +1293,15 @@ class BinaryMatchingGA:
                     if memoized is not None:
                         scored_pop.append((memoized, src))
                         continue
-                    futures[executor.submit(self.compile_source, src)] = (src, src_hash)
+                    fut = submitted.get(src_hash)
+                    if fut is None:
+                        fut = executor.submit(self.compile_source, src)
+                        submitted[src_hash] = fut
+                    pending.append((fut, src, src_hash))
                 # Collect in submission order: scoring appends --collect-pairs
                 # lines and updates the LRU memo, so thread timing must not
                 # order them under one seed.
-                for fut, (src, src_hash) in futures.items():
+                for fut, src, src_hash in pending:
                     try:
                         res = fut.result()
                     except (
@@ -1479,6 +1499,7 @@ class BinaryMatchingGA:
         with self._memo_lock:
             self.cache.clear()
             self._fitness_memo.clear()
+            self._cache_key_memo.clear()
 
     def __enter__(self) -> Self:
         return self

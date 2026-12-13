@@ -603,9 +603,9 @@ def run_flag_sweep(
     # Same shared override chain as the GA path (docs/TOOLCHAIN.md): a
     # library's own TOOLCHAIN/CFLAGS must drive its sweep, not the project
     # default.
-    from rebrew.compiler.overrides import resolve_compile_overrides
+    from rebrew.compiler.overrides import resolve_compile_overrides_cached
 
-    toolchain_name, cflags = resolve_compile_overrides(
+    toolchain_name, cflags = resolve_compile_overrides_cached(
         cfg,
         filepath.parent,
         getattr(stub, "toolchain", "") or None,

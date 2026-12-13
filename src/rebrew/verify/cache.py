@@ -677,6 +677,33 @@ class VerifyCacheEntry:
     ``""`` marks a legacy entry, re-verified once."""
 
     @classmethod
+    def _from_dict_with_schema(
+        cls,
+        d: dict[str, Any],
+        names: tuple[str, ...],
+        kinds: dict[str, tuple[type, ...]],
+    ) -> VerifyCacheEntry:
+        values: dict[str, Any] = {}
+        for name in names:
+            if name not in d:
+                continue
+            value = d[name]
+            value_type = type(value)
+            accepted = kinds[name]
+            if value_type not in accepted and (
+                not isinstance(value, accepted)
+                or (isinstance(value, bool) and bool not in accepted)
+            ):
+                raise TypeError(
+                    f"verify cache field {name!r} holds {type(value).__name__}, "
+                    f"not {' | '.join(kind.__name__ for kind in accepted)}"
+                )
+            if name == "match_percent" and value is not None:
+                value = _clamp_percent(value)
+            values[name] = value
+        return cls(**values)
+
+    @classmethod
     def from_dict(cls, d: dict[str, Any]) -> VerifyCacheEntry:
         """Reconstruct a VerifyCacheEntry from a parsed cache mapping (flat v2 form).
 
@@ -693,26 +720,7 @@ class VerifyCacheEntry:
             else tuple(field.name for field in fields(cls))
         )
         kinds = _entry_field_types(cls)
-        values = {name: d[name] for name in names if name in d}
-        for name, value in values.items():
-            # Fast path: exact-type hit (every row a clean cache wrote).
-            # bool is an int subclass; only a bool field takes one, and the
-            # exact-type test keeps that rule (``type(True) is int`` is
-            # False). The float annotation also takes ``int`` — the one
-            # widening the exact-type test must spell out.
-            value_type = type(value)
-            accepted = kinds[name]
-            if not (value_type in accepted or (value_type is int and float in accepted)) and (
-                not isinstance(value, accepted)
-                or (isinstance(value, bool) and bool not in accepted)
-            ):
-                raise TypeError(
-                    f"verify cache field {name!r} holds {type(value).__name__}, "
-                    f"not {' | '.join(kind.__name__ for kind in kinds[name])}"
-                )
-            if name == "match_percent" and value is not None:
-                values[name] = _clamp_percent(value)
-        return cls(**values)
+        return cls._from_dict_with_schema(d, names, kinds)
 
     def result_row(self) -> dict[str, Any]:
         """Return the verdict fields in a shallow dict.
@@ -743,6 +751,9 @@ class VerifyCache:
         if not isinstance(raw_entries, dict):
             raw_entries = {}
         version = try_parse_int(d.get("version", 0)) or 0
+        names = _entry_field_names()
+        kinds = _entry_field_types(VerifyCacheEntry)
+        from_entry = VerifyCacheEntry._from_dict_with_schema
         return cls(
             version=version,
             compiler_hash=str(d.get("compiler_hash", "")),
@@ -750,7 +761,7 @@ class VerifyCache:
             headers_hash=str(d.get("headers_hash", "")),
             binary_id=str(d.get("binary_id", "")),
             entries={
-                str(k): VerifyCacheEntry.from_dict(v)
+                str(k): from_entry(v, names, kinds)
                 for k, v in raw_entries.items()
                 if isinstance(v, dict)
             },
@@ -1283,24 +1294,27 @@ def save_verify_cache(
     entries_by_va: dict[str, Any] = {}
     current_binary_id = binary_id(cfg)
     current_compiler_hash = compiler_config_hash(cfg)
-    for entry in entries:
-        va_key = f"0x{entry.va:08x}"
-        # One shared computation of every identity input (resolved flags,
-        # toolchain, defines, size, header closure, source hash) — the hit
-        # check in prepare_entries compares against these same values.
-        fp = fresh_entry_fingerprint(cfg, entry, require_same_stat=True)
-        snapshot = getattr(entry, "verify_snapshot", None)
-        snapshot_context = snapshot.get("context_hash") if isinstance(snapshot, dict) else None
-        if fp is None or not _measurement_matches_snapshot(
-            entry, fp, current_binary_id, current_compiler_hash, snapshot_context
-        ):
-            continue
-        relative_path = getattr(entry, "filepath", "")
-        if not relative_path:
-            continue
-        filepath_info[relative_path] = (fp.mtime_ns, fp.source_hash)
-        fp_by_va[va_key] = fp
-        entries_by_va[va_key] = entry
+    from rebrew.compiler.overrides import batch_override_scope
+
+    with batch_override_scope():
+        for entry in entries:
+            va_key = f"0x{entry.va:08x}"
+            # One shared computation of every identity input (resolved flags,
+            # toolchain, defines, size, header closure, source hash) — the hit
+            # check in prepare_entries compares against these same values.
+            fp = fresh_entry_fingerprint(cfg, entry, require_same_stat=True)
+            snapshot = getattr(entry, "verify_snapshot", None)
+            snapshot_context = snapshot.get("context_hash") if isinstance(snapshot, dict) else None
+            if fp is None or not _measurement_matches_snapshot(
+                entry, fp, current_binary_id, current_compiler_hash, snapshot_context
+            ):
+                continue
+            relative_path = getattr(entry, "filepath", "")
+            if not relative_path:
+                continue
+            filepath_info[relative_path] = (fp.mtime_ns, fp.source_hash)
+            fp_by_va[va_key] = fp
+            entries_by_va[va_key] = entry
 
     cache_entries: dict[str, dict[str, Any]] = {}
     for result in results:
@@ -1423,6 +1437,7 @@ def save_verify_cache(
                 if key not in cache_entries and isinstance(kept, dict):
                     cache_entries[key] = kept
 
+        nullable = _NULLABLE_FIELDS
         serialized_entries: dict[str, dict[str, Any]] = {}
         for k, raw_entry in cache_entries.items():
             row_dict: dict[str, Any] = {}
@@ -1437,25 +1452,45 @@ def save_verify_cache(
                             f"verify cache field {name!r} holds {type(val).__name__}, "
                             f"not {' | '.join(kind.__name__ for kind in allowed)}"
                         )
+                else:
+                    val = entry_defaults[name]
+                if val is None:
+                    if name in nullable:
+                        row_dict[name] = ""
+                    continue
+                if isinstance(val, str):
+                    row_dict[name] = replace_lone_surrogates(val)
+                elif type(val) in (int, float, bool):
                     row_dict[name] = val
                 else:
-                    row_dict[name] = entry_defaults[name]
-            serialized_entries[str(k)] = row_dict
-        cache_dict = {
+                    row_dict[name] = toml_document(val)
+            serialized_entries[replace_lone_surrogates(str(k))] = row_dict
+        cache_dict: dict[str, Any] = {
             "version": CACHE_VERSION,
-            "compiler_hash": current_compiler_hash,
-            "headers_hash": measured_headers_hash,
-            "target": cfg.target_name,
-            "binary_id": current_binary_id,
+            "compiler_hash": replace_lone_surrogates(current_compiler_hash),
+            "headers_hash": replace_lone_surrogates(measured_headers_hash),
+            "binary_id": replace_lone_surrogates(current_binary_id),
             "entries": serialized_entries,
         }
-        atomic_write_text(cache_path, _dump(cache_dict), encoding="utf-8")
+        if cfg.target_name is not None:
+            cache_dict["target"] = replace_lone_surrogates(str(cfg.target_name))
+        toml_text = rtoml.dumps(cache_dict)
+        atomic_write_text(cache_path, toml_text, encoding="utf-8")
         # Status uses this mtime as the full verification instant. The atomic
         # writer preserves it for identical bytes; a completed full run must
         # still advance it. A filtered run cannot refresh unmeasured rows.
         if not preserve_keys:
             cache_path.touch()
-        _invalidate_verify_cache_memo(cache_path)
+        with _VERIFY_CACHE_MEMO_LOCK:
+            _drop_memo_for(_memo_path_key(cache_path))
+        try:
+            st = cache_path.stat()
+        except OSError:
+            _invalidate_verify_cache_memo(cache_path)
+        else:
+            content_hash = hashlib.sha256(toml_text.encode("utf-8")).hexdigest()
+            _decode_nulls(cache_dict)
+            _write_verify_json(cache_path, st, cache_dict, content_hash)
 
 
 #: The --compare baseline: last good report, next to the cache (both local,

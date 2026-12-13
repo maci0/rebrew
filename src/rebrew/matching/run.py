@@ -613,9 +613,9 @@ def _run_one_stub_ga(
     # metadata TOOLCHAIN/CFLAGS → nearest rebrew-libraries.toml → project).
     # Without this a library built with another compiler was recompiled with
     # the project default and could never match (docs/TOOLCHAIN.md).
-    from rebrew.compiler.overrides import resolve_compile_overrides
+    from rebrew.compiler.overrides import resolve_compile_overrides_cached
 
-    toolchain_name, resolved_cflags = resolve_compile_overrides(
+    toolchain_name, resolved_cflags = resolve_compile_overrides_cached(
         cfg,
         filepath.parent,
         getattr(stub, "toolchain", "") or None,
