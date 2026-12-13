@@ -61,6 +61,11 @@ class TestParseStructs:
         )["S"]
         assert struct.fields[1][2] == 4
 
+    def test_nul_in_type_preserves_only_the_known_layout_prefix(self) -> None:
+        structs = parse_structs("typedef struct { int prefix; v\x00id *p; int tail; } S;")
+        assert structs["S"].fields == [("prefix", "int", 0)]
+        assert not structs["S"].complete
+
     def test_incomplete_embedded_struct_does_not_guess_later_offsets(self) -> None:
         structs = parse_structs(
             "typedef struct { int known; Missing missing; } Inner;\n"

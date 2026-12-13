@@ -324,9 +324,11 @@ def _parse_field(decl: Any, source: bytes) -> tuple[str, str] | None:
         if parsed is None:
             return None
         name, suffix = parsed
-    if not name:
+    if not name or "\x00" in name:
         return None
     spelling = " ".join(" ".join(base_parts).split()) + suffix
+    if "\x00" in spelling:
+        return None
     spelling = " ".join(spelling.split())
     if not spelling:
         spelling = "void *"
@@ -461,7 +463,7 @@ def parse_structs(
             )
         if not name:
             name = _struct_name(node, source)
-        if name:
+        if name and "\x00" not in name:
             bodies.setdefault(name, (body, 1 if packed else packing))
     if not bodies:
         return {}

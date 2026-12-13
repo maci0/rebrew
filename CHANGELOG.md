@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Stop struct layout parsing at field declarations with NUL bytes in their names or types.
+
 - **Fixed:** Preserve test selection for node IDs with spaces, report replies that exceed JSON nesting limits as schema errors, and keep forced-include fingerprints stable when unrelated files change.
 
 - **Fixed:** Coverage diagnostics escape non-UTF-8 filename bytes in log messages. Batch renames report whether each item changed files, and the library matcher runs as a standalone module.
