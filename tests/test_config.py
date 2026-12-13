@@ -2578,6 +2578,19 @@ libs = "/usr/lib"
             cfg_eb.reversed_dir, cfg_eb
         )
 
+        retained = inventory_path_for(cfg_mb.reversed_dir, cfg_mb)
+        retained.parent.mkdir(parents=True)
+        retained.touch()
+        (root / "rebrew-project.toml").write_text(
+            shared_toml.replace(
+                'bin_dir = "bin/eboard"', 'bin_dir = "bin/eboard"\ninventory_file = "override.json"'
+            ),
+            encoding="utf-8",
+        )
+        cfg_mb = load_config(root, target="mainboard")
+        assert not cfg_mb.shared_reversed_dir
+        assert inventory_path_for(cfg_mb.reversed_dir, cfg_mb) == retained
+
 
 class TestConfigEnvironmentAndSecurity:
     BASE_TOML = """\

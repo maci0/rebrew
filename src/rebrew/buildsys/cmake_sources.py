@@ -105,7 +105,12 @@ def main(
                 "written": None if dry_run else str(output),
                 "files": rels,
                 "external_libs": external,
-                "excluded": [p.relative_to(cfg.root).as_posix() for p in foreign],
+                "excluded": [
+                    child
+                    if (child := posix_child(os.fspath(p), root_str)) is not None
+                    else p.relative_to(cfg.root).as_posix()
+                    for p in foreign
+                ],
             }
         )
     elif not dry_run:

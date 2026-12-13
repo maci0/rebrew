@@ -29,8 +29,7 @@ import contextlib
 import re
 import threading
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
-from typing import Any, Literal, cast, get_args
+from typing import Any, Literal, cast, get_args, override
 lazy import json
 lazy import logging
 lazy import math
@@ -43,6 +42,7 @@ lazy import time
 lazy import tomllib
 lazy import uuid
 lazy from collections.abc import Callable, Generator, Iterable, Mapping
+lazy from dataclasses import replace
 lazy from pathlib import Path, PurePosixPath, PureWindowsPath
 lazy from types import MappingProxyType
 
@@ -210,20 +210,53 @@ def withdrawn_refusal(spec: ToolchainSpec) -> CompilerNotOffered | None:
     )
 
 
-@dataclass(slots=True)
 class RunResult:
     """Outcome of a toolchain invocation."""
 
+    __hash__ = None  # mutable result object, matches @dataclass(slots=True)
     returncode: int
     stdout: str
     stderr: str
-    backend: str  # Selected container frontend, "unshare", or plugin "native".
-    image_id: str = ""  # The runtime reported this digest for the container that ran.
+    backend: str
+    image_id: str = ""
+
+    def __init__(
+        self,
+        returncode: int,
+        stdout: str,
+        stderr: str,
+        backend: str,
+        image_id: str = "",
+    ) -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.backend = backend
+        self.image_id = image_id
 
     @property
     def ok(self) -> bool:
         """True when the run exited 0."""
         return self.returncode == 0
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, RunResult):
+            return NotImplemented
+        return (
+            self.returncode == other.returncode
+            and self.stdout == other.stdout
+            and self.stderr == other.stderr
+            and self.backend == other.backend
+            and self.image_id == other.image_id
+        )
+
+    @override
+    def __repr__(self) -> str:
+        return (
+            f"RunResult(returncode={self.returncode!r}, stdout={self.stdout!r}, "
+            f"stderr={self.stderr!r}, backend={self.backend!r}, image_id={self.image_id!r})"
+        )
 
 
 def require_toolchains_repo() -> Path:
@@ -486,6 +519,72 @@ def _assemble_toolchain_registry() -> tuple[dict[str, ToolchainSpec], dict[str, 
     return registry, origins
 
 
+class _LazyRegistryProxy[V]:
+    """Defer :func:`build_toolchain_registry` until the first registry read.
+
+    Once materialized, :func:`_publish_registry` rebinds the module globals
+    ``TOOLCHAINS`` / ``TOOLCHAIN_ORIGINS`` directly to the frozen
+    ``MappingProxyType`` and populates ``_backing`` so callers that captured a
+    reference before initialization also hit the published map.
+    """
+
+    __slots__ = ("_attr", "_backing")
+    __hash__ = None  # mapping proxy, unhashable like MappingProxyType
+
+    def __init__(self, attr: str) -> None:
+        self._attr = attr
+        self._backing: Mapping[str, V] | None = None
+
+    def _resolve(self) -> Mapping[str, V]:
+        backing = self._backing
+        if backing is not None:
+            return backing
+        _ensure_registry_loaded()
+        resolved = cast("Mapping[str, V]", globals()[self._attr])
+        self._backing = resolved
+        return resolved
+
+    def __getitem__(self, key: str) -> V:
+        return self._resolve()[key]
+
+    def __iter__(self) -> Any:
+        return iter(self._resolve())
+
+    def __len__(self) -> int:
+        return len(self._resolve())
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._resolve()
+
+    def __bool__(self) -> bool:
+        return bool(self._resolve())
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return self._resolve() == other
+
+    @override
+    def __repr__(self) -> str:
+        return repr(self._resolve())
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._resolve().get(key, default)
+
+    def keys(self) -> Any:
+        return self._resolve().keys()
+
+    def values(self) -> Any:
+        return self._resolve().values()
+
+    def items(self) -> Any:
+        return self._resolve().items()
+
+
+_LAZY_TOOLCHAINS_PROXY: _LazyRegistryProxy[ToolchainSpec] = _LazyRegistryProxy("TOOLCHAINS")
+_LAZY_ORIGINS_PROXY: _LazyRegistryProxy[str] = _LazyRegistryProxy("TOOLCHAIN_ORIGINS")
+_REGISTRY_INITIALIZED = False
+
+
 def _publish_registry(registry: dict[str, ToolchainSpec], origins: dict[str, str]) -> None:
     """Rebind :data:`TOOLCHAINS` and :data:`TOOLCHAIN_ORIGINS` to a new generation.
 
@@ -497,9 +596,24 @@ def _publish_registry(registry: dict[str, ToolchainSpec], origins: dict[str, str
 
     Callers must hold :data:`_TOOLCHAIN_REGISTRY_LOCK`.
     """
-    global TOOLCHAINS, TOOLCHAIN_ORIGINS
-    TOOLCHAINS = MappingProxyType(registry)
-    TOOLCHAIN_ORIGINS = MappingProxyType(origins)
+    global TOOLCHAINS, TOOLCHAIN_ORIGINS, _REGISTRY_INITIALIZED
+    frozen_tc = MappingProxyType(registry)
+    frozen_orig = MappingProxyType(origins)
+    TOOLCHAINS = frozen_tc
+    TOOLCHAIN_ORIGINS = frozen_orig
+    _LAZY_TOOLCHAINS_PROXY._backing = frozen_tc
+    _LAZY_ORIGINS_PROXY._backing = frozen_orig
+    _REGISTRY_INITIALIZED = True
+
+
+def _ensure_registry_loaded() -> None:
+    """Materialize :data:`TOOLCHAINS` and :data:`TOOLCHAIN_ORIGINS` once on demand."""
+    if _REGISTRY_INITIALIZED:
+        return
+    registry, origins = _assemble_toolchain_registry()
+    with _TOOLCHAIN_REGISTRY_LOCK:
+        if not _REGISTRY_INITIALIZED:
+            _publish_registry(registry, origins)
 
 
 def registry_snapshot() -> tuple[Mapping[str, ToolchainSpec], Mapping[str, str]]:
@@ -509,6 +623,7 @@ def registry_snapshot() -> tuple[Mapping[str, ToolchainSpec], Mapping[str, str]]
     ``toolchain list`` row) must not read the two names separately: a refresh
     landing between the reads would mix generations.
     """
+    _ensure_registry_loaded()
     with _TOOLCHAIN_REGISTRY_LOCK:
         return TOOLCHAINS, TOOLCHAIN_ORIGINS
 
@@ -531,13 +646,16 @@ def build_toolchain_registry() -> Mapping[str, ToolchainSpec]:
 
 
 #: The canonical toolchain registry.  Profiles in rebrew.config map to these by
-#: name; ``rebrew toolchain list`` shows them.  Built from
+#: name; ``rebrew toolchain list`` shows them.  Built lazily on first access via
 #: :func:`build_toolchain_registry` so entry-point providers and the
 #: project-level TOML overlay extend it without touching host source.
 #: Read it through the module (``toolchain.TOOLCHAINS``) or
 #: :func:`registry_snapshot`, never a module-level ``from ... import``, which
 #: would pin one generation for the life of the importing module.
-TOOLCHAINS: Mapping[str, ToolchainSpec] = build_toolchain_registry()
+TOOLCHAINS: Mapping[str, ToolchainSpec] = cast(
+    "Mapping[str, ToolchainSpec]", _LAZY_TOOLCHAINS_PROXY
+)
+globals()["TOOLCHAIN_ORIGINS"] = _LAZY_ORIGINS_PROXY
 
 
 def refresh_toolchain_registry() -> Mapping[str, ToolchainSpec]:
@@ -1022,14 +1140,46 @@ def unshare_image_id(image: str) -> str:
     reaches the next compile, and its answer is recorded. When the runtime
     cannot answer (Docker stopped or absent), a tag whose admitted image is
     already exported to the unshare cache is answered from that record.
+    Inside :func:`batch_image_admission` or a live :data:`SESSIONS_ENV`
+    session, each tag is admitted once and reused without per-file
+    ``docker image inspect`` subprocesses.
     """
-    from rebrew.compiler.unshare import record_image_tag, recorded_image_id
+    from rebrew.compiler.unshare import (
+        SESSIONS_ENV,
+        admit_image_in_session,
+        record_image_tag,
+        recorded_image_id,
+    )
+
+    batch_map = _BATCH_ADMITTED_DIGESTS.get()
+    batch_key = ("unshare", image)
+    if batch_map is not None:
+        with _DOCKER_MEMO_LOCK:
+            batch_hit = batch_map.get(batch_key)
+        if batch_hit:
+            valid = image_content_id(batch_hit)
+            if valid:
+                return valid
+
+    address = os.environ.get(SESSIONS_ENV, "")
+    if address:
+        session_digest = admit_image_in_session(address, image)
+        if session_digest:
+            valid = image_content_id(session_digest)
+            if valid:
+                if batch_map is not None:
+                    with _DOCKER_MEMO_LOCK:
+                        batch_map.setdefault(batch_key, valid)
+                return valid
 
     digest = cached_image_digest(image, refresh=True)
     if not digest:
         return recorded_image_id(image)
     if recorded_image_id(image) != digest:
         record_image_tag(image, digest)
+    if batch_map is not None:
+        with _DOCKER_MEMO_LOCK:
+            batch_map.setdefault(batch_key, digest)
     return digest
 
 
@@ -1410,10 +1560,16 @@ def _restore_image(tag: str, backup: str) -> str:
 #: swap in parallel. On Windows ``msvcrt.locking`` raises after a short
 #: retry instead of waiting for a peer thread, so the thread lock carries
 #: same-process waiters (see :func:`rebrew.utils.file_lock`).
-@dataclass(slots=True)
 class _SwapLock:
-    lock: threading.Lock
-    count: int = 0
+    __slots__ = ("count", "lock")
+
+    def __init__(self, lock: threading.Lock, count: int = 0) -> None:
+        self.lock = lock
+        self.count = count
+
+    def acquire_ref(self) -> int:
+        self.count += 1
+        return self.count
 
 
 _SWAP_LOCKS: dict[str, _SwapLock] = {}
@@ -2034,21 +2190,52 @@ def run_compiler_container(
         )
 
 
-@dataclass(frozen=True, slots=True)
 class _ToolchainRun:
     """Prepared inputs shared by the compiler execution adapters."""
 
-    spec: ToolchainSpec
-    args: list[str]
-    workdir: Path
-    timeout: int
-    mounts: list[tuple[str, str]]
-    image_id: str | None
-    execution_backend: str | None
-    project_cwd: Path | None
-    capture_image: bool
-    session: list[str] | None
-    project_root: Path | None = None
+    __slots__ = (
+        "args",
+        "capture_image",
+        "execution_backend",
+        "image_id",
+        "mounts",
+        "project_cwd",
+        "project_root",
+        "session",
+        "spec",
+        "timeout",
+        "workdir",
+    )
+
+    def __init__(
+        self,
+        spec: ToolchainSpec,
+        args: list[str],
+        workdir: Path,
+        timeout: int,
+        mounts: list[tuple[str, str]],
+        image_id: str | None,
+        execution_backend: str | None,
+        project_cwd: Path | None,
+        capture_image: bool,
+        session: list[str] | None,
+        project_root: Path | None = None,
+    ) -> None:
+        self.spec = spec
+        self.args = args
+        self.workdir = workdir
+        self.timeout = timeout
+        self.mounts = mounts
+        self.image_id = image_id
+        self.execution_backend = execution_backend
+        self.project_cwd = project_cwd
+        self.capture_image = capture_image
+        self.session = session
+        self.project_root = project_root
+
+    @override
+    def __repr__(self) -> str:
+        return f"_ToolchainRun(spec={self.spec.name!r}, workdir={self.workdir!r})"
 
 
 def image_runner_override(spec: ToolchainSpec) -> str:

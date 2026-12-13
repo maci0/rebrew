@@ -2889,6 +2889,201 @@ def _fast_todo_json(
     return True
 
 
+def _fast_walk_up_project_root(start: Any) -> Any:
+    """Walk up from *start* to the nearest directory containing ``rebrew-project.toml``."""
+    cur = start.resolve()
+    while True:
+        if (cur / "rebrew-project.toml").is_file():
+            return cur
+        parent = cur.parent
+        if parent == cur:
+            return None
+        cur = parent
+
+
+def _fast_rewrite_cl_args(args: list[str], cwd_str: str) -> list[str] | None:
+    """Translate POSIX host paths to Wine ``Z:\\`` paths for MSVC ``cl`` without importing ``cmake_tc``.
+
+    Returns ``None`` if any argument uses a response file (``@``) or a source-file
+    glob pattern so the caller falls back to ``cmake_tc.driver_main``.
+    """
+    out: list[str] = []
+    for arg in args:
+        if arg.startswith("@"):
+            return None
+        if ("*" in arg or "?" in arg) and arg.lower().endswith((".c", ".cpp", ".cc", ".cxx")):
+            return None
+        if arg.startswith("/I") and len(arg) > 2:
+            d = arg[2:]
+            out.append("/IZ:" + d.replace("/", "\\") if d.startswith("/") else arg)
+            continue
+        if arg.startswith("/Fo"):
+            p = arg[3:]
+            p_low = p.lower()
+            if ".obj" in p_low:
+                if p.startswith("/"):
+                    p = "Z:" + p.replace("/", "\\")
+                elif p_low.endswith(".obj"):
+                    p = "Z:" + f"{cwd_str}/{p}".replace("/", "\\")
+            out.append("/Fo" + p)
+            continue
+        if arg.startswith("/Fd"):
+            p = arg[3:]
+            if p.startswith("/"):
+                p = "Z:" + p.replace("/", "\\")
+            elif p and p != "-":
+                p = "Z:" + f"{cwd_str}/{p}".replace("/", "\\")
+            out.append("/Fd" + p)
+            continue
+        if arg.startswith("/Fe"):
+            p = arg[3:]
+            out.append("/FeZ:" + p.replace("/", "\\") if p.startswith("/") else arg)
+            continue
+        if arg.startswith("/Fp"):
+            p = arg[3:]
+            out.append("/FpZ:" + p.replace("/", "\\") if p.startswith("/") else arg)
+            continue
+        if arg.startswith("/") and len(arg) > 1 and "/" in arg[1:]:
+            out.append("Z:" + arg.replace("/", "\\"))
+            continue
+        out.append(arg)
+    return out
+
+
+def _fast_driver_error_exit(msg: str) -> bool:
+    """Emit a plain ``error: <msg>`` on stderr and exit 2 when color is off; else return False."""
+    try:
+        is_tty = sys.stderr.isatty()
+    except OSError:
+        is_tty = False
+    if is_tty or os.environ.get("FORCE_COLOR"):
+        return False
+    sys.stderr.write(f"error: {msg}\n")
+    sys.stderr.flush()
+    sys.exit(2)
+
+
+def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
+    """Zero-Typer fast path for ``rebrew build driver <cl|link|lib> -- <args>``.
+
+    Avoids importing ``typer``, ``rebrew.cli``, ``rich``, and ``cmake_tc`` on the
+    hot CMake/Ninja ``unshare`` ``cl`` path and on missing-project-root errors.
+    Falls back to ``cmake_tc.driver_main`` for Docker/Podman, response files,
+    non-MSVC families, ``SOURCE_DATE_EPOCH``, or any error requiring formatted
+    diagnostics.
+    """
+    from pathlib import Path, PurePosixPath
+
+    cwd_path = Path.cwd()
+    root_path = _fast_walk_up_project_root(cwd_path)
+    if root_path is None:
+        return _fast_driver_error_exit(
+            "rebrew build driver: no rebrew-project.toml found above the cwd — run "
+            "CMake from inside the project (build dir under the project root)"
+        )
+
+    if mode_str != "cl" or os.environ.get("SOURCE_DATE_EPOCH"):
+        return False
+
+    argv: list[str] = []
+    pinned: str | None = None
+    for a in tool_args:
+        if a.startswith(("/REBREW_TOOLCHAIN:", "-REBREW_TOOLCHAIN:")):
+            pinned = a.split(":", 1)[1]
+        else:
+            argv.append(a)
+
+    rewritten = _fast_rewrite_cl_args(argv, str(cwd_path))
+    if rewritten is None:
+        return False
+
+    import tomllib
+
+    try:
+        with (root_path / "rebrew-project.toml").open("rb") as handle:
+            project = tomllib.load(handle)
+    except OSError, tomllib.TOMLDecodeError:
+        return False
+
+    compiler_sec = project.get("compiler", {})
+    if not isinstance(compiler_sec, dict) or compiler_sec.get("execution_backend") != "unshare":
+        return False
+
+    name = pinned or os.environ.get("REBREW_TOOLCHAIN", "").strip()
+    if not name:
+        raw_profile = compiler_sec.get("profile")
+        name = (
+            raw_profile.strip()
+            if isinstance(raw_profile, str) and raw_profile.strip()
+            else "msvc-6.0"
+        )
+
+    tc_mod = _import_mod("rebrew.compiler.toolchain")
+    spec = tc_mod.TOOLCHAINS.get(name)
+    if (
+        spec is None
+        or spec.withdrawn
+        or spec.runtime == "host"
+        or spec.family == "borland"
+        or not spec.image
+        or not spec.tool_root
+    ):
+        return False
+
+    from dataclasses import replace as dc_replace
+
+    unshare_mod = _import_mod("rebrew.compiler.unshare")
+    wine = tc_mod.image_uses_wine(spec)
+    tool = (PurePosixPath(spec.tool_root) / "CL.EXE").as_posix()
+    if wine:
+        entrypoint = "/usr/bin/wine"
+        base_cmd = [tool]
+        session: list[str] | None = ["/usr/bin/wineserver", "-p"]
+    else:
+        entrypoint = "/bin/sh"
+        base_cmd = ["-c", 'exec "${REBREW_PE_RUNNER:-wibo}" "$@"', "sh", tool]
+        session = (
+            ["/bin/true"]
+            if (os.environ.get(unshare_mod.SESSIONS_ENV) or unshare_mod.in_warm_session_scope())
+            else None
+        )
+
+    command = [*base_cmd, *rewritten]
+
+    def _run_unshare(image_id: str | None = None) -> int:
+        res = tc_mod.run_toolchain(
+            dc_replace(spec, image_entrypoint=entrypoint),
+            command,
+            workdir=root_path,
+            project_cwd=cwd_path,
+            image_id=image_id or tc_mod.unshare_image_id(spec.image),
+            execution_backend="unshare",
+            timeout=3600,
+            session=session,
+        )
+        sys.stdout.write((res.stdout + res.stderr).replace("\r", ""))
+        sys.stdout.flush()
+        return int(res.returncode)
+
+    errors_mod = _import_mod("rebrew.errors")
+    try:
+        if wine:
+            cmake_cache_mod = _import_mod("rebrew.buildsys.cmake_cache")
+            rc = cmake_cache_mod.run_cached_cl(
+                root_path,
+                spec,
+                argv,
+                lambda image: _run_unshare(image if image else None),
+            )
+        else:
+            rc = _run_unshare()
+    except (errors_mod.ConfigError, tc_mod.ToolchainError) as exc:
+        return _fast_driver_error_exit(str(exc))
+    except Exception:
+        return False
+    sys.exit(rc)
+
+
 def _fast_target_value(rest: list[str], i: int) -> tuple[str, int] | None:
     """``--target`` value at *rest[i]* (separate or ``=`` form), else ``None``.
 
@@ -3149,6 +3344,9 @@ def _fast_dispatch(argv: list[str]) -> bool:
             return False
         else:
             tool_args = tail
+
+        if _fast_build_driver(mode_str, tool_args):
+            return True
 
         def _run_build_driver() -> None:
             cmake_tc_mod = _import_mod("rebrew.buildsys.cmake_tc")

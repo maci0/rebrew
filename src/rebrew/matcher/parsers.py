@@ -18,6 +18,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 lazy import bisect
+lazy import io
 lazy import warnings
 lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import Path
@@ -641,6 +642,19 @@ def _list_coff_symbols(obj_path: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _elf_section_key(section: Any) -> tuple[str, int]:
+    """Identify a section by its location, including same-named COMDAT sections."""
+    return section.name, getattr(section, "file_offset", 0)
+
+
+def _elf_thumb_symbol(symbol: Any) -> bool:
+    return bool(getattr(symbol, "type", -1) == lief.ELF.Symbol.TYPE.FUNC and symbol.value & 1)
+
+
+def _elf_symbol_offset(symbol: Any, is_arm: bool) -> int:
+    return symbol.value & ~1 if is_arm and _elf_thumb_symbol(symbol) else symbol.value
+
+
 @dataclass(slots=True)
 class _ElfSectionData:
     """Plain-Python snapshot of one ELF section (retains no LIEF C++ handles)."""
@@ -648,8 +662,8 @@ class _ElfSectionData:
     content: bytes
     func_offsets: tuple[int, ...]
     reloc_addrs: tuple[int, ...]
-    #: Per-relocation tuple: (address, name, rtype, addend, width, local_sym_value).
-    reloc_items: tuple[tuple[int, str, int, int, int, int | None], ...]
+    #: Per-relocation tuple: (address, name, type, addend, width, local value, Thumb).
+    reloc_items: tuple[tuple[int, str, int, int, int, int | None, bool], ...]
 
 
 @dataclass(slots=True)
@@ -661,9 +675,9 @@ class _ParsedElf:
     machine_type: Any
     big_endian: bool
     is_rela: bool
-    sections: dict[str, _ElfSectionData]
-    #: symbol name -> (section_name, raw_value, size)
-    sym_lookup: dict[str, tuple[str, int, int]]
+    sections: dict[tuple[str, int], _ElfSectionData]
+    #: symbol name -> (section identity, normalized value, size)
+    sym_lookup: dict[str, tuple[tuple[str, int], int, int]]
 
 
 _ELF_MEMO_MAX = 8
@@ -687,7 +701,7 @@ def _peek_parsed_elf(path_str: str) -> _ParsedElf | None:
             if _ELF_MEMO.get(path_str) is entry:
                 del _ELF_MEMO[path_str]
         return None
-    if _is_racy_stat(st.st_mtime_ns):
+    if entry.data is not None or _is_racy_stat(max(st.st_mtime_ns, st.st_ctime_ns)):
         try:
             current_bytes = Path(path_str).read_bytes()
         except OSError:
@@ -699,7 +713,7 @@ def _peek_parsed_elf(path_str: str) -> _ParsedElf | None:
             return None
     with _ELF_MEMO_LOCK:
         peer = _ELF_MEMO.get(path_str)
-        if peer is entry or (peer is not None and peer.stat_key == entry.stat_key):
+        if peer is entry:
             _ELF_MEMO.move_to_end(path_str)
             return peer
     return entry
@@ -716,30 +730,32 @@ def _build_parsed_elf(
     big_endian = getattr(elf.header, "identity_data", None) == lief.ELF.Header.ELF_DATA.MSB
     is_rela = _elf_section_is_rela(elf)
 
-    sym_lookup: dict[str, tuple[str, int, int]] = {}
-    sec_contents: dict[str, bytes] = {}
-    sec_func_offsets: dict[str, list[int]] = {}
+    sym_lookup: dict[str, tuple[tuple[str, int], int, int]] = {}
+    sec_contents: dict[tuple[str, int], bytes] = {}
+    sec_func_offsets: dict[tuple[str, int], list[int]] = {}
 
     for sym in elf.symbols:
         section = getattr(sym, "section", None)
         if section is None:
             continue
-        sec_name = section.name
+        sec_name = _elf_section_key(section)
         if sec_name not in sec_contents:
             sec_contents[sec_name] = bytes(section.content)
         sym_name = sym.name
+        off = _elf_symbol_offset(sym, is_arm)
         if sym_name and sym_name not in sym_lookup:
-            sym_lookup[sym_name] = (sec_name, sym.value, sym.size)
+            sym_lookup[sym_name] = (sec_name, off, sym.size)
         if sym.type == lief.ELF.Symbol.TYPE.FUNC or sym.binding != lief.ELF.Symbol.BINDING.LOCAL:
-            off = (sym.value & ~1) if is_arm else sym.value
             sec_func_offsets.setdefault(sec_name, []).append(off)
 
-    sec_relocs_raw: dict[str, list[tuple[int, str, int, int, int, int | None]]] = {}
+    sec_relocs_raw: dict[
+        tuple[str, int], list[tuple[int, str, int, int, int, int | None, bool]]
+    ] = {}
     for reloc in elf.relocations:
         rsec = getattr(reloc, "section", None)
         if rsec is None:
             continue
-        sec_name = rsec.name
+        sec_name = _elf_section_key(rsec)
         name = _extract_reloc_name(reloc)
         bits = try_parse_int(getattr(reloc, "size", 32))
         width = (bits // 8) if bits is not None and bits > 0 else 0
@@ -754,7 +770,7 @@ def _build_parsed_elf(
                 if sym is not None
                 and sym.type == lief.ELF.Symbol.TYPE.SECTION
                 and sym_section is not None
-                and sym_section.name == sec_name
+                and _elf_section_key(sym_section) == sec_name
                 else None
             )
         elif machine in (
@@ -772,15 +788,26 @@ def _build_parsed_elf(
         else:
             rtype = 0
             local_sym_val = None
+        if is_arm:
+            width = {5: 2, 8: 1}.get(rtype, 0)
         sec_relocs_raw.setdefault(sec_name, []).append(
-            (reloc.address, name, rtype, getattr(reloc, "addend", 0), width, local_sym_val)
+            (
+                reloc.address,
+                name,
+                rtype,
+                getattr(reloc, "addend", 0),
+                width,
+                local_sym_val,
+                is_arm and _elf_thumb_symbol(reloc.symbol),
+            )
         )
 
-    sections: dict[str, _ElfSectionData] = {}
+    sections: dict[tuple[str, int], _ElfSectionData] = {}
     for sec_name, content in sec_contents.items():
         offsets = tuple(sorted(sec_func_offsets.get(sec_name, ())))
         relocs = sec_relocs_raw.get(sec_name, [])
-        relocs.sort(key=lambda item: item[0])
+        if machine != lief.ELF.ARCH.MIPS:
+            relocs.sort(key=lambda item: item[0])
         sections[sec_name] = _ElfSectionData(
             content=content,
             func_offsets=offsets,
@@ -810,14 +837,12 @@ def _extract_from_parsed_elf(
     if hit is None:
         return None, None, []
 
-    sec_name, raw_value, sym_size = hit
+    sec_name, func_start, sym_size = hit
     sec = parsed.sections.get(sec_name)
     if sec is None:
         return None, None, []
 
     machine = parsed.machine_type
-    is_arm = machine == lief.ELF.ARCH.ARM
-    func_start = (raw_value & ~1) if is_arm else raw_value
     if sym_size > 0:
         func_end = func_start + sym_size
     else:
@@ -829,13 +854,14 @@ def _extract_from_parsed_elf(
 
     reloc_offsets: dict[int, str] = {}
     records: list[CoffRelocRecord] = []
-    idx = bisect.bisect_left(sec.reloc_addrs, func_start)
-    reloc_items = sec.reloc_items
-    n_relocs = len(reloc_items)
-    while idx < n_relocs:
-        addr, name, rtype, addend, width, local_sym_val = reloc_items[idx]
-        if addr >= func_end:
-            break
+    if machine == lief.ELF.ARCH.MIPS:
+        # HI16/LO16 pairs follow the relocation table, independent of address.
+        items = (item for item in sec.reloc_items if func_start <= item[0] < func_end)
+    else:
+        start_idx = bisect.bisect_left(sec.reloc_addrs, func_start)
+        end_idx = bisect.bisect_left(sec.reloc_addrs, func_end)
+        items = iter(sec.reloc_items[start_idx:end_idx])
+    for addr, name, rtype, addend, width, local_sym_val, thumb in items:
         offset = addr - func_start
         reloc_offsets[offset] = name
         if machine == lief.ELF.ARCH.PPC and parsed.big_endian:
@@ -849,7 +875,18 @@ def _extract_from_parsed_elf(
         elif machine == lief.ELF.ARCH.M68K:
             records.append(CoffRelocRecord(offset, rtype, name, "elf-m68k", width=width))
         elif machine == lief.ELF.ARCH.ARM:
-            records.append(CoffRelocRecord(offset, rtype, name, "elf-arm"))
+            records.append(
+                CoffRelocRecord(
+                    offset,
+                    rtype,
+                    name,
+                    "elf-armeb" if parsed.big_endian else "elf-arm",
+                    addend,
+                    addend_explicit=parsed.is_rela,
+                    width=width,
+                    thumb=thumb,
+                )
+            )
         elif machine == lief.ELF.ARCH.MIPS:
             fmt = "elf-mips" if parsed.big_endian else "elf-mipsel"
             local = (local_sym_val - func_start) if local_sym_val is not None else None
@@ -864,7 +901,6 @@ def _extract_from_parsed_elf(
                     local_offset=local,
                 )
             )
-        idx += 1
 
     return code, reloc_offsets, records
 
@@ -878,12 +914,12 @@ def _parse_elf_cached(
     try:
         st = os.stat(path_str)  # ruff: ignore[os-stat] -- hot-path stat without Path churn
         stat_key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
-        if _is_racy_stat(st.st_mtime_ns):
+        if _is_racy_stat(max(st.st_mtime_ns, st.st_ctime_ns)):
             raw_data = Path(path_str).read_bytes()
     except OSError:
         stat_key = None
 
-    elf = lief.ELF.parse(path_str)
+    elf = lief.ELF.parse(io.BytesIO(raw_data) if raw_data is not None else path_str)
     if elf is None:
         return None, None, []
     if elf.header.machine_type == lief.ELF.ARCH.XTENSA:
@@ -896,6 +932,7 @@ def _parse_elf_cached(
     if stat_key is not None:
         with _ELF_MEMO_LOCK:
             try:
+                current_bytes = Path(path_str).read_bytes() if raw_data is not None else None
                 st_now = os.stat(path_str)  # ruff: ignore[os-stat] -- publish guard
                 live_key = (
                     st_now.st_mtime_ns,
@@ -905,9 +942,9 @@ def _parse_elf_cached(
                 )
             except OSError:
                 live_key = None
-            if live_key == stat_key:
+            if live_key == stat_key and current_bytes == raw_data:
                 existing = _ELF_MEMO.get(path_str)
-                if existing is None or existing.stat_key != stat_key:
+                if existing is None or existing.stat_key != stat_key or existing.data != raw_data:
                     _ELF_MEMO[path_str] = parsed
                 _ELF_MEMO.move_to_end(path_str)
                 while len(_ELF_MEMO) > _ELF_MEMO_MAX:
@@ -953,22 +990,20 @@ def _parse_elf_symbol_bytes(
         return None, None
 
     content = bytes(section.content)
-    func_start = target_sym.value
-
     is_arm = elf.header.machine_type == lief.ELF.ARCH.ARM
-    if is_arm:
-        func_start &= ~1  # Thumb symbols use bit zero as the instruction-set marker.
+    func_start = _elf_symbol_offset(target_sym, is_arm)
+    section_key = _elf_section_key(section)
 
     # Determine function size from symbol's size attribute or next symbol
     if target_sym.size > 0:
         func_end = func_start + target_sym.size
     else:
         sec_offsets = sorted(
-            (sym.value & ~1) if is_arm else sym.value
+            _elf_symbol_offset(sym, is_arm)
             for sym in elf.symbols
             if hasattr(sym, "section")
             and sym.section is not None
-            and sym.section.name == section.name
+            and _elf_section_key(sym.section) == section_key
             and (
                 sym.type == lief.ELF.Symbol.TYPE.FUNC
                 or sym.binding != lief.ELF.Symbol.BINDING.LOCAL
@@ -987,7 +1022,9 @@ def _parse_elf_symbol_bytes(
     section_relocs = (
         r
         for r in elf.relocations
-        if hasattr(r, "section") and r.section is not None and r.section.name == section.name
+        if hasattr(r, "section")
+        and r.section is not None
+        and _elf_section_key(r.section) == section_key
     )
     reloc_offsets = {}
     for reloc in section_relocs:
@@ -1040,7 +1077,18 @@ def _parse_elf_symbol_bytes(
                 if hasattr(reloc, "r_info")
                 else int(reloc.type) & 0xFF
             )
-            records.append(CoffRelocRecord(offset, rtype, name, "elf-arm"))
+            records.append(
+                CoffRelocRecord(
+                    offset,
+                    rtype,
+                    name,
+                    "elf-armeb" if big_endian else "elf-arm",
+                    getattr(reloc, "addend", 0),
+                    addend_explicit=_elf_section_is_rela(elf),
+                    width={5: 2, 8: 1}.get(rtype, 0),
+                    thumb=_elf_thumb_symbol(reloc.symbol),
+                )
+            )
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.MIPS:
             fmt = "elf-mips" if big_endian else "elf-mipsel"
             # A call to a static function names the section symbol, so its
@@ -1052,7 +1100,7 @@ def _parse_elf_symbol_bytes(
                 if sym is not None
                 and sym.type == lief.ELF.Symbol.TYPE.SECTION
                 and sym_section is not None
-                and sym_section.name == section.name
+                and _elf_section_key(sym_section) == section_key
                 else None
             )
             # MIPS ELF objects are commonly REL (addend in the slot, LIEF

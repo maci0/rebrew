@@ -353,6 +353,9 @@ def _import_lib_symbols_from_image_batch(dll_stems: list[str]) -> set[str]:
     return set(r.stdout.split())
 
 
+_HEX_BYTE: tuple[str, ...] = tuple(f"0x{b:02x}" for b in range(256))
+
+
 def _imp_by_api_name(lib_symbols: set[str]) -> dict[str, str]:
     """Map undecorated API name → lexicographically first matching ``__imp_`` thunk.
 
@@ -362,27 +365,24 @@ def _imp_by_api_name(lib_symbols: set[str]) -> dict[str, str]:
     """
     imp = "__imp_"
     best: dict[str, str] = {}
+    best_get = best.get
     for sym in lib_symbols:
         if not sym.startswith(imp):
             continue
-        decorated = sym[len(imp) :]
-        names: set[str] = set()
-        # Stdcall ``_Name@N`` (and ``_Name@@N``, which the head ``_Name@`` also hits).
-        if decorated.startswith("_"):
+        decorated = sym[6:]
+        # Stdcall ``_Name@N`` / Fastcall ``@Name@N`` (and ``_Name@@N``).
+        if decorated.startswith(("_", "@")):
             at = decorated.find("@", 1)
             if at > 1:
-                names.add(decorated[1:at])
+                api = decorated[1:at]
+                prev = best_get(api)
+                if prev is None or sym < prev:
+                    best[api] = sym
         # Vectorcall ``Name@@N``.
         dd = decorated.find("@@")
         if dd > 0:
-            names.add(decorated[:dd])
-        # Fastcall ``@Name@N``.
-        if decorated.startswith("@"):
-            at = decorated.find("@", 1)
-            if at > 1:
-                names.add(decorated[1:at])
-        for api in names:
-            prev = best.get(api)
+            api = decorated[:dd]
+            prev = best_get(api)
             if prev is None or sym < prev:
                 best[api] = sym
     return best
@@ -563,9 +563,10 @@ def gen_data_restore(
         address_comment(target_module_name, image_base + data_va + raw_start, syntax=syntax),
         f"unsigned char g_data_restore_gap[0x{len(blob):x}] = {{",
     ]
+    hex_lookup = _HEX_BYTE.__getitem__
+    lines_append = lines.append
     for i in range(0, len(blob), 16):
-        chunk = blob[i : i + 16]
-        lines.append("\t" + ",".join(f"0x{b:02x}" for b in chunk) + ",")
+        lines_append("\t" + ",".join(map(hex_lookup, blob[i : i + 16])) + ",")
     lines.append("};")
     lines.append("#pragma pack(pop)")
     return "\n".join(lines) + "\n"

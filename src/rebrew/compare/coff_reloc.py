@@ -167,6 +167,20 @@ _RELOC_TABLES: dict[str, dict[int, str]] = {
     },
 }
 _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
+_RELOC_TABLES["elf-armeb"] = _RELOC_TABLES["elf-arm"]
+
+_ARM_FORMATS = frozenset({"elf-arm", "elf-armeb"})
+_ARM_MOV_FIELDS = {
+    43: 0x000F0FFF,
+    44: 0x000F0FFF,
+    45: 0x000F0FFF,
+    46: 0x000F0FFF,
+    47: 0x70FF040F,
+    48: 0x70FF040F,
+    49: 0x70FF040F,
+    50: 0x70FF040F,
+}
+
 
 # Addend-slot byte order per table. COFF/i386 is little-endian; the MIPS and
 # PowerPC ELF objects are big-endian (IDO/N64 default, see
@@ -176,6 +190,7 @@ _RELOC_BYTE_ORDER: dict[str, str] = {
     "coff-i386": "little",
     "elf-i386": "little",
     "elf-arm": "little",
+    "elf-armeb": "big",
     "elf-mips": "big",
     "elf-mipsel": "little",
     "elf-ppc": "big",
@@ -222,11 +237,12 @@ class CoffRelocRecord:
     #: Slot width in bytes when the format carries narrower-than-pointer
     #: fixups (ELF reloc.size); 0 means the consumer's default width.
     width: int = 0
+    thumb: bool = False  # The relocation names an ELF Thumb function.
 
 
 def object_relocation_digest(records: Sequence[CoffRelocRecord]) -> str:
-    """Hash the typed relocation table independently of its entry order."""
-    fields = sorted(
+    """Hash typed relocations, retaining the order used to pair MIPS fixups."""
+    fields = [
         (
             rec.offset,
             rec.format,
@@ -237,9 +253,12 @@ def object_relocation_digest(records: Sequence[CoffRelocRecord]) -> str:
             rec.local_offset is not None,
             rec.local_offset or 0,
             rec.width,
+            rec.thumb,
         )
         for rec in records
-    )
+    ]
+    if not any(rec.format in _MIPS_ELF_FORMATS for rec in records):
+        fields.sort()
     return hashlib.sha256(repr(fields).encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
@@ -933,6 +952,12 @@ def resolve_exact_then_stripped(name_to_va: dict[str, int], sym_name: str) -> in
 _resolve_exact_then_stripped = resolve_exact_then_stripped
 
 
+def _abs32_expected(bound: int, addend: int, record: CoffRelocRecord | None) -> int:
+    if record is not None and record.format in _ARM_FORMATS and record.thumb:
+        bound |= 1
+    return (bound + addend) & 0xFFFFFFFF
+
+
 def _validate_dir32(
     obj_bytes: bytes,
     target_bytes: bytes,
@@ -945,12 +970,15 @@ def _validate_dir32(
     *,
     strict: bool = False,
     check_known_bindings: bool = False,
+    record: CoffRelocRecord | None = None,
 ) -> bool:
     """Return True if the DIR32 slot is valid (or uncatalogued)."""
     target_va = _resolve_exact_then_stripped(name_to_va, symbol)
     unpack = _reloc_struct(reloc_table).unpack_from
     try:
         addend = unpack(obj_bytes, offset)[0]
+        if record is not None and record.addend_explicit:
+            addend = record.addend
         actual = unpack(target_bytes, offset)[0]
     except struct.error:
         return False
@@ -962,10 +990,8 @@ def _validate_dir32(
         return False
     if target_va is None:
         return not strict  # uncatalogued — agreement only, never a bound proof
-    expected = (target_va + addend) & 0xFFFFFFFF
+    expected = _abs32_expected(target_va, addend, record)
     if actual == expected:
-        return True
-    if reloc_table == "elf-arm" and actual == ((target_va | 1) + addend) & 0xFFFFFFFF:
         return True
     if strict or check_known_bindings:
         return False
@@ -1236,7 +1262,8 @@ def relocation_binding_evidence(
     table = _RELOC_TABLES.get(reloc_table, _RELOC_TABLES["coff-i386"])
     records: list[tuple[int, str, str, CoffRelocRecord | None]]
     if isinstance(coff_relocs, dict):
-        records = [(offset, "abs32", symbol, None) for offset, symbol in coff_relocs.items()]
+        kind = "mask" if reloc_table in _ARM_FORMATS else "abs32"
+        records = [(offset, kind, symbol, None) for offset, symbol in coff_relocs.items()]
     else:
         records = [
             (
@@ -1250,8 +1277,8 @@ def relocation_binding_evidence(
                     if rec.format in {"coff-i386", "omf-i386"}
                     else _RELOC_TABLES["elf-i386"].get(rec.type, "unsupported")
                     if rec.format == "elf-i386"
-                    else _RELOC_TABLES["elf-arm"].get(rec.type, "unsupported")
-                    if rec.format == "elf-arm"
+                    else _RELOC_TABLES[rec.format].get(rec.type, "unsupported")
+                    if rec.format in _ARM_FORMATS
                     else _RELOC_TABLES["elf-ppc"].get(rec.type, "unsupported")
                     if rec.format == "elf-ppc"
                     else "unsupported"
@@ -1305,11 +1332,13 @@ def relocation_binding_evidence(
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
             own_format = record is not None and (
-                mips or record.format in {"elf-i386", "elf-arm", "elf-ppc"}
+                mips or record.format in {"elf-i386", "elf-ppc"} | _ARM_FORMATS
             )
             fmt = record.format if own_format and record is not None else reloc_table
             rec_struct = _reloc_struct(fmt)
             addend = rec_struct.unpack_from(obj_bytes, offset)[0]
+            if record is not None and record.format in _ARM_FORMATS and record.addend_explicit:
+                addend = record.addend
             bound = _resolve_exact_then_stripped(name_to_va or {}, symbol)
             if mips and record is not None and record.local_offset is not None:
                 row["local_offset"] = record.local_offset
@@ -1330,7 +1359,7 @@ def relocation_binding_evidence(
                 and (kind != "rel32" or section_va is not None)
                 and (kind != "ppc_rel24" or section_va is not None)
             ):
-                expected = (bound + addend) & 0xFFFFFFFF
+                expected = _abs32_expected(bound, addend, record)
                 if kind == "rel32" and section_va is not None:
                     expected = (expected - section_va - offset - _rel32_pc_bias(fmt)) & 0xFFFFFFFF
                 if kind == "ppc_rel24" and section_va is not None and record is not None:
@@ -1747,9 +1776,13 @@ def smart_reloc_compare(
                 ppc = rec.format in _PPC_FORMATS
                 if ppc and _ppc_no_patch(rec):
                     continue
+                arm = rec.format in _ARM_FORMATS
+                if arm and _RELOC_TABLES[rec.format].get(rec.type) == "none":
+                    continue
                 ppc_field = _ppc_field(rec)
                 r = rec.offset if ppc_field is None else ppc_field[0]
-                if not _slot_in_prefix(r, min_len):
+                width = (rec.width or 4) if arm and rec.type in {5, 8} else 4
+                if not 0 <= r <= min_len - width:
                     if strict:
                         invalid_relocs.append(r)
                     continue
@@ -1796,6 +1829,16 @@ def smart_reloc_compare(
                         )
                 elif map_unusable:
                     valid = False
+                elif arm and rec.type != 2:
+                    if rec.type in {5, 8}:
+                        valid = not strict and rec.width == (2 if rec.type == 5 else 1)
+                    else:
+                        # Without a field model, keep all bits significant. Big-endian
+                        # objects can encode instructions differently from data slots.
+                        field = _ARM_MOV_FIELDS.get(rec.type, 0) if rec.format == "elf-arm" else 0
+                        original = _U32_LE.unpack_from(obj_bytes, r)[0]
+                        actual = _U32_LE.unpack_from(target_bytes, r)[0]
+                        valid = not strict and bool(field) and not ((original ^ actual) & ~field)
                 elif mips_elf and rec.type in _MIPS_IMM16_TYPES:
                     # No gp or GOT model binds the value: mask the immediate only
                     # when the opcode and registers agree.
@@ -1850,7 +1893,7 @@ def smart_reloc_compare(
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
                     own = (
                         rec.format
-                        if rec.format in {"elf-i386", "omf-i386", "elf-arm"}
+                        if rec.format in {"elf-i386", "omf-i386"} | _ARM_FORMATS
                         else reloc_table
                     )
                     kind = (
@@ -1874,6 +1917,7 @@ def smart_reloc_compare(
                             rec.format if mips_elf or ppc else own,
                             strict=strict,
                             check_known_bindings=check_known_bindings,
+                            record=rec if arm else None,
                         )
                     elif kind == "rel32" and section_va is not None:
                         valid = _validate_rel32(
@@ -1904,7 +1948,7 @@ def smart_reloc_compare(
                 valid = True
                 if map_unusable:
                     valid = False
-                elif reloc_table == "elf-arm":
+                elif reloc_table in _ARM_FORMATS:
                     # Untyped ARM32 dict relocs cannot distinguish R_ARM_ABS32
                     # from encoded Thumb-2/ARM instructions (MOVW/MOVT/BL);
                     # mask without x86 DIR32 arithmetic to avoid catalog_vas collisions.
@@ -1960,6 +2004,7 @@ def smart_reloc_compare(
                 if isinstance(r, CoffRelocRecord)
                 and r.type
                 and not _ppc_no_patch(r)
+                and not (r.format in _ARM_FORMATS and r.type == 40)
                 and _resolve_exact_then_stripped(name_to_va, r.symbol) == AMBIGUOUS_VA
             }
     if ambiguous_offsets:

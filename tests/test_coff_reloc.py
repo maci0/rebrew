@@ -1128,6 +1128,8 @@ def test_elf_arm_thumb2_movt_collision_with_catalog_vas() -> None:
     assert matched is True
     assert valid == [4]
     assert invalid == []
+    changed_register = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0227F2C0) + b"\x70\x47\x00\xbf"
+    assert not smart_reloc_compare(obj_bytes, changed_register, [rec], name_to_va)[0]
 
 
 def test_elf_arm_abs32_validates_thumb_bit0_and_rejects_wrong_symbol() -> None:
@@ -1143,7 +1145,7 @@ def test_elf_arm_abs32_validates_thumb_bit0_and_rejects_wrong_symbol() -> None:
         "receiveThread": 0x002795DC,
         "otherFn": 0x00270000,
     }
-    rec = CoffRelocRecord(offset=4, type=2, symbol="receiveThread", format="elf-arm")
+    rec = CoffRelocRecord(offset=4, type=2, symbol="receiveThread", format="elf-arm", thumb=True)
 
     matched, _, _, valid, invalid = smart_reloc_compare(
         obj_bytes, tgt_thumb_ptr, [rec], name_to_va, check_known_bindings=True
@@ -1160,11 +1162,36 @@ def test_elf_arm_abs32_validates_thumb_bit0_and_rejects_wrong_symbol() -> None:
     assert invalid2 == [4]
 
 
+def test_elf_arm_big_endian_binding_and_ignored_none() -> None:
+    from rebrew.compare.coff_reloc import (
+        CoffRelocRecord,
+        relocation_binding_evidence,
+        smart_reloc_compare,
+    )
+
+    binding = {"callee": 0x1000}
+    original = bytes(4)
+    native = bytes.fromhex("00 00 10 01")
+    record = CoffRelocRecord(0, 2, "callee", "elf-armeb", thumb=True)
+    assert smart_reloc_compare(original, native, [record], binding, strict=True)[0]
+    assert (
+        relocation_binding_evidence(original, native, [record], binding)[0]["status"] == "VALIDATED"
+    )
+    unmarked = CoffRelocRecord(0, 2, "callee", "elf-armeb")
+    assert not smart_reloc_compare(original, native, [unmarked], binding, strict=True)[0]
+    ignored = CoffRelocRecord(0, 0, "", "elf-armeb")
+    assert smart_reloc_compare(original, original, [ignored], {}, strict=True)[0]
+
+
 def test_elf_arm_dict_reloc_guard_and_v4bx_none() -> None:
     """Untyped dict relocs with reloc_table='elf-arm' mask safely; R_ARM_V4BX is a no-op."""
     import struct
 
-    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+    from rebrew.compare.coff_reloc import (
+        CoffRelocRecord,
+        relocation_binding_evidence,
+        smart_reloc_compare,
+    )
 
     obj_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0100F2C0)
     tgt_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0127F2C0)
@@ -1178,6 +1205,12 @@ def test_elf_arm_dict_reloc_guard_and_v4bx_none() -> None:
     assert matched is True
     assert valid == [4]
     assert invalid == []
+
+    evidence = relocation_binding_evidence(
+        obj_bytes, tgt_bytes, {4: "receiveThread"}, name_to_va, reloc_table="elf-arm"
+    )
+    assert evidence[0]["kind"] == "mask"
+    assert "expected_value" not in evidence[0]
 
     # R_ARM_V4BX (type 40) is a no-op marker: differing bytes must NOT be masked.
     v4bx = CoffRelocRecord(offset=4, type=40, symbol="", format="elf-arm")

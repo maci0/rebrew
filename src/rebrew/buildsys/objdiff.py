@@ -23,15 +23,16 @@ objdiff compares these raw bytes with the compiled base object's bytes.
 
 from __future__ import annotations
 
-import contextlib
 from pathlib import Path
+lazy import contextlib
 lazy import json
 lazy import struct
 lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import console, error_exit, json_print, require_config
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_exts, source_roots

@@ -150,7 +150,7 @@ class TestObjectMatching:
 
         target_funcs = [
             TargetFunction(va=0x1000, size=16, name="memcpy", raw_bytes=exact_bytes),
-            TargetFunction(va=0x2000, size=12, name="fcn_00002000", raw_bytes=reloc_tgt_bytes),
+            TargetFunction(va=0x2000, size=12, name="fcn.00002000", raw_bytes=reloc_tgt_bytes),
             TargetFunction(va=0x3000, size=12, name="unrelated_fn", raw_bytes=tiny_wrapper_tgt),
         ]
 

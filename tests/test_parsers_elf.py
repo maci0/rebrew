@@ -144,7 +144,13 @@ class TestElfObjParsing:
         from rebrew.matcher.parsers import _parse_elf_symbol_bytes
 
         section = types.SimpleNamespace(name=".text", content=b"\x01\x02\x00\x00")
-        symbol = types.SimpleNamespace(name="helper", section=section, value=int(thumb), size=4)
+        symbol = types.SimpleNamespace(
+            name="helper",
+            section=section,
+            value=int(thumb),
+            size=4,
+            type=lief.ELF.Symbol.TYPE.FUNC,
+        )
         elf = types.SimpleNamespace(
             header=types.SimpleNamespace(machine_type=lief.ELF.ARCH.ARM),
             symbols=[symbol],
@@ -350,15 +356,19 @@ def test_arm_elf_emits_typed_elf_arm_reloc_records() -> None:
     assert c_records == records
 
 
-def test_elf_parse_cache_reuses_single_lief_parse(tmp_path: Path, monkeypatch) -> None:
+def test_elf_parse_cache_reuses_single_lief_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Multi-symbol extraction from one ELF .o calls lief.ELF.parse only once."""
     import lief
 
     obj = _compile(tmp_path)
+    if obj.read_bytes()[:4] != b"\x7fELF":
+        pytest.skip("host compiler does not produce ELF")
     real_parse = lief.ELF.parse
     calls = 0
 
-    def counting_parse(path: str) -> object:
+    def counting_parse(path: object) -> object:
         nonlocal calls
         calls += 1
         return real_parse(path)

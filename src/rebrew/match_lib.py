@@ -42,22 +42,17 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, untrusted_ident, untrusted_text
+lazy from rebrew.workspace.names import is_placeholder_name
 
 _AR_MAGIC = b"!<arch>\n"
 _OBJ_MAGICS = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\x4c\x01", b"\x64\x86")
 _ARM_MAPPING_SYM_RE = re.compile(r"^\$[atdx](\.|$)")
 _OPT_FLAG_RE = re.compile(r"^-O[0123szg]?$")
-_SYNTHETIC_NAME_PREFIXES: tuple[str, ...] = ("fcn_", "sub_", "FUN_")
 
 DEFAULT_OPT_LEVELS: tuple[str, ...] = ("-O0", "-O2", "-O3", "-O3 -DNDEBUG", "-Os")
 DEFAULT_PIC_FLAGS: tuple[str, ...] = ("", "-fPIC")
 DEFAULT_EXC_FLAGS: tuple[str, ...] = ("", "-fno-exceptions")
-
-
-def _is_synthetic_name(name: str) -> bool:
-    """True when *name* is an auto-generated stripped placeholder rather than a real symbol."""
-    return not name or name.startswith(_SYNTHETIC_NAME_PREFIXES)
 
 
 def _resolve_include_dirs(include_dirs: list[str] | None) -> list[str] | None:
@@ -443,7 +438,7 @@ def match_object_files(
         # fallback: on unstripped targets whose real symbol names are known,
         # scanning by_size for unmatched C++ inlines/templates causes a 100x
         # slowdown and cross-symbol false positives.
-        if _is_synthetic_name(tf.name):
+        if is_placeholder_name(tf.name):
             by_size.setdefault(tf.size, []).append(tf)
         name_to_va[tf.name] = tf.va
 
@@ -926,7 +921,9 @@ def main(
         console.print(f"Winning cflags: [cyan]{winning_cflags}[/cyan]")
     if verbose and compile_errors:
         for src_path, diag in compile_errors:
-            console.print(f"[yellow]compile failed[/yellow] ({Path(src_path).name}): {diag}")
+            console.print(
+                f"[yellow]compile failed[/yellow] ({untrusted_ident(Path(src_path).name)}): {untrusted_text(diag)}"
+            )
     if apply and not dry_run:
         console.print(
             f"Applied [green]{applied}[/green] LIBRARY entries to rebrew-functions.toml "

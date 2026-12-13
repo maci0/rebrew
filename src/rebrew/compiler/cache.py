@@ -2010,116 +2010,125 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
         call_cache = _CALL_DIR_CACHE.get()
         rp_cache = _CALL_REALPATH_CACHE.get()
         # Local per-call caches of directory listings and canonical-base flags so
-        # simple single-component probes (the 99% case) avoid repeated Path,
-        # ContextVar, lock, and _walk_include_path_checked overhead.
+        # relative include probes (both single- and multi-component) avoid repeated
+        # Path, ContextVar, lock, and _walk_include_path_checked overhead.
         dir_listings: dict[str, dict[str, tuple[tuple[str, int], ...]] | None] = {}
         dir_canonical: dict[str, bool] = {}
 
-        def _dir_info(
-            d: str,
-        ) -> tuple[dict[str, tuple[tuple[str, int], ...]] | None, bool]:
+        def _dir_listing(d: str) -> dict[str, tuple[tuple[str, int], ...]] | None:
             if d in dir_listings:
-                return dir_listings[d], dir_canonical[d]
+                return dir_listings[d]
             cached_listing: dict[str, tuple[tuple[str, int], ...]] | None = None
-            cached_real: str | None = None
-            if call_cache is not None or rp_cache is not None:
+            if call_cache is not None:
                 with _CALL_WALK_CACHE_LOCK:
-                    if call_cache is not None:
-                        cached_listing = call_cache.get(d)
-                    if rp_cache is not None:
-                        cached_real = rp_cache.get(d)
+                    cached_listing = call_cache.get(d)
             if cached_listing is not None:
-                listing = cached_listing
-                try:
-                    canon = (
-                        cached_real == d
-                        if cached_real is not None
-                        else (
-                            _realpath_cached(rp_cache, d) == d
-                            if rp_cache is not None
-                            else os.path.realpath(d, strict=True) == d
-                        )
-                    )
-                except OSError as exc:
-                    raise ValueError("cannot inspect an include search path") from exc
-                dir_listings[d] = listing
-                dir_canonical[d] = canon
-                return listing, canon
+                dir_listings[d] = cached_listing
+                return cached_listing
             try:
                 st = os.stat(d)  # ruff: ignore[os-stat] -- include-walk hot path
             except FileNotFoundError, NotADirectoryError:
                 dir_listings[d] = None
-                dir_canonical[d] = False
-                return None, False
+                return None
             if not stat.S_ISDIR(st.st_mode):
                 dir_listings[d] = None
-                dir_canonical[d] = False
-                return None, False
+                return None
             try:
                 listing = _folded_children(d, st)
-                canon = (
-                    cached_real == d
-                    if cached_real is not None
-                    else (
-                        _realpath_cached(rp_cache, d) == d
-                        if rp_cache is not None
-                        else os.path.realpath(d, strict=True) == d
-                    )
-                )
             except OSError as exc:
                 raise ValueError("cannot inspect an include search path") from exc
             dir_listings[d] = listing
+            return listing
+
+        def _is_canonical(d: str) -> bool:
+            canon = dir_canonical.get(d)
+            if canon is not None:
+                return canon
+            try:
+                canon = (
+                    _realpath_cached(rp_cache, d) == d
+                    if rp_cache is not None
+                    else os.path.realpath(d, strict=True) == d
+                )
+            except OSError as exc:
+                raise ValueError("cannot inspect an include search path") from exc
             dir_canonical[d] = canon
-            return listing, canon
+            return canon
+
+        def _fast_walk_parts(
+            root_dir: str, folded_parts: tuple[str, ...]
+        ) -> tuple[str | None, bool]:
+            """Walk *folded_parts* under *root_dir*; return ``(file_path_or_None, fallback_needed)``."""
+            cur = root_dir
+            last_idx = len(folded_parts) - 1
+            for idx, folded in enumerate(folded_parts):
+                listing = _dir_listing(cur)
+                if listing is None:
+                    return None, False
+                matches = listing.get(folded)
+                if not matches:
+                    return None, False
+                if len(matches) > 1:
+                    return None, True
+                child, kind = matches[0]
+                if idx == last_idx:
+                    if kind == _CHILD_FILE:
+                        return child, False
+                    if kind == _CHILD_DIR:
+                        return None, False
+                    return None, True
+                if kind != _CHILD_DIR:
+                    return None, kind != _CHILD_FILE
+                cur = child
+            return None, False
 
         fast_ok = _find_in_dirs is _REAL_FIND_IN_DIRS
         # Reuse Path roots for a shared search-dir tuple across fallback probes.
         roots_for: dict[tuple[str, ...], list[Path]] = {}
+        isascii = str.isascii
         for mode, name, dirs in dict.fromkeys(shadows):
-            simple_name = (
-                fast_ok and "/" not in name and "\\" not in name and name not in {"", ".", ".."}
-            )
-            if mode == "find" and simple_name:
-                folded = name.casefold() if name.isascii() else fold_name(name)
+            folded_parts: tuple[str, ...] | None = None
+            if (
+                fast_ok
+                and mode in {"find", "winner"}
+                and name
+                and "\\" not in name
+                and not name.startswith("/")
+            ):
+                if "/" not in name:
+                    if name not in {".", ".."}:
+                        folded_parts = (name.casefold() if isascii(name) else fold_name(name),)
+                else:
+                    raw_parts = name.split("/")
+                    if all(p and p not in {".", ".."} for p in raw_parts):
+                        folded_parts = tuple(
+                            p.casefold() if isascii(p) else fold_name(p) for p in raw_parts
+                        )
+
+            if folded_parts is not None and mode == "find":
                 fallback_needed = False
                 for d in dirs:
-                    listing, _ = _dir_info(d)
-                    if listing is None:
-                        continue
-                    matches = listing.get(folded)
-                    if not matches:
-                        continue
-                    if len(matches) > 1:
+                    child, need_fb = _fast_walk_parts(d, folded_parts)
+                    if need_fb:
                         fallback_needed = True
                         break
-                    _child, kind = matches[0]
-                    if kind == _CHILD_FILE:
+                    if child is not None:
                         return False
-                    if kind != _CHILD_DIR:
-                        fallback_needed = True
-                        break
                 if not fallback_needed:
                     continue
-            elif mode == "winner" and simple_name:
+            elif folded_parts is not None and mode == "winner":
                 spelling, expected, parent, *search = dirs
-                folded = name.casefold() if name.isascii() else fold_name(name)
                 matched_fast = False
                 fallback_needed = False
                 for d in search:
-                    listing, canon = _dir_info(d)
-                    if listing is None:
-                        continue
-                    matches = listing.get(folded)
-                    if not matches:
-                        continue
-                    if len(matches) > 1:
+                    child, need_fb = _fast_walk_parts(d, folded_parts)
+                    if need_fb:
                         fallback_needed = True
                         break
-                    child, kind = matches[0]
-                    if kind == _CHILD_DIR:
+                    if child is None:
                         continue
                     if (
-                        kind == _CHILD_FILE and canon and os.path.isabs(child)  # ruff: ignore[os-path-isabs] -- include-walk hot path
+                        _is_canonical(d) and os.path.isabs(child)  # ruff: ignore[os-path-isabs] -- include-walk hot path
                     ):
                         if (child, child) != (spelling, expected) or (
                             parent and _include_spelling_parent(spelling) != parent
@@ -3280,12 +3289,12 @@ FORCE_INCLUDE_PREFIXES = ("/FI", "-FI", "-include", "--include", "-imacros", "-f
 def _forced_include_directives(cflags: list[str]) -> list[str] | None:
     """Return ``#include`` lines for forced-include flags, or ``None`` if unsafe."""
     directives: list[str] = []
+    prefixes = FORCE_INCLUDE_PREFIXES
     flags = iter(cflags)
     for flag in flags:
-        prefix = next((p for p in FORCE_INCLUDE_PREFIXES if flag.startswith(p)), None)
-        # clang -include-pch names a PCH, which the key does not track (nor /Yu).
-        if prefix is None or flag.startswith("-include-pch"):
+        if not flag.startswith(prefixes) or flag.startswith("-include-pch"):
             continue
+        prefix = next(p for p in prefixes if flag.startswith(p))
         name = flag[len(prefix) :].removeprefix("=") or next(flags, "")
         if not name or any(ch in name for ch in '"\n\r'):
             return None
