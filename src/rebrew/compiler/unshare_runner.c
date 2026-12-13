@@ -79,16 +79,22 @@ static void absolute(const char *p) {
   if (p[0] != '/') {
     reject("absolute path");
   }
-  char *s = strdup(p), *save = NULL;
-  if (!s) {
-    fail("strdup");
-  }
-  for (char *t = strtok_r(s, "/", &save); t; t = strtok_r(NULL, "/", &save)) {
-    if (!strcmp(t, "..")) {
+  for (const char *s = p + 1; *s;) {
+    while (*s == '/') {
+      s++;
+    }
+    if (!*s) {
+      break;
+    }
+    const char *end = s;
+    while (*end && *end != '/') {
+      end++;
+    }
+    if (end - s == 2 && s[0] == '.' && s[1] == '.') {
       reject("parent traversal");
     }
+    s = end;
   }
-  free(s);
 }
 static char **strings(json_object *a) {
   if (!json_object_is_type(a, json_type_array) ||
@@ -171,8 +177,7 @@ static int namespace_flag(const char *s) {
   reject("namespace");
   return 0;
 }
-static json_object *load(const char *path) {
-  json_object *cfg = json_object_from_file(path);
+static json_object *validate_config(json_object *cfg) {
   if (!cfg) {
     reject("config.json");
   }
@@ -402,6 +407,40 @@ static json_object *load(const char *path) {
     reject("missing runtime mount");
   }
   return cfg;
+}
+static json_object *load(const char *path) {
+  return validate_config(json_object_from_file(path));
+}
+static json_object *load_fd(int fd) {
+  enum { CONFIG_MAX = 1024 * 1024 };
+  char *buf = malloc((size_t)CONFIG_MAX + 1U);
+  if (!buf) {
+    fail("malloc");
+  }
+  size_t total = 0;
+  for (;;) {
+    ssize_t k = read(fd, buf + total, (size_t)CONFIG_MAX + 1U - total);
+    if (k < 0 && errno == EINTR) {
+      continue;
+    }
+    if (k < 0) {
+      free(buf);
+      fail("config read");
+    }
+    if (k == 0) {
+      break;
+    }
+    total += (size_t)k;
+    if (total > (size_t)CONFIG_MAX) {
+      free(buf);
+      reject("config size");
+    }
+  }
+  buf[total] = '\0';
+  json_object *cfg =
+      memchr(buf, '\0', total) == NULL ? json_tokener_parse(buf) : NULL;
+  free(buf);
+  return validate_config(cfg);
 }
 static const char *runtime_root;
 static int target_fd(int rootfd, const char *path) {
@@ -664,7 +703,8 @@ static void child_fail(const char *s) {
   dprintf(2, "rebrew-unshare: %s: %s\n", s, strerror(errno));
   _exit(125);
 }
-static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
+static pid_t start(char **argv, char **env, const char *cwd, int devnull,
+                   int out, int err) {
   pid_t pid = fork();
   if (pid < 0) {
     fail("fork");
@@ -672,8 +712,7 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
   if (pid) {
     return pid;
   }
-  int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
-  if (in < 0 || dup2(in, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0) {
+  if (dup2(devnull, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0) {
     _exit(125);
   }
   if (chdir(cwd)) {
@@ -707,9 +746,13 @@ static int finish(pid_t pid) {
  * Run in the profile environment and return int32 exit status (128 + signal
  * when killed). A malformed request ends the session with status 125. */
 static void serve(json_object *cfg, int channel) {
+  int devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
+  if (devnull < 0) {
+    fail("/dev/null");
+  }
   json_object *p = field(cfg, "process");
   char **env = strings(field(p, "env")), **session = strings(field(p, "args"));
-  int status = finish(start(session, env, strfield(p, "cwd"), 1, 2));
+  int status = finish(start(session, env, strfield(p, "cwd"), devnull, 1, 2));
   if (status) {
     if (fprintf(stderr, "rebrew-unshare: session start exited with status %d\n",
                 status) < 0) {
@@ -749,7 +792,8 @@ static void serve(json_object *cfg, int channel) {
     memcpy(fds, CMSG_DATA(c), sizeof(fds));
     request[n] = 0;
     json_object *r =
-        strlen(request) == (size_t)n ? json_tokener_parse(request) : NULL;
+        memchr(request, '\0', (size_t)n) == NULL ? json_tokener_parse(request)
+                                                 : NULL;
     if (!r) {
       reject("session request");
     }
@@ -761,7 +805,7 @@ static void serve(json_object *cfg, int channel) {
     absolute(argv[0]);
     const char *cwd = strfield(r, "cwd");
     absolute(cwd);
-    pid_t pid = start(argv, env, cwd, fds[0], fds[1]);
+    pid_t pid = start(argv, env, cwd, devnull, fds[0], fds[1]);
     close(fds[0]);
     close(fds[1]);
     int32_t result = finish(pid);
@@ -834,6 +878,9 @@ static int init_child(void *opaque) {
   if (mkdir(tmp_upper, 0700) || mkdir(tmp_work, 0700)) {
     fail("overlay tmpfs mkdir");
   }
+  if (mkdir(c->rootfs, 0700) && errno != EEXIST) {
+    fail("rootfs mkdir");
+  }
   char overlay[PATH_MAX * 3 + 128];
   if (snprintf(overlay, sizeof(overlay),
                "lowerdir=%s,upperdir=%s,workdir=%s,userxattr,index=off,xino="
@@ -902,34 +949,51 @@ static int wait_serving(pid_t pid, int channel) {
   close(pidfd);
   return wait_child(pid);
 }
-static int run(json_object *cfg, const char *config_path, int channel) {
+static int run(json_object *cfg, const char *config_path, const char *stage_dir,
+               int channel) {
   char cfg_real[PATH_MAX], lower[PATH_MAX], rootfs[PATH_MAX],
       overlay_work[PATH_MAX], candidate[PATH_MAX];
-  if (!realpath(config_path, cfg_real)) {
-    fail("config path");
-  }
-  char *slash = strrchr(cfg_real, '/');
-  *slash = 0;
   const char *root = strfield(field(cfg, "root"), "path");
-  if (root[0] == '/') {
-    if (snprintf(candidate, sizeof(candidate), "%s", root) >=
-        (int)sizeof(candidate)) {
+  if (stage_dir) {
+    if (!realpath(stage_dir, overlay_work)) {
+      fail("stage directory");
+    }
+    if (snprintf(rootfs, sizeof(rootfs), "%s/r", overlay_work) >=
+        (int)sizeof(rootfs)) {
+      reject("stage rootfs path size");
+    }
+    if (root[0] != '/') {
+      reject("root path must be absolute with --stage");
+    }
+    if (!realpath(root, lower)) {
+      fail("rootfs path");
+    }
+  } else {
+    if (!realpath(config_path, cfg_real)) {
+      fail("config path");
+    }
+    char *slash = strrchr(cfg_real, '/');
+    *slash = 0;
+    if (root[0] == '/') {
+      if (snprintf(candidate, sizeof(candidate), "%s", root) >=
+          (int)sizeof(candidate)) {
+        reject("root path size");
+      }
+    } else if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real,
+                        root) >= (int)sizeof(candidate)) {
       reject("root path size");
     }
-  } else if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real, root) >=
-             (int)sizeof(candidate)) {
-    reject("root path size");
-  }
-  if (!realpath(candidate, lower)) {
-    fail("rootfs path");
-  }
-  const char *names[] = {"rootfs", "overlay-work"};
-  char *paths_out[] = {rootfs, overlay_work};
-  for (int i = 0; i < 2; i++) {
-    if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real, names[i]) >=
-            (int)sizeof(candidate) ||
-        !realpath(candidate, paths_out[i])) {
-      fail("runtime directory");
+    if (!realpath(candidate, lower)) {
+      fail("rootfs path");
+    }
+    const char *names[] = {"rootfs", "overlay-work"};
+    char *paths_out[] = {rootfs, overlay_work};
+    for (int i = 0; i < 2; i++) {
+      if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real, names[i]) >=
+              (int)sizeof(candidate) ||
+          !realpath(candidate, paths_out[i])) {
+        fail("runtime directory");
+      }
     }
   }
   const char *values[] = {lower, rootfs, overlay_work};
@@ -997,20 +1061,59 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   free(stack);
   return result;
 }
+static int parse_fd_arg(const char *arg, const char *label) {
+  char *end = NULL;
+  errno = 0;
+  long fd = strtol(arg, &end, 10);
+  if (errno || end == arg || *end || fd < 3 || fd > INT_MAX) {
+    reject(label);
+  }
+  return (int)fd;
+}
 int main(int argc, char **argv) {
   int channel = -1;
-  if (argc == 4 && !strcmp(argv[1], "--serve")) {
-    char *end = NULL;
-    errno = 0;
-    long fd = strtol(argv[2], &end, 10);
-    struct stat st;
-    if (errno || end == argv[2] || *end || fd < 3 || fd > INT_MAX ||
-        fstat((int)fd, &st) || !S_ISSOCK(st.st_mode)) {
-      reject("serve channel");
+  int config_fd = -1;
+  const char *stage_dir = NULL;
+  const char *config_path = NULL;
+  int i = 1;
+  while (i < argc) {
+    if (!strcmp(argv[i], "--serve") && i + 1 < argc && channel < 0) {
+      int fd = parse_fd_arg(argv[i + 1], "serve channel");
+      struct stat st;
+      if (fstat(fd, &st) || !S_ISSOCK(st.st_mode)) {
+        reject("serve channel");
+      }
+      channel = fd;
+      i += 2;
+    } else if (!strcmp(argv[i], "--config-fd") && i + 1 < argc &&
+               config_fd < 0) {
+      int fd = parse_fd_arg(argv[i + 1], "config fd");
+      struct stat st;
+      if (fstat(fd, &st) || (!S_ISREG(st.st_mode) && !S_ISFIFO(st.st_mode))) {
+        reject("config fd");
+      }
+      config_fd = fd;
+      i += 2;
+    } else if (!strcmp(argv[i], "--stage") && i + 1 < argc && !stage_dir) {
+      stage_dir = argv[i + 1];
+      i += 2;
+    } else if (i == argc - 1 && config_fd < 0 && !stage_dir) {
+      config_path = argv[i];
+      i += 1;
+    } else {
+      if (fprintf(stderr,
+                  "usage: rebrew-unshare [--serve FD] (CONFIG | --config-fd "
+                  "FD --stage DIR)\n") < 0) {
+        _exit(125);
+      }
+      return 125;
     }
-    channel = (int)fd;
-  } else if (argc != 2) {
-    if (fprintf(stderr, "usage: rebrew-unshare [--serve FD] CONFIG\n") < 0) {
+  }
+  if ((config_fd >= 0) != (stage_dir != NULL) ||
+      (config_fd < 0 && !config_path)) {
+    if (fprintf(stderr,
+                "usage: rebrew-unshare [--serve FD] (CONFIG | --config-fd FD "
+                "--stage DIR)\n") < 0) {
       _exit(125);
     }
     return 125;
@@ -1026,6 +1129,12 @@ int main(int argc, char **argv) {
       return 125;
     }
   }
-  json_object *cfg = load(argv[argc - 1]);
-  return run(cfg, argv[argc - 1], channel);
+  json_object *cfg = NULL;
+  if (config_fd >= 0) {
+    cfg = load_fd(config_fd);
+    close(config_fd);
+  } else {
+    cfg = load(config_path);
+  }
+  return run(cfg, config_path, stage_dir, channel);
 }

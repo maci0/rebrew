@@ -1234,6 +1234,9 @@ def _find_in_dirs(
     return None
 
 
+_REAL_FIND_IN_DIRS = _find_in_dirs
+
+
 def _walk_include_path(
     directory: Path, parts: Sequence[str], *, lexical: list[tuple[str, str]] | None
 ) -> Path | None:
@@ -1300,6 +1303,9 @@ _CALL_DIR_CACHE: ContextVar[dict[str, dict[str, tuple[tuple[str, int], ...]]] | 
 )
 _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
     "_CALL_REALPATH_CACHE", default=None
+)
+_CALL_HEADER_STATS_CACHE: ContextVar[dict[str, tuple[int, int, int, int, str]] | None] = ContextVar(
+    "_CALL_HEADER_STATS_CACHE", default=None
 )
 #: Set only by :func:`shadow_unchanged` probes: bypass the listing caches so a
 #: create+``utime``-restore (same directory identity, new children) is seen.
@@ -1883,14 +1889,109 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     the winning spelling and can also search its canonical parent.
     """
     token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
     # On POSIX, _DIR_INDEX validates (dev, ino, mtime_ns, ctime_ns, size) with
     # mtime+ctime racy guards — any create, delete, rename, or utime-restore
     # moves ctime_ns and forces a fresh scandir. Non-POSIX keeps fresh re-lists.
     fresh_token = _CALL_FRESH_LISTING.set(True) if os.name != "posix" else None
     try:
-        # Reuse Path roots for a shared search-dir tuple across distinct probes.
+        rp_cache = _CALL_REALPATH_CACHE.get()
+        # Local per-call caches of directory listings and canonical-base flags so
+        # simple single-component probes (the 99% case) avoid repeated Path,
+        # ContextVar, lock, and _walk_include_path_checked overhead.
+        dir_listings: dict[str, dict[str, tuple[tuple[str, int], ...]] | None] = {}
+        dir_canonical: dict[str, bool] = {}
+
+        def _dir_info(
+            d: str,
+        ) -> tuple[dict[str, tuple[tuple[str, int], ...]] | None, bool]:
+            if d in dir_listings:
+                return dir_listings[d], dir_canonical[d]
+            try:
+                st = os.stat(d)  # ruff: ignore[os-stat] -- include-walk hot path
+            except FileNotFoundError, NotADirectoryError:
+                dir_listings[d] = None
+                dir_canonical[d] = False
+                return None, False
+            if not stat.S_ISDIR(st.st_mode):
+                dir_listings[d] = None
+                dir_canonical[d] = False
+                return None, False
+            try:
+                listing = _folded_children(d, st)
+                canon = (
+                    _realpath_cached(rp_cache, d) == d
+                    if rp_cache is not None
+                    else os.path.realpath(d, strict=True) == d
+                )
+            except OSError as exc:
+                raise ValueError("cannot inspect an include search path") from exc
+            dir_listings[d] = listing
+            dir_canonical[d] = canon
+            return listing, canon
+
+        fast_ok = _find_in_dirs is _REAL_FIND_IN_DIRS
+        # Reuse Path roots for a shared search-dir tuple across fallback probes.
         roots_for: dict[tuple[str, ...], list[Path]] = {}
         for mode, name, dirs in dict.fromkeys(shadows):
+            simple_name = (
+                fast_ok and "/" not in name and "\\" not in name and name not in {"", ".", ".."}
+            )
+            if mode == "find" and simple_name:
+                folded = name.casefold() if name.isascii() else fold_name(name)
+                fallback_needed = False
+                for d in dirs:
+                    listing, _ = _dir_info(d)
+                    if listing is None:
+                        continue
+                    matches = listing.get(folded)
+                    if not matches:
+                        continue
+                    if len(matches) > 1:
+                        fallback_needed = True
+                        break
+                    _child, kind = matches[0]
+                    if kind == _CHILD_FILE:
+                        return False
+                    if kind != _CHILD_DIR:
+                        fallback_needed = True
+                        break
+                if not fallback_needed:
+                    continue
+            elif mode == "winner" and simple_name:
+                spelling, expected, parent, *search = dirs
+                folded = name.casefold() if name.isascii() else fold_name(name)
+                matched_fast = False
+                fallback_needed = False
+                for d in search:
+                    listing, canon = _dir_info(d)
+                    if listing is None:
+                        continue
+                    matches = listing.get(folded)
+                    if not matches:
+                        continue
+                    if len(matches) > 1:
+                        fallback_needed = True
+                        break
+                    child, kind = matches[0]
+                    if kind == _CHILD_DIR:
+                        continue
+                    if (
+                        kind == _CHILD_FILE and canon and os.path.isabs(child)  # ruff: ignore[os-path-isabs] -- include-walk hot path
+                    ):
+                        if (child, child) != (spelling, expected) or (
+                            parent and _include_spelling_parent(spelling) != parent
+                        ):
+                            return False
+                        matched_fast = True
+                        break
+                    fallback_needed = True
+                    break
+                if matched_fast:
+                    continue
+                if not fallback_needed:
+                    return False
+
             if mode in {"winner", "escape-winner"}:
                 spelling, expected, parent, *search = dirs
                 search_key = tuple(search)
@@ -1928,6 +2029,8 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     finally:
         if fresh_token is not None:
             _CALL_FRESH_LISTING.reset(fresh_token)
+        if rp_token is not None:
+            _CALL_REALPATH_CACHE.reset(rp_token)
         if token is not None:
             _CALL_DIR_CACHE.reset(token)
 
@@ -2232,37 +2335,73 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
     way leaves the memoized closure and the key looking untouched, and the
     old object is served against the new header.
     """
-    out: list[tuple[int, int, int, int, str]] = []
-    seen: dict[str, tuple[int, int, int, int, str]] = {}
+    if not paths:
+        return ()
+    call_stats = _CALL_HEADER_STATS_CACHE.get()
+    # Fast stat pass over unique paths not already measured in this call, then
+    # one batched lock lookup into _HEADER_DIGEST_MEMO.
+    unique_stats: dict[str, tuple[int, int, int, int, bool] | None] = {}
+    lookup_keys: list[tuple[str, tuple[str, int, int, int, int]]] = []
     for p in paths:
-        hit = seen.get(p)
-        if hit is not None:
-            out.append(hit)
+        if p in unique_stats or (call_stats is not None and p in call_stats):
             continue
         try:
             st = os.stat(p)  # ruff: ignore[os-stat] -- header-stat hot path, avoids Path per stat
         except OSError:
-            out.append((-1, -1, -1, -1, "unreadable"))
+            unique_stats[p] = None
             continue
         mtime_ns = st.st_mtime_ns
         size = st.st_size
         ino = st.st_ino
         ctime_ns = st.st_ctime_ns
         racy = is_racy_stat(max(mtime_ns, ctime_ns))
+        unique_stats[p] = (mtime_ns, size, ino, ctime_ns, racy)
         if not racy:
-            memo_key = (p, mtime_ns, size, ino, ctime_ns)
-            with _HEADER_DIGEST_LOCK:
-                cached_digest = _HEADER_DIGEST_MEMO.get(memo_key)
-            if cached_digest is not None:
-                entry = (mtime_ns, size, ino, ctime_ns, cached_digest)
-                seen[p] = entry
-                out.append(entry)
-                continue
+            lookup_keys.append((p, (p, mtime_ns, size, ino, ctime_ns)))
+
+    memo_hits: dict[str, str] = {}
+    if lookup_keys:
+        with _HEADER_DIGEST_LOCK:
+            memo_get = _HEADER_DIGEST_MEMO.get
+            for p, memo_key in lookup_keys:
+                hit = memo_get(memo_key)
+                if hit is not None:
+                    memo_hits[p] = hit
+
+    out: list[tuple[int, int, int, int, str]] = []
+    seen: dict[str, tuple[int, int, int, int, str]] = {}
+    for p in paths:
+        if call_stats is not None and p in call_stats:
+            out.append(call_stats[p])
+            continue
+        resolved_entry = seen.get(p)
+        if resolved_entry is not None:
+            out.append(resolved_entry)
+            continue
+        info = unique_stats[p]
+        if info is None:
+            entry = (-1, -1, -1, -1, "unreadable")
+            if call_stats is not None:
+                call_stats[p] = entry
+            out.append(entry)
+            continue
+        mtime_ns, size, ino, ctime_ns, racy = info
+        cached_digest = memo_hits.get(p)
+        if cached_digest is not None:
+            entry = (mtime_ns, size, ino, ctime_ns, cached_digest)
+            seen[p] = entry
+            if call_stats is not None:
+                call_stats[p] = entry
+            out.append(entry)
+            continue
         try:
             digest = sha256_file(Path(p))
             after = os.stat(p)  # ruff: ignore[os-stat] -- header-stat hot path
         except OSError:
-            out.append((-1, -1, -1, -1, "unreadable"))
+            entry = (-1, -1, -1, -1, "unreadable")
+            if call_stats is not None:
+                call_stats[p] = entry
+            out.append(entry)
             continue
         if (mtime_ns, size, ino, ctime_ns) != (
             after.st_mtime_ns,
@@ -2288,6 +2427,8 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
                 _HEADER_DIGEST_MEMO[memo_key] = digest
         entry = (mtime_ns, size, ino, ctime_ns, digest)
         seen[p] = entry
+        if call_stats is not None:
+            call_stats[p] = entry
         out.append(entry)
     return tuple(out)
 
@@ -2873,6 +3014,10 @@ def _closure_carries_time_macros(
     cflags: list[str],
     *,
     pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
+    pre_resolved_forced: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]
+    | None = None,
+    forced_directives: list[str] | None = None,
+    has_forced_directives: bool = True,
     flags_style: str | None = None,
 ) -> bool:
     """Whether any reached or forced header text carries a time macro.
@@ -2891,15 +3036,23 @@ def _closure_carries_time_macros(
         source_content, source_dir, inc_tuple, pre_resolved=pre_resolved, check_msvc=check_msvc
     ):
         return True
+    if not has_forced_directives:
+        return False
     # Forced includes (/FI, -include) are not part of the source closure;
     # scan their closure the same way when any are present.
-    directives = _forced_include_directives(cflags)
+    directives = (
+        forced_directives if forced_directives is not None else _forced_include_directives(cflags)
+    )
     if directives is None:
         return True
     if not directives:
         return False
     return _resolved_carries_time_macros(
-        "\n".join(directives), source_dir, inc_tuple, check_msvc=check_msvc
+        "\n".join(directives),
+        source_dir,
+        inc_tuple,
+        pre_resolved=pre_resolved_forced if not check_msvc else None,
+        check_msvc=check_msvc,
     )
 
 
@@ -3061,15 +3214,19 @@ def _header_dependency_hash_with_closure(
     return digest, (False, stats)
 
 
-def forced_include_fingerprint(
+def _forced_include_fingerprint_with_closure(
     source_content: str, cflags: list[str], source_dir: str | None, include_dirs: list[str]
-) -> str | None:
-    """Pin forced headers and their closure, or return a one-use fingerprint."""
+) -> tuple[
+    str | None,
+    list[str] | None,
+    tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None,
+]:
+    """Pin forced headers and return ``(digest, directives, closure_obs)``."""
     directives = _forced_include_directives(cflags)
     if directives is None:
-        return os.urandom(32).hex()
+        return os.urandom(32).hex(), None, None
     if not directives:
-        return None
+        return None, [], None
 
     # POSIX forced includes look in the compiler working directory before
     # the include path. The staged working directory has no project headers.
@@ -3079,16 +3236,17 @@ def forced_include_fingerprint(
     paths, fallback, observed = _resolve_include_paths_with_stats(
         "\n".join(directives), source_dir, inc_tuple, check_msvc=False
     )
+    obs_pair = (fallback, observed)
     if observed is None:
-        return os.urandom(32).hex()
+        return os.urandom(32).hex(), directives, obs_pair
     if fallback:
-        return dir_fingerprint_hash(source_dir, include_dirs)
+        return dir_fingerprint_hash(source_dir, include_dirs), directives, obs_pair
     # A forced header can define a macro used as a later include operand.
     # That closure is unknown to the literal scanner and cannot be cached.
     if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
-        return os.urandom(32).hex()
+        return os.urandom(32).hex(), directives, obs_pair
     if not paths:
-        return _NO_DEPS_HASH
+        return _NO_DEPS_HASH, directives, obs_pair
     ident = (
         paths,
         source_dir,
@@ -3099,10 +3257,19 @@ def forced_include_fingerprint(
     )
     cached = _HEADER_DIGESTS.get(ident)
     if cached is not None:
-        return cached
+        return cached, directives, obs_pair
     digest = _hash_header_entries(paths, observed, source_dir, include_dirs)
     _HEADER_DIGESTS.put(ident, digest)
-    return digest
+    return digest, directives, obs_pair
+
+
+def forced_include_fingerprint(
+    source_content: str, cflags: list[str], source_dir: str | None, include_dirs: list[str]
+) -> str | None:
+    """Pin forced headers and their closure, or return a one-use fingerprint."""
+    return _forced_include_fingerprint_with_closure(
+        source_content, cflags, source_dir, include_dirs
+    )[0]
 
 
 def compile_cache_key(
@@ -3169,39 +3336,59 @@ def compile_cache_key(
     # source are NUL-free text.
     h.update(f"\0cflags={chr(0).join(cflags)}\0".encode("utf-8", errors="surrogateescape"))
     h.update(f"\0includes={chr(0).join(include_dirs)}\0".encode("utf-8", errors="surrogateescape"))
-    headers, closure_obs = _header_dependency_hash_with_closure(
-        source_content, source_dir, include_dirs, flags_style=flags_style
+    # Share one per-call directory/realpath/header-stat cache across header
+    # closure, forced-include resolution, and time-macro checks.
+    dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    stats_token = (
+        _CALL_HEADER_STATS_CACHE.set({}) if _CALL_HEADER_STATS_CACHE.get() is None else None
     )
-    forced = forced_include_fingerprint(source_content, cflags, source_dir, include_dirs)
-    h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
-    h.update(
-        f"\0toolchain={toolchain_id}\0arg_style={arg_style or ''}\0".encode(
-            "utf-8", errors="surrogateescape"
+    try:
+        headers, closure_obs = _header_dependency_hash_with_closure(
+            source_content, source_dir, include_dirs, flags_style=flags_style
         )
-    )
-    from rebrew.config import source_date_epoch
+        forced, forced_dirs, forced_obs = _forced_include_fingerprint_with_closure(
+            source_content, cflags, source_dir, include_dirs
+        )
+        h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
+        h.update(
+            f"\0toolchain={toolchain_id}\0arg_style={arg_style or ''}\0".encode(
+                "utf-8", errors="surrogateescape"
+            )
+        )
+        from rebrew.config import source_date_epoch
 
-    epoch = source_date_epoch()
-    h.update(f"\0source_date_epoch={epoch}\0".encode())
-    if epoch is None and _closure_carries_time_macros(
-        source_content,
-        source_dir,
-        include_dirs,
-        cflags,
-        pre_resolved=closure_obs,
-        flags_style=flags_style,
-    ):
-        # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
-        # clock (and, for ``__DATE__``, the host zone), so the same source
-        # compiles to different bytes on different days and machines. With
-        # no pinned epoch a stable key would serve the first compile's
-        # bytes forever, making verdicts depend on cache age and host TZ.
-        # Salt the key per call (the ``forced_include_fingerprint``
-        # precedent) so such a unit never hits; publishing under the
-        # unique key is inert. The scan covers the reached-header closure
-        # and any forced includes, so a macro defined in a header salts
-        # exactly like one written in the source.
-        h.update(os.urandom(32))
+        epoch = source_date_epoch()
+        h.update(f"\0source_date_epoch={epoch}\0".encode())
+        if epoch is None and _closure_carries_time_macros(
+            source_content,
+            source_dir,
+            include_dirs,
+            cflags,
+            pre_resolved=closure_obs,
+            pre_resolved_forced=forced_obs,
+            forced_directives=forced_dirs,
+            has_forced_directives=forced_dirs != [],
+            flags_style=flags_style,
+        ):
+            # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
+            # clock (and, for ``__DATE__``, the host zone), so the same source
+            # compiles to different bytes on different days and machines. With
+            # no pinned epoch a stable key would serve the first compile's
+            # bytes forever, making verdicts depend on cache age and host TZ.
+            # Salt the key per call (the ``forced_include_fingerprint``
+            # precedent) so such a unit never hits; publishing under the
+            # unique key is inert. The scan covers the reached-header closure
+            # and any forced includes, so a macro defined in a header salts
+            # exactly like one written in the source.
+            h.update(os.urandom(32))
+    finally:
+        if stats_token is not None:
+            _CALL_HEADER_STATS_CACHE.reset(stats_token)
+        if rp_token is not None:
+            _CALL_REALPATH_CACHE.reset(rp_token)
+        if dir_token is not None:
+            _CALL_DIR_CACHE.reset(dir_token)
     return h.hexdigest()
 
 

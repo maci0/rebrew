@@ -46,6 +46,7 @@ lazy from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 lazy from rebrew.compiler.compile import compile_and_compare, matched_byte_count
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
+lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
 lazy from rebrew.matching.climb import function_span as climb_function_span
 lazy from rebrew.utils import (
     SOURCE_BACKUP_DIRNAME,
@@ -402,99 +403,108 @@ def main(
         getattr(sel, "cflags", None),
         getattr(sel, "module", ""),
     )
-    base = score_fn(cfg, path, va_int, size, sym, toolchain, cflags, source_dir)
-    baseline = base
-    console.print(f"baseline {base[0]} matched, object size {base[1]} vs target {size}")
-    moves: list[dict[str, Any]] = []
+    with batch_image_admission(), warm_session_scope(workers=max(1, jobs)):
+        base = score_fn(cfg, path, va_int, size, sym, toolchain, cflags, source_dir)
+        baseline = base
+        console.print(f"baseline {base[0]} matched, object size {base[1]} vs target {size}")
+        moves: list[dict[str, Any]] = []
 
-    sweep_root = Path(cfg.root) / ".rebrew" / "qualsweep"
-    sweep_root.mkdir(parents=True, exist_ok=True)
-    # A hard-killed run strands its round dir here, and the compile-base sweep
-    # never walks this tree, so the leftovers are reclaimed by age on the way in
-    # instead of one dir per lost run.
-    sweep_stale_temp_dirs(sweep_root, prefixes=(f"{sym_file}-",))
-    # The restore below needs Python to run; a SIGKILL, an OOM kill, a power
-    # cut, or a stopped container can leave the last accepted round in the
-    # source. The pre-run backup holds the original bytes.
-    with (
-        source_backup(
-            path, original, encoding, Path(cfg.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME, label=sym
-        ) as backup_path,
-        _restore_source_on_error(path, original, encoding),
-    ):
-        if backup_path is not None:
-            console.print(f"  [dim]pre-run copy: {untrusted_ident(backup_path)}[/dim]")
-        else:
-            console.print(
-                "  [yellow]pre-run copy could not be written;"
-                " an uncatchable kill loses the pre-run source[/yellow]"
-            )
-        for rnd in range(rounds):
-            cands = [(k, lab, new) for k in decls for lab, new in variants(units[k])]
-
-            def submit(
-                c: tuple[int, str, str], _tmpdir: Path
-            ) -> tuple[tuple[int, str, str], tuple[float, int]]:
-                k, lab, new = c
-                alt = units[:]
-                alt[k] = new
-                # Compile a copy: parallel candidates must not share one path.
-                tmp = _tmpdir / f"{sym_file}_{k}_{lab}.c"
-                tmp.write_text(
-                    "".join(head) + "".join(alt) + "".join(tail), encoding=encoding, newline=""
-                )
-                return (k, lab, new), score_fn(
-                    cfg, tmp, va_int, size, sym, toolchain, cflags, source_dir
-                )
-
-            # Private dir per round: a concurrent sweep of the same symbol (another
-            # target sharing this root) would otherwise overwrite a candidate
-            # between its write and its compile, scoring the wrong source.
-            # -j 0 (or negative) bypasses config's positive_int validation, so
-            # clamp before the pool: max_workers=0 raises ValueError.
-            # The cleanup does not raise on a failed remove: the pool below
-            # deliberately leaves its in-flight workers running when the round
-            # is interrupted, so one of them can still be writing a candidate
-            # as this dir goes away.  That raced the removal into an OSError
-            # that replaced the Ctrl+C the user pressed; the round dir this
-            # strands is reclaimed by the age sweep above on the next run.
-            with (
-                tempfile.TemporaryDirectory(
-                    dir=sweep_root, prefix=f"{sym_file}-", ignore_cleanup_errors=True
-                ) as rnd_dir,
-                interruptible_pool(max(1, jobs)) as ex,
-            ):
-                # Handle failures per candidate. Read results in submission order
-                # so the first candidate at a tied score wins regardless of scheduling.
-                futures = {ex.submit(submit, c, Path(rnd_dir)): c for c in cands}
-                results = []
-                for fut, cand in futures.items():
-                    try:
-                        results.append(fut.result())
-                    except Exception as exc:
-                        console.print(
-                            f"  candidate {cand[0]} ({cand[1]}) failed, "
-                            f"scoring it as no improvement: {untrusted_ident(exc)}"
-                        )
-                        results.append((cand, (0.0, 0)))
-
-            best, best_c = base, None
-            for (_k, _lab, _new), sc in results:
-                if sc[0] > best[0] and sc[1] >= size:
-                    best, best_c = sc, (_k, _lab, _new)
-            if best_c is None:
+        sweep_root = Path(cfg.root) / ".rebrew" / "qualsweep"
+        sweep_root.mkdir(parents=True, exist_ok=True)
+        # A hard-killed run strands its round dir here, and the compile-base sweep
+        # never walks this tree, so the leftovers are reclaimed by age on the way in
+        # instead of one dir per lost run.
+        sweep_stale_temp_dirs(sweep_root, prefixes=(f"{sym_file}-",))
+        # The restore below needs Python to run; a SIGKILL, an OOM kill, a power
+        # cut, or a stopped container can leave the last accepted round in the
+        # source. The pre-run backup holds the original bytes.
+        with (
+            source_backup(
+                path,
+                original,
+                encoding,
+                Path(cfg.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME,
+                label=sym,
+            ) as backup_path,
+            _restore_source_on_error(path, original, encoding),
+        ):
+            if backup_path is not None:
+                console.print(f"  [dim]pre-run copy: {untrusted_ident(backup_path)}[/dim]")
+            else:
                 console.print(
-                    f"round {rnd}: no improving qualifier among {len(cands)}; converged at {base[0]}"
+                    "  [yellow]pre-run copy could not be written;"
+                    " an uncatchable kill loses the pre-run source[/yellow]"
                 )
-                break
-            k, lab, new = best_c
-            units[k] = new
-            base = best
-            atomic_write_text(
-                path, "".join(head) + "".join(units) + "".join(tail), encoding=encoding
-            )
-            moves.append({"round": rnd, "index": k, "qualifier": lab, "matched": base[0]})
-            console.print(f"round {rnd}: {lab} on [{k}] -> {base[0]} matched (object {base[1]})")
+            for rnd in range(rounds):
+                cands = [(k, lab, new) for k in decls for lab, new in variants(units[k])]
+
+                def submit(
+                    c: tuple[int, str, str], _tmpdir: Path
+                ) -> tuple[tuple[int, str, str], tuple[float, int]]:
+                    k, lab, new = c
+                    alt = units[:]
+                    alt[k] = new
+                    # Compile a copy: parallel candidates must not share one path.
+                    tmp = _tmpdir / f"{sym_file}_{k}_{lab}.c"
+                    tmp.write_text(
+                        "".join(head) + "".join(alt) + "".join(tail),
+                        encoding=encoding,
+                        newline="",
+                    )
+                    return (k, lab, new), score_fn(
+                        cfg, tmp, va_int, size, sym, toolchain, cflags, source_dir
+                    )
+
+                # Private dir per round: a concurrent sweep of the same symbol (another
+                # target sharing this root) would otherwise overwrite a candidate
+                # between its write and its compile, scoring the wrong source.
+                # -j 0 (or negative) bypasses config's positive_int validation, so
+                # clamp before the pool: max_workers=0 raises ValueError.
+                # The cleanup does not raise on a failed remove: the pool below
+                # deliberately leaves its in-flight workers running when the round
+                # is interrupted, so one of them can still be writing a candidate
+                # as this dir goes away.  That raced the removal into an OSError
+                # that replaced the Ctrl+C the user pressed; the round dir this
+                # strands is reclaimed by the age sweep above on the next run.
+                with (
+                    tempfile.TemporaryDirectory(
+                        dir=sweep_root, prefix=f"{sym_file}-", ignore_cleanup_errors=True
+                    ) as rnd_dir,
+                    interruptible_pool(max(1, jobs)) as ex,
+                ):
+                    # Handle failures per candidate. Read results in submission order
+                    # so the first candidate at a tied score wins regardless of scheduling.
+                    futures = {ex.submit(submit, c, Path(rnd_dir)): c for c in cands}
+                    results = []
+                    for fut, cand in futures.items():
+                        try:
+                            results.append(fut.result())
+                        except Exception as exc:
+                            console.print(
+                                f"  candidate {cand[0]} ({cand[1]}) failed, "
+                                f"scoring it as no improvement: {untrusted_ident(exc)}"
+                            )
+                            results.append((cand, (0.0, 0)))
+
+                best, best_c = base, None
+                for (_k, _lab, _new), sc in results:
+                    if sc[0] > best[0] and sc[1] >= size:
+                        best, best_c = sc, (_k, _lab, _new)
+                if best_c is None:
+                    console.print(
+                        f"round {rnd}: no improving qualifier among {len(cands)}; converged at {base[0]}"
+                    )
+                    break
+                k, lab, new = best_c
+                units[k] = new
+                base = best
+                atomic_write_text(
+                    path, "".join(head) + "".join(units) + "".join(tail), encoding=encoding
+                )
+                moves.append({"round": rnd, "index": k, "qualifier": lab, "matched": base[0]})
+                console.print(
+                    f"round {rnd}: {lab} on [{k}] -> {base[0]} matched (object {base[1]})"
+                )
 
     payload = {
         "source": str(path),

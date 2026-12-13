@@ -250,7 +250,11 @@ def recorded_image_id(tag: str) -> str:
 
 
 def _command(
-    args: list[str], *, timeout: int = 120, env: dict[str, str] | None = None
+    args: list[str],
+    *,
+    timeout: int = 120,
+    env: dict[str, str] | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     try:
         return run_process_group(
@@ -261,9 +265,24 @@ def _command(
             errors="replace",
             timeout=timeout,
             env=env,
+            pass_fds=pass_fds,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise UnshareError(f"experimental runner command failed: {args[0]}: {exc}") from exc
+
+
+_DEFAULT_COMMAND = _command
+
+
+def _stage_dir(root: Path) -> Path:
+    """Persistent empty mountpoint for private per-namespace tmpfs overlays."""
+    (root.parent / "tmp").mkdir(parents=True, exist_ok=True)
+    stage = root / "stage"
+    stage.mkdir(parents=True, exist_ok=True, mode=0o700)
+    resolved = stage.resolve()
+    if any(c in str(resolved) for c in ",:\\\n\r"):
+        raise UnshareError("experimental runtime path contains an unsupported overlay separator")
+    return resolved
 
 
 def _require_success(result: subprocess.CompletedProcess[str], what: str) -> None:
@@ -842,6 +861,8 @@ def _profile(
     mounts: list[tuple[str, str]],
     env: dict[str, str],
     project_cwd: Path | None = None,
+    *,
+    rootfs_mount: Path | None = None,
 ) -> dict[str, Any]:
     destination = "/work"
     cwd = "/work"
@@ -874,6 +895,7 @@ def _profile(
 
     rw_bind = ["rbind", "rw", "nosuid", "nodev"]
     ro_bind = ["rbind", "ro", "nosuid", "nodev"]
+    rootfs_prefix = str(rootfs_mount if rootfs_mount is not None else (bundle / "rootfs"))
     profile_mounts: list[dict[str, Any]] = [
         _mount("proc", "proc", "/proc"),
         _mount("tmpfs", "tmpfs", "/dev", ["nosuid", "strictatime", "mode=755", "size=65536k"]),
@@ -895,7 +917,7 @@ def _profile(
         _mount("tmpfs", "tmpfs", "/tmp", ["nosuid", "nodev", "mode=1777"]),
         _mount(str(resolved_workdir), "bind", destination, rw_bind),
         *(
-            _mount(str(bundle / "rootfs") + d, "bind", d, rw_bind)
+            _mount(rootfs_prefix + d, "bind", d, rw_bind)
             for d in ("/opt/wineprefix", "/home/rebrew")
         ),
         *(_mount(str(Path(s).resolve()), "bind", d, ro_bind) for s, d in mounts),
@@ -1042,16 +1064,42 @@ def _run_fresh(
     """Run once in a sandbox of its own, removed afterwards."""
     helper = prepare_backend()
     root = _cache_root()
-    bundle = writable_temp_dir("rebrew_unshare_")
     in_use = contextlib.ExitStack()
+    use_config_fd = _command is _DEFAULT_COMMAND and hasattr(os, "memfd_create")
+    bundle: Path | None = None
     try:
+        with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
+            rootfs, info = _image(root, image_id)
+            in_use.enter_context(_using_export(rootfs.parent))
+        if use_config_fd:
+            stage = _stage_dir(root)
+            profile = _profile(
+                rootfs,
+                info,
+                stage,
+                args,
+                entrypoint,
+                workdir,
+                mounts,
+                env,
+                project_cwd,
+                rootfs_mount=stage / "r",
+            )
+            with _memfd_file("rebrew-config") as cfg_stream:
+                cfg_stream.write(msgspec.json.encode(profile))
+                cfg_stream.flush()
+                cfg_stream.seek(0)
+                cfg_fd = cfg_stream.fileno()
+                return _command(
+                    [str(helper), "--config-fd", str(cfg_fd), "--stage", str(stage)],
+                    timeout=timeout,
+                    pass_fds=(cfg_fd,),
+                )
+        bundle = writable_temp_dir("rebrew_unshare_")
         if any(c in str(bundle) for c in ",:\\\n\r"):
             raise UnshareError(
                 "experimental runtime path contains an unsupported overlay separator"
             )
-        with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
-            rootfs, info = _image(root, image_id)
-            in_use.enter_context(_using_export(rootfs.parent))
         for child in ("rootfs", "upper", "overlay-work"):
             (bundle / child).mkdir()
         profile = _profile(
@@ -1066,7 +1114,8 @@ def _run_fresh(
         raise UnshareError(f"experimental runner preparation failed: {exc}") from exc
     finally:
         in_use.close()
-        _remove_bundle(bundle)
+        if bundle is not None:
+            _remove_bundle(bundle)
 
 
 # ---------------------------------------------------------------------------

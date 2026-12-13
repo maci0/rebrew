@@ -2885,39 +2885,52 @@ def find_extern_variables(
             # declaration (`a];` became a type with an unmatched `]`), so
             # neither its name nor its type can be trusted.
             return
-        named = node.named_children
         # Ultra-common fast path: ``extern <single-type> <identifier>;``
-        if (
-            len(named) == 3
-            and named[0].type == "storage_class_specifier"
-            and src_bytes[named[0].start_byte : named[0].end_byte] == b"extern"
-            and named[1].type in type_node_types
-            and named[2].type == "identifier"
-        ):
-            t0 = named[1]
-            raw_t = src_bytes[t0.start_byte : t0.end_byte]
-            type_str = type_decode_cache.get(raw_t)
-            if type_str is None:
-                type_str = raw_t.decode("utf-8", errors="surrogateescape")
-                type_decode_cache[raw_t] = type_str
-            ident = named[2]
-            results.append(
-                ExternVar(
-                    name=src_bytes[ident.start_byte : ident.end_byte].decode(
+        if node.named_child_count == 3:
+            c0 = node.named_child(0)
+            c1 = node.named_child(1)
+            c2 = node.named_child(2)
+            if (
+                c0 is not None
+                and c1 is not None
+                and c2 is not None
+                and c0.type == "storage_class_specifier"
+                and src_bytes[c0.start_byte : c0.end_byte] == b"extern"
+                and c1.type in type_node_types
+                and c2.type == "identifier"
+            ):
+                raw_t = src_bytes[c1.start_byte : c1.end_byte]
+                type_str = type_decode_cache.get(raw_t)
+                if type_str is None:
+                    type_str = raw_t.decode("utf-8", errors="surrogateescape")
+                    type_decode_cache[raw_t] = type_str
+                n_start = node.start_byte
+                n_end = node.end_byte
+                raw_decl = src_bytes[n_start:n_end]
+                decl_text = raw_decl.decode("utf-8", errors="surrogateescape")
+                var_name = (
+                    decl_text[c2.start_byte - n_start : c2.end_byte - n_start]
+                    if raw_decl.isascii()
+                    else src_bytes[c2.start_byte : c2.end_byte].decode(
                         "utf-8", errors="surrogateescape"
-                    ),
-                    type_str=type_str,
-                    array_suffix="",
-                    declaration=src_bytes[node.start_byte : node.end_byte].decode(
-                        "utf-8", errors="surrogateescape"
-                    ),
-                    line=node.start_point[0] + 1,
-                    end_line=node.end_point[0] + 1,
-                    is_definition=False,
+                    )
                 )
-            )
-            return
+                start_line = node.start_point[0] + 1
+                end_line = start_line if "\n" not in decl_text else node.end_point[0] + 1
+                results.append(
+                    ExternVar(
+                        name=var_name,
+                        type_str=type_str,
+                        array_suffix="",
+                        declaration=decl_text,
+                        line=start_line,
+                        end_line=end_line,
+                        is_definition=False,
+                    )
+                )
+                return
 
+        named = node.named_children
         has_extern = False
         type_nodes: list[Any] = []
         for child in named:
@@ -2986,54 +2999,104 @@ def find_extern_variables(
                 name = src_bytes[name_node.start_byte : name_node.end_byte].decode(
                     "utf-8", errors="surrogateescape"
                 )
-                # Remove names from the declarator, leaving its pointer and
-                # parameter types. Named parameters do not change its type.
-                removed: list[tuple[int, int]] = [(name_node.start_byte, name_node.end_byte)]
-                stack = [decl]
-                while stack:
-                    part = stack.pop()
-                    ptype = part.type
-                    if ptype == "parameter_declaration":
-                        parameter = part.child_by_field_name("declarator")
-                        if parameter is not None:
-                            if parameter.type == "identifier":
-                                removed.append((parameter.start_byte, parameter.end_byte))
-                            else:
-                                p_ident = _variable_name_node(parameter)
-                                if p_ident is not None:
-                                    removed.append((p_ident.start_byte, p_ident.end_byte))
-                                if parameter.named_child_count:
-                                    stack.extend(parameter.named_children)
-                        continue
-                    if ptype == "parameter_list" or (
-                        part.named_child_count
-                        and ptype
-                        not in (
-                            "identifier",
-                            "primitive_type",
-                            "type_identifier",
-                            "number_literal",
-                        )
-                    ):
-                        stack.extend(part.named_children)
                 decl_start = decl.start_byte
                 decl_end = decl.end_byte
-                if len(removed) == 1:
-                    s, e = removed[0]
-                    spelling = src_bytes[decl_start:s] + src_bytes[e:decl_end]
+                # Fast single-pass left-to-right strip for standard ``(*name)(T p0, T p1, ...)``
+                # where the outer node is a function_declarator with plain identifier params.
+                spelling: bytes | None = None
+                if decl.type == "function_declarator":
+                    param_list = decl.child_by_field_name("parameters")
+                    if param_list is not None and param_list.type == "parameter_list":
+                        ns = name_node.start_byte
+                        ne = name_node.end_byte
+                        if ns < param_list.start_byte:
+                            fast_pieces: list[bytes] = [src_bytes[decl_start:ns]]
+                            pos = ne
+                            fast_ok = True
+                            for pnode in param_list.named_children:
+                                if pnode.type != "parameter_declaration":
+                                    if pnode.named_child_count:
+                                        fast_ok = False
+                                        break
+                                    continue
+                                pdecl = pnode.child_by_field_name("declarator")
+                                if pdecl is None:
+                                    continue
+                                if pdecl.type == "identifier":
+                                    ps = pdecl.start_byte
+                                    pe = pdecl.end_byte
+                                    if ps > pos:
+                                        fast_pieces.append(src_bytes[pos:ps])
+                                    pos = pe
+                                else:
+                                    fast_ok = False
+                                    break
+                            if fast_ok:
+                                if pos < decl_end:
+                                    fast_pieces.append(src_bytes[pos:decl_end])
+                                spelling = b"".join(fast_pieces)
+
+                if spelling is None:
+                    # General fallback: nested function-pointer parameters or complex declarators.
+                    removed: list[tuple[int, int]] = [(name_node.start_byte, name_node.end_byte)]
+                    stack = [decl]
+                    while stack:
+                        part = stack.pop()
+                        ptype = part.type
+                        if ptype == "parameter_declaration":
+                            parameter = part.child_by_field_name("declarator")
+                            if parameter is not None:
+                                if parameter.type == "identifier":
+                                    removed.append((parameter.start_byte, parameter.end_byte))
+                                else:
+                                    p_ident = _variable_name_node(parameter)
+                                    if p_ident is not None:
+                                        removed.append((p_ident.start_byte, p_ident.end_byte))
+                                    if parameter.named_child_count:
+                                        stack.extend(parameter.named_children)
+                            continue
+                        if ptype == "parameter_list" or (
+                            part.named_child_count
+                            and ptype
+                            not in (
+                                "identifier",
+                                "primitive_type",
+                                "type_identifier",
+                                "number_literal",
+                            )
+                        ):
+                            stack.extend(part.named_children)
+                    if len(removed) == 1:
+                        s, e = removed[0]
+                        spelling = src_bytes[decl_start:s] + src_bytes[e:decl_end]
+                    else:
+                        removed.sort()
+                        pieces: list[bytes] = []
+                        pos = decl_start
+                        for s, e in removed:
+                            if s > pos:
+                                pieces.append(src_bytes[pos:s])
+                            pos = max(pos, e)
+                        if pos < decl_end:
+                            pieces.append(src_bytes[pos:decl_end])
+                        spelling = b"".join(pieces)
+
+                if (
+                    b"\n" not in spelling
+                    and b"\r" not in spelling
+                    and b"\t" not in spelling
+                    and b"  " not in spelling
+                ):
+                    compact = (
+                        spelling.replace(b"( ", b"(")
+                        .replace(b" )", b")")
+                        .replace(b" ,", b",")
+                        .strip()
+                        .decode("utf-8", errors="surrogateescape")
+                    )
                 else:
-                    removed.sort()
-                    pieces: list[bytes] = []
-                    pos = decl_start
-                    for s, e in removed:
-                        if s > pos:
-                            pieces.append(src_bytes[pos:s])
-                        pos = max(pos, e)
-                    if pos < decl_end:
-                        pieces.append(src_bytes[pos:decl_end])
-                    spelling = b"".join(pieces)
-                compact = " ".join(spelling.decode("utf-8", errors="surrogateescape").split())
-                compact = compact.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
+                    compact = " ".join(spelling.decode("utf-8", errors="surrogateescape").split())
+                    compact = compact.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
                 results.append(
                     ExternVar(
                         name=name,
@@ -3135,10 +3198,10 @@ def find_extern_variables(
                     )
         if len(results) > first_result:
             start_line = node.start_point[0] + 1
-            end_line = node.end_point[0] + 1
             decl_text = src_bytes[node.start_byte : node.end_byte].decode(
                 "utf-8", errors="surrogateescape"
             )
+            end_line = start_line if "\n" not in decl_text else node.end_point[0] + 1
             for variable in results[first_result:]:
                 variable.line = start_line
                 variable.end_line = end_line
