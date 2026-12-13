@@ -209,7 +209,10 @@ channel) by hand; the attestation identifies what CI built. See the
   digest-pinned distribution base at the bottom of the chain is still pulled
   by its Dockerfile `FROM`; `rebrew toolchain pull` stays explicit. A profile
   requesting KVM passes `--device /dev/kvm` when
-  available. Experimental `edera` and `sbx` select their shim with
+  `/dev/kvm` probes as a readable character device (`stat.S_ISCHR` +
+  `os.access(..., R_OK)`, commit 6c55900c7, `docker_hardening_args` in
+  `src/rebrew/compiler/toolchain.py`); a regular file at that path does
+  not pass. Experimental `edera` and `sbx` select their shim with
   `--runtime` and use `offline-vm-seccomp.json`; `sbx` also sets
   `--snapshotter=erofs`. Other container backends can select a registered
   `REBREW_OCI_RUNTIME`. `--read-only` stays unset so Wine can write under
@@ -992,7 +995,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/utils.py` runs `redact_log_personal_data` before bidi/control
   escaping: emails (and bare `user@host`) become `[redacted-email]` while
   decorated x86 symbols (`_WndProc@16`, `@f@8`, `?f@@YAHH@Z`) stay; URLs drop
-  query, fragment and userinfo (scheme/host/path kept; schemes are
+  query, fragment and userinfo (scheme/host/path kept — incl. non-http(s)
+  schemes, whose userinfo authority drops whole since commit 65f366dd8:
+  `_redact_home_in_url` in `src/rebrew/utils.py` cuts `user[:pass]@` from
+  any `scheme://…` token, URLs first so the email pass cannot split it;
+  schemes are
   case-insensitive since commit d84700d8f — `_LOG_URL_RE` compiles
   `re.IGNORECASE`, so `HTTP://…`/`hTtPs://user:pass@…` strip the same);
   POSIX (`/home/<user>/…`, `/Users/…`, `~`) and Windows
@@ -1146,7 +1153,15 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `preserve_prune_snapshot` (commit 5ae761532) and ride bundles like SQLite
   `.before-prune` snapshots, so a prune mistake is restorable as under
   `orphans prune`. `--collect-pairs` corpora (.rebrew/*.jsonl) ride beside a nested `metadata_dir` as well as at the root (commit 88463a289, `extra_durable_sources` in `src/rebrew/metadata/sqlite.py`), and a backup/restore listing error propagates instead of reading as empty (commits d5570de25/f1f90c28b). An absolute `--output` outside the tree remains the
-  operator's separate copy. Bundle staging fsyncs before rename;
+  operator's separate copy — but its naming record
+  (`.rebrew/coverage-exports.json`) now rides in every bundle, so the
+  uncarried warning survives restore (commit 12cb2b233,
+  `extra_durable_sources`/`_validate_extra` in
+  `src/rebrew/metadata/sqlite.py`; a malformed record is carried opaque
+  with a warning, never refusing the backup). A SQLite bundle likewise
+  carries stray on-disk managed TOML stores beside the database
+  (`_stray_toml_stores`, commit 113bb884d) — ignored while SQLite is
+  selected, they are the bytes a later TOML switch would read. Bundle staging fsyncs before rename;
   preserved-copy rotation is bounded at 1024 slots (commit 57f66e065).
 - **Latency, coverage-percent, and token-estimate guards.** Ops and dashboard
   latency aggregation turns a non-finite/negative clock step into 0.0
@@ -1374,5 +1389,27 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `docker_build`'s `pull=` policy is keyword-required (commit
   42eb9f8a0). Linker symbol tokens are quote-bounded and fuzzed
   (`tests/fuzz_gen_stubs.py`, `tests/fuzz_symbol_addrs.py`, commit
-  d23336547). See the dated ledger in
+  d23336547). Dated evidence in
   [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+- **Post-sync hardening (2026-12-13, commits since ddc4aaeed).**
+  Non-http(s) URL userinfo is dropped whole from retained logs
+  (`ssh://alice@host/…`, `ftp://user:pass@host/…` no longer keep the
+  user/password verbatim; URLs redact before the email pass, and
+  OTLP resource attributes redact via `redact_log_personal_data`,
+  commit 65f366dd8, `src/rebrew/utils.py`/`src/rebrew/telemetry.py`).
+  The KVM probe requires a readable character device, so a regular
+  file at `/dev/kvm` never reaches `--device` (commit 6c55900c7).
+  Routing precedes the encoding refusal on both HTTP servers
+  (commit 6d639b3bd): an unknown path still answers 404 and page
+  aliases / metrics-without-totals keep their routed outcome instead
+  of a 406. Library-archive inspection is fuzzed
+  (`tests/fuzz_lib_inspect.py`, commit 8b7109a4d). Metadata backups
+  now carry stray TOML stores beside a SQLite database, and the
+  off-tree coverage-export record rides bundles so `doctor` keeps
+  naming uncarried exports after restore (commits
+  113bb884d/12cb2b233). Text boundaries tolerate non-UTF-8 and BOMs
+  (commit b8bce6ee4: `surrogateescape` link.txt reads,
+  `errors="replace"` compile ledgers, `utf-8-sig` checkpoint
+  exceptions). Metadata names fold by the path parser's case rules
+  (`_is_src_dir`/`_is_functions_store`, commit 6c55900c7).
+  See the dated ledger in [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
