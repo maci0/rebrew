@@ -1241,6 +1241,32 @@ def _save_facts_cache(cache_path: Path, entries: dict[str, list[typing.Any]]) ->
         return
 
 
+_FAST_COMMENT_BLOCK_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|(/\*.*?\*/)',
+    re.DOTALL,
+)
+_ORPHAN_STAR_LINE_RE = re.compile(r"(?:^|\n)[ \t]*\*")
+
+
+def _strip_comment_blocks_fast(raw_text: str) -> str:
+    """Fast quote-aware ``/* ... */`` stripper for ``collect_source_facts``.
+
+    Falls back to :func:`strip_comment_blocks` if the text contains an
+    unclosed ``/*`` or orphaned ``* ...`` continuation line.
+    """
+    if "/*" not in raw_text:
+        if _ORPHAN_STAR_LINE_RE.search(raw_text) is None:
+            return raw_text.replace("\r\n", "\n") if "\r" in raw_text else raw_text
+        return strip_comment_blocks(raw_text)
+    stripped = _FAST_COMMENT_BLOCK_RE.sub(
+        lambda m: " " if m.group(1) is not None else m.group(0),
+        raw_text,
+    )
+    if "/*" in stripped or _ORPHAN_STAR_LINE_RE.search(stripped) is not None:
+        return strip_comment_blocks(raw_text)
+    return stripped.replace("\r\n", "\n") if "\r" in stripped else stripped
+
+
 def collect_source_facts(
     src_dir: Path,
     *,
@@ -1317,11 +1343,14 @@ def collect_source_facts(
             raw_text = read_source_text(src_file)[0]
         else:
             # Decode the bytes already in hand; a BOM used to re-open the file.
-            encoding = detect_source_encoding(raw_bytes)
-            raw_text = raw_bytes.decode(encoding, errors="replace")
+            if raw_bytes.isascii():
+                raw_text = raw_bytes.decode("ascii")
+            else:
+                encoding = detect_source_encoding(raw_bytes)
+                raw_text = raw_bytes.decode(encoding, errors="replace")
 
-        text = strip_comment_blocks(raw_text)
-        if not text:
+        text = _strip_comment_blocks_fast(raw_text)
+        if not text or text.isspace():
             if (
                 cache_path is not None
                 and stamp is not None
