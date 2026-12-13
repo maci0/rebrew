@@ -402,6 +402,27 @@ class TestPreserveDisplacedConcurrency:
         dest = tmp_path / (DATABASE_FILENAME + ".before-prune")
         assert dest.is_file()
 
+    def test_repeated_before_prune_snapshot_is_a_noop(self, tmp_path: Path) -> None:
+        # A retried prune against an unchanged store must leave the same
+        # state as one run: no rewrite, no rotated sibling per retry.
+        from rebrew.metadata.sqlite import preserve_sqlite_before_prune
+
+        _project(tmp_path, backend="sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+        )
+        database = tmp_path / DATABASE_FILENAME
+        dest = tmp_path / (DATABASE_FILENAME + ".before-prune")
+        preserve_sqlite_before_prune(database)
+        held = dest.read_bytes()
+        held_mtime = dest.stat().st_mtime_ns
+        for _ in range(3):
+            preserve_sqlite_before_prune(database)
+        assert dest.read_bytes() == held
+        assert dest.stat().st_mtime_ns == held_mtime
+        assert not (tmp_path / (DATABASE_FILENAME + ".before-prune.1")).exists()
+        assert not (tmp_path / (DATABASE_FILENAME + ".before-prune.fresh")).exists()
+
     def test_concurrent_ga_backups_to_one_dir_keep_generations(self, tmp_path: Path) -> None:
         # Two projects backing up to one directory: the destination
         # rotation/write/verify must be atomic, or one project's

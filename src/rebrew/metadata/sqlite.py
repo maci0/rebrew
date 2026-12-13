@@ -2702,8 +2702,21 @@ def preserve_sqlite_before_prune(location: Path) -> Path:
     # generations.
     with file_transaction(dest.parent, dest.name):
         previous = dest.read_bytes() if dest.is_file() else None
-        fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
-        if previous is not None and previous != fresh_bytes:
+        # Snapshot aside, not into *dest*: the backup API rewrites its
+        # target in place, so the held copy's bytes were already gone
+        # before the comparison. Comparing aside first keeps an unchanged
+        # database a true no-op — snapshot bytes can differ run to run
+        # with no logical change (SQLite header counters), and rotating
+        # on that difference alone consumed the bounded sibling slots,
+        # one per retry.
+        scratch = dest.with_name(dest.name + ".fresh")
+        try:
+            fresh_bytes = snapshot_metadata_database(location.parent, scratch).read_bytes()
+        finally:
+            unlink_readonly(scratch)
+        if previous is None:
+            atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+        elif previous != fresh_bytes:
             rotate_preserved_copy(dest, previous)
             atomic_write_bytes(dest, fresh_bytes, mode=0o444)
     return dest
