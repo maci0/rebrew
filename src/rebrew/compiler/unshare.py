@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -54,16 +55,29 @@ __all__ = [
     "UnshareError",
     "backend_identity",
     "forget_image_tag",
+    "in_warm_session_scope",
     "prepare_backend",
     "record_image_tag",
     "recorded_image_id",
     "run_unshare",
     "serve_sessions",
+    "warm_session_scope",
 ]
 
 _PREPARE_LOCK = threading.RLock()
 _SOURCE = Path(__file__).with_name("unshare_runner.c")
 _CACHE_ABI = "3"
+
+#: In-process TTL for :func:`prepare_backend` provenance checks (matches
+#: ``toolchain._RUNTIME_PROBE_TTL_S``). Within the window a stat-verified helper
+#: avoids spawning ``gcc --version`` and ``pkg-config`` on every compile.
+_HELPER_MEMO_TTL_S = 30.0
+_HELPER_MEMO_LOCK = threading.Lock()
+_helper_memo: tuple[Path, str, str, str, str, Path, tuple[int, int, int], float] | None = None
+
+_IMAGE_META_LOCK = threading.Lock()
+_IMAGE_META_CACHE_MAX = 32
+_IMAGE_META_CACHE: dict[tuple[Path, str], tuple[tuple[int, int, int], Path, dict[str, Any]]] = {}
 
 
 class UnshareError(RebrewError, RuntimeError):
@@ -577,13 +591,33 @@ def _unpack_archive(archive: Path, destination: Path) -> None:
 def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
     directory = root / "images-v2" / image_id.removeprefix("sha256:")
     manifest = directory / "image.json"
-    if manifest.is_file() and (directory / "rootfs").is_dir():
+    rootfs_dir = directory / "rootfs"
+    if manifest.is_file() and rootfs_dir.is_dir():
+        try:
+            st = manifest.stat()
+            sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            sig = None
+        cache_key = (directory, image_id)
+        if sig is not None:
+            with _IMAGE_META_LOCK:
+                cached = _IMAGE_META_CACHE.get(cache_key)
+                if cached is not None and cached[0] == sig:
+                    return cached[1], cached[2]
         info = msgspec.json.decode(manifest.read_bytes())
         if not isinstance(info, dict) or not isinstance(info.get("Config"), dict):
             raise UnshareError(f"invalid experimental image cache metadata: {directory}")
         if info.get("Id") != image_id:
             raise UnshareError(f"experimental image cache identity mismatch: {directory}")
-        return directory / "rootfs", info
+        if sig is not None:
+            with _IMAGE_META_LOCK:
+                if (
+                    cache_key not in _IMAGE_META_CACHE
+                    and len(_IMAGE_META_CACHE) >= _IMAGE_META_CACHE_MAX
+                ):
+                    _IMAGE_META_CACHE.pop(next(iter(_IMAGE_META_CACHE)), None)
+                _IMAGE_META_CACHE[cache_key] = (sig, rootfs_dir, info)
+        return rootfs_dir, info
     runtime = container_runtime()
     inspected = _command([runtime, "image", "inspect", image_id])
     _require_success(inspected, f"cannot inspect admitted image {image_id}")
@@ -704,8 +738,16 @@ def _initialize_wineprefix(rootfs: Path, info: dict[str, Any], helper: Path) -> 
         _remove_bundle(bundle)
 
 
+def _invalidate_helper_memo() -> None:
+    """Drop the in-process helper provenance memo so the next call re-verifies."""
+    global _helper_memo
+    with _HELPER_MEMO_LOCK:
+        _helper_memo = None
+
+
 def prepare_backend() -> Path:
     """Check prerequisites and build the opt-in native helper once, under a lock."""
+    global _helper_memo
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
         raise UnshareError("--experimental-unshare currently requires Linux x86_64")
     # os.geteuid is POSIX-only; this backend is Linux-only by the check above,
@@ -714,8 +756,50 @@ def prepare_backend() -> Path:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise UnshareError("--experimental-unshare must run as an unprivileged user")
     root = _cache_root()
+    from rebrew.config import source_date_epoch
+
+    ident = backend_identity()
+    path_env = os.environ.get("PATH", "")
+    pkg_env = os.environ.get("PKG_CONFIG_PATH", "")
+    epoch = source_date_epoch() or "0"
+    now = time.monotonic()
+    with _HELPER_MEMO_LOCK:
+        memo = _helper_memo
+    if (
+        memo is not None
+        and memo[0] == root
+        and memo[1] == ident
+        and memo[2] == path_env
+        and memo[3] == pkg_env
+        and memo[4] == epoch
+        and now - memo[7] < _HELPER_MEMO_TTL_S
+    ):
+        try:
+            st = memo[5].stat()
+            if (st.st_mtime_ns, st.st_size, st.st_ino) == memo[6]:
+                return memo[5]
+        except OSError:
+            pass
     with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
-        return _helper(root)
+        helper = _helper(root)
+    try:
+        st = helper.stat()
+        stat_sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        stat_sig = None
+    if stat_sig is not None:
+        with _HELPER_MEMO_LOCK:
+            _helper_memo = (
+                root,
+                ident,
+                path_env,
+                pkg_env,
+                epoch,
+                helper,
+                stat_sig,
+                time.monotonic(),
+            )
+    return helper
 
 
 def _process_args(
@@ -900,10 +984,13 @@ def run_unshare(
     """Run one compiler in disposable namespaces; never fall back to Docker.
 
     *session*, with *project_cwd*, is the argv that starts state later runs may
-    share (Wine's persistent ``wineserver -p``). When :data:`SESSIONS_ENV`
-    names a running :func:`serve_sessions`, the run goes to a warm sandbox built
-    from the same image, session, project root, mounts and environment; with no
-    server answering it runs in a fresh sandbox, as without *session*.
+    share (Wine's persistent ``wineserver -p``, or ``/bin/true`` for wibo and
+    native POSIX profiles). When :data:`SESSIONS_ENV` names a running
+    :func:`serve_sessions`, the run goes to a warm sandbox built from the same
+    image, session, project root, mounts and environment; with no server
+    answering it runs in a fresh sandbox, as without *session*. Inside
+    :func:`warm_session_scope`, compatible runs transparently reuse an
+    in-process warm sandbox pool.
     """
     if not _admitted(image_id):
         raise UnshareError("experimental runner requires an admitted immutable image id")
@@ -921,9 +1008,23 @@ def run_unshare(
         )
         request = _SessionRequest(key, entrypoint, tuple(args), str(project_cwd.resolve()), timeout)
         result = _run_in_session(address, request)
+    if result is None and (pool := _WARM_SESSION_POOL.get()) is not None:
+        result = _try_run_in_warm_pool(
+            pool,
+            image_id,
+            args,
+            entrypoint=entrypoint,
+            workdir=workdir,
+            mounts=mounts,
+            env=env,
+            timeout=timeout,
+            project_cwd=project_cwd,
+            session=session,
+        )
     if result is None:
         result = _run_fresh(image_id, args, entrypoint, workdir, mounts, env, timeout, project_cwd)
     if result.returncode == 125 and result.stderr.startswith("rebrew-unshare:"):
+        _invalidate_helper_memo()
         raise UnshareError(result.stderr.strip() or "experimental namespace setup failed")
     return result
 
@@ -1689,3 +1790,154 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             accept_thread.join(timeout=5)
         pool.close()
         remove_temp_dir(directory)
+
+
+# ---------------------------------------------------------------------------
+# In-process warm session scope (verify, match, GA, flag sweep)
+# ---------------------------------------------------------------------------
+
+_WARM_SESSION_POOL: ContextVar[_SessionPool | None] = ContextVar(
+    "rebrew_unshare_warm_session_pool", default=None
+)
+_RUNTIME_MOUNT_PREFIXES: tuple[Path, ...] = (
+    Path("/proc"),
+    Path("/dev"),
+    Path("/opt/wineprefix"),
+    Path("/home/rebrew"),
+)
+
+
+def in_warm_session_scope() -> bool:
+    """True when an in-process :func:`warm_session_scope` pool is active."""
+    return _WARM_SESSION_POOL.get() is not None
+
+
+@contextlib.contextmanager
+def warm_session_scope(*, workers: int = 1) -> Generator[None]:
+    """Reuse warm ``unshare_runner --serve`` sandboxes across in-process compiles.
+
+    Nested scopes inherit the outer pool. Every worker is stopped and its
+    bundle removed when the outermost scope exits.
+    """
+    if _WARM_SESSION_POOL.get() is not None:
+        yield
+        return
+    pool = _SessionPool(max(1, workers))
+    token = _WARM_SESSION_POOL.set(pool)
+    try:
+        yield
+    finally:
+        _WARM_SESSION_POOL.reset(token)
+        pool.close()
+
+
+def _paths_overlap(a: Path, b: Path) -> bool:
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def _valid_pool_mount_root(candidate: Path, mount_dests: tuple[Path, ...]) -> bool:
+    text = str(candidate)
+    if candidate in (Path("/"), Path("/", "tmp")) or any(c in text for c in ",:\\\n\r"):
+        return False
+    if any(_paths_overlap(candidate, prefix) for prefix in _RUNTIME_MOUNT_PREFIXES):
+        return False
+    return not any(_paths_overlap(candidate, dest) for dest in mount_dests)
+
+
+def _pool_mount_root(workdir: Path, mounts: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """Return ``(mount_root, cwd)`` for a same-path warm sandbox, or ``None``."""
+    resolved_wd = workdir.resolve()
+    mount_dests = tuple(Path(dest) for _, dest in mounts)
+    candidates: list[Path] = []
+    try:
+        tmp_base = (xdg_cache_home() / "rebrew" / "tmp").resolve()
+        if resolved_wd.is_relative_to(tmp_base):
+            candidates.append(tmp_base)
+    except OSError:
+        pass
+    if resolved_wd.parent != resolved_wd:
+        candidates.append(resolved_wd.parent)
+    candidates.append(resolved_wd)
+    for cand in candidates:
+        if _valid_pool_mount_root(cand, mount_dests):
+            return str(cand), str(resolved_wd)
+    return None
+
+
+def _default_session_argv(image_id: str, env: dict[str, str]) -> tuple[str, ...] | None:
+    """Select the warm-sandbox init command for *image_id* and *env*."""
+    root = _cache_root()
+    with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
+        rootfs, info = _image(root, image_id)
+    runner = env.get("REBREW_RUNNER", "")
+    if runner not in ("wibo", "zine"):
+        env_map = dict(item.split("=", 1) for item in info["Config"].get("Env", []) if "=" in item)
+        if (
+            env_map.get("WINEPREFIX") == "/opt/wineprefix"
+            and (rootfs / "usr/bin/wineserver").exists()
+        ):
+            if "SOURCE_DATE_EPOCH" in env and (rootfs / "usr/local/bin/rebrew-clock").exists():
+                return ("/usr/local/bin/rebrew-clock", "/usr/bin/wineserver", "-p")
+            return ("/usr/bin/wineserver", "-p")
+    for candidate in ("/bin/true", "/usr/bin/true"):
+        if (rootfs / candidate.lstrip("/")).exists():
+            return (candidate,)
+    return None
+
+
+def _run_on_pool(pool: _SessionPool, request: _SessionRequest) -> subprocess.CompletedProcess[str]:
+    """Execute *request* directly against an in-process :class:`_SessionPool`."""
+    deadline = time.monotonic() + request.timeout
+    with _memfd_file("rebrew-stdout") as out, _memfd_file("rebrew-stderr") as err:
+        try:
+            worker = pool.acquire(request.key, deadline)
+        except UnshareError:
+            _invalidate_helper_memo()
+            raise
+        status = _SIGNALLED_STATUS
+        try:
+            status = worker.run(request, [out.fileno(), err.fileno()], deadline)
+        finally:
+            pool.release(worker, reusable=status < _SIGNALLED_STATUS and status != 125)
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = _universal_newlines(out.read()), _universal_newlines(err.read())
+    return subprocess.CompletedProcess(["warm-session"], status, stdout, stderr)
+
+
+def _try_run_in_warm_pool(
+    pool: _SessionPool,
+    image_id: str,
+    args: list[str],
+    *,
+    entrypoint: str | None,
+    workdir: Path,
+    mounts: list[tuple[str, str]],
+    env: dict[str, str],
+    timeout: int,
+    project_cwd: Path | None,
+    session: list[str] | None,
+) -> subprocess.CompletedProcess[str] | None:
+    """Run in *pool* when the request is compatible with a same-path warm sandbox."""
+    if project_cwd is not None:
+        mount_root = str(workdir.resolve())
+        req_cwd = str(project_cwd.resolve())
+    else:
+        if any(a == "/work" or "/work/" in a for a in args):
+            return None
+        pair = _pool_mount_root(workdir, mounts)
+        if pair is None:
+            return None
+        mount_root, req_cwd = pair
+    session_argv = tuple(session) if session is not None else _default_session_argv(image_id, env)
+    if not session_argv:
+        return None
+    key = _SessionKey(
+        image_id,
+        session_argv,
+        mount_root,
+        tuple((str(Path(source).resolve()), target) for source, target in mounts),
+        tuple(sorted(env.items())),
+    )
+    request = _SessionRequest(key, entrypoint, tuple(args), req_cwd, timeout)
+    return _run_on_pool(pool, request)
