@@ -84,7 +84,7 @@ _FILE_LINT_CACHE_VERSION = 3
 _FILE_LINT_CACHE_MIN_FILES = 64
 
 
-def _stat_tuple(path: Path | None) -> list[Any] | None:
+def _stat_tuple(path: Path | str | None) -> list[Any] | None:
     """Return ``[size, mtime_ns, ctime_ns, ino]`` for *path*, or None if missing.
 
     Inside the racily-clean window a same-size rewrite can share that stat
@@ -95,13 +95,15 @@ def _stat_tuple(path: Path | None) -> list[Any] | None:
     """
     if path is None:
         return None
+    stat_fn = os.stat
     try:
-        st = path.stat()
+        st = path.stat() if isinstance(path, Path) else stat_fn(path)
     except OSError:
         return None
     result: list[Any] = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
     if is_racy_stat(st.st_mtime_ns):
-        result.append(sha256_file_or_none(path, _st=st) or "unreadable")
+        p = path if isinstance(path, Path) else Path(path)
+        result.append(sha256_file_or_none(p, _st=st) or "unreadable")
     return result
 
 
@@ -310,8 +312,10 @@ def _print_summary(results: list[LintResult]) -> None:
     status_counts: Counter[str] = Counter()
     kind_counts: Counter[str] = Counter()
     for r in results:
-        status_counts += r.status_counts
-        kind_counts += r.kind_counts
+        if r.status_counts:
+            status_counts.update(r.status_counts)
+        if r.kind_counts:
+            kind_counts.update(r.kind_counts)
 
     console.print()
     table = TerminalTable(title="Summary", show_lines=False, pad_edge=False)
@@ -768,43 +772,49 @@ def main(
             store_lint_cache=w031_store_lint_cache,
         )
     misses = 0
+    _cached_get = cached_files.get if cached_files is not None else None
+    _seen_vas = seen_vas
+    _seen_va_defines = seen_va_defines
+    _seen_globals = seen_globals
     try:
         for cfile_str in c_file_strs:
             total += 1
             st: list[Any] | None = None
-            if cached_files is not None:
-                st = _stat_tuple(Path(cfile_str))
-            if cached_files is not None and st is not None:
-                entry = cached_files.get(cfile_str)
+            if _cached_get is not None:
+                st = _stat_tuple(cfile_str)
+            if _cached_get is not None and st is not None:
+                entry = _cached_get(cfile_str)
                 if isinstance(entry, list) and len(entry) == 10 and entry[0] == st:
                     vas = entry[6]
                     globs = entry[7]
                     shared_nondef = entry[9]
                     collision = False
-                    for item in vas:
-                        if (item[0], item[1]) in seen_vas:
-                            collision = True
-                            break
-                    if not collision:
-                        for item in shared_nondef:
-                            if (item[0], item[1]) not in seen_vas:
-                                collision = True
-                                break
-                    if not collision:
-                        for item in globs:
-                            if item[0] in seen_globals:
-                                collision = True
-                                break
-                    if not collision:
-                        fname = cfile_str.rpartition(sep)[2]
+                    if vas:
                         for item in vas:
-                            key = (item[0], item[1])
-                            seen_vas[key] = fname
-                            seen_va_defines[key] = item[2]
+                            if (item[0], item[1]) in _seen_vas:
+                                collision = True
+                                break
+                    if not collision and shared_nondef:
                         for item in shared_nondef:
-                            seen_vas[item[0], item[1]] = fname
+                            if (item[0], item[1]) not in _seen_vas:
+                                collision = True
+                                break
+                    if not collision and globs:
                         for item in globs:
-                            seen_globals[item[0]] = (fname, item[1], item[2])
+                            if item[0] in _seen_globals:
+                                collision = True
+                                break
+                    if not collision:
+                        if vas or shared_nondef or globs:
+                            fname = cfile_str.rpartition(sep)[2]
+                            for item in vas:
+                                key = (item[0], item[1])
+                                _seen_vas[key] = fname
+                                _seen_va_defines[key] = item[2]
+                            for item in shared_nondef:
+                                _seen_vas[item[0], item[1]] = fname
+                            for item in globs:
+                                _seen_globals[item[0]] = (fname, item[1], item[2])
                         if _skip_clean_result_alloc and not entry[1] and not entry[2]:
                             passed += 1
                             continue
@@ -1053,9 +1063,16 @@ def main(
     # describes and the per-file loop stays untouched.
     if cfg is not None:
         if w031_store_results is None:
-            w031_store_results = check_W031_metadata_store(
-                cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache
-            )
+            cached_w031_store = cached_batch.get("w031_store") if cached_batch is not None else None
+            if isinstance(cached_w031_store, list):
+                w031_store_results = _deserialize_lint_results(cached_w031_store)
+            else:
+                w031_store_results = check_W031_metadata_store(
+                    cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache
+                )
+        if cached_batch is not None and "w031_store" not in cached_batch:
+            cached_batch["w031_store"] = _serialize_lint_results(w031_store_results)
+            cache_dirty = True
         w031_prov_results: list[LintResult] | None = None
         if cached_batch is not None and metadata_directory is not None:
             cached_prov = cached_batch.get("w031_prov")
@@ -1088,6 +1105,18 @@ def main(
                 ]
                 cache_dirty = True
 
+        w034_results: list[LintResult]
+        cached_w034 = cached_batch.get("w034") if cached_batch is not None else None
+        if isinstance(cached_w034, list):
+            w034_results = _deserialize_lint_results(cached_w034)
+        else:
+            w034_results = check_W034_identity_paths(
+                cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache
+            )
+            if cached_batch is not None:
+                cached_batch["w034"] = _serialize_lint_results(w034_results)
+                cache_dirty = True
+
         w035_results: list[LintResult]
         cached_w035 = cached_batch.get("w035") if cached_batch is not None else None
         if isinstance(cached_w035, list):
@@ -1115,7 +1144,7 @@ def main(
             *w031_prov_results,
             *check_W031_type_metadata(cfg),
             *check_W036_stray_metadata_store(cfg),
-            *check_W034_identity_paths(cfg, raw_docs=raw_docs, store_lint_cache=store_lint_cache),
+            *w034_results,
             *w035_results,
             *w038_results,
             *_check_W033_agent_scaffold(cfg),

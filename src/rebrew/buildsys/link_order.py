@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 lazy import difflib
+lazy import os
 lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
@@ -29,7 +30,13 @@ lazy from rebrew.metadata.bindings import (
     read_source_bindings,
 )
 lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
-lazy from rebrew.utils import atomic_write_text, preset_module_key, read_source_text
+lazy from rebrew.utils import (
+    atomic_write_text,
+    join_under,
+    preset_module_key,
+    read_source_text,
+    resolved_path,
+)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -167,6 +174,7 @@ def order_sources(
     unknown: list[Path] = []
     excluded: list[str] = []
     need_va: list[Path] = []
+    isfile = os.path.isfile
     for f in files:
         base = _base_key(f.name)
         if base in exclude_bases:
@@ -180,7 +188,7 @@ def order_sources(
             known.append((first_by_suffix[path_key], f))
         elif base in first_by_base:
             known.append((first_by_base[base], f))
-        elif f.is_file():
+        elif isfile(f):
             need_va.append(f)
         else:
             unknown.append(f)
@@ -188,26 +196,88 @@ def order_sources(
         target_key = (
             preset_module_key(target_module_name) if target_module_name is not None else None
         )
-        # Only files with at least one binding are yielded; the rest stay unknown.
-        bindings = dict(
-            iter_source_bindings(
-                need_va,
-                metadata_dir=metadata_dir,
-                inventory_only=True,
-                function_entries=function_entries,
+        mod_key_cache: dict[str, str] = {}
+        fallback_need_va: list[Path] = need_va
+        if metadata_dir is not None and function_entries is not None:
+            from rebrew.metadata.functions import resolve_metadata_dir
+            from rebrew.utils import posix_child
+
+            meta_root = resolve_metadata_dir(metadata_dir).resolve()
+            meta_root_str = str(meta_root)
+            min_va_by_file: dict[str, int] = {}
+            files_in_store: set[str] = set()
+            for (mod, va), entry in function_entries.items():
+                file_rel = entry.get("file")
+                if not file_rel:
+                    continue
+                files_in_store.add(file_rel)
+                kind = str(entry.get("kind") or "FUNCTION").upper()
+                if kind not in FUNCTION_KINDS:
+                    continue
+                if target_key is not None:
+                    mkey = mod_key_cache.get(mod)
+                    if mkey is None:
+                        mkey = mod_key_cache[mod] = preset_module_key(mod)
+                    if mkey != target_key:
+                        continue
+                prev = min_va_by_file.get(file_rel)
+                if prev is None or va < prev:
+                    min_va_by_file[file_rel] = va
+            fallback_need_va = []
+            for f in need_va:
+                f_str = os.fspath(f)
+                if f.is_absolute() and "/../" not in f"{f_str}/":
+                    child = posix_child(f_str, meta_root_str)
+                    if child is not None:
+                        store_rel = child or "."
+                    else:
+                        store_rel = os.path.relpath(resolved_path(f), meta_root).replace(
+                            os.sep, "/"
+                        )
+                else:
+                    store_rel = os.path.relpath(resolved_path(f), meta_root).replace(os.sep, "/")
+                if not store_rel.isascii():
+                    store_rel = unicodedata.normalize("NFC", store_rel)
+                va = min_va_by_file.get(store_rel)
+                if va is not None:
+                    known.append((va, f))
+                elif store_rel in files_in_store:
+                    unknown.append(f)
+                else:
+                    fallback_need_va.append(f)
+        if fallback_need_va:
+            # Only files absent from the function store fall through to
+            # iter_source_bindings (e.g. unstored ADDRESS anchors or compiled
+            # library identities).
+            bindings = dict(
+                iter_source_bindings(
+                    fallback_need_va,
+                    metadata_dir=metadata_dir,
+                    inventory_only=True,
+                    include_evidence=False,
+                    check_sources=False,
+                    function_entries=function_entries,
+                )
             )
-        )
-        for f in need_va:
-            vas = [
-                ann.va
-                for ann in bindings.get(f, ())
-                if ann.kind in FUNCTION_KINDS
-                and (target_key is None or preset_module_key(ann.module) == target_key)
-            ]
-            if vas:
-                known.append((min(vas), f))
-            else:
-                unknown.append(f)
+            for f in fallback_need_va:
+                min_va: int | None = None
+                for ann in bindings.get(f, ()):
+                    if ann.kind not in FUNCTION_KINDS:
+                        continue
+                    if target_key is not None:
+                        mod = ann.module
+                        mkey = mod_key_cache.get(mod)
+                        if mkey is None:
+                            mkey = mod_key_cache[mod] = preset_module_key(mod)
+                        if mkey != target_key:
+                            continue
+                    va = ann.va
+                    if min_va is None or va < min_va:
+                        min_va = va
+                if min_va is not None:
+                    known.append((min_va, f))
+                else:
+                    unknown.append(f)
     known.sort(key=lambda t: t[0])
     unknown.sort(key=str)
     return [f for _, f in known] + unknown, excluded
@@ -215,6 +285,8 @@ def order_sources(
 
 _BLOCK_RE = re.compile(r"(?i)(?P<cmd>set|add_library|add_executable)[ \t]*\(")
 _COMMENT_RE = re.compile(r"#[^\n]*")
+_PAREN_SCAN_RE = re.compile(r'#[^\n]*|"(?:\\.|[^"\\])*(?:"|$)|[()]')
+_TOKEN_RE = re.compile(r'#[^\n]*|"(?:\\.|[^"\\])*(?:"|$)|[()]|[^\s#"()]+')
 
 
 @dataclass(slots=True)
@@ -231,29 +303,14 @@ class _Block:
 def _matching_paren(text: str, open_idx: int) -> int | None:
     """Index of the ``)`` closing the paren at *open_idx* (None if unbalanced)."""
     depth = 0
-    i = open_idx
-    n = len(text)
-    while i < n:
-        c = text[i]
-        if c == "#":
-            while i < n and text[i] != "\n":
-                i += 1
-            continue
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                if text[i] == "\\":
-                    i += 1
-                i += 1
-            i += 1
-            continue
-        if c == "(":
+    for m in _PAREN_SCAN_RE.finditer(text, open_idx):
+        tok = m.group(0)
+        if tok == "(":
             depth += 1
-        elif c == ")":
+        elif tok == ")":
             depth -= 1
             if depth == 0:
-                return i
-        i += 1
+                return m.start()
     return None
 
 
@@ -262,34 +319,20 @@ def _token_spans(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
 
     Skips whitespace and ``#`` comments; quoted strings stay one token.
     """
-    spans: list[tuple[int, int, str]] = []
-    i = start
-    while i < end:
-        c = text[i]
-        if c in " \t\r\n":
-            i += 1
-        elif c == "#":
-            while i < end and text[i] != "\n":
-                i += 1
-        elif c == '"':
-            j = i + 1
-            while j < end and text[j] != '"':
-                if text[j] == "\\":
-                    j += 1
-                j += 1
-            j = min(j + 1, end)
-            spans.append((i, j, text[i:j]))
-            i = j
-        elif c in "()":
-            spans.append((i, i + 1, c))
-            i += 1
-        else:
-            j = i
-            while j < end and text[j] not in ' \t\r\n#"()':
-                j += 1
-            spans.append((i, j, text[i:j]))
-            i = j
-    return spans
+    return [
+        (m.start(), m.end(), tok)
+        for m in _TOKEN_RE.finditer(text, start, end)
+        if (tok := m.group(0))[0] != "#"
+    ]
+
+
+def _token_suffix(cleaned: str) -> str:
+    """Extract the file suffix from a CMake path token without allocating a ``Path``."""
+    base = cleaned.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    dot = base.rfind(".")
+    if dot <= 0 or dot == len(base) - 1:
+        return ""
+    return base[dot:]
 
 
 def _line_indent(text: str, pos: int) -> str:
@@ -306,7 +349,8 @@ def _parse_block(
 ) -> _Block | None:
     """Parse the paren body into managed source spans (None when not a source list)."""
     spans = [s for s in _token_spans(text, open_idx + 1, close_idx) if s[2] not in ("(", ")")]
-    if cmd.lower() == "set":
+    is_set = cmd.lower() == "set"
+    if is_set:
         if not spans or spans[0][2] != "SOURCES":
             return None
         spans = spans[1:]
@@ -314,12 +358,21 @@ def _parse_block(
     else:
         label = f"{cmd}(...)"
 
-    managed_spans = [
-        s for s in spans if s[2].strip('"') and fold_suffix(Path(s[2].strip('"')).suffix) in wanted
-    ]
-    if cmd.lower() != "set" and not managed_spans:
+    managed_spans: list[tuple[int, int, str]] = []
+    managed: list[str] = []
+    for s in spans:
+        cleaned = s[2].strip('"')
+        if not cleaned:
+            continue
+        suffix = _token_suffix(cleaned)
+        if not suffix:
+            continue
+        folded = suffix.lower() if suffix.isascii() else fold_suffix(suffix)
+        if folded in wanted:
+            managed_spans.append(s)
+            managed.append(cleaned.replace("\\", "/"))
+    if not is_set and not managed_spans:
         return None
-    managed = [raw.strip('"').replace("\\", "/") for _, _, raw in managed_spans]
     open_indent = _line_indent(text, open_idx)
     return _Block(label, close_idx, managed, managed_spans, open_indent)
 
@@ -347,7 +400,7 @@ def find_sources_block(text: str, wanted: set[str]) -> _Block | None:
     return fallback
 
 
-def _abs_key(root: Path, token: str) -> str:
+def _abs_key_str(root_str: str, token: str) -> str:
     cleaned = token.strip('"')
     # A drive or UNC path is absolute and its backslashes are the path, not
     # a separator to flatten; flattening first turned ``D:\a.c`` into
@@ -360,9 +413,11 @@ def _abs_key(root: Path, token: str) -> str:
     # the Path operator keeps, so the two sort orders would not agree.
     # os.path.join drops the root when its next part starts with a bare
     # separator.  join_under keeps the root for that spelling.
-    from rebrew.utils import join_under
+    return join_under(root_str, cleaned)
 
-    return join_under(str(root), cleaned)
+
+def _abs_key(root: Path, token: str) -> str:
+    return _abs_key_str(str(root), token)
 
 
 def _rel(root: Path, path: Path) -> str:
@@ -374,7 +429,8 @@ def _rel(root: Path, path: Path) -> str:
 
 def normalize_listed(root: Path, listed: list[str], by_key: dict[str, str]) -> list[str]:
     """Map listed tokens onto computed rel paths where they resolve to a source."""
-    return [by_key.get(_abs_key(root, tok), tok) for tok in listed]
+    root_str = str(root)
+    return [by_key.get(_abs_key_str(root_str, tok), tok) for tok in listed]
 
 
 def _entry_sep(text: str, block: _Block) -> str:
@@ -519,8 +575,13 @@ def main(
     ordered_paths, _excluded = order_sources(
         own, target_module_name=module, metadata_dir=cfg.metadata_dir
     )
-    by_key = {_abs_key(cfg.root, str(p)): _rel(cfg.root, p) for p in ordered_paths}
-    computed = [_rel(cfg.root, p) for p in ordered_paths]
+    root_str = str(cfg.root)
+    by_key: dict[str, str] = {}
+    computed: list[str] = []
+    for p in ordered_paths:
+        rel = _rel(cfg.root, p)
+        by_key[_abs_key_str(root_str, str(p))] = rel
+        computed.append(rel)
     trees = [cfg.reversed_dir.resolve()]
     if cfg.shared_dir is not None:
         trees.append(cfg.shared_dir.resolve())
@@ -535,17 +596,30 @@ def main(
             f"no set(SOURCES ...) or add_library/add_executable source list in {cmake}",
             json_mode=json_output,
         )
-    current = normalize_listed(cfg.root, block.managed, by_key)
+    listed_keys = [_abs_key_str(root_str, tok) for tok in block.managed]
+    current = [by_key.get(k, tok) for k, tok in zip(listed_keys, block.managed, strict=True)]
     # A listed source outside the scanned trees (a vendored library the build
     # compiles) is kept, after the ordered sources, in its listed order.
-    # Resolve each listed token once: the former per-tree resolve() inside
-    # ``any(...)`` re-walked the path for every tree.
-    from rebrew.utils import resolved_path
-
-    for tok in block.managed:
-        resolved = resolved_path(Path(_abs_key(cfg.root, tok)))
-        if not any(resolved.is_relative_to(t) for t in trees):
-            computed.append(tok)
+    # Cache parent directory resolutions so 5k files across ~50 directories
+    # resolve each directory once instead of walking every path component.
+    resolved_dir_in_trees: dict[str, bool] = {}
+    sep = os.sep
+    islink = os.path.islink
+    for tok, abs_key in zip(block.managed, listed_keys, strict=True):
+        parent_str = abs_key.rpartition(sep)[0]
+        if parent_str and not islink(abs_key):
+            in_trees = resolved_dir_in_trees.get(parent_str)
+            if in_trees is None:
+                resolved_parent = resolved_path(Path(parent_str))
+                in_trees = resolved_dir_in_trees[parent_str] = any(
+                    resolved_parent.is_relative_to(t) for t in trees
+                )
+            if not in_trees:
+                computed.append(tok)
+        else:
+            resolved = resolved_path(Path(abs_key))
+            if not any(resolved.is_relative_to(t) for t in trees):
+                computed.append(tok)
     in_sync = current == computed
     computed_set = set(computed)
     dropped = [

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import lru_cache
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
@@ -34,6 +35,9 @@ _UNKNOWN_SECTION_LABEL = "(unknown section)"
 #: for ``sizeof`` literals (``sizeof(L"hi")``, ``sizeof(L'A')``). ``;``,
 #: braces, ``#`` and ``\`` are excluded: they end or escape the declaration.
 _SAFE_TYPE_RE = re.compile(r"""\A[A-Za-z0-9_ \t*(),[\]'"]+\Z""")
+#: C identifier token scanner used to skip tree-sitter parsing on files that
+#: contain none of the unclaimed global names.
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def annotate_globals(
@@ -72,25 +76,43 @@ def annotate_globals(
         candidates.setdefault(str(val["name"]), []).append(
             (module, addr, bool(str(val.get("file") or "").strip()))
         )
-    symbols = {name: matches[0] for name, matches in candidates.items() if len(matches) == 1}
+    # Keep only unique names that still lack a file binding: files cannot claim
+    # ambiguous names or rows that already have a file.
+    unclaimed: dict[str, tuple[str, int]] = {
+        name: (matches[0][0], matches[0][1])
+        for name, matches in candidates.items()
+        if len(matches) == 1 and not matches[0][2]
+    }
+    if not unclaimed:
+        return {}, skipped_unnamed
+
+    # Fast pre-filter for small unclaimed sets: a short-circuit regex search
+    # avoids tree-sitter parsing on non-matching files without allocating a
+    # token list per file (which would dominate when thousands of names remain).
+    quick_search: Any = None
+    if len(unclaimed) <= 64 and all(_IDENT_RE.fullmatch(n) is not None for n in unclaimed):
+        quick_search = re.compile(
+            r"\b(?:" + "|".join(re.escape(n) for n in unclaimed) + r")\b"
+        ).search
 
     meta_dir = metadata.parent
-    claimed: set[str] = set()
     rows: list[dict[str, Any]] = []
     per_file: dict[str, int] = {}
     for f in iter_sources(src_dir, cfg):
+        if not unclaimed:
+            break
         text, _encoding = read_source_text(f)
+        if quick_search is not None and quick_search(text) is None:
+            continue
         bound_here = 0
         for declaration in find_extern_variables(
             text, include_definitions=True, function_filter=lambda _line: False
         ):
             name = declaration.name
-            if name not in symbols or name in claimed:
+            target = unclaimed.pop(name, None)
+            if target is None:
                 continue
-            module, addr, has_file = symbols[name]
-            if has_file:
-                continue
-            claimed.add(name)
+            module, addr = target
             bound_here += 1
             if not dry_run:
                 rows.append(
@@ -111,6 +133,7 @@ def annotate_globals(
     return per_file, skipped_unnamed
 
 
+@lru_cache(maxsize=2048)
 def _abstract_declarator_insert_pos(
     type_str: str,
 ) -> tuple[int, bool] | None:
@@ -316,12 +339,16 @@ def mark_literal_rows(
     conflicts: list[dict[str, Any]] = []
     unchanged = 0
     updates: list[dict[str, Any]] = []
-    for (row_module, va), row in sorted(
-        load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
-    ):
-        names = literals.get(va)
-        if row_module != module or not names:
+    matching: list[tuple[int, dict[str, Any], set[str]]] = []
+    for (row_module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+        if row_module != module:
             continue
+        names = literals.get(va)
+        if not names:
+            continue
+        matching.append((va, row, names))
+    matching.sort(key=lambda item: item[0])
+    for va, row, names in matching:
         if len(names) > 1:
             conflicts.append(
                 {"va": f"0x{va:x}", "symbols": sorted(names), "reason": "several literal symbols"}
@@ -370,6 +397,7 @@ def _source_decls_by_va(
     *,
     extra_files: list[Path | None] | None = None,
     scanned: list[Path] | None = None,
+    target_vas: set[int] | None = None,
 ) -> dict[int, tuple[str, str]]:
     """Index VA → ``(name, type)`` from VA-anchored source declarations.
 
@@ -379,9 +407,13 @@ def _source_decls_by_va(
     leak across globals; unparseable declarations contribute no type.
 
     *extra_files* are also scanned (e.g. the stub TU outside the reversed tree).
+    When *target_vas* is given, only comments whose VA is in *target_vas*
+    trigger tree-sitter parsing.
     """
 
     found: dict[int, tuple[str, str]] = {}
+    if target_vas is not None and not target_vas:
+        return found
     files = (
         list(scanned)
         if scanned is not None
@@ -394,12 +426,17 @@ def _source_decls_by_va(
         if extra is not None and extra.is_file() and extra not in seen_files:
             files.append(extra)
             seen_files.add(extra)
+    va_finditer = _VA_COMMENT_RE.finditer
     for cfile in files:
+        if target_vas is not None and len(found) == len(target_vas):
+            break
         try:
             text, _ = read_source_text(cfile)
         except OSError as exc:
             # A skipped file drops its globals from the header; name it.
             log.warning("skipping unreadable source %s: %s", cfile, exc)
+            continue
+        if "/*" not in text:
             continue
         # One regex pass over the whole text instead of a search per line:
         # VA comments are sparse, so this avoids per-line call overhead on
@@ -417,9 +454,9 @@ def _source_decls_by_va(
         # offset 0 per anchor.
         last_offset = 0
         last_line = 1
-        for m in _VA_COMMENT_RE.finditer(text):
+        for m in va_finditer(text):
             va = int(m.group(1), 16)
-            if va in found:
+            if va in found or (target_vas is not None and va not in target_vas):
                 continue
             offset = m.start()
             line_no = last_line + text.count("\n", last_offset, offset)
@@ -502,9 +539,13 @@ def gen_globals_header(
         FileExistsError: ``out_path`` exists with differing content and ``force`` is False.
 
     """
+    import os
+    import unicodedata
+
     from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import load_metadata
+    from rebrew.metadata.functions import load_metadata, resolve_metadata_dir
+    from rebrew.utils import posix_child, resolved_path
 
     target_module_name = target_module(cfg)
     metadata_dir = cfg.metadata_dir
@@ -518,25 +559,44 @@ def gen_globals_header(
     # bound and declared only there.
     stub_path = cfg.root / "src" / "link_stubs.c"
     # One tree walk feeds both: scan_files once, iter_sources filters it.
-    # Passing only the filtered list as ``scanned=`` re-walked the tree
-    # inside _source_decls_by_va's fallback (and again for the shared root).
     from rebrew.source.discovery import scan_files
 
     scanned = scan_files(src_dir) if src_dir.exists() else []
     header_sources = sorted(iter_sources(src_dir, cfg, scanned=scanned)) if scanned else []
-    source_decls = _source_decls_by_va(
-        src_dir, cfg, extra_files=[stub_path], scanned=header_sources
-    )
-    source_types = {va: typ for va, (_name, typ) in source_decls.items()}
-    source_names = {va: name for va, (name, _typ) in source_decls.items()}
-
-    rows: list[dict[str, Any]] = []
-    seen_va: set[int] = set()
-    if stub_path is not None and stub_path.is_file() and stub_path not in header_sources:
+    if stub_path is not None and stub_path.is_file() and stub_path not in set(header_sources):
         header_sources.append(stub_path)
 
+    # Files present in the function store but absent from the data store yield
+    # only function bindings (all discarded by ``if ann.is_function: continue``),
+    # so skip them from ``iter_source_bindings`` to avoid constructing thousands
+    # of unused function SourceBindings.
+    fn_files = {str(e["file"]) for e in function_entries.values() if e.get("file")}
+    data_files = {str(e["file"]) for e in metadata.values() if e.get("file")}
+    fn_only_files = fn_files - data_files
+    meta_root = resolve_metadata_dir(metadata_dir).resolve()
+    meta_root_str = str(meta_root)
+    binding_sources: list[Path] = []
+    for f in header_sources:
+        if fn_only_files:
+            f_str = os.fspath(f)
+            if f.is_absolute() and "/../" not in f"{f_str}/":
+                child = posix_child(f_str, meta_root_str)
+                if child is not None:
+                    store_rel = child or "."
+                else:
+                    store_rel = os.path.relpath(resolved_path(f), meta_root).replace(os.sep, "/")
+            else:
+                store_rel = os.path.relpath(resolved_path(f), meta_root).replace(os.sep, "/")
+            if not store_rel.isascii():
+                store_rel = unicodedata.normalize("NFC", store_rel)
+            if store_rel in fn_only_files:
+                continue
+        binding_sources.append(f)
+
+    data_bindings: list[Any] = []
+    seen_va: set[int] = set()
     for _src, bindings in iter_source_bindings(
-        header_sources,
+        binding_sources,
         target=target_module_name,
         metadata_dir=metadata_dir,
         project_root=getattr(cfg, "root", None),
@@ -550,49 +610,62 @@ def gen_globals_header(
             if va in seen_va:
                 continue
             seen_va.add(va)
+            data_bindings.append(ann)
 
-            # Merge from metadata: section, size, note, name, type
-            sk = (ann.module, va)
-            se = metadata.get(sk, {})
+    source_decls = (
+        _source_decls_by_va(
+            src_dir, cfg, extra_files=[stub_path], scanned=header_sources, target_vas=seen_va
+        )
+        if seen_va
+        else {}
+    )
 
-            # Name priority: VA-anchored source declaration, annotation,
-            # metadata, address.
-            src_name = source_names.get(va, "")
-            if src_name:
-                raw_name = src_name
-            elif ann.name:
-                raw_name = ann.name
-            elif str(se.get("name", "")):
-                # Metadata names are C names (`_FPinit`, `_osver`, `__sbh_*`), not decorated.
-                raw_name = str(se["name"])
-            else:
-                # Strip the compiler's leading underscore from an object-file symbol.
-                raw_name = ann.symbol or ""
-                if raw_name.startswith("_"):
-                    raw_name = raw_name[1:]
-            name = raw_name or f"g_{va:08x}"
+    rows: list[dict[str, Any]] = []
+    for ann in data_bindings:
+        va = ann.va
+        # Merge from metadata: section, size, note, name, type
+        sk = (ann.module, va)
+        se = metadata.get(sk, {})
 
-            # Skip non-C identifiers, e.g. IAT slot `__imp__GetLocalTime@4`
-            # (the import library supplies it; in C it is a syntax error).
-            if not is_safe_c_ident(name):
-                continue
+        # Name priority: VA-anchored source declaration, annotation,
+        # metadata, address.
+        decl_hit = source_decls.get(va)
+        src_name = decl_hit[0] if decl_hit is not None else ""
+        if src_name:
+            raw_name = src_name
+        elif ann.name:
+            raw_name = ann.name
+        elif str(se.get("name", "")):
+            # Metadata names are C names (`_FPinit`, `_osver`, `__sbh_*`), not decorated.
+            raw_name = str(se["name"])
+        else:
+            # Strip the compiler's leading underscore from an object-file symbol.
+            raw_name = ann.symbol or ""
+            if raw_name.startswith("_"):
+                raw_name = raw_name[1:]
+        name = raw_name or f"g_{va:08x}"
 
-            section = ann.section or str(se.get("section", ""))
-            raw_size = ann.size if ann.size else se.get("size", 0)
-            size = clamped_nonneg_int(raw_size)
-            note = str(se.get("note", ""))
-            type_str = source_types.get(va) or str(se.get("type", ""))
+        # Skip non-C identifiers, e.g. IAT slot `__imp__GetLocalTime@4`
+        # (the import library supplies it; in C it is a syntax error).
+        if not is_safe_c_ident(name):
+            continue
 
-            rows.append(
-                {
-                    "va": va,
-                    "name": name,
-                    "section": section,
-                    "size": size,
-                    "note": note,
-                    "type": type_str,
-                }
-            )
+        section = ann.section or str(se.get("section", ""))
+        raw_size = ann.size if ann.size else se.get("size", 0)
+        size = clamped_nonneg_int(raw_size)
+        note = str(se.get("note", ""))
+        type_str = (decl_hit[1] if decl_hit is not None else "") or str(se.get("type", ""))
+
+        rows.append(
+            {
+                "va": va,
+                "name": name,
+                "section": section,
+                "size": size,
+                "note": note,
+                "type": type_str,
+            }
+        )
 
     rows.sort(key=lambda x: int(x["va"]))
 
