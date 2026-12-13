@@ -59,6 +59,20 @@ log = logging.getLogger(__name__)
 
 _READ_ERRORS = (OSError, ValueError, KeyError, TypeError, RebrewError)
 
+_LIBRARY_OVERRIDES_NAME = "rebrew-libraries.toml"
+
+
+def _is_library_overrides_path(path_str: str) -> bool:
+    """Whether *path_str* names a ``rebrew-libraries.toml`` on any host spelling.
+
+    ``paths_set`` holds ``os.fspath`` spellings, so on Windows the separator
+    is a backslash and a ``"/"`` suffix test misses every absolute path: the
+    pgsql remote fingerprint then omits the overrides file.  Test the final
+    component under either separator instead.
+    """
+    final = path_str.replace("\\", "/").rsplit("/", 1)[-1]
+    return final == _LIBRARY_OVERRIDES_NAME
+
 
 class ProjectCoverageError(RebrewError):
     """Project inputs cannot produce a coherent coverage view."""
@@ -305,7 +319,7 @@ def coverage_inputs(
             store.path: store for store in project_metadata_stores(cfg.metadata_dir, recursive=True)
         }
         for path_str in paths_set:
-            if path_str.endswith("/rebrew-libraries.toml") or path_str == "rebrew-libraries.toml":
+            if _is_library_overrides_path(path_str):
                 path = Path(path_str)
                 store = metadata_store(path)
                 if store.name == "pgsql":

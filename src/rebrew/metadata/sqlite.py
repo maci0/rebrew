@@ -4173,7 +4173,10 @@ def _rollback_files(
         original = before[dest]
         try:
             if original is None:
-                dest.unlink(missing_ok=True)
+                # unlink_readonly: a dest installed sealed 0444 (restore
+                # installs extra files at their recorded mode) refuses
+                # Windows DeleteFile until the write bit clears.
+                unlink_readonly(dest, missing_ok=True)
             else:
                 atomic_write_bytes(dest, original[0], mode=original[1])
         except BaseException as exc:
@@ -4798,7 +4801,11 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             for _suffix in ("-journal", "-wal", "-shm"):
                 sidecar = location.with_name(location.name + _suffix)
                 try:
-                    sidecar.unlink(missing_ok=True)
+                    # unlink_readonly: a journal left by a killed writer that
+                    # sealed the database 0444 can itself be read-only, and
+                    # Windows DeleteFile refuses read-only inodes where POSIX
+                    # deletes by directory permission.
+                    unlink_readonly(sidecar, missing_ok=True)
                 except OSError as exc:
                     if sidecar.exists():
                         raise MetadataStorageError(

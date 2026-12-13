@@ -817,3 +817,59 @@ def test_project_exchange_without_main_program_renameat2(
     _exchange_project_directories(staged, project)
     assert (project / "new.txt").read_text(encoding="utf-8") == "new"
     assert (tmp_path / "project.replaced-old" / "old.txt").read_text(encoding="utf-8") == "old"
+
+
+def test_library_overrides_path_matches_either_separator() -> None:
+    """The pgsql fingerprint scan must see ``rebrew-libraries.toml`` on Windows.
+
+    ``paths_set`` holds ``os.fspath`` spellings (backslashes on Windows), so
+    the old ``endswith("/rebrew-libraries.toml")`` test missed every absolute
+    Windows path and dropped the overrides file from the remote fingerprint.
+    Both separator spellings must match; a longer name must not.
+    """
+    from rebrew.coverage.project import _is_library_overrides_path
+
+    assert _is_library_overrides_path(r"C:\proj\rebrew-libraries.toml")
+    assert _is_library_overrides_path("/proj/rebrew-libraries.toml")
+    assert _is_library_overrides_path(r"proj\rebrew-libraries.toml")
+    assert _is_library_overrides_path("rebrew-libraries.toml")
+    assert not _is_library_overrides_path("/proj/not-rebrew-libraries.toml")
+    assert not _is_library_overrides_path("/proj/rebrew-libraries.toml.bak")
+    assert not _is_library_overrides_path("")
+
+
+def test_restore_sidecar_unlink_clears_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read-only stale journal must not strand a Windows restore.
+
+    ``Path.unlink`` on a 0444 sidecar succeeds on POSIX (directory
+    permission) but Windows DeleteFile refuses it; restore now goes through
+    ``unlink_readonly``, which clears the owner-write bit and retries.
+    Simulated by refusing unlink of files without the owner-write bit.
+    """
+    from rebrew.utils import unlink_readonly
+
+    real_unlink = os.unlink
+
+    def _windows_unlink(path: object, *args: object, **kwargs: object) -> None:
+        candidate = Path(str(path))
+        if (
+            not candidate.is_symlink()
+            and candidate.is_file()
+            and not candidate.stat().st_mode & 0o200
+        ):
+            raise PermissionError(13, "read-only file")
+        real_unlink(path, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    sidecar = tmp_path / "rebrew.db-journal"
+    sidecar.write_bytes(b"journal")
+    sidecar.chmod(0o444)
+    monkeypatch.setattr(os, "unlink", _windows_unlink)
+    # Direct unlink refuses, as on Windows.
+    with pytest.raises(PermissionError):
+        sidecar.unlink()
+    # The helper restore uses clears the bit first.  Its retry calls
+    # Path.unlink again, still patched, but now writable so it passes.
+    unlink_readonly(sidecar, missing_ok=True)
+    assert not sidecar.exists()
