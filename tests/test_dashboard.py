@@ -2142,6 +2142,42 @@ changed_at = "2026-01-01T00:00:00Z"
             assert json.loads(body)["code"] == "method_not_allowed"
         assert dashboard.handle("GET", "/nope", {})[0] == 404
 
+    def test_page_aliases_carry_the_shell_etag_and_revalidate(self, dashboard: Dashboard) -> None:
+        """The aliases serve the shell representation, so they carry its validator.
+
+        An empty ``ETag`` is not a validator: a client holding the shell from
+        ``/`` could not revalidate it at the typed ``/index.html`` spelling,
+        and ``If-None-Match: *`` answered a full 200 where ``/`` answered 304.
+        Alias and canonical spelling now share ``INDEX_ETAG`` and the 304
+        short-circuit; ``/`` is pinned unchanged by the gzip/ETag test.
+        """
+        from io import BytesIO
+        from unittest.mock import Mock
+
+        from rebrew.coverage.dashboard import INDEX_ETAG, _Handler, allowed_hosts_for
+
+        def raw(method: str, alias: str, extra: str = "") -> bytes:
+            handler = _Handler.__new__(_Handler)
+            handler.rfile = BytesIO(
+                f"{method} {alias} HTTP/1.1\r\nHost: 127.0.0.1:8000\r\n{extra}\r\n".encode()
+            )
+            handler.wfile = BytesIO()
+            handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
+            handler.dashboard = dashboard
+            handler.log_message = Mock()
+            handler.handle()
+            return handler.wfile.getvalue()
+
+        for alias in ("/index.html", "/favicon.ico"):
+            for method in ("GET", "HEAD"):
+                wire = raw(method, alias)
+                assert wire.startswith(b"HTTP/1.1 200 "), (method, alias)
+                etag_line = [ln for ln in wire.split(b"\r\n") if ln.startswith(b"ETag:")]
+                assert etag_line == [f"ETag: {INDEX_ETAG}".encode()], (method, alias)
+            for inm in (INDEX_ETAG, "*"):
+                wire = raw("GET", alias, f"If-None-Match: {inm}\r\n")
+                assert wire.startswith(b"HTTP/1.1 304 "), (alias, inm)
+
     def test_every_response_carries_the_log_request_id(self, dashboard: Dashboard) -> None:
         """``X-Request-Id`` is the id the access and error log lines carry.
 

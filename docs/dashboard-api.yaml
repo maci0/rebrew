@@ -12,7 +12,7 @@ info:
     `/favicon.ico` serve the shell like `/` (GET/HEAD, else 405); they are
     not declared as paths below, since no client branches on their codes.
     A client that refuses every encoding this server
-    can send (`identity;q=0` with neither gzip nor zstd nor br accepted) gets 406
+    can send (`identity;q=0` with neither gzip nor zstd nor br nor deflate accepted) gets 406
     `not_acceptable` on any routed GET/HEAD, after routing: an unknown path
     still answers 404 and a wrong method 405, and `/api/metrics` without
     server totals answers its `not_found`. Routed HEAD responses carry the
@@ -1574,7 +1574,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example:
-            error: "no acceptable encoding (identity refused; zstd, br and gzip not accepted)"
+            error: "no acceptable encoding (identity refused; zstd, br, gzip and deflate not accepted)"
             code: not_acceptable
 
     DatabaseError:
@@ -1630,7 +1630,7 @@ components:
         `/favicon.svg`, or `/og.svg` at its `?v=` content-hash URL.
       schema: { type: string }
     Vary:
-      description: '`Accept-Encoding`. The body can be uncompressed, zstd, br, or gzip.'
+      description: '`Accept-Encoding`. The body can be uncompressed, zstd, br, gzip, or deflate.'
       schema: { type: string }
     ServerTiming:
       description: |

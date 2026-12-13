@@ -1274,7 +1274,7 @@ class Dashboard:
         Queryless JSON routes share the coverage version's tag.
         """
         parsed = urlparse(path)
-        if parsed.path == "/":
+        if parsed.path == "/" or parsed.path in _PAGE_ALIASES:
             return INDEX_ETAG
         if parsed.path == "/app.js":
             return APP_JS_ETAG
@@ -2151,7 +2151,7 @@ class _Handler(BaseHTTPRequestHandler):
             _send_error(
                 406,
                 "not_acceptable",
-                "no acceptable encoding (identity refused; zstd, br and gzip not accepted)",
+                "no acceptable encoding (identity refused; zstd, br, gzip and deflate not accepted)",
             )
             return
 
@@ -2168,15 +2168,17 @@ class _Handler(BaseHTTPRequestHandler):
         route_started = time.perf_counter()
         etag = ""  # read only on the 304 and 200 paths, which compute it first
         try:
-            if parsed.path not in _KNOWN_ROUTES:
+            if parsed.path not in _KNOWN_ROUTES and parsed.path not in _PAGE_ALIASES:
                 # 404 without loading coverage, so unreadable live inputs cannot make it a 500.
                 status, content_type, body = self.dashboard.handle(method, self.path, query)
             else:
                 # One pinned view spans ETag and query (loaded once, reused by
                 # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
+                # Page aliases serve the shell with its strong tag, so they
+                # take the static (no-coverage-read) lane like ``/``.
                 with (
                     nullcontext()
-                    if parsed.path in _STATIC_ROUTES
+                    if parsed.path in _STATIC_ROUTES or parsed.path in _PAGE_ALIASES
                     else self.dashboard._snapshot_scope()
                 ):
                     # A live project whose inputs went unreadable fails here, so the
@@ -2186,7 +2188,7 @@ class _Handler(BaseHTTPRequestHandler):
                     # 500 guard below.
                     if (
                         method in ("GET", "HEAD")
-                        and parsed.path in _ROUTES
+                        and (parsed.path in _ROUTES or parsed.path in _PAGE_ALIASES)
                         and _if_none_match(self.headers.get("If-None-Match", ""), etag)
                         and self.dashboard.has_representation(parsed.path, query)
                     ):
