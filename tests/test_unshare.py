@@ -719,12 +719,19 @@ def _build_native_rootfs(directory: Path) -> None:
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
     if (argc > 3 && !strcmp(argv[1], "cmake")) {
         char cwd[4096]; if (!getcwd(cwd,sizeof(cwd)) || strcmp(cwd,argv[2])) return 30;
         FILE *f=fopen(argv[3], "r"); if (!f) return 31; fclose(f);
         f=fopen("output", "w"); if (!f) return 32; fputs("CMAKE",f); fclose(f); return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "overlay-capacity")) {
+        struct statvfs fs;
+        if (statvfs("/opt/wineprefix", &fs)) return 46;
+        printf("%llu\n", (unsigned long long)fs.f_blocks * fs.f_frsize / (1024 * 1024));
+        return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "fail")) return 7;
     if (argc > 1 && !strcmp(argv[1], "exit125")) { fputs("compiler exit 125\n", stderr); return 125; }
@@ -2873,6 +2880,46 @@ class TestWiboWarmSessionCmake:
 
 
 class TestPrivateTmpfsOverlay:
+    @pytest.mark.parametrize(
+        ("environment", "size_mib"),
+        [
+            ((), 512),
+            (("WINEPREFIX=/opt/wineprefix",), 2048),
+            (("WINEPREFIX=/opt/wineprefix", "REBREW_RUNNER=wibo"), 512),
+        ],
+    )
+    def test_overlay_capacity_matches_image(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory,
+        environment: tuple[str, ...],
+        size_mib: int,
+    ) -> None:
+        rootfs = _native_rootfs(tmp_path_factory, tmp_path)
+        monkeypatch.setenv(
+            "XDG_CACHE_HOME", str(_native_cache(tmp_path_factory, tmp_path / "cache"))
+        )
+        info = _info()
+        info["Config"]["Env"].remove("WINEPREFIX=/opt/wineprefix")
+        info["Config"]["Env"].extend(environment)
+        monkeypatch.setattr(unshare, "_image", lambda *_: (rootfs, info))
+        work = tmp_path / "work"
+        work.mkdir()
+
+        result = unshare.run_unshare(
+            _IMAGE_ID,
+            ["overlay-capacity"],
+            entrypoint=None,
+            workdir=work,
+            mounts=[],
+            env={},
+            timeout=_NATIVE_RUN_TIMEOUT,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == f"{size_mib}\n"
+
     def test_live_tmpfs_overlay_and_warm_session_scope(
         self,
         monkeypatch: pytest.MonkeyPatch,
