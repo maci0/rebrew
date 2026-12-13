@@ -172,7 +172,9 @@ def host_toolchain(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         compile_module, "toolchain_registry", SimpleNamespace(TOOLCHAINS={"hostcc-1.0": spec})
     )
-    monkeypatch.setattr("rebrew.compiler.toolchain.vendored_binary", lambda _spec: Path(compiler))
+    monkeypatch.setattr(
+        "rebrew.compiler.toolchain.vendored_binary", lambda _spec, **_kwargs: Path(compiler)
+    )
     monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
     monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
 
@@ -565,7 +567,7 @@ class TestARejectionIsNotAFailureToRun:
         assert rejected.status == "COMPILE_ERROR" and rejected.error is None
         assert "nope" in rejected.message
 
-        def missing(_spec: object) -> None:
+        def missing(_spec: object, **_kwargs: object) -> None:
             return None
 
         monkeypatch.setattr("rebrew.compiler.toolchain.vendored_binary", missing)
@@ -628,7 +630,7 @@ class TestTheReachedHeaderDigestAgreesWithTheBundle:
             if attached
             else ["-isystem", str(include), "-include", str(forced)]
         )
-        spec = SimpleNamespace(flags_style="posix", effective_arg_style="posix")
+        spec = SimpleNamespace(flags_style="posix", effective_arg_style="posix", image=None)
         bundle = remote_include_bundle(cfg, spec, "int value;", flags, source.parent)
         assert bundle is not None
         assert {"include/forced.h", "include/shared.h"} <= bundle.includes.keys()

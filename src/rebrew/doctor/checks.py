@@ -382,10 +382,15 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
 
             hit = vendored_binary(_spec, project_root=cfg.root)
             if hit is not None:
+                executable = os.name != "posix" or os.access(hit, os.X_OK)
                 return CheckResult(
                     name="Compiler",
-                    status=OK,
-                    message=f"{_profile} native binary: {hit}",
+                    status=OK if executable else FAIL,
+                    message=(
+                        f"{_profile} native binary: {hit}"
+                        if executable
+                        else f"{hit} is not executable"
+                    ),
                 )
             return CheckResult(
                 name="Compiler",

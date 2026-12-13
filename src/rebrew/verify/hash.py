@@ -1074,7 +1074,9 @@ def entry_headers_fp(
         local_include_order,
         resolve_include_flags,
     )
+    from rebrew.compiler.toolchain import TOOLCHAINS
 
+    spec = TOOLCHAINS.get(toolchain or getattr(cfg, "compiler_profile", ""))
     source_dir = filepath.parent
     flags = list(_split_flags(getattr(cfg, "base_cflags", "") or "")) + list(
         _split_flags(cflags_str)
@@ -1104,7 +1106,7 @@ def entry_headers_fp(
     # the flags' /I dirs, then [compiler] includes, so the header hashed for a
     # name is the one the compiler opens and the one an include bundle ships.
     lead, tail = local_include_order(
-        cfg, source_dir, flags, None, known_include_dirs={*flag_dirs, *additional_dirs}
+        cfg, source_dir, flags, None, spec=spec, known_include_dirs={*flag_dirs, *additional_dirs}
     )
     ordered_dirs = extract_include_dirs(flags, tail=[*additional_dirs, *tail])
     include_dirs = list(dict.fromkeys([*lead, *ordered_dirs]))

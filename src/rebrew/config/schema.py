@@ -743,7 +743,7 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     """
     profile = str(compiler.get("profile") or "").strip()
     default_command = "wine CL.EXE"
-    if "command" not in compiler and profile and not profile.startswith("msvc"):
+    if "command" not in compiler and profile:
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         # The CL.EXE default belongs to MSVC; another family's image or a
@@ -775,8 +775,7 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
             )
             spec = None
         if spec is not None and (
-            spec.image is not None
-            or (spec.runtime == "native" and spec.host_path is not None)
+            spec.image is not None or (spec.runtime == "native" and spec.host_path is not None)
         ):
             return "", ""
         raise ConfigError("rebrew-project.toml compiler.command must not be empty")

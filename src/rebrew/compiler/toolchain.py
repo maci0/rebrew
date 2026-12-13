@@ -1465,9 +1465,7 @@ def _match_binary(directory: Path, binary: str) -> Path | None:
     return None
 
 
-def vendored_binary(
-    spec: ToolchainSpec, *, project_root: str | Path | None = None
-) -> Path | None:
+def vendored_binary(spec: ToolchainSpec, *, project_root: str | Path | None = None) -> Path | None:
     """Locate the spec's compiler inside its vendored host tree.
 
     Case-insensitive on both the ``host_bin`` subdir (``Bin`` vs ``BIN``:
@@ -1480,7 +1478,7 @@ def vendored_binary(
         return None
     host = Path(spec.host_path)
     if not host.is_absolute() and project_root is not None:
-        host = Path(project_root) / host
+        host = (Path(project_root) / host).resolve()
     # Canonical layout: the actual toolchain lives one level deep under
     # ``source/`` (<family>/<ver>-<arch>/source/..., vendored into the
     # recompile-toolchains checkout) so every vendored tree has the same shape.
@@ -1614,9 +1612,7 @@ def image_msvc_env(spec: ToolchainSpec) -> dict[str, str]:
     }
 
 
-def _resolve_binary(
-    spec: ToolchainSpec, *, project_root: str | Path | None = None
-) -> str:
+def _resolve_binary(spec: ToolchainSpec, *, project_root: str | Path | None = None) -> str:
     """The host-side compiler path for a native-runtime spec (no image):
     vendored dir only.  Raises ToolchainError when nothing resolvable
     exists.  Only an image-less spec (a plugin/overlay toolchain)
