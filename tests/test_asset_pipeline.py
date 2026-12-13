@@ -1858,7 +1858,10 @@ class TestSvg:
     def test_every_shipped_svg_has_an_accessible_name(self) -> None:
         # Every shipped SVG is an image (WCAG 1.1.1): an inline <img> or
         # <object> wrapper can name it, but a standalone SVG opened or
-        # embedded directly must name itself, like its siblings do.
+        # embedded directly must name itself, like its siblings do. It is
+        # also a standalone document (WCAG 3.1.1), so its root names the
+        # language xml:lang="en", the only conforming form on <svg> (the
+        # theme/progress exports already ship it).
         checked = 0
         for root in (ASSETS, BRAND, PROMO):
             for path in sorted(root.rglob("*.svg")):
@@ -1866,6 +1869,10 @@ class TestSvg:
                 assert 'role="img"' in text, f"{path}: svg has no role=img"
                 assert 'aria-label="' in text or 'aria-labelledby="' in text, (
                     f"{path}: svg has no accessible name"
+                )
+                root_tag = re.search(r"<svg[^>]*>", text)
+                assert root_tag and 'xml:lang="en"' in root_tag.group(0), (
+                    f"{path}: svg root has no xml:lang=en"
                 )
                 checked += 1
         # Non-vacuity, as in the sibling XML test: a renamed asset root

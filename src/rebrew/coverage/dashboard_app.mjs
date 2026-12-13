@@ -109,13 +109,18 @@ function announceEmpty(el) {
   // An empty result replaces the table, so a reader still needs the spoken
   // sentence and its action (WCAG 4.1.3). Callers fill textContent (the
   // role=status span) and the sibling action line while the wrapper is
-  // hidden; unhiding speaks the sentence. No focusable control lives inside
-  // the live region: the Clear/Reload action is its sibling, so the
-  // announcement stays plain text and the control is reached by tabbing on
-  // from the sentences that name it. Already visible means this reveal
-  // already spoke; a later textContent change announces on its own.
+  // hidden, so unhide first, then re-assert the sentence: a live region
+  // mutated while display:none is outside the accessibility tree and its
+  // update can be dropped, while the same write after the reveal speaks.
+  // No focusable control lives inside the live region: the Clear/Reload
+  // action is its sibling, so the announcement stays plain text and the
+  // control is reached by tabbing on from the sentences that name it.
+  // Already visible means this reveal already spoke; a later textContent
+  // change announces on its own.
   if (!el.hidden) return;
   el.hidden = false;
+  const live = (el.querySelector && el.querySelector('[role="status"]')) || el;
+  if (live.textContent) live.textContent = live.textContent;
 }
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
@@ -1080,15 +1085,22 @@ async function init() {
     // Same sibling-action Reload as the other empty states; the status line
     // itself stays plain text (no focusable control inside the live region),
     // and textContent keeps a target or error carrying markup as text.
+    // Reveal before writing (WCAG 4.1.3): a status mutated while hidden can
+    // be dropped by assistive tech, as in announceEmpty.
+    $("boot-status").hidden = false;
     $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => target + ": " + error).join("; ")
       + ". Fix the coverage inputs, then";
     $("boot-action").innerHTML = "<button id='empty-r-boot' class='link-button' aria-label='Reload coverage after fixing inputs'>Reload</button>.";
-    $("boot-status").hidden = false;
     $("boot-action").hidden = false;
   }
   bindControls();
   $("empty-targets").hidden = !!targets.length;
   if (!targets.length) {
+    // The sentence is static shell markup inside a hidden live region, so
+    // the reveal alone may not announce it (WCAG 4.1.3): re-assert it now
+    // that the wrapper is visible, as announceEmpty does.
+    const noTargets = $("no-targets");
+    if (noTargets && noTargets.textContent) noTargets.textContent = noTargets.textContent;
     $("controls").hidden = true;
     $("views").hidden = true;
     $("summary").hidden = true;
@@ -1134,10 +1146,12 @@ async function init() {
   if (savedTarget && !targetRestored) {
     const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target in the Target list below.";
     // boot.failures already filled the line with its own Reload button, so the
-    // stale-link sentence appends after it rather than replacing it.
+    // stale-link sentence appends after it rather than replacing it. Reveal
+    // first (WCAG 4.1.3), as the failures write above: boot-status starts
+    // hidden on a cold boot, and a write while hidden may not announce.
+    $("boot-status").hidden = false;
     if (boot.failures) $("boot-status").textContent += " " + stale;
     else $("boot-status").textContent = stale;
-    $("boot-status").hidden = false;
   }
   // The hash is the whole navigation state, so a hash without a view names the
   // first one: Back to an entry written before the reader switched views

@@ -1167,6 +1167,14 @@ class TestHandle:
         assert 'id="empty-r-targets" class="link-button"' in body
         assert "id='empty-r-sections' class='link-button'" in body
         assert "function announceEmpty" in body
+        # Live regions mutated while hidden can be dropped (WCAG 4.1.3):
+        # announceEmpty re-asserts after the reveal, and the boot-status
+        # writes reveal before they write (the wire copy drops the spaces).
+        assert "live.textContent=live.textContent" in js
+        assert """el.querySelector('[role="status"]')""" in js
+        # boot-status reveal precedes its textContent writes on the wire
+        # (the init reset clears text while hidden, then failures reveal).
+        assert '$("boot-status").hidden=!1;$("boot-status").textContent=Object.entries(boot.failures)' in js
         assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
         assert body.count('scope="col"') >= 7
@@ -3310,7 +3318,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11681), ("br", 10374), ("gzip", None)],
+        [("zstd", 11744), ("br", 10450), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
