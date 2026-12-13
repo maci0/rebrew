@@ -11,6 +11,7 @@ import functools
 import logging
 import re
 import threading
+from collections import OrderedDict
 lazy import contextlib
 lazy import copy
 lazy import itertools
@@ -537,6 +538,14 @@ def _run_compiler(
         return BuildResult(ok=False, error_msg=f"Failed to run compiler: {e}")
 
 
+#: Content-addressed LRU memo of parsed native compile-cache hits keyed by
+#: ``(sha256(obj_bytes), symbol)`` so repeated hits skip temp-dir disk writes
+#: and LIEF re-parsing.
+_NATIVE_OBJ_HIT_MEMO_MAX = 256
+_NATIVE_OBJ_HIT_MEMO: OrderedDict[tuple[bytes, str], BuildResult] = OrderedDict()
+_NATIVE_OBJ_HIT_LOCK = threading.Lock()
+
+
 def _obj_result(
     obj_path: Path | str,
     symbol: str,
@@ -858,12 +867,55 @@ def build_candidate_obj_only(
             )
             cached_obj = cache.get(cache_key)
             if cached_obj is not None:
+                # Avoid temp-dir write + LIEF re-parse on repeated hits for the
+                # same immutable .obj bytes (non-Xtensa). Always return a fresh
+                # BuildResult because GA callers strip res.obj_bytes in place.
+                is_xtensa = getattr(cfg, "arch", "") == "xtensa"
+                obj_memo_key: tuple[bytes, str] | None = None
+                if not is_xtensa:
+                    import hashlib
+
+                    obj_memo_key = (hashlib.sha256(cached_obj).digest(), symbol)
+                    with _NATIVE_OBJ_HIT_LOCK:
+                        hit = _NATIVE_OBJ_HIT_MEMO.get(obj_memo_key)
+                        if hit is not None:
+                            _NATIVE_OBJ_HIT_MEMO.move_to_end(obj_memo_key)
+                    if hit is not None:
+                        return BuildResult(
+                            ok=hit.ok,
+                            obj_bytes=hit.obj_bytes,
+                            reloc_offsets=(
+                                dict(hit.reloc_offsets) if hit.reloc_offsets is not None else None
+                            ),
+                            typed_relocs=(
+                                list(hit.typed_relocs) if hit.typed_relocs is not None else None
+                            ),
+                            error_msg=hit.error_msg,
+                        )
                 with tempfile.TemporaryDirectory(prefix="matcher_hit_") as _td:
                     obj_path = Path(_td) / "cand.obj"
                     obj_path.write_bytes(cached_obj)
-                    return _obj_result(
+                    parsed = _obj_result(
                         obj_path, symbol, cfg=cfg, section_va=section_va, profile=profile
                     )
+                if obj_memo_key is not None and parsed.ok:
+                    stored = BuildResult(
+                        ok=parsed.ok,
+                        obj_bytes=parsed.obj_bytes,
+                        reloc_offsets=(
+                            dict(parsed.reloc_offsets) if parsed.reloc_offsets is not None else None
+                        ),
+                        typed_relocs=(
+                            list(parsed.typed_relocs) if parsed.typed_relocs is not None else None
+                        ),
+                        error_msg=parsed.error_msg,
+                    )
+                    with _NATIVE_OBJ_HIT_LOCK:
+                        _NATIVE_OBJ_HIT_MEMO[obj_memo_key] = stored
+                        _NATIVE_OBJ_HIT_MEMO.move_to_end(obj_memo_key)
+                        while len(_NATIVE_OBJ_HIT_MEMO) > _NATIVE_OBJ_HIT_MEMO_MAX:
+                            _NATIVE_OBJ_HIT_MEMO.popitem(last=False)
+                return parsed
 
     with tempfile.TemporaryDirectory(prefix="matcher_") as _td:
         workdir = Path(_td)
@@ -1039,6 +1091,8 @@ def flag_sweep(
     *,
     clock: Callable[[], float] | None = None,
     section_va: int | None = None,
+    name_to_va: dict[str, int] | None = None,
+    iat_region: frozenset[int] | None = None,
 ) -> list[tuple[float, str]]:
     """Sweep compiler flags to find the best match.
 
@@ -1073,6 +1127,9 @@ def flag_sweep(
             however long the compiles happen to take.
         section_va: VA of the target function, so a candidate's PC-relative call is
             checked against its callee; ``None`` leaves such calls unchecked.
+        name_to_va: Optional prebuilt symbol catalog mapping symbol names to VAs
+            (avoids rebuilding the reversed-tree catalog per stub in batch sweeps).
+        iat_region: Optional prebuilt IAT VA set paired with *name_to_va*.
 
     """
     from concurrent.futures import FIRST_COMPLETED, wait
@@ -1109,13 +1166,16 @@ def flag_sweep(
     # ``rebrew test`` checks them, so a candidate naming the wrong callee or global never
     # scores as exact (D-engines10-1206).  MIPS also scores only the validated slots.
     mips = cfg is not None and getattr(cfg, "arch", "") in {"mips32", "mips64"}
-    bindings: dict[str, int] | None = None
-    iat_region: frozenset[int] | None = None
+    bindings: dict[str, int] | None = name_to_va
+    resolved_iat_region: frozenset[int] | None = iat_region
     if cfg is not None:
-        from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
+        if bindings is None or resolved_iat_region is None:
+            from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
 
-        bindings = build_name_to_va(cfg)
-        iat_region = build_iat_region(cfg)
+            if bindings is None:
+                bindings = build_name_to_va(cfg)
+            if resolved_iat_region is None:
+                resolved_iat_region = build_iat_region(cfg)
         if mips:
             sweep_ptr_size = 4
 
@@ -1183,7 +1243,7 @@ def flag_sweep(
                         res.typed_relocs or res.reloc_offsets,
                         name_to_va=bindings,
                         section_va=section_va,
-                        iat_region=iat_region,
+                        iat_region=resolved_iat_region,
                         check_known_bindings=bool(getattr(cfg, "check_known_bindings", False)),
                     )[0]
                 )

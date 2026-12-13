@@ -584,6 +584,8 @@ def run_flag_sweep(
     deadline: float | None = None,
     *,
     clock: Callable[[], float] | None = None,
+    name_to_va: dict[str, int] | None = None,
+    iat_region: frozenset[int] | None = None,
 ) -> tuple[float, str, list[tuple[float, str]]]:
     """Run a compiler flag sweep on a single StubInfo in-process.
 
@@ -652,6 +654,8 @@ def run_flag_sweep(
             deadline=deadline,
             clock=clock,
             section_va=va_int,
+            name_to_va=name_to_va,
+            iat_region=iat_region,
         )
     except ValueError as exc:
         # A POSIX profile without a registered flag set has no safe axes to

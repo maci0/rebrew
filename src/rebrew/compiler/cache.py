@@ -1212,16 +1212,18 @@ _CHILD_FILE = 0
 _CHILD_DIR = 1
 _CHILD_OTHER = 2
 
-_DIR_INDEX: dict[str, tuple[tuple[int, int, int, int], dict[str, tuple[tuple[str, int], ...]]]] = {}
+_DIR_INDEX: dict[
+    str,
+    tuple[tuple[int, int, int, int, int], dict[str, tuple[tuple[str, int], ...]], int],
+] = {}
 _DIR_INDEX_MAX_NAMES = 1_000_000
 _dir_index_names = 0
 _DIR_INDEX_LOCK = threading.Lock()
-#: A listing taken while the directory's mtime is racily recent is not
+#: A listing taken while the directory's mtime or ctime is racily recent is not
 #: kept (see ``utils.is_racy_stat``): a child created in the same tick
-#: would not change the identity.  A listing may still go stale when an
-#: edit restores the aged mtime (``utime``); the closure proof
-#: (``shadow_unchanged``) re-lists fresh rather than trusting this index,
-#: since identity alone cannot see the restore.
+#: would not change the identity.  On POSIX, ``st_ctime_ns`` cannot be restored
+#: by ``utime``, so ``(dev, ino, mtime_ns, ctime_ns, size)`` with racy guards
+#: stays fresh across calls; on non-POSIX ``shadow_unchanged`` re-lists fresh.
 
 
 def fold_name(name: str) -> str:
@@ -1247,7 +1249,7 @@ def _drop_dir_index(directory: str) -> None:
     with _DIR_INDEX_LOCK:
         stale = _DIR_INDEX.pop(directory, None)
         if stale is not None:
-            _dir_index_names -= sum(len(paths) for paths in stale[1].values())
+            _dir_index_names -= stale[2]
 
 
 #: Per-call directory listing cache scoped to a single closure validation or
@@ -1333,7 +1335,7 @@ def _folded_children(
             return hit
     if st is None:
         st = os.stat(directory)  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
-    identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+    identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     watch = _CALL_DIR_WATCH.get()
     watch_pending = watch is not None and directory not in watch
     key = directory
@@ -1343,29 +1345,25 @@ def _folded_children(
     # so the critical section is just the lookup.
     with _DIR_INDEX_LOCK:
         cached = _DIR_INDEX.get(key)
-    # An entry is trusted only while the directory's mtime has aged
-    # out: inside the window a child created in the same tick leaves
-    # the identity unchanged.  A rename that restores mtime is caught
-    # by the closure proof above this index (which re-lists fresh),
-    # not here.
-    if (
-        not fresh
-        and cached is not None
-        and cached[0] == identity
-        and not is_racy_stat(st.st_mtime_ns)
-    ):
+    # An entry is trusted only while the directory's mtime has aged out: inside
+    # the window a child created in the same tick leaves the identity unchanged.
+    # ``st_ctime_ns`` is part of *identity*, so a utime-restore misses on
+    # identity mismatch even when mtime is backdated.
+    racy = is_racy_stat(st.st_mtime_ns)
+    if not fresh and cached is not None and cached[0] == identity and not racy:
         if call_cache is not None:
             with _CALL_WALK_CACHE_LOCK:
                 call_cache[directory] = cached[1]
         if watch_pending and watch is not None:
-            # Count from the trusted index already in hand: the child
-            # count is its total, no extra listing taken.
+            # Count from the trusted index already in hand: O(1) from stored size.
             with _CALL_WALK_CACHE_LOCK:
-                watch.setdefault(directory, (*identity, sum(len(p) for p in cached[1].values())))
+                watch.setdefault(directory, (*identity[:4], cached[2]))
         return cached[1]
     grouped: dict[str, list[tuple[str, int]]] = {}
+    size = 0
     with os.scandir(directory) as children:
         for child in children:
+            size += 1
             try:
                 if child.is_symlink():
                     kind = _CHILD_OTHER
@@ -1381,21 +1379,20 @@ def _folded_children(
     index = {name: tuple(paths) for name, paths in grouped.items()}
     if watch_pending and watch is not None:
         with _CALL_WALK_CACHE_LOCK:
-            watch.setdefault(directory, (*identity, sum(len(p) for p in index.values())))
+            watch.setdefault(directory, (*identity[:4], size))
     if call_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
             call_cache[directory] = index
-    if not is_racy_stat(st.st_mtime_ns):
-        size = sum(len(paths) for paths in index.values())
+    if not racy:
         with _DIR_INDEX_LOCK:
             stale = _DIR_INDEX.pop(key, None)
             if stale is not None:
-                _dir_index_names -= sum(len(paths) for paths in stale[1].values())
-            _DIR_INDEX[key] = (identity, index)
+                _dir_index_names -= stale[2]
+            _DIR_INDEX[key] = (identity, index, size)
             _dir_index_names += size
             while _dir_index_names > _DIR_INDEX_MAX_NAMES and _DIR_INDEX:
                 oldest = next(iter(_DIR_INDEX))
-                _dir_index_names -= sum(len(paths) for paths in _DIR_INDEX.pop(oldest)[1].values())
+                _dir_index_names -= _DIR_INDEX.pop(oldest)[2]
     return index
 
 
@@ -1840,7 +1837,10 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     the winning spelling and can also search its canonical parent.
     """
     token = _CALL_DIR_CACHE.set({})
-    fresh_token = _CALL_FRESH_LISTING.set(True)
+    # On POSIX, _DIR_INDEX validates (dev, ino, mtime_ns, ctime_ns, size) with
+    # mtime+ctime racy guards — any create, delete, rename, or utime-restore
+    # moves ctime_ns and forces a fresh scandir. Non-POSIX keeps fresh re-lists.
+    fresh_token = _CALL_FRESH_LISTING.set(True) if os.name != "posix" else None
     try:
         # Reuse Path roots for a shared search-dir tuple across distinct probes.
         roots_for: dict[tuple[str, ...], list[Path]] = {}
@@ -1880,7 +1880,8 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
                 return False
         return True
     finally:
-        _CALL_FRESH_LISTING.reset(fresh_token)
+        if fresh_token is not None:
+            _CALL_FRESH_LISTING.reset(fresh_token)
         _CALL_DIR_CACHE.reset(token)
 
 
@@ -2644,6 +2645,7 @@ def _header_key_entries(
     include_dirs: list[str],
     *,
     digests: dict[str, str] | None = None,
+    _resolved_paths: bool = False,
 ) -> list[tuple[int, str, str]]:
     """Map resolved header paths to sorted ``(anchor, rel_path, content_sha256)``.
 
@@ -2656,13 +2658,47 @@ def _header_key_entries(
     differs from both a present and a never-existing file and the compile
     misses.
     """
+    resolved_anchors: dict[str, Path] = {}
     anchors: list[Path] = []
     if source_dir:
-        anchors.append(resolved_path(Path(source_dir)))
-    anchors += [resolved_path(Path(d)) for d in include_dirs]
+        ra = resolved_path(Path(source_dir))
+        resolved_anchors[source_dir] = ra
+        anchors.append(ra)
+    for d in include_dirs:
+        ra = resolved_anchors.get(d)
+        if ra is None:
+            ra = resolved_path(Path(d))
+            resolved_anchors[d] = ra
+        anchors.append(ra)
+
+    entries: list[tuple[int, str, str]] = []
+    if os.name == "posix" and _resolved_paths and digests is not None:
+        # Paths from scan_include_closure are already canonical realpaths on POSIX;
+        # string prefix checks avoid per-header Path construction and lstat walks.
+        anchor_prefixes = [
+            (idx, a_str, a_str if a_str.endswith("/") else a_str + "/")
+            for idx, a_str in enumerate(str(a) for a in anchors)
+        ]
+        for p_str in paths:
+            anchor_idx = 0
+            rel = ""
+            for idx, a_str, prefix in anchor_prefixes:
+                if p_str.startswith(prefix):
+                    rel = p_str[len(prefix) :]
+                    anchor_idx = idx
+                    break
+                if p_str == a_str:
+                    rel = "."
+                    anchor_idx = idx
+                    break
+            else:
+                slash = p_str.rfind("/")
+                rel = p_str[slash + 1 :] if slash >= 0 else p_str
+            entries.append((anchor_idx, rel, digests[p_str]))
+        entries.sort()
+        return entries
 
     is_relative_to = path_is_relative_to if os.name == "posix" else Path.is_relative_to
-    entries: list[tuple[int, str, str]] = []
     for p_str in paths:
         p = resolved_path(Path(p_str))
         rel = p.name
@@ -2853,7 +2889,7 @@ def _hash_header_entries(
     digests = {path: stat[-1] for path, stat in zip(paths, stats, strict=True)}
     h = hashlib.sha256()
     for anchor_idx, rel, content_digest in _header_key_entries(
-        paths, source_dir, include_dirs, digests=digests
+        paths, source_dir, include_dirs, digests=digests, _resolved_paths=True
     ):
         h.update(
             f"{anchor_idx}\0{rel}\0{content_digest}\0".encode("utf-8", errors="surrogateescape")
