@@ -1585,15 +1585,10 @@ test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun w
 	esac; \
 	t_items_file=$$(mktemp); \
 	T_VAL='$(T)'; \
-	case "$$T_VAL" in \
-	  *"::"*) \
-	    printf '%s\n' "$$T_VAL" > $$t_items_file.input ;; \
-	  *) \
-	    : > $$t_items_file.input; \
-	    for t_only in $$T_VAL; do \
-	      printf '%s\n' "$$t_only" >> $$t_items_file.input; \
-	    done ;; \
-	esac; \
+	: > $$t_items_file.input; \
+	for t_only in $$T_VAL; do \
+	  printf '%s\n' "$$t_only" >> $$t_items_file.input; \
+	done; \
 	while IFS= read -r t_only; do [ -n "$$t_only" ] || continue; \
 	  t_path=$$(printf '%s' "$$t_only" | cut -d: -f1); \
 	  t_suffix=$$(printf '%s' "$$t_only" | sed 's/^[^:]*:://'); \

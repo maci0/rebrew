@@ -2938,7 +2938,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11743 bytes zstd / 10424 br / 12047 gzip, excluding the lazy
+totaled 11744 bytes zstd / 10431 br / 12047 gzip, excluding the lazy
 `/views.js` chunk (4386 zstd / 3853 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
@@ -2960,8 +2960,8 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11987 of 13600 budgeted body bytes, leaving 1613 (zstd 1919, br
-3226). With measured response headers (641 shell, 673 `/app.js`, each
+Gzip uses 11987 of 13600 budgeted body bytes, leaving 1613 (zstd 1856, br
+3169). With measured response headers (641 shell, 673 `/app.js`, each
 including `Server-Timing`) the two entry responses total about 13000 bytes,
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an

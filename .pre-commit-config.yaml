@@ -18,6 +18,11 @@ repos:
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: trailing-whitespace
+        # Exact-byte fuzz seeds (selector-prefixed replies, truncated
+        # payloads, BOM bodies) carry the bytes the decoder tests pin;
+        # trimming them corrupts the input the same way end-of-file-fixer
+        # would below.
+        exclude: ^(tests/fixtures/decompme/.*|tests/fixtures/wibo_metadata/.*|tests/fixtures/http_body/.*|tests/fixtures/llm_seed/.*)$
       - id: check-added-large-files
         # 8 MB: headroom over the largest tracked file (src/rebrew/codegen_corpus.json,
         # ~3.8 MB) while still blocking an accidental toolchain tarball or target
@@ -40,8 +45,10 @@ repos:
         # (mode 0444 at rest; write only via rebrew.metadata) are empty
         # or writer-owned bytes the fixer cannot open for writing, so
         # it crashes with PermissionError on a clean tree instead of
-        # checking anything.
-        exclude: ^(tests/fixtures/http_body/.*|tests/fixtures/llm_seed/.*|tests/fixtures/vendor_manifest/empty\.toml|tests/fixtures/reply_schema/.*|tests/fixtures/source_encoding/.*|brand/index\.html|rebrew-[a-z]+\.toml)$
+        # checking anything. decompme/wibo_metadata seeds are the same
+        # exact-byte class (selector-prefixed, truncated, no trailing
+        # newline), so the fixer must leave them alone too.
+        exclude: ^(tests/fixtures/http_body/.*|tests/fixtures/llm_seed/.*|tests/fixtures/decompme/.*|tests/fixtures/wibo_metadata/.*|tests/fixtures/vendor_manifest/empty\.toml|tests/fixtures/reply_schema/.*|tests/fixtures/source_encoding/.*|brand/index\.html|rebrew-[a-z]+\.toml)$
       - id: check-merge-conflict
       - id: check-json
         # G-prefixed fuzz seed (selector byte + JSON rows), not a JSON document.
@@ -50,8 +57,11 @@ repos:
         # plain JSON documents either. llm_seed .json seeds are the same
         # corpus in provider-envelope form: the backtick escapes the
         # provider emits are invalid JSON escapes, so check-json would
-        # fail them on every run.
-        exclude: ^(tests/fixtures/pdb_catalog/ghidra_data_labels\.json|tests/fixtures/http_body/|tests/fixtures/llm_seed/)
+        # fail them on every run. decompme seeds are selector-prefixed,
+        # truncated, or UTF-16-BOM payloads for the reply decoder
+        # (tests/fuzz_decompme.py), and wibo truncated.json is a
+        # deliberately cut release payload, so neither is plain JSON.
+        exclude: ^(tests/fixtures/pdb_catalog/ghidra_data_labels\.json|tests/fixtures/http_body/|tests/fixtures/llm_seed/|tests/fixtures/decompme/|tests/fixtures/wibo_metadata/truncated\.json)
       - id: check-yaml
         # Binary fuzz seed (NUL/0xFF bytes), not YAML: both check-yaml and
         # yamllint crash on its UTF-8 decode instead of reporting a finding.
