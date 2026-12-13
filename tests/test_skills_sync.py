@@ -467,9 +467,7 @@ class TestSkillFacts:
         keep only the scaffold/onboarded qualifiers. A reword that drops
         the routing sends "doctor fails" to a skill that never mentions it.
         """
-        descriptions = {
-            name: _flattened_description(text) for name, text in _frontmatter().items()
-        }
+        descriptions = {name: _flattened_description(text) for name, text in _frontmatter().items()}
         workflow = descriptions["rebrew-workflow"]
         for trigger in ('"rebrew doctor"', '"doctor fails"', '"rebrew todo/status"'):
             assert trigger in workflow, f"rebrew-workflow description lacks {trigger}"

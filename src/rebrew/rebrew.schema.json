@@ -8581,6 +8581,9 @@
                 "signature_file": {
                   "type": "string"
                 },
+                "source_ref": {
+                  "type": "string"
+                },
                 "va": {
                   "type": "string"
                 }

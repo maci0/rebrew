@@ -1174,7 +1174,10 @@ class TestHandle:
         assert """el.querySelector('[role="status"]')""" in js
         # boot-status reveal precedes its textContent writes on the wire
         # (the init reset clears text while hidden, then failures reveal).
-        assert '$("boot-status").hidden=!1;$("boot-status").textContent=Object.entries(boot.failures)' in js
+        assert (
+            '$("boot-status").hidden=!1;$("boot-status").textContent=Object.entries(boot.failures)'
+            in js
+        )
         assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
         assert body.count('scope="col"') >= 7
