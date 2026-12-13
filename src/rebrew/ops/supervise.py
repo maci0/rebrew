@@ -1079,4 +1079,8 @@ class _Records(logging.Handler):
         if record.exc_info:
             record.exc_text = logging.Formatter().formatException(record.exc_info)
             record.exc_info = None
+        # Capture correlation here, while the child's span is open: the
+        # worker re-emitting this record has no span to read, so an
+        # unstamped line pivots to no trace (see telemetry.stamp_log_record).
+        telemetry.stamp_log_record(record, request_id)
         self.taken.append(record)

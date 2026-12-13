@@ -4,7 +4,7 @@ import contextlib
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 import httpx
 import pytest
@@ -234,8 +234,6 @@ class TestCallMcpToolBranches:
                 pulled += 1
                 yield chunk
 
-        from typing import ClassVar
-
         class _StreamResp:
             status_code = 200
             headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
@@ -262,7 +260,6 @@ class TestCallMcpToolBranches:
         # A dropped connection mid-stream must fail the call, not fall back
         # to the buffered ``content``/``text`` a failed stream may expose.
         import contextlib
-        from typing import ClassVar
 
         def _gen() -> Any:
             yield b'{"partial": '
@@ -1743,3 +1740,52 @@ class TestMcpNumericLimits:
         else:
             assert result == []
         assert response.closed is True
+
+
+def test_mcp_tool_call_sends_traceparent_in_its_client_span() -> None:
+    """A tools/call POST carries its span's traceparent, like recompile/LLM legs.
+
+    Without it the ReVa server's spans (if any) start a new trace, so an
+    operator pivoting metric -> ghidra.mcp span -> server log hits a dead
+    end at the endpoint even though the client span names the failure.
+    """
+    from contextlib import contextmanager
+
+    from rebrew import telemetry
+    from rebrew.ghidra.client import _post_mcp_tool
+
+    captured: dict[str, object] = {}
+    spans: list[telemetry.Span] = []
+    real_span = telemetry.span
+
+    @contextmanager
+    def capturing_span(name: str, **kwargs: object):  # type: ignore[no-untyped-def]
+        with real_span(name, **kwargs) as opened:  # type: ignore[arg-type]
+            spans.append(opened)
+            yield opened
+
+    class _Resp:
+        status_code = 200
+        headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
+
+        def iter_bytes(self) -> object:
+            return [b'{"result": {"content": [{"type": "text", "text": "ok"}]}}']
+
+    class _Client:
+        @contextmanager
+        def stream(self, method: str, url: str, **kwargs: object):  # type: ignore[no-untyped-def]
+            captured["headers"] = dict(kwargs.get("headers") or {})  # type: ignore[arg-type]
+            yield _Resp()
+
+    import rebrew.ghidra.client as ghidra_client
+
+    original = ghidra_client.telemetry.span
+    ghidra_client.telemetry.span = capturing_span  # type: ignore[misc]
+    try:
+        with telemetry.span("test.parent"):
+            result = _post_mcp_tool(_Client(), "http://x/mcp", "get-decompilation", {}, 1, "")
+    finally:
+        ghidra_client.telemetry.span = original  # type: ignore[misc]
+    assert result[0] is not None
+    client_span = next(s for s in spans if s.name == "ghidra.mcp.get-decompilation")
+    assert captured["headers"]["traceparent"] == client_span.traceparent  # type: ignore[index]

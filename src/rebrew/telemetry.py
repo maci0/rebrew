@@ -203,6 +203,21 @@ def current_trace_id() -> str:
     return opened.trace_id if opened is not None else "-"
 
 
+def stamp_log_record(record: logging.LogRecord, request_id_of: Callable[[], str]) -> None:
+    """Capture the open span's trace id (and stamped request id) on *record*.
+
+    A supervised child's records are pickled to the worker and re-emitted
+    there, where the child's span is closed and its thread-local stamp is
+    gone: without the captured ids the re-emitted line joins no trace.
+    """
+    opened = current()
+    if opened is not None:
+        record.rebrew_trace_id = opened.trace_id
+    stamped = request_id_of()
+    if stamped != "-":
+        record.rebrew_request_id = stamped
+
+
 def current_span_context() -> dict[str, str]:
     """Correlation attributes for the open span, or empty outside one.
 
@@ -687,15 +702,21 @@ def make_correlated_formatter(request_id_of: Callable[[], str]) -> type[Escaping
     """
 
     class CorrelatedFormatter(EscapingFormatter):
-        """Prefix the stamped request id (and trace id, when open)."""
+        """Prefix the stamped request id (and trace id, when open).
+
+        A record replayed from a supervised child carries the ids its
+        emit captured (:meth:`stamp_log_record`): the worker re-emitting
+        it has no open span of its own to read, so the captured trace id
+        is the only pivot to the child's span.
+        """
 
         @override
         def format(self, record: logging.LogRecord) -> str:
-            req_id = request_id_of()
+            req_id = getattr(record, "rebrew_request_id", None) or request_id_of()
             line = super().format(record)
             if req_id == "-":
                 return line
-            tr_id = current_trace_id()
+            tr_id = getattr(record, "rebrew_trace_id", None) or current_trace_id()
             return f"{req_id} {tr_id} {line}" if tr_id != "-" else f"{req_id} {line}"
 
     return CorrelatedFormatter

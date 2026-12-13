@@ -377,11 +377,11 @@ def _post_mcp_tool(
     """
 
     # One client span per tools/call (bulk apply and fetch paths all funnel
-    # here), naming tool, status and endpoint latency. Like the recompile
-    # client spans, it joins the caller's trace via context only and sends
-    # no traceparent (the endpoint is the caller's own service). Raised
-    # transport errors fail the span via telemetry.span; a returned
-    # (None, message) outcome fails it explicitly below.
+    # here), naming tool, status and endpoint latency. The span sends its
+    # traceparent like the recompile client spans, so a ReVa server that
+    # propagates joins this trace; one that ignores unknown headers is
+    # unaffected. Transport errors fail the span via telemetry.span; a
+    # returned (None, message) outcome fails it explicitly below.
     with telemetry.span(f"ghidra.mcp.{tool_name}", kind=telemetry.KIND_CLIENT) as opened:
         opened.set("http.request.method", "POST")
         opened.set("http.route", "/mcp")
@@ -436,6 +436,7 @@ def _post_mcp_tool_body(
     headers = dict(MCP_HEADERS)
     if session_id and _valid_session_id(session_id):
         headers["Mcp-Session-Id"] = session_id
+    headers["traceparent"] = opened.traceparent
     try:
         outcome = _post_mcp_tool_streamed(
             client,
@@ -691,7 +692,10 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
         opened.set("http.route", "/mcp")
         try:
             resp = client.post(
-                endpoint, json=init_payload, headers=MCP_HEADERS, timeout=MCP_REQUEST_TIMEOUT_S
+                endpoint,
+                json=init_payload,
+                headers={**MCP_HEADERS, "traceparent": opened.traceparent},
+                timeout=MCP_REQUEST_TIMEOUT_S,
             )
         except httpx.HTTPError as exc:
             opened.fail(type(exc).__name__)
@@ -748,7 +752,11 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
         try:
             resp = client.delete(
                 endpoint,
-                headers={**MCP_HEADERS, "Mcp-Session-Id": session_id},
+                headers={
+                    **MCP_HEADERS,
+                    "Mcp-Session-Id": session_id,
+                    "traceparent": opened.traceparent,
+                },
                 timeout=MCP_SESSION_END_TIMEOUT_S,
             )
         except (httpx.HTTPError, ValueError) as exc:
@@ -1163,6 +1171,7 @@ def apply_commands_via_mcp(
         ) as opened:
             opened.set("http.request.method", "POST")
             opened.set("http.route", "/mcp")
+            headers["traceparent"] = opened.traceparent
             try:
                 notify = http.post(
                     endpoint,

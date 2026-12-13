@@ -1032,3 +1032,47 @@ def test_latency_ns_from_ms_rejects_nonfinite_and_negative() -> None:
     assert telemetry.latency_ns_from_ms(10**400) == round(telemetry.MAX_LATENCY_MS * 1_000_000)
     assert telemetry.latency_ns_from_ms(True) == 0
     assert telemetry.latency_ns_from_ms(1.005) == 1_005_000
+
+
+def test_replayed_child_record_keeps_its_trace_id() -> None:
+    """A supervised child's record re-emitted by the worker pivots to its span.
+
+    The child captures ids at emit (:func:`telemetry.stamp_log_record`);
+    the worker replays the record after the child's span closed, so the
+    correlated formatter must prefer the captured ids over its (empty)
+    live context, and fall back to live context for unstamped records.
+    """
+    import logging
+
+    from rebrew.ops.core import CorrelatedFormatter, stamp_request
+
+    records: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        @override
+        def emit(self, record: logging.LogRecord) -> None:
+            telemetry.stamp_log_record(record, lambda: "-")
+            records.append(record)
+
+    handler = _Capture()
+    demo = logging.getLogger("rebrew.demo_replay")
+    demo.handlers = [handler]
+    demo.setLevel(logging.WARNING)
+    demo.propagate = False
+    try:
+        with telemetry.span("demo.op", kind=telemetry.KIND_INTERNAL) as opened:
+            trace_id = opened.trace_id
+            demo.warning("compile cache unavailable, compiling uncached")
+    finally:
+        demo.handlers = []
+        demo.propagate = True
+    assert records
+    # Worker context: stamped request, no open span.
+    stamp_request("r42")
+    try:
+        fmt = telemetry.utc_formatter(telemetry.SERVER_LOG_TIME_FORMAT, cls=CorrelatedFormatter)
+        line = fmt.format(records[0])
+    finally:
+        stamp_request("-")
+    assert f"r42 {trace_id} " in line
+    assert "compile cache unavailable" in line
