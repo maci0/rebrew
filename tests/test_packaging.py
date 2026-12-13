@@ -2217,6 +2217,7 @@ class TestSdistManifest:
         # a dirty tree, so they must stay out even when present.
         assert "global-exclude .env" in text
         assert "global-exclude .env.*" in text
+        assert "exclude repo-review.md" in text
         for doc in ("CHANGELOG.md", "SECURITY.md"):
             assert f"include {doc}" in text, doc
         # Build-environment record: buildinfo hashes uv.lock and

@@ -1205,7 +1205,7 @@ def main(
     else:
         console.print(f"[green]cmake-toolchain:[/] wrote {written}")
         console.print(
-            f"  use it with: cmake -B build -DCMAKE_TOOLCHAIN_FILE={written} -DCMAKE_BUILD_TYPE=Release"
+            f"  use it with: cmake -B build -DCMAKE_TOOLCHAIN_FILE={written.resolve()} -DCMAKE_BUILD_TYPE=Release"
         )
 
 
