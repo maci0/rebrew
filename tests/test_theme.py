@@ -335,6 +335,21 @@ class TestRootHelpTokens:
         assert "RICH_STYLES['red']" in source
         assert "RICH_STYLES['yellow']" in source
 
+    def test_both_console_factories_carry_the_token_theme(self) -> None:
+        """Stdout consoles must not render stock Rich names.
+
+        ``make_stdout_console`` builds a fresh console per call, and the
+        shared stderr console can print before ``rebrew.cli`` loads. Both
+        factories therefore theme at construction with ``RICH_STYLES``
+        (espresso ink/brass scale in ``TERMINAL``), never at one call site.
+        """
+        from rebrew.theme import RICH_STYLES
+        from rebrew.utils import console, make_stdout_console
+
+        for factory in (console, make_stdout_console()):
+            for name in ("bold green", "bold cyan", "bold magenta", "bold yellow", "bold red"):
+                assert str(factory.get_style(name)) == RICH_STYLES[name]
+
 
 class TestTokenCoverage:
     """Every colour a surface can paint is held to a floor by the tables above."""

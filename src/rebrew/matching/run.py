@@ -1713,7 +1713,7 @@ def run_all(
         if matched:
             matched_count += 1
             if not json_output:
-                console.print(f"  [bold green]MATCHED![/] ({matched_count} total matches)")
+                console.print(f"  [bold green]MATCHED[/] ({matched_count} total matches)")
         else:
             failed_count += 1
             if not json_output:

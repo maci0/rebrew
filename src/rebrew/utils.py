@@ -1,6 +1,6 @@
 """utils.py — the leaf helpers every other rebrew module can depend on.
 
-This module depends only on ``rebrew.errors`` within Rebrew. The map below
+This module depends only on ``rebrew.errors`` and ``rebrew.theme`` within Rebrew. The map below
 groups its commonly used helpers by purpose.
 
 - **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``csv_safe_cell``, ``strip_body``,
@@ -90,10 +90,12 @@ lazy from rich.errors import MarkupError
 lazy from rich.markup import escape as rich_escape
 lazy from rich.table import Table
 lazy from rich.text import Text
+lazy from rich.theme import Theme
 lazy from tomlkit import TOMLDocument
 lazy from tomlkit.exceptions import InternalParserError, ParseError
 
 lazy from rebrew.errors import ConfigError
+lazy from rebrew.theme import RICH_STYLES
 
 logger = logging.getLogger(__name__)
 
@@ -842,15 +844,20 @@ class _LazyConsole:
                 return real
             cls = _get_target_safe_console_cls()
             width = _console_width_from_env()
+            # Token theme at construction (pending themes push on top):
+            # output before ``rebrew.cli`` pushes its theme must not fall
+            # back to stock Rich names.
+            theme = Theme(RICH_STYLES)
             real = (
                 cls(
                     stderr=True,
                     highlight=False,
                     width=width,
                     height=_CONSOLE_ENV_HEIGHT,
+                    theme=theme,
                 )
                 if width is not None
-                else cls(stderr=True, highlight=False)
+                else cls(stderr=True, highlight=False, theme=theme)
             )
             for pending in self._pending_themes:
                 real.push_theme(pending() if callable(pending) else pending)
@@ -983,10 +990,16 @@ def make_stdout_console() -> _TargetSafeConsole:
     ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
     """
     width = _console_width_from_env()
+    # Carry the token theme at construction: a fresh console otherwise
+    # renders stock Rich names (``bold green`` = ANSI green), so piped
+    # output drifted from the themed stderr console by construction site.
+    theme = Theme(RICH_STYLES)
     instance = (
-        _get_target_safe_console_cls()(highlight=False, width=width, height=_CONSOLE_ENV_HEIGHT)
+        _get_target_safe_console_cls()(
+            highlight=False, width=width, height=_CONSOLE_ENV_HEIGHT, theme=theme
+        )
         if width is not None
-        else _get_target_safe_console_cls()(highlight=False)
+        else _get_target_safe_console_cls()(highlight=False, theme=theme)
     )
     with _STDOUT_CONSOLES_LOCK:
         if _STDOUT_COLOR_DISABLED:

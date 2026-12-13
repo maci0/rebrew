@@ -61,10 +61,11 @@ COMPOSITION_LAYER = frozenset(
     {"rebrew.app.plugin", "rebrew.app.builtins", "rebrew.app.main", "rebrew.coverage.dashboard"}
 )
 
-#: Modules that may import only the error hierarchy: ``rebrew.errors`` imports
-#: nothing from the package, so it sits below every leaf.
+#: Modules that may import only the error hierarchy and the theme tokens:
+#: ``rebrew.errors`` and ``rebrew.theme`` import nothing from the package, so
+#: both sit below every leaf.
 LEAF_MODULES = frozenset({"rebrew.utils"})
-LEAF_ALLOWED_IMPORTS = frozenset({"rebrew.errors"})
+LEAF_ALLOWED_IMPORTS = frozenset({"rebrew.errors", "rebrew.theme"})
 
 #: Each subpackage's ``AGENTS.md`` "Externals" as dotted names relative to
 #: ``rebrew``. ``workspace`` covers ``workspace.status``, while

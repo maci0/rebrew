@@ -1819,13 +1819,13 @@ def main(
             }
         )
     else:
-        console.print("\n[bold cyan]Initialization complete! Next steps:[/]")
+        console.print("\n[bold cyan]Project initialized. Next steps:[/]")
         if (original_dir / binary_name).is_file():
             console.print(f"1. Binary ready at original/{markup_escape(binary_name)}")
         else:
             console.print(f"1. Copy your original binary to original/{markup_escape(binary_name)}")
         console.print("2. Verify your compiler paths in rebrew-project.toml")
-        console.print("3. Run 'rebrew todo' to get started!")
+        console.print("3. Run 'rebrew todo' for the next functions to reconstruct")
         console.print(
             "4. First time with rebrew? See the rebrew repo's docs/GETTING_STARTED.md"
             " for the walkthrough"

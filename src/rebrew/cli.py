@@ -37,7 +37,6 @@ lazy from typing import Any, Literal, NoReturn, get_args
 
 import typer
 from typer.core import TyperGroup
-lazy from rich.theme import Theme
 lazy from typer._click import globals as typer_click_globals
 lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
@@ -67,7 +66,6 @@ lazy from rebrew.metadata.bindings import (
     read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.theme import RICH_STYLES
 lazy from rebrew.utils import (
     escape_log_text,
     make_stdout_console,
@@ -80,8 +78,6 @@ lazy from rebrew.utils import (
     untrusted_literal,
     untrusted_text,
 )
-
-console.push_theme(lambda: Theme(RICH_STYLES))
 
 log = logging.getLogger(__name__)
 

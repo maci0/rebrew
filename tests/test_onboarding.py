@@ -176,6 +176,6 @@ class TestInitOutput:
         result = runner.invoke(main_mod.app, ["init", "--target", "demo", "--binary", "demo.exe"])
         assert result.exit_code == 0, result.output
         combined = result.stdout + result.stderr
-        assert "Initialization complete" in combined
+        assert "Project initialized" in combined
         assert "GETTING_STARTED.md" in combined
         assert (tmp_path / "rebrew-project.toml").exists()
