@@ -1840,6 +1840,21 @@ class TestSeedCache:
         request_seeds(_cfg("https://llm/v1"), "int f(void) { int x = 0; return x; }", client=client)
         assert client.calls == 4
 
+    def test_cache_hit_refreshes_recency(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A hit keeps its prompt resident instead of FIFO-eviction re-billing it."""
+        monkeypatch.setattr("rebrew.matching.llm_seed._MAX_CACHED_PROMPTS", 2)
+        client = self._client("int f(void) { int r = 0; return r; }")
+        hot = "int f(void) { int x = 0; return x; }"
+        request_seeds(_cfg("https://llm/v1"), hot, client=client)
+        request_seeds(_cfg("https://llm/v1"), "int f(void) { int x = 1; return x; }", client=client)
+        # Re-ask the hot prompt: the hit must refresh it past the newer entry.
+        request_seeds(_cfg("https://llm/v1"), hot, client=client)
+        assert client.calls == 2
+        request_seeds(_cfg("https://llm/v1"), "int f(void) { int x = 2; return x; }", client=client)
+        assert client.calls == 3
+        request_seeds(_cfg("https://llm/v1"), hot, client=client)
+        assert client.calls == 3
+
     def test_truncated_source_collision_does_not_cross_seeds(self) -> None:
         """Two functions sharing a truncated prefix must not swap seeds.
 

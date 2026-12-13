@@ -770,6 +770,21 @@ class TestUnparseablePE:
         assert fingerprints_mod._optional_backend(name) is None
         assert probes == [name, name]
 
+    def test_optional_backend_cache_is_bounded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Many distinct module names cannot grow the probe cache forever."""
+        import rebrew.binary.fingerprints as fingerprints_mod
+
+        monkeypatch.setattr(fingerprints_mod.importlib.util, "find_spec", lambda *_a: None)
+        names = [f"probe_missing_{i}_xyz" for i in range(12)]
+        for name in names:
+            assert fingerprints_mod._optional_backend(name) is None
+        assert len(fingerprints_mod._OPTIONAL_BACKEND_CACHE) <= (
+            fingerprints_mod._OPTIONAL_BACKEND_CACHE_MAX
+        )
+        assert len(fingerprints_mod._OPTIONAL_BACKEND_NEGATIVE_AT) <= (
+            fingerprints_mod._OPTIONAL_BACKEND_CACHE_MAX
+        )
+
     def test_cli_exits_error_with_cause(self, corrupt: Path) -> None:
         result = runner.invoke(
             rebrew.app.main.app, ["binary", "fingerprints", str(corrupt), "--json"]

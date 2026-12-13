@@ -92,6 +92,7 @@ lazy import logging
 lazy import math
 lazy import os
 lazy import time
+lazy from collections import OrderedDict
 lazy from collections.abc import Callable, Iterator, Sequence
 lazy from typing import Any, cast
 lazy from urllib.parse import urlparse
@@ -243,8 +244,10 @@ _token_lock = threading.Lock()
 #: Terminal outcomes from prompts this process already sent, so an identical
 #: rerun costs nothing.  Empty lists are retained too when the provider may have
 #: billed the request.  Guarded separately from the request budget so a cache
-#: lookup never waits on a slot another thread is spending.
-_seed_cache: dict[str, list[str]] = {}
+#: lookup never waits on a slot another thread is spending.  LRU-ordered: a
+#: hit refreshes recency, so the prompt a ``--watch`` rerun keeps re-asking
+#: is not FIFO-evicted by one-off prompts and re-billed.
+_seed_cache: OrderedDict[str, list[str]] = OrderedDict()
 #: Identical prompts currently being requested, one event per cache key.  A
 #: parallel batch can reach the same prompt before the first outcome is cached;
 #: without this every worker pays for its own copy of the same request.  A
@@ -1226,7 +1229,10 @@ def _cached_seeds(key: str) -> list[str] | None:
     # replacement of the value for the same key.
     with _cache_lock:
         cached = _seed_cache.get(key)
-        return list(cached) if cached is not None else None
+        if cached is None:
+            return None
+        _seed_cache.move_to_end(key)
+        return list(cached)
 
 
 def _claim_seed_request(key: str, clock: Callable[[], float] | None = None) -> bool | None:
@@ -1276,8 +1282,9 @@ def _cache_seeds(key: str, seeds: list[str]) -> None:
     """
     with _cache_lock:
         _seed_cache[key] = list(seeds)
+        _seed_cache.move_to_end(key)
         while len(_seed_cache) > _MAX_CACHED_PROMPTS:
-            del _seed_cache[next(iter(_seed_cache))]
+            _seed_cache.popitem(last=False)
 
 
 def _record_usage(record: SeedUsage, *, billed_ceiling: int) -> None:

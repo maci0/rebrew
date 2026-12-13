@@ -523,14 +523,19 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
 
 
 #: Probe results for :func:`_optional_backend`, keyed by module name.
-#: Bounded by the two callers shipped here; a plugin caller naming many
-#: modules would grow it per distinct name only. Positive results are
-#: immortal (an imported module stays imported); a negative ``None`` is
-#: only trusted for :data:`_OPTIONAL_BACKEND_NEGATIVE_TTL_S`, matching the
-#: repo's 30s runtime-probe window, so a backend installed into a
-#: long-lived ops process mid-session is picked up without re-probing
-#: ``find_spec`` on every per-request fingerprint.
+#: The two shipped callers name ``tlsh``/``ppdeep`` only, but the probe is
+#: generic and a long-lived ops process must not retain one entry per
+#: distinct name forever: at :data:`_OPTIONAL_BACKEND_CACHE_MAX` distinct
+#: names both maps clear together (a re-probe is one ``sys.modules`` /
+#: ``find_spec`` check, and a cleared positive is re-imported from
+#: ``sys.modules``). Positive results are otherwise immortal (an imported
+#: module stays imported); a negative ``None`` is only trusted for
+#: :data:`_OPTIONAL_BACKEND_NEGATIVE_TTL_S`, matching the repo's 30s
+#: runtime-probe window, so a backend installed into a long-lived ops
+#: process mid-session is picked up without re-probing ``find_spec`` on
+#: every per-request fingerprint.
 _OPTIONAL_BACKEND_CACHE: dict[str, Any] = {}
+_OPTIONAL_BACKEND_CACHE_MAX = 8
 _OPTIONAL_BACKEND_NEGATIVE_AT: dict[str, float] = {}
 _OPTIONAL_BACKEND_NEGATIVE_TTL_S = 30.0
 _OPTIONAL_BACKEND_LOCK = threading.Lock()
@@ -576,6 +581,11 @@ def _optional_backend(module: str) -> Any | None:
                 resolved = importlib.import_module(module)
         except ImportError, ValueError:
             resolved = None
+        if module not in _OPTIONAL_BACKEND_CACHE and len(_OPTIONAL_BACKEND_CACHE) >= (
+            _OPTIONAL_BACKEND_CACHE_MAX
+        ):
+            _OPTIONAL_BACKEND_CACHE.clear()
+            _OPTIONAL_BACKEND_NEGATIVE_AT.clear()
         _OPTIONAL_BACKEND_CACHE[module] = resolved
         if resolved is None:
             _OPTIONAL_BACKEND_NEGATIVE_AT[module] = time.monotonic()
