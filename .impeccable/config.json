@@ -11,6 +11,15 @@
         ],
         "createdAt": "2026-12-12T06:13:07.248Z",
         "reason": "Design review: Chromium measured 14.7px of section padding and 12.8px page inset at 320px, increasing to 29.4px and 51.2px at 1280px. Both color panels keep labels clear of edges."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "assets/index.html"
+        ],
+        "createdAt": "2026-12-13T03:53:17.578Z",
+        "reason": "User confirmed the Espresso assets. The preview demonstrates the documented cream and espresso backgrounds for the light and dark variants of the espresso machine brand."
       }
     ]
   }
