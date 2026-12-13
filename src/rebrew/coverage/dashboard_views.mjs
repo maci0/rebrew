@@ -139,7 +139,7 @@ function ensureLazyTable(hostId) {
 // alone, but its Show more binding is (re)made, since onclick assignment
 // is idempotent too.
 const LAZY_PANELS = {
-  "view-sections": "<h2 class='visually-hidden'>Sections</h2><p id='sections-hint' hidden></p><div id='empty-sections' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Check the target binary.</span> <span><button id='empty-r-sections' class='link-button'>Reload</button>.</span></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
+  "view-sections": "<h2 class='visually-hidden'>Sections</h2><p id='sections-hint' hidden></p><div id='empty-sections' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Check the target binary.</span> <span><button id='empty-r-sections' class='link-button' aria-label='Reload and show section stats'>Reload</button>.</span></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
   "view-globals": "<h2 class='visually-hidden'>Globals</h2><p id='globals-hint' hidden></p><div id='empty-gq' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' hidden></div><div id='globals-show-more-wrap' hidden><button class='btn' id='show-more-globals'>Show more globals</button></div>",
   "view-history": "<h2 class='visually-hidden'>Status history</h2><p id='history-hint' hidden></p><div id='empty-hq' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Run rebrew test or rebrew verify to record history, then</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' hidden></div><div id='history-show-more-wrap' hidden><button class='btn' id='show-more-history'>Show more history</button></div>",
 };
@@ -266,7 +266,7 @@ function setHistoryEmptyMessage() {
     bindEmptyClear("empty-clear-hq", "hq");
   } else {
     el.textContent = "No status changes recorded for this target yet. Run rebrew test or rebrew verify to record history, then";
-    action.innerHTML = "<button id='empty-r-history' class='link-button'>Reload</button>.";
+    action.innerHTML = "<button id='empty-r-history' class='link-button' aria-label='Reload and show status history'>Reload</button>.";
   }
 }
 function setGlobalsEmptyMessage() {
@@ -278,7 +278,7 @@ function setGlobalsEmptyMessage() {
     bindEmptyClear("empty-clear-gq", "gq");
   } else {
     el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then";
-    action.innerHTML = "<button id='empty-r-gq' class='link-button'>Reload</button>.";
+    action.innerHTML = "<button id='empty-r-gq' class='link-button' aria-label='Reload and show globals'>Reload</button>.";
   }
 }
 async function renderGlobals(data, options) {

@@ -208,7 +208,7 @@ __STATUS_FORCED__
 <p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
-<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots.</span> <span><button id="empty-r-targets" class="link-button">Reload</button>.</span></div>
+<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots.</span> <span><button id="empty-r-targets" class="link-button" aria-label="Reload and look for readable targets">Reload</button>.</span></div>
 <div id="views" class="views" hidden role="tablist" aria-label="Coverage views">
 <button role="tab" id="tab-functions" data-view="functions"
   aria-controls="view-functions" class="btn active" aria-selected="true" tabindex="0">Functions</button>

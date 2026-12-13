@@ -9,6 +9,7 @@
 <title>Rebrew Espresso</title>
 <style>body{background:#f7f4ef;margin:4%;font:16px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;line-height:1.5;color:#251814}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}section{padding:5%}img{vertical-align:middle;max-width:100%}p{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1,h2{font-family:"JetBrains Mono",ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,"DejaVu Sans Mono",monospace;letter-spacing:-.02em}h1{font-size:1.5625rem}h2{font-size:1.171875rem}small{letter-spacing:.04em;font-size:.8125rem;color:#544940}button{font:inherit;min-height:44px;padding:.5rem 1rem;cursor:pointer;background:#fff4df;color:#251814;border:2px solid #251814;border-radius:2px}button:focus-visible{outline:3px solid #005fcc;outline-offset:2px}a{display:inline-flex;align-items:center;min-height:24px;padding:.1rem .2rem}a:focus-visible{outline:3px solid #005fcc;outline-offset:2px}</style>
 </head>
+<body>
 <header>
 <small>REBREW / ESPRESSO</small>
 <h1>Brand assets</h1>
@@ -20,7 +21,7 @@
 (function(){var o=document.getElementById("espresso-hero"),b=document.getElementById("espresso-toggle"),svg=null,reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;function sync(){var paused=false;try{paused=!!(svg&&svg.animationsPaused&&svg.animationsPaused());}catch(e){} b.textContent=paused?"Play animation":"Pause animation";}function pause(){try{if(svg&&svg.pauseAnimations)svg.pauseAnimations();}catch(e){}}function play(){try{if(svg&&svg.unpauseAnimations)svg.unpauseAnimations();}catch(e){}}o.addEventListener("load",function(){try{svg=o.contentDocument&&o.contentDocument.querySelector("svg");}catch(e){svg=null;} if(reduce)pause(); sync();});b.addEventListener("click",function(){try{if(svg&&svg.animationsPaused&&svg.animationsPaused())play();else pause();}catch(e){} sync();});})();
 </script>
 <main>
-<section style="background:#fff4df;color:#251814">
+<section aria-label="Light background assets" style="background:#fff4df;color:#251814">
 <img loading="lazy" decoding="async" width="1500" height="500" style="width:100%;height:auto" src="banner-light.png" alt="Rebrew banner, light background">
 <p>
 <img loading="lazy" decoding="async" width="1180" height="300" style="width:62%;height:auto" src="logo-light.png" alt="Rebrew logo, light background">
@@ -40,7 +41,7 @@
 <img loading="lazy" decoding="async" width="1200" height="630" style="width:69%;height:auto" src="social-light.png" alt="Rebrew social image, light background">
 </p>
 </section>
-<section style="background:#251814;color:#fff4df">
+<section aria-label="Dark background assets" style="background:#251814;color:#fff4df">
 <img loading="lazy" decoding="async" width="1500" height="500" style="width:100%;height:auto" src="banner-dark.png" alt="Rebrew banner, dark background">
 <p>
 <img loading="lazy" decoding="async" width="1180" height="300" style="width:62%;height:auto" src="logo-dark.png" alt="Rebrew logo, dark background">
@@ -61,4 +62,5 @@
 </p>
 </section>
 </main>
+</body>
 </html>

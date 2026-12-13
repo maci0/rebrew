@@ -133,7 +133,7 @@ function setFunctionsEmptyMessage() {
     bindEmptyClear("empty-clear-fn", "q");
   } else {
     el.textContent = "No functions recorded for this target yet. Register source files with rebrew source register, run rebrew test or rebrew verify to record verdicts, then";
-    action.innerHTML = "<button id='empty-r-fn' class='link-button'>Reload</button>.";
+    action.innerHTML = "<button id='empty-r-fn' class='link-button' aria-label='Reload and show functions for this target'>Reload</button>.";
   }
 }
 function bindEmptyClear(btnId, inputId) {
@@ -1082,7 +1082,7 @@ async function init() {
     // and textContent keeps a target or error carrying markup as text.
     $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => target + ": " + error).join("; ")
       + ". Fix the coverage inputs, then";
-    $("boot-action").innerHTML = "<button id='empty-r-boot' class='link-button'>Reload</button>.";
+    $("boot-action").innerHTML = "<button id='empty-r-boot' class='link-button' aria-label='Reload coverage after fixing inputs'>Reload</button>.";
     $("boot-status").hidden = false;
     $("boot-action").hidden = false;
   }
