@@ -65,6 +65,7 @@ lazy from rebrew.config import (
     read_project_toml,
     source_date_epoch,
 )
+lazy from rebrew.source.discovery import fold_suffix, is_folded_suffix
 lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
     CONTAINERD_SHIMS,
@@ -320,7 +321,7 @@ def _is_globbed_host_path(arg: str, suffixes: tuple[str, ...]) -> bool:
     """
     if not arg.startswith("/*."):
         return False
-    return PurePosixPath(arg).suffix.casefold() in suffixes
+    return is_folded_suffix(PurePosixPath(arg), *suffixes)
 
 
 def _rewrite_args(mode: str, args: list[str]) -> list[str]:
@@ -650,7 +651,7 @@ def _borland_args(
         out = [f"-I{_to_w(str(install / 'INCLUDE'))}"]
         # BCC32 resolves quoted includes from the cwd (CMake's build dir), not
         # the source's directory; rebrew test passes that directory next.
-        sources = [a for a in args if PurePosixPath(a).suffix.lower() in (".c", ".cpp")]
+        sources = [a for a in args if is_folded_suffix(PurePosixPath(a), ".c", ".cpp")]
         out += [f"-I{_to_w(str((cwd / s).parent))}" for s in sources[-1:]]
         for arg in args:
             if arg.startswith("-o") and len(arg) > 2:
@@ -674,7 +675,7 @@ def _borland_args(
         if arg.upper().startswith("/OUT:"):
             target = _to_w(str(cwd / arg[len("/OUT:") :]))
             continue
-        suffix = PurePosixPath(arg).suffix.lower()
+        suffix = fold_suffix(PurePosixPath(arg).suffix)
         if suffix in fields:
             # A bare name (c0w32.obj, import32.lib) is searched on the LIB path.
             fields[suffix].append(_to_w(str(cwd / arg)) if "/" in arg else arg)

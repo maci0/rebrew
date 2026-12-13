@@ -18,7 +18,7 @@ lazy from rebrew.metadata.functions import (
     stored_file_matches,
     validate_identity_file,
 )
-lazy from rebrew.source.discovery import contained_path, source_roots
+lazy from rebrew.source.discovery import contained_path, fold_suffix, source_roots
 lazy from rebrew.utils import (
     fold_ident,
     preset_module_key,
@@ -128,7 +128,7 @@ _COMPILED_SUFFIXES = {".c", ".cpp", ".cc", ".cxx"}
 def compiled_suffix(stored: str) -> bool:
     """True when *stored* is a compiled C/C++ identity path (``.c``/``.cpp``/…)."""
     dot = stored.rfind(".")
-    return dot >= 0 and stored[dot:].lower() in _COMPILED_SUFFIXES
+    return dot >= 0 and fold_suffix(stored[dot:]) in _COMPILED_SUFFIXES
 
 
 def _is_header_path(filepath: str) -> bool:
@@ -136,7 +136,7 @@ def _is_header_path(filepath: str) -> bool:
     name = filepath.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     dot = name.rfind(".")
     # ``dot > 0`` matches ``Path("foo.h").suffix`` and rejects ``Path(".h").suffix == ""``.
-    return dot > 0 and name[dot:].casefold() == ".h"
+    return dot > 0 and fold_suffix(name[dot:]) == ".h"
 
 
 def _parent_is_real(parent: str, cache: dict[str, bool]) -> bool:

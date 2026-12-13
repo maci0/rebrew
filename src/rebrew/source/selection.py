@@ -14,7 +14,7 @@ lazy from rebrew.metadata.binding_history import historical_source_paths, retire
 lazy from rebrew.metadata.data import data_file_index, load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.metadata.source_provenance import load_source_files
-lazy from rebrew.source.discovery import iter_source_strs, sort_path_strs
+lazy from rebrew.source.discovery import fold_suffix, iter_source_strs, sort_path_strs
 lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import preset_module_key, resolved_path
 
@@ -155,7 +155,7 @@ def collect_target_source_strs(
             stored = str(stored)
         if not stored.endswith(".c"):
             dot = stored.rfind(".")
-            if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
+            if dot < 0 or fold_suffix(stored[dot:]) not in compiled_suffixes:
                 continue
         bh = rget("binding_history")
         if bh and (

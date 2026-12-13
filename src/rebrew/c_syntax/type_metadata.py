@@ -16,6 +16,7 @@ lazy from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.functions import validate_identity_file
 lazy from rebrew.metadata.storage import metadata_store, metadata_write_lock
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     path_identity,
     preset_module_key,
@@ -119,7 +120,7 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
                 not isinstance(file, str)
                 or not file
                 or validate_identity_file(file) != file
-                or Path(file).suffix.lower() not in {".c", ".h"}
+                or not is_folded_suffix(Path(file), ".c", ".h")
                 or any(c in file for c in ("\\", '"', "\n", "\r"))
             ):
                 raise ValueError("type file must be a contained C source or header")

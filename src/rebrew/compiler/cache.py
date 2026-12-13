@@ -701,7 +701,7 @@ def include_fingerprint(include_dir: str) -> str:
                             dot = name.rfind(".")
                             if (
                                 dot > 0
-                                and name[dot:].lower() in _HEADER_SUFFIXES
+                                and fold_ident(name[dot:]) in _HEADER_SUFFIXES
                                 and entry.is_file()
                             ):
                                 path_list.append(entry.path)

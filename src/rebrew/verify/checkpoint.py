@@ -24,6 +24,7 @@ lazy from rebrew.metadata.document import (
     parse_metadata_key,
 )
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import git_text, run_process_group, split_source_lines
 
 _RANK = {
@@ -78,7 +79,7 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
             continue
         info, path = entry.split("\t", 1)
         member = Path(path)
-        if member != main and (member.parent != dropins or member.suffix.casefold() != ".toml"):
+        if member != main and (member.parent != dropins or not is_folded_suffix(member, ".toml")):
             continue
         mode, _, sha = info.split()
         if mode not in {"100644", "100755"}:

@@ -42,6 +42,7 @@ from rebrew.doctor.checks import (
 )
 lazy import rebrew.doctor.checks as checks_mod
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import TerminalTable, md5_file, read_json_text, try_parse_int
 
 logger = logging.getLogger(__name__)
@@ -217,7 +218,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
     # rglob is case-sensitive on POSIX: a `FOO.PAT` from a case-insensitive
     # volume must count like `foo.pat` (discovery elsewhere casefolds suffixes).
     sig_files = sorted(
-        p for p in sig_dir.rglob("*") if p.is_file() and p.suffix.casefold() in (".pat", ".sig")
+        p for p in sig_dir.rglob("*") if p.is_file() and is_folded_suffix(p, ".pat", ".sig")
     )
     if not sig_files:
         return CheckResult(
@@ -260,7 +261,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
     for filepath in sig_files:
         try:
             raw: bytes | None = None
-            if filepath.suffix.casefold() == ".pat":
+            if is_folded_suffix(filepath, ".pat"):
                 # Strict: rebrew writes .pat as UTF-8, so an undecodable
                 # byte is corruption (the scan paths would show it as U+FFFD).
                 # Reuse the bytes for the parse instead of re-reading the file.

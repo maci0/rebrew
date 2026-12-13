@@ -36,6 +36,8 @@ lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata
+lazy from rebrew.source.discovery import fold_suffix as _fold_suffix
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     argv_operand,
@@ -329,6 +331,13 @@ def _audit_file(
     return results
 
 
+def _string_suffix_folded(name: str, *suffixes: str) -> bool:
+    """True when *name*'s basename suffix folds to one of *suffixes*."""
+    base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    dot = base.rfind(".")
+    return dot >= 0 and _fold_suffix(base[dot:]) in suffixes
+
+
 def main(
     base: str = typer.Option("HEAD", "--base", help="Git revision to compile and compare"),
     files: list[Path] | None = typer.Option(None, "--file", help="C source to check (repeatable)"),
@@ -365,7 +374,7 @@ def main(
         paths = sorted(
             {path.resolve().relative_to(root) for path in files}
             if files
-            else {Path(name) for name in changed if name.casefold().endswith(".c")}
+            else {Path(name) for name in changed if _string_suffix_folded(name, ".c")}
         )
         items = [
             {
@@ -374,10 +383,10 @@ def main(
                 "detail": "header changed; review its translation units",
             }
             for name in sorted(changed)
-            if name.casefold().endswith((".h", ".inc"))
+            if _string_suffix_folded(name, ".h", ".inc")
         ]
         if any(
-            path.suffix.casefold() != ".c" or not (root / path).resolve().is_relative_to(root)
+            not is_folded_suffix(path, ".c") or not (root / path).resolve().is_relative_to(root)
             for path in paths
         ):
             raise ValueError("select project-local .c files")

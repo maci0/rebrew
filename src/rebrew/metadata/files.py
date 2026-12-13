@@ -636,7 +636,7 @@ def split_function_toml(
         moved: dict[str, int] = {}
         if path not in before:
             return {"input_digest": digest, "items": [], "total": 0}
-        split = split_records(before[path].decode("utf-8"))
+        split = split_records(before[path].decode("utf-8-sig"))
         if split is None or merged.get("format") != 3:
             raise ValueError("cannot safely segment this format-3 function TOML")
         preamble, _, records = split
@@ -659,7 +659,7 @@ def split_function_toml(
             if member.is_symlink():
                 raise ValueError(f"refusing symlinked drop-in {member}")
             if member not in pieces:
-                prior = before.get(member, b"format = 3\n").decode("utf-8")
+                prior = before.get(member, b"format = 3\n").decode("utf-8-sig")
                 pieces[member] = [prior]
             pieces[member].append(raw)
             moved[name] = moved.get(name, 0) + 1
@@ -672,7 +672,9 @@ def split_function_toml(
             )
             for member, chunks in pieces.items()
         ]
-        texts = {member: text.decode("utf-8") for member, text in before.items()} | dict(rendered)
+        texts = {member: text.decode("utf-8-sig") for member, text in before.items()} | dict(
+            rendered
+        )
         records_after = {}
         for member, text in texts.items():
             doc = _plain_member(member, text, "function metadata")

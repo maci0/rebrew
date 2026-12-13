@@ -211,7 +211,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
-lazy from rebrew.source.discovery import contained_path, source_roots
+lazy from rebrew.source.discovery import contained_path, is_folded_suffix, source_roots
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     atomic_write_bytes,
@@ -2860,7 +2860,7 @@ def compile_to_obj(
         if tr.returncode == 0 and not obj_exists:
             # Success without the object is a naming problem, not a diagnostic to excerpt.
             found = ", ".join(
-                sorted(p.name for p in workdir.iterdir() if p.suffix.lower() == ".obj")
+                sorted(p.name for p in workdir.iterdir() if is_folded_suffix(p, ".obj"))
             )
             return None, f"compiler exited 0 but wrote no {obj_name} (found: {found or 'nothing'})"
         if tr.returncode != 0 or not obj_exists:

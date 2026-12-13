@@ -15,6 +15,7 @@ lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print
 lazy from rebrew.data.ownership import cached_parse_link_map
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
 lazy from rebrew.formats.coff import load_coff
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import console, process_env_snapshot, run_process_group
 
 
@@ -86,12 +87,12 @@ def compare_objects(
         old = {
             p.relative_to(before)
             for p in before.rglob("*")
-            if p.suffix.lower() == ".obj" and p.is_file()
+            if is_folded_suffix(p, ".obj") and p.is_file()
         }
         new = {
             p.relative_to(after)
             for p in after.rglob("*")
-            if p.suffix.lower() == ".obj" and p.is_file()
+            if is_folded_suffix(p, ".obj") and p.is_file()
         }
         if not old or not new:
             raise ValueError("compare-objects requires at least one .obj on each side")

@@ -43,6 +43,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.library.flirt import unstated_marks
 lazy from rebrew.source.c_rename import c_name_from_symbol
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     atomic_write_text,
     floor_places,
@@ -985,7 +986,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
 def _iter_libs(libs_dir: Path) -> Iterator[Path]:
     """Yield *.lib files in *libs_dir*, case-insensitively (MSVC ships .LIB)."""
     for p in sorted(libs_dir.iterdir()):
-        if p.is_file() and p.suffix.lower() == ".lib":
+        if p.is_file() and is_folded_suffix(p, ".lib"):
             yield p
 
 
@@ -1020,7 +1021,7 @@ def _resolve_lib_dir(cfg: Any, lib_dir: Path | None) -> Path | None:
         # Existence only: sorting and materializing every *.lib just to ask
         # "is the directory empty?" was O(n log n) work on large Lib trees.
         if cand.is_dir() and any(
-            p.is_file() and p.suffix.lower() == ".lib" for p in cand.iterdir()
+            p.is_file() and is_folded_suffix(p, ".lib") for p in cand.iterdir()
         ):
             return cand
     return None

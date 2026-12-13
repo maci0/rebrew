@@ -36,6 +36,7 @@ lazy from rebrew.compiler.compile import extract_include_dirs
 lazy from rebrew.compiler.toolchain import ToolchainSpec
 lazy from rebrew.compiler.unshare import backend_identity
 lazy from rebrew.config import ConfigError, load_compile_cache_config, source_date_epoch
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import atomic_write_bytes, replace_lone_surrogates, resolved_path
 
 log = logging.getLogger(__name__)
@@ -112,13 +113,13 @@ def _object_command(root: Path, args: list[str]) -> tuple[Path, Path, list[str]]
             continue
         if option and _SAFE_FLAG.fullmatch(option):
             continue
-        if Path(arg).suffix.lower() not in {".c", ".cpp", ".cc", ".cxx"} or not Path(arg).is_file():
+        if not is_folded_suffix(Path(arg), ".c", ".cpp", ".cc", ".cxx") or not Path(arg).is_file():
             return None
         source.append(Path(arg))
     if not any(arg in {"/c", "-c"} for arg in args) or len(source) != 1 or len(outputs) != 1:
         return None
     output = outputs[0]
-    if output.suffix.lower() != ".obj" or not output.parent.is_dir() or output.is_symlink():
+    if not is_folded_suffix(output, ".obj") or not output.parent.is_dir() or output.is_symlink():
         return None
     if output.exists() and (not output.is_file() or output.stat().st_nlink != 1):
         return None

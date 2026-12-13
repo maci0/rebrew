@@ -47,7 +47,7 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
 lazy from rebrew.source.c_rename import c_name_from_symbol
-lazy from rebrew.source.discovery import files_with_ext
+lazy from rebrew.source.discovery import files_with_ext, is_folded_suffix
 lazy from rebrew.utils import atomic_write_text as atomic_write_text
 lazy from rebrew.utils import (
     fold_ident,
@@ -138,7 +138,7 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
         # Case-insensitive suffix: MSVC/CMake on Windows spell objects
         # ``.OBJ``/``.O``, and this fallback reads their output, not ours.
         objs = sorted(
-            p for p in obj_path.iterdir() if p.is_file() and p.suffix.casefold() in (".obj", ".o")
+            p for p in obj_path.iterdir() if p.is_file() and is_folded_suffix(p, ".obj", ".o")
         )
         if objs:
             return objs

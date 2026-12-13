@@ -38,10 +38,17 @@ lazy from rebrew.metadata.locking import file_transaction, project_transaction
 lazy from rebrew.utils import (
     clone_plain,
     file_bytes_equal,
+    fold_ident,
     fsync_path,
     load_tomllib,
     unlink_readonly,
 )
+
+
+def _suffix_folded(path: Path, *suffixes: str) -> bool:
+    """True when *path*'s suffix NFC-folds (casefold) to one of *suffixes*."""
+    return bool(path.suffix) and fold_ident(path.suffix) in suffixes
+
 
 _SQLITE_PARSED_DOCS: OrderedDict[tuple[str, str, int, str], dict[str, Any]] = OrderedDict()
 _SQLITE_PARSED_DOCS_MAX = 8
@@ -2431,10 +2438,10 @@ def _validate_extra(source: Path) -> None:
                 bad_lines,
             )
     elif (
-        source.suffix.casefold() == ".orig"
-        or source.suffix.casefold() in (".sig", ".pat")
-        or source.name.casefold() == "best.c"
-        or source.name.casefold().endswith(".best.c")
+        _suffix_folded(source, ".orig")
+        or _suffix_folded(source, ".sig", ".pat")
+        or fold_ident(source.name) == "best.c"
+        or fold_ident(source.name).endswith(".best.c")
         or ".corrupt" in source.name
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
         or source.name.startswith(DATABASE_FILENAME + ".before-prune")
@@ -2449,9 +2456,9 @@ def _validate_extra(source: Path) -> None:
         # preserved copy. An unreadable copy is still corrupt.
         _read_bytes()
         if (
-            source.suffix.casefold() in (".orig", ".sig", ".pat")
-            or source.name.casefold() == "best.c"
-            or source.name.casefold().endswith(".best.c")
+            _suffix_folded(source, ".orig", ".sig", ".pat")
+            or fold_ident(source.name) == "best.c"
+            or fold_ident(source.name).endswith(".best.c")
             or ".corrupt" in source.name
             or (
                 # TOML/PGSQL prune snapshots are logical documents under
@@ -2487,7 +2494,7 @@ def _validate_extra(source: Path) -> None:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         if b"\x00" in raw:
             raise MetadataStorageError(f"{source}: corrupt backup: NUL byte in tombstone file")
-    elif source.suffix.casefold() == ".json" or source.name.casefold().endswith(".toml.json"):
+    elif _suffix_folded(source, ".json") or fold_ident(source.name).endswith(".toml.json"):
         # JSON extras must parse as objects; the uploads ledger reader
         # validates claim-token entries itself. `.toml.json`
         # (`verify_baseline.toml.json`) is JSON, so it validates here, not as TOML.
@@ -3117,7 +3124,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
             _transient = {"probe", "gaptrace", "qualsweep", "climb-state"}
 
             def _is_corpus(path: Path) -> bool:
-                if not path.is_file() or path.suffix.casefold() != ".jsonl" or not _kept(path):
+                if not path.is_file() or not _suffix_folded(path, ".jsonl") or not _kept(path):
                     return False
                 parts = path.relative_to(base).parts
                 if any(part in _transient for part in parts[1:-1]):
@@ -3170,7 +3177,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
         sync_dir = base / _SYNC_DIR_REL
         if sync_dir.is_dir():
             _add_sources(
-                sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p))
+                sorted(p for p in sync_dir.iterdir() if _suffix_folded(p, ".toml") and _kept(p))
             )
         pgsql_snapshots = base / _PGSQL_SNAPSHOT_DIR_REL
         if pgsql_snapshots.is_dir():
@@ -3237,8 +3244,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
                     p
                     for p in source_backups.iterdir()
                     if p.is_file()
-                    and p.suffix.casefold() == ".orig"
-                    and not p.name.casefold().endswith(".before-restore")
+                    and _suffix_folded(p, ".orig")
+                    and not fold_ident(p.name).endswith(".before-restore")
                 )
             )
         verify_json = base / _VERIFY_JSON_REL
@@ -3282,8 +3289,8 @@ def extra_durable_sources(root: Path) -> list[Path]:
         for p in sorted(directory.iterdir(), key=os.fspath):
             if (
                 p.is_file()
-                and p.name.casefold().startswith("coverage-")
-                and p.suffix.casefold() == ".toml"
+                and fold_ident(p.name).startswith("coverage-")
+                and _suffix_folded(p, ".toml")
                 and _kept(p)
             ):
                 _add_source(p)
@@ -3344,7 +3351,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sorted(
                 p
                 for p in flirt_dir.rglob("*")
-                if p.is_file() and p.suffix.casefold() in (".sig", ".pat") and _kept(p)
+                if p.is_file() and _suffix_folded(p, ".sig", ".pat") and _kept(p)
             )
         )
     for rel in _ga_output_dirs(root):
@@ -3355,9 +3362,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 for p in ga_root.rglob("*")
                 if _kept(p)
                 and (
-                    (p.name.casefold() == "best.c" or p.name.casefold().endswith(".best.c"))
+                    (fold_ident(p.name) == "best.c" or fold_ident(p.name).endswith(".best.c"))
                     or (
-                        p.parent.name.casefold() == "checkpoints" and p.suffix.casefold() == ".json"
+                        fold_ident(p.parent.name) == "checkpoints" and _suffix_folded(p, ".json")
                     )
                 )
             )

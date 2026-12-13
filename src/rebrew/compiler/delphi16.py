@@ -17,6 +17,7 @@ lazy from rebrew.compiler.dosbox import (
     untrack_sandbox,
 )
 lazy from rebrew.compiler.toolchain import ToolchainError, get_toolchain, run_toolchain
+lazy from rebrew.source.discovery import fold_suffix
 lazy from rebrew.utils import fold_ident
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ def _stage_unit_sources(source: Path, sandbox: Path) -> None:
         if (
             not sibling.is_file()
             or sibling == source
-            or sibling.suffix.lower() not in UNIT_SUFFIXES
+            or fold_suffix(sibling.suffix) not in UNIT_SUFFIXES
         ):
             continue
         if not _is_83_safe(sibling.name):

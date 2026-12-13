@@ -18,6 +18,7 @@ lazy from rebrew.compiler.delphi16 import UNIT_SUFFIXES, Delphi16Error, compile_
 lazy from rebrew.compiler.result import UNCLASSIFIED_DIFF, classify_compare_result
 lazy from rebrew.formats.ne_loader import NeParseError
 lazy from rebrew.formats.ne_relocations import load_ne_segment
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import safe_shlex_split
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ def is_delphi(cfg: ProjectConfig, toolchain: str | None = None) -> bool:
 
 def program_source(unit: Path) -> Path:
     """The program a unit compiles in: the one ``.dpr`` file beside it."""
-    programs = [p for p in unit.parent.iterdir() if p.suffix.lower() == ".dpr"]
+    programs = [p for p in unit.parent.iterdir() if is_folded_suffix(p, ".dpr")]
     if len(programs) != 1:
         raise Delphi16Error(
             f"{unit.parent} needs exactly one .dpr program to build {unit.name}; "
@@ -54,13 +55,13 @@ def program_inputs_digest(unit: Path) -> str:
     """
     try:
         entries = sorted(unit.parent.iterdir())
-        programs = [p for p in entries if p.suffix.lower() == ".dpr"]
+        programs = [p for p in entries if is_folded_suffix(p, ".dpr")]
         if len(programs) != 1:
             return ""
         program = programs[0]
         h = hashlib.sha256()
         for path in entries:
-            if path == program or (path.suffix.lower() in UNIT_SUFFIXES and path.is_file()):
+            if path == program or (is_folded_suffix(path, *UNIT_SUFFIXES) and path.is_file()):
                 h.update(path.name.encode("utf-8", errors="surrogateescape") + b"\0")
                 # Streamed digest: read_bytes() pinned each unit whole only to hash it.
                 with path.open("rb") as stream:

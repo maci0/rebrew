@@ -32,6 +32,7 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
     toml_fragment_paths,
 )
+lazy from rebrew.source.discovery import fold_suffix
 lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, read_toml_text, sha256_file
 lazy from rebrew.workspace import read_config
 
@@ -88,7 +89,7 @@ def _is_toml_metadata(name: str, parent_name: str, suffix: str) -> bool:
     names = _MANAGED_NAMES
     if name in names:
         return True
-    if suffix.casefold() != ".toml" or parent_name.casefold() != ".d":
+    if fold_suffix(suffix) != ".toml" or fold_suffix(parent_name) != ".d":
         return False
     # Parent ``rebrew-functions.d`` -> collection stem ``rebrew-functions.toml``.
     stem = parent_name[:-2] if parent_name.endswith(".d") else parent_name[:-1]

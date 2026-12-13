@@ -49,6 +49,7 @@ lazy from rebrew.metadata.storage import (
     metadata_write_lock,
     project_metadata_stores,
 )
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.workspace.config import walk_up_to_root
 
 _NON_IDENT_RE = re.compile(r"[^0-9A-Za-z_]+")
@@ -103,7 +104,7 @@ def headers_cmd(
         outputs = {}
         for path in paths:
             if (
-                path.suffix.casefold() != ".h"
+                not is_folded_suffix(path, ".h")
                 or path.resolve() != path
                 or not path.is_relative_to(cfg.root)
             ):
@@ -247,7 +248,7 @@ def bind_source_cmd(
             "Library source must be an existing file inside the project", json_mode=json_output
         )
     name = c_name_from_symbol(symbol)
-    if candidate.suffix.casefold() != ".c" or not is_safe_c_ident(name):
+    if not is_folded_suffix(candidate, ".c") or not is_safe_c_ident(name):
         error_exit("bind-source requires a supported C symbol and .c source", json_mode=json_output)
     source_digest = input_digest(candidate)
     text, _ = read_source_text(candidate)

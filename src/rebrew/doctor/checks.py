@@ -21,6 +21,7 @@ from rebrew.config import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import process_env_snapshot, resolved_path, try_parse_int
 
 logger = logging.getLogger(__name__)
@@ -887,7 +888,7 @@ def _check_compiler_dir(
         return CheckResult(
             name=name, status=missing_status, message=f"Not found: {path}", fix=missing_fix
         )
-    count = sum(1 for entry in path.iterdir() if entry.suffix.lower() == suffix)
+    count = sum(1 for entry in path.iterdir() if is_folded_suffix(entry, suffix))
     return CheckResult(name=name, status=OK, message=f"{path} ({count} {plural})")
 
 

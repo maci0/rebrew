@@ -17,6 +17,7 @@ lazy from rebrew.metadata.storage import (
     pin_metadata_stores,
     toml_fragment_paths,
 )
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     atomic_write_bytes,
     fsync_path,
@@ -108,7 +109,7 @@ def coordinated_inputs(
         names = sorted(
             str(p.relative_to(root))
             for p in root.rglob("*")
-            if p.is_file() and p.suffix.lower() in {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"}
+            if p.is_file() and is_folded_suffix(p, ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp")
         )
         result["discovery:" + str(root)] = hashlib.sha256(
             json.dumps(names).encode("utf-8")
@@ -289,7 +290,7 @@ def coordinated_transaction(
         }
     )
     stores = [metadata_store(path) for path in store_paths]
-    # ``fold_suffix`` (NFC + lower), not plain ``lower()``: an NFD suffix
+    # ``fold_suffix`` (NFC + casefold), not plain ``lower()``: an NFD suffix
     # from a decomposing volume must match the NFC ``extra_suffixes`` the
     # caller configured, as discovery already folds it.
     from rebrew.source.discovery import fold_suffix

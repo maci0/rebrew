@@ -10,6 +10,7 @@ lazy from collections.abc import Sequence
 
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.workspace.config import config_path
 
 HEADER = """# Per-target sources from canonical Rebrew metadata.
@@ -53,7 +54,7 @@ def render_cmake_sources(
         for name in ("rebrew-functions.toml", "rebrew-data.toml")
     ]
     for dependency in sorted(
-        {p for store in metadata_stores for p in store.inputs() if p.suffix.casefold() != ".d"}
+        {p for store in metadata_stores for p in store.inputs() if not is_folded_suffix(p, ".d")}
     ):
         metadata = dependency.relative_to(cfg.root).as_posix()
         lines.append(f'  "${{CMAKE_CURRENT_SOURCE_DIR}}/{metadata}"\n')

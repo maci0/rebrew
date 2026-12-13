@@ -40,7 +40,7 @@ from rebrew.cli import (
 from rebrew.naming import normalize_name
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
-lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
+lazy from rebrew.source.discovery import fold_suffix, iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, preset_module_key
 
 log = logging.getLogger(__name__)
@@ -330,7 +330,7 @@ def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
         if not file_path.is_file():
             continue
 
-        suffix = file_path.suffix.lower()
+        suffix = fold_suffix(file_path.suffix)
         if suffix not in {".c", ".cpp", ".asm"}:
             continue
 
