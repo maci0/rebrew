@@ -100,7 +100,7 @@ the `todo` ranker that picks the next target.
 - Batch: `--all` (+ optional `--dir`, `--module`, `--jobs JOBS`, `--dry-run`).
 - Exit codes: 0=EXACT/RELOC, 1=NEAR_MATCHING/STUB/SIZE_MISMATCH,
   2=tooling error (compile failure, unextractable target bytes, VA-map scan
-  failure, or usage error).
+  failure, or usage error); 130 interrupted; 141 output pipe closed.
 - A byte match (EXACT/RELOC) clears BLOCKER unless the source contains inline
   asm (`__asm`, `_asm`, or `__emit`). W020 accepts a blocker or current
   original-assembly evidence for the definition and target.
@@ -115,7 +115,8 @@ the `todo` ranker that picks the next target.
 - `--format csv` emits CSV.
 - `--fix-blocker` writes the inferred BLOCKER/BLOCKER_DELTA to `rebrew-functions.toml`.
 - `--ignore-lint` runs despite annotation lint errors.
-- Exit codes: 0=no structural diff, 1=structural diff, 2=build failure.
+- Exit codes: 0=no structural diff, 1=structural diff, 2=build failure;
+  130 interrupted; 141 output pipe closed.
 
 ### `rebrew lint`
 

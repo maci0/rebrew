@@ -16,7 +16,9 @@
 - `rebrew verify <file.c> --compare` restricts the run to one source file (exact resolved-path match; a relative path is tried against the project root, then `reversed_dir`) and compares only its entries against the baseline. Other files' entries are neither verified nor reported: the gate answers "did *this file* regress".
 - The TOML baseline stays whole-project; scoped comparison filters to the selected entries.
 - A scope-filtered run never advances the baseline. `--skip-libraries`, `--dir`, `--module` and the positional FILE all narrow the run; a baseline written from a narrowed report would drop every excluded function's row, so the next unscoped run would report the whole corpus as new. Only an unscoped run writes the baseline. A failed `--compare` gate preserves the baseline and skips the cache write.
-- Exit codes unchanged: 0 clean, 1 regression/mismatch, 2 error.
+- Exit codes unchanged: 0 clean, 1 regression/mismatch, 2 error
+  (130 interrupted and 141 output pipe closed remain the umbrella
+  process-level exits, not command-verdict codes).
 
 ## Consequences
 

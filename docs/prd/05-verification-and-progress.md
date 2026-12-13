@@ -91,7 +91,8 @@ Covered by `verify`, `status`, `source graph`, `cache`, and `build round-trip`.
   `--context PATH` compiles with extra declarations.
 - `--jobs JOBS` parallel compiles; `--json` machine-readable.
 - Exit codes: 0=all passed, 1=failures or regressions, 2=config or
-  infrastructure error (ADR-018).
+  infrastructure error; 130 interrupted; 141 output pipe closed (ADR-018
+  for the 0/1/2 gate semantics).
 - Writes STATUS via `update_statuses_batch` (one read-modify-write, same
   promotion gate as `update_source_status`), keeping `rebrew-functions.toml`
   authoritative. `--dry-run` and `--no-promote` skip the write.
@@ -154,7 +155,8 @@ Covered by `verify`, `status`, `source graph`, `cache`, and `build round-trip`.
 - `--filter SUBSTR` limits to symbols containing the substring.
 - `--json` machine-readable report.
 - Exit codes: 0=round-trip clean, 1=verification failure (including a
-  catalog skip in strict mode), 2=usage or infrastructure error.
+  catalog skip in strict mode), 2=usage or infrastructure error;
+  130 interrupted; 141 output pipe closed.
 
 ## User Stories / Workflows
 
@@ -226,7 +228,7 @@ Command reference: [`rebrew verify`](../CLI.md#rebrew-verify),
 
 - Verify cache entries fingerprint reached headers in
   `VerifyCacheEntry.headers_fp` (`rebrew.verify.cache`), computed by
-  `rebrew.verify.hash.entry_headers_fp` and `compiler.cache.header_dependency_hash`.
+  `rebrew.verify.hash.entry_headers_fp` and `rebrew.compiler.cache.header_dependency_hash`.
   Editing a shared header re-verifies entries whose sources reach it; the
   cache-wide `headers_hash` is informational.
 - CI must manage per-branch baseline artifacts when branches need different
