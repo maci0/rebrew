@@ -56,8 +56,8 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
   (wall clock, never `SOURCE_DATE_EPOCH`) owns timestamps for
   `SolutionEntry.solved_at` and `record_ga_run`'s `ts`. Batch drivers accept `now=` so replay can reproduce
   `.rebrew/ga_runs.jsonl` (run outcomes and winning
-  fingerprints). `solutions.py` and `matching.ga` own dedupe, pruning
-  (`_PRUNE_MIN_BYTES`, `_LOSS_RECORD_RETENTION`), and submission-order collection.
+  fingerprints). `matcher/solutions.py` owns dedupe and pruning
+  (`_PRUNE_MIN_BYTES`, `_LOSS_RECORD_RETENTION`); `matching.ga` collects in submission order.
 - **Replay checks.** `tests/test_ga.py::TestSingleCompileSeam`;
   `TestGAReplay`, `TestGAVirtualClockReplay`, `TestGAReplayAcrossProcesses`, and
   `TestRunAllBatch::test_run_log_is_stamped_from_the_injected_instant` in
