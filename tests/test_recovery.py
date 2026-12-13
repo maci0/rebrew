@@ -1352,6 +1352,89 @@ def _reseal_manifest(bundle: Path) -> None:
     manifest.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _downgrade_to_v14(database: Path) -> None:
+    """Rewrite *database* in the schema-v14 layout an earlier release's backup carries.
+
+    v14 is v15 without the revision cap, so the downgrade swaps only the
+    table DDL (same columns, indexes and rows); the v14->v15 rebuild
+    enforces the cap on copy.  Indexes are recreated after the table:
+    ALTER ... RENAME carries them onto the backup name and DROP TABLE
+    removes them, which would leave a bare table the v14 probe refuses.
+    The v15 indexes are dropped with the backup table, freeing the names.
+    """
+    from rebrew.metadata.sqlite import (
+        _INDEX_DDLS,
+        _NULL_SHA_INDEX_DDL,
+        _PATH_SHA_INDEX_DDL,
+        _ROOT_INDEX_DDL,
+        _SHA256_TRIGGER_DDL,
+        _V14_DDL,
+    )
+
+    database.chmod(0o644)
+    with closing(sqlite3.connect(database, isolation_level=None)) as connection:
+        connection.execute("ALTER TABLE metadata_documents RENAME TO v15")
+        connection.execute(_V14_DDL)
+        connection.execute(
+            "INSERT INTO metadata_documents(id, path, revision, content_sha256, content) "
+            "SELECT id, path, revision, content_sha256, content FROM v15 ORDER BY id"
+        )
+        connection.execute("DROP TABLE v15")
+        for ddl in (
+            *_INDEX_DDLS,
+            _ROOT_INDEX_DDL,
+            _NULL_SHA_INDEX_DDL,
+            _PATH_SHA_INDEX_DDL,
+            _SHA256_TRIGGER_DDL,
+        ):
+            connection.execute(ddl)
+        connection.execute("PRAGMA user_version = 14")
+    database.chmod(0o444)
+
+
+def test_schema_v14_backup_verifies_and_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The top of the accepted range: a v14 bundle (the release just
+    # before the current schema) must verify and restore, or the
+    # documented "schema 1 to 14" range silently shrinks at its edge.
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, "sqlite")
+    (project / "game.exe").write_bytes(b"MZ")
+    metadata_store(project / "rebrew-functions.toml", backend="sqlite", root=project).write(
+        {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+    )
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    runner = CliRunner()
+    made = runner.invoke(app, ["metadata", "backup", "--dir", str(tmp_path / "bk"), "--json"])
+    assert made.exit_code == 0, made.output
+    backup = Path(json.loads(made.output)["file"])
+    _downgrade_to_v14(backup)
+    _reseal_manifest(backup.parent)
+
+    verified = runner.invoke(app, ["metadata", "verify-backup", "--file", str(backup), "--json"])
+    assert verified.exit_code == 0, verified.output
+    assert json.loads(verified.output)["documents"] == 1
+    documents = read_metadata_database_documents(backup)
+    assert documents["rebrew-functions.toml"]["GAME.0x1000"]["size"] == 4
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
+
+    restored = tmp_path / "restored"
+    config = SimpleNamespace(root=restored, metadata_backend="sqlite")
+    result = runner.invoke(app, ["metadata", "restore", "--file", str(backup), "--json"])
+    assert result.exit_code == 0, result.output
+    database = restored / DATABASE_FILENAME
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+        # Restore upgrades the v14 backup to the current schema.
+        from rebrew.metadata.sqlite import _SCHEMA_VERSION
+
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_VERSION
+    store = metadata_store(restored / "rebrew-functions.toml", backend="sqlite", root=restored)
+    assert store.read("test")["GAME.0x1000"]["size"] == 4
+
+
 @pytest.mark.parametrize("backend", ["sqlite", "toml"])
 def test_reused_backup_directory_preserves_earlier_generation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
