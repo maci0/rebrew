@@ -3146,8 +3146,10 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
                     "(directory is read-only?) — pass an explicit output path"
                 ) from retry_exc
     except BaseException:
-        with contextlib.suppress(OSError):
+        try:
             tmp_path.unlink()
+        except OSError as exc:
+            logger.debug("could not remove temp file %s after failed atomic write: %s", tmp_path, exc)
         raise
     if durable:
         fsync_path(filepath.parent)

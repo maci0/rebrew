@@ -1378,8 +1378,10 @@ def reading() -> Generator[None]:
             # One failed close must not strand the rest: in a long-lived
             # worker each pins its fd and shm/wal pair for the process lifetime.
             _untrack_connection(connection)
-            with contextlib.suppress(OSError):
+            try:
                 connection.close()
+            except OSError as exc:
+                logger.debug("read-only connection close failed (%s); fd may leak until process exit", exc)
 
 
 class SqliteStore:
@@ -3732,7 +3734,8 @@ def _bundle_matches(staged: Path, existing: Path) -> bool:
     try:
         staged_files, staged_entries = _verify_backup_manifest(staged)
         existing_files, existing_entries = _verify_backup_manifest(existing)
-    except MetadataStorageError, OSError:
+    except (MetadataStorageError, OSError) as exc:
+        logger.debug("backup bundle match check failed for %s vs %s: %s", staged, existing, exc)
         return False
     if set(staged_files) != set(existing_files):
         return False

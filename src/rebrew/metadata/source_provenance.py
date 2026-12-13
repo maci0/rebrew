@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 lazy import contextlib
 lazy import hashlib
@@ -59,6 +60,8 @@ lazy from rebrew.utils import (
     read_source_text,
     resolved_path,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "SOURCE_PROVENANCE_FILENAME",
@@ -317,7 +320,8 @@ def _read_source_sidecar(
 
     try:
         payload = msgspec.json.decode(raw, type=_source_cache_payload_type())
-    except ValueError, TypeError, msgspec.DecodeError:
+    except (ValueError, TypeError, msgspec.DecodeError) as exc:
+        logger.debug("source provenance sidecar %s unreadable (%s); recomputing", cache_path, exc)
         return None
     if (
         payload.version != _SOURCE_CACHE_VERSION
@@ -356,7 +360,8 @@ def _write_source_sidecar(
     }
     try:
         atomic_write_bytes(cache_path, msgspec.json.encode(payload), durable=False)
-    except OSError:
+    except OSError as exc:
+        logger.debug("source provenance sidecar write skipped for %s: %s", cache_path, exc)
         return
 
 

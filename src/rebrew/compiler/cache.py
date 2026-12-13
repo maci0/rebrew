@@ -284,8 +284,10 @@ class CompileCache:
             self._cache = diskcache.Cache(str(cache_dir), size_limit=size_limit, disk=NoPickleDisk)
             # Owner-only dir: even with NoPickleDisk, another local user should
             # not be able to replace value files or the SQLite DB.
-            with contextlib.suppress(OSError):
+            try:
                 Path(cache_dir).chmod(0o700)
+            except OSError as exc:
+                _warn_cache_failure(f"chmod ({cache_dir})", exc)
         except Exception as exc:  # any store failure must degrade, not raise
             self._cache = None
             self._figures_unreliable = True

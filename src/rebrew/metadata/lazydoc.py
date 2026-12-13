@@ -6,6 +6,7 @@ verbatim. Before lazy parsing, parsing a 21 MB function store with tomlkit
 took about 18 s for a single-record edit.
 """
 
+import logging
 import re
 import threading
 from collections import OrderedDict
@@ -20,6 +21,8 @@ lazy from tomlkit.items import Item
 
 lazy from rebrew.metadata import rendered_toml
 lazy from rebrew.utils import BARE_TOML_KEY_CHARS, clone_plain
+
+logger = logging.getLogger(__name__)
 
 #: Below this size a full tomlkit parse is cheap and keeps the plain path.
 LAZY_MIN_CHARS = 256 * 1024
@@ -492,8 +495,8 @@ def render(doc: Any) -> str:
     if type(doc) is dict and _is_plain_toml_value(doc):
         try:
             return rtoml.dumps(doc)
-        except rtoml.TomlSerializationError, ValueError, TypeError:
-            pass
+        except (rtoml.TomlSerializationError, ValueError, TypeError) as exc:
+            logger.debug("rtoml render failed (%s); falling back to tomlkit", exc)
     return tomlkit.dumps(doc)
 
 

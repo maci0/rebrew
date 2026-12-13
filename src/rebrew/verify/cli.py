@@ -2715,7 +2715,8 @@ def _inventory_count(cfg: ProjectConfig, reversed_dir: Path) -> int:
     try:
         data = _json.loads(read_json_text(path))
         return len(data) if isinstance(data, list) else 0
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        log.debug("inventory count unavailable for %s (%s); reporting 0", path, exc)
         return 0
 
 

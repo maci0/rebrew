@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
+import logging
 from typing import Any
 lazy import shutil
 lazy import time
@@ -15,6 +15,8 @@ lazy import tenacity
 lazy from rebrew.cli import error_exit
 lazy from rebrew.compiler.toolchain import ToolchainError
 lazy from rebrew.utils import fold_host, remove_tree, tail_text
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "DOWNLOAD_REDIRECT_LIMIT",
@@ -470,6 +472,8 @@ def abort_incomplete_vendor(extract_dir: Path, msg: str, *, json_mode: bool) -> 
     if extract_dir.exists():
         # remove_tree clears read-only tar members Windows refuses to unlink;
         # a stranded partial tree would make the next vendor refuse to clobber.
-        with contextlib.suppress(OSError):
+        try:
             remove_tree(extract_dir)
+        except OSError as exc:
+            logger.warning("could not remove incomplete vendor tree %s (%s); next vendor run may refuse to clobber it", extract_dir, exc)
     error_exit(msg, json_mode=json_mode)
