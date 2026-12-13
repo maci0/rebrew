@@ -62,12 +62,12 @@ lazy from rebrew.theme import RICH_STYLES
 
 if TYPE_CHECKING:
     from rebrew.toolchain_detect import ToolchainInfo
-lazy from rebrew.cli import console
 lazy from rebrew.compiler.toolchain import toolchain_link_candidates
 lazy from rebrew.utils import (
     ascii_slug,
     atomic_write_bytes,
     atomic_write_text,
+    console,
     file_bytes_equal,
     file_lock,
     read_json_text,

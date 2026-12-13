@@ -10,7 +10,6 @@ lazy from rich.panel import Panel
 lazy from rich.text import Text
 
 from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
-lazy from rebrew.cli import console
 lazy from rebrew.present import BAR_WIDTH, filled_cells, ratio_bar
 lazy from rebrew.status.collect import (
     CODE_ACCOUNT_CAPTION,
@@ -18,7 +17,7 @@ lazy from rebrew.status.collect import (
     code_account_parts,
     ordered_data_sections,
 )
-lazy from rebrew.utils import TerminalTable, floor_pct
+lazy from rebrew.utils import TerminalTable, console, floor_pct
 
 __all__ = [
     "STATUS_ORDER",

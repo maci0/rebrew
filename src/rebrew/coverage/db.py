@@ -24,12 +24,11 @@ from rebrew.metadata.data import (
 )
 from rebrew.workspace.status import COVERAGE_DB_STATUSES, KNOWN_STATUSES
 lazy from rebrew.cli import (
-    console,
     error_exit,
     json_print,
 )
 lazy from rebrew.config import load_config
-lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.utils import console, parse_int_literal
 
 log = logging.getLogger(__name__)
 

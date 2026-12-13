@@ -30,7 +30,6 @@ lazy import msgspec
 lazy import rtoml
 
 from rebrew.errors import RebrewError
-lazy from rebrew.cli import console
 lazy from rebrew.coverage.db import (
     DEFAULT_GRID_GEOMETRY,
     FUNCTION_DB_STATUSES,
@@ -52,6 +51,7 @@ lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
     BARE_TOML_KEY_CHARS,
     atomic_write_text,
+    console,
     file_lock,
     floor_pct,
     shell_join,

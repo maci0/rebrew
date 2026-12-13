@@ -14,8 +14,8 @@ lazy from typing import Any
 
 import typer
 
-lazy from rebrew.cli import console, json_print
-lazy from rebrew.utils import TerminalTable, split_source_lines
+lazy from rebrew.cli import json_print
+lazy from rebrew.utils import TerminalTable, console, split_source_lines
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
