@@ -57,6 +57,19 @@ class TestRewriteArgsCl:
         out = _rewrite_args("cl", ["/Fodir/out.obj"])
         assert out[0] == "/Fo" + _to_w(str(tmp_path / "dir/out.obj"))
 
+    @pytest.mark.parametrize("suffix", [".OBJ", ".Obj", ".oBj"])
+    def test_relative_fo_uppercase_extension_becomes_absolute(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+    ) -> None:
+        """MSVC/CMake may spell the object extension in any case.
+
+        A case-sensitive ``.obj`` test left ``/Fo…out.OBJ`` relative, so
+        wine wrote it under its own cwd instead of the build dir.
+        """
+        monkeypatch.chdir(tmp_path)
+        out = _rewrite_args("cl", [f"/Fodir/out{suffix}"])
+        assert out[0] == "/Fo" + _to_w(str(tmp_path / f"dir/out{suffix}"))
+
     def test_flags_pass_through(self) -> None:
         out = _rewrite_args("cl", ["/O2", "/Gd", "/DREBREW_ALLOW_NAKED", "/c"])
         assert out == ["/O2", "/Gd", "/DREBREW_ALLOW_NAKED", "/c"]
@@ -65,6 +78,13 @@ class TestRewriteArgsCl:
         """Any absolute host path converts, not just /home, /tmp, /gamatcher."""
         out = _rewrite_args("cl", ["/nologo", "/c", "/srv/decomp/src.c"])
         assert out == ["/nologo", "/c", r"Z:\srv\decomp\src.c"]
+
+    @pytest.mark.parametrize(
+        ("argument", "expected"),
+        [("/*.C", r"Z:\*.C"), ("/*.CPP", r"Z:\*.CPP")],
+    )
+    def test_root_glob_uppercase_source_converts(self, argument: str, expected: str) -> None:
+        assert _rewrite_args("cl", [argument]) == [expected]
 
 
 class TestIsHostPath:
@@ -108,6 +128,10 @@ class TestRewriteArgsLink:
         out = _rewrite_args("link", ["/out:/home/x.dll", "/pdb:/home/x.pdb"])
         assert "/OUT:" + r"Z:\home\x.dll" in out
         assert "/PDB:" + r"Z:\home\x.pdb" in out
+
+    @pytest.mark.parametrize("argument", ["/*.OBJ", "/*.Obj", "/*.LIB"])
+    def test_root_glob_uppercase_object_converts(self, argument: str) -> None:
+        assert _rewrite_args("link", [argument]) == ["Z:" + argument.replace("/", "\\")]
 
     @pytest.mark.parametrize(
         ("argument", "expected"),

@@ -311,6 +311,18 @@ def _is_host_path(arg: str) -> bool:
     return "/" in rest or Path(arg).exists()
 
 
+def _is_globbed_host_path(arg: str, suffixes: tuple[str, ...]) -> bool:
+    """True when *arg* is a root-level glob (``/*.obj``) with a folded suffix.
+
+    CMake/Ninja may spell the extension in any case (``.OBJ``, ``.C``) on a
+    case-insensitive Windows filesystem; a case-sensitive ``startswith``
+    left those untranslated, so wine resolved them against its own cwd.
+    """
+    if not arg.startswith("/*."):
+        return False
+    return PurePosixPath(arg).suffix.casefold() in suffixes
+
+
 def _rewrite_args(mode: str, args: list[str]) -> list[str]:
     if mode not in ("cl", "link", "lib"):
         raise ConfigError(f"unknown tool mode {mode!r}; expected 'cl', 'link' or 'lib'")
@@ -334,10 +346,12 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                 continue
             if arg.startswith("/Fo"):
                 p = arg[3:]
-                if ".obj" in p:
+                # MSVC/CMake spellings vary by case (``.OBJ``), so the
+                # extension test folds case like the link-flag ladder below.
+                if ".obj" in p.lower():
                     if p.startswith("/"):
                         p = _to_w(p)
-                    elif p.endswith(".obj"):
+                    elif p.lower().endswith(".obj"):
                         p = _to_w(f"{_cwd()}/{p}")
                 out.append("/Fo" + p)
                 continue
@@ -357,7 +371,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                 p = arg[3:]
                 out.append("/Fp" + _to_w(p) if p.startswith("/") else arg)
                 continue
-            if arg.startswith(("/*.c", "/*.cpp", "/*.cc", "/*.cxx")):
+            if _is_globbed_host_path(arg, (".c", ".cpp", ".cc", ".cxx")):
                 out.append(_to_w(arg))
                 continue
             out.append(_to_w(arg) if _is_host_path(arg) else arg)
@@ -381,7 +395,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                     out.append(f"/{name}:" + _to_w(arg.split(":", 1)[1]))
                     break
             else:
-                if _is_host_path(arg) or arg.startswith(("/*.obj", "/*.lib")):
+                if _is_host_path(arg) or _is_globbed_host_path(arg, (".obj", ".lib")):
                     out.append(_to_w(arg))
                 else:
                     out.append(arg)
@@ -400,7 +414,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
                         out.append(flag + _to_w(arg[len(flag) :]))
                         break
                 else:
-                    host_path = _is_host_path(arg) or arg.startswith(("/*.obj", "/*.lib"))
+                    host_path = _is_host_path(arg) or _is_globbed_host_path(arg, (".obj", ".lib"))
                     out.append(_to_w(arg) if host_path else arg)
     return out
 
