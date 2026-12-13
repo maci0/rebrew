@@ -231,7 +231,13 @@ channel) by hand; the attestation identifies what CI built. See the
   `/opt/wineprefix` and `$HOME`. Ordinary compiles omit `--user`, run as the
   image's default user, and can read the whole project root through a
   read-only mount; the CMake bridge mounts the project root and Wine prefix
-  read-write. See [container controls](docs/THREAT_MODEL.md#5-mitigations-mapping).
+  read-write. Since commit 41d38337a the named container is killed on
+  timeout, `KeyboardInterrupt`, and `SystemExit` (the `SIGTERM`/`SIGHUP`
+  path via `exit_for_signal`) in the compile, cmake and smoke paths
+  (`kill_container` in `src/rebrew/compiler/toolchain.py`,
+  `src/rebrew/buildsys/cmake_tc.py`,
+  `src/rebrew/toolchain_cli/smoke.py`), so killing only the docker CLI
+  cannot leave the container running under dockerd. See [container controls](docs/THREAT_MODEL.md#5-mitigations-mapping).
 - No claim that "docker-only" covers toolchains registered by an entry point
   or a `REBREW_TOOLCHAIN_OVERLAY_DIR` TOML file: a spec without `image` runs
   its `binary` on the host with only `PATH`, `HOME`, `TMPDIR`, `TEMP`, and
@@ -314,7 +320,11 @@ channel) by hand; the attestation identifies what CI built. See the
   session (`start_new_session`, commit 3445e451b), so interrupt/timeout
   teardown and, since commit 67c6b6625, a successful exit (15 s grace, then
   SIGKILL of the live group before pool teardown) kill its whole process
-  group instead of orphaning grandchildren that pin the pool's pipes. There
+  group instead of orphaning grandchildren that pin the pool's pipes;
+  since commit d11cfb4de the session channel is also closed when an
+  interrupt lands inside `interrupt()` teardown itself (single close on
+  the success path), so it cannot strand the channel or skip bundle
+  removal. There
   is no token, peer-credential check, or per-request audit log; `_answer`
   logs only a non-`UnshareError` fault as `warm session request failed`
   with traceback, without peer/image/argv attribution. Safe on a
@@ -766,7 +776,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `parse_finite_float` (commit d0b96d4f4), which refuses `inf`/`nan`/
   underscore spellings and float spellings for integer knobs. Ops wire
   counts past float-exact 2**53 refuse rather than rounding
-  (`_finite_count` in `src/rebrew/ops/http.py`, commit 905579f7b).
+  (`_finite_count` in `src/rebrew/ops/http.py`, commit 905579f7b); the
+  dashboard twin (`_finite_count` in `src/rebrew/coverage/dashboard.py`,
+  commit 310e54c84) reads a corrupt per-route counter as 0 in
+  `served_totals` instead of truncating `2.9` to an invented count or
+  raising on `inf` mid-snapshot, and the client percent floor
+  (`coverageText` in `src/rebrew/coverage/dashboard_app.mjs`) floors the
+  raw double with a 1e-10 nudge so a hair-below-a-tenth share
+  (`28.99999999996`) no longer reads as a false `29.0%`/`100.0%`.
   Operator numeric cuts refuse the same class at the CLI surface:
   `--min-score` (`src/rebrew/compare/similar.py`), `--min-confidence`
   (`src/rebrew/recommend.py`), and `--min-table-len`/`--max-pointer-stride`
@@ -993,8 +1010,15 @@ These are checked behaviors, not guarantees beyond their stated scope.
   normalized plain-token string is written. The MSVC arm is matched
   case-insensitively (`_CFLAGS_REFUSED` compiles `re.IGNORECASE`, commit
   e7f478494), so a case-variant such as `/fobuild.obj` is refused exactly
-  as `/Fo` is (CL option names are case-insensitive; the POSIX arm stays
-  case-sensitive).
+  as `/Fo` is (CL option names are case-insensitive; the POSIX arm
+  (`_CFLAGS_REFUSED_POSIX`) stays case-sensitive). Since commit c9090638d
+  the POSIX arm also refuses glued comma pass-through tails
+  (`-Wa,`/`-Wp,`/`-Wl,` — gcc splits `-Wp,-MD,foo.d` on the comma inside
+  one token; a tail without the comma, e.g. `-Wall`, stays allowed) and
+  file-writing coverage/profile/dump/module options that name output in
+  the token or its tail (`-ftest-coverage`/`--coverage`, `-fprofile-*`,
+  `-fdump-*`, `-serialize-diagnostics<file>`, `-fmodule-file=`/
+  `-fmodules-cache-path=`, `-fstack-usage`, `-cc1`/`-cc1as`).
 - **Parser load failures are logged, not swallowed.** These warn instead of
   silently reporting a negative: `find_import_stub_slots`
   (`src/rebrew/formats/import_table.py`) when `load_binary` fails;
@@ -1047,7 +1071,13 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `user@[ipv6]` literal are replaced with the email, and `/users/<name>/`
   plus `/~<name>/` segments (with query/fragment) drop from any URL token,
   including non-http(s) ones (commit cb1f0e3c7). `retry_log_detail` and the LLM
-  `sanitize_log_value` redact before cutting. Ops refusal text for remote
+  `sanitize_log_value` redact before cutting. Dashboard error responses
+  redact at the envelope (`redact_log_personal_data` in `Dashboard._error`
+  and `_Handler.send_error` in `src/rebrew/coverage/dashboard.py`, commit
+  3f4395ccd), so a caller-supplied `target`/`status`/query name or a raw
+  request-line quote carrying an email or home path is no longer reflected
+  verbatim into a retained response body (`code` and unknown-target wording
+  unchanged). Ops refusal text for remote
   callers is redacted too (`error_body`, `bounded`, `bounded_lines`,
   `without_host_paths` in `src/rebrew/ops/core.py`, commit 2eba2f1ad), so an
   exception naming the operator cannot pass through verbatim; Ghidra MCP span
@@ -1178,7 +1208,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`_INCLUDE_CLOSURES_MODE`, commit 6cbb16418), plus in-tree
   `coverage-*.toml` exports and TOML-backend `.before-transfer` snapshots
   beside each store (`extra_durable_sources` in
-  `src/rebrew/metadata/sqlite.py`). Uncarried durable sources are named
+  `src/rebrew/metadata/sqlite.py`); since commit 97d023db4 a pure-SQLite
+  nested `metadata_dir` with no TOML tree is adopted by the same walk —
+  any dir holding a carried `.rebrew` extra rides the bundle instead of
+  being missed. Uncarried durable sources are named
   (`uncarried_backup_references`), not silently dropped; since commit
   15a81bac4 that includes an absolute/`..` `[project].output_dir` whose GA
   `ga_runs/` tree a bundle cannot carry (`_warn_uncarried_backup_references`
@@ -1542,3 +1575,31 @@ These are checked behaviors, not guarantees beyond their stated scope.
   candidate `source_ref` (commits b2fda82db/830daf9b8, digest restamped
   commit ae2498b14, `DISPATCH_SCHEMA_SHA256` in `src/rebrew/ops/core.py`).
   See `docs/THREAT_MODEL.md` section 9.
+- **Post-sync hardening (2026-12-13, commits since 7e1823a63).** The
+  dispatch schema digest is restamped for the `angr`/`m2c` decompiler
+  backends (commit c0f74167f, `DISPATCH_SCHEMA_SHA256` in
+  `src/rebrew/ops/core.py`; `DECOMPILER_BACKENDS` derives from
+  `PACKAGED_BACKEND_MAP` in `src/rebrew/decompiler.py`, availability
+  still answers `not-installed`); glued comma pass-through and
+  file-writing coverage/profile/dump/module cflags are refused
+  (commit c9090638d, `_CFLAGS_REFUSED_POSIX` in
+  `src/rebrew/ops/core.py`); named containers are killed on
+  `SIGTERM`/`SIGHUP` as well as `SIGINT`/timeout (commit 41d38337a,
+  `kill_container` in `src/rebrew/compiler/toolchain.py`,
+  `src/rebrew/buildsys/cmake_tc.py`,
+  `src/rebrew/toolchain_cli/smoke.py`); dashboard counters read corrupt
+  values as 0 and percents floor the raw double (commit 310e54c84,
+  `_finite_count` in `src/rebrew/coverage/dashboard.py`,
+  `coverageText` in `src/rebrew/coverage/dashboard_app.mjs`), and
+  dashboard error responses redact personal data at the envelope
+  (commit 3f4395ccd, `redact_log_personal_data` in `Dashboard._error` /
+  `_Handler.send_error`); publishing a fresh include closure no longer
+  re-probes it with a second full listing per TU (commit d59c9683f,
+  `_CALL_DIR_WATCH`/`_dir_watch_changed` in
+  `src/rebrew/compiler/cache.py` — memo/disk hits still fully validated
+  by `_include_closure_valid` before reuse); a pure-SQLite nested
+  `metadata_dir` with no TOML tree rides backups (commit 97d023db4,
+  `extra_durable_sources` in `src/rebrew/metadata/sqlite.py`); and the
+  warm-session channel closes on an interrupt inside teardown
+  (commit d11cfb4de, `src/rebrew/compiler/unshare.py`). See
+  `docs/THREAT_MODEL.md` section 9.
