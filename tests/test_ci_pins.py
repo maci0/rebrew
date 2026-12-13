@@ -7176,6 +7176,16 @@ unshare() {
         # The shellcheck/yamllint/biome hooks self-skip (exit 0 with their
         # own line) exactly like the C checks; the recipe names them too.
         assert "SKIPPED-shellcheck:" in recipe
+        # shellcheck-rules self-skips under its own token when shellcheck
+        # is absent/broken and when the tracked set is empty; the
+        # SKIPPED-shellcheck line names only the data hook, so without
+        # these lines a shellcheck-less `make check` log never says the
+        # `.shellcheckrc` re-judgement itself went unchecked.
+        assert "SKIPPED-shellcheck-rules:" in recipe
+        # shell-syntax exits 0 before its tool runs when no sh/bash is on
+        # PATH (the tool would then fail closed on its own); the recipe
+        # names that skip too, or a parser-less `make check` reads green.
+        assert "SKIPPED-shell-syntax:" in recipe
         assert "SKIPPED-yaml:" in recipe
         # The yamllint-config hook self-skips under its own token; the
         # SKIPPED-yaml line above names only the data hook, so without
@@ -7206,6 +7216,7 @@ unshare() {
         # inline block must name them too or ``make check`` reads green.
         for broken in (
             "SKIPPED-shellcheck: shellcheck launcher present but broken",
+            "SKIPPED-shellcheck-rules: shellcheck launcher present but broken",
             "SKIPPED-yaml: yamllint launcher present but broken",
             "SKIPPED-yaml-config: yamllint launcher present but broken",
             "SKIPPED-biome: biome launcher present but broken",

@@ -2186,8 +2186,13 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	echo "SKIPPED-c-compile-cost: c-compile-cost verdict (not run by 'make check' itself; the clang-config hook runs it on C/tool/baseline edits, and the lint job and 'make all' own the required verdict)"; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
+	  echo "SKIPPED-shellcheck-rules: not on PATH (.shellcheckrc re-judgement skipped; CI installs it)"; \
 	elif ! shellcheck --version >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: shellcheck launcher present but broken (shell hook skipped; CI installs it)"; \
+	  echo "SKIPPED-shellcheck-rules: shellcheck launcher present but broken (.shellcheckrc re-judgement skipped; CI installs it)"; \
+	fi; \
+	if ! command -v sh >/dev/null 2>&1 && ! command -v bash >/dev/null 2>&1; then \
+	  echo "SKIPPED-shell-syntax: no sh/bash on PATH (shell-syntax hook skipped; CI provides both)"; \
 	fi; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: not on PATH (YAML hook skipped; CI installs it)"; \
