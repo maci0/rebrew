@@ -1,7 +1,7 @@
 # PRD 06: Data Section Analysis
 
 - **Status**: Shipped
-- **Date**: 2026-05 (updated 2026-10)
+- **Date**: 2026-05 (updated 2026-12)
 - **Owner**: rebrew team
 
 **Feature:** Global Data Inventory & Relocation Hygiene

@@ -1,7 +1,7 @@
 # PRD 07: Ghidra Sync
 
 - **Status**: Shipped (BinSync-primary field sync + ReVa MCP structural ops)
-- **Date**: 2026-05 (updated 2026-09)
+- **Date**: 2026-05 (updated 2026-12)
 - **Owner**: rebrew team
 
 > Field sync uses a BinSync state directory via `rebrew sync push` and

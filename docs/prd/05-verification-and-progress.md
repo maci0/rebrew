@@ -1,7 +1,7 @@
 # PRD 05: Verification & Progress
 
 - **Status**: Shipped
-- **Date**: 2026-05 (updated 2026-09)
+- **Date**: 2026-05 (updated 2026-12)
 - **Owner**: rebrew team
 
 **Feature:** Verification, Progress Reporting & Caching

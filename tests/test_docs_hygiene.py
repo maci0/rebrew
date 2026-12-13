@@ -6,8 +6,8 @@ Pins the docs to the code so drift is caught in CI:
   ``docs/ANNOTATIONS.md`` (the linter reference tables);
 - every component in the packaged CLI manifest has a dedicated section in
   ``docs/CLI.md`` and is covered by a bundled agent skill;
-- the decision and requirement sets (``docs/adr/``, ``docs/prd/``) keep
-  their index, lifecycle status, and cross-links intact;
+- the decision and requirement sets (``docs/adr/``, ``docs/prd/``,
+  ``docs/rfc/``) keep their index, lifecycle status, and cross-links intact;
 - every package whose ``AGENTS.md`` declares an ``Externals`` allowlist imports
   only the packages on it;
 - no module imports another module's ``_name`` (the underscore rule, which
@@ -621,7 +621,13 @@ def _adr_files() -> tuple[Path, ...]:
 @cache
 def _prd_files() -> tuple[Path, ...]:
     d = ROOT / "docs" / "prd"
-    return tuple(sorted(p for p in d.glob("[0-9]*.md") if not p.name.startswith("00-")))
+    return tuple(sorted(p for p in d.glob("[0-9]*.md")))
+
+
+@cache
+def _rfc_files() -> tuple[Path, ...]:
+    """RFC paths on disk; cached because several tests re-glob the same tree."""
+    return tuple(sorted(p for p in (ROOT / "docs" / "rfc").glob("[0-9]*.md")))
 
 
 @cache
@@ -644,6 +650,17 @@ def _adr_index_text() -> str:
 @cache
 def _prd_index_text() -> str:
     return (ROOT / "docs" / "prd" / "README.md").read_text(encoding="utf-8")
+
+
+@cache
+def _rfc_texts() -> dict[str, str]:
+    """RFC bodies by filename; the listing/status check re-reads each once."""
+    return {p.name: p.read_text(encoding="utf-8") for p in _rfc_files()}
+
+
+@cache
+def _rfc_index_text() -> str:
+    return (ROOT / "docs" / "rfc" / "README.md").read_text(encoding="utf-8")
 
 
 def _cli_md() -> str:
@@ -838,6 +855,29 @@ def test_every_prd_is_listed_and_carries_status() -> None:
         if line not in text
     ]
     assert not bad, "PRD header problems:\n  " + "\n  ".join(bad)
+
+
+def test_every_rfc_is_listed_and_carries_status() -> None:
+    """Each RFC is in the directory index and declares Status and Date.
+
+    An RFC left undecided (or decided with no ADR) is worse than no RFC,
+    because readers cannot tell a live proposal from a settled decision.
+    """
+    texts = _rfc_texts()
+    assert texts, "no RFC files found — the glob may be stale"
+    index = _rfc_index_text()
+    unlisted = [name for name in texts if name not in index]
+    assert not unlisted, f"RFC(s) absent from docs/rfc/README.md: {unlisted}"
+    stale = [num for num in re.findall(r"^\| (\d{3}) \|", index, re.MULTILINE)
+             if not any(name.startswith(num + "-") for name in texts)]
+    assert not stale, f"RFC index rows with no file: {stale}"
+    bad = [
+        f"{name}: missing {line}"
+        for name, text in texts.items()
+        for line in ("- **Status**:", "- **Date**:")
+        if line not in text
+    ]
+    assert not bad, "RFC header problems:\n  " + "\n  ".join(bad)
 
 
 @cache

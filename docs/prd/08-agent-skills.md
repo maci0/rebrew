@@ -1,7 +1,7 @@
 # PRD 08: Agent Skills
 
 - **Status**: Shipped
-- **Date**: 2026-05 (updated 2026-10)
+- **Date**: 2026-05 (updated 2026-12)
 - **Owner**: rebrew team
 
 **Feature:** Agent-Facing Workflow Skills

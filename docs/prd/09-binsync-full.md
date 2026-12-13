@@ -41,7 +41,7 @@ Rebrew exchanges native names, sizes, prototypes, globals with C types, struct l
 
 ## Functional Requirements
 
-**Status (2026-09, subcommand count corrected):** `rebrew binsync` ships eight subcommands: `export` / `import` exchange raw state, `push` / `pull` add the Git steps, and `init` / `diff` / `overlay` / `summary` are shared. Accept-flags (`--accept-binsync` / `--accept-local`) ship on pull/import (and `overlay`); `push` has none because it writes local state outward. Declib serialization ships (`rebrew[binsync]`), including structs with fields, enums, typedefs, `LOCALS`, and per-instruction `COMMENTS`.
+**Status (2026-12, subcommand count rechecked):** `rebrew binsync` ships eight subcommands: `export` / `import` exchange raw state, `push` / `pull` add the Git steps, and `init` / `diff` / `overlay` / `summary` are shared. Accept-flags (`--accept-binsync` / `--accept-local`) ship on `pull` / `import` / `overlay`; `push` has none because it writes local state outward. Declib serialization ships (`rebrew[binsync]`), including structs with fields, enums, typedefs, `LOCALS`, and per-instruction `COMMENTS`.
 
 ### F1: `rebrew binsync` umbrella
 

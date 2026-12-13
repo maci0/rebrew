@@ -1,7 +1,7 @@
 # PRD 03: Skeleton & Iteration
 
 - **Status**: Shipped
-- **Date**: 2026-05 (updated 2026-09)
+- **Date**: 2026-05 (updated 2026-12)
 - **Owner**: rebrew team
 
 **Feature:** Skeleton & Iteration Loop
