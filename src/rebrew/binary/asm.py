@@ -1765,15 +1765,28 @@ def generate_inline_c(
 
 
 def _record_inline_c_identity(
-    cfg: ProjectConfig, path: Path, va: int, code: bytes, symbol: str | None
+    cfg: ProjectConfig,
+    path: Path,
+    va: int,
+    code: bytes,
+    symbol: str | None,
+    *,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    pending_rows: list[dict[str, Any]] | None = None,
 ) -> None:
     """Record the written naked skeleton. The reconstruction source lives only in metadata."""
+    import unicodedata
+
     from rebrew.metadata.binding_history import change_source_binding, retired_binding
     from rebrew.metadata.functions import get_entry, identity_file, record_function_identity
 
     sym = symbol or f"_func_{va:08x}"
     module = cfg.module or "TARGET"
-    previous = get_entry(cfg.metadata_dir, va, module)
+    if function_entries is not None:
+        norm_module = module if module.isascii() else unicodedata.normalize("NFC", module)
+        previous = function_entries.get((norm_module, va)) or {}
+    else:
+        previous = get_entry(cfg.metadata_dir, va, module)
     kind = "LIBRARY" if previous.get("kind") == "LIBRARY" else "FUNCTION"
     root = (
         (getattr(cfg, "root", None) or cfg.metadata_dir) if kind == "LIBRARY" else cfg.metadata_dir
@@ -1797,6 +1810,16 @@ def _record_inline_c_identity(
             reason="Requested inline-C artifact replaces the current source provider",
             project_root=getattr(cfg, "root", None),
         )
+    if pending_rows is not None:
+        pending_rows.append(
+            {
+                "module": module,
+                "va": va,
+                "identity": identity,
+                "fields": {"size": len(code), "source": "naked"},
+            }
+        )
+        return
     record_function_identity(
         cfg.metadata_dir,
         module=module,
@@ -2107,6 +2130,13 @@ def batch_extract_nasm(
     except OSError, KeyError, ValueError:
         binary_info = None
 
+    nasm_read: ImageReader = (
+        _bytes_at_va(binary_info)
+        if binary_info is not None
+        else functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary)
+    )
+    pending_inline_rows: list[dict[str, Any]] = []
+
     for i, entry in enumerate(entries, 1):
         va = entry["va"]
         size = entry["size"]
@@ -2141,32 +2171,40 @@ def batch_extract_nasm(
             console.print(f"  \\[{i}/{total}] Would write {out_file} ({len(code)}B)")
             continue
 
-        # Prefer the batch-loaded BinaryInfo; fall back only when tests
-        # patch extract_raw_bytes and leave binary_info unset.
-        nasm_read: ImageReader = (
-            _bytes_at_va(binary_info)
-            if binary_info is not None
-            else functools.partial(_binary_loader.extract_raw_bytes, cfg.target_binary)
-        )
-        nasm_src, stats = disassemble_to_nasm(
-            code,
-            va,
-            symbol,
-            nasm_read,
-        )
         # Multi-function sources share a file stem; include the VA or the
         # second function's output would silently overwrite the first's.
-        if inline_c:
+        nasm_src = ""
+        if inline_c and not verify_flag:
+            # generate_inline_c emits raw _emit/.byte from Capstone disasm_lite
+            # and does not consume NASM output; skip expensive NASM passes.
             out_src = generate_inline_c(code, cfg, va, symbol)
-            pct = stats["pct_nasm"]
-            db = stats["db_fallbacks"]
-            status_line = f"naked-c  nasm={pct:5.1f}% db={db:2d}"
+            status_line = "naked-c  "
         else:
-            out_src = nasm_src
-            status_line = ""
+            nasm_src, stats = disassemble_to_nasm(
+                code,
+                va,
+                symbol,
+                nasm_read,
+            )
+            if inline_c:
+                out_src = generate_inline_c(code, cfg, va, symbol)
+                pct = stats["pct_nasm"]
+                db = stats["db_fallbacks"]
+                status_line = f"naked-c  nasm={pct:5.1f}% db={db:2d}"
+            else:
+                out_src = nasm_src
+                status_line = ""
         atomic_write_text(out_file, out_src, encoding="utf-8")
         if inline_c:
-            _record_inline_c_identity(cfg, out_file, va, code, symbol)
+            _record_inline_c_identity(
+                cfg,
+                out_file,
+                va,
+                code,
+                symbol,
+                function_entries=function_entries,
+                pending_rows=pending_inline_rows,
+            )
 
         if verify_flag:
             passed, msg = verify_roundtrip(nasm_src, code)
@@ -2188,6 +2226,11 @@ def batch_extract_nasm(
             f"  \\[{i}/{total}] {untrusted_ident(stem):40s} {size:4d}B  "
             f"{status_line}{untrusted_ident(status)}"
         )
+
+    if pending_inline_rows:
+        from rebrew.metadata.functions import record_function_rows
+
+        record_function_rows(cfg.metadata_dir, pending_inline_rows)
 
     if dry_run:
         console.print(f"\nWould write {len(files)} file(s); {skipped} skipped")

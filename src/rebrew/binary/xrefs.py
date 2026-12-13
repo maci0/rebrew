@@ -177,18 +177,9 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
         imports = {}
 
     end = start + size
-    # call reg site -> the import slot its register holds on every path.
-    # One pass: far (NE-only) calls share the same scan.
-    held: dict[int, int] = {}
-    far_calls: dict[int, int] = {}
     is_ne = info.format == "ne"
-    for ref in scan_references(info):
-        if not start <= ref.from_va < end:
-            continue
-        if ref.kind == "iat_call":
-            held[ref.from_va] = ref.to_va
-        elif is_ne and ref.kind == "call":
-            far_calls[ref.from_va] = ref.to_va
+    insns = iter_instructions(info, start, size)
+
     counts: Counter[str] = Counter()
     sites: dict[str, list[int]] = {}
 
@@ -196,13 +187,11 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
         counts[name] += 1
         sites.setdefault(name, []).append(va)
 
-    for ins in iter_instructions(info, start, size):
-        if ins.mnemonic == "lcall" and info.format == "ne":
-            destination = far_calls.get(ins.va)
-            record(
-                f"{destination:#x}" if destination is not None else f"unresolved:{ins.op_str}",
-                ins.va,
-            )
+    indirect_calls: list[tuple[int, str]] = []
+    ne_lcalls: list[tuple[int, str]] = []
+    for ins in insns:
+        if ins.mnemonic == "lcall" and is_ne:
+            ne_lcalls.append((ins.va, ins.op_str))
             continue
         if ins.mnemonic != "call":
             continue
@@ -214,10 +203,45 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
             # Canonical hex name: the ``0x…`` form above, also for the
             # decimal targets Capstone prints below 10 (``call 5``).
             record(f"{target:#x}", ins.va)
-        elif ins.va in held:
-            record(imports.get(held[ins.va], f"[{held[ins.va]:#x}]"), ins.va)
         else:
-            record(f"reg:{op}", ins.va)
+            indirect_calls.append((ins.va, op))
+
+    # Only run the expensive whole-section reference scan when the window
+    # actually contains an unresolved register-indirect call on x86-32 PE
+    # (where _RegisterImportCalls tracks held IAT slots across paths).
+    held: dict[int, int] = {}
+    if indirect_calls and info.format == "pe" and info.arch == "x86_32":
+        for ref in scan_references(info):
+            if start <= ref.from_va < end and ref.kind == "iat_call":
+                held[ref.from_va] = ref.to_va
+    for ins_va, op in indirect_calls:
+        if ins_va in held:
+            record(imports.get(held[ins_va], f"[{held[ins_va]:#x}]"), ins_va)
+        else:
+            record(f"reg:{op}", ins_va)
+
+    # NE far calls resolve directly from NE segment fixups without disassembling
+    # every code segment in the image.
+    if ne_lcalls:
+        from rebrew.binary.analysis import is_inside
+        from rebrew.formats.ne_analysis import NeImage, internal_far_calls
+
+        far_calls: dict[int, int] = {}
+        for (segment, site), (callee, offset) in internal_far_calls(
+            NeImage.from_bytes(info.path, info.data)
+        ).items():
+            from_va = ((segment - 1) << 16) + site
+            if not start <= from_va < end:
+                continue
+            destination = ((callee - 1) << 16) | offset
+            if is_inside(info, destination):
+                far_calls[from_va] = destination
+        for ins_va, op_str in ne_lcalls:
+            destination_va = far_calls.get(ins_va)
+            record(
+                f"{destination_va:#x}" if destination_va is not None else f"unresolved:{op_str}",
+                ins_va,
+            )
 
     return {
         "start": start,

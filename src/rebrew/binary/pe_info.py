@@ -282,14 +282,15 @@ def pe_info(path: str | Path) -> dict[str, object]:
     file raises ``ValueError``.
     """
     target = Path(path)
-    if not target.exists():
-        raise FileNotFoundError(f"Binary not found: {target}")
+    try:
+        size = target.stat().st_size
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Binary not found: {target}") from exc
 
     from rebrew.formats.binary_loader import raise_malformed_binary
     from rebrew.formats.ne_loader import NeParseError
 
     fmt, arch = detect_format_and_arch(target)
-    size = target.stat().st_size
 
     # Magic naming a format the file does not hold is the file's fault:
     # every failure below is UnsupportedBinaryFormat.
