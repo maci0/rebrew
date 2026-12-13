@@ -266,7 +266,7 @@ def main_entry() -> None:
 )
 def apply_type(
     target_ident: str = typer.Argument(..., metavar="source", help=SOURCE_HELP),
-    param: int = typer.Option(..., "--param", help="0-based parameter index"),
+    param: int = typer.Option(..., "--param", help="0-based parameter index", min=0),
     type_name: str = typer.Option(..., "--type", help="New parameter type spelling"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),

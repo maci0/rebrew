@@ -3168,7 +3168,7 @@ app = typer.Typer(
 @app.callback(invoke_without_command=True)
 def main(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host"),
-    port: int = typer.Option(8000, "--port", "-p", help="Bind port"),
+    port: int = typer.Option(8000, "--port", "-p", help="Bind port", min=0, max=65535),
     root: Path | None = RootOption,
     snapshots: Path | None = typer.Option(
         None, "--snapshots", help="Serve portable exports instead of a live project"

@@ -575,7 +575,13 @@ _CSV_LEADING_SKIP = " \t\r\n\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005
 
 
 def _csv_skips(ch: str) -> bool:
-    return ch in _CSV_LEADING_SKIP or ch.isspace() or unicodedata.category(ch) == "Cf"
+    return (
+        ch in _CSV_LEADING_SKIP
+        or ch.isspace()
+        or unicodedata.category(ch) == "Cf"
+        or (ord(ch) < 0x20 and ch not in "\t\n")
+        or ord(ch) == 0x7F
+    )
 
 
 def csv_safe_cell(value: str) -> str:
