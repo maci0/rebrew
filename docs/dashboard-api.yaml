@@ -1030,15 +1030,18 @@ components:
           type: number
           minimum: 0
           description: >-
-            Sum of handler latency over answered requests, in milliseconds.
+            Sum of handler latency over measured requests, in milliseconds.
             With `latency_ms_avg` it separates a route degraded on every
             request from the single outlier `slowest_ms` pins.
         latency_ms_avg:
           type: number
           minimum: 0
           description: >-
-            Mean handler latency over answered requests (`latency_ms_total`
-            over `requests`), in milliseconds.
+            Mean handler latency over measured requests (`latency_ms_total`
+            over the measured-sample count, i.e. the sum of `latency_buckets`),
+            in milliseconds. Unmeasured requests (busy refusals, stand-ins,
+            timeouts with no sample) are not samples, so `requests` can
+            exceed the divisor.
         latency_exemplar:
           type: array
           prefixItems:

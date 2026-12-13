@@ -448,10 +448,13 @@ prefixed with `0x`, also matches an exact VA within `VA_MAX`.
 A present empty `module=` matches a blank module. Omitting `module`
 does not filter. `module` is compared in the spelling the rows are stored in
 (NFC, then upper, on both sides), so `?module=server` selects the `SERVER` rows.
-A repeated parameter takes its first value, and an
-unrecognised one is ignored. A missing, malformed, or non-positive `limit`
-uses 100 and larger values clamp to 5000; a missing, malformed, or negative
-`offset` uses 0 and values past `VA_MAX` (rebrew's address ceiling) clamp to it,
+A repeated parameter takes its first value. On the target-scoped routes an
+unrecognised parameter answers 400 `invalid_status` (after the 404 for an
+unknown target); on the unscoped routes (`/api/bootstrap`, `/api/targets`,
+`/api/health`, `/api/metrics`, the assets) it is ignored. A missing, malformed,
+or non-positive `limit` uses 100 and larger values clamp to 5000; a missing,
+malformed, or negative `offset` uses 0 and values past `VA_MAX` (rebrew's
+address ceiling) clamp to it,
 so `limit=0`, `limit=-1`, and `limit=abc` never silently return an empty page.
 Malformed is anything but ASCII digits under an optional minus sign, so
 `limit=1_0` falls back too rather than answering a page of ten.
