@@ -236,3 +236,7 @@ Resolution is most-specific-first: per-function `TOOLCHAIN`/`CFLAGS` in
 matching per-module `cflags_presets` entry (CFLAGS only), then the project
 default. `--library` and `--preset` set the same key and are
 mutually exclusive; an unknown preset or profile is a hard error.
+
+Use `rebrew match-lib` to match library archives or sources against a target.
+Use `rebrew sig-build` and `rebrew sig-scan` to build and scan reusable signature
+packs, and `rebrew sync-twins` to find matching functions across project targets.

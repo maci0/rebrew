@@ -572,6 +572,25 @@ class TestInventoryReadChecksTheSource:
         )
         return [(ann.name, ann.va) for _, annos in results for ann in annos]
 
+    @pytest.mark.parametrize("check_sources", [True, False])
+    def test_inventory_honors_explicit_symbol_only_with_source_checks(
+        self, tmp_path: Path, check_sources: bool
+    ) -> None:
+        source = tmp_path / "a.c"
+        source.write_text("// ADDRESS: GAME 0x401000\n// SYMBOL: _explicit\nvoid f(void) {}\n")
+        _record(tmp_path, "GAME", 0x401000, "a.c", "f")
+        results = iter_source_bindings(
+            [source],
+            target="GAME",
+            metadata_dir=tmp_path,
+            project_root=tmp_path,
+            inventory_only=True,
+            check_sources=check_sources,
+        )
+        assert [ann.symbol for _, rows in results for ann in rows] == [
+            "_explicit" if check_sources else "_f"
+        ]
+
     def test_an_anchor_a_reviewed_rebind_retired_keeps_the_record(self, tmp_path: Path) -> None:
         from rebrew.metadata.binding_history import change_source_binding
         from rebrew.metadata.bindings import binding_conflicts

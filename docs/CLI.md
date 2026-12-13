@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 262 surfaces: 228 leaf commands and 34 groups, including the
+The CLI exposes 266 surfaces: 232 leaf commands and 34 groups, including the
 root. `rebrew` gives the overview; `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) gives arguments, defaults, and examples. See
 [CLI migration](CLI_MIGRATION.md) for
@@ -166,6 +166,10 @@ nested operations.
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
 | [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
 | [`rebrew coverage`](#rebrew-coverage) | 7 | View live project coverage, export portable snapshots, and serve reports. |
+| [`rebrew match-lib`](#rebrew-match-lib) | 1 | Match prebuilt archives, objects, or library sources against the target binary. |
+| [`rebrew sync-twins`](#rebrew-sync-twins) | 1 | Find 1:1 exact/reloc function twins between two targets in this project. |
+| [`rebrew sig-build`](#rebrew-sig-build) | 1 | Build a JSON signature pack of relocation-normalized hashes from archives. |
+| [`rebrew sig-scan`](#rebrew-sig-scan) | 1 | Scan a target binary against signature packs to identify LIBRARY functions. |
 | [`rebrew match`](#rebrew-match) | 10 | Search source mutations, compiler flags, and toolchains for byte matches. |
 | [`rebrew similarity`](#rebrew-similarity) | 3 | Compare function structure within or between binaries. |
 | [`rebrew dev`](#rebrew-dev) | 2 | Inspect the Python repository for contributor maintenance. |
@@ -2684,6 +2688,72 @@ identity is never reused.
 | `--rounds` | int | `4` | Sweep rounds (stops early on convergence) |
 | `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+### `rebrew match-lib`
+
+`rebrew match-lib --archive LIB [--archive LIB ...] [--target TARGET]`
+
+Match prebuilt archives, objects, or library sources against the target binary. Use `--source-dir` to compile library sources and `--flag-grid` to probe compiler flags. Use `--apply` to record matches as library metadata.
+
+| Argument or option | Meaning |
+| --- | --- |
+| `--archive` | Archive or object input, repeatable. |
+| `--source-dir` | Source directory or translation unit. |
+| `--cflags` | Override compiler flags. |
+| `--flag-grid` | Probe optimization and position-independent code flags. |
+| `--include` | Additional include directory, repeatable. |
+| `--min-size` | Minimum stripped-function size. |
+| `--note` | Library version or provenance note. |
+| `--seed-limit` | Maximum seed translation units per flag combination. |
+| `--toolchain` | Compiler profile for source inputs. |
+| `--apply` | Write library bindings. |
+| `--dry-run` | Preview changes without writing. |
+| `--json` | Output results as JSON. |
+| `--target` | Select a project target. |
+
+### `rebrew sync-twins`
+
+`rebrew sync-twins --from SOURCE --to DESTINATION`
+
+Find 1:1 exact/reloc function twins between two targets in this project. Use `--apply` to write identified twin bindings for the destination target.
+
+| Argument or option | Meaning |
+| --- | --- |
+| `--from` | Source target. |
+| `--to` | Destination target. |
+| `--min-size` | Minimum function size. |
+| `--apply` | Write matched twin bindings. |
+| `--dry-run` | Preview changes without writing. |
+| `--json` | Output results as JSON. |
+
+### `rebrew sig-build`
+
+`rebrew sig-build --archive LIB --output PACK`
+
+Build a JSON signature pack of relocation-normalized hashes from archives. Repeat `--archive` to include multiple inputs.
+
+| Argument or option | Meaning |
+| --- | --- |
+| `--archive` | Archive or object input, repeatable. |
+| `--arch` | Architecture for relocation normalization. |
+| `--library` | Library label. |
+| `--min-size` | Minimum function size. |
+| `--output` | Signature pack path. |
+| `--json` | Output results as JSON. |
+
+### `rebrew sig-scan`
+
+`rebrew sig-scan --pack PACK [--target TARGET]`
+
+Scan a target binary against signature packs to identify LIBRARY functions. Repeat `--pack` to scan multiple packs. Use `--apply` to record matches.
+
+| Argument or option | Meaning |
+| --- | --- |
+| `--pack` | Signature pack, repeatable. |
+| `--apply` | Write library bindings. |
+| `--dry-run` | Preview changes without writing. |
+| `--json` | Output results as JSON. |
+| `--target` | Select a project target. |
 
 ## Diagnose
 

@@ -335,8 +335,16 @@ def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:
     VAs); a variable has one address per target.
     """
     seen: dict[tuple[str, int], AddressAnchor] = {}
+    symbols: dict[tuple[str, int], str] = {}
     for anchor in anchors:
         if anchor.kind == "FUNCTION":
+            if (
+                anchor.symbol
+                and symbols.setdefault((anchor.module, anchor.va), anchor.symbol) != anchor.symbol
+            ):
+                raise ValueError(
+                    f"line {anchor.line}: conflicting SYMBOL comments for {anchor.module} 0x{anchor.va:x}"
+                )
             continue
         first = seen.setdefault((anchor.module, anchor.definition_line), anchor)
         if first is not anchor:
@@ -567,14 +575,13 @@ _CPP_OPERATOR_TOKENS: tuple[str, ...] = (
     ",",
 )
 
-_CPP_TRAILING_QUALIFIERS = frozenset({"const", "volatile", "override", "final", "noexcept"})
 _CPP_FORBIDDEN_RET_HEADS = frozenset(
     {"namespace", "typedef", "using", "return", "goto", "case", "else", "do"}
 )
 _CPP_QUAL_PREFIX = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^<>]*>)?\s*::\s*)"
 _CPP_DTOR_RE = re.compile(rf"(?P<qual>{_CPP_QUAL_PREFIX}*)~(?P<dtor>[A-Za-z_][A-Za-z0-9_]*)\Z")
 _CPP_IDENT_RE = re.compile(rf"(?P<qual>{_CPP_QUAL_PREFIX}*)(?P<ident>[A-Za-z_][A-Za-z0-9_]*)\Z")
-_CPP_OPERATOR_KW_RE = re.compile(rf"(?P<qual>{_CPP_QUAL_PREFIX}*)operator\b")
+_CPP_OPERATOR_KW_RE = re.compile(rf"\b(?P<qual>{_CPP_QUAL_PREFIX}*)operator\b")
 _CPP_OP_TRAILING_QUAL_RE = re.compile(r"^(?:const|volatile|override|final|noexcept)\b")
 
 
@@ -658,6 +665,13 @@ def _match_cpp_operator_token(text: str, pos: int) -> tuple[str, int] | None:
     n = len(text)
     while pos < n and text[pos].isspace():
         pos += 1
+    for word in ("new", "delete"):
+        if text.startswith(word, pos):
+            bracket = pos + len(word)
+            while bracket < n and text[bracket].isspace():
+                bracket += 1
+            if text.startswith("[]", bracket):
+                return word + "[]", bracket + 2
     for tok in _CPP_OPERATOR_TOKENS:
         if text.startswith(tok, pos):
             end = pos + len(tok)
@@ -829,11 +843,24 @@ def _cpp_function_header(header: str) -> tuple[str, str] | None:
     if not before or "}" in before:
         return None
 
+    # Mask the contents of balanced template lists while retaining original spans.
+    name_text = list(before)
+    i = 0
+    while i < len(before):
+        if before[i] == "<":
+            end = _skip_balanced(before, i, "<", ">")
+            if end > i:
+                name_text[i + 1 : end - 1] = " " * (end - i - 2)
+                i = end
+                continue
+        i += 1
+    name_text = "".join(name_text)
+
     # 1. Check for `operator` (overloaded or conversion operator) at the end of `before`.
-    op_matches = list(_CPP_OPERATOR_KW_RE.finditer(before))
+    op_matches = list(_CPP_OPERATOR_KW_RE.finditer(name_text))
     if op_matches:
         last_op = op_matches[-1]
-        qual = _normalize_cpp_qual(last_op.group("qual") or "")
+        qual = _normalize_cpp_qual(before[last_op.start("qual") : last_op.end("qual")])
         op_rest = before[last_op.end() :].strip()
         if not op_rest:
             return None
@@ -854,18 +881,18 @@ def _cpp_function_header(header: str) -> tuple[str, str] | None:
         return f"{qual}operator {conv_type}", raw_sig
 
     # 2. Check for destructor: `[Class::]~Class`.
-    dtor_match = _CPP_DTOR_RE.search(before)
+    dtor_match = _CPP_DTOR_RE.search(name_text)
     if dtor_match is not None:
         start = dtor_match.start()
         if start == 0 or not (before[start - 1].isalnum() or before[start - 1] == "_"):
             ret_part = before[:start].strip()
             if "=" in ret_part:
                 return None
-            qual = _normalize_cpp_qual(dtor_match.group("qual") or "")
+            qual = _normalize_cpp_qual(before[dtor_match.start("qual") : dtor_match.end("qual")])
             return f"{qual}~{dtor_match.group('dtor')}", raw_sig
 
     # 3. Qualified or unqualified identifier: `[ns::][Class::]method` or `Class::Class`.
-    ident_match = _CPP_IDENT_RE.search(before)
+    ident_match = _CPP_IDENT_RE.search(name_text)
     if ident_match is None:
         return None
     start = ident_match.start()
@@ -874,7 +901,7 @@ def _cpp_function_header(header: str) -> tuple[str, str] | None:
     ident = ident_match.group("ident")
     if ident in _CPP_NON_FUNC_KEYWORDS:
         return None
-    qual = _normalize_cpp_qual(ident_match.group("qual") or "")
+    qual = _normalize_cpp_qual(before[ident_match.start("qual") : ident_match.end("qual")])
     name = f"{qual}{ident}"
     ret_part = before[:start].strip()
 
@@ -1194,8 +1221,10 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 simple = _simple_c_function_header(header)
                 if simple is not None:
                     name, sig = simple
-                elif "::" in header or "operator" in header:
-                    cpp = _cpp_function_header(header)
+                elif "::" in header or re.search(r"\boperator\b", header):
+                    cpp = _extract_cpp_header_at(
+                        source[p:].encode("utf-8", errors="surrogateescape"), 0
+                    )
                     if cpp is None:
                         return None
                     name, sig = cpp
@@ -1311,9 +1340,11 @@ def _extract_symbol_overrides(
         for g_pos, r_idx in enumerate(group):
             c_cur = resolved[r_idx][5]
             c_next = resolved[group[g_pos + 1]][5] if g_pos + 1 < len(group) else block_end + 1
-            following_syms = [s for sc, s in sym_comments if c_cur < sc < c_next]
+            following_syms = {s for sc, s in sym_comments if c_cur < sc < c_next}
+            if len(following_syms) > 1:
+                raise ValueError(f"line {resolved[r_idx][2]}: conflicting SYMBOL comments")
             if following_syms:
-                symbols[r_idx] = following_syms[-1]
+                symbols[r_idx] = next(iter(following_syms))
 
         # If a single SYMBOL: appears in the comment block (e.g. before the first ADDRESS:
         # or after a stack of ADDRESS: comments), apply it to any anchor without its own.
@@ -1550,31 +1581,24 @@ def comment_body(comment: str) -> str:
     return comment[2:].strip()
 
 
-def _is_paired_symbol_comment(src: bytes, all_comments: list[Any], idx: int) -> bool:
-    """Return True if ``all_comments[idx]`` is in the same contiguous comment block as an ADDRESS: comment."""
-    j = idx - 1
-    while j >= 0:
-        if src[all_comments[j].end_byte : all_comments[j + 1].start_byte].strip():
-            break
-        if src.find(b"ADDRESS:", all_comments[j].start_byte, all_comments[j].end_byte) >= 0:
-            text = src[all_comments[j].start_byte : all_comments[j].end_byte].decode(
+def _is_paired_symbol_comment(
+    src: bytes, comments: list[Any], idx: int, pattern: re.Pattern[str]
+) -> bool:
+    """Check adjacent comments for a configured address anchor."""
+    for step in (-1, 1):
+        previous = idx
+        i = idx + step
+        while 0 <= i < len(comments):
+            left, right = sorted((previous, i))
+            if src[comments[left].end_byte : comments[right].start_byte].strip():
+                break
+            comment = src[comments[i].start_byte : comments[i].end_byte].decode(
                 "utf-8", errors="surrogateescape"
             )
-            if comment_body(text).startswith("ADDRESS:"):
+            body = comment_body(comment)
+            if within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS) and pattern.fullmatch(body):
                 return True
-        j -= 1
-    j = idx + 1
-    total = len(all_comments)
-    while j < total:
-        if src[all_comments[j - 1].end_byte : all_comments[j].start_byte].strip():
-            break
-        if src.find(b"ADDRESS:", all_comments[j].start_byte, all_comments[j].end_byte) >= 0:
-            text = src[all_comments[j].start_byte : all_comments[j].end_byte].decode(
-                "utf-8", errors="surrogateescape"
-            )
-            if comment_body(text).startswith("ADDRESS:"):
-                return True
-        j += 1
+            previous, i = i, i + step
     return False
 
 
@@ -1599,9 +1623,9 @@ def metadata_comments(
             if key in _RESERVED_METADATA_KEYS:
                 found.append((line_number, key))
         return found
-    # The C branch reads only *source*: a store walk binds each file several
-    # times per command, and the comment query is the cost.
-    cached = recall_source_value("metadata_comment_memo", source)
+    regex = syntax.regex if syntax is not None else DEFAULT_ADDRESS_COMMENT_REGEX
+    cache_key = source if regex == DEFAULT_ADDRESS_COMMENT_REGEX else regex + "\0" + source
+    cached = recall_source_value("metadata_comment_memo", cache_key)
     if cached is not None:
         return list(cached)
     parse_input = source
@@ -1609,7 +1633,7 @@ def metadata_comments(
         skeleton = blank_top_level_bodies(source)
         if isinstance(skeleton, str):
             if not _has_reserved_key_colon(skeleton):
-                store_source_value("metadata_comment_memo", source, ())
+                store_source_value("metadata_comment_memo", cache_key, ())
                 return []
             parse_input = skeleton
     tree, src = parse_c_source(parse_input)
@@ -1632,8 +1656,10 @@ def metadata_comments(
         body = text[2:-2].strip() if text.startswith("/*") else text[2:].strip()
         key, separator, _value = body.partition(":")
         if separator and key in _RESERVED_METADATA_KEYS:
-            if key == "SYMBOL" and _is_paired_symbol_comment(src, all_comments, idx):
+            if key == "SYMBOL" and _is_paired_symbol_comment(
+                src, all_comments, idx, _anchor_pattern(regex)
+            ):
                 continue
             found.append((node.start_point[0] + 1, key))
-    store_source_value("metadata_comment_memo", source, tuple(found))
+    store_source_value("metadata_comment_memo", cache_key, tuple(found))
     return found

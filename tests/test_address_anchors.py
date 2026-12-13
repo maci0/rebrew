@@ -371,3 +371,37 @@ class TestCppAnchorsAndSymbol:
         assert bindings[0].name == "Foo::bar"
         assert bindings[0].symbol == "_ZNK3Foo3barEi"
         assert bindings[0].va == 0x4000
+
+    @pytest.mark.parametrize(
+        ("declaration", "name"),
+        [
+            ("void A<B<C>>::f() {}", "A<B<C>>::f"),
+            ("cooperator f(int (*cb)(void)) { return cb(); }", "f"),
+            ("void* Foo::operator new [](size_t n) { return nullptr; }", "Foo::operator new[]"),
+            ("Foo::Foo() : x{\n0\n}\n{}", "Foo::Foo"),
+        ],
+    )
+    def test_reviewed_cpp_edge_cases(self, declaration: str, name: str) -> None:
+        anchor = parse_address_anchors("// ADDRESS: APP 0x4000\n" + declaration)[0]
+        assert anchor.name == name
+        if name == "Foo::Foo":
+            assert anchor.prototype == "Foo::Foo() : x{ 0 }"
+
+    @pytest.mark.parametrize("second", ["", "// ADDRESS: APP 0x4000\n"])
+    def test_refuses_conflicting_symbol_comments(self, second: str) -> None:
+        source = "// ADDRESS: APP 0x4000\n// SYMBOL: _first\n" + second
+        with pytest.raises(ValueError, match="conflicting SYMBOL"):
+            parse_address_anchors(source + "// SYMBOL: _second\nvoid f(void) {}\n")
+
+    def test_symbol_with_custom_address_pattern(self) -> None:
+        from rebrew.config import AddressCommentFormat
+        from rebrew.metadata.anchors import metadata_comments
+
+        syntax = AddressCommentFormat(
+            regex=r"NATIVE (?P<module>[A-Z]+)@(?P<va>0x[0-9a-fA-F]+)",
+            template="/* NATIVE $module@$va */",
+        )
+        source = "/* NATIVE APP@0x4000 */\n// SYMBOL: _f\nvoid f(void) {}\n"
+        assert metadata_comments(source) == [(2, "SYMBOL")]
+        assert metadata_comments(source, syntax=syntax) == []
+        assert parse_address_anchors(source, syntax=syntax)[0].symbol == "_f"

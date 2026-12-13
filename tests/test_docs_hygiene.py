@@ -51,7 +51,9 @@ _CLI_OPTION_TABLE_RE = re.compile(r"^\| Argument or option \|.*$", re.MULTILINE)
 #: Long-option tokens inside a documented table cell.
 _LONG_OPTION_RE = re.compile(r"--[a-z0-9-]+")
 #: Entry Points table row: command, surface count, purpose (one pass, not per cmd).
-_ENTRY_POINTS_ROW_RE = re.compile(r"\| \[`rebrew (\w+)`\]\(#rebrew-\w+\) \| (\d+) \| ([^|]+) \|")
+_ENTRY_POINTS_ROW_RE = re.compile(
+    r"\| \[`rebrew ([\w-]+)`\]\(#rebrew-[\w-]+\) \| (\d+) \| ([^|]+) \|"
+)
 #: Backticked dotted names on an ``Externals`` allowlist line.
 _EXTERNALS_NAME_RE = re.compile(r"`([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)`")
 #: Draw.io cell values and the CLI route tokens they may carry.
@@ -578,6 +580,8 @@ def test_every_component_module_resolves() -> None:
             assert hasattr(mod, component.attr or "app"), (
                 f"group component {component.name!r} module {component.module} has no app"
             )
+        elif component.attr:
+            assert callable(getattr(mod, component.attr, None))
         else:
             assert hasattr(mod, "main") and hasattr(mod, "app"), (
                 f"component {component.name!r} module {component.module} has neither "

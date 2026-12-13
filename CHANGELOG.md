@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Added:** Address anchors recognize C++ definitions and accept paired linker symbol overrides. Library matching, reusable signature packs, and cross-target twin discovery are available through the CLI.
+
 - **Documentation:** Public integration guides describe Rebrew’s CLI, configuration, and file formats. Removed private service deployment details and the unused `rebrew.library.flirt.FLIRT_SIGS_REPO_URL` and `RECONDB_RELEASE` constants.
 
 - **Added:** Library inspect lists OMF modules, decoded code symbols, and imports by name or ordinal. Library match can index supported OMF code records and account for fixup slots. Comparisons retain direct external names for supported 32-bit OMF fixups and distinguish inferred slots in the same function.

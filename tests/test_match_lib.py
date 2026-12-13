@@ -24,15 +24,7 @@ from rebrew.metadata.functions import load_metadata, update_statuses_batch
 
 
 def _make_ar_member(name: str, data: bytes) -> bytes:
-    header = (
-        f"{name:<16}"
-        f"{'0':<12}"
-        f"{'0':<6}"
-        f"{'0':<6}"
-        f"{'100644':<8}"
-        f"{len(data):<10}"
-        "`\n"
-    ).encode("ascii")
+    header = (f"{name:<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(data):<10}`\n").encode("ascii")
     pad = b"\n" if len(data) & 1 else b""
     return header + data + pad
 
@@ -90,7 +82,9 @@ class TestFlagGrid:
         src.write_text("int foo(void) { return 42; }\n", encoding="utf-8")
 
         target_bytes = b"\x2a\x20\x70\x47\x00\xbf\x00\xbf\x00\xbf\x00\xbf"
-        target_funcs = [TargetFunction(va=0x1000, size=len(target_bytes), name="foo", raw_bytes=target_bytes)]
+        target_funcs = [
+            TargetFunction(va=0x1000, size=len(target_bytes), name="foo", raw_bytes=target_bytes)
+        ]
 
         def fake_compile(
             cfg: Any,
@@ -111,9 +105,11 @@ class TestFlagGrid:
         monkeypatch.setattr("rebrew.match_lib.list_obj_defined_functions", lambda p: ["foo"])
         monkeypatch.setattr(
             "rebrew.match_lib.parse_obj_symbol_and_relocs",
-            lambda p, sym: (target_bytes, {}, [])
-            if Path(p).read_bytes() == b"WIN"
-            else (b"\x00" * len(target_bytes), {}, []),
+            lambda p, sym: (
+                (target_bytes, {}, [])
+                if Path(p).read_bytes() == b"WIN"
+                else (b"\x00" * len(target_bytes), {}, [])
+            ),
         )
 
         cfg = types.SimpleNamespace(cflags="-mthumb -O2", compiler_profile="gcc-12.3.0")
@@ -131,12 +127,20 @@ class TestObjectMatching:
         obj.write_bytes(b"dummy")
 
         exact_bytes = bytes(range(16))
-        reloc_obj_bytes = bytes([0x10, 0x20, 0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x90, 0x91, 0x92, 0x93])
-        reloc_tgt_bytes = bytes([0x10, 0x20, 0x30, 0x40, 0xDE, 0xAD, 0xBE, 0xEF, 0x90, 0x91, 0x92, 0x93])
+        reloc_obj_bytes = bytes(
+            [0x10, 0x20, 0x30, 0x40, 0x00, 0x00, 0x00, 0x00, 0x90, 0x91, 0x92, 0x93]
+        )
+        reloc_tgt_bytes = bytes(
+            [0x10, 0x20, 0x30, 0x40, 0xDE, 0xAD, 0xBE, 0xEF, 0x90, 0x91, 0x92, 0x93]
+        )
         # Tiny reloc-heavy wrapper (12 bytes with 2 relocs -> only 4 unmasked bytes):
         # must NOT false-match in stripped byte-only mode.
-        tiny_wrapper_obj = bytes([0x08, 0xB5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0xBD])
-        tiny_wrapper_tgt = bytes([0x08, 0xB5, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x08, 0xBD])
+        tiny_wrapper_obj = bytes(
+            [0x08, 0xB5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0xBD]
+        )
+        tiny_wrapper_tgt = bytes(
+            [0x08, 0xB5, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x08, 0xBD]
+        )
 
         target_funcs = [
             TargetFunction(va=0x1000, size=16, name="memcpy", raw_bytes=exact_bytes),

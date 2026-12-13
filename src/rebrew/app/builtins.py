@@ -1153,6 +1153,43 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
         panel=Panel.MATCHING,
     ),
     CliComponent(
+        name="sync-twins",
+        module="rebrew.twins",
+        attr="sync_twins_main",
+        help="Find 1:1 exact/reloc function twins between two targets in this project.",
+        panel=Panel.MATCHING,
+        epilog=(
+            "[bold]Examples:[/bold]\n\n"
+            "  rebrew sync-twins --from mainboard --to eboard --dry-run\n\n"
+            "  rebrew sync-twins --from mainboard --to eboard --json\n\n"
+            "  rebrew sync-twins --from mainboard --to eboard --apply\n"
+        ),
+    ),
+    CliComponent(
+        name="sig-build",
+        module="rebrew.twins",
+        attr="sig_build_main",
+        help="Build a JSON signature pack of relocation-normalized hashes from archives.",
+        panel=Panel.MATCHING,
+        epilog=(
+            "[bold]Examples:[/bold]\n\n"
+            "  rebrew sig-build --archive libc_nano.a --output libc_nano.sig.json\n\n"
+            "  rebrew sig-build -a libc_nano.a -a libgcc.a -o mcu.sig.json --json\n"
+        ),
+    ),
+    CliComponent(
+        name="sig-scan",
+        module="rebrew.twins",
+        attr="sig_scan_main",
+        help="Scan a target binary against signature packs to identify LIBRARY functions.",
+        panel=Panel.MATCHING,
+        epilog=(
+            "[bold]Examples:[/bold]\n\n"
+            "  rebrew sig-scan --pack libc_nano.sig.json --dry-run\n\n"
+            "  rebrew sig-scan --pack libc_nano.sig.json --apply --json\n"
+        ),
+    ),
+    CliComponent(
         name="similarity",
         module="rebrew.app.builtins",
         attr="similarity_app",

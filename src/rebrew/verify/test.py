@@ -1537,10 +1537,10 @@ def _run_test_impl(
     else:
         sel_ann = lint_annos[0] if lint_annos else None
     symbol_mismatch = False
-    if sel_ann is not None and sel_ann.name and sel_ann.prototype:
+    if sel_ann is not None and (sel_ann.explicit_symbol or (sel_ann.name and sel_ann.prototype)):
         from rebrew.metadata.bindings import derive_c_symbol
 
-        derived_symbol = derive_c_symbol(sel_ann.name, sel_ann.prototype)
+        derived_symbol = sel_ann.explicit_symbol or derive_c_symbol(sel_ann.name, sel_ann.prototype)
         if symbol and derived_symbol and symbol != derived_symbol:
             symbol_mismatch = True
             no_promote = True

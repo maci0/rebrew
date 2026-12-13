@@ -489,6 +489,7 @@ class SourceBinding:
     #: current source/header state no longer matches it.  Not part of identity
     #: equality; it describes how the row was produced, not what the row is.
     verify_snapshot: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    explicit_symbol: str = field(default="", repr=False, compare=False)
 
     # -- Dict-like access and field aliases --
 
@@ -1561,6 +1562,8 @@ def _check_stored_rows(
         row = rows.get(key)
         if row is None:
             unrowed = True
+        elif anchor.symbol or not row.symbol:
+            return None
         elif row.name and anchor.name != row.name:
             stored = function_entries.get((row.module, row.va), {})
             history = validated_history(stored) if stored.get("binding_history") else []
@@ -1701,9 +1704,7 @@ def iter_source_bindings(
                 src, metadata_dir, project_root, function_index, relative_path=store_rel
             )
             data_rows = data_index.get(store_rel, [])
-            # The full read fills a stored function row's empty symbol from its anchor.
-            needs_symbol = check_sources and any(not entry.get("symbol") for *_, entry in rows)
-            if (rows or data_rows) and not needs_symbol:
+            if rows or data_rows:
                 display_rel = (
                     src.name
                     if base_dir is None
@@ -2499,6 +2500,7 @@ def source_bindings(
             if not is_data:
                 if anchor.symbol:
                     existing.symbol = anchor.symbol
+                    existing.explicit_symbol = anchor.symbol
                 elif not existing.symbol:
                     existing.symbol = derive_c_symbol(anchor.name, anchor.prototype)
             existing.line = anchor.line
@@ -2511,6 +2513,7 @@ def source_bindings(
             symbol=""
             if is_data
             else (anchor.symbol or derive_c_symbol(anchor.name, anchor.prototype)),
+            explicit_symbol=anchor.symbol if not is_data else "",
             kind=anchor.kind,
             line=anchor.line,
             prototype=anchor.prototype,

@@ -39,7 +39,7 @@ lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.compare.coff_reloc import smart_reloc_compare
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
+lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
 lazy from rebrew.utils import TerminalTable
@@ -187,9 +187,7 @@ def extract_ar_members(archive_path: Path, dest_dir: Path) -> list[Path]:
                 end_slash = gnu_strtab.find(b"\n", off)
             if end_slash < 0:
                 end_slash = len(gnu_strtab)
-            member_name = (
-                gnu_strtab[off:end_slash].rstrip(b"/").decode("utf-8", errors="replace")
-            )
+            member_name = gnu_strtab[off:end_slash].rstrip(b"/").decode("utf-8", errors="replace")
         else:
             member_name = stripped.rstrip("/")
 
@@ -228,7 +226,7 @@ def list_obj_defined_functions(obj_path: Path) -> list[str]:
             return []
         exec_flag = int(lief.ELF.Section.FLAGS.EXECINSTR)
         for sym in elf.symtab_symbols:
-            name = sym.name or ""
+            name = decode_binary_name(sym.name) or ""
             if not name or name in seen:
                 continue
             if _ARM_MAPPING_SYM_RE.match(name) or name.startswith(".L"):
@@ -322,7 +320,7 @@ def load_target_functions(cfg: ProjectConfig) -> list[TargetFunction]:
                 if sym.size <= 0 or sym.value == 0:
                     continue
                 va = int(sym.value) & ~1 if is_arm else int(sym.value)
-                name = sym.name or f"fcn_{va:08x}"
+                name = decode_binary_name(sym.name) or f"fcn_{va:08x}"
                 existing = by_va.get(va)
                 if existing is None or existing[1].startswith(("fcn_", "sub_", "FUN_")):
                     by_va[va] = (int(sym.size), name)
@@ -461,7 +459,11 @@ def match_object_files(
             # 2. Fallback to size + relocation-normalized byte match (stripped targets).
             reloc_n = len(reloc_offsets) if reloc_offsets else len(typed_records)
             unmasked_bytes = len(obj_bytes) - 4 * reloc_n
-            if hit is None and len(obj_bytes) >= min_stripped_size and unmasked_bytes >= min_stripped_size:
+            if (
+                hit is None
+                and len(obj_bytes) >= min_stripped_size
+                and unmasked_bytes >= min_stripped_size
+            ):
                 size_candidates = by_size.get(len(obj_bytes), [])
                 byte_hits: list[tuple[TargetFunction, str, int]] = []
                 for tf in size_candidates:
@@ -514,7 +516,7 @@ def _resolve_tu_toolchain(cfg: ProjectConfig, src: Path, toolchain: str | None) 
             try:
                 if get_toolchain(candidate) is not None:
                     return candidate
-            except (KeyError, ValueError, OSError):
+            except KeyError, ValueError, OSError:
                 return None
     return None
 
@@ -735,11 +737,11 @@ def main(
     ] = 8,
     json_output: Annotated[
         bool,
-        typer.Option("--json", help="Emit results as JSON."),
+        typer.Option("--json", help="Output results as JSON"),
     ] = False,
     dry_run: Annotated[
         bool,
-        typer.Option("--dry-run", help="Preview matches without modifying rebrew-functions.toml."),
+        typer.Option("--dry-run", help="Preview changes without writing"),
     ] = False,
     apply: Annotated[
         bool,
@@ -748,7 +750,7 @@ def main(
             help="Write verified LIBRARY matches into rebrew-functions.toml without clobbering existing entries.",
         ),
     ] = False,
-    target: TargetOption = None,
+    target: str | None = TargetOption,
 ) -> None:
     """Match prebuilt archives/objects or upstream library sources against the target binary."""
     if not archive and source_dir is None:
@@ -900,4 +902,6 @@ def main(
             )
         console.print(table)
         if len(matches) > 100:
-            console.print(f"[dim]... and {len(matches) - 100} more (use --json for full list).[/dim]")
+            console.print(
+                f"[dim]... and {len(matches) - 100} more (use --json for full list).[/dim]"
+            )
