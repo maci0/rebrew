@@ -41,7 +41,7 @@ lazy from rebrew.utils import (
 def _is_racy(mtime_ns: int) -> bool:
     # Delegate to the shared anchor: a forward wall step must not age a
     # same-tick file past the window (see utils.is_racy_stat).
-    return getattr(time, "time_ns", None) is None or is_racy_stat(mtime_ns)
+    return is_racy_stat(mtime_ns)
 
 
 #: Sentinel stored in VerifyCacheEntry.toolchain when no override names a
@@ -1040,6 +1040,13 @@ def _split_flags(flags: str) -> tuple[str, ...]:
     return tuple(safe_shlex_split(flags))
 
 
+_ENTRY_INCLUDE_MEMO_LOCK = threading.Lock()
+_ENTRY_INCLUDE_MEMO_MAX = 256
+_ENTRY_INCLUDE_MEMO: OrderedDict[
+    tuple[Any, ...], tuple[tuple[str, ...], tuple[str, ...], str | None]
+] = OrderedDict()
+
+
 def entry_headers_fp(
     cfg: ProjectConfig,
     filepath: Path,
@@ -1076,22 +1083,21 @@ def entry_headers_fp(
     )
     from rebrew.compiler.toolchain import TOOLCHAINS
 
-    spec = TOOLCHAINS.get(toolchain or getattr(cfg, "compiler_profile", ""))
+    compiler_profile = getattr(cfg, "compiler_profile", "") or ""
+    spec = TOOLCHAINS.get(toolchain or compiler_profile)
     source_dir = filepath.parent
-    flags = list(_split_flags(getattr(cfg, "base_cflags", "") or "")) + list(
-        _split_flags(cflags_str)
-    )
-    flags = resolve_include_flags(flags, source_dir, cfg.root)
-    flag_dirs = extract_include_dirs(flags)
-    additional_dirs: list[str] = []
+    source_dir_str = str(source_dir)
+    base_cflags = getattr(cfg, "base_cflags", "") or ""
     shared = getattr(cfg, "shared_dir", None)
+    shared_path: Path | None = None
+    shared_resolved = ""
+    source_resolved = ""
     if shared is not None:
         try:
             shared_path = resolved_path(Path(shared))
-            if path_is_relative_to(resolved_path(Path(source_dir)), shared_path):
-                shared_str = str(shared_path)
-                if shared_str not in flag_dirs:
-                    additional_dirs.append(shared_str)
+            source_resolved_path = resolved_path(source_dir)
+            shared_resolved = str(shared_path)
+            source_resolved = str(source_resolved_path)
         except (OSError, ValueError) as exc:
             # Dropping shared_dir here hashes the source over a different
             # include path than the compile used, so the mismatch is silent.
@@ -1101,15 +1107,66 @@ def entry_headers_fp(
                 source_dir,
                 exc,
             )
-
-    # The compile's search order (local_include_order): the source's directory,
-    # the flags' /I dirs, then [compiler] includes, so the header hashed for a
-    # name is the one the compiler opens and the one an include bundle ships.
-    lead, tail = local_include_order(
-        cfg, source_dir, flags, None, spec=spec, known_include_dirs={*flag_dirs, *additional_dirs}
+            shared_path = None
+    inc_key = (
+        source_dir_str,
+        base_cflags,
+        cflags_str,
+        toolchain or "",
+        compiler_profile,
+        str(cfg.root),
+        shared_resolved,
+        source_resolved,
+        compiler_dir(getattr(cfg, "compiler_includes", None)),
+        bool(getattr(cfg, "posix_style", False)),
+        id(spec),
+        spec.image if spec is not None else None,
     )
-    ordered_dirs = extract_include_dirs(flags, tail=[*additional_dirs, *tail])
-    include_dirs = list(dict.fromkeys([*lead, *ordered_dirs]))
+    with _ENTRY_INCLUDE_MEMO_LOCK:
+        cached_inc = _ENTRY_INCLUDE_MEMO.get(inc_key)
+        if cached_inc is not None:
+            _ENTRY_INCLUDE_MEMO.move_to_end(inc_key)
+    if cached_inc is not None:
+        flags_tuple, include_dirs_tuple, flags_style = cached_inc
+        flags = list(flags_tuple)
+        include_dirs = list(include_dirs_tuple)
+    else:
+        flags = list(_split_flags(base_cflags)) + list(_split_flags(cflags_str))
+        flags = resolve_include_flags(flags, source_dir, cfg.root)
+        flag_dirs = extract_include_dirs(flags)
+        additional_dirs: list[str] = []
+        if (
+            shared_path is not None
+            and path_is_relative_to(Path(source_resolved), shared_path)
+            and shared_resolved not in flag_dirs
+        ):
+            additional_dirs.append(shared_resolved)
+
+        # The compile's search order (local_include_order): the source's directory,
+        # the flags' /I dirs, then [compiler] includes, so the header hashed for a
+        # name is the one the compiler opens and the one an include bundle ships.
+        lead, tail = local_include_order(
+            cfg,
+            source_dir,
+            flags,
+            None,
+            spec=spec,
+            known_include_dirs={*flag_dirs, *additional_dirs},
+        )
+        ordered_dirs = extract_include_dirs(flags, tail=[*additional_dirs, *tail])
+        include_dirs = list(dict.fromkeys([*lead, *ordered_dirs]))
+        flags_style = (
+            profile_flags_style(toolchain)
+            if toolchain
+            else "posix"
+            if getattr(cfg, "posix_style", False)
+            else None
+        )
+        with _ENTRY_INCLUDE_MEMO_LOCK:
+            _ENTRY_INCLUDE_MEMO[inc_key] = (tuple(flags), tuple(include_dirs), flags_style)
+            _ENTRY_INCLUDE_MEMO.move_to_end(inc_key)
+            while len(_ENTRY_INCLUDE_MEMO) > _ENTRY_INCLUDE_MEMO_MAX:
+                _ENTRY_INCLUDE_MEMO.popitem(last=False)
 
     try:
         if source_bytes is None:
@@ -1129,17 +1186,8 @@ def entry_headers_fp(
         content = source_bytes.decode("utf-8", errors="surrogateescape")
     except OSError:
         return ""
-    flags_style = (
-        profile_flags_style(toolchain)
-        if toolchain
-        else "posix"
-        if getattr(cfg, "posix_style", False)
-        else None
-    )
-    headers = header_dependency_hash(
-        content, str(source_dir), include_dirs, flags_style=flags_style
-    )
-    forced = forced_include_fingerprint(content, flags, str(source_dir), include_dirs)
+    headers = header_dependency_hash(content, source_dir_str, include_dirs, flags_style=flags_style)
+    forced = forced_include_fingerprint(content, flags, source_dir_str, include_dirs)
     if forced is None:
         return headers
     return hashlib.sha256(f"{headers}:{forced}".encode()).hexdigest()

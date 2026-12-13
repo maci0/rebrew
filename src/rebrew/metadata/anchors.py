@@ -36,6 +36,7 @@ lazy from rebrew.metadata.pascal import pascal_syntax
 lazy from rebrew.utils import split_source_lines, within_char_limit
 
 _VA_RE = re.compile(r"0x[0-9a-fA-F]+")
+_VA_FAST_MATCH = re.compile(r"0x0*([0-9a-fA-F]{1,16})\Z").match
 
 
 def _anchor_va(address: str) -> int | None:
@@ -45,12 +46,10 @@ def _anchor_va(address: str) -> int | None:
     ``cli.parse_va`` limit) would mint a TOML key ``parse_metadata_key``
     refuses on reload.  Zero padding of any length stays valid.
     """
-    if _VA_RE.fullmatch(address) is None:
+    match = _VA_FAST_MATCH(address)
+    if match is None:
         return None
-    significant = address[2:].lstrip("0")
-    if len(significant) > 16:
-        return None
-    return int(significant or "0", 16)
+    return int(match.group(1), 16)
 
 
 #: Default ``ADDRESS: MODULE 0xVA`` byte scan (module capture). Shared by
@@ -124,15 +123,19 @@ _RESERVED_METADATA_KEYS = frozenset(
 # against ``_RESERVED_METADATA_KEYS`` is ~13x faster than a 44-branch regex.
 def _has_reserved_key_colon(source: str) -> bool:
     keys = _RESERVED_METADATA_KEYS
-    pos = source.find(":")
+    find = source.find
+    pos = find(":")
     while pos >= 0:
         if pos >= 2 and "A" <= source[pos - 1] <= "Z":
+            if pos >= 7 and source[pos - 7 : pos] == "ADDRESS":
+                pos = find(":", pos + 1)
+                continue
             start = pos - 1
             while start > 0 and ("A" <= source[start - 1] <= "Z" or source[start - 1] == "_"):
                 start -= 1
             if pos - start >= 2 and source[start:pos] in keys:
                 return True
-        pos = source.find(":", pos + 1)
+        pos = find(":", pos + 1)
     return False
 
 
@@ -493,6 +496,11 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     return name, " ".join(header.split())
 
 
+_FAST_ANCHOR_BODY_MATCH = re.compile(r"ADDRESS:\s+([\x21-\x7e]+)\s+0x0*([0-9a-fA-F]{1,16})\Z").match
+_WS_COMMENT_MATCH = re.compile(r"(?:[ \t\r\v\f\n]+|//[^\n]*(?:\n|\Z)|/\*[\s\S]*?\*/)*").match
+_BAD_HEADER_SEARCH = re.compile(r"/[*/]|[\"'#}]").search
+
+
 def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] | None:
     """Fast path for default C files whose ADDRESS: anchors all precede function definitions.
 
@@ -503,16 +511,21 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     back to the full AST path.
     """
     n = len(source)
+    find = source.find
+    rfind = source.rfind
+    count = source.count
     has_block_comment = "/*" in source
     anchors_raw: list[tuple[str, int, int, int]] = []
-    pos = source.find("ADDRESS:")
+    pos = find("ADDRESS:")
     line_cursor = 0
     line_num = 1
     brace_cursor = 0
     brace_balance = 0
+    fast_body_match = _FAST_ANCHOR_BODY_MATCH
+    max_body = ADDRESS_COMMENT_BODY_MAX_CHARS
     while pos >= 0:
-        line_start = source.rfind("\n", 0, pos) + 1
-        line_end = source.find("\n", pos)
+        line_start = rfind("\n", 0, pos) + 1
+        line_end = find("\n", pos)
         if line_end < 0:
             line_end = n
         raw_line = source[line_start:line_end].strip()
@@ -526,24 +539,12 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             body = raw_line[2:].strip()
         else:
             return None
-        if not (
-            (body.isascii() and len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS)
-            or within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS)
-        ):
+        if not ((body.isascii() and len(body) <= max_body) or within_char_limit(body, max_body)):
             return None
-        parts = body.split()
-        if (
-            len(parts) == 3
-            and parts[0] == "ADDRESS:"
-            and parts[1].isascii()
-            and parts[2].startswith("0x")
-            and len(parts[2]) > 2
-            and parts[2][2:].isalnum()
-        ):
-            va_val = _anchor_va(parts[2])
-            if va_val is None:
-                return None
-            module = parts[1]
+        fast_m = fast_body_match(body)
+        if fast_m is not None:
+            module, hex_digits = fast_m.group(1, 2)
+            va_val = int(hex_digits, 16)
         else:
             match = pattern.fullmatch(body)
             if match is None:
@@ -562,56 +563,37 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
         ):
             return None
         if has_block_comment:
-            last_open = source.rfind("/*", 0, line_start)
-            if last_open >= 0 and source.find("*/", last_open + 2, line_start) < 0:
+            last_open = rfind("/*", 0, line_start)
+            if last_open >= 0 and find("*/", last_open + 2, line_start) < 0:
                 return None
-        brace_balance += source.count("{", brace_cursor, line_start) - source.count(
-            "}", brace_cursor, line_start
-        )
+        brace_balance += count("{", brace_cursor, line_start) - count("}", brace_cursor, line_start)
         brace_cursor = line_start
         if brace_balance != 0:
             return None
-        line_num += source.count("\n", line_cursor, line_start)
+        line_num += count("\n", line_cursor, line_start)
         line_cursor = line_start
         anchors_raw.append((module, va_val, line_num, line_end))
-        pos = source.find("ADDRESS:", line_end)
+        pos = find("ADDRESS:", line_end)
 
     if not anchors_raw:
         return []
 
     out: list[AddressAnchor] = []
+    out_append = out.append
     decl_cache: dict[int, tuple[str, str, str]] = {}
+    ws_comment_match = _WS_COMMENT_MATCH
+    bad_header_search = _BAD_HEADER_SEARCH
     for module, va, line, line_end in anchors_raw:
         if line_end >= n:
             return None
         p = line_end + 1
         target_line = line + 1
-        while p < n:
-            ch = source[p]
-            if ch == "\n":
-                target_line += 1
-                p += 1
-            elif ch in " \t\r\v\f":
-                p += 1
-            elif ch == "/" and p + 1 < n:
-                nxt = source[p + 1]
-                if nxt == "/":
-                    nl = source.find("\n", p + 2)
-                    if nl < 0:
-                        return None
-                    target_line += 1
-                    p = nl + 1
-                elif nxt == "*":
-                    ce = source.find("*/", p + 2)
-                    if ce < 0:
-                        return None
-                    target_line += source.count("\n", p, ce + 2)
-                    p = ce + 2
-                else:
-                    break
-            else:
-                break
-        if p >= n:
+        ws_m = ws_comment_match(source, p)
+        if ws_m is not None and ws_m.end() > p:
+            end_p = ws_m.end()
+            target_line += count("\n", p, end_p)
+            p = end_p
+        if p >= n or source[p : p + 2] == "/*":
             return None
         cached_decl = decl_cache.get(target_line)
         if cached_decl is not None:
@@ -619,11 +601,11 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
         else:
             if source[p] == "#":
                 return None
-            decl_line_end = source.find("\n", p)
+            decl_line_end = find("\n", p)
             if decl_line_end < 0:
                 decl_line_end = n
-            brace = source.find("{", p)
-            semi_on_line = source.find(";", p, decl_line_end)
+            brace = find("{", p)
+            semi_on_line = find(";", p, decl_line_end)
             if semi_on_line >= 0 and (brace < 0 or semi_on_line < brace):
                 # Trivial single-declarator file-scope data declaration on one line
                 # (e.g. ``int g0;`` or ``int g0 = 0;``): handle without tree-sitter.
@@ -677,37 +659,27 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                     return None
                 kind, sig = "DATA", ""
             else:
-                if brace < 0 or source.find(";", p, brace) >= 0:
+                if brace < 0 or find(";", p, brace) >= 0:
                     return None
                 # Allow a single-line function body (`int f(void) { ...; }`) when the
                 # line contains exactly one '{' and one '}' with nothing trailing after '}'.
                 # Any other ';' or '}' on the anchored line (e.g. `int f() {} int g_x;`)
                 # falls back to tree-sitter.
                 if brace < decl_line_end:
-                    close_brace = source.rfind("}", brace + 1, decl_line_end)
+                    close_brace = rfind("}", brace + 1, decl_line_end)
                     if close_brace >= 0:
                         if (
-                            source.find("{", brace + 1, decl_line_end) >= 0
-                            or source.find("}", brace + 1, close_brace) >= 0
+                            find("{", brace + 1, decl_line_end) >= 0
+                            or find("}", brace + 1, close_brace) >= 0
                             or source[close_brace + 1 : decl_line_end].strip()
                         ):
                             return None
-                    elif source.find(";", brace + 1, decl_line_end) >= 0:
+                    elif find(";", brace + 1, decl_line_end) >= 0:
                         return None
-                elif (
-                    source.find(";", p, decl_line_end) >= 0
-                    or source.find("}", p, decl_line_end) >= 0
-                ):
+                elif find(";", p, decl_line_end) >= 0 or find("}", p, decl_line_end) >= 0:
                     return None
                 header = source[p:brace]
-                if (
-                    "/*" in header
-                    or "//" in header
-                    or '"' in header
-                    or "'" in header
-                    or "#" in header
-                    or "}" in header
-                ):
+                if bad_header_search(header) is not None:
                     return None
                 simple = _simple_c_function_header(header)
                 if simple is not None:
@@ -739,7 +711,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                     sig = " ".join(sig_text.split())
                 kind = "FUNCTION"
             decl_cache[target_line] = (name, kind, sig)
-        out.append(AddressAnchor(module, va, line, target_line, name, kind, sig))
+        out_append(AddressAnchor(module, va, line, target_line, name, kind, sig))
     if out:
         fn_defs = {a.name: a.definition_line for a in out if a.kind == "FUNCTION"}
         if fn_defs:

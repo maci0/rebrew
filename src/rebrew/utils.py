@@ -1745,6 +1745,16 @@ def is_racy_stat(mtime_ns: int) -> bool:
     except Exception as exc:  # logging stamps with wall time, which is known-good here
         logger.warning("monotonic clock unreadable; treating stat as racy: %s", exc)
         return True
+    # Steady-state lock-free fast path: ``_RACY_ANCHOR`` is an immutable
+    # 2-tuple, so a reference read never observes a torn pair. Only initial
+    # anchor creation or a detected clock step acquires ``_RACY_ANCHOR_LOCK``.
+    anchor = _RACY_ANCHOR
+    if anchor is not None:
+        wall0, mono0 = anchor
+        if abs((now_ns - wall0) - (mono_ns - mono0)) <= _RACY_NS:
+            if mono_ns - mono0 < _RACY_NS and mtime_ns >= wall0:
+                return True
+            return now_ns - mtime_ns < _RACY_NS
     # The anchor check, step detection, and re-anchor are one compound
     # read-modify-write on the pair: a worker that snapshotted the pair
     # before a step must not re-anchor over (or be judged by) a peer's
@@ -1833,6 +1843,38 @@ _RESOLVED_PATHS: BoundedLRU[tuple[str, int, int, int, int], Path] = BoundedLRU(
 )
 
 
+_CONCRETE_PATH_TYPE: type[Path] = type(Path())
+
+
+def _resolve_posix_str(raw: str) -> str:
+    """Resolve an absolute normalized POSIX path string using ``_RESOLVED_PATHS``."""
+    try:
+        st = os.lstat(raw)
+    except OSError:
+        return os.fspath(Path(raw).resolve())
+    key = (raw, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    racy = is_racy_stat(st.st_mtime_ns)
+    if not racy:
+        hit = _RESOLVED_PATHS.get(key)
+        if hit is not None:
+            return os.fspath(hit)
+    if not stat.S_ISLNK(st.st_mode):
+        parent_str, _, name = raw.rpartition("/")
+        if name and name not in {".", ".."}:
+            if not parent_str:
+                resolved_str = raw
+            else:
+                parent_res = _resolve_posix_str(parent_str)
+                resolved_str = f"/{name}" if parent_res == "/" else f"{parent_res}/{name}"
+            if not racy:
+                _RESOLVED_PATHS.put(key, Path(resolved_str))
+            return resolved_str
+    resolved_obj = Path(raw).resolve()
+    if not racy:
+        _RESOLVED_PATHS.put(key, resolved_obj)
+    return os.fspath(resolved_obj)
+
+
 def resolved_path(path: Path) -> Path:
     """Return *path* resolved, memoized on its spelling and ``lstat`` identity.
 
@@ -1849,6 +1891,35 @@ def resolved_path(path: Path) -> Path:
     path would key source/header identity on the wrong file for the rest
     of the process.
     """
+    if os.name == "posix" and type(path) is _CONCRETE_PATH_TYPE:
+        raw = os.fspath(path)
+        if raw.startswith("/") and "//" not in raw and (len(raw) == 1 or not raw.endswith("/")):
+            try:
+                st = os.lstat(raw)
+            except OSError:
+                return path.resolve()
+            key = (raw, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+            racy = is_racy_stat(st.st_mtime_ns)
+            if not racy:
+                hit = _RESOLVED_PATHS.get(key)
+                if hit is not None:
+                    return hit
+            if not stat.S_ISLNK(st.st_mode):
+                parent_str, _, name = raw.rpartition("/")
+                if name and name not in {".", ".."}:
+                    if not parent_str:
+                        resolved_str = raw
+                    else:
+                        parent_res = _resolve_posix_str(parent_str)
+                        resolved_str = f"/{name}" if parent_res == "/" else f"{parent_res}/{name}"
+                    resolved = path if resolved_str == raw else Path(resolved_str)
+                    if not racy:
+                        _RESOLVED_PATHS.put(key, resolved)
+                    return resolved
+            resolved = path.resolve()
+            if not racy:
+                _RESOLVED_PATHS.put(key, resolved)
+            return resolved
     try:
         st = path.lstat()
     except OSError:

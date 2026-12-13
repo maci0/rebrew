@@ -143,13 +143,25 @@ def data_file_index(
             if found is not None:
                 return copy_file_index(found) if copy else found
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    isascii = str.isascii
+    normalize = unicodedata.normalize
+    index_get = index.get
     for (module, va), entry in cached.items():
-        stored = str(entry.get("file", "")).replace("\\", "/")
-        if stored:
-            # NFC both sides, as in _metadata_file_index: NFD spellings from
-            # a decomposing volume must hit NFC identities.
-            norm = stored if stored.isascii() else unicodedata.normalize("NFC", stored)
-            index.setdefault(norm, []).append((module, va, dict(entry)))
+        raw_file = entry.get("file")
+        if not raw_file:
+            continue
+        stored = raw_file if type(raw_file) is str else str(raw_file)
+        if "\\" in stored:
+            stored = stored.replace("\\", "/")
+        # NFC both sides, as in _metadata_file_index: NFD spellings from
+        # a decomposing volume must hit NFC identities.
+        norm = stored if isascii(stored) else normalize("NFC", stored)
+        row = (module, va, entry.copy())
+        bucket = index_get(norm)
+        if bucket is None:
+            index[norm] = [row]
+        else:
+            bucket.append(row)
     with _DATA_FILE_INDEX_LOCK:
         existing_index = _DATA_FILE_INDEX.get(key)
         if existing_index is not None and _DATA_FILE_INDEX_OWNER.get(key) is cached:
@@ -356,13 +368,17 @@ __all__ = [
 ]
 
 
+_DATA_METADATA_FIELDS_LOWER: frozenset[str] = frozenset(DATA_METADATA_FIELD_TYPES)
+_CANONICAL_DATA_KINDS: frozenset[str] = frozenset({"GLOBAL", "DATA", "VTABLE", "STRING"})
+
+
 def validate_data_field(key: str, value: Any) -> Any:
     """Validate and normalize one lower-case data metadata field.
 
     Function-only fields (BLOCKER, CFLAGS, …) and function STATUS values have no
     meaning in the data store; accepting them would give a fact a second home.
     """
-    if not key or key.upper() not in DATA_METADATA_FIELDS or key != key.lower():
+    if key not in _DATA_METADATA_FIELDS_LOWER:
         raise ValueError(
             f"unknown data metadata field {key!r} "
             f"(expected one of {_SORTED_DATA_METADATA_FIELDS_LOWER})"
@@ -370,6 +386,8 @@ def validate_data_field(key: str, value: Any) -> Any:
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
     if key == "size":
+        if type(value) is int and value >= 0:
+            return value
         try:
             size = as_metadata_int(value)
         except (TypeError, ValueError) as exc:
@@ -377,12 +395,14 @@ def validate_data_field(key: str, value: Any) -> Any:
         if size < 0:
             raise ValueError(f"size must be a non-negative integer, got {value!r}")
         return size
-    if not isinstance(value, str):
+    if type(value) is not str and not isinstance(value, str):
         raise ValueError(f"{key} must be a string, got {value!r}")
     if key == "storage_kind":
         # Canonical spellings are lower-case (DATA_STORAGE_KINDS); a
         # hand-written "Alias" is drift, not a new kind. Normalise here rather
         # than reject the row or pass it to exact-string consumers.
+        if value in DATA_STORAGE_KINDS:
+            return value
         value = value.strip().lower()
         if value not in DATA_STORAGE_KINDS:
             raise ValueError(f"invalid storage_kind {value!r}")
@@ -390,6 +410,8 @@ def validate_data_field(key: str, value: Any) -> Any:
     if key == "status":
         # As functions.canonical_status: persisted statuses are upper-case;
         # lower-case spellings are drift.
+        if value in DATA_STATUSES:
+            return value
         value = value.strip().upper()
         if value not in DATA_STATUSES:
             raise ValueError(
@@ -405,6 +427,8 @@ def validate_data_field(key: str, value: Any) -> Any:
     if key == "file":
         return validate_identity_file(value)
     if key == "kind":
+        if value in _CANONICAL_DATA_KINDS:
+            return value
         # Import locally because rebrew.metadata.bindings also reads this store.
         from rebrew.metadata.bindings import DATA_KINDS
 
@@ -1276,6 +1300,60 @@ def data_definition_hash(
     return hashlib.sha256(json.dumps(definition, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+_SAVE_DATA_ORDER: tuple[str, ...] = ("file", "name", "kind", "type", "size", "section", "status")
+_SAVE_DATA_ORDER_SET: frozenset[str] = frozenset(_SAVE_DATA_ORDER)
+
+
+def _render_data_toml(
+    data: dict[tuple[str, int], dict[str, Any]],
+    existing: dict[str, Any] | None,
+) -> str | None:
+    """Fast format-2 TOML renderer for scalar-only data rows; None falls back to tomlkit."""
+    import json
+
+    dumps = json.dumps
+    index = build_metadata_key_index(existing) if existing is not None else None
+    lines: list[str] = ["format = 2\n"]
+    append = lines.append
+    order = _SAVE_DATA_ORDER
+    order_set = _SAVE_DATA_ORDER_SET
+    for module, va_int in sorted(data):
+        entry = data[module, va_int]
+        if not entry:
+            continue
+        key = (
+            resolve_metadata_key(existing, module, va_int, index=index)
+            if existing is not None
+            else qualified_key(module, va_int)
+        )
+        append(f"\n[{dumps(key, ensure_ascii=False)}]\n")
+        for field in order:
+            if field in entry:
+                val = entry[field]
+                t = type(val)
+                if t is str:
+                    append(f"{field} = {dumps(val, ensure_ascii=False)}\n")
+                elif t is int:
+                    append(f"{field} = {val}\n")
+                elif t is bool:
+                    append(f"{field} = {'true' if val else 'false'}\n")
+                else:
+                    return None
+        for field, val in entry.items():
+            if field in order_set:
+                continue
+            t = type(val)
+            if t is str:
+                append(f"{field} = {dumps(val, ensure_ascii=False)}\n")
+            elif t is int:
+                append(f"{field} = {val}\n")
+            elif t is bool:
+                append(f"{field} = {'true' if val else 'false'}\n")
+            else:
+                return None
+    return "".join(lines)
+
+
 def save_data_metadata(
     directory: Path, rows: dict[tuple[str, int], dict[str, Any]], *, expected_hash: str | None
 ) -> None:
@@ -1286,6 +1364,7 @@ def save_data_metadata(
     """
 
     from rebrew.metadata.document import build_metadata_doc
+    from rebrew.metadata.storage import TomlStore
 
     validated = {
         key: {field: validate_data_field(field, value) for field, value in row.items()}
@@ -1293,14 +1372,25 @@ def save_data_metadata(
     }
     path = directory / DATA_METADATA_FILENAME
     with metadata_write_lock(directory, DATA_METADATA_FILENAME):
-        existing = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
-        doc = build_metadata_doc(
-            validated,
-            ("file", "name", "kind", "type", "size", "section", "status"),
-            existing=existing,
-        )
-        current = metadata_store(path).digest()
+        store = metadata_store(path)
+        current = store.digest()
         if current != expected_hash:
             raise ValueError(f"{path} changed since its rows were reviewed")
-        metadata_store(path).write(doc, "metadata")
+        existing = (
+            load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
+            if current is not None
+            else None
+        )
+        if type(store) is TomlStore:
+            rendered = _render_data_toml(validated, existing)
+            if rendered is not None:
+                store.write_text(rendered, "metadata")
+                invalidate_data_cache_for(path)
+                return
+        doc = build_metadata_doc(
+            validated,
+            _SAVE_DATA_ORDER,
+            existing=existing,
+        )
+        store.write(doc, "metadata")
         invalidate_data_cache_for(path)
