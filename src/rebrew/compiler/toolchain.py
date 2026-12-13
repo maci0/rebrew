@@ -1022,14 +1022,46 @@ def unshare_image_id(image: str) -> str:
     reaches the next compile, and its answer is recorded. When the runtime
     cannot answer (Docker stopped or absent), a tag whose admitted image is
     already exported to the unshare cache is answered from that record.
+    Inside :func:`batch_image_admission` or a live :data:`SESSIONS_ENV`
+    session, each tag is admitted once and reused without per-file
+    ``docker image inspect`` subprocesses.
     """
-    from rebrew.compiler.unshare import record_image_tag, recorded_image_id
+    from rebrew.compiler.unshare import (
+        SESSIONS_ENV,
+        admit_image_in_session,
+        record_image_tag,
+        recorded_image_id,
+    )
+
+    batch_map = _BATCH_ADMITTED_DIGESTS.get()
+    batch_key = ("unshare", image)
+    if batch_map is not None:
+        with _DOCKER_MEMO_LOCK:
+            batch_hit = batch_map.get(batch_key)
+        if batch_hit:
+            valid = image_content_id(batch_hit)
+            if valid:
+                return valid
+
+    address = os.environ.get(SESSIONS_ENV, "")
+    if address:
+        session_digest = admit_image_in_session(address, image)
+        if session_digest:
+            valid = image_content_id(session_digest)
+            if valid:
+                if batch_map is not None:
+                    with _DOCKER_MEMO_LOCK:
+                        batch_map.setdefault(batch_key, valid)
+                return valid
 
     digest = cached_image_digest(image, refresh=True)
     if not digest:
         return recorded_image_id(image)
     if recorded_image_id(image) != digest:
         record_image_tag(image, digest)
+    if batch_map is not None:
+        with _DOCKER_MEMO_LOCK:
+            batch_map.setdefault(batch_key, digest)
     return digest
 
 

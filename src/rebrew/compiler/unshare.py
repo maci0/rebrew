@@ -29,7 +29,6 @@ lazy import tarfile
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Generator
-lazy from dataclasses import asdict
 lazy from typing import Any
 
 lazy import msgspec
@@ -53,6 +52,7 @@ lazy from rebrew.utils import (
 __all__ = [
     "SESSIONS_ENV",
     "UnshareError",
+    "admit_image_in_session",
     "backend_identity",
     "forget_image_tag",
     "in_warm_session_scope",
@@ -1217,12 +1217,60 @@ def _universal_newlines(data: bytes) -> str:
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def admit_image_in_session(address: str, image: str) -> str | None:
+    """Ask a running :func:`serve_sessions` daemon for *image*'s admitted id.
+
+    The daemon runs ``unshare_image_id(image)`` once per tag and caches the
+    admitted ``sha256:...`` digest for the session lifetime, eliminating a
+    ~45 ms ``docker image inspect`` subprocess on every CMake/Ninja compile.
+    Returns ``None`` when no server answers or *image* cannot be admitted.
+    """
+    if not address or not image:
+        return None
+    message = msgspec.json.encode({"admit_image": image})
+    if len(message) > _SESSION_REQUEST_MAX:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+            connection.settimeout(_SESSION_RECEIVE_TIMEOUT_S)
+            with _short_path(address) as path:
+                connection.connect(path)
+            connection.send(message)
+            answer = connection.recv(_SESSION_ANSWER_MAX)
+    except OSError, TimeoutError:
+        return None
+    try:
+        reply = msgspec.json.decode(answer) if answer else {}
+    except ValueError:
+        return None
+    if isinstance(reply, dict):
+        digest = reply.get("image_id")
+        if isinstance(digest, str) and _admitted(digest):
+            return digest
+    return None
+
+
 def _run_in_session(
     address: str, request: _SessionRequest
 ) -> subprocess.CompletedProcess[str] | None:
     """Run *request* in a warm sandbox; ``None`` when no server listens at *address*."""
     log = logging.getLogger(__name__)
-    message = msgspec.json.encode(asdict(request))
+    key = request.key
+    message = msgspec.json.encode(
+        {
+            "key": {
+                "image_id": key.image_id,
+                "session": key.session,
+                "workdir": key.workdir,
+                "mounts": key.mounts,
+                "env": key.env,
+            },
+            "entrypoint": request.entrypoint,
+            "args": request.args,
+            "cwd": request.cwd,
+            "timeout": request.timeout,
+        }
+    )
     if len(message) > _SESSION_REQUEST_MAX:
         log.warning("warm session request is %d bytes; running in a fresh sandbox", len(message))
         return None
@@ -1244,12 +1292,12 @@ def _run_in_session(
             ) from exc
         except OSError as exc:
             raise UnshareError(f"warm session server {address} failed: {exc}") from exc
-        with (
-            _memfd_file("rebrew-stdout") as out,
-            _memfd_file("rebrew-stderr") as err,
-        ):
+        out_fd = os.memfd_create("rebrew-stdout", os.MFD_CLOEXEC)
+        err_fd = -1
+        try:
+            err_fd = os.memfd_create("rebrew-stderr", os.MFD_CLOEXEC)
             try:
-                socket.send_fds(connection, [message], [out.fileno(), err.fileno()])
+                socket.send_fds(connection, [message], [out_fd, err_fd])
                 answer = connection.recv(_SESSION_ANSWER_MAX)
             except TimeoutError as exc:
                 raise UnshareError(
@@ -1266,9 +1314,12 @@ def _run_in_session(
                 raise UnshareError(reply["error"])
             if not isinstance(reply, dict) or type(reply.get("returncode")) is not int:
                 raise UnshareError(f"warm session server {address} closed without an answer")
-            out.seek(0)
-            err.seek(0)
-            stdout, stderr = _universal_newlines(out.read()), _universal_newlines(err.read())
+            stdout = _universal_newlines(_read_all_fd(out_fd))
+            stderr = _universal_newlines(_read_all_fd(err_fd))
+        finally:
+            os.close(out_fd)
+            if err_fd >= 0:
+                os.close(err_fd)
     return subprocess.CompletedProcess([address], reply["returncode"], stdout, stderr)
 
 
@@ -1486,6 +1537,23 @@ class _SessionWorker:
                 )
 
 
+def _admit_tag_locally(image: str) -> str:
+    """Resolve *image* once against the container runtime, falling back to recorded export."""
+    runtime = container_runtime()
+    try:
+        inspected = _command(
+            [runtime, "image", "inspect", "--format", "{{.Id}}", image], timeout=15
+        )
+        digest = inspected.stdout.strip() if inspected.returncode == 0 else ""
+    except UnshareError:
+        digest = ""
+    if not _admitted(digest):
+        return recorded_image_id(image)
+    if recorded_image_id(image) != digest:
+        record_image_tag(image, digest)
+    return digest
+
+
 class _SessionPool:
     """At most *limit* warm sandboxes, each running one request at a time."""
 
@@ -1496,6 +1564,22 @@ class _SessionPool:
         self._starting = 0
         self._closed = False
         self._changed = threading.Condition()
+        self._admitted_images: dict[str, str] = {}
+
+    def admit_image(self, image: str) -> str:
+        """Admit *image* once per warm-session daemon and reuse the digest."""
+        with self._changed:
+            if self._closed:
+                raise UnshareError("warm sessions are shutting down")
+            cached = self._admitted_images.get(image)
+            if cached:
+                return cached
+        digest = _admit_tag_locally(image)
+        if _admitted(digest):
+            with self._changed:
+                if not self._closed:
+                    self._admitted_images.setdefault(image, digest)
+        return digest
 
     def acquire(self, key: _SessionKey, deadline: float) -> _SessionWorker:
         """An idle sandbox for *key*, else a new one; at the limit, the least recently used idle one makes room."""
@@ -1609,27 +1693,44 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
             message, fds, flags, _ = socket.recv_fds(
                 connection, _SESSION_REQUEST_MAX, 2, socket.MSG_CMSG_CLOEXEC
             )
-            if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or len(fds) != 2:
+            if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
                 raise UnshareError("malformed warm session request")
-            request = _decode_request(message)
-            deadline = time.monotonic() + request.timeout
-            # Bound the whole answer path (acquire may evict/stop or prepare
-            # a sandbox with no deadline check) by the client's own answer
-            # window, not just the receive above: the socket stays timed
-            # (never reset to None), and the reply send below inherits the
-            # remaining budget. A client that already gave up is answered
-            # into a closed socket and the send fails fast instead of
-            # pinning this thread.
-            connection.settimeout(
-                max(deadline - time.monotonic(), 0.0) + _SESSION_ANSWER_DEADLINE_GRACE_S
-            )
-            worker = pool.acquire(request.key, deadline)
-            status = _SIGNALLED_STATUS
-            try:
-                status = worker.run(request, fds, deadline)
-            finally:
-                pool.release(worker, reusable=status < _SIGNALLED_STATUS)
-            answer = {"returncode": status}
+            if len(fds) == 0:
+                try:
+                    raw = msgspec.json.decode(message) if message else None
+                except ValueError:
+                    raw = None
+                if (
+                    isinstance(raw, dict)
+                    and len(raw) == 1
+                    and isinstance(raw.get("admit_image"), str)
+                    and raw["admit_image"]
+                ):
+                    answer = {"image_id": pool.admit_image(raw["admit_image"])}
+                else:
+                    raise UnshareError("malformed warm session request")
+            elif len(fds) != 2:
+                raise UnshareError("malformed warm session request")
+            else:
+                request = _decode_request(message)
+                deadline = time.monotonic() + request.timeout
+                # Bound the whole answer path (acquire may evict/stop or prepare
+                # a sandbox with no deadline check) by the client's own answer
+                # window, not just the receive above: the socket stays timed
+                # (never reset to None), and the reply send below inherits the
+                # remaining budget. A client that already gave up is answered
+                # into a closed socket and the send fails fast instead of
+                # pinning this thread.
+                connection.settimeout(
+                    max(deadline - time.monotonic(), 0.0) + _SESSION_ANSWER_DEADLINE_GRACE_S
+                )
+                worker = pool.acquire(request.key, deadline)
+                status = _SIGNALLED_STATUS
+                try:
+                    status = worker.run(request, fds, deadline)
+                finally:
+                    pool.release(worker, reusable=status < _SIGNALLED_STATUS)
+                answer = {"returncode": status}
         except UnshareError as exc:
             answer = {"error": str(exc)}
         except Exception as exc:
