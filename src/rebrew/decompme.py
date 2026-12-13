@@ -208,10 +208,12 @@ def extract_function_text(text: str, name: str) -> str | None:
         if len(defs) != 1:
             return None
         idx = 0
+    if idx == 0 and len(defs) == 1:
+        return text if text.strip() else None
     lines = split_source_lines(text, keepends=True)
     start = defs[idx][1]  # 1-based line of the selected definition
     end = defs[idx + 1][1] if idx + 1 < len(defs) else len(lines) + 1
-    chunk = "".join(lines[: defs[0][1] - 1] + lines[start - 1 : end - 1])
+    chunk = "".join(lines[: defs[0][1] - 1]) + "".join(lines[start - 1 : end - 1])
     return chunk if chunk.strip() else None
 
 
@@ -599,6 +601,12 @@ def upload_scratch(
         kw["timeout"] = _http_timeout(timeout)
         kw["trust_env"] = False
     url = f"{api}/api/scratch"
+    stream_fn = getattr(client, "stream", None) if client is not None else None
+    if not callable(stream_fn):
+        stream_fn = None
+    if retries == 0:
+        return _post_scratch(post_fn, url, payload, kw, stream_fn)
+
     attempts = retries + 1
     nap = sleep if sleep is not None else time.sleep
 
@@ -632,9 +640,6 @@ def upload_scratch(
         sleep=nap,
         reraise=True,
     )
-    stream_fn = getattr(client, "stream", None) if client is not None else None
-    if not callable(stream_fn):
-        stream_fn = None
     return retrying(_post_scratch, post_fn, url, payload, kw, stream_fn)
 
 
@@ -689,21 +694,31 @@ def scratch_digest(payload: dict[str, Any], api: str) -> str:
     idempotency check.
     """
     h = hashlib.sha256()
-    h.update(api.encode("utf-8", errors="surrogateescape"))
-    for key in sorted(payload.get("data", {})):
-        h.update(str(key).encode("utf-8", errors="surrogateescape"))
-        h.update(b"\0")
-        h.update(str(payload["data"][key]).encode("utf-8", errors="surrogateescape"))
-        h.update(b"\0")
-    for key in sorted(payload.get("files", {})):
-        entry = payload["files"][key]
-        filename, blob = entry[0], entry[1]
-        h.update(str(key).encode("utf-8", errors="surrogateescape"))
-        h.update(b"\0")
-        h.update(str(filename).encode("utf-8", errors="surrogateescape"))
-        h.update(b"\0")
-        h.update(blob if isinstance(blob, bytes) else bytes(blob))
-        h.update(b"\0")
+    update = h.update
+    update(api.encode("utf-8", errors="surrogateescape"))
+    data_map = payload.get("data")
+    if data_map:
+        for key in sorted(data_map):
+            val = data_map[key]
+            key_s = key if isinstance(key, str) else str(key)
+            val_s = val if isinstance(val, str) else str(val)
+            update(key_s.encode("utf-8", errors="surrogateescape"))
+            update(b"\0")
+            update(val_s.encode("utf-8", errors="surrogateescape"))
+            update(b"\0")
+    files_map = payload.get("files")
+    if files_map:
+        for key in sorted(files_map):
+            entry = files_map[key]
+            filename, blob = entry[0], entry[1]
+            key_s = key if isinstance(key, str) else str(key)
+            fn_s = filename if isinstance(filename, str) else str(filename)
+            update(key_s.encode("utf-8", errors="surrogateescape"))
+            update(b"\0")
+            update(fn_s.encode("utf-8", errors="surrogateescape"))
+            update(b"\0")
+            update(blob if isinstance(blob, bytes) else bytes(blob))
+            update(b"\0")
     return h.hexdigest()
 
 
@@ -718,8 +733,9 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
     cache of remote state, and a corrupt one must degrade to a plain upload
     rather than fail the command.
     """
+    path = _uploads_path(root)
     try:
-        raw = _uploads_path(root).read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:
@@ -729,7 +745,7 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
         log.warning(
             "decomp.me upload ledger %s is unreadable (%s); ignoring it — "
             "the next upload will create a duplicate scratch",
-            _uploads_path(root),
+            path,
             exc,
         )
         return {}
@@ -739,23 +755,27 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
         log.warning(
             "decomp.me upload ledger %s is corrupt (%s); ignoring it — "
             "the next upload will create a duplicate scratch",
-            _uploads_path(root),
+            path,
             exc,
         )
         return {}
     if not isinstance(data, dict):
         return {}
+    slug_match = _SCRATCH_ID_RE.fullmatch
+    token_match = _CLAIM_TOKEN_RE.fullmatch
     entries: dict[str, dict[str, str]] = {}
     for digest, entry in data.items():
         if not isinstance(digest, str) or not isinstance(entry, dict):
             continue
-        if not isinstance(entry.get("slug"), str) or not isinstance(entry.get("claim_token"), str):
+        slug = entry.get("slug")
+        token = entry.get("claim_token")
+        if not (isinstance(slug, str) and isinstance(token, str)):
             continue
         # Same filter the network path applies: a tampered ledger must not put
         # arbitrary text into the printed claim URL.
-        if not all(pattern.fullmatch(str(entry[key])) for key, pattern in _REPLY_ID_RES.items()):
+        if slug_match(slug) is None or token_match(token) is None:
             continue
-        entries[digest] = {k: str(v) for k, v in entry.items()}
+        entries[digest] = {k: v if isinstance(v, str) else str(v) for k, v in entry.items()}
     return entries
 
 
@@ -818,43 +838,35 @@ def record_upload(
     """
     path = _uploads_path(root)
     now = _uploads_now(now)
+    now_f = _parse_now(now)
     try:
         with _uploads_transaction(root):
             entries = read_uploads(root)
             existing = entries.get(digest)
             # Naturally idempotent: a repeat record for the same digest/api
-            # with the same slug/token leaves the ledger byte-identical
-            # (no at churn, no overwrite). A different slug/token for the
-            # same digest would orphan the first claim token, so keep the
-            # first entry unless it has expired.
+            # leaves the ledger byte-identical (no at churn, no overwrite), and
+            # a different slug/token for the same digest would orphan the first
+            # claim token, so keep the first entry unless it has expired.
             if (
                 existing is not None
                 and existing.get("api") == api
-                and existing.get("slug") == slug
-                and existing.get("claim_token") == claim_token
-                and _is_recent(existing, now)
+                and now_f is not None
+                and _entry_recent_at(existing, now_f) is not None
             ):
                 return
-            if existing is not None and _is_recent(existing, now) and existing.get("api") == api:
-                return
             entries[digest] = {"slug": slug, "claim_token": claim_token, "api": api, "at": str(now)}
-            fresh = {k: v for k, v in entries.items() if _is_recent(v, now)}
-            if len(fresh) > _UPLOADS_MAX_ENTRIES:
-
-                def _at_key(kv: tuple[str, dict[str, str]]) -> float:
-                    raw = kv[1].get("at", 0)
-                    if isinstance(raw, bool):
-                        return float("-inf")
-                    try:
-                        stamp = float(raw or 0)
-                    except TypeError, ValueError, OverflowError:
-                        # A corrupt ledger int past float range (10**1000)
-                        # must not abort eviction: treat it as oldest.
-                        return float("-inf")
-                    return stamp if math.isfinite(stamp) else float("-inf")
-
-                ordered = sorted(fresh.items(), key=_at_key)
-                fresh = dict(ordered[-_UPLOADS_MAX_ENTRIES:])
+            if now_f is None:
+                fresh: dict[str, dict[str, str]] = {}
+            else:
+                fresh_scored: list[tuple[float, str, dict[str, str]]] = []
+                for k, v in entries.items():
+                    at = _entry_recent_at(v, now_f)
+                    if at is not None:
+                        fresh_scored.append((at, k, v))
+                if len(fresh_scored) > _UPLOADS_MAX_ENTRIES:
+                    fresh_scored.sort(key=lambda item: item[0])
+                    fresh_scored = fresh_scored[-_UPLOADS_MAX_ENTRIES:]
+                fresh = {k: v for _at, k, v in fresh_scored}
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(
                 path,
@@ -871,41 +883,50 @@ def record_upload(
 _UPLOADS_CLOCK_SKEW_TOLERANCE_S = 24 * 3600.0
 
 
-def _is_recent(entry: dict[str, str], now: float) -> bool:
+def _parse_now(now: float) -> float | None:
+    """Validate and convert *now* to a finite float, or None when unusable."""
+    # ``isfinite`` coerces a bare int to float, so a ``now`` past float
+    # range (``10**400``) raises OverflowError like a corrupt ``at``,
+    # aborting the retention filter instead of reading expired.
+    if isinstance(now, bool) or not isinstance(now, (int, float)):
+        return None
+    if isinstance(now, float) and not math.isfinite(now):
+        return None
+    try:
+        return float(now)
+    except OverflowError:
+        return None
+
+
+def _entry_recent_at(entry: dict[str, str], now_f: float) -> float | None:
+    """Return *entry*'s parsed timestamp when it is within retention of *now_f*, else None."""
     raw_at = entry.get("at", 0)
     # bool is a float() success (True -> 1.0) and would age a stamp to the
     # epoch; non-numeric containers raise TypeError, not ValueError.
     # OverflowError: a corrupt ledger int past float range must not abort
     # retention filtering (``float(10**1000)``).
     if isinstance(raw_at, bool):
-        return False
+        return None
     try:
         at = float(raw_at or 0)
     except TypeError, ValueError, OverflowError:
-        return False
-    # ``isfinite`` coerces a bare int to float, so a ``now`` past float
-    # range (``10**400``) raises OverflowError like the corrupt ``at``
-    # above, aborting the retention filter instead of reading expired.
-    # Compare in the input type first: any ``now`` past float range is
-    # either an age past retention (positive) or a far-future stamp
-    # beyond tolerance (negative), so neither reads recent.
-    if isinstance(now, bool) or not isinstance(now, (int, float)):
-        return False
-    if isinstance(now, float) and not math.isfinite(now):
-        return False
+        return None
     if not math.isfinite(at):
-        return False
-    try:
-        now_f = float(now)
-    except OverflowError:
-        return False
+        return None
     age = now_f - at
     # A backward NTP/manual step makes age negative; treat a future stamp as
     # newly recorded (within tolerance) instead of expiring the scratch forever.
     # Beyond tolerance the stamp is implausible (corrupt/tampered) and not reused.
     if age < 0.0:
         age = 0.0 if -age <= _UPLOADS_CLOCK_SKEW_TOLERANCE_S else age
-    return 0.0 <= age < _UPLOADS_RETENTION_SECONDS
+    return at if 0.0 <= age < _UPLOADS_RETENTION_SECONDS else None
+
+
+def _is_recent(entry: dict[str, str], now: float) -> bool:
+    now_f = _parse_now(now)
+    if now_f is None:
+        return False
+    return _entry_recent_at(entry, now_f) is not None
 
 
 def verify_compiler(
@@ -1038,13 +1059,7 @@ def _verify_compiler_with_span(
 
 def _check_registry_payload(compiler: str, data: Any) -> None:
     """The registry payload tail of :func:`verify_compiler` (warn or raise)."""
-    if not isinstance(data, dict) or not isinstance(data.get("compilers"), dict):
-        console.print(
-            "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
-            "list — skipping compiler check"
-        )
-        return
-    compilers = data["compilers"]
+    compilers = data.get("compilers") if isinstance(data, dict) else None
     if not isinstance(compilers, dict):
         console.print(
             "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
@@ -1230,8 +1245,13 @@ def main(
     flags_str = cflags or ""
 
     context_text = _build_context(cfg, context, no_context)
+    context_utf8 = (
+        context_text.encode("utf-8")
+        if show_context or expect_context_sha256 is not None or dry_run
+        else b""
+    )
     context_sha256 = (
-        hashlib.sha256(context_text.encode("utf-8")).hexdigest()
+        hashlib.sha256(context_utf8).hexdigest()
         if show_context or expect_context_sha256 is not None
         else ""
     )
@@ -1268,7 +1288,7 @@ def main(
                     **(
                         {"context": context_text, "context_sha256": context_sha256}
                         if show_context
-                        else {"context_bytes": len(context_text.encode("utf-8"))}
+                        else {"context_bytes": len(context_utf8)}
                     ),
                     "source_file": str(source_path),
                     "va": f"0x{ann_va:08x}",
@@ -1281,7 +1301,7 @@ def main(
         console.print(f"  platform:    {platform}")
         console.print(f"  flags:       {untrusted_text(flags_str) or '(none)'}")
         console.print(f"  function:    {untrusted_text(symbol)} @ 0x{ann_va:08x} ({size_val}B)")
-        console.print(f"  context:     {len(context_text.encode('utf-8'))} bytes")
+        console.print(f"  context:     {len(context_utf8)} bytes")
         console.print(f"  target_obj:  {len(payload['files']['target_obj'][1])} bytes (COFF)")
         return
 

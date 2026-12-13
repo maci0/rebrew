@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 lazy import hashlib
 lazy import json
+lazy import os
 lazy import re
 lazy import shutil
 lazy import subprocess
@@ -97,29 +98,77 @@ app = typer.Typer(
 )
 
 
-_AGENTS_MD_TEMPLATE = Path(__file__).parent / "AGENTS.md.template"
+_DEFAULT_AGENTS_MD_TEMPLATE = Path(__file__).parent / "AGENTS.md.template"
+_AGENTS_MD_TEMPLATE = _DEFAULT_AGENTS_MD_TEMPLATE
 _NON_SLUG_RE = re.compile(r"[^a-z0-9_]+")
 _MSVC_PROFILE_RE = re.compile(r"msvc-(ppc-)?(\d+)\.")
 
 # Everything from this line to the end of AGENTS.md belongs to the project:
 # a refresh renders the template above it and keeps the rest verbatim.
 AGENTS_PROJECT_MARKER = "<!-- rebrew: project rules below, kept by --refresh-agents -->"
+_AGENTS_PROJECT_MARKER_LEN = len(AGENTS_PROJECT_MARKER)
 
 
 def _agents_project_tail(path: Path) -> str:
     """Return the project-owned tail of an existing AGENTS.md, marker included."""
-    if not path.is_file():
+    try:
+        text = path.read_text(encoding="utf-8-sig", newline="")
+    except OSError:
         return ""
-    text = path.read_text(encoding="utf-8-sig", newline="")
-    lines = text.splitlines(keepends=True)
-    for i, line in enumerate(lines):
-        if line.rstrip("\r\n") == AGENTS_PROJECT_MARKER:
-            return "".join(lines[i:])
-    return ""
+    pos = 0
+    text_len = len(text)
+    while True:
+        idx = text.find(AGENTS_PROJECT_MARKER, pos)
+        if idx == -1:
+            return ""
+        end = idx + _AGENTS_PROJECT_MARKER_LEN
+        at_start = idx == 0 or text[idx - 1] in "\r\n"
+        at_end = end == text_len or text[end] in "\r\n"
+        if at_start and at_end:
+            return text[idx:]
+        pos = idx + 1
 
 
 _AGENT_SKILLS_SRC = Path(__file__).parent / "agent-skills"
-_PRINCIPLES_SRC = Path(__file__).parent / "PRINCIPLES.md"
+_DEFAULT_PRINCIPLES_SRC = Path(__file__).parent / "PRINCIPLES.md"
+_PRINCIPLES_SRC = _DEFAULT_PRINCIPLES_SRC
+
+_PACKAGED_TEXT_CACHE_LOCK = threading.Lock()
+_AGENTS_MD_TEMPLATE_CACHE: str | None = None
+_PRINCIPLES_BYTES_CACHE: bytes | None = None
+
+
+def _read_agents_md_template() -> str:
+    """Read ``AGENTS.md.template``, memoizing the default packaged path."""
+    global _AGENTS_MD_TEMPLATE_CACHE
+    if _AGENTS_MD_TEMPLATE != _DEFAULT_AGENTS_MD_TEMPLATE:
+        return _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
+    with _PACKAGED_TEXT_CACHE_LOCK:
+        cached = _AGENTS_MD_TEMPLATE_CACHE
+        if cached is not None:
+            return cached
+    text = _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
+    with _PACKAGED_TEXT_CACHE_LOCK:
+        if _AGENTS_MD_TEMPLATE_CACHE is None:
+            _AGENTS_MD_TEMPLATE_CACHE = text
+        return _AGENTS_MD_TEMPLATE_CACHE
+
+
+def _read_principles_bytes() -> bytes:
+    """Read packaged ``PRINCIPLES.md``, memoizing the default packaged path."""
+    global _PRINCIPLES_BYTES_CACHE
+    src = _require_packaged_asset(_PRINCIPLES_SRC)
+    if src != _DEFAULT_PRINCIPLES_SRC:
+        return src.read_bytes()
+    with _PACKAGED_TEXT_CACHE_LOCK:
+        cached = _PRINCIPLES_BYTES_CACHE
+        if cached is not None:
+            return cached
+    data = src.read_bytes()
+    with _PACKAGED_TEXT_CACHE_LOCK:
+        if _PRINCIPLES_BYTES_CACHE is None:
+            _PRINCIPLES_BYTES_CACHE = data
+        return _PRINCIPLES_BYTES_CACHE
 
 
 def _require_packaged_asset(path: Path) -> Path:
@@ -191,10 +240,14 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     """
     defaults = profile_defaults()
     profile_arch = defaults.get(profile, {}).get("arch", "")
-    if not profile_arch:
+    if not profile_arch or not arch:
         return
-    _bitness_16 = {name for name, cfg in defaults.items() if cfg.get("arch") == "x86_16"}
-    if arch == "x86_16" and profile not in _bitness_16:
+    is_16_arch = arch == "x86_16"
+    is_16_profile = profile_arch == "x86_16"
+    if is_16_arch == is_16_profile:
+        return
+    if is_16_arch:
+        _bitness_16 = {name for name, cfg in defaults.items() if cfg.get("arch") == "x86_16"}
         msg = (
             f"detected a 16-bit binary ({binary_format}/{arch}) but profile "
             f"'{profile}' is a 32-bit compiler — switch to --toolchain "
@@ -203,7 +256,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
         )
         # Console is stderr, the --json stdout payload stays pure JSON.
         console.print(f"[yellow]warning:[/yellow] {msg}")
-    elif arch and arch != "x86_16" and profile in _bitness_16:
+    else:
         msg = (
             f"profile '{profile}' is a 16-bit compiler but the binary is "
             f"{binary_format}/{arch} — use a 32-bit profile (e.g. msvc-6.0)"
@@ -264,21 +317,38 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
         logger.warning("cannot resolve skill tree root %s: %s; no skill files read", root, exc)
         return []
     found: list[Path] = []
-    for src in sorted(root.rglob("*")):
-        # Skip the symlink inode itself; is_file() follows and would leak.
-        if src.is_symlink() or not src.is_file():
-            continue
+    # Recursive scandir skipping symlinked directories and symlinked files
+    # avoids descending into external trees and uses d_type without extra
+    # stat/resolve syscalls per entry.
+    stack: list[Path] = [root]
+    while stack:
+        current = stack.pop()
         try:
-            if not src.resolve().is_relative_to(root_resolved):
-                continue
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            src = Path(entry.path)
+                            if not src.resolve().is_relative_to(root_resolved):
+                                continue
+                            found.append(src)
+                    except OSError as exc:
+                        logger.warning(
+                            "skipping unreadable skill file %s: %s; skill install will be incomplete",
+                            entry.path,
+                            exc,
+                        )
         except OSError as exc:
             logger.warning(
                 "skipping unreadable skill file %s: %s; skill install will be incomplete",
-                src,
+                current,
                 exc,
             )
-            continue
-        found.append(src)
+    found.sort()
     return found
 
 
@@ -288,15 +358,17 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
 #: without a restart. Locked because lint may check targets concurrently.
 _PACKAGED_SKILL_CACHE_LOCK = threading.Lock()
 _PACKAGED_SKILL_CACHE: dict[str, bytes] | None = None
+_PACKAGED_SKILL_MARKER_KEYS: frozenset[str] = frozenset()
+_TARGET_MARKER = b"<target>"
 
 
-def _packaged_skill_files() -> dict[str, bytes]:
-    """Packaged skill bytes by relative path, memoized for this process."""
-    global _PACKAGED_SKILL_CACHE
+def _packaged_skill_snapshot() -> tuple[dict[str, bytes], frozenset[str]]:
+    """Return ``(packaged_bytes, marker_keys)`` memoized for this process."""
+    global _PACKAGED_SKILL_CACHE, _PACKAGED_SKILL_MARKER_KEYS
     with _PACKAGED_SKILL_CACHE_LOCK:
         cached = _PACKAGED_SKILL_CACHE
         if cached is not None:
-            return dict(cached)
+            return cached, _PACKAGED_SKILL_MARKER_KEYS
     # Build outside the lock: the tree is ~244K across dozens of files, and
     # holding ``_PACKAGED_SKILL_CACHE_LOCK`` across those reads starved
     # concurrent lint scaffold checks that share this memo (same shape as
@@ -305,10 +377,20 @@ def _packaged_skill_files() -> dict[str, bytes]:
         src.relative_to(_AGENT_SKILLS_SRC).as_posix(): src.read_bytes()
         for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC))
     }
+    marker_keys = frozenset(
+        rel for rel, data in built.items() if rel.endswith(".md") and _TARGET_MARKER in data
+    )
     with _PACKAGED_SKILL_CACHE_LOCK:
         if _PACKAGED_SKILL_CACHE is None:
             _PACKAGED_SKILL_CACHE = built
-        return dict(_PACKAGED_SKILL_CACHE)
+            _PACKAGED_SKILL_MARKER_KEYS = marker_keys
+        return _PACKAGED_SKILL_CACHE, _PACKAGED_SKILL_MARKER_KEYS
+
+
+def _packaged_skill_files() -> dict[str, bytes]:
+    """Packaged skill bytes by relative path, memoized for this process."""
+    cached, _ = _packaged_skill_snapshot()
+    return dict(cached)
 
 
 def agent_skill_files(target_name: str) -> dict[str, bytes]:
@@ -323,37 +405,52 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
     packaged one, the same overlay semantics ``rebrew skills list`` serves),
     then the ``<target>`` substitution over ``.md`` files.  One source of truth
     for the initial copy and a later refresh/check."""
-    files: dict[str, bytes] = _packaged_skill_files()
+    packaged, marker_keys = _packaged_skill_snapshot()
+    replacement = target_name.encode("utf-8")
 
     from rebrew.skills import parse_frontmatter, read_skill_md, safe_skill_name, user_skills_dir
 
     user_skills = user_skills_dir()
-    if user_skills is not None and user_skills.is_dir():
-        for skill_dir in sorted(user_skills.iterdir()):
-            # Even with a sanitized output name, rglob could follow a symlinked
-            # skill directory into an arbitrary host tree.
-            if skill_dir.is_symlink() or not skill_dir.is_dir():
-                continue
-            skill_md = skill_dir / "SKILL.md"
-            if skill_md.is_symlink() or not skill_md.is_file():
-                continue
-            # Merge by canonical name (frontmatter or dir name, as in
-            # `rebrew skills list`): a user "rebrew-workflow" replaces the
-            # packaged one.
-            fm = parse_frontmatter(read_skill_md(skill_md))
-            name = safe_skill_name(fm.get("name") or skill_dir.name)
-            if not name:
-                continue
-            for src in _iter_skill_tree_files(skill_dir):
-                rel = src.relative_to(skill_dir).as_posix()
-                if Path(rel).is_absolute() or ".." in Path(rel).parts:
-                    continue
-                files[f"{name}/{rel}"] = src.read_bytes()
+    if user_skills is None or not user_skills.is_dir():
+        if not marker_keys:
+            return dict(packaged)
+        return {
+            rel: data.replace(_TARGET_MARKER, replacement) if rel in marker_keys else data
+            for rel, data in packaged.items()
+        }
 
-    marker = b"<target>"
-    replacement = target_name.encode("utf-8")
+    files: dict[str, bytes] = dict(packaged)
+    overlay_keys: set[str] = set()
+    for skill_dir in sorted(user_skills.iterdir()):
+        # Even with a sanitized output name, rglob could follow a symlinked
+        # skill directory into an arbitrary host tree.
+        if skill_dir.is_symlink() or not skill_dir.is_dir():
+            continue
+        skill_md = skill_dir / "SKILL.md"
+        if skill_md.is_symlink() or not skill_md.is_file():
+            continue
+        # Merge by canonical name (frontmatter or dir name, as in
+        # `rebrew skills list`): a user "rebrew-workflow" replaces the
+        # packaged one.
+        fm = parse_frontmatter(read_skill_md(skill_md))
+        name = safe_skill_name(fm.get("name") or skill_dir.name)
+        if not name:
+            continue
+        for src in _iter_skill_tree_files(skill_dir):
+            rel = src.relative_to(skill_dir).as_posix()
+            if Path(rel).is_absolute() or ".." in Path(rel).parts:
+                continue
+            key = f"{name}/{rel}"
+            files[key] = src.read_bytes()
+            overlay_keys.add(key)
+
     return {
-        rel: data.replace(marker, replacement) if rel.endswith(".md") else data
+        rel: (
+            data.replace(_TARGET_MARKER, replacement)
+            if (rel in overlay_keys and rel.endswith(".md"))
+            or (rel not in overlay_keys and rel in marker_keys)
+            else data
+        )
         for rel, data in files.items()
     }
 
@@ -387,9 +484,14 @@ def _write_scaffold_manifest(cwd: Path, rendered: dict[str, bytes]) -> None:
         "version": 1,
         "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in sorted(rendered.items())},
     }
-    atomic_write_text(
-        cwd / _SCAFFOLD_MANIFEST, json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    )
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    manifest_path = cwd / _SCAFFOLD_MANIFEST
+    if manifest_path.is_file() and file_bytes_equal(manifest_path, text.encode("utf-8")):
+        return
+    atomic_write_text(manifest_path, text)
+
+
+_SKILLS_REL_ROOT = Path(".agents/skills")
 
 
 def _stale_scaffold_files(
@@ -413,7 +515,7 @@ def _stale_scaffold_files(
         path = cwd / rel
         if not resolved_path(path).is_relative_to(cwd_resolved):
             continue
-        if not rel_path.is_relative_to(Path(".agents/skills")):
+        if not rel_path.is_relative_to(_SKILLS_REL_ROOT):
             logger.warning("ignored non-skill scaffold manifest entry %r", rel)
             continue
         if not path.is_file():
@@ -508,12 +610,16 @@ def _copy_agent_skills(dest: Path, target_name: str, *, json_output: bool = Fals
 
     written = 0
     rendered: dict[str, bytes] = {}
+    created_dirs: set[Path] = set()
     # Same lock as ``_refresh_agents``: init skill install and a concurrent
     # refresh must not interleave write/prune/manifest on this tree.
     (dest / ".agents").mkdir(parents=True, exist_ok=True)
     with _SCAFFOLD_REFRESH_LOCK, file_lock(_scaffold_lock_path(dest)):
         for rel_path, out, data in planned:
-            out.parent.mkdir(parents=True, exist_ok=True)
+            parent = out.parent
+            if parent not in created_dirs:
+                parent.mkdir(parents=True, exist_ok=True)
+                created_dirs.add(parent)
             # Skip byte-equal files so reruns keep mtimes and report no false
             # regeneration. Atomic + durable: a crash must not truncate a skill
             # the manifest still claims.
@@ -1165,17 +1271,20 @@ def _refresh_agents(
     if tail:
         content = content.rstrip("\n") + "\n\n" + tail
     expected: dict[str, bytes] = {"AGENTS.md": content.encode("utf-8")}
-    expected["PRINCIPLES.md"] = _require_packaged_asset(_PRINCIPLES_SRC).read_bytes()
+    expected["PRINCIPLES.md"] = _read_principles_bytes()
     for rel, data_bytes in agent_skill_files(target_name).items():
         expected[f".agents/skills/{rel}"] = data_bytes
 
     project_root = resolved_path(cwd)
+    resolved_targets: dict[str, Path] = {}
     for rel in expected:
-        if not resolved_path(cwd / rel).is_relative_to(project_root):
+        resolved = resolved_path(cwd / rel)
+        if not resolved.is_relative_to(project_root):
             error_exit(
                 f"cannot refresh {rel}: destination resolves outside project {project_root}",
                 json_mode=json_output,
             )
+        resolved_targets[rel] = resolved
 
     if check or dry_run:
         manifest = _load_scaffold_manifest(cwd)
@@ -1211,15 +1320,19 @@ def _refresh_agents(
         manifest = _load_scaffold_manifest(cwd)
         stale = _stale_scaffold_files(cwd, expected, manifest)
         written = 0
+        created_dirs: set[Path] = set()
         for rel, data_bytes in expected.items():
             path = cwd / rel
             if path.is_file() and file_bytes_equal(path, data_bytes):
                 continue
-            path.parent.mkdir(parents=True, exist_ok=True)
+            parent = path.parent
+            if parent not in created_dirs:
+                parent.mkdir(parents=True, exist_ok=True)
+                created_dirs.add(parent)
             # Resolve first so an in-project symlink's target gets the bytes
             # (external links were refused above). The atomic, fsynced write means
             # a crash cannot truncate AGENTS.md/PRINCIPLES.md behind the manifest.
-            atomic_write_bytes(resolved_path(path), data_bytes)
+            atomic_write_bytes(resolved_targets[rel], data_bytes)
             written += 1
         kept = _prune_stale_scaffold(cwd, stale, owned_digests=manifest)
         rendered = {
@@ -1303,7 +1416,7 @@ def _render_agents_md(
         "6. rebrew test --all --json                    # recheck eligible files in the selected target\n"
         "```"
     )
-    template = _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
+    template = _read_agents_md_template()
     return template.format(
         quick_start=quick_start,
         project_name=project_name,

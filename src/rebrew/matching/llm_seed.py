@@ -87,6 +87,7 @@ import re
 import threading
 from dataclasses import dataclass
 lazy import contextlib
+lazy import hashlib
 lazy import json
 lazy import logging
 lazy import math
@@ -514,14 +515,32 @@ def _sanitize_full(source: str) -> str:
     """
     text = strip_bidi_format(source.replace("\x00", ""))
     # Strip chat template control tokens so an adversarial snippet cannot fake roles.
-    text = _CONTROL_TOKENS_RE.sub("", text)
+    if "<" in text or "[" in text:
+        text = _CONTROL_TOKENS_RE.sub("", text)
     # Collapse fence markers so they cannot terminate a surrounding ```c block.
     text = text.replace("```", "'''")
     # Neutralize delimiter keyword variants inside the data block.
-    text = _DELIM_KEYWORD_RE.sub("C_DATA", text)
+    if "c_source" in (text.lower() if text.isascii() else text.casefold()):
+        text = _DELIM_KEYWORD_RE.sub("C_DATA", text)
     # A bare role header is the line that ends the user turn.
-    text = _ROLE_HEADER_RE.sub("[C_DATA]", text)
-    return _ANGLE_RUN_RE.sub(lambda m: " ".join(m.group(0)), text)
+    if "[" in text:
+        text = _ROLE_HEADER_RE.sub("[C_DATA]", text)
+    if "<<<" in text or ">>>" in text:
+        text = _ANGLE_RUN_RE.sub(lambda m: " ".join(m.group(0)), text)
+    return text
+
+
+def _truncate_sanitized(text: str) -> str:
+    """Cap already-sanitized source at :data:`_MAX_SOURCE_CHARS`."""
+    # NFC-counted (within_char_limit): raw len() made the NFD spelling of
+    # a source at exactly the cap truncate where its NFC twin did not,
+    # changing the prompt (and its cache identity) by spelling alone.
+    if not within_char_limit(text, _MAX_SOURCE_CHARS):
+        return (
+            truncate_text(text, _MAX_SOURCE_CHARS)
+            + "\n/* ... truncated for LLM seed request ... */\n"
+        )
+    return text
 
 
 def _sanitize_source(source: str) -> str:
@@ -532,16 +551,7 @@ def _sanitize_source(source: str) -> str:
     same prompt — differing only in a neutralized fence or control token —
     on one key, as they bill the same prompt.
     """
-    text = _sanitize_full(source)
-    # NFC-counted (within_char_limit): raw len() made the NFD spelling of
-    # a source at exactly the cap truncate where its NFC twin did not,
-    # changing the prompt (and its cache identity) by spelling alone.
-    if not within_char_limit(text, _MAX_SOURCE_CHARS):
-        text = (
-            truncate_text(text, _MAX_SOURCE_CHARS)
-            + "\n/* ... truncated for LLM seed request ... */\n"
-        )
-    return text
+    return _truncate_sanitized(_sanitize_full(source))
 
 
 def _clamp_count(count: int) -> int:
@@ -556,7 +566,9 @@ def _clamp_count(count: int) -> int:
     return max(_MIN_COUNT, min(parsed, _MAX_COUNT))
 
 
-def chat_messages(source: str, count: int = _DEFAULT_COUNT) -> list[dict[str, str]]:
+def chat_messages(
+    source: str, count: int = _DEFAULT_COUNT, *, _sanitized: str | None = None
+) -> list[dict[str, str]]:
     """The exact ``messages`` array sent to the endpoint.
 
     One source of truth for the request body: ``_request`` posts it and
@@ -565,7 +577,7 @@ def chat_messages(source: str, count: int = _DEFAULT_COUNT) -> list[dict[str, st
     that reads as one user turn.
     """
     count = _clamp_count(count)
-    safe = _sanitize_source(source)
+    safe = _sanitized if _sanitized is not None else _sanitize_source(source)
     return [
         {"role": "system", "content": _SYSTEM_PROMPT.format(count=count)},
         {"role": "user", "content": _USER_PROMPT.format(source=safe)},
@@ -770,7 +782,7 @@ def _completion_token_cap(count: int) -> int:
     return min(_MAX_COMPLETION_TOKENS, max(_MIN_COMPLETION_TOKENS, count * _TOKENS_PER_SEED))
 
 
-def _request_token_ceiling(source: str, count: int) -> int:
+def _request_token_ceiling(source: str, count: int, *, sanitized: str | None = None) -> int:
     """Estimated token reservation for one seed request for *source*.
 
     The completion cap plus an estimate of the prompt, which is the exact
@@ -778,9 +790,8 @@ def _request_token_ceiling(source: str, count: int) -> int:
     truncated source.  Used both to decide whether another request fits in the
     remaining budget and to price a request whose ``usage`` never arrived.
     """
-    prompt_chars = len(_SYSTEM_PROMPT.format(count=count)) + len(
-        _USER_PROMPT.format(source=_sanitize_source(source))
-    )
+    safe = sanitized if sanitized is not None else _sanitize_source(source)
+    prompt_chars = len(_SYSTEM_PROMPT.format(count=count)) + len(_USER_PROMPT.format(source=safe))
     # Ceil: a partial token is billed, and flooring let cumulative billed
     # tokens exceed the configured budget.
     return -(-prompt_chars // _CHARS_PER_TOKEN) + _completion_token_cap(count)
@@ -912,6 +923,10 @@ _FENCE_TAGS = frozenset({"", "c", "c++", "cpp", "cc"})
 #: Word chars the language tag is spelled from, so ```c int f(void) {...}```
 #: reads the tag as ``c`` and the block as the code after it.
 _FENCE_TAG_RE = re.compile(r"[A-Za-z0-9_+#.]*")
+#: Token scanner for :func:`_find_fence_end` outside strings/comments.
+_FENCE_OUTSIDE_RE = re.compile(r"/\*|//|\"|'|```")
+_DQUOTE_SCAN_RE = re.compile(r'[\\"]')
+_SQUOTE_SCAN_RE = re.compile(r"[\\']")
 
 
 def _find_fence_end(text: str, start: int) -> int | None:
@@ -929,39 +944,39 @@ def _find_fence_end(text: str, start: int) -> int | None:
     """
     i = start
     end = len(text)
-    quote = ""  # active string/char literal delimiter, "" outside one
-    in_block_comment = False
+    search_outside = _FENCE_OUTSIDE_RE.search
     while i < end:
-        if in_block_comment:
-            if text.startswith("*/", i):
-                in_block_comment = False
-                i += 2
-            else:
-                i += 1
-            continue
-        if quote:
-            if text[i] == "\\":
-                i += 2
-            elif text[i] == quote:
-                quote = ""
-                i += 1
-            else:
-                i += 1
-            continue
-        pair = text[i : i + 2]
-        if pair == "/*":
-            in_block_comment = True
-            i += 2
-        elif pair == "//":
-            newline = text.find("\n", i)
-            i = end if newline == -1 else newline + 1
-        elif text[i] in "\"'":
-            quote = text[i]
-            i += 1
-        elif text.startswith(_FENCE, i):
-            return i
+        match = search_outside(text, i)
+        if match is None:
+            return None
+        tok = match.group(0)
+        pos = match.start()
+        if tok == _FENCE:
+            return pos
+        if tok == "/*":
+            close_comment = text.find("*/", pos + 2)
+            if close_comment == -1:
+                return None
+            i = close_comment + 2
+        elif tok == "//":
+            newline = text.find("\n", pos + 2)
+            if newline == -1:
+                return None
+            i = newline + 1
         else:
-            i += 1
+            scan = _DQUOTE_SCAN_RE.search if tok == '"' else _SQUOTE_SCAN_RE.search
+            j = pos + 1
+            while j < end:
+                qm = scan(text, j)
+                if qm is None:
+                    return None
+                if qm.group(0) == "\\":
+                    j = qm.start() + 2
+                else:
+                    i = qm.start() + 1
+                    break
+            else:
+                return None
     return None
 
 
@@ -1184,7 +1199,14 @@ def _count(usage: dict[str, Any], field: str) -> int | None:
 
 
 def _cache_key(
-    conf: dict[str, str], model: str, source: str, count: int, expect: tuple[str, str]
+    conf: dict[str, str],
+    model: str,
+    source: str,
+    count: int,
+    expect: tuple[str, str],
+    *,
+    full: str | None = None,
+    sanitized: str | None = None,
 ) -> str:
     """Request and local validation inputs used to identify cached seeds.
 
@@ -1203,11 +1225,9 @@ def _cache_key(
     prototype are unchanged).  The digest of the full sanitized source —
     before truncation — keeps each distinct source distinct.
     """
-    import hashlib
-
-    sanitized = _sanitize_source(source)
-    full = _sanitize_full(source)
-    full_digest = hashlib.sha256(full.encode("utf-8", errors="surrogateescape")).hexdigest()
+    full_text = full if full is not None else _sanitize_full(source)
+    sanitized_text = sanitized if sanitized is not None else _truncate_sanitized(full_text)
+    full_digest = hashlib.sha256(full_text.encode("utf-8", errors="surrogateescape")).hexdigest()
     credential_digest = hashlib.sha256(
         conf.get("api_key", "").encode("utf-8", errors="surrogateescape")
     ).hexdigest()
@@ -1220,7 +1240,7 @@ def _cache_key(
             str(count),
             expect[0],
             normalize_function_prototype(expect[1]),
-            sanitized,
+            sanitized_text,
             full_digest,
         )
     )
@@ -1464,6 +1484,7 @@ def _request(
     model: str = _DEFAULT_MODEL,
     billed_ceiling: int,
     clock: Callable[[], float] | None = None,
+    sanitized: str | None = None,
 ) -> list[str]:
     """POST the prompt and return validated C seeds.
 
@@ -1485,7 +1506,7 @@ def _request(
     max_tokens = _completion_token_cap(count)
     payload = {
         "model": model,
-        "messages": chat_messages(source, count),
+        "messages": chat_messages(source, count, _sanitized=sanitized),
         "temperature": _SEED_TEMPERATURE,
         "max_tokens": max_tokens,
         # Pin n=1: extra completions multiply spend for no GA benefit.
@@ -1582,6 +1603,7 @@ def _send_seeds(
     *,
     sleep: Callable[[float], None] | None = None,
     clock: Callable[[], float] | None = None,
+    sanitized: str | None = None,
 ) -> list[str]:
     """One seed request, re-sent only on failures that were never billed.
 
@@ -1614,6 +1636,7 @@ def _send_seeds(
                 model=model,
                 billed_ceiling=billed_ceiling,
                 clock=now,
+                sanitized=sanitized,
             )
 
     def _should_retry(exc: BaseException) -> bool:
@@ -1707,7 +1730,9 @@ def request_seeds(
             "so model output could not be validated against it"
         )
         return []
-    key = _cache_key(conf, model, source, count, expect)
+    full = _sanitize_full(source)
+    sanitized = _truncate_sanitized(full)
+    key = _cache_key(conf, model, source, count, expect, full=full, sanitized=sanitized)
     while True:
         cached = _cached_seeds(key)
         if cached is not None:
@@ -1733,7 +1758,18 @@ def request_seeds(
         if claim:
             break
     try:
-        return _request_seed_answer(conf, model, source, count, expect, key, client, clock, sleep)
+        return _request_seed_answer(
+            conf,
+            model,
+            source,
+            count,
+            expect,
+            key,
+            client,
+            clock,
+            sleep,
+            sanitized=sanitized,
+        )
     finally:
         _finish_seed_request(key)
 
@@ -1748,10 +1784,12 @@ def _request_seed_answer(
     client: Any | None,
     clock: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
+    *,
+    sanitized: str | None = None,
 ) -> list[str]:
     """Send one request for *key* and cache seeds or an empty, potentially billed terminal outcome."""
     # Reserve an estimated cost before sending; cached prompts never reach here.
-    billed_ceiling = _request_token_ceiling(source, count)
+    billed_ceiling = _request_token_ceiling(source, count, sanitized=sanitized)
     if not _reserve_token_budget(billed_ceiling):
         logger.warning(
             "LLM seeding token budget exhausted (%s token(s) billed this process, "
@@ -1776,7 +1814,16 @@ def _request_seed_answer(
     _started = now()
     try:
         seeds = _send_seeds(
-            client, conf, source, count, expect, model, billed_ceiling, sleep=sleep, clock=now
+            client,
+            conf,
+            source,
+            count,
+            expect,
+            model,
+            billed_ceiling,
+            sleep=sleep,
+            clock=now,
+            sanitized=sanitized,
         )
     except Exception as exc:  # LLM availability must never break the GA
         if never_sent(exc):

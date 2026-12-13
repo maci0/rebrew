@@ -23,11 +23,19 @@ lazy from rebrew.cli import console
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.bindings import (
     has_skip_annotation,
+    iter_source_bindings,
     min_valid_va_for,
     read_source_bindings,
     resolve_symbol,
+    source_bindings,
 )
-lazy from rebrew.metadata.functions import canonical_status, get_entry, update_source_status
+lazy from rebrew.metadata.functions import (
+    GA_CEILING_PREFIX,
+    canonical_status,
+    get_entry,
+    load_metadata,
+    update_source_status,
+)
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
@@ -74,6 +82,7 @@ def _parse_annotations(
     target_name: str | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    entries: list[Any] | None = None,
 ) -> list[StubInfo]:
     """Parse annotations with configurable status and delta filters.
 
@@ -89,19 +98,16 @@ def _parse_annotations(
     is 0 the default :data:`_MIN_STUB_SIZE_FLOOR` (10) applies.  A smaller
     explicit floor therefore selects a genuine 5-9 byte function.
     """
-    from rebrew.metadata.functions import GA_CEILING_PREFIX
-
-    if ignored is None:
-        ignored = set()
     meta_dir = metadata_dir if metadata_dir is not None else filepath.parent
 
-    entries = read_source_bindings(
-        filepath,
-        target_name=target_name,
-        metadata_dir=meta_dir,
-        function_entries=function_entries,
-        data_entries=data_entries,
-    )
+    if entries is None:
+        entries = read_source_bindings(
+            filepath,
+            target_name=target_name,
+            metadata_dir=meta_dir,
+            function_entries=function_entries,
+            data_entries=data_entries,
+        )
     if not entries:
         return []
 
@@ -110,6 +116,7 @@ def _parse_annotations(
     ):
         return []
 
+    size_floor = min_size if min_size > 0 else _MIN_STUB_SIZE_FLOOR
     stubs: list[StubInfo] = []
     for ann in entries:
         parsed_status = ann.status
@@ -120,16 +127,7 @@ def _parse_annotations(
         if ann.blocker.startswith(GA_CEILING_PREFIX):
             continue
 
-        if ann.va < min_va:
-            continue
-
-        symbol = resolve_symbol(ann, filepath)
-        # ``hook@@12`` is ignored as ``hook``. ``__foo`` is ``_foo``, not ``foo``.
-        bare = c_name_from_symbol(symbol)
-        if symbol in ignored or bare in ignored:
-            continue
-
-        if ann.size < (min_size if min_size > 0 else _MIN_STUB_SIZE_FLOOR):
+        if ann.va < min_va or ann.size < size_floor:
             continue
 
         # Pass STUB and PROVEN directly.
@@ -141,6 +139,11 @@ def _parse_annotations(
             delta = d
         else:
             delta = NO_DELTA
+
+        symbol = resolve_symbol(ann, filepath)
+        # ``hook@@12`` is ignored as ``hook``. ``__foo`` is ``_foo``, not ``foo``.
+        if ignored and (symbol in ignored or c_name_from_symbol(symbol) in ignored):
+            continue
 
         stubs.append(
             StubInfo(
@@ -158,30 +161,20 @@ def _parse_annotations(
     return stubs
 
 
-def _collect_with_dedup(
+def _dedup_and_sort(
+    items: list[tuple[Path, list[StubInfo]]],
     reversed_dir: Path,
-    cfg: ProjectConfig | None,
-    parser_fn: Callable[[Path], list[StubInfo]],
     sort_key: Callable[[StubInfo], Any],
-    warn_duplicates: bool = True,
-    *,
-    scanned: Sequence[Path] | None = None,
+    warn_duplicates: bool,
 ) -> list[StubInfo]:
-    """Collect StubInfo entries from source files, deduplicating by module and VA.
-
-    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
-    same tree; a caller that already walked it (``match run`` collecting
-    several status sets) passes it so discovery does not re-scandir per set.
-    """
+    """Deduplicate collected stubs by ``(module, va)`` and sort."""
     results: list[StubInfo] = []
     seen: dict[tuple[str, str], str] = {}
     dup_warnings: list[str] = []
 
-    if not reversed_dir.exists():
-        return results
-
-    for cfile in iter_sources(reversed_dir, cfg, scanned=scanned):
-        infos = parser_fn(cfile)
+    for cfile, infos in items:
+        if not infos:
+            continue
         rel_name = rel_display_path(cfile, reversed_dir)
         for info in infos:
             key = (info.module, info.va)
@@ -202,6 +195,30 @@ def _collect_with_dedup(
     return results
 
 
+def _collect_with_dedup(
+    reversed_dir: Path,
+    cfg: ProjectConfig | None,
+    parser_fn: Callable[[Path], list[StubInfo]],
+    sort_key: Callable[[StubInfo], Any],
+    warn_duplicates: bool = True,
+    *,
+    scanned: Sequence[Path] | None = None,
+) -> list[StubInfo]:
+    """Collect StubInfo entries from source files, deduplicating by module and VA.
+
+    *scanned* is a :func:`rebrew.source.discovery.scan_files` result for the
+    same tree; a caller that already walked it (``match run`` collecting
+    several status sets) passes it so discovery does not re-scandir per set.
+    """
+    if not reversed_dir.exists():
+        return []
+
+    collected = [
+        (cfile, parser_fn(cfile)) for cfile in iter_sources(reversed_dir, cfg, scanned=scanned)
+    ]
+    return _dedup_and_sort(collected, reversed_dir, sort_key, warn_duplicates)
+
+
 def _find_by_status(
     reversed_dir: Path,
     status_filter: set[str],
@@ -217,16 +234,42 @@ def _find_by_status(
     md = cfg.metadata_dir if cfg is not None else None
     min_va = min_valid_va_for(cfg)
     module = target_module(cfg) if cfg is not None else None
-    # One read-only store snapshot shared by every file in the tree, instead
-    # of re-resolving/fingerprinting it per source.
-    function_entries = None
-    data_entries = None
     if md is not None:
-        from rebrew.metadata.data import load_data_metadata
-        from rebrew.metadata.functions import load_metadata
-
+        if not reversed_dir.exists():
+            return []
         function_entries = load_metadata(md, deepcopy=False, slim=True)
-        data_entries = load_data_metadata(md, deepcopy=False)
+        sources = list(iter_sources(reversed_dir, cfg, scanned=scanned))
+        if not sources:
+            return []
+        bound = iter_source_bindings(
+            sources,
+            target=module,
+            metadata_dir=md,
+            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            function_entries=function_entries,
+            include_evidence=False,
+            check_sources=True,
+        )
+        collected = [
+            (
+                cfile,
+                _parse_annotations(
+                    cfile,
+                    status_filter=status_filter,
+                    max_delta=max_delta,
+                    ignored=ignored,
+                    metadata_dir=md,
+                    min_va=min_va,
+                    min_size=min_size,
+                    target_name=module,
+                    function_entries=function_entries,
+                    entries=entries,
+                ),
+            )
+            for cfile, entries in bound
+        ]
+        return _dedup_and_sort(collected, reversed_dir, sort_key, warn_duplicates)
 
     def parse(cfile: Path) -> list[StubInfo]:
         return _parse_annotations(
@@ -234,12 +277,10 @@ def _find_by_status(
             status_filter=status_filter,
             max_delta=max_delta,
             ignored=ignored,
-            metadata_dir=md,
+            metadata_dir=None,
             min_va=min_va,
             min_size=min_size,
             target_name=module,
-            function_entries=function_entries,
-            data_entries=data_entries,
         )
 
     return _collect_with_dedup(
@@ -375,14 +416,16 @@ def update_cflags_annotation(
 
     if module is None or va is None:
         try:
-            _text, _ = read_source_text(filepath)
+            text, _ = read_source_text(filepath)
         except OSError as exc:
             log.warning("cannot read %s to update its cflags annotation: %s", filepath, exc)
             return False
 
         candidates = [
             a
-            for a in read_source_bindings(filepath, metadata_dir=metadata_dir)
+            for a in source_bindings(
+                text, filepath, None, None, metadata_dir, with_prototypes=False
+            )
             if a.is_function
             and (va is None or a.va == va)
             and (module is None or a.module == module)
@@ -478,7 +521,9 @@ def update_stub_to_matched(
 
     candidates = [
         a
-        for a in source_bindings(original, filepath, None, None, metadata_dir)
+        for a in source_bindings(
+            original, filepath, None, None, metadata_dir, with_prototypes=False
+        )
         if a.va == int(stub.va, 16) and a.module == stub.module and a.is_function
     ]
     if len(candidates) != 1:
@@ -518,7 +563,9 @@ def update_stub_to_matched(
         try:
             tmp.write(updated)
             tmp.close()
-            annos = source_bindings(updated, filepath, None, None, metadata_dir)
+            annos = source_bindings(
+                updated, filepath, None, None, metadata_dir, with_prototypes=False
+            )
             if not annos:
                 raise RuntimeError(
                     f"Post-write validation failed: {filepath} would not re-parse after stub update"
