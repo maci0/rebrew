@@ -1680,8 +1680,19 @@ def _run_single_va_mode(
             return False
         existing_text = ""
         if filepath_val.is_file():
-            with contextlib.suppress(OSError, UnicodeDecodeError):
+            try:
                 existing_text, _encoding = read_source_text(filepath_val)
+            except (OSError, UnicodeDecodeError) as exc:
+                # An unreadable existing file is not a mismatch: refusing
+                # with the plain "already exists --force" wording would send
+                # the operator to overwrite a file whose bytes were never
+                # inspected. Name the read failure instead.
+                error_exit(
+                    f"{rel_path_val} already exists but could not be read ({exc}) — "
+                    "fix the read failure or re-run with --force to overwrite",
+                    json_mode=json_output,
+                )
+                return True
         if existing_text == content_val:
             # A crash between the file write and the metadata write left the
             # exact bytes present but unrecorded; heal that half here (the

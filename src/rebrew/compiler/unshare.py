@@ -1314,8 +1314,17 @@ class _SessionWorker:
             # the bundle removal: the stopped claim above makes a retry a
             # no-op, so this finally is the only release left for the tree.
             self._in_use.close()
-            with contextlib.suppress(OSError):
+            try:
                 _remove_bundle(self._bundle)
+            except OSError as exc:
+                # Teardown must not raise (pool close loops over workers),
+                # but a leaked bundle tree holding Wine prefixes/overlays
+                # must not vanish silently either.
+                logging.getLogger(__name__).warning(
+                    "could not remove warm session bundle %s (leaving for stale sweep): %s",
+                    self._bundle,
+                    exc,
+                )
 
 
 class _SessionPool:

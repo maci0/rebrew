@@ -6,7 +6,6 @@ are explicit export arguments; project configuration contains no coverage path.
 """
 
 import logging
-lazy import contextlib
 lazy import json
 lazy import math
 lazy import unicodedata
@@ -501,10 +500,14 @@ def import_verify_rows(
 
     # verified_at is the cache file's mtime (last update).
     verified_at = now_iso
-    with contextlib.suppress(OSError):
+    try:
         from rebrew.metadata.document import utc_from_epoch_ns
 
         verified_at = utc_from_epoch_ns(cache_path.stat().st_mtime_ns).isoformat()
+    except OSError as exc:
+        # Falling back to now() would stamp a stale cache as just verified;
+        # warn so the row's verified_at is not read as measured now.
+        log.warning("verify cache mtime unreadable for %s (%s); using read time", cache_path, exc)
 
     rows: list[tuple[Any, ...]] = []
     for va_key, item in entries.items():

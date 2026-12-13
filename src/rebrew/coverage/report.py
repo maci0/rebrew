@@ -41,7 +41,6 @@ Usage:
 
 import re
 from functools import lru_cache
-lazy import contextlib
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -1979,8 +1978,18 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     report_binary_info: Any = None
     bin_p = _target_binary(cfg)
     if bin_p is not None:
-        with contextlib.suppress(OSError, ValueError, KeyError):
+        try:
             report_binary_info = load_binary(bin_p)
+        except (OSError, ValueError, KeyError) as exc:
+            # Pages below re-parse and mostly note/warn themselves, but the
+            # graph/NE consumers only see None; name the parse failure once
+            # so a report missing those sections is not read as a clean one.
+            logging.getLogger(__name__).warning(
+                "target binary %s failed to parse for coverage report (%s); "
+                "binary-derived pages will fall back or note the failure",
+                bin_p,
+                exc,
+            )
 
     graph_html, adjacency, spilled_mermaid = _render_graph(
         cfg,

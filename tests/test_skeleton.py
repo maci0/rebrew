@@ -672,6 +672,39 @@ class TestSkeletonDryRun:
         assert "already exists" in result.output
         assert existing.read_text(encoding="utf-8") == before
 
+    def test_unreadable_existing_file_named_not_plain_mismatch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An existing file whose bytes cannot be read must be named as a
+        read failure, not presented as a plain content mismatch."""
+        from typer.testing import CliRunner
+
+        import rebrew.skeleton as sk
+
+        cfg = self._cfg(tmp_path)
+        from rebrew.skeleton import make_filename
+
+        name = make_filename("fcn.10001000", cfg=cfg)
+        existing = cfg.reversed_dir / name
+        existing.write_text("/* hand-edited */\nint keep(void) { return 1; }\n", encoding="utf-8")
+        real_read = sk.read_source_text
+
+        def _unreadable(_path: object) -> tuple[str, str]:
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
+        monkeypatch.setattr(sk, "read_source_text", _unreadable)
+        try:
+            result = CliRunner().invoke(sk.app, ["0x10001000"])
+        finally:
+            monkeypatch.setattr(sk, "read_source_text", real_read)
+        assert result.exit_code != 0
+        assert "could not be read" in result.output
+        assert (
+            existing.read_text(encoding="utf-8")
+            == "/* hand-edited */\nint keep(void) { return 1; }\n"
+        )
+
     def test_force_overwrite_keeps_the_replaced_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

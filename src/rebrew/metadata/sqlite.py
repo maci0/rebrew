@@ -3836,12 +3836,21 @@ def _existing_matches(destination: Path, staged: Path, *, nested: bool) -> Path 
     verified match; the staged copy is discarded by the caller.
     """
     candidates = [destination]
-    if nested:
-        with contextlib.suppress(OSError):
+    try:
+        if nested:
             candidates.extend(sorted(destination.iterdir()))
-    else:
-        with contextlib.suppress(OSError):
+        else:
             candidates.extend(sorted(destination.parent.glob(f"{destination.name}-*")))
+    except OSError as exc:
+        # A failed sibling scan reads as "no identical generation exists"
+        # and publishes a duplicate; warn so the extra generation is
+        # explained instead of looking like changed sources.
+        logger.warning(
+            "could not scan existing backup generations beside %s (%s); "
+            "publishing a new generation",
+            destination,
+            exc,
+        )
     for existing in candidates:
         if not existing.is_dir():
             continue
@@ -4261,8 +4270,16 @@ def _drop_stale_sidecars(installed: list[Path]) -> None:
         )
         for sidecar in sidecars:
             if sidecar not in installed_set:
-                with contextlib.suppress(OSError):
+                try:
                     sidecar.unlink(missing_ok=True)
+                except OSError as exc:
+                    if sidecar.exists():
+                        logger.warning(
+                            "stale parse-cache sidecar %s not removed after restore (%s); "
+                            "it may serve pre-restore rows",
+                            sidecar,
+                            exc,
+                        )
 
 
 def snapshot_metadata_database(root: Path, dest: Path) -> Path:
