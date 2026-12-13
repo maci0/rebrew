@@ -552,6 +552,13 @@ class OpsServer(ThreadingHTTPServer):
         exemplar: tuple[str, str] = ("", ""),
     ) -> None:
         """Record one answered request; bad latencies count as zero."""
+        # Bound ``_per_op`` by the op set here, at the choke point: the HTTP
+        # path already folds to an op (``/<name>``), ``/health``/``/metrics``
+        # or ``/unknown`` (:meth:`OpsHandler._route`), but a direct caller
+        # (an embedded engine, a test stand-in) passing a raw path would
+        # otherwise mint one unbounded series per distinct label forever.
+        if op not in ("/health", "/metrics", "/unknown") and op.removeprefix("/") not in self.ops:
+            op = "/unknown"
         # A non-finite or negative latency poisons every aggregate (NaN
         # average is invalid JSON and Prometheus text, ``max`` keeps NaN
         # by argument order, a negative lands in the first bucket): count

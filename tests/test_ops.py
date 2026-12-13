@@ -10590,7 +10590,7 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
     from rebrew.ops.http import OpsServer
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
-    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"ping"})
     try:
         server.record_request(200, float("nan"))
         server.record_request(200, float("inf"))
@@ -10627,7 +10627,7 @@ def test_slowest_request_exemplar_rides_the_latency_histogram(tmp_path: Path) ->
     from rebrew.ops.http import OpsServer
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
-    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"ping"})
     try:
         server.record_request(200, 5.0, "/ping", exemplar=("a" * 32, "b" * 16))
         server.record_request(200, 50.0, "/ping", exemplar=("c" * 32, "d" * 16))
@@ -10697,7 +10697,7 @@ def test_record_request_huge_finite_latency_saturates_ns_finite(tmp_path: Path) 
     from rebrew.ops.http import OpsServer
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
-    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"ping"})
     try:
         server.record_request(200, 1e308, "/ping")
         metrics, _buckets, per_op = server.metrics_snapshot()
@@ -10740,7 +10740,7 @@ def test_record_request_latency_sum_is_exact_over_many_samples(tmp_path: Path) -
     from rebrew.ops.http import OpsServer
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
-    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"ping"})
     try:
         for _ in range(100_000):
             server.record_request(200, 0.1, "/ping")
@@ -10758,7 +10758,7 @@ def test_record_request_latency_ns_rounds_to_nearest(tmp_path: Path) -> None:
     from rebrew.ops.http import OpsServer
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
-    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"ping"})
     try:
         server.record_request(200, 1.005, "/ping")
         metrics, _buckets, per_op = server.metrics_snapshot()
@@ -10800,7 +10800,7 @@ def test_record_request_counts_slow_requests_per_op(tmp_path: Path) -> None:
     from rebrew.ops.http import OpsServer
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
-    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"ping"})
     try:
         server.record_request(200, SLOW_REQUEST_MS, "/ping")
         server.record_request(200, SLOW_REQUEST_MS - 1.0, "/ping")
@@ -10811,6 +10811,32 @@ def test_record_request_counts_slow_requests_per_op(tmp_path: Path) -> None:
         # A non-finite latency reads as unmeasured (0.0), never slow.
         server.record_request(200, float("nan"), "/ping")
         assert server.metrics_snapshot()[0]["slow_requests"] == 2
+    finally:
+        server.server_close()
+
+
+def test_record_request_bounds_per_op_to_the_op_set(tmp_path: Path) -> None:
+    """Direct callers cannot mint unbounded per-op series.
+
+    The HTTP path folds unknown paths to ``/unknown`` already; a direct
+    ``record_request`` with a raw, per-request label (embedded engine,
+    test stand-in) minted one ``_per_op`` entry — and one Prometheus
+    series per scrape — per distinct label, forever. Served ops and the
+    probes keep their own series; everything else folds to ``/unknown``.
+    """
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1, ops={"engine.echo"})
+    try:
+        for index in range(1_000):
+            server.record_request(200, 1.0, f"/raw-{index}")
+        server.record_request(200, 1.0, "/engine.echo")
+        server.record_request(200, 1.0, "/health")
+        _metrics, _buckets, per_op = server.metrics_snapshot()
+        assert set(per_op) == {"/unknown", "/engine.echo", "/health"}
+        assert per_op["/unknown"]["count"] == 1_000
     finally:
         server.server_close()
 
