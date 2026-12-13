@@ -193,6 +193,28 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
             f"the {last} -> {version} bump must not be a patch (CONTRIBUTING.md: a break "
             f"ships in a minor, where a '~=' pin does not take it)"
         )
+    # CONTRIBUTING.md reserves CLI/config breaks for a major: same major, new
+    # minor may carry Python/format breaks, but a CLI/config break named in a
+    # Breaking entry must not ship there. Keyed on the entry wording those
+    # breaks use (command/flag/config-key removal, rename, meaning change),
+    # so an ordinary Python-symbol break in a minor stays allowed.
+    cli_config = [
+        line
+        for line in breaking
+        if re.search(
+            r"\b(?:command|flag|config key)\b[^.]*\b(?:removed|renamed|gone|dropped|no longer)\b"
+            r"|\b(?:removed|renamed|gone|dropped)\b[^.]*\b(?:command|flag|config key)\b",
+            line,
+            re.IGNORECASE,
+        )
+    ]
+    if cli_config and new[:1] == old[:1] and new != old[:1] + [0]:
+        problems.append(
+            f"CHANGELOG.md [{version}] carries {len(cli_config)} CLI/config '**Breaking:**'"
+            f" entries, so the {last} -> {version} bump must be a major"
+            " (CONTRIBUTING.md: removing or renaming a CLI command/flag, or changing"
+            " a config key's meaning, takes a major bump)"
+        )
     return problems
 
 

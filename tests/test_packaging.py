@@ -2582,6 +2582,28 @@ class TestReleaseCheck:
         assert "must not be a patch" not in out
         assert "move them into the dated section" in out
 
+    def test_cli_flag_break_in_a_minor_fails_and_in_a_major_passes(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """CONTRIBUTING.md reserves CLI/config breaks for a major bump.
+
+        A Python-import break may ship in a minor (see the minor test
+        above), but removing or renaming a CLI command or flag must not:
+        `release_check` scores the wording those entries use, so a minor
+        cut carrying one fails while the tag can still move, and the same
+        entry under a major bump passes.
+        """
+        minor = (
+            "## [Unreleased]\n\n## [1.3.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** the `--old` flag is removed; use `--new`.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, minor, version="1.3.0") == 1
+        major = (
+            "## [Unreleased]\n\n## [2.0.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** the `--old` flag is removed; use `--new`.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, major, version="2.0.0") == 0
+
 
 class TestInstalledWheelAssetRuntime:
     """Proves the built wheel provides working runtime behaviors for packaged assets.
