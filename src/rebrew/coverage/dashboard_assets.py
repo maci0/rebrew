@@ -211,7 +211,7 @@ __STATUS_FORCED__
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <main id="main" tabindex="-1">
-<h1><img src="__FAVICON__" width="32" height="32" alt="" fetchpriority="low"> Rebrew coverage</h1>
+<h1><img src="__FAVICON__" width="32" height="32" alt="" fetchpriority="low" decoding="async"> Rebrew coverage</h1>
 <p id="boot-status" role="status">Loading coverage…</p>
 <p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
