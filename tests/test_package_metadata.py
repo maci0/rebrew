@@ -500,6 +500,41 @@ class TestDeclaredDependencies:
         ]
         assert not unhashed, f"https requirements without a sha256 pin: {unhashed}"
 
+    def test_lock_artifacts_carry_sha256_hashes(self) -> None:
+        """Every registry/url lock artifact records a sha256 hash.
+
+        uv writes ``hash = "sha256:..."`` on each sdist/wheel it locks, and
+        ``uv sync --locked`` refuses bytes that do not match.  A stanza
+        stripped of its hash (hand edit, partial regen) would sync
+        unverified artifacts while passing the reachability gate above;
+        the SBOM gate only sampled >10 hashed components.  Editable,
+        directory, and git sources carry no downloadable artifact hash:
+        the git pin is commit-checked by
+        ``test_vcs_requirements_are_commit_pinned`` and the directory pin
+        by the sibling-checkout gates.
+        """
+        lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+        unhashed: list[str] = []
+        for package in lock["package"]:
+            assert isinstance(package, dict)
+            source = package.get("source") or {}
+            assert isinstance(source, dict)
+            if "registry" not in source and "url" not in source and "archive" not in source:
+                continue
+            name = str(package["name"])
+            artifacts: list[dict[str, Any]] = []
+            if isinstance(package.get("sdist"), dict):
+                artifacts.append(package["sdist"])
+            artifacts.extend(w for w in package.get("wheels", []) if isinstance(w, dict))
+            assert artifacts, f"lock package {name} carries no sdist/wheels artifact"
+            for artifact in artifacts:
+                digest = str(artifact.get("hash", ""))
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                    unhashed.append(f"{name}: {artifact.get('url', artifact)}")
+        assert not unhashed, (
+            f"lock artifacts without a sha256 hash (regen via `uv lock`): {unhashed}"
+        )
+
 
 # Distribution names a dependency group carries without a Python import
 # anywhere in the tree, each for a reason other than "it was already there".

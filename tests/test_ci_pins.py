@@ -974,6 +974,17 @@ class TestCiPins:
         assert "/" in scanned
         assert "/.github/actions/uv-env" in scanned, scanned
 
+    def test_dependabot_scans_the_precommit_config(self) -> None:
+        """The one remote pre-commit repo's ``rev:`` pin refreshes only if
+        Dependabot lists it; a dropped entry strands that SHA silently
+        (the local hooks beside it need no refresh)."""
+        import yaml
+
+        updates = yaml.safe_load(_repo_text(DEPENDABOT_YML))["updates"]
+        precommit = [u for u in updates if u["package-ecosystem"] == "pre-commit"]
+        assert precommit, "no pre-commit Dependabot entry; its rev: pin goes stale silently"
+        assert "/" in {u.get("directory") for u in precommit}, precommit
+
     def test_third_party_actions_are_sha_pinned(self) -> None:
         unpinned: list[str] = []
         for path in (CI_YML, SYNC_YML, UV_ENV_ACTION):
