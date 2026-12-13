@@ -79,11 +79,24 @@ assert.match(
 
 // Switching to Globals surfaces the chunk failure instead of a blank view.
 setView("globals");
+// The import is in flight: the empty shell panel names the wait instead of
+// sitting blank (a quick tap never warmed the chunk on hover/focus).
+assert.match(
+	document.getElementById("view-globals").innerHTML,
+	/Loading globals…/,
+	"first switch paints a loading line while the chunk downloads",
+);
 await new Promise((resolve) => setTimeout(resolve, 50));
 const error = document.getElementById("dashboard-error");
 assert.equal(error.hidden, false, "chunk failure is announced");
 assert.match(error.textContent, /Globals could not be loaded/);
 assert.match(error.textContent, /script failed to download/);
+// The painted wait clears on failure, so it cannot sit stale under the error.
+assert.equal(
+	document.getElementById("view-globals").innerHTML.includes("Loading globals…"),
+	false,
+	"failed chunk clears the painted loading line",
+);
 assert.equal(
 	document.getElementById("retry-view").hidden,
 	false,

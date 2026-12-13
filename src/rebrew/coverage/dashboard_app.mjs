@@ -703,19 +703,38 @@ async function ensureLazyViews() {
 }
 function failViewsChunk(view) {
   const label = view[0].toUpperCase() + view.slice(1);
-  setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + view + " to try again, or Reload dashboard.");
+  setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + view + " to try again, or Reload.");
   $("retry-view").textContent = "Retry " + view;
+}
+// First switch to a lazy view: the panel is an empty shell stub until the
+// chunk lands and its loader injects the real panel, so a click on a slow
+// network left a blank area with no sign anything was loading (warm-on-
+// intent usually hides the gap for hover/focus, never for a quick tap).
+// Paint the wait into the panel itself; the loader's ensureLazyPanels
+// replaces it (it keys on the missing *-results node), and a failed chunk
+// clears it so the error + Retry below is not under a stale Loading….
+function paintLazyLoading(view) {
+  const label = view[0].toUpperCase() + view.slice(1);
+  $("view-" + view).innerHTML = "<p role='status'>Loading " + label.toLowerCase() + "…</p>";
+}
+function clearLazyLoading(view) {
+  const panel = $("view-" + view);
+  if (panel.innerHTML.includes("Loading ")) panel.innerHTML = "";
 }
 async function loadGlobalsWhenReady(options) {
   if (viewsChunkReady()) return loadGlobals(options);
+  paintLazyLoading("globals");
   if (await ensureLazyViews()) return loadGlobals(options);
+  if (currentView === "globals") clearLazyLoading("globals");
   // Typing, Enter, Clear search and Show more reach this wrapper directly:
   // a failed chunk must say so here too, not silently swallow the keystroke.
   failViewsChunk("globals");
 }
 async function loadHistoryWhenReady(options) {
   if (viewsChunkReady()) return loadHistory(options);
+  paintLazyLoading("history");
   if (await ensureLazyViews()) return loadHistory(options);
+  if (currentView === "history") clearLazyLoading("history");
   failViewsChunk("history");
 }
 async function loadCurrentView(force) {
@@ -724,9 +743,15 @@ async function loadCurrentView(force) {
     return;
   }
   if (!force && viewLoaded[currentView]) return;
-  if (!viewsChunkReady() && !(await ensureLazyViews())) {
-    failViewsChunk(currentView);
-    return;
+  if (!viewsChunkReady()) {
+    const view = currentView;
+    paintLazyLoading(view);
+    if (!(await ensureLazyViews())) {
+      if (currentView === view) clearLazyLoading(view);
+      failViewsChunk(view);
+      return;
+    }
+    if (currentView !== view) return;
   }
   if (currentView === "sections") return loadSections();
   if (currentView === "globals") {
