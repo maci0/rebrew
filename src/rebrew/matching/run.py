@@ -23,6 +23,12 @@ lazy from rich.markup import escape
 
 lazy from rebrew.cli import EXIT_MISMATCH, console, error_exit, json_print
 lazy from rebrew.compiler.compile import resolve_compiler_env
+lazy from rebrew.compiler.overrides import batch_override_scope
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
@@ -674,69 +680,71 @@ def _run_one_stub_ga(
     # Use the same timeout budget as the flag sweep. Zero is unbounded.
     deadline = timeout_deadline(timeout_min, clock)
     try:
-        best_src, best_score = ga.run(deadline=deadline, clock=clock)
-        matched = best_score < EXACT_SCORE_THRESHOLD
-        output_summary = (
-            f"best_score={floor_places(best_score, 2):.2f}"
-            if math.isfinite(best_score)
-            else "best_score=n/a"
-        )
+        confirmed = False
+        best_c = out_dir / f"{filename_component(stub.symbol)}.best.c"
+        persist_cflags = cflags_override if cflags_override is not None else stub.cflags
+        with (
+            batch_image_admission(),
+            warm_session_scope(workers=max(1, jobs)),
+            include_cache_scope(),
+        ):
+            best_src, best_score = ga.run(deadline=deadline, clock=clock)
+            matched = best_score < EXACT_SCORE_THRESHOLD
+            output_summary = (
+                f"best_score={floor_places(best_score, 2):.2f}"
+                if math.isfinite(best_score)
+                else "best_score=n/a"
+            )
+
+            if matched and best_src is not None:
+                # Validate this stub's own champion, not the shared ``best.c``:
+                # every stub of one .c file shares *out_dir*, so under
+                # ``match batch -j N`` a sibling GA may have overwritten
+                # ``best.c`` with its champion (this stub's body still unmatched).
+                atomic_write_text(best_c, best_src, encoding="utf-8", errors="surrogateescape")
+                # Authoritative validation before splicing/promoting: the GA
+                # scores with score_candidate, which masks every reloc slot:
+                # a candidate differing ONLY in a call/mov displacement scores
+                # 0.0 without checking the reloc TARGET against the catalog, so
+                # a wrong-callee source would be spliced and promoted RELOC that
+                # the next test/verify immediately demotes.  Confirm with the
+                # same predicate test/verify use.
+                try:
+                    from rebrew.compare.coff_reloc import build_name_to_va
+                    from rebrew.compiler.compile import compile_and_compare
+
+                    # A batch hands in the catalog it already built; a single-stub
+                    # call builds it here.
+                    n2v = name_to_va if name_to_va is not None else build_name_to_va(cfg)
+                    if n2v and best_c.exists():
+                        # The GA ran with compile_cflags(resolved_cflags, base);
+                        # pass the raw resolved user-facing flags
+                        # (compile_and_compare prepends base itself) and the same
+                        # toolchain, or the confirmation validates a different
+                        # compile than the GA scored.
+                        cmp_res = compile_and_compare(
+                            cfg,
+                            best_c,
+                            stub.symbol,
+                            target_bytes,
+                            resolved_cflags,
+                            name_to_va=n2v,
+                            section_va=va_int,
+                            toolchain=toolchain_name,
+                        )
+                        confirmed = cmp_res.matched
+                        if not confirmed:
+                            log.warning(
+                                "GA match for %s not confirmed by reloc validation "
+                                "(%s: %s) — not promoting",
+                                stub.symbol,
+                                cmp_res.status,
+                                truncate_text(cmp_res.message, 120),
+                            )
+                except Exception as exc:  # validation is best-effort
+                    log.warning("GA match validation failed for %s: %s", stub.symbol, exc)
 
         if matched and best_src is not None:
-            # Validate this stub's own champion, not the shared ``best.c``:
-            # every stub of one .c file shares *out_dir*, so under
-            # ``match batch -j N`` a sibling GA may have overwritten
-            # ``best.c`` with its champion (this stub's body still unmatched).
-            best_c = out_dir / f"{filename_component(stub.symbol)}.best.c"
-            atomic_write_text(best_c, best_src, encoding="utf-8", errors="surrogateescape")
-            # Persist the RAW user-facing flags (swept override or the stub's
-            # own metadata): never the base-prefixed compile string.  The
-            # metadata convention stores user-facing flags only; compile_to_obj
-            # prepends base_cflags itself, and embedding the prefix would
-            # break later base_cflags changes (duplicate /MT etc.).
-            persist_cflags = cflags_override if cflags_override is not None else stub.cflags
-            # Authoritative validation before splicing/promoting: the GA
-            # scores with score_candidate, which masks every reloc slot:
-            # a candidate differing ONLY in a call/mov displacement scores
-            # 0.0 without checking the reloc TARGET against the catalog, so
-            # a wrong-callee source would be spliced and promoted RELOC that
-            # the next test/verify immediately demotes.  Confirm with the
-            # same predicate test/verify use.
-            confirmed = False
-            try:
-                from rebrew.compare.coff_reloc import build_name_to_va
-                from rebrew.compiler.compile import compile_and_compare
-
-                # A batch hands in the catalog it already built; a single-stub
-                # call builds it here.
-                n2v = name_to_va if name_to_va is not None else build_name_to_va(cfg)
-                if n2v and best_c.exists():
-                    # The GA ran with compile_cflags(resolved_cflags, base);
-                    # pass the raw resolved user-facing flags
-                    # (compile_and_compare prepends base itself) and the same
-                    # toolchain, or the confirmation validates a different
-                    # compile than the GA scored.
-                    cmp_res = compile_and_compare(
-                        cfg,
-                        best_c,
-                        stub.symbol,
-                        target_bytes,
-                        resolved_cflags,
-                        name_to_va=n2v,
-                        section_va=va_int,
-                        toolchain=toolchain_name,
-                    )
-                    confirmed = cmp_res.matched
-                    if not confirmed:
-                        log.warning(
-                            "GA match for %s not confirmed by reloc validation "
-                            "(%s: %s) — not promoting",
-                            stub.symbol,
-                            cmp_res.status,
-                            truncate_text(cmp_res.message, 120),
-                        )
-            except Exception as exc:  # validation is best-effort
-                log.warning("GA match validation failed for %s: %s", stub.symbol, exc)
             if not confirmed:
                 matched = False
                 score_text = (
@@ -1645,23 +1653,29 @@ def run_all(
                     stub_solutions = []
         return stub, matched, output_summary, record, stub_solutions
 
-    if jobs > 1 and len(stubs) > 1:
-        with interruptible_pool(jobs) as executor:
-            outcomes = list(
-                executor.map(
-                    _run_stub, stubs, stub_seeds, stub_seed_cflags, stub_seed_mutations
-                )  # order preserved
-            )
-    else:
-        # The three seed lists are appended in lockstep with ``stubs`` in the
-        # loop above, so every zip operand has the same length; strict=True
-        # makes a future append that breaks the pairing fail loudly.
-        outcomes = [
-            _run_stub(s, seeds, scf, sm)
-            for s, seeds, scf, sm in zip(
-                stubs, stub_seeds, stub_seed_cflags, stub_seed_mutations, strict=True
-            )
-        ]
+    with (
+        batch_override_scope(),
+        batch_image_admission(),
+        warm_session_scope(workers=max(1, jobs)),
+        include_cache_scope(),
+    ):
+        if jobs > 1 and len(stubs) > 1:
+            with interruptible_pool(jobs) as executor:
+                outcomes = list(
+                    executor.map(
+                        _run_stub, stubs, stub_seeds, stub_seed_cflags, stub_seed_mutations
+                    )  # order preserved
+                )
+        else:
+            # The three seed lists are appended in lockstep with ``stubs`` in the
+            # loop above, so every zip operand has the same length; strict=True
+            # makes a future append that breaks the pairing fail loudly.
+            outcomes = [
+                _run_stub(s, seeds, scf, sm)
+                for s, seeds, scf, sm in zip(
+                    stubs, stub_seeds, stub_seed_cflags, stub_seed_mutations, strict=True
+                )
+            ]
 
     # Run records and wins were banked per stub in ``_run_stub`` as each
     # stub finished.  Rebuild stub-ordered leftovers (incremental save

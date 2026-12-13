@@ -87,6 +87,12 @@ lazy from rebrew.compiler.compile import (
     service_unavailable,
 )
 lazy from rebrew.compiler.context import CompileContext
+lazy from rebrew.compiler.overrides import batch_override_scope
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import PADDING_BYTES, extract_raw_bytes
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
@@ -537,24 +543,50 @@ def main(
             source_targets=False,
         )
 
-    if source_targets_run(
-        source,
-        enabled=source_targets,
-        target=target,
-        all_targets=all_targets,
-        json_mode=json_output,
-        run_one=run_one,
-        root=None,
-    ):
-        return
-    if all_targets_run(
-        target=target,
-        all_targets=all_targets,
-        json_mode=json_output,
-        run_one=run_one,
-        root=None,
-    ):
-        return
+    if source_targets or all_targets:
+        with (
+            batch_override_scope(),
+            batch_image_admission(),
+            warm_session_scope(workers=1),
+            include_cache_scope(),
+        ):
+            if source_targets_run(
+                source,
+                enabled=source_targets,
+                target=target,
+                all_targets=all_targets,
+                json_mode=json_output,
+                run_one=run_one,
+                root=None,
+            ):
+                return
+            if all_targets_run(
+                target=target,
+                all_targets=all_targets,
+                json_mode=json_output,
+                run_one=run_one,
+                root=None,
+            ):
+                return
+    else:
+        if source_targets_run(
+            source,
+            enabled=source_targets,
+            target=target,
+            all_targets=all_targets,
+            json_mode=json_output,
+            run_one=run_one,
+            root=None,
+        ):
+            return
+        if all_targets_run(
+            target=target,
+            all_targets=all_targets,
+            json_mode=json_output,
+            run_one=run_one,
+            root=None,
+        ):
+            return
     cfg = require_config(target=target, json_mode=json_output)
     if compile_timeout is not None:
         cfg = copy.copy(cfg)
@@ -2176,63 +2208,70 @@ def _test_multi(
         ] = []
         status_promotions: list[tuple[int, str, str, int]] = []
         group_inputs: dict[tuple[str | None, str], dict[str, str] | None] = {}
-        for group_idx, (tc_name, cf) in enumerate(_effective_overrides(a) for a in annotations):
-            # One compile per distinct (toolchain, cflags): every annotation
-            # resolves the same override for most of a file, and a compile is a
-            # container invocation, not a parse.
-            if (tc_name, cf) in objs or (tc_name, cf) in not_run:
-                continue
-            # A per-group object, so groups never read each other's bytes.
-            # Only msvc (/Fo) and posix (-o) honor an explicit name; borland
-            # and dos name the object after the source stem, so those groups
-            # get their own workdir and the compiler-chosen name instead.
-            spec = TOOLCHAINS.get(tc_name) if tc_name else None
-            if spec is not None and spec.effective_arg_style not in ("msvc", "posix"):
-                group_workdir = workdir / f"g{group_idx}"
-                group_workdir.mkdir(parents=True, exist_ok=True)
-                obj_name = None
-            else:
-                group_key = f"{tc_name or ''}\x00{cf}"
-                group_workdir = workdir
-                # surrogateescape: cflags come from an annotation read with
-                # it, so a legacy byte in an -I path arrives here as a lone
-                # surrogate, which a strict encode refuses to hash.
-                group_digest = hashlib.sha256(
-                    group_key.encode("utf-8", errors="surrogateescape")
-                ).hexdigest()[:8]
-                obj_name = f"{Path(source).stem}_{group_digest}.obj"
-            group_inputs[tc_name, cf] = comparison_inputs(
-                cfg,
-                Path(source),
-                b"",
-                toolchain=tc_name,
-                cflags=cf,
-                module="",
-                va=0,
-                context_hash=context.sha256 if context is not None else "",
-            )
-            group_errors: list[RebrewError] = []
-            obj_path, err = compile_to_obj(
-                cfg,
-                source,
-                safe_shlex_split(cf),
-                group_workdir,
-                obj_name=obj_name,
-                toolchain=tc_name,
-                context=context,
-                backend_errors=group_errors,
-            )
-            if obj_path is None and group_errors and service_unavailable(group_errors[0]):
-                not_run[tc_name, cf] = group_errors[0]
-                continue
-            if obj_path is None:
-                # No error behind it: the toolchain ran and rejected the source.
-                error_exit(
-                    f"COMPILE ERROR (toolchain {tc_name}, cflags {cf}):\n{err}",
-                    json_mode=json_output,
-                    kind="failure" if group_errors else TOOLCHAIN_REJECTED_KIND,
+        with (
+            batch_override_scope(),
+            batch_image_admission(),
+            warm_session_scope(workers=1),
+            include_cache_scope(),
+        ):
+            ann_overrides_list = [_effective_overrides(a) for a in annotations]
+            for group_idx, (tc_name, cf) in enumerate(ann_overrides_list):
+                # One compile per distinct (toolchain, cflags): every annotation
+                # resolves the same override for most of a file, and a compile is a
+                # container invocation, not a parse.
+                if (tc_name, cf) in objs or (tc_name, cf) in not_run:
+                    continue
+                # A per-group object, so groups never read each other's bytes.
+                # Only msvc (/Fo) and posix (-o) honor an explicit name; borland
+                # and dos name the object after the source stem, so those groups
+                # get their own workdir and the compiler-chosen name instead.
+                spec = TOOLCHAINS.get(tc_name) if tc_name else None
+                if spec is not None and spec.effective_arg_style not in ("msvc", "posix"):
+                    group_workdir = workdir / f"g{group_idx}"
+                    group_workdir.mkdir(parents=True, exist_ok=True)
+                    obj_name = None
+                else:
+                    group_key = f"{tc_name or ''}\x00{cf}"
+                    group_workdir = workdir
+                    # surrogateescape: cflags come from an annotation read with
+                    # it, so a legacy byte in an -I path arrives here as a lone
+                    # surrogate, which a strict encode refuses to hash.
+                    group_digest = hashlib.sha256(
+                        group_key.encode("utf-8", errors="surrogateescape")
+                    ).hexdigest()[:8]
+                    obj_name = f"{Path(source).stem}_{group_digest}.obj"
+                group_inputs[tc_name, cf] = comparison_inputs(
+                    cfg,
+                    Path(source),
+                    b"",
+                    toolchain=tc_name,
+                    cflags=cf,
+                    module="",
+                    va=0,
+                    context_hash=context.sha256 if context is not None else "",
                 )
-            objs[tc_name, cf] = obj_path
+                group_errors: list[RebrewError] = []
+                obj_path, err = compile_to_obj(
+                    cfg,
+                    source,
+                    safe_shlex_split(cf),
+                    group_workdir,
+                    obj_name=obj_name,
+                    toolchain=tc_name,
+                    context=context,
+                    backend_errors=group_errors,
+                )
+                if obj_path is None and group_errors and service_unavailable(group_errors[0]):
+                    not_run[tc_name, cf] = group_errors[0]
+                    continue
+                if obj_path is None:
+                    # No error behind it: the toolchain ran and rejected the source.
+                    error_exit(
+                        f"COMPILE ERROR (toolchain {tc_name}, cflags {cf}):\n{err}",
+                        json_mode=json_output,
+                        kind="failure" if group_errors else TOOLCHAIN_REJECTED_KIND,
+                    )
+                objs[tc_name, cf] = obj_path
 
         def _record_issue(
             err_sym: str,
@@ -2271,7 +2310,10 @@ def _test_multi(
                 mark_error=True,
             )
 
-        for ann in annotations:
+        # One IAT mask per file: build_iat_region stats the binary and rebuilds
+        # the thunk tuple per call; hoist outside the per-annotation loop.
+        iat_region = build_iat_region(cfg)
+        for ann, ann_overrides in zip(annotations, ann_overrides_list, strict=True):
             sym = ann.symbol
             if not sym:
                 _record_issue(
@@ -2294,7 +2336,6 @@ def _test_multi(
                 )
                 continue
 
-            ann_overrides = _effective_overrides(ann)
             refusal = not_run.get(ann_overrides)
             if refusal is not None:
                 message = f"not run (service unavailable): {refusal}"
@@ -2315,10 +2356,6 @@ def _test_multi(
                     sym, ann, "Cannot extract target bytes", f"{sym} — cannot extract target bytes"
                 )
                 continue
-            # One IAT mask per annotation: build_iat_region stats the binary
-            # and rebuilds the thunk tuple per call (the frozenset itself is
-            # cached), and this iteration asks for it up to three times.
-            iat_region = build_iat_region(cfg)
             try:
                 obj_path = objs[ann_overrides]
                 # Single LIEF parse for symbol bytes + typed relocs.
