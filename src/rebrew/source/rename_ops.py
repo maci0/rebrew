@@ -1637,8 +1637,10 @@ def _rename_context_inputs(
 
 def _rename_source_inputs(project: _Project, plan: RenamePlan) -> dict[str, str]:
     inputs = {
-        str(resolved_path(p)): hashlib.sha256(text.encode(encoding)).hexdigest()
-        for p, (text, encoding, _raw) in project.texts.items()
+        str(resolved_path(p)): hashlib.sha256(
+            raw if encoding in ("utf-8", "utf8", "ascii") else text.encode(encoding)
+        ).hexdigest()
+        for p, (text, encoding, raw) in project.texts.items()
     }
     inputs.update(
         {
@@ -1679,22 +1681,25 @@ def _plan_symbol_rows(
     function_rows = project.function_rows()
     bound: set[tuple[str, int]] = set()
     for path in sorted(chosen, key=str):
+        sole_old_def: bool | None = None
         for entry in project.annotations(path):
             if entry.kind not in FUNCTION_KINDS:
                 continue
             if entry.name != old and c_name_from_symbol(entry.symbol or "") != old:
                 # A metadata rename can precede the C edit. The sole definition
                 # in its owning file identifies the row without a comment hint.
-                source_defs = definitions(project.parsed(path), old)
                 canonical_is_new = (
                     entry.name == new or c_name_from_symbol(entry.symbol or "") == new
                 )
-                from rebrew.c_syntax.parser import find_c_function_definitions
+                if not canonical_is_new:
+                    continue
+                if sole_old_def is None:
+                    from rebrew.c_syntax.parser import find_c_function_definitions
 
-                names = find_c_function_definitions(project.texts[path][0])
-                if not (
-                    canonical_is_new and source_defs and len(names) == 1 and names[0][0] == old
-                ):
+                    source_defs = definitions(project.parsed(path), old)
+                    names = find_c_function_definitions(project.texts[path][0])
+                    sole_old_def = bool(source_defs and len(names) == 1 and names[0][0] == old)
+                if not sole_old_def:
                     continue
             bound.add((entry.module, entry.va))
             stored = function_rows.get((entry.module, entry.va), {})

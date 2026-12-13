@@ -1502,8 +1502,18 @@ class Dashboard:
             return self._error(404, "not_found", "no such endpoint")
 
     @staticmethod
-    def _json(status: int, payload: dict[str, Any]) -> tuple[int, str, str]:
+    def _json(status: int, payload: dict[str, Any]) -> tuple[int, str, Any]:
         scrubbed = _scrub_invisible(payload)
+        if _PREFER_JSON_BYTES.get():
+            try:
+                body_bytes = msgspec.json.encode(scrubbed)
+            except TypeError:
+                body_bytes = json.dumps(scrubbed, separators=(",", ":")).encode("utf-8")
+            return (
+                status,
+                "application/json; charset=utf-8",
+                body_bytes,
+            )
         try:
             body = msgspec.json.encode(scrubbed).decode("utf-8")
         except TypeError:
@@ -1528,6 +1538,11 @@ class Dashboard:
         for the ops server.
         """
         return Dashboard._json(status, {"error": redact_log_personal_data(message), "code": code})
+
+
+_PREFER_JSON_BYTES: ContextVar[bool] = ContextVar(
+    "rebrew_dashboard_prefer_json_bytes", default=False
+)
 
 
 def _scrub_invisible(value: Any) -> Any:
@@ -1565,45 +1580,75 @@ def _scrub_invisible(value: Any) -> Any:
     if vtype is float:
         return value if math.isfinite(value) else 0.0
     if vtype is list:
-        return [_scrub_invisible(item) for item in value]
-    if vtype is dict:
-        changed = False
-        for k, item in value.items():
-            if type(k) is str:
-                if not (k.isascii() and k.isprintable()):
-                    changed = True
-                    break
-            elif isinstance(k, str):
-                changed = True
-                break
+        out_list: list[Any] | None = None
+        for idx, item in enumerate(value):
             itype = type(item)
             if itype is str:
-                if not (item.isascii() and item.isprintable()):
-                    changed = True
-                    break
+                if item.isascii() and item.isprintable():
+                    if out_list is not None:
+                        out_list.append(item)
+                    continue
+                new_item: Any = replace_lone_surrogates(html_safe_text(item))
             elif itype is int or itype is bool or item is None:
+                if out_list is not None:
+                    out_list.append(item)
                 continue
             elif itype is float:
-                if not math.isfinite(item):
-                    changed = True
-                    break
+                if math.isfinite(item):
+                    if out_list is not None:
+                        out_list.append(item)
+                    continue
+                new_item = 0.0
             else:
-                changed = True
-                break
-        if not changed:
-            return value
-        return {
-            (
-                (
-                    key
-                    if (key.isascii() and key.isprintable())
-                    else replace_lone_surrogates(html_safe_text(key))
+                new_item = _scrub_invisible(item)
+                if new_item is item:
+                    if out_list is not None:
+                        out_list.append(item)
+                    continue
+            if out_list is None:
+                out_list = list(value[:idx])
+            out_list.append(new_item)
+        return value if out_list is None else out_list
+    if vtype is dict:
+        out_dict: dict[Any, Any] | None = None
+        for k, item in value.items():
+            if type(k) is str:
+                new_k: Any = (
+                    k
+                    if (k.isascii() and k.isprintable())
+                    else replace_lone_surrogates(html_safe_text(k))
                 )
-                if isinstance(key, str)
-                else key
-            ): _scrub_invisible(item)
-            for key, item in value.items()
-        }
+            elif isinstance(k, str):
+                new_k = (
+                    str(k)
+                    if (k.isascii() and k.isprintable())
+                    else replace_lone_surrogates(html_safe_text(k))
+                )
+            else:
+                new_k = k
+            itype = type(item)
+            if itype is str:
+                new_item = (
+                    item
+                    if (item.isascii() and item.isprintable())
+                    else replace_lone_surrogates(html_safe_text(item))
+                )
+            elif itype is int or itype is bool or item is None:
+                new_item = item
+            elif itype is float:
+                new_item = item if math.isfinite(item) else 0.0
+            else:
+                new_item = _scrub_invisible(item)
+            if out_dict is None:
+                if new_k is k and new_item is item:
+                    continue
+                out_dict = {}
+                for prev_k, prev_v in value.items():
+                    if prev_k is k:
+                        break
+                    out_dict[prev_k] = prev_v
+            out_dict[new_k] = new_item
+        return value if out_dict is None else out_dict
     if vtype is tuple:
         # The reader yields tuples for stored lists (a function's ``files``);
         # handle them in case a route echoes one.
@@ -2174,34 +2219,43 @@ class _Handler(BaseHTTPRequestHandler):
         logged_error = False
         route_started = time.perf_counter()
         etag = ""  # read only on the 304 and 200 paths, which compute it first
+        body: str | bytes
         try:
-            if parsed.path not in _KNOWN_ROUTES and parsed.path not in _PAGE_ALIASES:
-                # 404 without loading coverage, so unreadable live inputs cannot make it a 500.
-                status, content_type, body = self.dashboard.handle(method, self.path, query)
-            else:
-                # One pinned view spans ETag and query (loaded once, reused by
-                # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
-                # Page aliases serve the shell with its strong tag, so they
-                # take the static (no-coverage-read) lane like ``/``.
-                with (
-                    nullcontext()
-                    if parsed.path in _STATIC_ROUTES or parsed.path in _PAGE_ALIASES
-                    else self.dashboard._snapshot_scope()
-                ):
-                    # A live project whose inputs went unreadable fails here, so the
-                    # tag shares the route's 500 database_error mapping below.
-                    etag = self.dashboard.response_etag(self.path)
-                    # The target probe reads the coverage documents, so it shares the
-                    # 500 guard below.
-                    if (
-                        method in ("GET", "HEAD")
-                        and (parsed.path in _ROUTES or parsed.path in _PAGE_ALIASES)
-                        and _if_none_match(self.headers.get("If-None-Match", ""), etag)
-                        and self.dashboard.has_representation(parsed.path, query)
+            prefer_bytes = type(self.dashboard).handle is Dashboard.handle
+            json_bytes_token = _PREFER_JSON_BYTES.set(True) if prefer_bytes else None
+            try:
+                if parsed.path not in _KNOWN_ROUTES and parsed.path not in _PAGE_ALIASES:
+                    # 404 without loading coverage, so unreadable live inputs cannot make it a 500.
+                    status, content_type, body = self.dashboard.handle(method, self.path, query)
+                else:
+                    # One pinned view spans ETag and query (loaded once, reused by
+                    # ``handle`` and nested ``_snapshot_scope``s), so they cannot disagree.
+                    # Page aliases serve the shell with its strong tag, so they
+                    # take the static (no-coverage-read) lane like ``/``.
+                    with (
+                        nullcontext()
+                        if parsed.path in _STATIC_ROUTES or parsed.path in _PAGE_ALIASES
+                        else self.dashboard._snapshot_scope()
                     ):
-                        status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
-                    else:
-                        status, content_type, body = self.dashboard.handle(method, self.path, query)
+                        # A live project whose inputs went unreadable fails here, so the
+                        # tag shares the route's 500 database_error mapping below.
+                        etag = self.dashboard.response_etag(self.path)
+                        # The target probe reads the coverage documents, so it shares the
+                        # 500 guard below.
+                        if (
+                            method in ("GET", "HEAD")
+                            and (parsed.path in _ROUTES or parsed.path in _PAGE_ALIASES)
+                            and _if_none_match(self.headers.get("If-None-Match", ""), etag)
+                            and self.dashboard.has_representation(parsed.path, query)
+                        ):
+                            status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
+                        else:
+                            status, content_type, body = self.dashboard.handle(
+                                method, self.path, query
+                            )
+            finally:
+                if json_bytes_token is not None:
+                    _PREFER_JSON_BYTES.reset(json_bytes_token)
         except CoverageTomlError as exc:
             # Empty or unreadable source: 500 database_error (unreadable targets
             # may be skipped). Details stay in the local log, not host paths to LAN.
@@ -2253,11 +2307,12 @@ class _Handler(BaseHTTPRequestHandler):
                     raw=raw_bytes,
                 )
             else:
+                raw_body = body if isinstance(body, bytes) else body.encode("utf-8")
                 body_bytes, encoding = _maybe_compress(
-                    body.encode("utf-8"), accept, cold_start=parsed.path == _BOOTSTRAP_PATH
+                    raw_body, accept, cold_start=parsed.path == _BOOTSTRAP_PATH
                 )
         else:
-            body_bytes = body.encode("utf-8")
+            body_bytes = body if isinstance(body, bytes) else body.encode("utf-8")
 
         self._response_size = len(body_bytes)
         self.send_response(status)

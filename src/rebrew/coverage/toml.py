@@ -18,6 +18,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 lazy import json
+lazy import os
 lazy import time
 lazy import tomllib
 lazy import unicodedata
@@ -1638,10 +1639,6 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], 
     Sorted (listing order is meaningless). Files vanishing between listing and
     stat are skipped; a scan changed by rename-over is retried.
 
-    A same-tick rename-over (or coarse timestamps) leaves the directory stat
-    unchanged while the glob misses the replaced file, so the glob's names are
-    compared with a second enumeration and any difference retries.
-
     Inode catches a same-size rename-over within one mtime tick (``cp -p``
     restore, git checkout, coarse timestamps); ctime catches an in-place
     rewrite restoring the old mtime. In the racily-clean window a content
@@ -1649,47 +1646,72 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], 
     """
     from rebrew.utils import is_racy_stat, sha256_file
 
-    stable_candidate: tuple[tuple[str, int, int, int, int, str], ...] | None = None
+    use_scandir = getattr(type(db_directory).glob, "__module__", "") in (
+        "pathlib",
+        "pathlib._local",
+    )
+    stable_stats: tuple[tuple[str, int, int, int, int], ...] | None = None
     for _ in range(3):
-        entries: list[tuple[str, int, int, int, int, str]] = []
-        for path in db_directory.glob(f"{_FILENAME_PREFIX}*{_FILENAME_SUFFIX}"):
-            if path.is_symlink():
-                continue
+        raw_entries: list[tuple[str, int, int, int, int]] = []
+        if use_scandir:
             try:
-                st = path.stat()
+                with os.scandir(db_directory) as listed:
+                    for entry in listed:
+                        name = entry.name
+                        if not (
+                            name.startswith(_FILENAME_PREFIX) and name.endswith(_FILENAME_SUFFIX)
+                        ):
+                            continue
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            st = entry.stat()
+                        except OSError:
+                            continue
+                        raw_entries.append(
+                            (name, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+                        )
             except OSError:
-                continue
-            digest = ""
-            if is_racy_stat(st.st_mtime_ns):
+                return ()
+        else:
+            for path in db_directory.glob(f"{_FILENAME_PREFIX}*{_FILENAME_SUFFIX}"):
+                if path.is_symlink():
+                    continue
                 try:
-                    digest = sha256_file(path)
+                    st = path.stat()
+                except OSError:
+                    continue
+                raw_entries.append(
+                    (path.name, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+                )
+            try:
+                present = {
+                    candidate.name
+                    for candidate in db_directory.iterdir()
+                    if candidate.name.startswith(_FILENAME_PREFIX)
+                    and candidate.name.endswith(_FILENAME_SUFFIX)
+                    and not candidate.is_symlink()
+                }
+            except OSError:
+                return ()
+            if present != {entry[0] for entry in raw_entries}:
+                continue
+        candidate = tuple(sorted(raw_entries))
+        if stable_stats != candidate:
+            stable_stats = candidate
+            continue
+        # Two consecutive passes agreed on every file's stat identity;
+        # only now pay SHA-256 for any entry in the racily-clean window.
+        final: list[tuple[str, int, int, int, int, str]] = []
+        for name, mtime_ns, size, ino, ctime_ns in candidate:
+            digest = ""
+            if is_racy_stat(mtime_ns):
+                try:
+                    digest = sha256_file(db_directory / name)
                 except OSError:
                     digest = ""
-            entries.append(
-                (path.name, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, digest)
-            )
-        # A concurrent rename-over can hide a name from the glob; a disagreeing
-        # independent enumeration means the scan is incomplete.
-        try:
-            present = {
-                candidate.name
-                for candidate in db_directory.iterdir()
-                if candidate.name.startswith(_FILENAME_PREFIX)
-                and candidate.name.endswith(_FILENAME_SUFFIX)
-                and not candidate.is_symlink()
-            }
-        except OSError:
-            return ()
-        if present != {entry[0] for entry in entries}:
-            continue
-        # A rename-over inside the glob changes only the entry inode, so accept
-        # only when two consecutive name-consistent enumerations agree.
-        # Iterations rejected above record no candidate.
-        candidate = tuple(sorted(entries))
-        if stable_candidate == candidate:
-            return candidate
-        stable_candidate = candidate
-        continue
+            final.append((name, mtime_ns, size, ino, ctime_ns, digest))
+        return tuple(final)
     raise CoverageTomlError(f"{db_directory}: coverage directory changed repeatedly during scan")
 
 

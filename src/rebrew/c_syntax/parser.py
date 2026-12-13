@@ -15,6 +15,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
+lazy from bisect import bisect_right
 lazy from collections import OrderedDict
 lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from itertools import pairwise
@@ -204,6 +205,7 @@ def clear_parse_caches() -> None:
         "metadata_comment_memo",
         "protected_spans_memo",
         "skeleton_memo",
+        "top_level_body_ranges_memo",
         "anchored_definitions_memo",
     ):
         memo = getattr(_tls, attr, None)
@@ -2061,6 +2063,33 @@ _BODY_SCAN_RE = re.compile(
     r"|([{}])"
 )
 
+# Skip-prefix variant for top_level_body_ranges: consumes comments, string/char
+# literals, non-conditional preprocessor lines, and ordinary code inside C's re
+# loop so finditer allocates a Match only on { / } / conditional directives.
+_BODY_FAST_RE = re.compile(
+    r"(?:[^/\"'#{}]+"
+    r"|//[^\n]*+"
+    r"|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/"
+    r"|/"
+    r'|"(?:[^"\\]++|\\.)*+"|"'
+    r"|'(?:[^'\\]++|\\.)*+'|'"
+    r"|#[ \t]*+(?!(?:if|ifdef|ifndef|elif|else|endif)\b)[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+"
+    r")*+"
+    r"(?:(#[ \t]*+(?:if|ifdef|ifndef|elif|else|endif)\b[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+)|([{}]))"
+)
+
+# Even faster variant when '#' does not appear anywhere in source.
+_BODY_FAST_NO_PP_RE = re.compile(
+    r"(?:[^/\"'{}]+"
+    r"|//[^\n]*+"
+    r"|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/"
+    r"|/"
+    r'|"(?:[^"\\]++|\\.)*+"|"'
+    r"|'(?:[^'\\]++|\\.)*+'|'"
+    r")*+"
+    r"([{}])"
+)
+
 
 def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
     """Return ``(body_start, body_end, is_init)`` spans, or ``None`` if braces are unbalanced.
@@ -2070,19 +2099,59 @@ def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
     """
     if "{" not in source:
         return []
+    cached = recall_source_value("top_level_body_ranges_memo", source)
+    if cached is not None:
+        return None if cached is False else list(cached)
     depth = 0
     body_start = -1
-    body_pp_depth = 0
-    body_pp_ok = True
     is_init = False
     ranges: list[tuple[int, int, bool]] = []
+    if "#" not in source:
+        for match in _BODY_FAST_NO_PP_RE.finditer(source):
+            tok = match.group(1)
+            if tok == "{":
+                if depth == 0:
+                    idx = match.start(1) - 1
+                    while idx >= 0 and source[idx] in " \t\r\n":
+                        idx -= 1
+                    if idx >= 0 and source[idx] == ")":
+                        body_start = match.end(1)
+                        is_init = False
+                    elif idx >= 0 and source[idx] == "=":
+                        body_start = match.end(1)
+                        is_init = True
+                    else:
+                        body_start = -1
+                depth += 1
+            else:
+                if depth <= 0:
+                    store_source_value("top_level_body_ranges_memo", source, False)
+                    return None
+                depth -= 1
+                if depth == 0 and body_start >= 0:
+                    ranges.append((body_start, match.start(1), is_init))
+                    body_start = -1
+        if depth != 0:
+            store_source_value("top_level_body_ranges_memo", source, False)
+            return None
+        store_source_value("top_level_body_ranges_memo", source, tuple(ranges))
+        return ranges
+
+    body_pp_depth = 0
+    body_pp_ok = True
     pp_stack: list[tuple[int, list[int], bool]] = []
-    for match in _BODY_SCAN_RE.finditer(source):
-        li = match.lastindex
-        if li is None:
-            continue
-        if li == 1:
-            kw = match.group(1)
+    for match in _BODY_FAST_RE.finditer(source):
+        pp = match.group(1)
+        if pp is not None:
+            # Extract directive keyword right after '#' + optional spaces/tabs.
+            p = 1
+            n_pp = len(pp)
+            while p < n_pp and pp[p] in " \t":
+                p += 1
+            q = p
+            while q < n_pp and pp[q].isalpha():
+                q += 1
+            kw = pp[p:q]
             if kw in ("if", "ifdef", "ifndef"):
                 pp_stack.append((depth, [], False))
             elif kw in ("elif", "else") and pp_stack:
@@ -2105,16 +2174,16 @@ def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
         tok = match.group(2)
         if tok == "{":
             if depth == 0:
-                idx = match.start() - 1
+                idx = match.start(2) - 1
                 while idx >= 0 and source[idx] in " \t\r\n":
                     idx -= 1
                 if idx >= 0 and source[idx] == ")":
-                    body_start = match.end()
+                    body_start = match.end(2)
                     body_pp_depth = len(pp_stack)
                     body_pp_ok = True
                     is_init = False
                 elif idx >= 0 and source[idx] == "=":
-                    body_start = match.end()
+                    body_start = match.end(2)
                     body_pp_depth = len(pp_stack)
                     body_pp_ok = True
                     is_init = True
@@ -2123,17 +2192,20 @@ def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
             depth += 1
         else:
             if depth <= 0:
+                store_source_value("top_level_body_ranges_memo", source, False)
                 return None
             depth -= 1
             if depth == 0 and body_start >= 0:
-                end = match.start()
+                end = match.start(2)
                 if not body_pp_ok or len(pp_stack) != body_pp_depth:
                     body_start = -1
                     continue
                 ranges.append((body_start, end, is_init))
                 body_start = -1
     if depth != 0:
+        store_source_value("top_level_body_ranges_memo", source, False)
         return None
+    store_source_value("top_level_body_ranges_memo", source, tuple(ranges))
     return ranges
 
 
@@ -2731,6 +2803,18 @@ _EXTERN_WALK_SKIP_TYPES: frozenset[str] = frozenset(
     }
 )
 
+_DECL_TYPE_NODE_TYPES: frozenset[str] = frozenset(
+    {
+        "type_qualifier",
+        "primitive_type",
+        "sized_type_specifier",
+        "type_identifier",
+        "struct_specifier",
+        "enum_specifier",
+        "union_specifier",
+    }
+)
+
 
 def find_extern_variables(
     source: str,
@@ -2776,6 +2860,8 @@ def find_extern_variables(
         return []
 
     results: list[ExternVar] = []
+    type_decode_cache: dict[bytes, str] = {}
+    type_node_types = _DECL_TYPE_NODE_TYPES
 
     def _handle_declaration(node: Any) -> None:
         if node.has_error:
@@ -2784,39 +2870,59 @@ def find_extern_variables(
             # neither its name nor its type can be trusted.
             return
         has_extern = False
-        has_dllimport = False
+        type_nodes: list[Any] = []
         for child in node.children:
             ctype = child.type
-            if ctype == "storage_class_specifier" and node_text(child, src_bytes) == "extern":
-                has_extern = True
-            elif ctype == "ms_declspec_modifier" and "dllimport" in node_text(child, src_bytes):
-                has_dllimport = True
+            if ctype == "storage_class_specifier":
+                if src_bytes[child.start_byte : child.end_byte] == b"extern":
+                    has_extern = True
+            elif ctype == "ms_declspec_modifier":
+                if b"dllimport" in src_bytes[child.start_byte : child.end_byte]:
+                    return
+            elif ctype in type_node_types:
+                type_nodes.append(child)
 
         # A definition qualifies only at file scope: a local `int i = 0;`
         # inside a function body is not a global and must not be reported.
         at_file_scope = _file_scope(node)
-        if not (has_extern or (include_definitions and at_file_scope)) or has_dllimport:
+        if not (has_extern or (include_definitions and at_file_scope)):
             return
 
-        type_parts: list[str] = [
-            node_text(child, src_bytes)
-            for child in node.children
-            if child.type
-            in (
-                "type_qualifier",
-                "primitive_type",
-                "sized_type_specifier",
-                "type_identifier",
-                "struct_specifier",
-                "enum_specifier",
-                "union_specifier",
-            )
-        ]
-
-        type_str = " ".join(type_parts) if type_parts else ""
+        if len(type_nodes) == 1:
+            t0 = type_nodes[0]
+            raw_t = src_bytes[t0.start_byte : t0.end_byte]
+            type_str = type_decode_cache.get(raw_t)
+            if type_str is None:
+                type_str = raw_t.decode("utf-8", errors="surrogateescape")
+                type_decode_cache[raw_t] = type_str
+        elif type_nodes:
+            parts: list[str] = []
+            for c in type_nodes:
+                raw_t = src_bytes[c.start_byte : c.end_byte]
+                decoded = type_decode_cache.get(raw_t)
+                if decoded is None:
+                    decoded = raw_t.decode("utf-8", errors="surrogateescape")
+                    type_decode_cache[raw_t] = decoded
+                parts.append(decoded)
+            type_str = " ".join(parts)
+        else:
+            type_str = ""
 
         first_result = len(results)
         for child in node.children_by_field_name("declarator"):
+            ctype = child.type
+            if ctype == "identifier":
+                results.append(
+                    ExternVar(
+                        name=src_bytes[child.start_byte : child.end_byte].decode(
+                            "utf-8", errors="surrogateescape"
+                        ),
+                        type_str=type_str,
+                        array_suffix="",
+                        is_definition=at_file_scope and not has_extern,
+                    )
+                )
+                continue
             is_definition = at_file_scope and (
                 not has_extern or child.child_by_field_name("value") is not None
             )
@@ -2824,9 +2930,7 @@ def find_extern_variables(
                 continue
             if _has_function_declarator(child):
                 decl = (
-                    child.child_by_field_name("declarator")
-                    if child.type == "init_declarator"
-                    else child
+                    child.child_by_field_name("declarator") if ctype == "init_declarator" else child
                 )
                 name = _variable_name(decl, src_bytes)
                 if name is None:
@@ -2871,11 +2975,10 @@ def find_extern_variables(
                     )
                 )
                 continue
-            if child.type in (
+            if ctype in (
                 "init_declarator",
                 "pointer_declarator",
                 "array_declarator",
-                "identifier",
                 "parenthesized_declarator",
             ):
                 # ``(*name[N])`` is ``*name[N]``; ``(*name)[N]`` stays a
@@ -2962,10 +3065,16 @@ def find_extern_variables(
                             is_definition=is_definition,
                         )
                     )
-        for variable in results[first_result:]:
-            variable.line = node.start_point[0] + 1
-            variable.end_line = node.end_point[0] + 1
-            variable.declaration = node_text(node, src_bytes)
+        if len(results) > first_result:
+            start_line = node.start_point[0] + 1
+            end_line = node.end_point[0] + 1
+            decl_text = src_bytes[node.start_byte : node.end_byte].decode(
+                "utf-8", errors="surrogateescape"
+            )
+            for variable in results[first_result:]:
+                variable.line = start_line
+                variable.end_line = end_line
+                variable.declaration = decl_text
 
     _skip_ext = _EXTERN_WALK_SKIP_TYPES
     _variant_index = 0
@@ -3473,6 +3582,51 @@ def _closing_braces(tokens: Sequence[tuple[Any, ...]]) -> dict[int, int]:
     return closing
 
 
+_ASM_OUTER_RE = re.compile(
+    rb"//[^\n]*+"
+    rb"|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/"
+    rb'|"(?:[^"\\]++|\\.)*+"'
+    rb"|'(?:[^'\\]++|\\.)*+'"
+    rb"|#[ \t]*+[^\n\\]*+(?:\\(?:\r\n|[\s\S])[^\n\\]*+)*+"
+    rb"|(?<![A-Za-z0-9_$])(__?asm)(?![A-Za-z0-9_$])"
+)
+
+_ASM_BLOCK_RE = re.compile(
+    rb"(//[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/)"
+    rb'|"(?:[^"\\]++|\\.)*+"'
+    rb"|'(?:[^'\\]++|\\.)*+'"
+    rb"|([{}])"
+)
+
+_ASM_LINE_RE = re.compile(
+    rb"(//[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/)"
+    rb'|"(?:[^"\\]++|\\.)*+"'
+    rb"|'(?:[^'\\]++|\\.)*+'"
+    rb"|(\}|(?<![A-Za-z0-9_$])__?asm(?![A-Za-z0-9_$]))"
+)
+
+_ASCII_WS_BYTES = frozenset(b" \t\r\n\f\v")
+_ASCII_HWS_BYTES = frozenset(b" \t\r\f\v")
+
+
+def _emit_asm_segments(
+    start: int, end: int, comments: list[tuple[int, int]]
+) -> list[tuple[str, int, int, int]]:
+    """Split ``[start, end)`` around *comments* into ``(kind, s, e, 0)`` tuples."""
+    if not comments:
+        return [("asm", start, end, 0)]
+    out: list[tuple[str, int, int, int]] = []
+    cur = start
+    for c_start, c_end in comments:
+        if c_start > cur:
+            out.append(("asm", cur, c_start, 0))
+        out.append(("comment", c_start, c_end, 0))
+        cur = c_end
+    if cur < end:
+        out.append(("asm", cur, end, 0))
+    return out
+
+
 def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, int]]]:
     """Yield token groups for MSVC statements, retaining comment tokens.
 
@@ -3481,98 +3635,105 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
     """
     if "_asm" not in masked:
         return
-    tree, data = parse_c_source(masked)
-    tokens: list[tuple[str, int, int, int]] = []
-    # Error-free top-level declarations without ``_asm`` (and interior subtrees
-    # outside an active ``__asm`` block or single-line ``__asm`` row) cannot
-    # open an __asm statement; skip them rather than tokenize unrelated
-    # functions in large TUs.
-    stack = [
-        child
-        for child in reversed(tree.root_node.children)
-        if child.child_count == 0
-        or child.has_error
-        or child.type == "ERROR"
-        or data.find(b"_asm", child.start_byte, child.end_byte) >= 0
-    ]
-    opaque_kinds = _OPAQUE_TOKENS
-    asm_kw_bytes = _ASM_KEYWORDS_BYTES
-    tokens_append = tokens.append
-    stack_pop = stack.pop
-    stack_extend = stack.extend
-    after_asm = False
-    last_asm_row = -1
-    asm_brace_depth = 0
-    while stack:
-        node = stack_pop()
-        kind = node.type
-        opaque = kind in opaque_kinds
-        if opaque or node.child_count == 0:
-            if not node.is_missing:
-                row = node.start_point[0]
-                tokens_append((kind, node.start_byte, node.end_byte, row))
-                if not opaque:
-                    if kind == "{":
-                        if after_asm:
-                            asm_brace_depth = 1
-                            after_asm = False
-                        elif asm_brace_depth > 0:
-                            asm_brace_depth += 1
-                    elif kind == "}":
-                        if asm_brace_depth > 0:
-                            asm_brace_depth -= 1
-                        after_asm = False
-                    elif data[node.start_byte : node.end_byte] in asm_kw_bytes:
-                        after_asm = True
-                        last_asm_row = row
-                    elif after_asm:
-                        after_asm = False
+    data = masked.encode("utf-8", errors="surrogateescape")
+    n = len(data)
+    pos = 0
+    ws = _ASCII_WS_BYTES
+    hws = _ASCII_HWS_BYTES
+    # Populated lazily only when an unclosed '__asm {' reaches EOF: maps every
+    # matched '{' offset >= tail_start to its closing '}' end offset, and keeps
+    # comments in [tail_start, n) so nested/subsequent blocks stay O(N) total.
+    tail_start: int | None = None
+    tail_closing: dict[int, int] = {}
+    tail_comments: list[tuple[int, int]] = []
+    tail_comment_starts: list[int] = []
+    while pos < n:
+        match = _ASM_OUTER_RE.search(data, pos)
+        if match is None:
+            return
+        if match.group(1) is None:
+            pos = match.end()
             continue
-        if (
-            asm_brace_depth == 0
-            and not after_asm
-            and node.start_point[0] != last_asm_row
-            and not node.has_error
-            and kind != "ERROR"
-            and data.find(b"_asm", node.start_byte, node.end_byte) < 0
-        ):
+        asm_start, asm_end = match.span(1)
+        # Skip whitespace to inspect the very next token.
+        p = asm_end
+        while p < n and data[p] in ws:
+            p += 1
+        if p >= n:
+            return
+        ch = data[p]
+        if ch == 40:  # '(' — GNU asm expression
+            pos = asm_end
             continue
-        stack_extend(reversed(node.children))
-    closing = _closing_braces(tokens)
-    i = 0
-    while i < len(tokens):
-        kind, start, end, row = tokens[i]
-        if (
-            kind in {"comment", "string_literal", "char_literal", "preproc_arg"}
-            or data[start:end] not in (b"__asm", b"_asm")
-            or i + 1 == len(tokens)
-        ):
-            i += 1
-            continue
-        if tokens[i + 1][0] == "(":  # GNU asm expressions are valid C grammar.
-            i += 1
-            continue
-        if tokens[i + 1][0] == "{":
-            if i + 1 not in closing:  # an unterminated block is left to the grammar
-                i += 1
+        if ch == 123:  # '{' — braced __asm { ... } block
+            if tail_start is not None and p >= tail_start:
+                close_end = tail_closing.get(p, -1)
+                if close_end < 0:
+                    pos = asm_end
+                    continue
+                lo = bisect_right(tail_comment_starts, p)
+                hi = bisect_right(tail_comment_starts, close_end - 1)
+                yield _emit_asm_segments(asm_start, close_end, tail_comments[lo:hi])
+                pos = close_end
                 continue
-            j = closing[i + 1]
-            yield tokens[i : j + 1]
-            i = j + 1
+            opened: list[int] = [p]
+            comments: list[tuple[int, int]] = []
+            local_closing: dict[int, int] = {}
+            close_end = -1
+            for bm in _ASM_BLOCK_RE.finditer(data, p + 1):
+                if bm.group(1) is not None:
+                    comments.append(bm.span(1))
+                    continue
+                brace = bm.group(2)
+                if brace == b"{":
+                    opened.append(bm.start(2))
+                elif brace == b"}":
+                    open_pos = opened.pop()
+                    end_pos = bm.end(2)
+                    if not opened:
+                        close_end = end_pos
+                        break
+                    local_closing[open_pos] = end_pos
+            if close_end < 0:  # unterminated block reached EOF; cache tail once
+                tail_start = p
+                tail_closing = local_closing
+                tail_comments = comments
+                tail_comment_starts = [c_start for c_start, _ in comments]
+                pos = asm_end
+                continue
+            yield _emit_asm_segments(asm_start, close_end, comments)
+            pos = close_end
             continue
-        j = i + 1
-        while j < len(tokens):
-            node_kind, node_start, node_end, node_row = tokens[j]
-            if (
-                node_row != row
-                or node_kind == "}"
-                or data[node_start:node_end] in (b"__asm", b"_asm")
-            ):
-                j -= 1
+        # One-line __asm statement: consume tokens on the same line until newline,
+        # '}', or another __asm/_asm keyword.
+        nl = data.find(b"\n", asm_end)
+        line_end = nl if nl >= 0 else n
+        if p >= line_end:
+            # Next token is on a later line: yield only the keyword itself.
+            yield [("asm", asm_start, asm_end, 0)]
+            pos = asm_end
+            continue
+        comments = []
+        stop = line_end
+        for lm in _ASM_LINE_RE.finditer(data, asm_end):
+            if lm.start() >= line_end:
                 break
-            j += 1
-        yield tokens[i : min(j, len(tokens) - 1) + 1]
-        i = j + 1
+            if lm.group(1) is not None:
+                c_start, c_end = lm.span(1)
+                comments.append((c_start, c_end))
+                if c_end > line_end:
+                    stop = c_end
+                    break
+                continue
+            if lm.group(2) is not None:
+                stop = lm.start(2)
+                break
+        # Trim trailing horizontal whitespace before stop (unless a comment ends at stop).
+        if not comments or comments[-1][1] < stop:
+            while stop > asm_end and data[stop - 1] in hws:
+                stop -= 1
+        yield _emit_asm_segments(asm_start, stop, comments)
+        pos = stop
 
 
 def msvc_asm_spans(source: str) -> list[tuple[int, int]]:

@@ -1340,7 +1340,11 @@ def _plan_annotations(
                 detail=row.detail or (f"from {source}" if source else ""),
                 path=rel,
                 declaration=_source_declaration(
-                    module, row.va, declaration, syntax=getattr(cfg, "address_comments", None)
+                    module,
+                    row.va,
+                    declaration,
+                    syntax=getattr(cfg, "address_comments", None),
+                    known_name=name,
                 ),
                 state=state,
             )
@@ -1526,13 +1530,25 @@ def _locate(cfg_splat: SplatConfig, va: int) -> tuple[str, str] | None:
     return None
 
 
-def _source_declaration(module: str, va: int, declaration: str, *, syntax: Any = None) -> str:
+def _source_declaration(
+    module: str,
+    va: int,
+    declaration: str,
+    *,
+    syntax: Any = None,
+    known_name: str | None = None,
+) -> str:
     """Emit a declaration-bound address, or no text for an inventory-only identity."""
+    if not declaration:
+        return ""
+    stripped = declaration.rstrip()
+    if known_name is not None and "\n" not in stripped:
+        from rebrew.metadata.anchors import address_comment
+
+        return f"{address_comment(module, va, syntax=syntax)}\n{stripped}\n"
     from rebrew.c_syntax.parser import find_c_function_definitions, find_extern_variables
     from rebrew.metadata.anchors import add_address_anchor
 
-    if not declaration:
-        return ""
     functions = find_c_function_definitions(declaration)
     names = (
         [name for name, _line in functions]
@@ -1541,7 +1557,7 @@ def _source_declaration(module: str, va: int, declaration: str, *, syntax: Any =
     )
     if len(names) != 1:
         raise ValueError("one source declaration is required for an address anchor")
-    return add_address_anchor(declaration.rstrip() + "\n", module, va, names[0], syntax=syntax)
+    return add_address_anchor(stripped + "\n", module, va, names[0], syntax=syntax)
 
 
 def _same_name(existing: str, name: str) -> bool:

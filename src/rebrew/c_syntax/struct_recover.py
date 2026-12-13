@@ -970,7 +970,6 @@ def _collect_functions(
     existing-struct scan that follows.
     """
     from rebrew.config import target_module
-    from rebrew.metadata.bindings import read_source_bindings
     from rebrew.source.discovery import iter_sources
 
     if functions and (all_funcs or filter_substr):
@@ -1001,23 +1000,22 @@ def _collect_functions(
     out = []
     metadata_dir = cfg.metadata_dir
     project_root = getattr(cfg, "root", None)
-    from rebrew.metadata.data import load_data_metadata
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
-    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     # Fold the filter once, not per annotation: the loop below runs over
     # every source binding in the project.
     folded_filter = fold_ident(filter_substr) if filter_substr else ""
-    for src in iter_sources(cfg.reversed_dir, cfg, scanned=scanned):
-        annos = read_source_bindings(
-            src,
-            target_name=target_module_name,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-            data_entries=data_entries,
-        )
+    for _src, annos in iter_source_bindings(
+        list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned)),
+        target=target_module_name,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        function_entries=function_entries,
+        inventory_only=True,
+        include_evidence=False,
+    ):
         for a in annos:
             if a.kind not in ("FUNCTION", "STUB", "LIBRARY"):
                 continue
