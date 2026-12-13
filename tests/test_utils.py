@@ -3976,6 +3976,32 @@ class TestRedactLogPersonalData:
         assert "alice" not in out
         assert r"\\server\share\proj\f.c" in out
 
+    def test_non_http_url_userinfo(self) -> None:
+        # Userinfo names the caller on every scheme, not only http(s):
+        # ``ssh://alice@host`` and ``ftp://alice:secret@host`` kept the
+        # user (and password) verbatim, and the email pass split the
+        # password form in half, leaving ``alice:`` behind.
+        for raw in (
+            "ssh://alice@host.example/x",
+            "ssh://alice:secret@host.example/x",
+            "git+ssh://alice@host.example/x",
+            "ftp://alice:secret@host/x",
+            "webdav://alice@host/x",
+        ):
+            out = redact_log_personal_data(raw)
+            assert "alice" not in out, raw
+            assert "secret" not in out, raw
+            assert "host" in out, raw
+
+    def test_percent_encoded_tilde_profile(self) -> None:
+        # ``%7Ealice`` is the percent-encoded spelling of the ``~alice``
+        # profile segment: a collector or log reader decodes it back to
+        # the user name, so it drops with the segment like ``~alice``.
+        out = redact_log_personal_data("https://example.com/%7Ealice/profile")
+        assert "alice" not in out
+        assert "%7e" not in out.lower()
+        assert "https://example.com/profile" in out
+
 
 class TestBinaryFingerprint:
     """The change detector the analysis caches and the IAT-region cache key on."""

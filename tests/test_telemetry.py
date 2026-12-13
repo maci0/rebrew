@@ -689,6 +689,33 @@ def test_exported_span_redacts_personal_data(collector: _Collector) -> None:
     assert "user:p@" not in message
 
 
+def test_resource_attributes_redact_personal_data() -> None:
+    # The resource attributes ride the same batch POST as every span:
+    # a caller-supplied service or version carrying personal data must
+    # not cross to the collector verbatim either.
+    started: list[Any] = []
+
+    class _Thread:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            started.append(True)
+
+    original = telemetry.threading.Thread
+    telemetry.threading.Thread = _Thread  # ty: ignore[invalid-assignment]
+    try:
+        built = telemetry._Exporter(
+            "https://collector.example", "svc john@example.com", "v1 /home/alice/x"
+        )
+    finally:
+        telemetry.threading.Thread = original
+    attrs = {a["key"]: a["value"]["stringValue"] for a in built._resource["attributes"]}
+    assert "john@example.com" not in attrs["service.name"]
+    assert "alice" not in attrs["service.version"]
+    assert started == [True]
+
+
 def test_span_name_excludes_positional_operands() -> None:
     from rebrew.app.main import _span_name
 

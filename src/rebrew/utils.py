@@ -485,7 +485,7 @@ def _home_repl(match: re.Match[str]) -> str:
 
 _LOG_URL_HOME_RE = re.compile(r"/(?:home|Users|users)/[^/\s'\"\\?#]+", re.IGNORECASE)
 _LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users|users)\\[^\\\s'\"]+", re.IGNORECASE)
-_LOG_URL_TILDE_RE = re.compile(r"/~[^/\s'\"\\?#]+")
+_LOG_URL_TILDE_RE = re.compile(r"/(?:~|%7[eE])[^/\s'\"\\?#]+")
 _LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
 # A ``user@[ipv6]`` literal host has no valid host chars after ``@`` for the
 # email pattern, so ``bob@[127.0.0.1]`` kept the personal half verbatim.
@@ -502,6 +502,22 @@ def _redact_home_in_url(match: re.Match[str] | str) -> str:
     # ``?query``/``#fragment`` text (personal data, e.g. a search term) drops
     # here too, for every scheme, not only http(s).
     url = url.split("?", 1)[0].split("#", 1)[0]
+    # Userinfo (``scheme://user[:pass]@host``) names the caller on every
+    # scheme, not only http(s): ``ssh://alice@host/x`` and
+    # ``ftp://alice:secret@host/x`` reached the retained log with the user
+    # (and password) verbatim, because :data:`_LOG_URL_RE` matches only
+    # http(s) and :data:`_LOG_ANY_URL_RE` matches only the authority tail
+    # (no ``://`` in the matched text), so the email pass also split
+    # ``alice:secret@host`` in half. Drop the whole userinfo here, as
+    # :func:`_bare_url` does for http(s); on the tail form the authority
+    # runs to the first ``/``.
+    scheme_end = url.find("://")
+    authority_at = scheme_end + 3 if scheme_end != -1 else 0
+    authority_end = url.find("/", authority_at)
+    authority = url[authority_at:] if authority_end == -1 else url[authority_at:authority_end]
+    if "@" in authority:
+        host = authority.rsplit("@", 1)[-1]
+        url = url[:authority_at] + host + ("" if authority_end == -1 else url[authority_end:])
     url = _LOG_URL_HOME_RE.sub("", url)
     url = _LOG_URL_TILDE_RE.sub("", url)
     return _LOG_URL_HOME_WIN_RE.sub("", url)
@@ -520,13 +536,16 @@ def redact_log_personal_data(text: str) -> str:
     # regex scans below cost more than the rest of the formatting combined.
     # Each guard names a literal every pattern it skips requires.
     if "://" in text or "@" in text:
+        # URLs first: a non-http(s) URL's userinfo (``ssh://alice@host``)
+        # contains ``@``, so the email pass running first split it into
+        # halves and left the user name verbatim (``ssh://alice:``).
         text = _LOG_URL_RE.sub(_bare_url, text)
-        text = _LOG_EMAIL_BRACKET_RE.sub("[redacted-email]", text)
-        text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
         text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
         # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
         # only through the same substitution.
         text = _LOG_ANY_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+        text = _LOG_EMAIL_BRACKET_RE.sub("[redacted-email]", text)
+        text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
     if "/" in text or "\\" in text or "~" in text:
         text = _LOG_HOME_PATH_RE.sub(_home_repl, text)
     return text

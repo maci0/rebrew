@@ -350,10 +350,17 @@ class _Exporter:
     def __init__(self, endpoint: str, service: str, version: str) -> None:
         self._closed = threading.Event()
         self._url = f"{endpoint}/v1/traces"
+        # Resource attributes cross the same egress as span attributes:
+        # redact personal data here too, so a caller-supplied service or
+        # version string carrying an email or home path cannot ride the
+        # batch POST verbatim.
         self._resource = {
             "attributes": [
-                {"key": "service.name", "value": {"stringValue": service}},
-                {"key": "service.version", "value": {"stringValue": version}},
+                {"key": "service.name", "value": {"stringValue": redact_log_personal_data(service)}},
+                {
+                    "key": "service.version",
+                    "value": {"stringValue": redact_log_personal_data(version)},
+                },
             ]
         }
         self._queue: queue.Queue[Span | None] = queue.Queue(QUEUE_SIZE)
