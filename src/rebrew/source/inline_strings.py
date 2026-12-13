@@ -119,6 +119,29 @@ app = typer.Typer(
 )
 
 
+def _build_c_literal_table() -> tuple[str, ...]:
+    table: list[str] = []
+    for b in range(256):
+        if b == 0x5C:
+            table.append("\\\\")
+        elif b == 0x22:
+            table.append('\\"')
+        elif b == 0x0A:
+            table.append("\\n")
+        elif b == 0x0D:
+            table.append("\\r")
+        elif b == 0x09:
+            table.append("\\t")
+        elif b == 0x3F or b < 0x20 or b >= 0x7F:
+            table.append(f"\\{b:03o}")
+        else:
+            table.append(chr(b))
+    return tuple(table)
+
+
+_C_LITERAL_TABLE: tuple[str, ...] = _build_c_literal_table()
+
+
 def c_literal(data: bytes) -> str:
     """A C string literal for *data* (fixed-width octal escapes, no hex-merge risk).
 
@@ -127,24 +150,7 @@ def c_literal(data: bytes) -> str:
     its own closer and the bytes after it compile as code. ``\\077`` is three
     digits, so a following octal digit stays a separate character.
     """
-    out = ['"']
-    for b in data:
-        if b == 0x5C:
-            out.append("\\\\")
-        elif b == 0x22:
-            out.append('\\"')
-        elif b == 0x0A:
-            out.append("\\n")
-        elif b == 0x0D:
-            out.append("\\r")
-        elif b == 0x09:
-            out.append("\\t")
-        elif b == 0x3F or b < 0x20 or b >= 0x7F:
-            out.append(f"\\{b:03o}")
-        else:
-            out.append(chr(b))
-    out.append('"')
-    return "".join(out)
+    return '"' + "".join(map(_C_LITERAL_TABLE.__getitem__, data)) + '"'
 
 
 def _mask_keep_regions(text: str) -> bytearray:
@@ -181,26 +187,31 @@ def _mask_keep_regions(text: str) -> bytearray:
     # ``msvc_asm_spans(text)`` returns char offsets (its token scan works on
     # the str); convert each char span to a byte span so both sources go
     # through ``to_char`` uniformly, instead of mixing units in one loop.
-    asm_byte_spans = [
-        (char_starts[start] if char_starts else start, char_starts[end] if char_starts else end)
-        for start, end in msvc_asm_spans(text)
-    ]
+    asm_byte_spans = (
+        [
+            (char_starts[start] if char_starts else start, char_starts[end] if char_starts else end)
+            for start, end in msvc_asm_spans(text)
+        ]
+        if "asm" in text
+        else []
+    )
     mask = bytearray(b"1" * len(text))
     for start, end in (*protected_spans(raw), *asm_byte_spans):
         cs, ce = to_char(start), to_char(end)
         if cs < ce:
             mask[cs:ce] = b"0" * (ce - cs)
 
-    n = len(text)
-    ls = 0
-    while ls < n:
-        nl = text.find("\n", ls)
-        end = nl if nl >= 0 else n
-        if text[ls:end].lstrip().startswith("extern"):
-            mask[ls:end] = b"0" * (end - ls)
-        if nl < 0:
-            break
-        ls = nl + 1
+    if "extern" in text:
+        n = len(text)
+        ls = 0
+        while ls < n:
+            nl = text.find("\n", ls)
+            end = nl if nl >= 0 else n
+            if text[ls:end].lstrip().startswith("extern"):
+                mask[ls:end] = b"0" * (end - ls)
+            if nl < 0:
+                break
+            ls = nl + 1
     return mask
 
 
@@ -392,7 +403,6 @@ def inline_g_literal_uses(
             continue
         resolved[name] = (va, c_literal(data))
 
-    mask = _mask_keep_regions(text)
     edits: list[tuple[int, int, str]] = []
     name_uses: dict[str, int] = defaultdict(int)
     literals: dict[str, str] = {}
@@ -404,6 +414,7 @@ def inline_g_literal_uses(
     # One word-token scan answers every resolved name, skipping masked bytes
     # (comments, literals, asm).
     if literals:
+        mask = _mask_keep_regions(text)
         wanted = set(literals)
         for m in _WORD_TOKEN_RE.finditer(text):
             word = m.group(0)
@@ -453,11 +464,14 @@ def inline_string_uses(
 ) -> int:
     """Rewrite *path*'s token uses to inline literals; returns the count."""
     text, encoding = _pass_text(path, preview)
+    matches = list(token_re.finditer(text))
+    if not matches:
+        return 0
     mask = _mask_keep_regions(text)
     out: list[str] = []
     last = 0
     n_changed = 0
-    for m in token_re.finditer(text):
+    for m in matches:
         s, e = m.span()
         if b"0" in mask[s:e]:
             continue  # comment or asm
@@ -704,6 +718,8 @@ def _named_definitions(root: Any, data: bytes, prefix: str) -> dict[str, list[tu
 
 def _extern_declarations(root: Any, data: bytes, names: set[str]) -> dict[str, list[Any]]:
     """Every ``extern`` declaration (any scope) that declares one of *names*."""
+    if not names:
+        return {}
     found: dict[str, list[Any]] = {}
     stack = [root]
     while stack:
@@ -874,9 +890,13 @@ def inline_named_strings(
     """
     text, encoding = read_source_text(path)
     result = NamedInline()
+    if (prefix and prefix not in text) or "char" not in text or '"' not in text:
+        return result
     tree, parsed = _parse_source(text, prefix)
     data = parsed.data
     definitions = _named_definitions(tree.root_node, data, prefix)
+    if not definitions:
+        return result
     externs = _extern_declarations(tree.root_node, data, set(definitions))
     cache = other_cache if other_cache is not None else _OtherSourceCache(prefix)
     edits: list[tuple[int, int, bytes]] = []
@@ -982,7 +1002,7 @@ def _run_named(
     edit takes): :func:`inline_named_strings` reads a file, decides from
     the other sources, then atomically replaces it, so a second
     ``inline-strings`` process — or any rebrew writer under the lock —
-    landing between the read and the replace would be silently overwritten
+    landing between a read and its replace would be silently overwritten
     by a rename built from the older bytes.  The lock is reentrant, so the
     data-row write inside the loop nests under it.
     """
@@ -1018,8 +1038,8 @@ def _run_named_locked(
     shared_data_index = None if not dry_run else data_file_index(cfg.metadata_dir, copy=False)
     for f in targets:
         res = inline_named_strings(f, prefix, others, dry_run, other_cache=cache)
-        if not dry_run and (res.inlined or res.skipped):
-            # File may have been rewritten; next target must re-read it.
+        if not dry_run and res.inlined:
+            # File was rewritten; next target must re-read it.
             cache.invalidate(f)
         rows = retype_data_rows(
             cfg.metadata_dir, f, set(res.inlined), dry_run, data_index=shared_data_index

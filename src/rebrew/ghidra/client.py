@@ -10,10 +10,12 @@ import logging
 import re
 from typing import Any, Literal, NamedTuple, Protocol, get_args, runtime_checkable
 lazy import contextlib
+lazy import heapq
 lazy import math
 lazy import time
 lazy from collections.abc import Callable, Mapping
 
+lazy import httpx
 lazy import msgspec
 
 from rebrew.errors import RebrewError
@@ -433,8 +435,6 @@ def _post_mcp_tool_body(
     opened: telemetry.Span,
 ) -> tuple[McpToolResult | None, str]:
     """_post_mcp_tool body, recording the HTTP status on *opened*."""
-    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
-
     req_label = request_id if log_request_id is None else log_request_id
     payload = {
         "jsonrpc": "2.0",
@@ -1037,14 +1037,113 @@ def _op_nouns(name: str, *, segments: bool = False) -> frozenset[str]:
 #: error they cost ~7us and a dozen sets on every already-exists reply).
 _OTHER_OP_SPELLINGS: dict[str, frozenset[str]] = {}
 _OTHER_OP_NOUNS: dict[str, frozenset[str]] = {}
+_OP_NOUNS_WITH_SEGMENTS: dict[str, frozenset[str]] = {}
 for _op in _IDEMPOTENT_OPS:
     _OTHER_OP_SPELLINGS[_op] = frozenset().union(
         *(_op_spellings(o) for o in _IDEMPOTENT_OPS - {_op})
     )
     _OTHER_OP_NOUNS[_op] = frozenset().union(*(_op_nouns(o) for o in _IDEMPOTENT_OPS - {_op}))
+    _OP_NOUNS_WITH_SEGMENTS[_op] = _op_nouns(_op, segments=True)
 del _op
 _ALL_OTHER_OP_SPELLINGS: frozenset[str] = frozenset().union(*_OTHER_OP_SPELLINGS.values())
 _ALL_OTHER_OP_NOUNS: frozenset[str] = frozenset().union(*_OTHER_OP_NOUNS.values())
+
+_PHASE_LABELS: dict[str, str] = {
+    "create-function": "Creating functions",
+    "create-label": "Setting labels",
+    "set-comment": "Adding comments",
+    "set-bookmark": "Adding bookmarks",
+    "parse-c-structure": "Pushing struct definitions",
+    "set-function-prototype": "Setting function prototypes",
+}
+
+_STRUCT_TAG_RE = re.compile(r"\b(?:struct|union|enum)\s+([A-Za-z_]\w*)\s*\{")
+_STRUCT_TYPEDEF_TAIL_RE = re.compile(r"\}\s*([A-Za-z_]\w*)\s*;")
+_IDENT_WORD_RE = re.compile(r"\b[A-Za-z_]\w*\b")
+
+
+def _topo_sort_struct_run(run: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stable topological order for a contiguous run of ``parse-c-structure`` ops.
+
+    Resolves embedded struct/union/enum dependencies in one pass instead of
+    linear retry passes.  Uses a min-heap keyed by original index so
+    independent structs keep their exact input order; any cycle falls back
+    gracefully to remaining original order.
+    """
+    n = len(run)
+    if n < 2:
+        return run
+
+    defined_by_name: dict[str, int] = {}
+    bodies: list[str] = []
+    for idx, cmd in enumerate(run):
+        args = cmd.get("args")
+        defn = str(args.get("cDefinition", "")) if isinstance(args, dict) else ""
+        brace = defn.find("{")
+        rbrace = defn.rfind("}")
+        bodies.append(defn[brace + 1 : rbrace] if brace >= 0 and rbrace > brace else "")
+        for m in _STRUCT_TAG_RE.finditer(defn):
+            defined_by_name.setdefault(m.group(1), idx)
+        for m in _STRUCT_TYPEDEF_TAIL_RE.finditer(defn):
+            defined_by_name.setdefault(m.group(1), idx)
+
+    if not defined_by_name:
+        return run
+
+    dependents: list[list[int]] = [[] for _ in range(n)]
+    in_degree = [0] * n
+    has_edge = False
+    for idx, body in enumerate(bodies):
+        if not body:
+            continue
+        seen_deps: set[int] = set()
+        for word in _IDENT_WORD_RE.findall(body):
+            dep_idx = defined_by_name.get(word)
+            if dep_idx is not None and dep_idx != idx and dep_idx not in seen_deps:
+                seen_deps.add(dep_idx)
+                dependents[dep_idx].append(idx)
+                in_degree[idx] += 1
+                has_edge = True
+
+    if not has_edge:
+        return run
+
+    heap = [idx for idx in range(n) if in_degree[idx] == 0]
+    heapq.heapify(heap)
+    ordered_indices: list[int] = []
+    while heap:
+        cur = heapq.heappop(heap)
+        ordered_indices.append(cur)
+        for nxt in dependents[cur]:
+            in_degree[nxt] -= 1
+            if in_degree[nxt] == 0:
+                heapq.heappush(heap, nxt)
+
+    if len(ordered_indices) < n:
+        placed = set(ordered_indices)
+        ordered_indices.extend(idx for idx in range(n) if idx not in placed)
+
+    return [run[idx] for idx in ordered_indices]
+
+
+def _order_struct_commands(commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Topologically order each contiguous run of ``parse-c-structure`` ops."""
+    if len(commands) < 2 or not any(cmd.get("tool") == "parse-c-structure" for cmd in commands):
+        return commands
+    out: list[dict[str, Any]] = []
+    i = 0
+    total = len(commands)
+    while i < total:
+        if commands[i].get("tool") == "parse-c-structure":
+            j = i + 1
+            while j < total and commands[j].get("tool") == "parse-c-structure":
+                j += 1
+            out.extend(_topo_sort_struct_run(commands[i:j]))
+            i = j
+        else:
+            out.append(commands[i])
+            i += 1
+    return out
 
 
 def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
@@ -1070,8 +1169,10 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     op_addrs: set[int] = set()
     if isinstance(args, dict):
         for v in args.values():
-            if isinstance(v, str) and _HEX_ADDR_RE.fullmatch(v.strip()):
-                op_addrs.add(int(v.strip(), 16))
+            if type(v) is str:
+                stripped = v.strip()
+                if _HEX_ADDR_RE.fullmatch(stripped):
+                    op_addrs.add(int(stripped, 16))
     # Compare addresses numerically: the server may echo ``0x1000`` for an op
     # that carries ``0x00001000`` (and vice versa).
     text_addrs = {int(a, 16) for a in _HEX_ADDR_RE.findall(text)}
@@ -1092,7 +1193,9 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     if any(n in text for n in other_nouns if n):
         return False
 
-    nouns = _op_nouns(tool, segments=True)
+    nouns = _OP_NOUNS_WITH_SEGMENTS.get(tool)
+    if nouns is None:
+        nouns = _op_nouns(tool, segments=True)
     named_op = any(noun in text for noun in nouns if noun)
     named_addr = bool(text_addrs)
     if tool in _IDEMPOTENT_OPS and (named_op or named_addr):
@@ -1129,9 +1232,8 @@ def apply_commands_via_mcp(
     Left unset it reads :func:`time.sleep` per pause, so a patched clock is
     honoured.
     """
-    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
-
     nap = sleep if sleep is not None else time.sleep
+    commands = _order_struct_commands(commands)
 
     success = 0
     errors = 0
@@ -1147,8 +1249,9 @@ def apply_commands_via_mcp(
             console.print(f"  ERROR at {va} ({tool}): {untrusted_text(reason)}")
         elif errors == MCP_ERROR_PRINT_LIMIT + 1:
             console.print("  ... suppressing further errors")
-        key = f"{tool}: {str(reason).splitlines()[0] if str(reason).strip() else reason}"
-        key = key[:MCP_SUMMARY_REASON_CHARS]
+        reason_str = str(reason)
+        first_line = reason_str.splitlines()[0] if reason_str.strip() else reason_str
+        key = f"{tool}: {first_line}"[:MCP_SUMMARY_REASON_CHARS]
         unreported[key] = unreported.get(key, 0) + 1
 
     cm: Any = (
@@ -1240,15 +1343,7 @@ def apply_commands_via_mcp(
             if tool != current_phase:
                 if current_phase:
                     console.print()  # newline after previous phase progress
-                phase_labels = {
-                    "create-function": "Creating functions",
-                    "create-label": "Setting labels",
-                    "set-comment": "Adding comments",
-                    "set-bookmark": "Adding bookmarks",
-                    "parse-c-structure": "Pushing struct definitions",
-                    "set-function-prototype": "Setting function prototypes",
-                }
-                console.print(f"  {phase_labels.get(tool, tool)}...")
+                console.print(f"  {_PHASE_LABELS.get(tool, tool)}...")
                 current_phase = tool
 
             va = cmd["args"].get("addressOrSymbol", cmd["args"].get("address", "?"))

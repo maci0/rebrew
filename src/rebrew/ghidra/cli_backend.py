@@ -19,6 +19,7 @@ lazy from rebrew.ghidra.client import (
     MCP_ERROR_PRINT_LIMIT,
     MCP_SUMMARY_REASON_CHARS,
     elapsed_seconds,
+    is_idempotent_success,
 )
 lazy from rebrew.utils import console, run_process_group
 
@@ -51,9 +52,6 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
     if args is None:
         return None
 
-    def _addr() -> str:
-        return str(args.get("address") or args.get("addressOrSymbol") or args.get("location") or "")
-
     # A value beginning with "-" would parse as a ghidra-cli option, not a
     # positional or flag value: symbol/label text comes from the target
     # binary, so refuse the op rather than let a crafted name smuggle flags
@@ -61,7 +59,7 @@ def _op_to_args(op: dict[str, Any]) -> list[str] | None:
     # every slot an op value lands in -- the address (which may be a symbol
     # name, not only a ``0x`` address), the ``--comment-type`` value, and the
     # ``--target``/``--signature`` values -- not only the positionals.
-    addr = _addr()
+    addr = str(args.get("address") or args.get("addressOrSymbol") or args.get("location") or "")
     if addr.startswith("-"):
         return None
     if tool == "create-function":
@@ -142,9 +140,20 @@ def apply_commands_via_cli(
             )
         elif errors == MCP_ERROR_PRINT_LIMIT + 1:
             console.print("[yellow]warning:[/yellow] ... suppressing further errors")
-        key = f"{tool}: {str(reason).splitlines()[0] if str(reason).strip() else reason}"
-        key = key[:MCP_SUMMARY_REASON_CHARS]
+        reason_str = str(reason)
+        first_line = reason_str.splitlines()[0] if reason_str.strip() else reason_str
+        key = f"{tool}: {first_line}"[:MCP_SUMMARY_REASON_CHARS]
         unreported[key] = unreported.get(key, 0) + 1
+
+    # ``--opt=value`` form, not ``--opt value``: a dash-led program or
+    # project value (from ``ghidra_program_path`` in project config)
+    # must stay the flag's value, never parse as a new ghidra-cli flag
+    # (the CLI parses options anywhere; see ``_op_to_args``).
+    extra_flags: list[str] = []
+    if program:
+        extra_flags.append(f"--program={program}")
+    if project:
+        extra_flags.append(f"--project={project}")
 
     for op in commands:
         argv = _op_to_args(op)
@@ -154,15 +163,7 @@ def apply_commands_via_cli(
             errors += 1
             console.print(f"[yellow]warning:[/yellow] no argv for sync op: {op.get('tool')!r}")
             continue
-        full = [ghidra_cli, *argv]
-        # ``--opt=value`` form, not ``--opt value``: a dash-led program or
-        # project value (from ``ghidra_program_path`` in project config)
-        # must stay the flag's value, never parse as a new ghidra-cli flag
-        # (the CLI parses options anywhere; see ``_op_to_args``).
-        if program:
-            full.append(f"--program={program}")
-        if project:
-            full.append(f"--project={project}")
+        full = [ghidra_cli, *argv, *extra_flags]
         try:
             # Group kill: ghidra-cli launches a JVM that would outlive a timeout.
             proc = run_process_group(
@@ -187,8 +188,6 @@ def apply_commands_via_cli(
             # backends one idempotency contract, tolerant of multi-line stack
             # traces. No bare substring fallback: it pins the marker to this
             # op's noun/address, so an unrelated "already exists" stays an error.
-            from rebrew.ghidra.client import is_idempotent_success
-
             if is_idempotent_success(op, combined):
                 success += 1
                 continue

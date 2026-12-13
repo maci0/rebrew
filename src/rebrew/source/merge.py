@@ -17,6 +17,7 @@ input.  ``--dry-run`` writes nothing.
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -125,6 +126,7 @@ def _extern_key(decl: str) -> str:
     return _WS_RUN_RE.sub(" ", d).strip()
 
 
+@lru_cache(maxsize=2048)
 def _extract_extern_name(decl: str) -> str | None:
     """The symbol name from an extern declaration via tree-sitter-c."""
     from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax
@@ -188,17 +190,23 @@ def _resolve_externs(externs: list[str]) -> ExternReport:
         if name is None:
             dropped.append(ext)
             continue
-        if name not in by_name:
+        bucket = by_name.get(name)
+        if bucket is None:
             order.append(name)
-        by_name.setdefault(name, []).append(ext)
+            by_name[name] = [ext]
+        else:
+            bucket.append(ext)
     out: list[str] = []
     conflicts: dict[str, list[str]] = {}
     for name in order:
         unique = list(dict.fromkeys(by_name[name]))
+        if len(unique) == 1:
+            out.append(unique[0])
+            continue
         keys = {_extern_key(decl) for decl in unique}
         if len(keys) > 1:
             conflicts[name] = unique
-        out.append(max(unique, key=_extern_specificity) if len(unique) > 1 else unique[0])
+        out.append(max(unique, key=_extern_specificity))
     return ExternReport(resolved=out, dropped=dropped, conflicts=conflicts)
 
 
@@ -487,6 +495,16 @@ def _definition_problem(span: SourceSpan, filename: str, *, function: bool) -> s
     return f"{label} in {filename} is inside a preprocessor conditional or did not parse"
 
 
+def _index_rows_by_label(
+    candidates: list[tuple[str, int, dict[str, Any]]],
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for row in candidates:
+        for label in row_labels(row[2]):
+            by_label.setdefault(label, []).append(row)
+    return by_label
+
+
 def _take_rows(
     name: str,
     candidates: list[tuple[str, int, dict[str, Any]]],
@@ -494,12 +512,14 @@ def _take_rows(
     seen: set[tuple[str, int]],
     *,
     noun: str,
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> tuple[list[tuple[str, int, str]], list[str]]:
     """Rows whose symbol or name is *name*.  One row cannot name two definitions."""
     rows: list[tuple[str, int, str]] = []
     problems: list[str] = []
-    for module, va, entry in candidates:
-        if name not in row_labels(entry):
+    matched = by_label.get(name, ()) if by_label is not None else candidates
+    for module, va, entry in matched:
+        if by_label is None and name not in row_labels(entry):
             continue
         key = (module, va)
         previous = claimed.get(key)
@@ -543,6 +563,7 @@ def _append_definition(
     problems: list[str],
     *,
     function: bool,
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> None:
     """Copy one definition, with its row when the store has one.
 
@@ -554,7 +575,12 @@ def _append_definition(
         problems.append(problem)
         return
     rows, claim_problems = _take_rows(
-        span.name, candidates, claimed, seen, noun="Row" if function else "Data row"
+        span.name,
+        candidates,
+        claimed,
+        seen,
+        noun="Row" if function else "Data row",
+        by_label=by_label,
     )
     problems.extend(claim_problems)
     if function and not span.static and not rows:
@@ -641,23 +667,25 @@ def _layout_one(
     # Dedup by (module, va): the index holds one row per key, so the key set
     # replaces an O(rows^2) ``row not in file_rows`` scan (dict equality per
     # comparison) on a large prior output.
-    _seen_rows = {(row[0], row[1]) for row in file_rows}
-    file_rows.extend(
-        row
-        for row in prior_rows
-        if (row[0], row[1]) not in _seen_rows and row_labels(row[2]) & names
-    )
+    if prior_rows:
+        _seen_rows = {(row[0], row[1]) for row in file_rows}
+        file_rows.extend(
+            row
+            for row in prior_rows
+            if (row[0], row[1]) not in _seen_rows and row_labels(row[2]) & names
+        )
     prior_data = (
         data_index.get(prior_key, ())
         if data_index is not None
         else _rows_for_rel(data_entries, prior_output)
     )
-    _seen_data = {(row[0], row[1]) for row in file_data}
-    file_data.extend(
-        row
-        for row in prior_data
-        if (row[0], row[1]) not in _seen_data and row_labels(row[2]) & data_names
-    )
+    if prior_data:
+        _seen_data = {(row[0], row[1]) for row in file_data}
+        file_data.extend(
+            row
+            for row in prior_data
+            if (row[0], row[1]) not in _seen_data and row_labels(row[2]) & data_names
+        )
 
     # The output is composed from spans only: unclassified text would vanish from it.
     problems: list[str] = [
@@ -667,6 +695,7 @@ def _layout_one(
         for span in spans
         if span.kind == "unclassified"
     ]
+    func_rows_by_label = _index_rows_by_label(file_rows) if len(functions) > 1 else None
     func_pieces: list[_Piece] = []
     seen_funcs: set[tuple[str, int]] = set()
     for span in functions:
@@ -681,6 +710,7 @@ def _layout_one(
             func_pieces,
             problems,
             function=True,
+            by_label=func_rows_by_label,
         )
     problems.extend(
         f"Row {module}.0x{va:08x} names {entry.get('file') or rel} "
@@ -688,6 +718,7 @@ def _layout_one(
         for module, va, entry in file_rows
         if (module, va) not in seen_funcs
     )
+    data_rows_by_label = _index_rows_by_label(file_data) if len(stores) > 1 else None
     store_pieces: list[_Piece] = []
     seen_data: set[tuple[str, int]] = set()
     for span in stores:
@@ -702,6 +733,7 @@ def _layout_one(
             store_pieces,
             problems,
             function=False,
+            by_label=data_rows_by_label,
         )
     carried = [
         (module, va, str(entry.get("file") or rel))
@@ -738,6 +770,9 @@ def _read_layouts(
     guarded_masks: dict[Path, str] | None = None,
 ) -> tuple[list[_InputLayout], list[str], str, str]:
     """Read every input.  The last non-UTF-8 source encoding wins."""
+    from rebrew.config import address_comments_for_file
+    from rebrew.metadata.bindings import source_bindings
+
     layouts: list[_InputLayout] = []
     problems: list[str] = []
     claimed: dict[tuple[str, int], str] = {}
@@ -749,9 +784,6 @@ def _read_layouts(
     function_index = _rows_index(entries, functions_only=True)
     data_index = _rows_index(data_entries)
     for file_path in input_files:
-        from rebrew.config import address_comments_for_file
-
-        syntax = address_comments_for_file(file_path)
         try:
             text, enc = (
                 readings[resolved_path(file_path)]
@@ -763,20 +795,28 @@ def _read_layouts(
         out_encoding = _note_encoding(enc, out_encoding, legacy_encodings)
         input_eol = source_newline(text)
         try:
-            from rebrew.metadata.bindings import source_bindings
-
-            validation_lines = split_source_lines(text, keepends=True)
+            validation_text = text
             if prior_output:
+                syntax = address_comments_for_file(file_path)
                 # --force explicitly reuses inputs whose rows moved to this output.
-                for anchor in parse_address_anchors(text, syntax=syntax):
+                anchors = parse_address_anchors(text, syntax=syntax)
+                blank_lines: list[int] = []
+                for anchor in anchors:
                     store = data_entries if anchor.kind == "DATA" else entries
-                    row = store.get((anchor.module, anchor.va), {})
-                    if stored_file_matches(str(row.get("file") or ""), prior_output) and (
-                        anchor.name in row_labels(row)
+                    row = store.get((anchor.module, anchor.va))
+                    if (
+                        row
+                        and stored_file_matches(str(row.get("file") or ""), prior_output)
+                        and anchor.name in row_labels(row)
                     ):
-                        validation_lines[anchor.line - 1] = "\n"
+                        blank_lines.append(anchor.line - 1)
+                if blank_lines:
+                    validation_lines = split_source_lines(text, keepends=True)
+                    for idx in blank_lines:
+                        validation_lines[idx] = "\n"
+                    validation_text = "".join(validation_lines)
             source_bindings(
-                "".join(validation_lines),
+                validation_text,
                 file_path,
                 None,
                 None,
@@ -1092,7 +1132,9 @@ def _collect_file_scope_prototypes(text: str) -> list[tuple[str, str]]:
     for child in tree.root_node.children:
         if child.type != "declaration":
             continue
-        decl = strip_body(child.text.decode("utf-8", errors="replace")).strip()
+        decl = strip_body(
+            _source[child.start_byte : child.end_byte].decode("utf-8", errors="replace")
+        ).strip()
         key = prototype_type_key(decl) if decl else None
         if key is not None:
             prototypes.append((decl if decl.endswith(";") else decl + ";", key))
@@ -1111,16 +1153,22 @@ def _prototype_conflicts(text: str) -> dict[str, list[str]]:
     from rebrew.c_syntax.parser import prototype_name_span
 
     by_name: dict[str, list[tuple[str, str]]] = {}
+    seen_decl: set[str] = set()
     for decl, key in _collect_file_scope_prototypes(text):
+        if decl in seen_decl:
+            continue
+        seen_decl.add(decl)
         span = prototype_name_span(decl)
         if span is None:
             continue
         by_name.setdefault(span[0], []).append((key, decl))
     conflicts: dict[str, list[str]] = {}
     for name, variants in by_name.items():
+        if len(variants) < 2:
+            continue
         keys = {key for key, _decl in variants}
         if len(keys) > 1:
-            conflicts[name] = list(dict.fromkeys(decl for _key, decl in variants))
+            conflicts[name] = [decl for _key, decl in variants]
     return conflicts
 
 

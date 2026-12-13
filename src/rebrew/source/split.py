@@ -55,6 +55,7 @@ lazy from rebrew.metadata.functions import (
     stored_file_matches,
     validate_identity_file,
 )
+lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import (
     fold_suffix,
     source_exts,
@@ -142,18 +143,18 @@ def row_labels(entry: dict[str, Any]) -> set[str]:
     ``hook``, and ``__foo`` matches ``_foo``. Stripping one ``_`` from
     the name turned the C function ``_foo`` into ``foo``.
     """
-    from rebrew.source.c_rename import c_name_from_symbol
-
     names: set[str] = set()
-    for key in ("symbol", "name"):
-        value = str(entry.get(key) or "").strip()
-        if value:
-            names.add(value)
-    symbol = str(entry.get("symbol") or "").strip()
+    raw_symbol = entry.get("symbol")
+    symbol = raw_symbol.strip() if type(raw_symbol) is str else str(raw_symbol or "").strip()
     if symbol:
+        names.add(symbol)
         c_name = c_name_from_symbol(symbol)
         if c_name:
             names.add(c_name)
+    raw_name = entry.get("name")
+    name = raw_name.strip() if type(raw_name) is str else str(raw_name or "").strip()
+    if name:
+        names.add(name)
     return names
 
 
@@ -359,6 +360,11 @@ def _split_definitions(
             uses_cache[key] = _uses_at(raw, span)
         return uses_cache[key]
 
+    static_functions = [other for other in functions if other.static]
+    bad_stores = [
+        store for store in stores if store.static or store.inside_pp or not store.extern_line
+    ]
+    bad_store_names = {store.name for store in bad_stores}
     for span in selected:
         if span.inside_pp or not span.proto:
             problems.append(f"{span.name} is inside a preprocessor conditional or did not parse")
@@ -366,20 +372,19 @@ def _split_definitions(
         if span.static and span.name in global_uses:
             problems.append(f"static {span.name} is used at file scope in {source_path.name}")
         direct = _uses(span)
-        for other in functions:
-            if other is span:
-                continue
-            if other.static and other.name in direct:
+        for other in static_functions:
+            if other is not span and other.name in direct:
                 problems.append(f"{span.name} depends on static {other.name}")
-            if span.static and span.name in _uses(other):
-                problems.append(f"static {span.name} is used by {other.name}")
-        for store in stores:
-            if store.name not in direct:
-                continue
-            if store.static or store.inside_pp or not store.extern_line:
-                problems.append(
-                    f"{span.name} depends on {store.name}, which stays in {source_path.name}"
-                )
+        if span.static:
+            for other in functions:
+                if other is not span and span.name in _uses(other):
+                    problems.append(f"static {span.name} is used by {other.name}")
+        if bad_store_names and not bad_store_names.isdisjoint(direct):
+            for store in bad_stores:
+                if store.name in direct:
+                    problems.append(
+                        f"{span.name} depends on {store.name}, which stays in {source_path.name}"
+                    )
     if problems:
         error_exit(problems[0], json_mode=json_output, kind="usage")
 

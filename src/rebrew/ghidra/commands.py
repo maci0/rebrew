@@ -10,7 +10,11 @@ import re
 from typing import TYPE_CHECKING
 lazy import contextlib
 lazy import unicodedata
+lazy from bisect import bisect_right
+lazy from operator import itemgetter
 lazy from typing import Any
+
+lazy import httpx
 
 if TYPE_CHECKING:
     from rebrew.catalog import RegistryEntry
@@ -192,6 +196,131 @@ def build_new_function_commands(
     return commands
 
 
+_GHIDRA_TYPE_MAP: dict[str, str] = {
+    "string": "char",
+    "terminatedcstring": "char",
+    "dword": "unsigned int",
+    "byte": "unsigned char",
+    "uchar": "unsigned char",
+    "ushort": "unsigned short",
+    "word": "unsigned short",
+    "wchar16": "unsigned short",
+    "unicode": "unsigned short",
+    "sbyte": "signed char",
+    "short": "short",
+    "uint": "unsigned int",
+    "ulong": "unsigned long",
+    "long": "long",
+    "longlong": "long long",
+    "ulonglong": "unsigned long long",
+    "float": "float",
+    "double": "double",
+    "bool": "int",
+}
+
+
+def _canonical_section_name(section_name: str) -> str:
+    name = section_name.lower()
+    if ".data" in name:
+        return ".data"
+    if ".rdata" in name or "__const" in name:
+        return ".rdata"
+    if ".bss" in name or "zerofill" in name:
+        return ".bss"
+    return section_name
+
+
+def _normalize_name(raw_name: str, fallback_addr: str) -> str:
+    if raw_name and not raw_name.isascii():
+        # ASCII labels are already NFC; skip normalize per pulled symbol.
+        raw_name = unicodedata.normalize("NFC", raw_name)
+    fallback = f"g_{fallback_addr.lower().replace('0x', '')}"
+    candidate = raw_name or fallback
+    candidate = _NORMALIZE_NAME_RE.sub("_", candidate)
+    # Each non-ASCII code point becomes ``_``, so ``α``, ``変数`` or an
+    # emoji sanitize to underscores, not ``""``: the empty check misses
+    # them and two such symbols would both declare ``_``.
+    if not candidate or not _KEPT_IDENT_RE.search(candidate):
+        candidate = fallback
+    if candidate[0] in "0123456789":
+        candidate = f"g_{candidate}"
+    return candidate
+
+
+def _normalize_ghidra_type(dtype: str) -> str:
+    """Map Ghidra-specific type names to valid C89 types."""
+    stripped = dtype.strip()
+    return _GHIDRA_TYPE_MAP.get(stripped.lower(), stripped)
+
+
+def _build_extern_decl(data_type: str, symbol_name: str, length: int) -> tuple[str, str]:
+    dtype = data_type.strip()
+    lower = dtype.lower()
+
+    if lower in {"pointer", "pointer32"}:
+        return f"extern void* {symbol_name};", ""
+
+    if dtype.endswith("*") and len(dtype) > 1:
+        base = dtype[:-1].strip()
+        base_lower = base.lower()
+        if _UNDEFINED_RE.fullmatch(base_lower):
+            return f"extern void* {symbol_name};", ""
+        norm_base = _normalize_ghidra_type(base)
+        if not _C_TYPE_RE.fullmatch(norm_base):
+            return (
+                f"extern void* {symbol_name};",
+                f"unsupported Ghidra type: {base[:40]!r}",
+            )
+        return f"extern {norm_base}* {symbol_name};", ""
+
+    undef_match = _UNDEFINED_RE.fullmatch(lower)
+    if undef_match:
+        arr_len = max(length, int(undef_match.group(1) or "0"))
+        if arr_len > 0:
+            return f"extern unsigned char {symbol_name}[{arr_len}];", ""
+        return f"extern unsigned char {symbol_name}[];", "unknown size"
+
+    lbracket = dtype.find("[")
+    if lbracket > 0 and dtype.endswith("]") and len(dtype) - 1 > lbracket + 1:
+        base = dtype[:lbracket].strip()
+        dim = dtype[lbracket + 1 : -1].strip()
+        # Map ``undefined``/``undefinedN`` to raw bytes as the scalar branch
+        # does, or the header declares ``extern undefined g_blob[16];``.
+        if _UNDEFINED_RE.fullmatch(base.lower()):
+            base = "unsigned char"
+        else:
+            base = _normalize_ghidra_type(base)
+        if not _C_DIM_RE.fullmatch(dim):
+            return (
+                f"extern unsigned char {symbol_name}[];",
+                f"unsupported Ghidra array bound: {dim[:40]!r}",
+            )
+        if not _C_TYPE_RE.fullmatch(base):
+            return (
+                f"extern unsigned char {symbol_name}[{dim}];",
+                f"unsupported Ghidra type: {base[:40]!r}",
+            )
+        return f"extern {base} {symbol_name}[{dim}];", ""
+
+    if dtype:
+        c_type = _normalize_ghidra_type(dtype)
+        is_string_type = lower in {"string", "terminatedcstring"}
+        if not _C_TYPE_RE.fullmatch(c_type):
+            return (
+                f"extern unsigned char {symbol_name};",
+                f"unsupported Ghidra type: {dtype[:40]!r}",
+            )
+        if is_string_type and length > 0:
+            return f"extern {c_type} {symbol_name}[{length}];", ""
+        if is_string_type:
+            return f"extern {c_type} {symbol_name}[];", ""
+        return f"extern {c_type} {symbol_name};", ""
+
+    if length > 0:
+        return f"extern unsigned char {symbol_name}[{length}];", "unknown type"
+    return f"extern unsigned char {symbol_name}[];", "unknown type/size"
+
+
 def pull_data(
     cfg: ProjectConfig,
     endpoint: str,
@@ -206,8 +335,6 @@ def pull_data(
     then queries data type info for each (get-data), and writes a header file
     with extern declarations.
     """
-    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
-
     out_file = cfg.reversed_dir / "rebrew_globals.h"
 
     def _report(count: int = 0, *, written: bool = False, error: str | None = None) -> None:
@@ -222,16 +349,6 @@ def pull_data(
                 payload["error"] = error
             json_print(payload)
 
-    def _canonical_section_name(section_name: str) -> str:
-        name = section_name.lower()
-        if ".data" in name:
-            return ".data"
-        if ".rdata" in name or "__const" in name:
-            return ".rdata"
-        if ".bss" in name or "zerofill" in name:
-            return ".bss"
-        return section_name
-
     # Keyed by the list object (kept alive by the entry), never id(): a freed
     # list's id is reused and would serve the old index. Bounded FIFO: each
     # entry pins its sections list, so an unbounded map retains one list per
@@ -242,8 +359,6 @@ def pull_data(
     _SECTION_INDEX_CACHE_MAX = 4
 
     def _find_section(va: int, sections: list[Any]) -> str:
-        from bisect import bisect_right
-
         key = id(sections)
         cached_entry = _section_index_cache.get(key)
         if cached_entry is not None and cached_entry[0] is sections:
@@ -281,116 +396,6 @@ def pull_data(
                 break
             idx -= 1
         return ""
-
-    def _normalize_name(raw_name: str, fallback_addr: str) -> str:
-        if raw_name and not raw_name.isascii():
-            # ASCII labels are already NFC; skip normalize per pulled symbol.
-            raw_name = unicodedata.normalize("NFC", raw_name)
-        fallback = f"g_{fallback_addr.lower().replace('0x', '')}"
-        candidate = raw_name or fallback
-        candidate = _NORMALIZE_NAME_RE.sub("_", candidate)
-        # Each non-ASCII code point becomes ``_``, so ``α``, ``変数`` or an
-        # emoji sanitize to underscores, not ``""``: the empty check misses
-        # them and two such symbols would both declare ``_``.
-        if not candidate or not _KEPT_IDENT_RE.search(candidate):
-            candidate = fallback
-        if candidate[0] in "0123456789":
-            candidate = f"g_{candidate}"
-        return candidate
-
-    _GHIDRA_TYPE_MAP: dict[str, str] = {
-        "string": "char",
-        "terminatedcstring": "char",
-        "dword": "unsigned int",
-        "byte": "unsigned char",
-        "uchar": "unsigned char",
-        "ushort": "unsigned short",
-        "word": "unsigned short",
-        "wchar16": "unsigned short",
-        "unicode": "unsigned short",
-        "sbyte": "signed char",
-        "short": "short",
-        "uint": "unsigned int",
-        "ulong": "unsigned long",
-        "long": "long",
-        "longlong": "long long",
-        "ulonglong": "unsigned long long",
-        "float": "float",
-        "double": "double",
-        "bool": "int",
-    }
-
-    def _normalize_ghidra_type(dtype: str) -> str:
-        """Map Ghidra-specific type names to valid C89 types."""
-        lower = dtype.strip().lower()
-        return _GHIDRA_TYPE_MAP.get(lower, dtype.strip())
-
-    def _build_extern_decl(data_type: str, symbol_name: str, length: int) -> tuple[str, str]:
-        dtype = data_type.strip()
-        lower = dtype.lower()
-
-        if lower in {"pointer", "pointer32"}:
-            return f"extern void* {symbol_name};", ""
-
-        if dtype.endswith("*") and len(dtype) > 1:
-            base = dtype[:-1].strip()
-            base_lower = base.lower()
-            if _UNDEFINED_RE.fullmatch(base_lower):
-                return f"extern void* {symbol_name};", ""
-            norm_base = _normalize_ghidra_type(base)
-            if not _C_TYPE_RE.fullmatch(norm_base):
-                return (
-                    f"extern void* {symbol_name};",
-                    f"unsupported Ghidra type: {base[:40]!r}",
-                )
-            return f"extern {norm_base}* {symbol_name};", ""
-
-        undef_match = _UNDEFINED_RE.fullmatch(lower)
-        if undef_match:
-            arr_len = max(length, int(undef_match.group(1) or "0"))
-            if arr_len > 0:
-                return f"extern unsigned char {symbol_name}[{arr_len}];", ""
-            return f"extern unsigned char {symbol_name}[];", "unknown size"
-
-        lbracket = dtype.find("[")
-        if lbracket > 0 and dtype.endswith("]") and len(dtype) - 1 > lbracket + 1:
-            base = dtype[:lbracket].strip()
-            dim = dtype[lbracket + 1 : -1].strip()
-            # Map ``undefined``/``undefinedN`` to raw bytes as the scalar branch
-            # does, or the header declares ``extern undefined g_blob[16];``.
-            if _UNDEFINED_RE.fullmatch(base.lower()):
-                base = "unsigned char"
-            else:
-                base = _normalize_ghidra_type(base)
-            if not _C_DIM_RE.fullmatch(dim):
-                return (
-                    f"extern unsigned char {symbol_name}[];",
-                    f"unsupported Ghidra array bound: {dim[:40]!r}",
-                )
-            if not _C_TYPE_RE.fullmatch(base):
-                return (
-                    f"extern unsigned char {symbol_name}[{dim}];",
-                    f"unsupported Ghidra type: {base[:40]!r}",
-                )
-            return f"extern {base} {symbol_name}[{dim}];", ""
-
-        if dtype:
-            c_type = _normalize_ghidra_type(dtype)
-            is_string_type = lower in {"string", "terminatedcstring"}
-            if not _C_TYPE_RE.fullmatch(c_type):
-                return (
-                    f"extern unsigned char {symbol_name};",
-                    f"unsupported Ghidra type: {dtype[:40]!r}",
-                )
-            if is_string_type and length > 0:
-                return f"extern {c_type} {symbol_name}[{length}];", ""
-            if is_string_type:
-                return f"extern {c_type} {symbol_name}[];", ""
-            return f"extern {c_type} {symbol_name};", ""
-
-        if length > 0:
-            return f"extern unsigned char {symbol_name}[{length}];", "unknown type"
-        return f"extern unsigned char {symbol_name}[];", "unknown type/size"
 
     console.print("Pulling data labels from Ghidra...")
 
@@ -608,12 +613,12 @@ def pull_data(
         _report(error=f"All {failed} symbols failed to pull" if failed else None)
         return
 
-    rows.sort(key=lambda x: int(x["va"]))
+    rows.sort(key=itemgetter("va"))
 
     seen_va: set[int] = set()
     deduped: list[dict[str, Any]] = []
     for row in rows:
-        va = int(row["va"])
+        va = row["va"]
         if va in seen_va:
             continue
         seen_va.add(va)
@@ -626,7 +631,7 @@ def pull_data(
 
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        sec = str(row.get("section") or "")
+        sec = row["section"]
         grouped.setdefault(sec, []).append(row)
 
     from rebrew.metadata.document import generated_stamp
