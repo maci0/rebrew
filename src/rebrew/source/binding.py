@@ -37,7 +37,7 @@ lazy from rebrew.metadata.bindings import derive_c_symbol
 lazy from rebrew.metadata.functions import get_entry, identity_file, load_metadata
 lazy from rebrew.metadata.source_provenance import function_definition_hashes
 lazy from rebrew.source.c_rename import ORDINARY_ROLES, ParsedSource, definitions, occurrences
-lazy from rebrew.source.discovery import fold_suffix, iter_sources
+lazy from rebrew.source.discovery import fold_suffix, is_folded_suffix, iter_sources
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
@@ -786,7 +786,7 @@ def _change(
             raise ValueError("retargeting requires a replacement definition")
         retarget_plan = plan_rebound_references(cfg, Selection("function", module, va), identity)
         for change in retarget_plan.files:
-            if new_key is not None and change.path.suffix.lower() != ".rsp":
+            if new_key is not None and not is_folded_suffix(change.path, ".rsp"):
                 _refuse_conflicting_prototype(change.old_text, old_name, new_key, change.path, cfg)
         removed = _obsolete_body(cfg, va, current, source)
         if removed is not None:

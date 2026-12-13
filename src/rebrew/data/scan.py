@@ -34,7 +34,7 @@ lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.data import module_visible_in_scope, target_scope
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.source.discovery import iter_sources_and_headers
+lazy from rebrew.source.discovery import is_folded_suffix, iter_sources_and_headers
 lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
@@ -957,7 +957,7 @@ def _collect_scan_file_facts(
     time instead of remembering an empty contribution. *function_entries*,
     *data_entries* and *data_index* are the scan's store snapshot.
     """
-    is_header = cfile.suffix.lower() == ".h"
+    is_header = is_folded_suffix(cfile, ".h")
     # The reloc name map already has this file's names. A later process
     # stats the file instead of reading it while the store fingerprint holds.
     if name_cover is not None and _name_cover_hit(name_cover, cfile):

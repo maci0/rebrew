@@ -3954,7 +3954,7 @@ def replace_function_prototype(source: str, name: str, prototype: str) -> str:
         raise ValueError("prototype has no function declarator")
     _remote_name, start, end = span
     encoded = prototype.rstrip().rstrip(";").encode("utf-8", errors="surrogateescape")
-    signature = encoded[:start] + name.encode("ascii") + encoded[end:]
+    signature = encoded[:start] + name.encode("utf-8", errors="surrogateescape") + encoded[end:]
     tree, parsed = parse_c_source(mask_msvc_syntax(source))
     raw = source.encode("utf-8", errors="surrogateescape")
     pending = [tree.root_node]

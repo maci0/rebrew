@@ -41,6 +41,7 @@ lazy from rebrew.source.c_rename import (
 lazy from rebrew.source.c_rename import (
     non_external_function_declarations as non_external_function_declarations,
 )
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.source.rename_ops import FileChange, RenamePlan, SourceEdit, apply_rename_plan
 lazy from rebrew.source.rewrite_gate import reviewed_link_check, rewrite_diff
 lazy from rebrew.source.selection import collect_target_sources
@@ -84,7 +85,7 @@ def _nodes(node: Any) -> Any:
 
 def _header_guard(node: Any, path: Path) -> bool:
     if (
-        path.suffix.lower() != ".h"
+        not is_folded_suffix(path, ".h")
         or node.type != "preproc_ifdef"
         or node.parent.type != "translation_unit"
         or not node.text.startswith(b"#ifndef")
@@ -599,7 +600,7 @@ def _header_duplicates(
             for site in claims
             if site.file != context
             and not site.definition
-            and Path(site.file).suffix.lower() == ".h"
+            and is_folded_suffix(Path(site.file), ".h")
         }
         if len(headers) != 1:
             continue
@@ -891,7 +892,9 @@ def _definition_prototype(prototype: str, original: str) -> str:
         if len(identifiers) != 1:
             raise ValueError("ambiguous parameter declarator")
         ident = identifiers[0]
-        edits.append((ident.start_byte, ident.end_byte, name.encode("ascii")))
+        edits.append(
+            (ident.start_byte, ident.end_byte, name.encode("utf-8", errors="surrogateescape"))
+        )
     raw = _apply_byte_edits(canonical.data, edits)
     return raw.decode("utf-8", errors="surrogateescape").rstrip(";")
 
@@ -967,7 +970,11 @@ def _reconcile_contract(
         raise ValueError("contract reconciliation requires one project")
     linked = reviewed_link_check(root, link_check, verify)
     header = resolved_path(root / header)
-    if not header.is_relative_to(root) or not header.is_file() or header.suffix.lower() != ".h":
+    if (
+        not header.is_relative_to(root)
+        or not header.is_file()
+        or not is_folded_suffix(header, ".h")
+    ):
         raise ValueError("canonical header must be an existing project .h file")
     canonical_sites = _functions(header, header, prototype.rstrip(";") + ";")
     if (

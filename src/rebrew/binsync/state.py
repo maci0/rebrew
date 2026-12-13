@@ -2174,7 +2174,7 @@ def _iter_definition_files(cfg: ProjectConfig) -> list[Path]:
     reversed_dir = getattr(cfg, "reversed_dir", None)
     if reversed_dir is None:
         return []
-    from rebrew.source.discovery import iter_sources_and_headers
+    from rebrew.source.discovery import is_folded_suffix, iter_sources_and_headers
 
     try:
         files = iter_sources_and_headers(Path(reversed_dir), cfg)
@@ -2183,8 +2183,8 @@ def _iter_definition_files(cfg: ProjectConfig) -> list[Path]:
             "cannot list sources under %s; exporting header types only", reversed_dir, exc_info=True
         )
         return []
-    headers = [path for path in files if path.suffix.lower() == ".h"]
-    sources = [path for path in files if path.suffix.lower() != ".h"]
+    headers = [path for path in files if is_folded_suffix(path, ".h")]
+    sources = [path for path in files if not is_folded_suffix(path, ".h")]
     return headers + sources
 
 

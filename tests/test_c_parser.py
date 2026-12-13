@@ -993,6 +993,14 @@ class TestReplaceFunctionPrototype:
         )
         assert replace_function_prototype(source, "later", new) == source.replace(old, new)
 
+    def test_non_ascii_function_name_replacement(self) -> None:
+        from rebrew.c_syntax.parser import replace_function_prototype
+
+        source = "int café(int value) { return value != 0; }\n"
+        assert replace_function_prototype(
+            source, "café", "int café(void* value)"
+        ) == source.replace("café(int value)", "café(void* value)")
+
     def test_selected_definition_keeps_its_assembly_body(self) -> None:
         from rebrew.c_syntax.parser import replace_function_prototype
 

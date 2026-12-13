@@ -48,7 +48,7 @@ lazy from rebrew.c_syntax.parser import (
     node_text,
     parse_c_source,
 )
-lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.source.discovery import is_folded_suffix, iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
     rel_display_path,
@@ -556,7 +556,7 @@ def _source_files(directory: Path, *, recursive: bool) -> list[Path]:
     return sorted(
         path
         for path in directory.iterdir()
-        if path.is_file() and path.suffix.lower() == ".c" and not path.is_symlink()
+        if path.is_file() and is_folded_suffix(path, ".c") and not path.is_symlink()
     )
 
 

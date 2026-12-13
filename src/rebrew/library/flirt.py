@@ -40,6 +40,7 @@ from rebrew.cli import (
 from rebrew.errors import EXITS, ConfigError, RebrewError  # base classes: definition-time use
 lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, env_dir_path
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     SOURCE_CHECKOUT,
     atomic_write_bytes,
@@ -639,7 +640,7 @@ def parse_signature_file(path: Path, *, content: bytes | None = None) -> list[An
         raise SignatureFileError(FLIRT_MISSING_MSG)
     if content is None:
         content = path.read_bytes()
-    is_sig = path.suffix.lower() == ".sig"
+    is_sig = is_folded_suffix(path, ".sig")
     if is_sig:
         content = inflated_sig(content, path.name)
     try:

@@ -313,7 +313,9 @@ def _run_candidate(
             exclusive=False,
         )
         source = project_file(root, req.source, "source")
-        if source.suffix.lower() != ".c":
+        from rebrew.source.discovery import is_folded_suffix
+
+        if not is_folded_suffix(source, ".c"):
             raise invalid_request("candidate source must be a C file")
         if sha256_file(source) != req.source_sha256:
             raise invalid_request("source does not match its retained digest")
@@ -860,7 +862,7 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
     """Run the operation over a verified retained snapshot."""
     from rebrew.ops.named_snapshot import retained_snapshot
     from rebrew.security_scan import SEVERITY_ORDER, filter_by_severity, scan_paths
-    from rebrew.source.discovery import dir_is_excluded, iter_sources
+    from rebrew.source.discovery import dir_is_excluded, is_folded_suffix, iter_sources
 
     if req.min_severity not in SEVERITY_ORDER:
         raise invalid_request(f"min_severity must be one of {', '.join(SEVERITY_ORDER)}")
@@ -872,7 +874,7 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
             path
             for path in retained
             if path.is_relative_to(directory)
-            and path.suffix.lower() == ".c"
+            and is_folded_suffix(path, ".c")
             and not any(dir_is_excluded(part) for part in path.relative_to(directory).parts[:-1])
         }
         published = {root / entry.path for entry in req.files}

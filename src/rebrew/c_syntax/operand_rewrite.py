@@ -152,7 +152,7 @@ def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
         if start < pos:
             continue
         parts.append(raw[pos:start])
-        parts.append(expression.encode("ascii"))
+        parts.append(expression.encode("utf-8", errors="surrogateescape"))
         pos = end
     parts.append(raw[pos:])
     return b"".join(parts).decode("utf-8", errors="surrogateescape")

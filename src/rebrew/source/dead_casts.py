@@ -30,6 +30,7 @@ lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.metadata.bindings import function_rows_for_file
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.source.rewrite_gate import (
     apply_verified_rewrite,
     reviewed_link_check,
@@ -1064,7 +1065,7 @@ def _review(
     try:
         source = resolved_path(source)
         resolved_root = resolved_path(project.root)
-        if not source.is_relative_to(resolved_root) or source.suffix.lower() != ".c":
+        if not source.is_relative_to(resolved_root) or not is_folded_suffix(source, ".c"):
             raise ValueError("select a project-local .c file")
         if copies and (expected_digest is not None or constants or array_bounds or link_check):
             raise ValueError("--copies is a standalone report and cannot be applied")

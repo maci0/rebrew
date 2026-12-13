@@ -36,7 +36,7 @@ def rewrite_casts(
                 continue
             expression = targets[lit.function][lit.value]
             parts.append(raw[pos : lit.start])
-            parts.append(expression.encode("ascii"))
+            parts.append(expression.encode("utf-8", errors="surrogateescape"))
             pos = lit.end
             counts[lit.function, lit.value] += 1
         parts.append(raw[pos:])

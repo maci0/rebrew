@@ -37,6 +37,18 @@ def fold_suffix(suffix: str) -> str:
     return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).casefold()
 
 
+def is_folded_suffix(path: Path, *suffixes: str) -> bool:
+    """Whether *path*'s suffix folds to one of *suffixes*.
+
+    The ``fold_suffix``-correct replacement for ``path.suffix.lower() == ".h"``
+    checks scattered across the tree: ``lower`` alone misses the spellings
+    ``fold_suffix`` unifies (NFD ``.café`` vs NFC ``.café``, long-s ``ſig``
+    vs ``sig``), so a header/source classification done with ``lower`` can
+    disagree with the discovery walk that produced the path list.
+    """
+    return fold_suffix(path.suffix) in {fold_suffix(s) for s in suffixes}
+
+
 def source_exts(cfg: ProjectConfig | None) -> list[str]:
     """Return the configured source extensions as a list, e.g. ``[".c", ".cpp"]``.
 
@@ -605,6 +617,7 @@ __all__ = [
     "files_with_ext",
     "files_with_ext_strs",
     "fold_suffix",
+    "is_folded_suffix",
     "iter_headers",
     "iter_library_header_strs",
     "iter_library_headers",

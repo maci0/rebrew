@@ -16,6 +16,7 @@ lazy from rebrew.c_syntax.parser import pointer_cast_literals
 lazy from rebrew.c_syntax.symbolize import missing_relocations
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.source.contracts import audit_contracts
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import git_text, resolved_path
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
@@ -64,7 +65,7 @@ def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:
         if not name:
             continue
         path = root / name
-        if path.suffix.lower() != ".c" or not path.is_file() or resolved_path(path) != path:
+        if not is_folded_suffix(path, ".c") or not path.is_file() or resolved_path(path) != path:
             continue
         if name in untracked:
             result[path] = None

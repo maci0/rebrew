@@ -73,7 +73,7 @@ lazy from rebrew.source.c_rename import (
     redecorated_symbol,
     rewrite,
 )
-lazy from rebrew.source.discovery import fold_suffix, iter_sources_and_headers
+lazy from rebrew.source.discovery import fold_suffix, is_folded_suffix, iter_sources_and_headers
 lazy from rebrew.utils import (
     atomic_write_text,
     fold_ident,
@@ -1776,7 +1776,7 @@ def plan_header_row_rename(
     stored = rows.get((module, va))
     if not stored or stored.get("kind") != "LIBRARY":
         return None
-    if stored.get("file") and Path(str(stored["file"])).suffix.lower() != ".h":
+    if stored.get("file") and not is_folded_suffix(Path(str(stored["file"])), ".h"):
         return None
     if not (is_valid_new_name(new_name) or is_decorated_symbol(new_name)):
         raise ValueError(f"invalid C or linker identifier {new_name!r}")

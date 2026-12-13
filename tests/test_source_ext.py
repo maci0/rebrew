@@ -17,6 +17,7 @@ from rebrew.formats.binary_loader import detect_source_language
 from rebrew.source.discovery import (
     files_with_ext,
     fold_suffix,
+    is_folded_suffix,
     iter_headers,
     iter_library_headers,
     iter_sources,
@@ -148,6 +149,18 @@ class TestScanFiles:
         # ".straße" configured ext the way fold_ident unifies the names.
         assert fold_suffix(".STRASSE") == fold_suffix(".straße") == ".strasse"
         assert fold_suffix(".CAFÉ") == fold_suffix(".café")
+
+    def test_is_folded_suffix_unifies_nfd_and_casefold_spellings(self) -> None:
+        # The check downstream classifiers use instead of suffix.lower():
+        # NFD suffix matches NFC want, long-s sig matches sig, ASCII case folds.
+        nfd = Path(unicodedata.normalize("NFD", "x.café.h"))
+        assert is_folded_suffix(Path("x.ſig"), ".sig")
+        assert is_folded_suffix(Path("x.SIG"), ".sig")
+        assert is_folded_suffix(Path("X.H"), ".h")
+        assert is_folded_suffix(nfd, ".h")
+        assert is_folded_suffix(Path(unicodedata.normalize("NFD", "x.café")), ".café")
+        assert not is_folded_suffix(Path("x.c"), ".h")
+        assert not is_folded_suffix(Path("x.h"), ".c", ".cc")
 
 
 # ---------------------------------------------------------------------------

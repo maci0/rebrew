@@ -18,6 +18,7 @@ lazy from rebrew.c_syntax.parser import find_function_name_in_node, iter_c_nodes
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.metadata.coordinated import coordinated_inputs
 lazy from rebrew.source.c_rename import ParsedSource
+lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.source.rewrite_gate import (
     apply_verified_rewrite,
     reviewed_link_check,
@@ -40,7 +41,7 @@ def _source_path(root: Path, name: str, directory: Path | None = None) -> Path:
     if (
         not resolved.is_relative_to(root)
         or resolved != path
-        or resolved.suffix.lower() != ".c"
+        or not is_folded_suffix(resolved, ".c")
         or not resolved.is_file()
     ):
         raise ValueError(f"expected an existing project-local C source: {name}")
@@ -268,7 +269,7 @@ def main(
         raw = proposal.read_bytes()
         changes = (
             _tidy(root, raw)
-            if proposal.suffix.lower() in {".yaml", ".yml"}
+            if is_folded_suffix(proposal, ".yaml", ".yml")
             else _patch(root, raw, strip)
         )
         configs = [

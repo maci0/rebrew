@@ -1559,14 +1559,14 @@ def _definition_files(cfg: ProjectConfig) -> list[Path]:
     """
     reversed_dir = Path(cfg.reversed_dir)
     try:
-        from rebrew.source.discovery import iter_sources_and_headers
+        from rebrew.source.discovery import is_folded_suffix, iter_sources_and_headers
 
         files = iter_sources_and_headers(reversed_dir, cfg)
     except OSError as exc:
         log.warning("cannot scan headers and sources under %s: %s", reversed_dir, exc)
         return []
-    headers = [path for path in files if path.suffix.lower() == ".h"]
-    sources = [path for path in files if path.suffix.lower() != ".h"]
+    headers = [path for path in files if is_folded_suffix(path, ".h")]
+    sources = [path for path in files if not is_folded_suffix(path, ".h")]
     return headers + sources
 
 
