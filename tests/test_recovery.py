@@ -731,6 +731,32 @@ class TestSqliteBackup:
         assert documents["rebrew-functions.toml"]["GAME.0x2000"] == {"size": 8}
         assert not any(name.startswith("uncommitted-") for name in documents)
 
+    def test_restore_fsyncs_preserved_database_before_displacing_live(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The .before-restore sidecar is the only copy of the live rows this
+        # restore displaces: its staged bytes must be fsynced before the
+        # replace publishes them (and the directory after), or a power loss
+        # in that window loses exactly the rows the restore preserved.
+        _project(tmp_path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        store.write({"format": 2, "GAME.0x1000": {"size": 8}}, "test")
+        synced: list[str] = []
+        real_fsync = os.fsync
+
+        def _spy(fd: int) -> None:
+            synced.append(str(Path(f"/proc/self/fd/{fd}").readlink()))
+            real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", _spy)
+        restore_metadata_database(dest, tmp_path)
+        staging = DATABASE_FILENAME + ".before-restore.staging"
+        assert any(path.endswith(staging) for path in synced)
+        assert any(path == str(tmp_path) for path in synced)
+        assert (tmp_path / (DATABASE_FILENAME + ".before-restore")).is_file()
+
     def test_restore_refuses_an_unreadable_live_database(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)

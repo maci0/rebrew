@@ -4785,10 +4785,22 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                         source.backup(target)
                 finally:
                     source.close()
+                # Fsync before publishing, as snapshot_metadata_database
+                # does: this sidecar is the only copy of the live rows the
+                # restore is about to displace, so a power loss between the
+                # replace below and the live-database publish must not lose
+                # it. A refused sync aborts the restore with the previous
+                # sidecar still intact.
+                fd = os.open(staged, os.O_RDWR)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
                 Path(staged).chmod(0o444)
                 if preserved.is_file() and preserved_content != current_content:
                     rotate_preserved_copy(preserved, preserved.read_bytes())
                 staged.replace(preserved)
+                fsync_path(preserved.parent)
 
         from rebrew.utils import atomic_write_bytes, make_writable_for_replace
 
