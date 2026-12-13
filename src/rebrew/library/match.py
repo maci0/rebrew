@@ -316,16 +316,23 @@ _Buckets = dict[tuple[int, int], list[_Entry]]
 #: index itself so its ``id`` cannot be recycled for a different index,
 #: and a mutated index (entries appended between probes) is detected by
 #: entry count. One slot: interleaved indexes rebuild, never wrong.
+#: Locked: the ops server runs ``identify_library`` / doctor probes on
+#: request threads, so two workers can publish over each other between
+#: the check and the store; under free-threading the unlocked load can
+#: also observe the tuple before its buckets body is visible. Build
+#: runs outside the lock; only the check and the publish take it.
 _LAST_BUCKETS: tuple[Index, int, _Buckets] | None = None
+_LAST_BUCKETS_LOCK = Lock()
 
 
 def _bucket_index(index: Index) -> _Buckets:
     """Entries by (byte0, byte1); reloc-masked heads go to ``(-1, -1)``."""
     global _LAST_BUCKETS
     total = sum(len(entries) for entries in index.values())
-    cached = _LAST_BUCKETS
-    if cached is not None and cached[0] is index and cached[1] == total:
-        return cached[2]
+    with _LAST_BUCKETS_LOCK:
+        cached = _LAST_BUCKETS
+        if cached is not None and cached[0] is index and cached[1] == total:
+            return cached[2]
     buckets: _Buckets = {}
     seq = 0
     for sym, entries in index.items():
@@ -333,7 +340,14 @@ def _bucket_index(index: Index) -> _Buckets:
             key = (-1, -1) if len(body) < 2 or 0 in relocs or 1 in relocs else (body[0], body[1])
             buckets.setdefault(key, []).append((seq, sym, obj, body, relocs))
             seq += 1
-    _LAST_BUCKETS = (index, total, buckets)
+    with _LAST_BUCKETS_LOCK:
+        # A peer may have published buckets for this same index and total
+        # while this build ran; keep one generation so interleaved probes
+        # over two indexes do not ping-pong the slot on every call.
+        raced = _LAST_BUCKETS
+        if raced is not None and raced[0] is index and raced[1] == total:
+            return raced[2]
+        _LAST_BUCKETS = (index, total, buckets)
     return buckets
 
 

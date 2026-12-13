@@ -647,6 +647,35 @@ class TestMatchBytesRelocGuard:
         assert _enough_fixed_bytes(8, 16, 0.5) is True
         assert _enough_fixed_bytes(7, 16, 0.5) is False
 
+    def test_concurrent_probes_over_distinct_indexes_stay_separate(self) -> None:
+        """Request threads probing different indexes must never receive a
+        peer's buckets: the one-slot memo is shared mutable state, so its
+        check and publish run under one lock (free-threaded builds have no
+        GIL to hide a torn publish)."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.library.match import Index, match_bytes
+
+        def make(tag: str, head: int) -> tuple[Index, bytes, list[tuple[str, str]]]:
+            body = bytes([head, head + 1]) + bytes(range(14))
+            index: Index = {f"sym_{tag}_{i}": [("o", body, set())] for i in range(64)}
+            index[f"target_{tag}"] = [("o", body, set())]
+            expected = [(f"sym_{tag}_{i}", "o") for i in range(64)] + [(f"target_{tag}", "o")]
+            return index, body, expected
+
+        idx_a, body_a, exp_a = make("a", 0xAA)
+        idx_b, body_b, exp_b = make("b", 0x11)
+
+        def probe(worker: int) -> None:
+            for step in range(200):
+                if (worker + step) % 2 == 0:
+                    assert match_bytes(idx_a, body_a) == exp_a
+                else:
+                    assert match_bytes(idx_b, body_b) == exp_b
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(probe, range(8)))
+
     @pytest.mark.parametrize(
         "fraction",
         [float("nan"), float("inf"), -0.1, True, "0.5", None],
