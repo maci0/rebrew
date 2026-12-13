@@ -1265,6 +1265,10 @@ class TestHandle:
         assert "No section stats for this target yet" in body
         # The empty Sections dead end names the command that fills it.
         assert "coverage export --output snapshots/" in body
+        # …and no other: the static report writes HTML, not the snapshots
+        # Sections reads, so offering it beside Reload looped the reader
+        # back to the same empty state.
+        assert "rebrew coverage report</code> for the static site" not in body
         # The unfiltered functions empty state names its filling command in one
         # sentence ("No functions for this target yet. Match work, run ..." read as two).
         assert "No functions recorded for this target yet" in body
