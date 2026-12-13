@@ -63,7 +63,7 @@ from rebrew.coverage.toml import (
 from rebrew.status_style import STATUS_HEX
 
 #: Access/error log stamp shape; compile once for the UTC-stamp contract test.
-_UTC_LOG_STAMP = re.compile(r"(\d{2}):(\d{2}):(\d{2}) UTC")
+_UTC_LOG_STAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) UTC")
 
 
 @pytest.fixture(autouse=True)
@@ -4489,7 +4489,7 @@ class TestHostValidation:
         A summer Europe/Warsaw host is +02:00; localtime stamps would put the
         streams an hour apart and repeat one on a fall-back night.
         """
-        from datetime import UTC, datetime, timedelta
+        from datetime import UTC, datetime
         from io import StringIO
 
         from rich.console import Console
@@ -4528,25 +4528,17 @@ class TestHostValidation:
                 os.environ["TZ"] = previous_tz
             time.tzset()
 
-        now = datetime.now(UTC)
         instants = []
         for rendered, level in ((access_out.getvalue(), "INFO"), (error_out.getvalue(), "ERROR")):
             match = _UTC_LOG_STAMP.search(rendered)
             assert match is not None, rendered
             assert f" {level}" in rendered
-            hh, mm, ss = (int(part) for part in match.groups())
-            instants.append(datetime(now.year, now.month, now.day, hh, mm, ss, tzinfo=UTC))
+            yyyy, mo, dd, hh, mm, ss = (int(part) for part in match.groups())
+            instants.append(datetime(yyyy, mo, dd, hh, mm, ss, tzinfo=UTC))
         # Both streams are UTC (not Warsaw) and seconds apart. Compare them to
-        # each other, not to a later clock read (fails on loaded runners). A
-        # run straddling UTC midnight stamps the previous date, so ±1 day counts.
+        # each other, not to a later clock read (fails on loaded runners).
         access_at, error_at = instants
-        assert (
-            min(
-                abs((error_at - access_at + timedelta(days=shift)).total_seconds())
-                for shift in (-1, 0, 1)
-            )
-            < 5
-        )
+        assert abs((error_at - access_at).total_seconds()) < 5
 
     def test_log_handler_dispose_restores_the_logger(self) -> None:
         """Detaching restores level, propagation, and handlers, so a host logging after serving keeps no handler on the finished run's console."""
@@ -5122,7 +5114,7 @@ class TestLifecycleLines:
         )
         _server_notice("WARNING", "bound wide open")
         rendered = output.getvalue()
-        assert re.search(r"\d\d:\d\d:\d\d UTC WARNING  bound wide open", rendered)
+        assert re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC WARNING  bound wide open", rendered)
 
     def test_server_side_rejection_warns_once_at_bind(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

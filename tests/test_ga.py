@@ -2438,6 +2438,27 @@ class TestSkipRecent:
         fall_end = datetime(2026, 11, 1, 12, 0, tzinfo=new_york)
         assert _filter_recently_run(stubs, cfg, hours=24, json_output=True, now=fall_end) == stubs
 
+    def test_now_instant_normalizes_aware_zones_to_utc(self) -> None:
+        """A fall-back fold must survive as its UTC instant, not its wall time.
+
+        2026-11-01 01:30 in America/New_York occurs twice (05:30Z EDT,
+        06:30Z EST); keeping the ``ZoneInfo`` value unchanged leaves the
+        offset to each consumer, unlike the sibling ``_utc_now`` helpers.
+        """
+        from datetime import UTC, datetime
+        from zoneinfo import ZoneInfo
+
+        from rebrew.matching.run import _now_instant
+
+        new_york = ZoneInfo("America/New_York")
+        second = datetime(2026, 11, 1, 1, 30, tzinfo=new_york, fold=1)
+        instant = _now_instant(lambda: second)
+        assert instant == datetime(2026, 11, 1, 6, 30, tzinfo=UTC)
+        assert instant is not None and instant.tzinfo is UTC
+        naive = datetime(2026, 11, 1, 1, 30)  # ruff: ignore[call-datetime-without-tzinfo] -- naive datetime is the input under test
+        assert _now_instant(lambda: naive) == datetime(2026, 11, 1, 1, 30, tzinfo=UTC)
+        assert _now_instant() is None
+
     def test_no_records_keeps_all(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.matching.batch import StubInfo
         from rebrew.matching.run import _filter_recently_run

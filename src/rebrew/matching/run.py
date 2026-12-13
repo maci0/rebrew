@@ -97,13 +97,20 @@ def _utc_now_iso(now: Callable[[], datetime] | None = None) -> str:
 
 
 def _now_instant(now: Callable[[], datetime] | None = None) -> datetime | None:
-    """The instant *now* supplies, or ``None`` to let the writer read the wall clock."""
+    """The instant *now* supplies in UTC, or ``None`` to let the writer read the wall clock.
+
+    Normalize aware values to UTC like :func:`_utc_now_iso` and
+    ``rebrew.coverage.toml._utc_now``: returning a ``ZoneInfo`` value
+    unchanged leaves fold/offset handling to each consumer, and
+    ``timedelta`` arithmetic on a non-UTC zone is wall-clock arithmetic
+    (a 24h window across spring-forward spans 23 absolute hours).
+    """
     if now is None:
         return None
     from datetime import UTC
 
     moment = now()
-    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 class _GaRunRecord(NamedTuple):

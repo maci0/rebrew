@@ -668,7 +668,9 @@ def configure_from_env(service: str, version: str, *, warn: bool = True) -> Call
 #: Level column, padded to the width of the longest name we emit (CRITICAL).
 SERVER_LOG_LEVEL_FORMAT = "%(levelname)-8s"
 #: UTC stamp both server log streams share, so one grep orders the output.
-SERVER_LOG_TIME_FORMAT = "%H:%M:%S UTC"
+#: The date is part of it (like ``rebrew.cli.LOG_DATE_FORMAT``): a time-only
+#: stamp wraps at midnight, so a retained log spanning days misorders.
+SERVER_LOG_TIME_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
 
 #: Serializes server-log handler attach and dispose across callers (ops and
 #: dashboard reconfigure racing each other or atexit). Per-attach locks alone
