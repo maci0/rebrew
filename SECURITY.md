@@ -188,9 +188,12 @@ channel) by hand; the attestation identifies what CI built. See the
   Prometheus `rebrew_dashboard_*` text, unauthenticated behind the same Host
   gate (commit 54bec8500, `_metrics_text` in
   `src/rebrew/coverage/dashboard.py`). The response includes the absolute
-  `coverage_source` path for the literal `--host` values `127.0.0.1`,
-  `localhost` and `::1`; `expose_paths` compares strings, so `localhost`
-  exposes the path even if it resolves off-box.
+  `coverage_source` path when `is_loopback_bind_host` classifies the
+  `--host` value as loopback (ASCII-folded `localhost` incl. case/
+  trailing-dot spellings, or any loopback IP literal; subdomain and
+  non-ASCII/confusable spellings are refused fail-closed, commit
+  da6508391, `is_loopback_bind_host` in `src/rebrew/utils.py`); a folded
+  `localhost` still exposes the path even if it resolves off-box.
 - Treat local container toolchain images and CMake project inputs as
   trusted. `docker_hardening_args()` sets `--network=none`, `--cap-drop=ALL`,
   `--security-opt=no-new-privileges`, `--pids-limit=256`, `--memory=2g` and
@@ -198,7 +201,9 @@ channel) by hand; the attestation identifies what CI built. See the
   bridge runs and the containerd shims always add `--pull=never`;
   `rebrew toolchain build` passes `--pull=false` on every build in the local
   chain (commit 84d16e2ff, `docker_build(..., pull=False)` in
-  `src/rebrew/toolchain_cli/__init__.py` / `smoke.py`), so a missing local
+  `src/rebrew/toolchain_cli/__init__.py` / `smoke.py`; `docker_build`'s
+  `pull=` is now keyword-required with no default, commit 42eb9f8a0, so a
+  new caller cannot inherit pull-on-missing by omission), so a missing local
   `rebrew/` base (and the target itself) fails the build instead of being
   fetched under the tag and a stale local base is not silently reused — the
   digest-pinned distribution base at the bottom of the chain is still pulled
@@ -458,9 +463,12 @@ channel) by hand; the attestation identifies what CI built. See the
   IP-pinning policy below.
 
   `REBREW_OTLP_ENDPOINT` is operator environment configuration.
-  `telemetry.configure` **refuses** plain `http://` to any host other than
-  `localhost`/`127.0.0.1`/`::1` with `ValueError` (commit 066b0f54c,
-  `src/rebrew/telemetry.py`) unless the operator sets
+  `telemetry.configure` **refuses** plain `http://` to any non-loopback
+  host with `ValueError` (commit 066b0f54c, `src/rebrew/telemetry.py`;
+  loopback is the shared `is_loopback_host` classification, commit
+  da6508391: ASCII-only, case/trailing-dot-folded `localhost` exact match
+  — subdomain and non-ASCII/confusable spellings fail closed — or any
+  loopback IP literal incl. bracketed IPv6) unless the operator sets
   `REBREW_OTLP_ALLOW_HTTP=1` (commit b0f454066), which admits a plain-http
   cluster collector with a one-time warning; `configure_from_env` calls it
   on the CLI, ops
@@ -1346,5 +1354,25 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (commit 1dc8954df); the compile cache is at schema 21, retiring
   pre-`arg_style` entries (commits 5438365d9/5d147d921); post-sync CI
   `uv run` steps pass `--offline` (commit d9da9e35a). See the dated
-  ledger in
+  ledger in [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+- **Post-sync hardening (2026-12-13, commits since 42e4e5d90).**
+  Loopback classification is one shared pair (`is_loopback_host` in
+  `src/rebrew/config/env.py`, `is_loopback_bind_host` in
+  `src/rebrew/utils.py`, commit da6508391): ASCII-only, case/trailing-dot
+  folded, subdomain and non-ASCII/confusable spellings refused
+  fail-closed, any loopback IP literal accepted — the gates for LLM and
+  recompile key transport, project-endpoint trust, plain-http OTLP,
+  `REBREW_JOBS_ADDR`, PostgreSQL DSN locality and dashboard
+  `coverage_source` disclosure can no longer drift apart on spelling.
+  `validate_7z_listing` refuses ambiguous listings (control-char names,
+  a second `Attributes` line, bare continuation lines) in the same
+  commit. Dash-led argv values are guarded at their sinks (commit
+  f4e68b34c): the rizin `-c` join admits only `aaa`/`aa`/`aap`
+  (`_RIZIN_CMDS` in `src/rebrew/binary/discover.py`), BinSync
+  branch/ref operands ride `--end-of-options`, and ghidra-cli
+  `--program`/`--project` ride the `--opt=value` form.
+  `docker_build`'s `pull=` policy is keyword-required (commit
+  42eb9f8a0). Linker symbol tokens are quote-bounded and fuzzed
+  (`tests/fuzz_gen_stubs.py`, `tests/fuzz_symbol_addrs.py`, commit
+  d23336547). See the dated ledger in
   [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
