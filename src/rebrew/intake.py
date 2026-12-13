@@ -361,24 +361,19 @@ def classify_all(
         for child in dir_entries
         if child.name.startswith("fcn_") and child.name.endswith(".c")
     }
-    # A migrated source has no ADDRESS anchor; only the store row with its
-    # ``file`` shows the VA. Without reading it, a renamed pure-C stub looks
-    # deleted and intake rewrites the canonical file. Load bindings lazily:
-    # on a rerun where every stub already exists (or a fresh empty directory),
-    # scanning all sources is unnecessary.
-    existing_vas: set[int] | None = set() if not dir_entries else None
-
-    def _get_existing_vas() -> set[int]:
-        nonlocal existing_vas
-        if existing_vas is None:
-            existing_vas = {
-                ann["va"]
-                for _, annotations in iter_source_bindings(
-                    iter_sources(src_dir), target=target_module_name, metadata_dir=meta_base
-                )
-                for ann in annotations
-            }
-        return existing_vas
+    # Check retained bindings even when their stubs exist so reanalysis
+    # reports disagreements without overwriting the stored identity.
+    existing_vas = (
+        {
+            ann["va"]
+            for _, annotations in iter_source_bindings(
+                iter_sources(src_dir), target=target_module_name, metadata_dir=meta_base
+            )
+            for ann in annotations
+        }
+        if dir_entries
+        else set()
+    )
 
     # Precompute the metadata-relative prefix for stubs directly under src_dir
     # so we avoid per-stub Path.resolve() syscalls in identity_file().
@@ -408,8 +403,7 @@ def classify_all(
         # a STUB whose ADDRESS anchor contradicts the store's EXACT row.
         if prev_status != "STUB":
             continue
-        vas = _get_existing_vas()
-        if prev is not None and va in vas:
+        if prev is not None and va in existing_vas:
             continue
         prev_dict = prev if prev is not None else {}
         # The stub defines the record's name, so the binding check accepts the pair. A name
@@ -429,7 +423,7 @@ def classify_all(
         # shows a fake "0B diff" quick-win). Never clobber a user-corrected size.
         if size > 0 and prev_dict.get("size") is None:
             fields["size"] = size
-        if va not in vas and not stub_present:
+        if va not in existing_vas and not stub_present:
             out = src_dir / stub_name
             # Pure C. The ADDRESS anchor binds the identity; the blocker reason is
             # an ordinary comment.
@@ -442,7 +436,7 @@ def classify_all(
             # and sync src_dir once before committing the durable metadata write.
             atomic_write_text(out, stub, encoding="utf-8", durable=False)
             wrote_stubs = True
-            vas.add(va)
+            existing_vas.add(va)
             existing_stubs.add(stub_name)
             row_fields = _kept_name_note(prev_dict, c_name)
             if fields:
