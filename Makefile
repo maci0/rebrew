@@ -2333,7 +2333,7 @@ platforms: warn-resembl ensure-uv
 # previous converter (the runtime prefers the vendored path) instead of
 # skipping OMF parsing or rebuilding at the new pin.
 clean:
-	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .scratch/coverage-timings .venv-pkg .hypothesis tools/objconv
+	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .venv-buildseed .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .scratch/coverage-timings .venv-pkg .hypothesis tools/objconv
 	rm -f e.txt err.txt err2.txt err3.txt err4.txt o.txt out.txt out2.txt out3.txt out4.txt stderr.txt
 	find src tests tools -type d -name __pycache__ -prune -exec rm -rf {} +
 

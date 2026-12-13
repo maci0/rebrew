@@ -4471,6 +4471,11 @@ class TestCiPins:
         )
         assert "uv pip install --offline --reinstall" in text
         assert "rm -rf .venv-buildseed" in text
+        # `make clean` must drop the seed venv a killed build leaves
+        # behind (build removes it on success and at its own start, but
+        # an interrupted run's residue otherwise survives every clean).
+        clean_recipe = text.split("\nclean:\n", 1)[1].split("\n\n", 1)[0]
+        assert ".venv-buildseed" in clean_recipe
         assert text.index(seed) < text.index(
             "uv build --sdist --managed-python --python $(PYTHON_PIN) --offline"
         )
