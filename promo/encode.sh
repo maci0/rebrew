@@ -36,6 +36,56 @@ done
 [ -f end-card.png ] || die "missing end-card.png"
 [ -f espresso.wav ] || die "missing espresso.wav"
 
+# Pre-validate the inputs with the same decoder the encode uses, naming the
+# offending file. Existence alone let a wrong-size or corrupt frame ride to
+# a generic ffmpeg failure (or a silent scaler/resampler fixing geometry and
+# sample rate behind the contract's back): every frame and the end card must
+# be 1280x720, and the soundtrack must already be the 48 kHz mono PCM the
+# gate pins, so a retimed or remixed source refuses here instead of being
+# silently resampled into the shipped movie.
+# Sets _size to "$1"'s "WxH" in a global (die() inside a $(...) would exit
+# only the subshell and lose the message). Refuses naming the file when it
+# does not probe as an image.
+probe_w_h() {  # $1 = path
+  _probe=$(ffprobe -v error -select_streams v:0 \
+    -show_entries stream=width,height -of default=nw=1:nk=0 "$1" 2>/dev/null) \
+    || die "$1 does not probe as an image (corrupt or not a PNG)"
+  # A scan whose last key is not the wanted one ends false: use if-forms so
+  # set -e cannot kill the $(...) before the refusal can name the file.
+  _w=$(printf '%s\n' "${_probe}" | while IFS='=' read -r _k _v; do
+    if [ "${_k}" = "width" ]; then printf '%s\n' "${_v}"; fi
+  done)
+  _h=$(printf '%s\n' "${_probe}" | while IFS='=' read -r _k _v; do
+    if [ "${_k}" = "height" ]; then printf '%s\n' "${_v}"; fi
+  done)
+  if [ -z "${_w}" ] || [ -z "${_h}" ]; then
+    die "$1 does not probe as an image (corrupt or not a PNG)"
+  fi
+  _size="${_w}x${_h}"
+}
+n=0
+while [ "${n}" -lt "${last_frame}" ]; do
+  n=$((n + 1))
+  frame=$(printf '%s/frame-%06d.png' "${frames_dir}" "${n}")
+  probe_w_h "${frame}"
+  [ "${_size}" = "1280x720" ] || die "${frame} is ${_size}, not 1280x720; re-render at the shipped size"
+done
+probe_w_h end-card.png
+[ "${_size}" = "1280x720" ] || die "end-card.png is ${_size}, not 1280x720"
+wav_probe=$(ffprobe -v error -select_streams a:0 \
+  -show_entries stream=codec_name,sample_rate,channels \
+  -of default=nw=1:nk=0 espresso.wav 2>/dev/null) \
+  || die "espresso.wav does not probe as an audio stream"
+_wav_rate=$(printf '%s\n' "${wav_probe}" | while IFS='=' read -r _k _v; do
+  if [ "${_k}" = "sample_rate" ]; then printf '%s\n' "${_v}"; fi
+done)
+_wav_channels=$(printf '%s\n' "${wav_probe}" | while IFS='=' read -r _k _v; do
+  if [ "${_k}" = "channels" ]; then printf '%s\n' "${_v}"; fi
+done)
+if [ "${_wav_rate}" != "48000" ] || [ "${_wav_channels}" != "1" ]; then
+  die "espresso.wav is ${_wav_rate} Hz x ${_wav_channels}ch, not 48000 Hz mono; fix the mix, do not let the encoder resample it"
+fi
+
 staged=$(mktemp .rebrew.mp4.tmp.XXXXXX)
 trap 'rm -f "${staged}"' EXIT INT TERM
 

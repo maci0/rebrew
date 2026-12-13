@@ -99,11 +99,24 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
         offset += 12 + length
     if not saw_iend:
         raise ValueError("missing IEND")
+    expected = _png_raw_length(width, height, bit_depth, color_type, interlace)
+    # Inflate bounded by the IHDR geometry: an unbounded decompress of a
+    # crafted sparse IDAT (a 1x1 header over gigabytes of zeros) OOMs the
+    # gate before the exact-length check below can refuse it. One byte of
+    # headroom lets the exact-length check name a merely-wrong length;
+    # anything beyond that (unconsumed input / no stream end within the
+    # cap) is the bomb or trailing garbage, refused here.
+    inflater = zlib.decompressobj()
     try:
-        raw = zlib.decompress(bytes(idat))
+        raw = inflater.decompress(bytes(idat), expected + 1)
     except zlib.error as exc:
         raise ValueError(f"IDAT does not inflate: {exc}") from exc
-    expected = _png_raw_length(width, height, bit_depth, color_type, interlace)
+    if not inflater.eof or inflater.unconsumed_tail:
+        raise ValueError(
+            f"inflated IDAT exceeds IHDR geometry {width}x{height} "
+            f"bit_depth={bit_depth} color_type={color_type} interlace={interlace} "
+            f"requires {expected}"
+        )
     if len(raw) != expected:
         raise ValueError(
             f"inflated IDAT is {len(raw)} bytes, IHDR geometry {width}x{height} "
@@ -265,8 +278,11 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
             )
     declared = False
     for ctype, payload in chunk_list:
-        if ctype == b"tEXt":
-            key = payload.split(b"\x00", 1)[0]
+        if ctype in (b"tEXt", b"zTXt", b"iTXt"):
+            # Compressed (zTXt) and UTF-8/translated (iTXt) text carry the
+            # same keys a tEXt does; checking tEXt alone let a zTXt ``File``
+            # chunk smuggle the author's absolute path past the gate.
+            key, _sep, text = _text_chunk_key_value(ctype, payload)
             assert key not in {
                 b"File",
                 b"Date",
@@ -274,9 +290,16 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
                 b"date:create",
                 b"date:modify",
                 b"date:timestamp",
-            }, f"{where}: ships author-path/timestamp tEXt {key!r}"
+            }, f"{where}: ships author-path/timestamp {ctype!r} {key!r}"
+            assert b"/home/" not in text and b"\\Users\\" not in text, (
+                f"{where}: {ctype!r} {key!r} embeds an author path"
+            )
+        elif ctype == b"eXIf":
+            # EXIF rides beside the pixels (Blender ships a resolution-only
+            # block): no shipped file needs camera/body/software history, and
+            # a string field there can embed the same author path unchecked.
             assert b"/home/" not in payload and b"\\Users\\" not in payload, (
-                f"{where}: tEXt {key!r} embeds an author path"
+                f"{where}: eXIf embeds an author path"
             )
         elif ctype == b"sRGB":
             assert payload == b"\x03", (
@@ -301,6 +324,42 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
             )
             declared = True
     assert declared, f"{where}: no sRGB/cICP colour declaration; decoders guess the transfer"
+
+
+def _text_chunk_key_value(ctype: bytes, payload: bytes) -> tuple[bytes, bytes, bytes]:
+    """(key, separator, text) for a tEXt/zTXt/iTXt payload, decompressed.
+
+    zTXt is ``keyword NUL compression(0) compressed-text``; iTXt is
+    ``keyword NUL compression-flag compression-method language-tag NUL
+    translated-keyword NUL text`` (UTF-8). A malformed compressed chunk
+    refuses rather than passing unchecked.
+    """
+    key, separator, rest = payload.partition(b"\x00")
+    if ctype == b"zTXt":
+        if not separator or not rest or rest[0] != 0:
+            raise AssertionError(f"malformed zTXt chunk for key {key!r}")
+        try:
+            text = zlib.decompress(rest[1:])
+        except zlib.error as exc:
+            raise AssertionError(f"zTXt {key!r} does not inflate: {exc}") from exc
+        return key, separator, text
+    if ctype == b"iTXt":
+        # Skip flags/method, language and translated keyword; what remains
+        # is the (possibly compressed) text, as UTF-8 bytes.
+        if not separator or len(rest) < 2:
+            raise AssertionError(f"malformed iTXt chunk for key {key!r}")
+        compressed, remainder = rest[0] == 1, rest[2:]
+        _language, sep2, remainder = remainder.partition(b"\x00")
+        _translated, sep3, text = remainder.partition(b"\x00")
+        if not sep2 or not sep3:
+            raise AssertionError(f"malformed iTXt chunk for key {key!r}")
+        if compressed:
+            try:
+                text = zlib.decompress(text)
+            except zlib.error as exc:
+                raise AssertionError(f"iTXt {key!r} does not inflate: {exc}") from exc
+        return key, separator, text
+    return key, separator, rest
 
 
 def _all_pngs() -> list[Path]:
@@ -496,6 +555,87 @@ class TestPngStructure:
         )
         with pytest.raises(AssertionError, match="follows IDAT"):
             _assert_png_conventions(data, "fixture.png")
+
+    def test_compressed_text_hand_fixtures_trip_the_path_refusal(self) -> None:
+        # zTXt/iTXt carry the same author-path keys as tEXt, compressed or
+        # UTF-8: a zTXt ``File`` naming /home/... must refuse like the tEXt
+        # control, and a benign zTXt Comment must pass.
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        def text_png(extra: bytes) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+            return (
+                _PNG_SIGNATURE
+                + chunk(b"IHDR", ihdr)
+                + chunk(b"sRGB", b"\x03")
+                + extra
+                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + chunk(b"IEND", b"")
+            )
+
+        ztxt_file = chunk(b"zTXt", b"File\x00\x00" + zlib.compress(b"/home/someone/scene.blend"))
+        with pytest.raises(AssertionError, match="author-path"):
+            _assert_png_conventions(text_png(ztxt_file), "fixture.png")
+        itxt_file = chunk(b"iTXt", b"File\x00\x00\x00\x00\x00/home/someone/scene.blend")
+        with pytest.raises(AssertionError, match="author-path"):
+            _assert_png_conventions(text_png(itxt_file), "fixture.png")
+        ztxt_ok = chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"rendered in Blender"))
+        _assert_png_conventions(text_png(ztxt_ok), "fixture.png")
+
+    def test_zip_bomb_hand_fixture_refuses_without_unbounded_inflate(self) -> None:
+        # A 1x1 IHDR over an IDAT inflating to far more than its geometry:
+        # the bounded inflate refuses by exact length instead of allocating
+        # the whole bomb first.
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        bomb = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(b"\x00" * 1_000_000))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(ValueError, match="IDAT does not inflate|inflated IDAT|exceeds IHDR"):
+            _png_info(bomb)
+
+    def test_palette_hand_fixtures_trip_the_fringe_refusal(self) -> None:
+        # Hand-written 2x1 palette PNGs: index 0 is white under alpha 0 (the
+        # docs/mascot.png shape the RGBA-only check used to skip), index 1 is
+        # opaque red. The fringed fixture must count 1; making index 0 opaque
+        # must count 0 (same colour, visible, no halo to refuse).
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        def palette_png(transparency: bytes) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", 2, 1, 8, 3, 0, 0, 0)
+            return (
+                _PNG_SIGNATURE
+                + chunk(b"IHDR", ihdr)
+                + chunk(b"PLTE", bytes([255, 255, 255, 255, 0, 0]))
+                + chunk(b"tRNS", transparency)
+                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x01"))
+                + chunk(b"IEND", b"")
+            )
+
+        assert _palette_fringed(palette_png(bytes([0, 255]))) == 1
+        assert _palette_fringed(palette_png(bytes([255, 255]))) == 0
 
     def test_hand_written_fixture_decodes(self) -> None:
         assert _png_info(_hand_png(3, 2)) == ((3, 2), 8, 6)
@@ -707,6 +847,18 @@ class TestDeclaredSizes:
             if str(path.relative_to(ROOT)) in rendered:
                 continue
             _dims, bit_depth, color_type = _png_info(path.read_bytes())
+            if color_type == 3:
+                # Palette rasters carry alpha in tRNS, not a 4th channel, so
+                # the RGBA branch below skipped them entirely and a palette
+                # logo's transparent texels could carry any PLTE colour
+                # (docs/mascot.png does: white). Resolve each index through
+                # PLTE/tRNS and refuse bright colour under alpha 0 the same
+                # way; an index past PLTE or a tRNS longer than PLTE also
+                # refuses (a decoder invents those colours).
+                fringed = _palette_fringed(path.read_bytes())
+                assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
+                checked += 1
+                continue
             if color_type != 6 or bit_depth not in (8, 16):
                 continue
             width, height, pixels, channels = _png_pixels(path.read_bytes())
@@ -989,6 +1141,8 @@ def _png_pixels(data: bytes) -> tuple[int, int, bytes, int]:
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
     assert bit_depth in (8, 16), f"bit depth {bit_depth} not decoded by the pixel helper"
     assert color_type != 3, "palette PNG not decoded by the pixel helper"
+    ihdr = next(payload for ctype, payload in _png_chunks(data) if ctype == b"IHDR")
+    assert ihdr[12] == 0, "interlaced PNG not decoded by the pixel helper"
     bytes_per_sample = bit_depth // 8
     stride = width * channels * bytes_per_sample
     filter_bytes = channels * bytes_per_sample
@@ -1030,6 +1184,69 @@ def _png_pixels(data: bytes) -> tuple[int, int, bytes, int]:
     if bytes_per_sample == 2:
         out = out[0::2]
     return width, height, bytes(out), channels
+
+
+def _palette_fringed(data: bytes) -> int:
+    """Count palette texels with alpha 0 carrying a bright PLTE colour.
+
+    Decodes the (non-interlaced, 8-bit) palette raster the way a browser
+    does: each sample is a PLTE index, tRNS gives per-index alpha (missing
+    entries are opaque). Raises ``ValueError`` for an index past PLTE, a
+    tRNS longer than PLTE, or a layout this decoder is not written for, so
+    a new palette shape refuses instead of riding past the fringe check.
+    """
+    (width, height), bit_depth, color_type = _png_info(data)
+    assert color_type == 3, "palette helper called on a non-palette PNG"
+    assert bit_depth == 8, f"palette bit depth {bit_depth} not decoded by the palette helper"
+    ihdr = next(payload for ctype, payload in _png_chunks(data) if ctype == b"IHDR")
+    assert ihdr[12] == 0, "interlaced palette PNG not decoded by the palette helper"
+    palette: bytes = b""
+    transparency: bytes = b""
+    for ctype, payload in _png_chunks(data):
+        if ctype == b"PLTE":
+            palette = payload
+        elif ctype == b"tRNS":
+            transparency = payload
+    if not palette or len(palette) % 3:
+        raise ValueError("palette PNG without a PLTE of whole RGB entries")
+    entries = len(palette) // 3
+    if len(transparency) > entries:
+        raise ValueError(f"tRNS has {len(transparency)} alphas for {entries} palette entries")
+    raw = zlib.decompress(b"".join(p for t, p in _png_chunks(data) if t == b"IDAT"))
+    fringed = 0
+    previous = bytearray(width)
+    position = 0
+    for _row in range(height):
+        filter_type = raw[position]
+        position += 1
+        line = bytearray(raw[position : position + width])
+        position += width
+        for index in range(width):
+            left = line[index - 1] if index else 0
+            up = previous[index]
+            up_left = previous[index - 1] if index else 0
+            if filter_type == 1:
+                line[index] = (line[index] + left) & 0xFF
+            elif filter_type == 2:
+                line[index] = (line[index] + up) & 0xFF
+            elif filter_type == 3:
+                line[index] = (line[index] + (left + up) // 2) & 0xFF
+            elif filter_type == 4:
+                estimate = left + up - up_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+                predictor = left if pa <= pb and pa <= pc else up if pb <= pc else up_left
+                line[index] = (line[index] + predictor) & 0xFF
+            elif filter_type != 0:
+                raise ValueError(f"unknown PNG filter {filter_type}")
+        for palette_index in line:
+            if palette_index >= entries:
+                raise ValueError(f"palette index {palette_index} past PLTE ({entries} entries)")
+            alpha = transparency[palette_index] if palette_index < len(transparency) else 255
+            red, green, blue = palette[palette_index * 3 : palette_index * 3 + 3]
+            if alpha == 0 and max(red, green, blue) > 1:
+                fringed += 1
+        previous = line
+    return fringed
 
 
 def _pixel(data: bytes, width: int, channels: int, x: int, y: int) -> tuple[int, ...]:
@@ -1444,7 +1661,55 @@ class TestPromoVideo:
                 fields.setdefault(key, value)
         return fields
 
+    def _assert_fully_decodable(self, name: str) -> None:
+        # Header probes read the moov table, not the pictures: a truncated
+        # or corrupt shipped mp4 still reports 240 frames and bt709 while
+        # no player can decode the back half. Decode every frame and count
+        # them (``nb_read_frames``, not ``nb_frames``) so a file that stops
+        # at frame 83 refuses here, naming the file.
+        if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+            pytest.skip(
+                "SKIPPED-ffmpeg: ffmpeg/ffprobe not on PATH "
+                "(promo mp4 decode test skips; tests/test_asset_pipeline.py)"
+            )
+        decode = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(PROMO / name), "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert decode.returncode == 0 and not decode.stderr.strip(), (
+            f"{name}: does not decode cleanly: {decode.stderr.strip()[:300]}"
+        )
+        counted = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-count_frames",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "default=nw=1:nk=0",
+                str(PROMO / name),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        read_frames = {
+            line.split("=", 1)[1]
+            for line in counted.splitlines()
+            if line.startswith("nb_read_frames=")
+        }
+        assert read_frames == {"240"}, (
+            f"{name}: decoded {sorted(read_frames)} video frames, not 240"
+        )
+
     def _assert_mp4_contract(self, name: str) -> None:
+        self._assert_fully_decodable(name)
         fields = self._probe(name)
         assert fields["codec_name"] == "h264"
         assert (fields["width"], fields["height"]) == ("1280", "720")
@@ -1505,6 +1770,12 @@ class TestPromoVideo:
             assert wav.getframerate() == 48000
             assert wav.getcomptype() == "NONE"
             assert wav.getnframes() == 480000  # exactly 10 s at 48 kHz
+            # Header params alone pass a wav whose data chunk was truncated
+            # after the header was written: every declared frame must read.
+            frames = wav.readframes(wav.getnframes())
+            assert len(frames) == 480000 * wav.getsampwidth() * wav.getnchannels(), (
+                "espresso.wav data chunk is shorter than its header declares"
+            )
 
     def test_encode_script_stages_validates_and_publishes_atomically(self) -> None:
         script = (PROMO / "encode.sh").read_text(encoding="utf-8")
@@ -1516,6 +1787,14 @@ class TestPromoVideo:
         )
         assert "h264_metadata=colour_primaries=1" in script, (
             "encode must pin the H.264 VUI; setparams/container tags alone do not"
+        )
+        assert '"${_size}" = "1280x720"' in script and "probe_w_h" in script, (
+            "encode must refuse wrong-size frames by name before staging, "
+            "not let the scaler/xfade generic-fail or substitute silently"
+        )
+        assert 'die "espresso.wav is' in script, (
+            "encode must refuse an off-contract soundtrack before mixing, "
+            "not silently resample it to 48 kHz mono"
         )
         # The old in-place form encoded straight onto rebrew.mp4; the staged
         # form must name only the temp file as an output.
