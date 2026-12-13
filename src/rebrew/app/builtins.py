@@ -14,13 +14,12 @@ lazy import typing
 
 lazy import typer
 
-from rebrew.app.plugin import (
+from rebrew.app.plugin import CliComponent, Panel
+lazy from rebrew.app.plugin import (
     CLI_SERVICE,
     CONSOLE_SERVICE,
-    CliComponent,
     CoeffectScope,
     Context,
-    Panel,
     activate,
 )
 lazy from rebrew.cli import console
@@ -870,16 +869,36 @@ _DOMAIN_BASES = {
 }
 
 
+_DOMAIN_SUBCOMMAND_INDEX: dict[str, dict[str, CliComponent]] | None = None
+
+
+def _domain_subcommand_map(domain: str) -> dict[str, CliComponent] | None:
+    global _DOMAIN_SUBCOMMAND_INDEX
+    idx = _DOMAIN_SUBCOMMAND_INDEX
+    if idx is None:
+        with _DOMAIN_APP_LOCK:
+            idx = _DOMAIN_SUBCOMMAND_INDEX
+            if idx is None:
+                idx = {
+                    dom: {comp.name: comp for comp in comps}
+                    for dom, comps in DOMAIN_COMPONENTS.items()
+                }
+                _DOMAIN_SUBCOMMAND_INDEX = idx
+    return idx.get(domain)
+
+
 def domain_subcommand(domain: str, name: str) -> CliComponent | None:
     """Return subcommand *name* for pure domain *domain*, or ``None`` if not single-mountable."""
-    if domain in _DOMAIN_BASES or domain not in DOMAIN_COMPONENTS:
+    if domain in _DOMAIN_BASES:
         return None
-    return next((c for c in DOMAIN_COMPONENTS[domain] if c.name == name), None)
+    submap = _domain_subcommand_map(domain)
+    return submap.get(name) if submap is not None else None
 
 
 def is_domain_subcommand(domain: str, name: str) -> bool:
     """Whether *name* is a declared subcommand of *domain*."""
-    return any(c.name == name for c in DOMAIN_COMPONENTS.get(domain, ()))
+    submap = _domain_subcommand_map(domain)
+    return name in submap if submap is not None else False
 
 
 def single_domain_app(

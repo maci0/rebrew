@@ -598,11 +598,33 @@ def parse_decomp_for_structs(
                     declared_widths[var] = elem
 
     bases_with_pointers = sorted({t for t in var_types.values() if not _is_primitive_type(t)})
-    # Cache per-var routing so repeated accesses to the same variable avoid
-    # _is_primitive_type / _TEMP_VAR_RE lookups.
-    # Value: (container, key) or None if temporary var to skip.
-    var_route_cache: dict[str, tuple[dict[str, StructEvidence], str] | None] = {}
+    # Cache per-var offset dict directly (or None for skipped temporaries).
+    # _record returns early for out-of-range offsets, so a cache miss always
+    # has a valid offset and can materialize StructEvidence immediately.
+    var_offsets_cache: dict[str, dict[int, dict[int, int]] | None] = {}
     var_elem_width: dict[str, int | None] = {}
+    ident_cache: dict[bytes, str] = {}
+
+    def _ident(node: Any) -> str:
+        raw = data[node.start_byte : node.end_byte]
+        cached = ident_cache.get(raw)
+        if cached is None:
+            cached = raw.decode("utf-8", errors="surrogateescape")
+            ident_cache[raw] = cached
+        return cached
+
+    def _parse_num_bytes(raw: bytes, max_len: int) -> int | None:
+        n = len(raw)
+        if n == 0 or n > max_len:
+            return None
+        if raw.isdigit():
+            return int(raw)
+        if n > 2 and raw[0] == 48 and raw[1] in (120, 88):
+            try:
+                return int(raw, 16)
+            except ValueError:
+                pass
+        return _parse_offset_literal(raw.decode("utf-8", errors="surrogateescape"))
 
     def _bump(container: dict[str, StructEvidence], base: str, offset: int, width: int) -> None:
         if offset < 0 or offset >= max_offset:
@@ -618,20 +640,32 @@ def parse_decomp_for_structs(
 
     def _record(var: str | None, offset: int, width: int) -> None:
         """Attribute one access: to a named base type, or an anonymous var."""
+        if offset < 0 or offset >= max_offset:
+            return
         if var:
-            route = var_route_cache.get(var)
-            if route is None:
-                if var in var_route_cache:
+            offsets_map = var_offsets_cache.get(var)
+            if offsets_map is None:
+                if var in var_offsets_cache:
                     return
                 base = var_types.get(var)
                 if base is not None and not _is_primitive_type(base):
-                    route = (named, base)
+                    ent = named.get(base)
+                    if ent is None:
+                        ent = named[base] = StructEvidence()
+                    offsets_map = ent.offsets
                 elif not _TEMP_VAR_RE.match(var):
-                    route = (anonymous, var)
-                var_route_cache[var] = route
-                if route is None:
+                    ent = anonymous.get(var)
+                    if ent is None:
+                        ent = anonymous[var] = StructEvidence()
+                    offsets_map = ent.offsets
+                var_offsets_cache[var] = offsets_map
+                if offsets_map is None:
                     return
-            _bump(route[0], route[1], offset, width)
+            slots = offsets_map.get(offset)
+            if slots is None:
+                offsets_map[offset] = {width: 1}
+            else:
+                slots[width] = slots.get(width, 0) + 1
             return
         # Var-less access (e.g. after a cast): attribute to every named
         # base type known in this function (best approximation).
@@ -660,20 +694,31 @@ def parse_decomp_for_structs(
             fld = node.child_by_field_name("field")
             if fld is None:
                 continue
-            fld_text = data[fld.start_byte : fld.end_byte].decode("utf-8", errors="surrogateescape")
-            if not fld_text.startswith("field_"):
+            raw_fld = data[fld.start_byte : fld.end_byte]
+            if not raw_fld.startswith(b"field_"):
                 continue
-            m = _FIELD_OFFSET_RE.match(fld_text)
-            if not m:
-                continue
-            off = int(m.group(1), 16)
+            suffix = raw_fld[6:]
+            if suffix.startswith(b"0x"):
+                hex_part = suffix[2:]
+            elif suffix.startswith(b"x"):
+                hex_part = suffix[1:]
+            else:
+                hex_part = suffix
+            if hex_part and hex_part.isalnum() and b"_" not in hex_part:
+                try:
+                    off = int(hex_part, 16)
+                except ValueError:
+                    continue
+            else:
+                m = _FIELD_OFFSET_RE.match(raw_fld.decode("utf-8", errors="surrogateescape"))
+                if not m:
+                    continue
+                off = int(m.group(1), 16)
             arg = node.child_by_field_name("argument")
             if arg is not None and arg.type == "parenthesized_expression":
                 arg = unwrap_parens(arg)
             field_var: str | None = (
-                data[arg.start_byte : arg.end_byte].decode("utf-8", errors="surrogateescape")
-                if arg is not None and arg.type == "identifier"
-                else None
+                _ident(arg) if arg is not None and arg.type == "identifier" else None
             )
             _record(field_var, off, 4)
 
@@ -725,17 +770,11 @@ def parse_decomp_for_structs(
                     and right is not None
                     and right.type == "number_literal"
                 ):
-                    var = data[left.start_byte : left.end_byte].decode(
-                        "utf-8", errors="surrogateescape"
-                    )
-                    parsed_off = _parse_offset_literal(
-                        data[right.start_byte : right.end_byte].decode(
-                            "utf-8", errors="surrogateescape"
-                        )
-                    )
-                    # On a declared primitive ``T *var``, ``var + N`` advances N elements.
-                    scale = 1 if addressed else declared_widths.get(var, 1)
+                    parsed_off = _parse_num_bytes(data[right.start_byte : right.end_byte], 20)
                     if parsed_off is not None:
+                        var = _ident(left)
+                        # On a declared primitive ``T *var``, ``var + N`` advances N elements.
+                        scale = 1 if addressed else declared_widths.get(var, 1)
                         _record(var, parsed_off * scale, width)
                 continue
 
@@ -759,17 +798,14 @@ def parse_decomp_for_structs(
                     and sub_idx.type == "number_literal"
                 ):
                     consumed_subscripts.add((sub.start_byte, sub.end_byte))
-                    var = data[sub_arg.start_byte : sub_arg.end_byte].decode(
-                        "utf-8", errors="surrogateescape"
-                    )
+                    var = _ident(sub_arg)
                     elem = _var_elem(var)
-                    index = parse_member_index(
-                        data[sub_idx.start_byte : sub_idx.end_byte].decode(
-                            "utf-8", errors="surrogateescape"
+                    if elem is not None:
+                        index = _parse_num_bytes(
+                            data[sub_idx.start_byte : sub_idx.end_byte], _MAX_INDEX_DIGITS
                         )
-                    )
-                    if elem is not None and index is not None:
-                        _record(var, index * elem, width)
+                        if index is not None:
+                            _record(var, index * elem, width)
 
         elif kind == "binary_expression":
             # ``*(T *)&p + 0x8``: in C precedence, ``+`` binds outside ``*``.
@@ -812,19 +848,11 @@ def parse_decomp_for_structs(
                             and cast_info is not None
                         ):
                             width = type_width(cast_info[0])
-                            parsed_off = _parse_offset_literal(
-                                data[right.start_byte : right.end_byte].decode(
-                                    "utf-8", errors="surrogateescape"
-                                )
+                            parsed_off = _parse_num_bytes(
+                                data[right.start_byte : right.end_byte], 20
                             )
                             if width is not None and parsed_off is not None:
-                                _record(
-                                    data[inner_var.start_byte : inner_var.end_byte].decode(
-                                        "utf-8", errors="surrogateescape"
-                                    ),
-                                    parsed_off,
-                                    width,
-                                )
+                                _record(_ident(inner_var), parsed_off, width)
 
     # Pass 3: bare ``var[idx]`` and cast-index ``((T *)var)[idx]``.
     for node in subscripts:
@@ -838,16 +866,12 @@ def parse_decomp_for_structs(
             sub_idx = unwrap_parens(sub_idx)
         if sub_arg is None or sub_idx is None or sub_idx.type != "number_literal":
             continue
-        index = parse_member_index(
-            data[sub_idx.start_byte : sub_idx.end_byte].decode("utf-8", errors="surrogateescape")
-        )
+        index = _parse_num_bytes(data[sub_idx.start_byte : sub_idx.end_byte], _MAX_INDEX_DIGITS)
         if index is None:
             continue
         # Bare ``var[idx]``
         if sub_arg.type == "identifier":
-            var = data[sub_arg.start_byte : sub_arg.end_byte].decode(
-                "utf-8", errors="surrogateescape"
-            )
+            var = _ident(sub_arg)
             elem = _var_elem(var)
             if elem is not None:
                 _record(var, index * elem, elem)
@@ -927,7 +951,14 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
     prev_end = 0
     field_type_for = _FIELD_TYPE_FOR
     for offset, slots in sorted(coerced.items()):
-        width = majority_width(slots)
+        if len(slots) == 1:
+            raw_w, raw_c = next(iter(slots.items()))
+            if type(raw_w) is int and type(raw_c) is int and raw_w > 0 and raw_c > 0:
+                width = raw_w
+            else:
+                width = majority_width(slots)
+        else:
+            width = majority_width(slots)
         if offset < 0 or width <= 0:
             raise ValueError(f"{name}: invalid field evidence at offset {offset}, width {width}")
         if offset < prev_end:
