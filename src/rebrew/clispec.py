@@ -574,6 +574,7 @@ _PAGINATED_FIELDS: dict[str, tuple[tuple[Any, ...], ...]] = {
         ("modules", "array"),
         ("more_modules", "integer"),
         ("names", "array"),
+        ("source_ref", "string"),
     ),
     "library inspect": (
         ("member", "string"),

@@ -652,6 +652,8 @@ class LibraryCandidate(TypedDict):
         int, {"description": "How many more libraries declare the name than modules lists."}
     ]
     names: NotRequired[list[str]]
+    #: CRT source reference (``file:line``) for a crt candidate; absent otherwise
+    source_ref: NotRequired[str]
     #: key of the file whose architecture the index does not state; the flag is then true
     signature_file: NotRequired[str]
     architecture_not_stated: NotRequired[bool]

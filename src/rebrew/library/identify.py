@@ -191,6 +191,7 @@ class LibCandidate:
             "modules": list(self.modules),
             "more_modules": self.more_modules,
             **({"names": list(self.names)} if self.names else {}),
+            **({"source_ref": self.source_ref} if self.source_ref else {}),
             **unstated_marks(self.signature_file),
         }
 
@@ -1117,7 +1118,17 @@ def main(
 
     selected = select_output_fields(
         fields,
-        ("va", "name", "module", "kind", "confidence", "modules", "more_modules", "names"),
+        (
+            "va",
+            "name",
+            "module",
+            "kind",
+            "confidence",
+            "modules",
+            "more_modules",
+            "names",
+            "source_ref",
+        ),
         json_mode=json_output,
     )
     cfg = require_config(target=target, json_mode=json_output)
