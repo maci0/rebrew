@@ -237,6 +237,12 @@ matching per-module `cflags_presets` entry (CFLAGS only), then the project
 default. `--library` and `--preset` set the same key and are
 mutually exclusive; an unknown preset or profile is a hard error.
 
-Use `rebrew match-lib` to match library archives or sources against a target.
+Use `rebrew match-lib` to match prebuilt archives (`.a`/`.o`) or upstream library
+sources (`--source-dir`) against a target. Pass `--flag-grid` to probe
+`{-O0, -O2, -O3, -O3 -DNDEBUG, -Os} x {"", -fPIC} x {"", -fno-exceptions}`,
+`-I` / `--include` for extra headers (relative paths resolve against CWD), and
+`-v` / `--verbose` to print per-TU compiler stderr on failures. Verified
+sourceless `LIBRARY` rows written by `--apply` are counted by `rebrew status`
+and `rebrew status --json`.
 Use `rebrew sig-build` and `rebrew sig-scan` to build and scan reusable signature
 packs, and `rebrew sync-twins` to find matching functions across project targets.

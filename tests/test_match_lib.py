@@ -70,10 +70,16 @@ class TestArchiveExtraction:
 class TestFlagGrid:
     def test_build_flag_grid_replaces_opt_and_expands_cartesian(self) -> None:
         grid = build_flag_grid("-mthumb -O2 -Wall")
-        assert len(grid) == 12
+        assert len(grid) == 20
         assert all("-O2" not in c or c.count("-O") == 1 for c in grid)
         assert "-mthumb -Wall -O0" in grid
+        assert "-mthumb -Wall -O3" in grid
+        assert "-mthumb -Wall -O3 -DNDEBUG" in grid
+        assert "-mthumb -Wall -O3 -DNDEBUG -fPIC" in grid
         assert "-mthumb -Wall -Os -fPIC -fno-exceptions" in grid
+        # Does not duplicate -DNDEBUG if already present in base_cflags.
+        dedup_grid = build_flag_grid("-mthumb -DNDEBUG -O2")
+        assert all(c.count("-DNDEBUG") == 1 for c in dedup_grid if "-DNDEBUG" in c)
 
     def test_probe_flag_grid_selects_winning_cflags(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -115,7 +121,7 @@ class TestFlagGrid:
         cfg = types.SimpleNamespace(cflags="-mthumb -O2", compiler_profile="gcc-12.3.0")
         winning, results = probe_flag_grid(cfg, [src], target_funcs, seed_limit=1)  # type: ignore[arg-type]
         assert "-Os" in winning and "-fPIC" in winning
-        assert len(results) == 12
+        assert len(results) == 20
         assert max(r.matched for r in results) == 1
 
 
@@ -144,7 +150,7 @@ class TestObjectMatching:
 
         target_funcs = [
             TargetFunction(va=0x1000, size=16, name="memcpy", raw_bytes=exact_bytes),
-            TargetFunction(va=0x2000, size=12, name="fcn_00002000", raw_bytes=reloc_tgt_bytes),
+            TargetFunction(va=0x2000, size=12, name="fcn.00002000", raw_bytes=reloc_tgt_bytes),
             TargetFunction(va=0x3000, size=12, name="unrelated_fn", raw_bytes=tiny_wrapper_tgt),
         ]
 
@@ -271,3 +277,110 @@ class TestApplyAndCli:
         meta = load_metadata(tmp_path, deepcopy=False)
         assert meta[("MCU", 0x8007B10)]["kind"] == "LIBRARY"
         assert meta[("MCU", 0x8007B10)]["status"] == "EXACT"
+
+    def test_unstripped_target_skips_by_size_cross_symbol_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        obj = tmp_path / "paho.o"
+        obj.write_bytes(b"dummy")
+
+        body = bytes(range(24))
+        target_funcs = [
+            # Named (unstripped) target function with identical bytes but different name:
+            # must NOT be matched via stripped by_size fallback.
+            TargetFunction(
+                va=0x4000, size=24, name="Socket_setWriteContinueCallback", raw_bytes=body
+            ),
+            # Stripped synthetic-named target function: SHOULD still match via bytes mode.
+            TargetFunction(va=0x5000, size=24, name="fcn_00005000", raw_bytes=body),
+        ]
+
+        monkeypatch.setattr(
+            "rebrew.match_lib.list_obj_defined_functions",
+            lambda _p: ["SSLSocket_handleOpensslInit"],
+        )
+        monkeypatch.setattr(
+            "rebrew.match_lib.parse_obj_symbol_and_relocs",
+            lambda _p, _sym: (body, {}, []),
+        )
+
+        matches = match_object_files([obj], target_funcs, min_stripped_size=8)
+        assert [(m.va, m.target_name, m.match_mode) for m in matches] == [
+            (0x5000, "fcn_00005000", "bytes"),
+        ]
+
+    def test_relative_include_dirs_resolved_against_cwd(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        inc_dir = tmp_path / "inc"
+        inc_dir.mkdir()
+        src_dir = tmp_path / "src"
+        src_dir.mkdir()
+        (src_dir / "foo.c").write_text("int foo(void) { return 1; }\n", encoding="utf-8")
+
+        seen_includes: list[list[str] | None] = []
+
+        def fake_compile(
+            cfg: Any,
+            source_path: Any,
+            cflags: Any,
+            workdir: Any,
+            **kwargs: Any,
+        ) -> tuple[str | None, str]:
+            seen_includes.append(kwargs.get("extra_include_dirs"))
+            return None, "missing header"
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("rebrew.match_lib.compile_to_obj", fake_compile)
+        cfg = types.SimpleNamespace(
+            metadata_dir=tmp_path,
+            module="MCU",
+            cflags="-O2",
+            compiler_profile="gcc-12.3.0",
+            target_binary=tmp_path / "fw.elf",
+        )
+        monkeypatch.setattr("rebrew.match_lib.require_config", lambda **_kw: cfg)
+        monkeypatch.setattr("rebrew.match_lib.load_target_functions", lambda _cfg: [])
+
+        runner = CliRunner()
+        res = runner.invoke(
+            app,
+            ["--source-dir", "src", "-I", "inc", "--verbose", "--json"],
+        )
+        assert res.exit_code == 0, res.output
+        assert seen_includes == [[str(inc_dir.resolve())]]
+        payload = json.loads(res.output)
+        assert payload["failed"] == 1
+        assert payload["compile_errors"] == [
+            {"source": str(Path("src/foo.c")), "error": "missing header"}
+        ]
+
+    def test_verbose_prints_compile_stderr_in_text_mode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        src_dir = tmp_path / "src"
+        src_dir.mkdir()
+        (src_dir / "bad.c").write_text("bad syntax\n", encoding="utf-8")
+
+        monkeypatch.setattr(
+            "rebrew.match_lib.compile_to_obj",
+            lambda *_a, **_kw: (None, "bad.c:1:1: error: expected ';'"),
+        )
+        cfg = types.SimpleNamespace(
+            metadata_dir=tmp_path,
+            module="MCU",
+            cflags="-O2",
+            compiler_profile="gcc-12.3.0",
+            target_binary=tmp_path / "fw.elf",
+        )
+        monkeypatch.setattr("rebrew.match_lib.require_config", lambda **_kw: cfg)
+        monkeypatch.setattr("rebrew.match_lib.load_target_functions", lambda _cfg: [])
+
+        runner = CliRunner()
+        res_quiet = runner.invoke(app, ["--source-dir", str(src_dir)])
+        assert res_quiet.exit_code == 0
+        assert "expected ';'" not in res_quiet.output
+
+        res_verbose = runner.invoke(app, ["--source-dir", str(src_dir), "-v"])
+        assert res_verbose.exit_code == 0
+        assert "expected ';'" in res_verbose.output

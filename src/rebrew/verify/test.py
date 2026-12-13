@@ -128,7 +128,7 @@ _NEAR_MATCHING_BOLD_DEN = 100
 # reuses the other files' facts. `build_name_to_va` itself stays uncached: a
 # failed scan must not become a stored empty map, and a read-only caller must
 # not grow a file in the project.
-_NAME_MAP_CACHE_VERSION = 3
+_NAME_MAP_CACHE_VERSION = 4
 _NAME_MAP_CACHE_MAX = 4
 _NAME_MAP_CACHE_FILENAME = "name_to_va_cache.json"
 _name_map_cache: dict[str, dict[str, int]] = {}

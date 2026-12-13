@@ -2537,6 +2537,60 @@ libs = "/usr/lib"
         assert inventory_path_for(other, cfg) == other / "function_structure.json"
         assert inventory_path_for(other) == other / "function_structure.json"
 
+    def test_shared_reversed_dir_routes_to_per_target_bin_dir(self, tmp_path: Path) -> None:
+        from rebrew.config import inventory_path_for
+
+        shared_toml = """\
+[project]
+default_target = "mainboard"
+shared_dir = "src/mcu"
+
+[targets.mainboard]
+binary = "mainboard.elf"
+reversed_dir = "src/mcu"
+bin_dir = "bin/mainboard"
+
+[targets.eboard]
+binary = "eboard.elf"
+reversed_dir = "src/mcu"
+bin_dir = "bin/eboard"
+
+[compiler]
+profile = "gcc-14.2.0"
+command = "gcc"
+includes = "/usr/include"
+libs = "/usr/lib"
+"""
+        root = _make_project(tmp_path, shared_toml)
+        cfg_mb = load_config(root, target="mainboard")
+        cfg_eb = load_config(root, target="eboard")
+        assert cfg_mb.shared_reversed_dir is True
+        assert cfg_eb.shared_reversed_dir is True
+        assert (
+            inventory_path_for(cfg_mb.reversed_dir, cfg_mb)
+            == root / "bin" / "mainboard" / "function_structure.json"
+        )
+        assert (
+            inventory_path_for(cfg_eb.reversed_dir, cfg_eb)
+            == root / "bin" / "eboard" / "function_structure.json"
+        )
+        assert inventory_path_for(cfg_mb.reversed_dir, cfg_mb) != inventory_path_for(
+            cfg_eb.reversed_dir, cfg_eb
+        )
+
+        retained = inventory_path_for(cfg_mb.reversed_dir, cfg_mb)
+        retained.parent.mkdir(parents=True)
+        retained.touch()
+        (root / "rebrew-project.toml").write_text(
+            shared_toml.replace(
+                'bin_dir = "bin/eboard"', 'bin_dir = "bin/eboard"\ninventory_file = "override.json"'
+            ),
+            encoding="utf-8",
+        )
+        cfg_mb = load_config(root, target="mainboard")
+        assert not cfg_mb.shared_reversed_dir
+        assert inventory_path_for(cfg_mb.reversed_dir, cfg_mb) == retained
+
 
 class TestConfigEnvironmentAndSecurity:
     BASE_TOML = """\

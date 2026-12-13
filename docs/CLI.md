@@ -2700,12 +2700,13 @@ Match prebuilt archives, objects, or library sources against the target binary. 
 | `--archive` | Archive or object input, repeatable. |
 | `--source-dir` | Source directory or translation unit. |
 | `--cflags` | Override compiler flags. |
-| `--flag-grid` | Probe optimization and position-independent code flags. |
-| `--include` | Additional include directory, repeatable. |
+| `--flag-grid` | Probe `{-O0, -O2, -O3, -O3 -DNDEBUG, -Os}` x `{"", -fPIC}` x `{"", -fno-exceptions}` flags. |
+| `--include` / `-I` | Additional include directory (relative paths resolved against CWD), repeatable. |
 | `--min-size` | Minimum stripped-function size. |
 | `--note` | Library version or provenance note. |
 | `--seed-limit` | Maximum seed translation units per flag combination. |
 | `--toolchain` | Compiler profile for source inputs. |
+| `--verbose` / `-v` | Show per-TU compiler stderr diagnostics on compile failures. |
 | `--apply` | Write library bindings. |
 | `--dry-run` | Preview changes without writing. |
 | `--json` | Output results as JSON. |

@@ -80,7 +80,7 @@ for supported combinations, migrations, and backups.
 | `bin_dir` | `[targets.<name>].bin_dir` | Build artifact directory (default: `bin/<target>`) |
 | `binary_format` | `[targets.<name>].format` | Target format (default: `pe`) |
 | `arch` | `[targets.<name>].arch` | Target architecture (default: `x86_32`) |
-| `inventory_file` | `[targets.<name>].inventory_file` | Function-inventory path override, relative to project root (default: `reversed_dir/function_structure.json`); per-target inventories for one shared source tree |
+| `inventory_file` | `[targets.<name>].inventory_file` | Function-inventory path override, relative to project root (default: `reversed_dir/function_structure.json`, or an existing `bin_dir/function_structure.json`. New targets sharing `reversed_dir` use their own `bin_dir` when neither an explicit override nor a legacy inventory applies) |
 | `shared_dir` | `[project].shared_dir` | Project-level shared-sources root (`src/shared` by default); sources here are scanned for every target. Each target's identity is a `MODULE.0xVA` row naming that file. Optional ADDRESS anchors may be stacked one per target; state is metadata-only. Empty value disables shared sources. When the whole tree is the source root (`reversed_dir` is `src` itself), the TOMLs may live inside it |
 | `metadata_dir` | Derived: the outermost existing function store from `reversed_dir` through the project root. With no store, defaults to the project root for an in-project source tree; otherwise its parent (grandparent when that parent is named `src`) | Canonical home of `rebrew-functions.toml` / `rebrew-data.toml`; the loaders do no walk-up, so callers must pass it explicitly |
 | `capstone_arch` / `capstone_mode` | Derived from `arch` and the target image header | Capstone disassembly constants. MIPS, PPC, and SH2 set `CS_MODE_BIG_ENDIAN` unless the image header is little-endian; ARM sets it only when the image is big-endian |
@@ -744,6 +744,8 @@ rebrew receives.
   `podman`, or `nerdctl`). Set it to `edera` or `sbx` to use the
   corresponding containerd shim through nerdctl. An absolute executable path
   selects a custom frontend; a relative path is refused.
+- `REBREW_PE_RUNNER`: executable inside the toolchain image for the fast
+  `unshare` build driver on non-Wine MSVC profiles. Defaults to `wibo`.
 - `REBREW_OCI_RUNTIME`: optional runtime name registered with that frontend,
   such as `runc`, `crun`, or `youki`. Rebrew passes it as `--runtime=NAME`
   for local container runs. Unset uses the frontend's default.

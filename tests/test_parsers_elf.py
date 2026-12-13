@@ -144,7 +144,13 @@ class TestElfObjParsing:
         from rebrew.matcher.parsers import _parse_elf_symbol_bytes
 
         section = types.SimpleNamespace(name=".text", content=b"\x01\x02\x00\x00")
-        symbol = types.SimpleNamespace(name="helper", section=section, value=int(thumb), size=4)
+        symbol = types.SimpleNamespace(
+            name="helper",
+            section=section,
+            value=int(thumb),
+            size=4,
+            type=lief.ELF.Symbol.TYPE.FUNC,
+        )
         elf = types.SimpleNamespace(
             header=types.SimpleNamespace(machine_type=lief.ELF.ARCH.ARM),
             symbols=[symbol],
@@ -226,3 +232,149 @@ def test_parse_elf_obj_takes_static_functions_on_request(tmp_path: Path) -> None
         "hidden",
         "shown",
     ]
+
+
+def test_arm_thumb_unsized_odd_st_value_uses_section_size(monkeypatch) -> None:
+    """Thumb asm symbols (e.g. newlib memchr) have st_size=0 and st_value=1."""
+    import types
+
+    import lief
+
+    from rebrew.matcher.parsers import (
+        _build_parsed_elf,
+        _extract_from_parsed_elf,
+        _parse_elf_symbol_bytes,
+    )
+
+    body = bytes(range(160))
+    section = types.SimpleNamespace(name=".text", content=body)
+    sym = types.SimpleNamespace(
+        name="memchr",
+        section=section,
+        value=1,  # Thumb bit 0 set
+        size=0,
+        type=lief.ELF.Symbol.TYPE.FUNC,
+        binding=lief.ELF.Symbol.BINDING.GLOBAL,
+    )
+    elf = types.SimpleNamespace(
+        header=types.SimpleNamespace(
+            machine_type=lief.ELF.ARCH.ARM,
+            identity_data=lief.ELF.Header.ELF_DATA.LSB,
+        ),
+        sections=[],
+        symbols=[sym],
+        relocations=[],
+    )
+    monkeypatch.setattr(lief.ELF, "parse", lambda _: elf)
+
+    code, relocs = _parse_elf_symbol_bytes("memchr.o", "memchr")
+    assert code == body
+    assert relocs == {}
+
+    parsed = _build_parsed_elf(elf, (0, 0, 0, 0), None)
+    cached_code, cached_relocs, cached_records = _extract_from_parsed_elf(parsed, "memchr")
+    assert cached_code == body
+    assert cached_relocs == {}
+    assert cached_records == []
+
+
+def test_arm_elf_emits_typed_elf_arm_reloc_records() -> None:
+    """ARM32 ELF relocations emit CoffRelocRecord(..., format='elf-arm') with raw rtype."""
+    import types
+
+    import lief
+
+    from rebrew.matcher.parsers import (
+        _build_parsed_elf,
+        _extract_from_parsed_elf,
+        _parse_elf_symbol_bytes,
+    )
+
+    body = b"\x00" * 16
+    section = types.SimpleNamespace(name=".text", content=body)
+    sym = types.SimpleNamespace(
+        name="socketThread",
+        section=section,
+        value=1,
+        size=16,
+        type=lief.ELF.Symbol.TYPE.FUNC,
+        binding=lief.ELF.Symbol.BINDING.GLOBAL,
+    )
+    relocs = [
+        types.SimpleNamespace(
+            section=section,
+            address=4,
+            symbol=types.SimpleNamespace(name="receiveThread"),
+            size=32,
+            type=47,  # R_ARM_THM_MOVW_ABS_NC
+            r_info=lambda _cls: 47,
+            addend=0,
+        ),
+        types.SimpleNamespace(
+            section=section,
+            address=8,
+            symbol=types.SimpleNamespace(name="receiveThread"),
+            size=32,
+            type=48,  # R_ARM_THM_MOVT_ABS
+            r_info=lambda _cls: 48,
+            addend=0,
+        ),
+        types.SimpleNamespace(
+            section=section,
+            address=12,
+            symbol=types.SimpleNamespace(name="g_table"),
+            size=32,
+            type=2,  # R_ARM_ABS32
+            r_info=lambda _cls: 2,
+            addend=0,
+        ),
+    ]
+    elf = types.SimpleNamespace(
+        header=types.SimpleNamespace(
+            machine_type=lief.ELF.ARCH.ARM,
+            identity_data=lief.ELF.Header.ELF_DATA.LSB,
+        ),
+        sections=[],
+        symbols=[sym],
+        relocations=relocs,
+    )
+
+    records: list = []
+    code, offsets = _parse_elf_symbol_bytes("arm.o", "socketThread", elf=elf, records=records)
+    assert code == body
+    assert offsets == {4: "receiveThread", 8: "receiveThread", 12: "g_table"}
+    assert [(r.offset, r.type, r.symbol, r.format) for r in records] == [
+        (4, 47, "receiveThread", "elf-arm"),
+        (8, 48, "receiveThread", "elf-arm"),
+        (12, 2, "g_table", "elf-arm"),
+    ]
+
+    parsed = _build_parsed_elf(elf, (0, 0, 0, 0), None)
+    c_code, c_offsets, c_records = _extract_from_parsed_elf(parsed, "socketThread")
+    assert c_code == body
+    assert c_offsets == offsets
+    assert c_records == records
+
+
+def test_elf_parse_cache_reuses_single_lief_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-symbol extraction from one ELF .o calls lief.ELF.parse only once."""
+    import lief
+
+    obj = _compile(tmp_path)
+    if obj.read_bytes()[:4] != b"\x7fELF":
+        pytest.skip("host compiler does not produce ELF")
+    real_parse = lief.ELF.parse
+    calls = 0
+
+    def counting_parse(path: object) -> object:
+        nonlocal calls
+        calls += 1
+        return real_parse(path)
+
+    monkeypatch.setattr(lief.ELF, "parse", counting_parse)
+    code1, _, _ = parse_obj_symbol_and_relocs(obj, "helper")
+    code2, _, _ = parse_obj_symbol_and_relocs(obj, "caller")
+    assert code1 and code2 and code1 != code2
+    assert calls == 1
