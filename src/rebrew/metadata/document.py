@@ -413,6 +413,9 @@ _KNOWN_FIELDS_SORTED_CACHE: dict[frozenset[str], list[str]] = {}
 _KNOWN_FIELDS_KEY_CACHE: dict[frozenset[str], str] = {}
 _LOWERED_KNOWN_FIELDS_CACHE: dict[frozenset[str], frozenset[str]] = {}
 _DOC_CACHE_PAYLOAD_TYPE: Any = None
+_DOC_CACHE_JSON_DECODER: Any = None
+_DOC_CACHE_MSGPACK_ROWS_DECODER: Any = None
+_MSGPACK_MAGIC = b"RBM1"
 
 
 def _known_fields_key(known_fields: frozenset[str] | None) -> str:
@@ -460,6 +463,32 @@ def _doc_cache_payload_type() -> Any:
         if _DOC_CACHE_PAYLOAD_TYPE is None:
             _DOC_CACHE_PAYLOAD_TYPE = _DocCachePayload
         return _DOC_CACHE_PAYLOAD_TYPE
+
+
+def _doc_cache_json_decoder() -> Any:
+    global _DOC_CACHE_JSON_DECODER
+    with _METADATA_DOC_CACHE_LOCK:
+        cached = _DOC_CACHE_JSON_DECODER
+        if cached is not None:
+            return cached
+    decoder = msgspec.json.Decoder(type=_doc_cache_payload_type())
+    with _METADATA_DOC_CACHE_LOCK:
+        if _DOC_CACHE_JSON_DECODER is None:
+            _DOC_CACHE_JSON_DECODER = decoder
+        return _DOC_CACHE_JSON_DECODER
+
+
+def _doc_cache_msgpack_rows_decoder() -> Any:
+    global _DOC_CACHE_MSGPACK_ROWS_DECODER
+    with _METADATA_DOC_CACHE_LOCK:
+        cached = _DOC_CACHE_MSGPACK_ROWS_DECODER
+        if cached is not None:
+            return cached
+    decoder = msgspec.msgpack.Decoder(type=dict[tuple[str, int], dict[str, Any]])
+    with _METADATA_DOC_CACHE_LOCK:
+        if _DOC_CACHE_MSGPACK_ROWS_DECODER is None:
+            _DOC_CACHE_MSGPACK_ROWS_DECODER = decoder
+        return _DOC_CACHE_MSGPACK_ROWS_DECODER
 
 
 def _fingerprint_token(
@@ -553,10 +582,11 @@ def _read_doc_cache(
 ) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Return a previously parsed document, or None when the cache is absent or stale.
 
-    The cache is JSON written by this process. A truncated or foreign file
-    misses and the TOML is parsed again. A missing digest (the store could
-    not be hashed) also misses: without it the stat token cannot tell a
-    same-stat rewrite from the bytes the sidecar holds.
+    Supports both JSON sidecars (full ``.json`` and legacy ``.slim.json``) and
+    compact ``RBM1`` MessagePack slim sidecars written by this process. A
+    truncated or foreign file misses and the TOML is parsed again. A missing
+    digest (the store could not be hashed) also misses: without it the stat
+    token cannot tell a same-stat rewrite from the bytes the sidecar holds.
     """
     if digest is None:
         return None
@@ -567,13 +597,28 @@ def _read_doc_cache(
         written = _WRITTEN_DOC_CACHES.get(cache_path)
     if written is not None and written[1] != token and _sidecar_identity(cache_path) == written[0]:
         return None
-    expected_prefix = (
-        msgspec.json.encode({"version": _DOC_CACHE_VERSION, "fingerprint": token})[:-1]
-        + b',"rows":['
-    )
     try:
         with cache_path.open("rb") as fh:
-            head = fh.read(len(expected_prefix) + 64)
+            magic = fh.read(8)
+            if len(magic) == 8 and magic[:4] == _MSGPACK_MAGIC:
+                hdr_len = int.from_bytes(magic[4:8], "little")
+                expected_hdr = msgspec.json.encode([_DOC_CACHE_VERSION, token])
+                if hdr_len != len(expected_hdr):
+                    return None
+                hdr_bytes = fh.read(hdr_len)
+                if hdr_bytes != expected_hdr:
+                    return None
+                raw_rows = fh.read()
+                pause_cyclic_gc()
+                try:
+                    return _doc_cache_msgpack_rows_decoder().decode(raw_rows)
+                finally:
+                    resume_cyclic_gc()
+            expected_prefix = (
+                msgspec.json.encode({"version": _DOC_CACHE_VERSION, "fingerprint": token})[:-1]
+                + b',"rows":['
+            )
+            head = magic + fh.read(max(0, len(expected_prefix) + 64 - len(magic)))
             has_bom = head.startswith(b"\xef\xbb\xbf")
             if has_bom:
                 head = head[3:]
@@ -585,13 +630,13 @@ def _read_doc_cache(
                 and not head.startswith(expected_prefix)
             ):
                 return None
-            fh.seek(3 if has_bom else 0)
-            raw = fh.read()
+            rest = fh.read()
+            raw = head + rest
         # Decoded JSON contains only acyclic plain containers; pausing cyclic
         # GC avoids repeated Gen-2 scans over 150k+ freshly allocated dicts.
         pause_cyclic_gc()
         try:
-            payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
+            payload = _doc_cache_json_decoder().decode(raw)
             if payload.version != _DOC_CACHE_VERSION or payload.fingerprint != token:
                 return None
             return {(module, va): fields for module, va, fields in payload.rows}
@@ -641,9 +686,8 @@ def _write_slim_doc_cache(
     """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
     if digest is None or not _is_functions_store(path):
         return
-    rows: list[tuple[str, int, dict[str, Any]]] = []
-    append = rows.append
-    for (module, va), fields in result.items():
+    slim_rows: dict[tuple[str, int], dict[str, Any]] = {}
+    for key, fields in result.items():
         has_verif = "verification" in fields
         has_hist = "status_history" in fields
         if has_verif or has_hist:
@@ -652,15 +696,31 @@ def _write_slim_doc_cache(
                 del slim_fields["verification"]
             if has_hist:
                 del slim_fields["status_history"]
-            append((module, va, slim_fields))
+            slim_rows[key] = slim_fields
         else:
-            append((module, va, fields))
-    _write_sidecar(
-        _slim_doc_cache_file(path),
-        token if token is not None else _fingerprint_token(fingerprint, known_fields, digest),
-        rows,
-        "slim metadata doc cache",
+            slim_rows[key] = fields
+    resolved_token = (
+        token if token is not None else _fingerprint_token(fingerprint, known_fields, digest)
     )
+    cache_path = _slim_doc_cache_file(path)
+    hdr_bytes = msgspec.json.encode([_DOC_CACHE_VERSION, resolved_token])
+    try:
+        rows_bytes = msgspec.msgpack.encode(slim_rows)
+    except OverflowError, TypeError:
+        _write_sidecar(
+            cache_path,
+            resolved_token,
+            [(module, va, fields) for (module, va), fields in slim_rows.items()],
+            "slim metadata doc cache",
+        )
+        return
+    body = _MSGPACK_MAGIC + len(hdr_bytes).to_bytes(4, "little") + hdr_bytes + rows_bytes
+    try:
+        atomic_write_bytes(cache_path, body, durable=False)
+    except OSError as exc:
+        logger.debug("slim metadata doc cache write skipped for %s: %s", cache_path, exc)
+        return
+    _record_written_sidecar(cache_path, resolved_token)
 
 
 def _write_doc_cache(
@@ -705,6 +765,8 @@ def _publish_doc_cache(
     own rows.
     """
     global _METADATA_DOC_PUBLISH_SEQ
+    evicted: Any = None
+    replaced: Any = None
     with _METADATA_DOC_CACHE_LOCK:
         cached = target_cache.get(path)
         if cached is not None and cached[0] == cache_key and digest is not None:
@@ -713,9 +775,13 @@ def _publish_doc_cache(
             return result
         if len(target_cache) >= _METADATA_DOC_CACHE_MAX and path not in target_cache:
             oldest = next(iter(target_cache))
-            target_cache.pop(oldest, None)
+            evicted = target_cache.pop(oldest, None)
+        replaced = cached
         target_cache[path] = (cache_key, result)
         _METADATA_DOC_PUBLISH_SEQ += 1
+    # Drop evicted/replaced dict graphs outside the lock so CPython's
+    # deallocation of 150k+ nested dicts never stalls peer cache lookups.
+    del evicted, replaced
     return result
 
 
