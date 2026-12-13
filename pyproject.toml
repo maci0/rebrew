@@ -1458,6 +1458,8 @@ include = [
     "tests/test_fuzz_checked_cflags.py",
     "tests/fuzz_struct_types.py",
     "tests/test_property_struct_types.py",
+    "tests/fuzz_object_evidence.py",
+    "tests/test_property_object_evidence.py",
     "tests/fuzz_source_layout.py",
     "tests/test_fuzz_source_layout.py",
     "tests/test_property_binary_loader.py",

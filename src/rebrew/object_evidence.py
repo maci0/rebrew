@@ -117,6 +117,8 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
         raise ValueError("select exactly one defined function symbol")
     function = matches[0]
     section_index, start = function.section_idx, function.value
+    if not 1 <= section_index <= len(sections):
+        raise ValueError("object function section is incomplete")
     section = sections[section_index - 1]
     if not (int(section.characteristics) & 0x20 and int(section.characteristics) & 0x20000000):
         raise ValueError("object function must occupy an executable code section")
@@ -192,6 +194,8 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
                 raise ValueError("literal definition is absent or ambiguous")
             definition = definitions[0]
             pool_idx = definition.section_idx
+            if not 1 <= pool_idx <= len(sections):
+                raise ValueError("literal section is incomplete")
             pool = sections[pool_idx - 1]
             a, b = definition.value, definition.value + extent
             if extent <= 0 or b > pool.sizeof_raw_data or pool.offset + b > len(raw):
