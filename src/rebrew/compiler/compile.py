@@ -376,8 +376,19 @@ def resolve_cl_command(cfg: ProjectConfig) -> list[str]:
         List of command parts, e.g. ``["wine", "/abs/path/CL.EXE"]``.
 
     """
+    if recompile_url(cfg) is not None:
+        return []
     cmd_parts = safe_shlex_split(cfg.compiler_command)
     if not cmd_parts:
+        profile = str(getattr(cfg, "compiler_profile", "") or "").strip()
+        if profile:
+            spec = toolchain_registry.TOOLCHAINS.get(profile)
+            if spec is not None and spec.image is None and spec.runtime == "native":
+                from rebrew.compiler.toolchain import vendored_binary
+
+                hit = vendored_binary(spec, project_root=getattr(cfg, "root", None))
+                if hit is not None:
+                    return [str(hit)]
         # Docker-only configs (empty host command; the image is the
         # compiler) - nothing to resolve.
         return []
@@ -851,7 +862,9 @@ _SHA256_HEX_LEN = 64
 _SHA256_HEX_RE = re.compile(rf"^[0-9a-f]{{{_SHA256_HEX_LEN}}}$")
 
 
-def _native_toolchain_id(spec: ToolchainSpec) -> str | None:
+def _native_toolchain_id(
+    spec: ToolchainSpec, *, project_root: str | Path | None = None
+) -> str | None:
     """The compile-cache toolchain id for a host-only (native) compiler.
 
     Image-backed specs key on the admitted docker image id
@@ -868,7 +881,7 @@ def _native_toolchain_id(spec: ToolchainSpec) -> str | None:
     # This identity helper can also fingerprint a PATH hit.
     from rebrew.compiler.toolchain import vendored_binary
 
-    resolved = vendored_binary(spec)
+    resolved = vendored_binary(spec, project_root=project_root)
     if resolved is None:
         found = shutil.which(name)
         resolved = Path(found) if found else None
@@ -1661,6 +1674,7 @@ def local_include_order(
     flags: list[str],
     extra_include_dirs: list[str] | None,
     *,
+    spec: ToolchainSpec | None = None,
     known_include_dirs: set[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Include directories a local compile searches before and after *flags*' own.
@@ -1677,7 +1691,15 @@ def local_include_order(
     """
     lead = [str(src_parent), *(d for d in extra_include_dirs or [] if d)]
     inc_path = compiler_dir(getattr(cfg, "compiler_includes", None))
-    tail = [inc_path] if inc_path and not _is_vendored_toolchain_tree(Path(inc_path)) else []
+    if inc_path:
+        inc_path = str(cfg.root / inc_path)
+    image_has_headers = (
+        spec is not None
+        and spec.image is not None
+        and inc_path
+        and _is_vendored_toolchain_tree(Path(inc_path))
+    )
+    tail = [inc_path] if inc_path and not image_has_headers else []
     known = (
         known_include_dirs if known_include_dirs is not None else set(extract_include_dirs(flags))
     )
@@ -1715,7 +1737,7 @@ def remote_include_bundle(
     from rebrew.compiler.cache import scan_include_closure
 
     root = resolved_path(Path(cfg.root))
-    lead, tail = local_include_order(cfg, src_parent, flags, extra_include_dirs)
+    lead, tail = local_include_order(cfg, src_parent, flags, extra_include_dirs, spec=spec)
     # [compiler] includes outside the project, or in its toolchain layout
     # (``toolchain/``, resolve_msvc_toolchain), is the toolchain's own header
     # tree, which the service's image carries: neither searched nor shipped.
@@ -2293,7 +2315,7 @@ def _cache_key_for(
         # Native (host) spec: the compiler binary is the toolchain.  Two
         # native compilers must never share a cache entry, and neither may
         # a compiler upgrade (see _native_toolchain_id).
-        toolchain_id = _native_toolchain_id(spec)
+        toolchain_id = _native_toolchain_id(spec, project_root=getattr(cfg, "root", None))
         if toolchain_id is None:
             return None
     else:
@@ -2303,7 +2325,7 @@ def _cache_key_for(
     # extra_include_dirs, the flags' /I dirs, then [compiler] includes), so
     # the header it hashes for a name is the one the compiler opens and the
     # one a remote include bundle ships.
-    lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs)
+    lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs, spec=spec)
     include_dirs = list(dict.fromkeys([*lead, *extract_include_dirs(all_flags, tail=tail)]))
     # Spec-like objects (tests, plugins) may lack the derived property;
     # derive the same way ToolchainSpec.effective_arg_style does.
@@ -2515,7 +2537,6 @@ def compile_to_obj(
                 kind="invocation",
                 name=active,
             )
-    inc_path = compiler_dir(cfg.compiler_includes)
     # Per-function toolchain override (metadata TOOLCHAIN, e.g. "msvc-5.0"):
     # compile with THAT toolchain's image.  Every compile runs through the
     # standardized runner - there is no host wine path.
@@ -2568,7 +2589,7 @@ def compile_to_obj(
     ):
         # Borland runs from the staging directory. Search the original source
         # directory and project includes, and key the cache on that order.
-        lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs)
+        lead, tail = local_include_order(cfg, src_parent, all_flags, extra_include_dirs, spec=spec)
         all_flags = [*(f"-I{d}" for d in lead), *all_flags, *(f"-I{d}" for d in tail)]
 
     # --- Compile cache lookup ---
@@ -2755,7 +2776,9 @@ def compile_to_obj(
                 # diff temp copy) is searched before the flags' directories,
                 # as a compiler run in that directory does and as the remote
                 # include bundle does; the [compiler] includes dir comes last.
-                lead, tail = local_include_order(cfg, src_parent, key_flags, extra_include_dirs)
+                lead, tail = local_include_order(
+                    cfg, src_parent, key_flags, extra_include_dirs, spec=spec
+                )
 
                 workdir_resolved = resolved_path(workdir)
 
@@ -2794,10 +2817,12 @@ def compile_to_obj(
             if spec.image is None:
                 # Native: the container branch above did not place the
                 # source's directory first; a later duplicate -I is ignored.
-                lead, _tail = local_include_order(cfg, src_parent, key_flags, extra_include_dirs)
+                lead, tail = local_include_order(
+                    cfg, src_parent, key_flags, extra_include_dirs, spec=spec
+                )
                 all_flags = [f"-I{d}" for d in lead] + all_flags
-            inc_flags = [f"-I{inc_path}"] if inc_path else []
-            args = all_flags + inc_flags + [f"-I{src_parent!s}", "-c", "-o", obj_name, src_name]
+                all_flags += [f"-I{d}" for d in tail]
+            args = all_flags + ["-c", "-o", obj_name, src_name]
         else:
             args = all_flags + [f"/Fo{obj_name}", src_name]
 
@@ -2816,6 +2841,8 @@ def compile_to_obj(
             execution_options: dict[str, Any] = {"execution_backend": backend} if backend else {}
             if image_receipts is not None:
                 execution_options["capture_image"] = True
+            if spec.image is None and getattr(cfg, "root", None) is not None:
+                execution_options["project_root"] = cfg.root
             tr = run_toolchain(
                 spec,
                 args,
@@ -3056,6 +3083,7 @@ def compile_batch_objs(
     image_id: str | None = None,
     execution_backend: str | None = None,
     image_receipts: list[str] | None = None,
+    project_root: str | Path | None = None,
 ) -> tuple[dict[str, str], str]:
     """Compile N sources already staged in *workdir* with one container run.
 
@@ -3105,6 +3133,8 @@ def compile_batch_objs(
     )
     if image_receipts is not None:
         execution_options["capture_image"] = True
+    if project_root is not None:
+        execution_options["project_root"] = project_root
     try:
         tr = run_toolchain(
             spec,
@@ -3679,7 +3709,7 @@ def precompile_batch(
             # the source directory, the flags' directories, then
             # [compiler] includes, as MSVC searches INCLUDE after every /I.
             inc_prefix = "/I" if spec.flags_style == "msvc" else "-I"
-            lead, tail = local_include_order(cfg, rev_resolved, flags, None)
+            lead, tail = local_include_order(cfg, rev_resolved, flags, None, spec=spec)
             flags = [inc_prefix + d for d in lead] + flags + [inc_prefix + d for d in tail]
             # Same container setup as the single-file path: project root
             # same-path mounted (relative ../../ includes resolve), the
@@ -3763,6 +3793,8 @@ def precompile_batch(
                 options["image_receipts"] = group_receipts
             if getattr(cfg, "execution_backend", ""):
                 options["execution_backend"] = cfg.execution_backend
+            if spec.image is None and getattr(cfg, "root", None) is not None:
+                options["project_root"] = cfg.root
             objs, err = compile_batch_objs(
                 spec,
                 sorted(staged),

@@ -1116,3 +1116,80 @@ class TestLinkerEraHint:
         assert linker_era_hint("12.00") == ""
         assert linker_era_hint("2.8") == ""
         assert linker_era_hint("") == ""
+
+
+class TestElfNoDelphiFalsePositive:
+    """ARM32 Qt4/C++ ELF binaries often contain substrings like ``ClassType``
+    or ``MethodAddress`` that match Windows Delphi RTL markers; ELF targets
+    must never be classified as Borland Delphi."""
+
+    @staticmethod
+    def _write_arm32_elf(path: Path, payload: bytes) -> None:
+        import struct
+
+        # Minimal 32-bit little-endian ARM (EM_ARM=40) ELF header (52 bytes)
+        # with one PT_LOAD segment so load_binary parses format="elf", arch="arm".
+        ehdr = struct.pack(
+            "<16sHHIIIIIHHHHHH",
+            b"\x7fELF\x01\x01\x01" + b"\x00" * 9,  # e_ident: ELF32 LE
+            2,  # ET_EXEC
+            40,  # EM_ARM
+            1,  # EV_CURRENT
+            0x00010000,  # e_entry
+            52,  # e_phoff
+            0,  # e_shoff
+            0x05000200,  # e_flags (EABI5 soft-float)
+            52,  # e_ehsize
+            32,  # e_phentsize
+            1,  # e_phnum
+            0,  # e_shentsize
+            0,  # e_shnum
+            0,  # e_shstrndx
+        )
+        total = 52 + 32 + len(payload)
+        phdr = struct.pack(
+            "<IIIIIIII",
+            1,  # PT_LOAD
+            0,  # p_offset
+            0x00010000,  # p_vaddr
+            0x00010000,  # p_paddr
+            total,  # p_filesz
+            total,  # p_memsz
+            5,  # PF_R | PF_X
+            0x1000,  # p_align
+        )
+        path.write_bytes(ehdr + phdr + payload)
+
+    def test_arm32_qt4_elf_with_delphi_like_strings_is_not_delphi(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.toolchain_detect import detect_toolchain
+
+        elf = tmp_path / "firmwareExe"
+        self._write_arm32_elf(
+            elf,
+            b"\x00QObject\x00ClassType\x00MethodAddress\x00NewInstance\x00InheritsFrom\x00",
+        )
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_with_die", lambda _p: None)
+        info = detect_toolchain(elf)
+        assert info.family == "unknown"
+        assert info.arch == "arm32"
+        assert not any("Delphi" in e for e in info.evidence)
+
+    def test_doctor_alignment_skips_arm32_qt4_elf(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from rebrew.doctor import check_toolchain_alignment
+        from rebrew.doctor.checks import SKIP
+
+        elf = tmp_path / "firmwareExe"
+        self._write_arm32_elf(elf, b"\x00ClassType\x00EOutOfMemory\x00")
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_with_die", lambda _p: None)
+        cfg = SimpleNamespace(
+            target_binary=elf,
+            compiler_profile="arm-linaro-gcc53",
+        )
+        result = check_toolchain_alignment(cfg)
+        assert result.status == SKIP

@@ -743,18 +743,23 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     """
     profile = str(compiler.get("profile") or "").strip()
     default_command = "wine CL.EXE"
-    if "command" not in compiler and profile and not profile.startswith("msvc"):
+    if "command" not in compiler and profile:
         from rebrew.compiler.toolchain import TOOLCHAINS
 
-        # The CL.EXE default belongs to MSVC; another family's image is its compiler.
+        # The CL.EXE default belongs to MSVC; another family's image or a
+        # native overlay with host_path supplies its own compiler binary.
         spec = TOOLCHAINS.get(profile)
-        if spec is not None and spec.image is not None and spec.family != "msvc":
+        if spec is not None and (
+            (spec.image is not None and spec.family != "msvc")
+            or (spec.image is None and spec.runtime == "native" and spec.host_path is not None)
+        ):
             default_command = ""
     command_raw = as_str(compiler.get("command"), default_command, "compiler.command")
     if not command_raw.strip():
         if profile in BUILTIN_MSVC_PROFILES:
             return "", ""
-        # Image-backed profiles need no host command; native ones are rejected below.
+        # Image-backed profiles and native overlays with host_path need no
+        # host command; other native profiles are rejected below.
         # Outside the try: the except clause below must be able to name it.
         from rebrew.registry import RegistryError
 
@@ -769,7 +774,9 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
                 "toolchain registry unavailable for profile %r: %s", profile, exc, exc_info=True
             )
             spec = None
-        if spec is not None and spec.image is not None:
+        if spec is not None and (
+            spec.image is not None or (spec.runtime == "native" and spec.host_path is not None)
+        ):
             return "", ""
         raise ConfigError("rebrew-project.toml compiler.command must not be empty")
     if "runner" in compiler:

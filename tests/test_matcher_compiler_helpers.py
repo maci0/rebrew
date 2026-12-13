@@ -436,3 +436,126 @@ class TestFlagSweepBandedMatchesSerial:
         assert banded == sorted(banded)
         # Planted fault: dropping the first combo must fail the every-job compare.
         assert sorted(banded_seen) != sorted(combos[1:])
+
+
+class TestNativeOverlayHostPath:
+    """Native toolchain overlays with relative host_path resolve against
+    cfg.root and work in diff/doctor/config even when compiler.command is omitted."""
+
+    def test_relative_host_path_resolves_against_project_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+
+        from rebrew.compiler.compile import _native_toolchain_id
+        from rebrew.compiler.toolchain import run_toolchain, vendored_binary
+        from rebrew.compiler.toolchain_spec import ToolchainSpec
+
+        project_root = tmp_path / "project"
+        other_cwd = tmp_path / "elsewhere"
+        other_cwd.mkdir()
+        bin_dir = project_root / "vendor" / "tc" / "bin"
+        bin_dir.mkdir(parents=True)
+        cc = bin_dir / "arm-test-gcc"
+        cc.write_text("#!/bin/sh\necho native-overlay-ok\n", encoding="utf-8")
+        os.chmod(cc, 0o700)
+
+        spec = ToolchainSpec(
+            name="arm-test-overlay",
+            image=None,
+            binary="arm-test-gcc",
+            runtime="native",
+            flags_style="posix",
+            obj_ext=".o",
+            host_path=Path("vendor/tc"),
+            host_bin="bin",
+        )
+        monkeypatch.chdir(other_cwd)
+
+        assert vendored_binary(spec, project_root=project_root) == cc
+        ident = _native_toolchain_id(spec, project_root=project_root)
+        assert ident is not None and ident.startswith("native:arm-test-gcc@")
+
+        res = run_toolchain(spec, ["--version"], workdir=other_cwd, project_root=project_root)
+        assert res.returncode == 0
+        assert "native-overlay-ok" in res.stdout
+
+    def test_omitted_compiler_command_uses_native_overlay_in_config_diff_and_doctor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+        import subprocess
+
+        import rebrew.compiler.toolchain as tc_mod
+        from rebrew.compiler.compile import resolve_cl_command
+        from rebrew.compiler.toolchain_spec import ToolchainSpec
+        from rebrew.config import load_config
+        from rebrew.doctor import check_compiler
+        from rebrew.doctor.checks import OK
+        from rebrew.matcher import compiler as matcher_compiler
+
+        project_root = tmp_path / "proj"
+        other_cwd = tmp_path / "other"
+        other_cwd.mkdir()
+        bin_dir = project_root / "vendor" / "tc" / "bin"
+        bin_dir.mkdir(parents=True)
+        cc = bin_dir / "arm-test-g++"
+        cc.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(cc, 0o700)
+
+        (project_root / "src" / "main").mkdir(parents=True)
+        (project_root / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "main"\n\n'
+            '[targets.main]\nbinary = "app.elf"\nformat = "elf"\narch = "arm32"\n'
+            'reversed_dir = "src/main"\n\n'
+            '[compiler]\nprofile = "arm-test-overlay"\n',
+            encoding="utf-8",
+        )
+
+        spec = ToolchainSpec(
+            name="arm-test-overlay",
+            image=None,
+            binary="arm-test-g++",
+            runtime="native",
+            flags_style="posix",
+            obj_ext=".o",
+            host_path=Path("vendor/tc"),
+            host_bin="bin",
+        )
+        monkeypatch.setattr(tc_mod, "TOOLCHAINS", {**tc_mod.TOOLCHAINS, spec.name: spec})
+        monkeypatch.chdir(other_cwd)
+
+        cfg = load_config(project_root)
+        assert cfg.compiler_command == ""
+        assert resolve_cl_command(cfg) == [str(cc)]
+
+        doc_res = check_compiler(cfg)
+        assert doc_res.status == OK
+        assert str(cc) in doc_res.message
+
+        captured_cmd: list[str] = []
+
+        def _fake_run(cmd, workdir, env, timeout, label):
+            captured_cmd.extend(cmd)
+            (workdir / "cand.obj").write_bytes(b"\x00")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(matcher_compiler, "_run_compiler", _fake_run)
+        monkeypatch.setattr(
+            matcher_compiler,
+            "_obj_result",
+            lambda *_a, **_kw: SimpleNamespace(ok=True, obj_bytes=b"\x01\x02", reloc_offsets={}),
+        )
+
+        res = matcher_compiler.build_candidate_obj_only(
+            "int f(void) { return 0; }\n",
+            "",
+            "",
+            "-O2",
+            "f",
+            posix_style=True,
+            profile="arm-test-overlay",
+            cfg=cfg,
+        )
+        assert res.ok is True
+        assert captured_cmd[0] == str(cc)

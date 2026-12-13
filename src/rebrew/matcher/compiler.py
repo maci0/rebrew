@@ -729,7 +729,13 @@ def build_candidate_obj_only(
     registered toolchain with no ``image`` (a plugin/overlay native
     compiler).
     """
-    if profile in docker_backed_profiles():
+    from rebrew.compiler.compile import compiler_not_offered, recompile_url
+    from rebrew.compiler.toolchain import TOOLCHAINS, withdrawn_refusal
+
+    profile = profile or getattr(cfg, "compiler_profile", "")
+    spec = TOOLCHAINS.get(profile)
+    remote = cfg is not None and recompile_url(cfg) is not None
+    if profile in docker_backed_profiles() or remote:
         if cfg is None:
             from types import SimpleNamespace
 
@@ -796,6 +802,25 @@ def build_candidate_obj_only(
                 remove_temp_dir(base)
             except OSError as exc:
                 log.warning("could not remove temp dir %s (leaving for stale sweep): %s", base, exc)
+
+    refusal = (
+        compiler_not_offered(cfg, profile)
+        if cfg is not None
+        else withdrawn_refusal(spec)
+        if spec is not None
+        else None
+    )
+    if refusal is not None:
+        return BuildResult(ok=False, error_msg=str(refusal))
+
+    if not cl_cmd.strip() and spec is not None and spec.image is None and spec.runtime == "native":
+        import shlex
+
+        from rebrew.compiler.toolchain import vendored_binary
+
+        hit = vendored_binary(spec, project_root=getattr(cfg, "root", None))
+        if hit is not None:
+            cl_cmd = shlex.quote(str(hit))
 
     src_name = f"cand{source_ext}"
     all_flags = safe_shlex_split(cflags)
