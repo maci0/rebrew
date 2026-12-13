@@ -661,7 +661,9 @@ def _has_lone_surrogate(value: Any) -> bool:
         elif isinstance(item, dict):
             stack.extend(item.keys())
             stack.extend(item.values())
-        elif isinstance(item, list):
+        elif isinstance(item, (list, tuple)):
+            # Tuples ride along in handler answers (json turns them into
+            # arrays), so a surrogate there is just as unencodable.
             stack.extend(item)
     return False
 

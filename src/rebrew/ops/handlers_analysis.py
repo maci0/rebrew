@@ -1100,6 +1100,11 @@ def capture_project(
     # both need the resolved spelling, and resolve() is a per-component
     # lstat walk.
     resolved_paths = {path: resolved_path(path) for path in paths}
+    # NFC manifest spelling -> the on-disk path it was captured from. The
+    # stability re-checks below stat through this map: on Linux an
+    # NFD-named file has no NFC spelling on disk, so ``root / relative``
+    # would miss the very file that was just captured.
+    on_disk_paths: dict[str, Path] = {}
     captured_count = sum(1 for r in resolved_paths.values() if r.is_relative_to(root))
     if captured_count > max_files:
         raise readset_limit(f"{what} capture", captured_count, max_files)
@@ -1138,8 +1143,18 @@ def capture_project(
                 raise capture_failed(f"{what} reads an ambient input")
             continue
         relative = resolved.relative_to(root).as_posix()
+        if not relative.isascii():
+            # Manifest paths are NFC identity (staging refuses any other
+            # spelling); a filesystem spelling such as macOS NFD must be
+            # folded here, where the on-disk path is still in hand.
+            relative = unicodedata.normalize("NFC", relative)
         if path.is_symlink() or relative == ".":
             raise capture_failed(f"invalid {what} readset")
+        if relative in on_disk_paths and on_disk_paths[relative] != path:
+            # Two on-disk spellings (NFC and NFD siblings) fold to one
+            # manifest path; capturing either would silently drop the other.
+            raise capture_failed(f"{what} readset names collide after NFC folding")
+        on_disk_paths[relative] = path
         if not path.exists():
             entries.append(
                 {"path": relative, "kind": "absent", "size": 0, "digest": "", "data": ""}
@@ -1192,6 +1207,10 @@ def capture_project(
             relative = row.get("source_path", "")
             if not relative:
                 continue
+            if not relative.isascii():
+                # Report spellings are NFC identity; captured entries are
+                # NFC too, but a report may name the raw on-disk spelling.
+                relative = unicodedata.normalize("NFC", relative)
             captured = by_path.get(relative)
             if captured is not None and captured["kind"] == "file":
                 captured["role"] = "source"
@@ -1201,12 +1220,13 @@ def capture_project(
                 raise capture_failed(f"{what} report names a source it cannot capture")
             if len(by_path) >= max_files:
                 raise readset_limit(f"{what} capture", len(by_path) + 1, max_files)
+            on_disk_paths[relative] = path
             by_path[relative] = _capture_entry(path, relative, "source", check_size_stable=False)
     entries = sorted(
         by_path.values(), key=lambda entry: entry["path"].encode("utf-8", errors="surrogateescape")
     )
     for captured in entries:
-        path = root / captured["path"]
+        path = on_disk_paths.get(captured["path"], root / captured["path"])
         if any(
             part.is_symlink()
             for part in (path, *path.parents)
@@ -1225,6 +1245,8 @@ def capture_project(
     selected = None
     if inventory.is_relative_to(root):
         relative_inventory = inventory.relative_to(root).as_posix()
+        if not relative_inventory.isascii():
+            relative_inventory = unicodedata.normalize("NFC", relative_inventory)
         selected = next((entry for entry in entries if entry["path"] == relative_inventory), None)
     if selected is not None and selected["kind"] == "file" and selected.get("role") == "analysis":
         project_config = next(
@@ -1233,7 +1255,7 @@ def capture_project(
         if project_config is None or project_config["kind"] != "file":
             raise capture_failed(f"{what} configuration is not captured")
         for captured in (project_config, selected):
-            path = root / captured["path"]
+            path = on_disk_paths.get(captured["path"], root / captured["path"])
             if (
                 any(
                     part.is_symlink()

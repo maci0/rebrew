@@ -8743,6 +8743,26 @@ class TestSurrogatePaths:
             "rebrew.fingerprint produced a reply that is not JSON"
         )
 
+    def test_dispatch_refuses_tuple_carried_surrogateescape(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A surrogate inside a tuple value is refused like a list one:
+        json encodes tuples as arrays, so the guard must walk them too."""
+        import json
+
+        import rebrew.ops as ops_mod
+
+        def fake_answer(config: Any, name: str, body: bytes) -> dict[str, Any]:
+            del config, name, body
+            return {"paths": ("caf\udce9",)}
+
+        monkeypatch.setattr(ops_mod, "_answer", fake_answer)
+        status, body = dispatch(WorkerConfig(), "rebrew.fingerprint", b"{}")
+        assert status == 500
+        assert json.loads(body)["detail"] == (
+            "rebrew.fingerprint produced a reply that is not JSON"
+        )
+
 
 class TestImportArchive:
     @pytest.fixture(autouse=True)
