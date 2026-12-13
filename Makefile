@@ -2139,9 +2139,8 @@ c-sanitizer-check:
 	        -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME \
 	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. CCACHE_DISABLE=1 SCCACHE_DISABLE=1 \
 	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Walloca -Wstack-protector -Werror \
-	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
-	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
-	        -fno-ident -Wdate-time -Wl,--build-id=none \
+	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection \
+	        -fno-ident -Wdate-time \
 	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -c \
 	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
 	        $$(pkg-config --cflags json-c); \

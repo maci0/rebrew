@@ -3545,13 +3545,9 @@ class TestCiPins:
             "-fstack-protector-strong",
             "-D_FORTIFY_SOURCE=2",
             "-fPIE",
-            "-pie",
-            "-Wl,-z,relro,-z,now",
-            "-Wl,-z,noexecstack",
             "-fcf-protection",
             "-fno-ident",
             "-Wdate-time",
-            "-Wl,--build-id=none",
             "ZERO_AR_DATE=1",
         ):
             assert knob in recipe, knob
