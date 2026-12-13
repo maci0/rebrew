@@ -307,6 +307,8 @@ def _compare_fields(old: dict[str, Any], timing: dict[str, Any]) -> dict[str, An
         old_wall_samples=old["wall_samples"],
         new_wall_median=timing["wall_seconds"],
         new_wall_samples=timing["wall_samples"],
+        old_child_samples=old.get("child_cpu_samples"),
+        new_child_samples=timing.get("child_cpu_samples"),
     )
     fields: dict[str, Any] = {"verdict": verdict}
     if verdict == "speedup":

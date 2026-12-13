@@ -2288,6 +2288,64 @@ class TestCompareVerdict:
         assert bench.compare_verdict(1.0, tight, 0.5, fast) == "inconclusive"
         assert bench.compare_verdict(1.0, tight, 2.0, [1.99, 2.0, 2.01]) == "regression"
 
+    def test_child_work_vetoes_speedup(self) -> None:
+        # Work handed to a reaped child drops self CPU (and wall, when
+        # the child runs inline or in parallel) while the child samples
+        # beside it carry the moved work. ``compare_verdict`` reading
+        # self/wall alone credited that move as a speedup; supplied
+        # child figures must veto it like a wall regression. Clean
+        # zero child samples keep the speedup, and a regression is
+        # never talked down by child figures.
+        tight = [0.99, 1.0, 1.01, 1.0, 1.0]
+        fast = [0.49, 0.5, 0.51, 0.5, 0.5]
+        zeros = [0.0] * 5
+        moved = [0.5] * 5
+        wall: dict[str, Any] = {
+            "old_wall_median": 1.0,
+            "old_wall_samples": tight,
+            "new_wall_median": 0.5,
+            "new_wall_samples": fast,
+        }
+        assert (
+            bench.compare_verdict(
+                1.0, tight, 0.5, fast, old_child_samples=zeros, new_child_samples=zeros, **wall
+            )
+            == "speedup"
+        )
+        for bad in (moved, [float("nan")] * 5, [True] * 5, [0.0] * 4):
+            assert (
+                bench.compare_verdict(
+                    1.0,
+                    tight,
+                    0.5,
+                    fast,
+                    old_child_samples=zeros,
+                    new_child_samples=bad,
+                    **wall,
+                )
+                == "inconclusive"
+            )
+        # One-sided child figures decide nothing about the other side.
+        assert (
+            bench.compare_verdict(1.0, tight, 0.5, fast, old_child_samples=zeros, **wall)
+            == "inconclusive"
+        )
+        assert (
+            bench.compare_verdict(
+                0.5,
+                fast,
+                1.0,
+                tight,
+                old_wall_median=0.5,
+                old_wall_samples=fast,
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+                old_child_samples=zeros,
+                new_child_samples=moved,
+            )
+            == "regression"
+        )
+
     def test_wall_veto_exits_nonzero_through_main(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

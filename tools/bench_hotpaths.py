@@ -379,6 +379,8 @@ def compare_verdict(
     old_wall_samples: list[float] | list[bool] | None = None,
     new_wall_median: float | None = None,
     new_wall_samples: list[float] | list[bool] | None = None,
+    old_child_samples: list[float] | list[bool] | None = None,
+    new_child_samples: list[float] | list[bool] | None = None,
 ) -> str:
     """Classify a median ratio, or say the spread swamps it.
 
@@ -405,6 +407,16 @@ def compare_verdict(
     is credited only when wall time also clears its spreads
     downward: CPU halved on flat wall time is work swapped for
     waiting, not a gain users feel.
+
+    Reaped-child CPU beside self CPU also vetoes a speedup: work
+    handed to a child drops self CPU while the child samples beside
+    it carry the moved work, so crediting the self median reads
+    off-process work as a gain. Supplied child figures that are not
+    a paired, usable list, or carry any positive sample on either
+    side, downgrade a speedup to ``inconclusive`` (never upgrade a
+    regression). Omitted child figures keep the wall-only path for
+    direct callers that never measured them; stored-report callers
+    pass them and the validators refuse nonzero rows whole.
     """
     # Unsized samples (``None``, a bare number) decide nothing: the
     # length check below would raise instead of failing closed.
@@ -426,6 +438,22 @@ def compare_verdict(
         # (its median is undefined), where the caller's length check
         # already refused it above.
         return _samples_recompute_median(median, samples)
+
+    def _child_usable(samples: list[float] | list[bool] | None, ref: Any) -> bool:
+        return (
+            isinstance(samples, list)
+            and isinstance(ref, list)
+            and len(samples) == len(ref)
+            and all(_child_sample_usable(s) for s in samples)
+        )
+
+    _child_supplied = old_child_samples is not None or new_child_samples is not None
+    _child_clean = (
+        _child_usable(old_child_samples, old_samples)
+        and _child_usable(new_child_samples, new_samples)
+        and not any(s > 0 for s in (old_child_samples or []))
+        and not any(s > 0 for s in (new_child_samples or []))
+    )
 
     if (
         not _clean(old_median, old_samples)
@@ -496,6 +524,8 @@ def compare_verdict(
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     if cpu_verdict == "regression":
         return "regression"
+    if _child_supplied and not _child_clean:
+        return "inconclusive"
     wall_shift = (new_wall_median - old_wall_median) / old_wall_median
     wall_old_spread = _sample_spread(old_wall_samples, old_wall_median)
     wall_new_spread = _sample_spread(new_wall_samples, new_wall_median)
@@ -569,8 +599,20 @@ def compare_verdict_for_rows(
     Each perf10 runner stores its samples under its own keys (seconds,
     ``_seconds`` suffixes, or nested ``cpu_ns`` dicts the caller flattens
     before calling); the unpacking into medians/samples is identical, so
-    it lives here once instead of five drifted copies.
+    it lives here once instead of five drifted copies. Child samples
+    ride along under every runner's spelling (``child_cpu_samples``,
+    ``child_cpu_samples_seconds``, or nested ``child_cpu_ns.samples``)
+    so a row carrying reaped-child work cannot verdict a speedup on a
+    path that skipped the validators.
     """
+
+    def _child(row: dict[str, Any]) -> Any:
+        for key in ("child_cpu_samples", "child_cpu_samples_seconds"):
+            if key in row:
+                return row[key]
+        nested = row.get("child_cpu_ns")
+        return nested.get("samples") if isinstance(nested, dict) else None
+
     return compare_verdict(
         old[cpu_median],
         old[cpu_samples],
@@ -580,6 +622,8 @@ def compare_verdict_for_rows(
         old_wall_samples=old[wall_samples],
         new_wall_median=new[wall_median],
         new_wall_samples=new[wall_samples],
+        old_child_samples=_child(old),
+        new_child_samples=_child(new),
     )
 
 
