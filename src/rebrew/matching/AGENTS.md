@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `angr_analysis`
 
 ## Contracts
 
-- Library (non-command) modules stay free of CLI `app`/`main_entry` imports.
+- Library (non-command) modules stay free of CLI `app`/`main_entry` imports; `cli.py` is the command module (mounts the Typer app, carries `main_entry`).

@@ -13,3 +13,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.section
   attributes looked up on `rebrew.status` (`collect_status` runs in process for
   concurrent ops reports). Tests patch the calling module
   (`rebrew.status.collect.<name>`, `rebrew.status.render.console`).
+- **Library bytes need a trusted verdict**: in trusted coverage mode an identified library row counts in `library_bytes` only; its bytes enter `matched_bytes` (and `library_verified`) only when the row's STATUS is in the matched set. Identification alone credits nothing in trusted mode.
