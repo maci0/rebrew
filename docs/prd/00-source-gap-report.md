@@ -1,7 +1,9 @@
 # Source-Side Gap Report
 
-- **Status**: All 33 distinct gaps are closed. The report records 29 fixes,
-  three sync issues resolved by redesign, and one issue superseded by ADR 030.
+- **Status**: All 33 distinct gaps are closed. The report records 30 fixes:
+  29 closed directly, plus `rebrew binsync export` marked fixed in its
+  heading; three sync issues were resolved by redesign (counted in the 30),
+  and one issue was superseded by ADR 030, also counted in the 30.
   See the [audit summary](#summary) for the counts.
 - **Date**: 2026-05-20 (audited 2026-08-22, re-audited 2026-09)
 - **Owner**: rebrew team
@@ -535,10 +537,13 @@ Severities:
 The report contains 35 entries. PRDs 03, 07 and 08 describe the same MCP
 endpoint disagreement, giving 33 distinct gaps.
 
-- All three distinct blockers were fixed.
-- Of 16 enhancements, 12 were fixed. ADR 030 superseded the inline-status
-  proposal. The BinSync redesign resolved the per-module `types.h` split,
-  partial offline fallback and `--refresh-cache` issues.
+- All three distinct blockers were fixed (five entries, because the MCP
+  endpoint disagreement appears three times).
+- Of 16 enhancements, 11 carry a `Fixed` bullet. The five without one are
+  closed otherwise: ADR 030 superseded the inline-status proposal (the
+  stale-annotation entry); the BinSync redesign resolved the per-module
+  `types.h` split, partial offline fallback and `--refresh-cache` issues;
+  and `rebrew binsync export` is marked fixed in its heading.
 - All 14 nits were marked fixed. Several quoted help strings have since changed.
 
 Top blockers: all FIXED as of 2026-08-22:

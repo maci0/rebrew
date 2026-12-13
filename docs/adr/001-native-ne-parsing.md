@@ -22,9 +22,10 @@ function discovery, and Rebrew used to reject the format
 - Parse the segment table, resident-name table (exports), module reference +
   imported names tables (imports), and entry table.
 - Segments map to `BinaryInfo` sections with synthetic flat VAs
-  `((segment - 1) << 16 | offset)`, so every downstream tool (`strings`,
-  `analyze`, `asm`, `describe`, `data`, `report`, `graph`) handles NE
-  with no special-casing beyond the `x86_16` arch preset.
+  `((segment - 1) << 16 | offset)`, so every downstream tool that reads
+  a `BinaryInfo` (`binary strings`, `binary analyze`, `binary asm show`,
+  `data`, `source graph`) handles NE with no special-casing beyond the
+  `x86_16` arch preset.
 - `is_ne(path)` gates the NE path ahead of LIEF, reading the signature at
   `e_lfanew` (a fixed 0x104-byte stub read missed MSVC binaries with the NE
   header at 0x400).
