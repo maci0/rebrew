@@ -1345,7 +1345,21 @@ class TestContainers:
             (width, height): payload
             for width, height, payload in self._ico_entries(ASSETS / "web" / "favicon.ico")
         }
-        for width, height, payload in self._ico_entries(ASSETS / "icon.ico"):
+        # The loop below asserts per entry; without a cardinality pin an
+        # empty/truncated icon.ico (or a favicon ladder missing a size the
+        # desktop icon ships) passes vacuously or KeyErrors opaquely. Pin
+        # both ladders to the sizes the shipped files actually carry.
+        desktop_entries = self._ico_entries(ASSETS / "icon.ico")
+        assert len(desktop_entries) == 7, (
+            f"icon.ico entries {len(desktop_entries)} != shipped ladder"
+        )
+        assert len(favicon_entries) == 7, (
+            f"favicon entries {len(favicon_entries)} != shipped ladder"
+        )
+        assert {(w, h) for w, h, _ in desktop_entries} == set(favicon_entries), (
+            "icon.ico sizes do not match the favicon ladder"
+        )
+        for width, height, payload in desktop_entries:
             png_payload = favicon_entries[(width, height)]
             dib_centre = _dib_centre_mean(payload, width, height)
             png_centre = _centre_of_png(png_payload)
@@ -1378,11 +1392,18 @@ class TestContainers:
         }
         data = (ASSETS / "icon.icns").read_bytes()
         offset = 8
+        # Every expected chunk must actually be compared below: guarding
+        # the comparison on ``chunk_type in expected`` meant a renamed or
+        # dropped 16/32/64/128/256 member (or an empty file tiling to
+        # nothing) passed without ever comparing a centre. Collect what
+        # was checked and pin it to the full expected ladder.
+        checked: set[bytes] = set()
         while offset < len(data):
             chunk_type = data[offset : offset + 4]
             (length,) = struct.unpack(">I", data[offset + 4 : offset + 8])
             payload = data[offset + 8 : offset + length]
             if chunk_type in expected:
+                checked.add(chunk_type)
                 size = expected[chunk_type]
                 icns_centre = _centre_of_png(payload)
                 png_centre = _centre_of_png(favicon_entries[size])
@@ -1394,6 +1415,10 @@ class TestContainers:
                         f"favicon {size} centre {png_value}"
                     )
             offset += length
+        assert checked == set(expected), (
+            f"ICNS centre checks compared {sorted(checked)} != "
+            f"{sorted(expected)}; a member is missing or renamed"
+        )
 
 
 def _png_pixels(data: bytes) -> tuple[int, int, bytes, int]:

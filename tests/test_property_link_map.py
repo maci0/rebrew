@@ -203,6 +203,16 @@ class TestLinkMapInvariants:
             " 0002:000001a0 00002468H .rdata$5 DATA\n 0002:00000200 _s 10025200 a.c.obj\n"
         )
         assert [(r.name, r.section) for r in rows] == [("_s", ".rdata")]
+        # Coverage is the half-open ``[start, start+length)``: a symbol
+        # before the segment start or at its exact end gets no section.
+        # The property above skips sectionless rows, so without these
+        # pins an inclusive-end (or start-ignoring) ``bisect`` change
+        # passes it while misattributing boundary symbols.
+        segment = " 0002:000001a0 00002468H .rdata DATA\n"
+        before = parse_link_map(segment + " 0002:00000100 _s 10025200 a.c.obj\n")
+        assert [(r.name, r.section) for r in before] == [("_s", "")]
+        at_end = parse_link_map(segment + " 0002:00002608 _s 10025200 a.c.obj\n")
+        assert [(r.name, r.section) for r in at_end] == [("_s", "")]
 
     def test_empty_and_junk_yield_nothing(self) -> None:
         assert parse_link_map("") == []

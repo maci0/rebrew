@@ -484,6 +484,12 @@ def test_decompress_respects_budget(data: tuple[bytes, int]) -> None:  # type: i
 
 
 @settings(max_examples=100, deadline=None)
+# Pin accepted draws: random bytes essentially never terminate either
+# table cleanly, so an always-refusing (or always-empty) decoder passed
+# on ``continue``/empty loops alone. The pinned draws are minimal
+# terminating tables with known entries (see the anchor test below).
+@example(b"\x05\x00\x01\x00", 0)
+@example(b"\x00\x00" * 16, 0)
 @given(st.binary(min_size=0, max_size=128), st.integers(min_value=0, max_value=0xFFFF))
 def test_reloc_tables_robust_on_random_bytes(blob: bytes, offset: int) -> None:  # type: ignore[misc]
     """Fuzz: the 0.90/0.91 relocation decoders must terminate, report a
@@ -501,3 +507,23 @@ def test_reloc_tables_robust_on_random_bytes(blob: bytes, offset: int) -> None: 
         for rel_off, rel_seg in relocs:
             assert 0 <= rel_off <= 0xFFFF
             assert 0 <= rel_seg <= 0xFFFF
+
+
+def test_reloc_tables_decode_known_entries() -> None:
+    """Anchor for the fuzz above: terminating tables decode exactly.
+
+    The random-bytes property only checks ranges on the draws that
+    happen to terminate, so a decoder returning ``([], end)`` for every
+    terminating input (or swapping offset/segment) passed it. Pin each
+    decoder to hand-computed entries: v0.91 span ``5`` then terminator
+    ``0,1`` is ``[(5, 0)]``; span ``0x21`` carries one 16-byte segment
+    step, leaving ``(1, 2)``; v0.90 is sixteen count words, the first
+    listing two offsets in segment 0 and the rest empty.
+    """
+    from rebrew.formats.lzexe import _reloc_table90, _reloc_table91
+
+    assert _reloc_table91(bytes([5, 0, 1, 0]), 0) == ([(5, 0)], 4)
+    assert _reloc_table91(bytes([0x21, 0, 1, 0]), 0) == ([(1, 2)], 4)
+    d90 = (2).to_bytes(2, "little") + (0x10).to_bytes(2, "little") + (0x20).to_bytes(2, "little")
+    assert _reloc_table90(d90 + b"\x00\x00" * 15, 0) == ([(0x10, 0), (0x20, 0)], len(d90) + 30)
+    assert _reloc_table90(b"\x00\x00" * 16, 0) == ([], 32)
