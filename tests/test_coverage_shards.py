@@ -558,6 +558,58 @@ def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
 
 
+class TestJunitParseCaps:
+    """An oversized or DTD-bearing record is refused, never parsed.
+
+    Records arrive restored from artifact storage, so their size is not
+    trusted: ``ET.parse`` builds the whole DOM in memory and expands
+    internal entities. ``junit_problems`` must name the refusal as a gate
+    failure (fail-closed); the weighing paths fall back to the median.
+    """
+
+    def test_oversized_record_is_a_named_gate_failure(self, tmp_path: Path) -> None:
+        (tmp_path / "tests").mkdir()
+        expected = tmp_path / "tests" / "test_alpha.py"
+        expected.write_text("x = 1\n", encoding="utf-8")
+        record = tmp_path / "junit-0.xml"
+        with record.open("w", encoding="utf-8") as stream:
+            stream.write("<?xml version='1.0'?><testsuites>")
+            stream.write(
+                "<testsuite><testcase classname='tests.test_alpha' name='t' time='1'/></testsuite>"
+                * 900_000
+            )
+            stream.write("</testsuites>")
+        assert record.stat().st_size > shards.JUNIT_MAX_BYTES
+        problems = junit_problems(tmp_path, tmp_path, [expected])
+        assert (
+            f"unreadable junit-0.xml: junit-0.xml: over {shards.JUNIT_MAX_BYTES} bytes" in problems
+        )
+        # The weighing path names it and falls back instead of crashing.
+        assert recorded_weights(tmp_path, tmp_path) == {}
+
+    def test_entity_record_is_a_named_gate_failure(self, tmp_path: Path) -> None:
+        (tmp_path / "tests").mkdir()
+        expected = tmp_path / "tests" / "test_alpha.py"
+        expected.write_text("x = 1\n", encoding="utf-8")
+        entity = "x" * 100_000
+        # The record claims the file ran; the DTD refusal must still fail
+        # the gate rather than trusting its testcases.
+        (tmp_path / "junit-0.xml").write_text(
+            "<?xml version='1.0'?><!DOCTYPE r [<!ENTITY a '" + entity + "'>"
+            "<!ENTITY b '&a;&a;&a;&a;&a;&a;&a;&a;'>]>"
+            "<testsuites><testsuite>"
+            "<testcase classname='tests.test_alpha' name='test_a' time='1'/>"
+            "</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        problems = junit_problems(tmp_path, tmp_path, [expected])
+        assert (
+            "unreadable junit-0.xml: junit-0.xml: DTD/entity declarations are not junit" in problems
+        )
+        assert recorded_weights(tmp_path, tmp_path) == {}
+        assert junit_skip_counts(tmp_path) == {}
+
+
 def test_recorded_weights_drop_wrong_mode_record(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

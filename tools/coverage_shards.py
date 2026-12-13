@@ -66,6 +66,42 @@ from xml.etree import ElementTree as ET
 #: Default ``--shards``: CPUs of CI's ``ubuntu-24.04`` runner, which runs ``make coverage`` with it.
 DEFAULT_SHARDS = 4
 
+#: Ceiling on one junit record parsed by this module. Records are pytest
+#: junit output restored from artifacts or uploaded after a run, so their
+#: size is not trusted: ``ET.parse`` builds the whole DOM in memory (a
+#: ~30 MB record balloons to hundreds of MB) and expands internal entities,
+#: so an oversized or DTD-bearing record is unreadable, never parsed.
+#: Real records run ~1-20 MB, so the cap leaves wide headroom while
+#: bounding the parse to tens of MB. ``junit_problems`` names the refusal
+#: as a gate failure; the weighing paths fall back to the median load.
+JUNIT_MAX_BYTES = 64 * 1024 * 1024
+
+
+class _JunitTooLarge(ValueError):
+    """One record exceeds :data:`JUNIT_MAX_BYTES`."""
+
+
+def _parse_junit(record: Path) -> ET.ElementTree:
+    """Parse one junit *record* under the size cap and the DTD refusal.
+
+    The bytes are read in at most ``JUNIT_MAX_BYTES + 1`` so an oversized
+    file is refused before expat sees it, and a ``<!DOCTYPE``/``<!ENTITY``
+    declaration refuses the record outright: pytest junit never emits a
+    DTD, and an internal entity subset is the billion-laughs vector
+    (expat's amplification cap bounds expansion only to a multiple of the
+    input, which the size cap alone would scale to gigabytes). Raises
+    :class:`OSError`, :class:`ET.ParseError` or :class:`_JunitTooLarge`;
+    callers keep their fail-closed/fallback handling per error kind.
+    """
+    with record.open("rb") as stream:
+        data = stream.read(JUNIT_MAX_BYTES + 1)
+    if len(data) > JUNIT_MAX_BYTES:
+        raise _JunitTooLarge(f"{record.name}: over {JUNIT_MAX_BYTES} bytes")
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise ET.ParseError(f"{record.name}: DTD/entity declarations are not junit")
+    return ET.ElementTree(ET.fromstring(data))
+
+
 #: Per-shard wall-clock bound. Shards normally take ~1-3 minutes; 10 is well
 #: below the CI test job's 30-minute timeout, so a hung pytest (deadlocked
 #: test, wedged slipcover) becomes a named failure with its log tail kept, not
@@ -425,8 +461,8 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     known_files = _known_test_files(root)
     for record in records if records is not None else _timing_records(out_dir):
         try:
-            tree = ET.parse(record)
-        except (OSError, ET.ParseError) as error:
+            tree = _parse_junit(record)
+        except (OSError, ET.ParseError, _JunitTooLarge) as error:
             print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
             continue
         # Age from the record's ``timestamp``: a CI restore (download-artifact)
@@ -535,8 +571,8 @@ def junit_skip_counts(out_dir: Path) -> dict[str, int]:
     counts: dict[str, int] = {}
     for record in _shard_records(out_dir):
         try:
-            tree = ET.parse(record)
-        except OSError, ET.ParseError:
+            tree = _parse_junit(record)
+        except OSError, ET.ParseError, _JunitTooLarge:
             continue
         for case in tree.iter("testcase"):
             skipped = case.find("skipped")
@@ -613,8 +649,8 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
 
     for record in _shard_records(out_dir):
         try:
-            tree = ET.parse(record)
-        except (OSError, ET.ParseError) as error:
+            tree = _parse_junit(record)
+        except (OSError, ET.ParseError, _JunitTooLarge) as error:
             problems.append(f"unreadable {record.name}: {error}")
             continue
         for case in tree.iter("testcase"):

@@ -1941,7 +1941,11 @@ class TestCiPins:
         # RESTORED while shards size-fall back. Every record must be
         # checked, not just the first find hit.
         assert "ElementTree" in report["run"]
-        assert "ET.parse" in report["run"]
+        # Restored bytes are capped and DTD-refused before expat sees them:
+        # an unbounded ``ET.parse`` here ballooned the CI check's DOM.
+        assert "ET.parse" not in report["run"]
+        assert "MAX_BYTES = 64 * 1024 * 1024" in report["run"]
+        assert 'b"<!DOCTYPE" in data' in report["run"]
         assert "junit-*.xml" in report["run"]
         assert "grep -q '<testcase'" not in report["run"]
         assert "-print -quit" not in report["run"]

@@ -745,9 +745,19 @@ jobs:
           if not records:
               print("NONE")
               raise SystemExit(0)
+          # Restored records are artifact bytes: cap the read and refuse a
+          # DTD so a huge or entity-bearing record cannot balloon this
+          # check's DOM (see ``tools/coverage_shards.py`` ``_parse_junit``).
+          MAX_BYTES = 64 * 1024 * 1024
           for record in records:
               try:
-                  tree = ET.parse(record)
+                  with record.open("rb") as stream:
+                      data = stream.read(MAX_BYTES + 1)
+                  if len(data) > MAX_BYTES:
+                      raise ET.ParseError(f"{record}: over {MAX_BYTES} bytes")
+                  if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+                      raise ET.ParseError(f"{record}: DTD/entity declarations are not junit")
+                  tree = ET.ElementTree(ET.fromstring(data))
               except (OSError, ET.ParseError) as error:
                   print(f"BAD:{record}:unreadable:{error}")
                   raise SystemExit(0) from None
