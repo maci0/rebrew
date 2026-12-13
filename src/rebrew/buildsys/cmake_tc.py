@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 lazy import os
@@ -88,10 +87,16 @@ lazy from rebrew.workspace import walk_up_to_root
 #: unrelated toolchains still compile in parallel. Refcounted: the entry
 #: is discarded when the last holder releases, so a long-lived process
 #: touching many prefixes does not pin one lock per prefix forever.
-@dataclass(slots=True)
 class _WineprefixLock:
-    lock: threading.Lock
-    count: int = 0
+    __slots__ = ("count", "lock")
+
+    def __init__(self, lock: threading.Lock, count: int = 0) -> None:
+        self.lock = lock
+        self.count = count
+
+    def acquire_ref(self) -> int:
+        self.count += 1
+        return self.count
 
 
 _WINEPREFIX_THREAD_LOCKS: dict[str, _WineprefixLock] = {}
