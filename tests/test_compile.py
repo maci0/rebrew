@@ -1674,9 +1674,15 @@ class TestCompileEdgeCases:
         errors: list[Any] = []
         obj, err = compile_to_obj(cfg, src, [], work, use_cache=False, backend_errors=errors)
         assert obj is None
-        error = errors[0] if errors else None
         if status == "NOT_RUN":
+            # Without the recorded ToolchainError, classify_compare_result
+            # below reads the NOT_RUN rows as COMPILE_ERROR, so a missing
+            # backend_errors append silently flipped the asserted status.
+            assert errors, "compile_to_obj recorded no backend error for a NOT_RUN row"
+            error = errors[0]
             assert isinstance(error, ToolchainError) and error.retryable, error
+        else:
+            error = errors[0] if errors else None
         result = classify_compare_result(
             False, f"COMPILE_ERROR: {err}", None, None, None, error=error
         )

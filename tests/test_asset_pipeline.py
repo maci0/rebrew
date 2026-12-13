@@ -1130,6 +1130,7 @@ class TestSvg:
         # Every shipped SVG is an image (WCAG 1.1.1): an inline <img> or
         # <object> wrapper can name it, but a standalone SVG opened or
         # embedded directly must name itself, like its siblings do.
+        checked = 0
         for root in (ASSETS, BRAND, PROMO):
             for path in sorted(root.rglob("*.svg")):
                 text = path.read_text(encoding="utf-8")
@@ -1137,6 +1138,10 @@ class TestSvg:
                 assert 'aria-label="' in text or 'aria-labelledby="' in text, (
                     f"{path}: svg has no accessible name"
                 )
+                checked += 1
+        # Non-vacuity, as in the sibling XML test: a renamed asset root
+        # would otherwise pass this loop having checked nothing.
+        assert checked >= 10, f"only {checked} SVGs checked; the tree moved"
 
 
 class TestHtmlReferences:

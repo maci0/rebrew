@@ -169,7 +169,11 @@ def test_tool_modes_dispatch() -> None:
     # `lib` there must be refused cleanly, never a bare KeyError.
     assert set(cmake_tc._TOOL_EXES) == set(ToolMode)
     borland = SimpleNamespace(name="borland-5.0", family="borland", tool_root="/opt/bc5/Bin")
-    with pytest.raises(Exception, match="has no lib tool"):
+    from rebrew.errors import ConfigError
+
+    # ConfigError, not any Exception: a bare KeyError/AssertionError here is a
+    # crash the CLI cannot render as a usage error.
+    with pytest.raises(ConfigError, match="has no lib tool"):
         cmake_tc._tool_command(borland, ToolMode.LIB, wine=False, fixed_clock=False)  # ty: ignore[invalid-argument-type]
 
 

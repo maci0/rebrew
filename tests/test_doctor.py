@@ -1701,6 +1701,15 @@ class TestModuleExecution:
         )
         assert "NameError" not in proc.stderr
         assert "Traceback" not in proc.stderr
+        # The only failing check here is the missing target binary, so the
+        # report must name it and exit as a failure (2): a doctored-down
+        # entry point that printed nothing and exited 0 also satisfies the
+        # two asserts above.
+        assert proc.returncode == 2, proc.stdout + proc.stderr
+        # Report goes to stderr (the shared console), so check both streams.
+        # The binary is "t.exe" in this fixture (target T), not "test.exe".
+        assert "t.exe" in proc.stdout + proc.stderr, proc.stdout + proc.stderr
+        assert "target binary" in (proc.stdout + proc.stderr).lower(), proc.stdout + proc.stderr
 
 
 class TestCheckLayoutPackage:
