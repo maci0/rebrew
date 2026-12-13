@@ -2893,6 +2893,45 @@ def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
     assert _coverage_etag(tmp_path) != etag
 
 
+def test_coverage_etag_closes_scandir_iterator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The dashboard is long-lived and hashes per request: the directory
+    # handle must close deterministically, not on iterator collection.
+    import os
+    from typing import Self
+
+    import rebrew.coverage.dashboard as dashboard
+
+    (tmp_path / "coverage-a.toml").write_bytes(b"x")
+    real_scandir = os.scandir
+    closed: list[bool] = []
+
+    class _TrackingScandir:
+        def __init__(self, path: object) -> None:
+            self._entries = real_scandir(path)  # type: ignore[arg-type]
+
+        def __iter__(self) -> _TrackingScandir:
+            return self
+
+        def __next__(self) -> os.DirEntry[str]:
+            return next(self._entries)
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+        def close(self) -> None:
+            closed.append(True)
+            self._entries.close()
+
+    monkeypatch.setattr(dashboard.os, "scandir", _TrackingScandir)
+    assert len(dashboard._coverage_etag(tmp_path)) == 16
+    assert closed == [True]
+
+
 class TestEncodingNegotiation:
     @pytest.mark.parametrize(
         ("accept", "encoding"),

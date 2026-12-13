@@ -772,14 +772,15 @@ def _coverage_etag(source: Path) -> str:
     # ``coverage-*.toml`` (including an empty ``*``) are kept, in name
     # order, so the tag is unchanged.
     try:
-        entries = sorted(
-            (
-                entry
-                for entry in os.scandir(source)
-                if entry.name.startswith("coverage-") and entry.name.endswith(".toml")
-            ),
-            key=lambda entry: entry.name,
-        )
+        with os.scandir(source) as listed:
+            entries = sorted(
+                (
+                    entry
+                    for entry in listed
+                    if entry.name.startswith("coverage-") and entry.name.endswith(".toml")
+                ),
+                key=lambda entry: entry.name,
+            )
     except FileNotFoundError:
         # A missing source is the documented empty view (bootstrap/targets
         # serve []), so it legitimately hashes as empty. Any other listing
