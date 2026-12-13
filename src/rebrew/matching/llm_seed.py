@@ -87,7 +87,6 @@ import re
 import threading
 from dataclasses import dataclass
 lazy import contextlib
-lazy import ipaddress
 lazy import json
 lazy import logging
 lazy import math
@@ -105,6 +104,7 @@ from rebrew.config import (
     LLM_PROJECT_ENDPOINT_TRUST_ENV,
     insecure_endpoint_message,
     is_key_safe_endpoint,
+    is_loopback_host,
     llm_max_requests,
     llm_max_tokens,
     llm_timeout,
@@ -687,13 +687,7 @@ def _project_endpoint_allowed(endpoint: str) -> bool:
     """
     if parse_env_bool(_TRUST_ENV_VAR, os.environ.get(_TRUST_ENV_VAR, ""), default=False):
         return True
-    host = urlparse(endpoint).hostname or ""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return is_loopback_host(urlparse(endpoint).hostname or "")
 
 
 def _publish_budget(cfg: Any) -> None:

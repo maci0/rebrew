@@ -2903,6 +2903,15 @@ class TestSafeArchiveExtract:
             "Path = /etc/passwd\nAttributes = A\n",
             "Path = C:/evil\nAttributes = A\n",
             "Path = mingw64/link\nAttributes = l\n",
+            # A newline in a member name lands on its own listing line: the
+            # pair after it must not desync the check from what 7z extracts.
+            "Path = mingw64/a\n../evil\nAttributes = A\n",
+            "Path = mingw64/a\nb\nAttributes = l\n",
+            "Path = mingw64/a\r\n../evil\r\nAttributes = A\r\n",
+            # Two Attributes lines for one Path: the second must not win.
+            "Path = mingw64/a\nAttributes = A\nAttributes = l\n",
+            "Path = mingw64/a\nAttributes = l\nAttributes = A\n",
+            "Path = mingw64/a\x01b\nAttributes = A\n",
         ],
     )
     def test_7z_listing_rejects_escapes_and_links(self, tmp_path: Path, listing: str) -> None:

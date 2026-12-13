@@ -80,6 +80,39 @@ _ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
 _UNPINNED_MODELS = frozenset({"latest", "auto", "default"})
 
 
+def is_loopback_host(host: str) -> bool:
+    """True when *host* names this machine: ``localhost`` or a loopback IP.
+
+    ``urlparse().hostname`` already lowercases, but a bare host string from a
+    DSN or env value may not: every spelling is folded through
+    :func:`rebrew.utils.fold_host` (casefold, IDNA, trailing dot stripped)
+    before the check, so ``LOCALHOST`` and ``localhost.`` (the same host
+    under DNS) are loopback while ``localhost.evil.com`` and any
+    ``*.localhost`` subdomain are not -- subdomains are refused fail-closed
+    because RFC 6761 loopback resolution for them is resolver-dependent.
+    This is the one classification every key-transport and plain-http gate
+    shares, so the gates cannot drift apart on spelling.
+    """
+    from rebrew.utils import fold_host
+
+    text = host.strip()
+    # Only an ASCII spelling qualifies: ``fold_host`` strips bidi/control
+    # characters, which would fold a confusable such as ``local<U+202E>host``
+    # to ``localhost`` and admit it as loopback while the resolver sees a
+    # different name. Any non-ASCII byte refuses the name outright.
+    if not text.isascii() or any(ord(char) < 33 or ord(char) == 127 for char in text):
+        return False
+    # A bracketed IPv6 literal (``[::1]``) and a bare one (``::1``) both name
+    # the address directly; ``fold_host`` would IDNA-mangle the bare form's
+    # colons, so the IP parse runs on the stripped text first.
+    candidate = text[1:-1] if text.startswith("[") and text.endswith("]") else text
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        pass
+    return fold_host(text) == "localhost"
+
+
 def is_key_safe_endpoint(endpoint: str) -> bool:
     """Check bearer-key transport for an already validated HTTP(S) endpoint.
 
@@ -95,13 +128,7 @@ def is_key_safe_endpoint(endpoint: str) -> bool:
         return False
     if parsed.scheme == "https":
         return True
-    host = parsed.hostname or ""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return is_loopback_host(parsed.hostname or "")
 
 
 def insecure_endpoint_message(*, from_project: bool) -> str:
@@ -181,13 +208,8 @@ def project_endpoint_allowed(endpoint: str) -> bool:
         host = urlparse(endpoint).hostname or ""
     except ValueError:
         return False
-    if host == "localhost":
+    if is_loopback_host(host):
         return True
-    try:
-        if ipaddress.ip_address(host).is_loopback:
-            return True
-    except ValueError:
-        pass
     return parse_env_bool(
         RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
         os.environ.get(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, ""),
@@ -439,13 +461,7 @@ def check_env_jobs_addr(raw: str) -> None:
     if len(port.lstrip("0")) > 5 or not 1 <= int(port) <= 65535:
         raise ConfigError(f"REBREW_JOBS_ADDR={value!r} must be a loopback host:port")
     host = host.strip("[]")
-    if host == "localhost":
-        return
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        raise ConfigError(f"REBREW_JOBS_ADDR={value!r} must be a loopback host:port") from None
-    if not addr.is_loopback:
+    if not is_loopback_host(host):
         raise ConfigError(f"REBREW_JOBS_ADDR={value!r} must be a loopback host:port")
 
 

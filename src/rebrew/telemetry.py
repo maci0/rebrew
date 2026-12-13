@@ -32,7 +32,7 @@ lazy import httpx
 
 from rebrew.config import OTLP_ALLOW_HTTP_ENV as ALLOW_HTTP_ENV
 from rebrew.config import OTLP_ENDPOINT_ENV as ENDPOINT_ENV
-from rebrew.config import parse_env_bool
+from rebrew.config import is_loopback_host, parse_env_bool
 lazy from rebrew.utils import escape_log_text, redact_log_personal_data
 
 logger = logging.getLogger(__name__)
@@ -42,9 +42,6 @@ logger = logging.getLogger(__name__)
 
 #: Environment variable that hands the open span to a child process (the W3C trace context variable).
 TRACEPARENT_ENV = "TRACEPARENT"
-
-#: Hosts a plain ``http://`` endpoint may name without :data:`ALLOW_HTTP_ENV`.
-_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 #: Finished spans waiting for the exporter before new ones are dropped.
 QUEUE_SIZE = 4096
@@ -613,7 +610,7 @@ def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Call
         or parts.password
     ):
         raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
-    if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
+    if parts.scheme == "http" and not is_loopback_host(parts.hostname):
         # Spans carry op names, sizes and trace ids; like the LLM and recompile
         # gates, plain http is allowed only to loopback or when opted in.
         if not parse_env_bool(ALLOW_HTTP_ENV, os.environ.get(ALLOW_HTTP_ENV, ""), default=False):

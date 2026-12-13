@@ -32,6 +32,8 @@ from rebrew.config import (
     detect_binary_layout,
     find_root,
     inventory_path_for,
+    is_key_safe_endpoint,
+    is_loopback_host,
     llm_max_requests,
     llm_max_tokens,
     load_config,
@@ -1116,6 +1118,61 @@ recompile_url = "ftp://example.com"
         cfg = load_config(root)
         assert cfg.recompile_url == url
         assert cfg.llm_endpoint == url
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "localhost",
+            "LOCALHOST",
+            "LocalHost",
+            "localhost.",
+            "LOCALHOST.",
+            "127.0.0.1",
+            "127.5.0.9",
+            "::1",
+            "[::1]",
+        ],
+    )
+    def test_loopback_host_spellings_admitted(self, host: str) -> None:
+        assert is_loopback_host(host)
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "localhost.evil.com",
+            "foo.localhost.evil.com",
+            "foo.localhost",
+            "a.b.localhost",
+            "notlocalhost",
+            "localhostx",
+            "localhos",
+            "l\u200eo\u200ecalhost",
+            "local\u202eh\u200cost",
+            "localhost\u200b",
+            "l\u043ecalhost",
+            "example.com",
+            "8.8.8.8",
+            "",
+        ],
+    )
+    def test_non_loopback_host_spellings_refused(self, host: str) -> None:
+        assert not is_loopback_host(host)
+
+    @pytest.mark.parametrize("url", ["http://LOCALHOST:11434/v1", "http://localhost.:11434/v1"])
+    def test_key_safe_endpoint_admits_loopback_http(self, url: str) -> None:
+        assert is_key_safe_endpoint(url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://localhost.evil.com/v1",
+            "http://sub.localhost:11434/v1",
+            "http://example.com/v1",
+            "http://8.8.8.8/v1",
+        ],
+    )
+    def test_key_safe_endpoint_refuses_remote_http(self, url: str) -> None:
+        assert not is_key_safe_endpoint(url)
 
     def test_llm_api_key_without_endpoint_warns(self, tmp_path: Path) -> None:
         toml = """\

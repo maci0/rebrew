@@ -161,6 +161,7 @@ lazy from rebrew.utils import (
     floor_pct,
     fold_host,
     html_safe_text,
+    is_loopback_bind_host,
     parse_header_q,
     preset_module_key,
     replace_lone_surrogates,
@@ -3223,7 +3224,7 @@ def main(
         source,
         snapshots=snapshots is not None,
         served=served_totals,
-        expose_paths=host in ("127.0.0.1", "localhost", "::1"),
+        expose_paths=is_loopback_bind_host(host),
     )
     _Handler.allowed_hosts = allowed_hosts_for(host, port)
     _Handler.reset_served_totals()

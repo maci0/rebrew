@@ -5,7 +5,6 @@ import threading
 from collections import OrderedDict
 from typing import TYPE_CHECKING, LiteralString, NamedTuple, cast
 lazy import hashlib
-lazy import ipaddress
 lazy import tomllib
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -22,7 +21,13 @@ lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.records import check_contained_leaf, resolve_contained_dir
 lazy from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError
-lazy from rebrew.utils import clone_plain, is_racy_stat, load_tomllib, resolved_path
+lazy from rebrew.utils import (
+    clone_plain,
+    is_loopback_bind_host,
+    is_racy_stat,
+    load_tomllib,
+    resolved_path,
+)
 
 _CONNECTIONS = threading.local()
 #: Keyed by ``(DSN digest, project)``: the raw DSN (with its password) must
@@ -406,7 +411,6 @@ def _ensure_prefix_index(connection: Any, reference: _Reference) -> None:
 #: ``allow`` / ``disable`` (and an omitted mode, which is ``prefer`` in
 #: libpq) can still speak plain TCP to a remote server.
 _SECURE_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _pgsql_dsn_params(dsn: str) -> dict[str, str]:
@@ -444,14 +448,10 @@ def _pgsql_host_is_local(host: str | None, *, has_hostaddr: bool) -> bool:
         return not has_hostaddr
     if host.startswith("/"):
         return True
-    folded = host.casefold()
-    if folded in _LOOPBACK_HOSTS:
-        return True
-    candidate = host[1:-1] if host.startswith("[") and host.endswith("]") else host
-    try:
-        return ipaddress.ip_address(candidate).is_loopback
-    except ValueError:
-        return False
+    # ``is_loopback_bind_host`` (utils) is the leaf twin of
+    # ``config.env.is_loopback_host``; ``config`` would cycle through
+    # ``metadata.storage`` back to this module.
+    return is_loopback_bind_host(host)
 
 
 def _require_pgsql_tls(dsn: str) -> None:

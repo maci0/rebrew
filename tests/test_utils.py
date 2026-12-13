@@ -802,6 +802,37 @@ class TestFoldHost:
         assert fold_host("example.com:\u0661\u0662\u0663") != "example.xn--com:-efggh"
         assert fold_host("example.com:123") == "example.com:123"
 
+    def test_loopback_bind_host_spellings_match_config_gate(self) -> None:
+        """Bind-side twin of ``config.env.is_loopback_host``: same strict shape.
+
+        ``LOCALHOST``/``localhost.`` are loopback (folded), ``*.localhost``
+        and a bidi confusable that ``fold_host`` would strip to ``localhost``
+        are not.
+        """
+        from rebrew.utils import is_loopback_bind_host
+
+        for good in (
+            "localhost",
+            "LOCALHOST",
+            "LocalHost",
+            "localhost.",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+        ):
+            assert is_loopback_bind_host(good), good
+        for bad in (
+            "localhost.evil.com",
+            "foo.localhost",
+            "a.b.localhost",
+            "l\u200eo\u200ecalhost",
+            "local\u202eh\u200cost",
+            "localhost\u200b",
+            "8.8.8.8",
+            "",
+        ):
+            assert not is_loopback_bind_host(bad), bad
+
 
 class TestDeclaredLengthOverLimit:
     def test_ascii_digits_compared_without_overflow(self) -> None:

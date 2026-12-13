@@ -201,6 +201,12 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
     or directories only; links are refused outright (toolchain trees carry
     none the build needs). ``Path`` is checked raw, not resolved, so a
     ``..`` segment is seen as written.
+
+    The listing is an ambiguous format: 7z prints member names verbatim, so
+    a name containing a newline continues on its own listing line, and a
+    second ``Attributes`` line for one ``Path`` (or a bare continuation line
+    while a member is open) would desynchronize this check from the member
+    7z actually extracts. Both shapes refuse the whole listing.
     """
     path: str | None = None
     attrs: str | None = None
@@ -232,11 +238,28 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
         if line.startswith("Path = "):
             _flush(path, attrs)
             path, attrs = line.removeprefix("Path = "), None
+            if any(ord(char) < 32 or ord(char) == 127 for char in path):
+                raise ToolchainError(
+                    f"refusing 7z member with control character: {path!r}", kind="validation"
+                )
         elif line.startswith("Attributes = "):
+            if path is not None and attrs is not None:
+                raise ToolchainError(
+                    f"refusing ambiguous 7z listing: second Attributes line for member {path!r}",
+                    kind="validation",
+                )
             attrs = line.removeprefix("Attributes = ")
         elif not line.strip():
             _flush(path, attrs)
             path, attrs = None, None
+        elif path is not None and " = " not in line:
+            # A bare line inside an open member block: a member name with an
+            # embedded newline (7z prints names verbatim) -- the check above
+            # would validate a different name than 7z extracts.
+            raise ToolchainError(
+                f"refusing ambiguous 7z listing line for member {path!r}: {line!r}",
+                kind="validation",
+            )
     _flush(path, attrs)
 
 

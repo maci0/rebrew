@@ -58,6 +58,7 @@ lazy import codecs
 lazy import concurrent.futures
 lazy import copy
 lazy import hashlib
+lazy import ipaddress
 lazy import math
 lazy import os
 
@@ -3567,7 +3568,7 @@ def allowed_hosts_for(host: str, port: int, local_ips: Callable[[], set[str]]) -
     each passes its own ``_DNS_SLOTS`` cap.
     """
     wildcard = host in ("0.0.0.0", "::", "")  # ruff: ignore[hardcoded-bind-all-interfaces] -- host classification, not a bind
-    loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
+    loopback = wildcard or is_loopback_bind_host(host)
     names = {host} if host else set()
     if loopback:
         names |= {"127.0.0.1", "localhost", "::1"}
@@ -3580,6 +3581,27 @@ def allowed_hosts_for(host: str, port: int, local_ips: Callable[[], set[str]]) -
         if port == 80:  # default port may be omitted in a Host header
             hosts.add(fold_host(display))
     return frozenset(hosts)
+
+
+def is_loopback_bind_host(host: str) -> bool:
+    """True when a bind *host* names this machine: ``localhost`` or a loopback IP.
+
+    The bind-side twin of ``rebrew.config.env.is_loopback_host`` (this leaf
+    module cannot import ``config``): only an ASCII spelling qualifies --
+    ``fold_host`` strips bidi/control characters, which would fold a
+    confusable such as ``local<U+202E>host`` to ``localhost`` -- then the
+    name is folded (case, trailing dot) and compared exactly, or parsed as
+    an IP literal. ``*.localhost`` is refused fail-closed, as in config.
+    """
+    text = host.strip()
+    if not text.isascii() or any(ord(char) < 33 or ord(char) == 127 for char in text):
+        return False
+    candidate = text[1:-1] if text.startswith("[") and text.endswith("]") else text
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        pass
+    return fold_host(text) == "localhost"
 
 
 def local_interface_ips(
