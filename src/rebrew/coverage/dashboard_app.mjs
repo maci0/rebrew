@@ -120,7 +120,8 @@ function announceEmpty(el) {
   if (!el.hidden) return;
   el.hidden = false;
   const live = (el.querySelector && el.querySelector('[role="status"]')) || el;
-  if (live.textContent) live.textContent = live.textContent;
+  const message = live.textContent;
+  if (message) live.textContent = message;
 }
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
@@ -1104,7 +1105,8 @@ async function init() {
     // the reveal alone may not announce it (WCAG 4.1.3): re-assert it now
     // that the wrapper is visible, as announceEmpty does.
     const noTargets = $("no-targets");
-    if (noTargets && noTargets.textContent) noTargets.textContent = noTargets.textContent;
+    const message = noTargets?.textContent;
+    if (message) noTargets.textContent = message;
     $("controls").hidden = true;
     $("views").hidden = true;
     $("summary").hidden = true;

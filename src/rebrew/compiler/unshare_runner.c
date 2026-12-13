@@ -791,9 +791,9 @@ static void serve(json_object *cfg, int channel) {
     int fds[2];
     memcpy(fds, CMSG_DATA(c), sizeof(fds));
     request[n] = 0;
-    json_object *r =
-        memchr(request, '\0', (size_t)n) == NULL ? json_tokener_parse(request)
-                                                 : NULL;
+    json_object *r = memchr(request, '\0', (size_t)n) == NULL
+                         ? json_tokener_parse(request)
+                         : NULL;
     if (!r) {
       reject("session request");
     }
@@ -1012,9 +1012,9 @@ static int run(json_object *cfg, const char *config_path, const char *stage_dir,
   if (parentfd < 0) {
     fail("pidfd_open");
   }
-  struct child_context context = {cfg,          rootfs,  lower,  overlay_work,
-                                  go[0],        go[1],   ready[0], ready[1],
-                                  parentfd,     channel};
+  struct child_context context = {cfg,      rootfs, lower,    overlay_work,
+                                  go[0],    go[1],  ready[0], ready[1],
+                                  parentfd, channel};
   enum { STACK_BYTES = 1024 * 1024 };
   void *stack = malloc(STACK_BYTES);
   if (!stack) {

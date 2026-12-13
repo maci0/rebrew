@@ -34,6 +34,8 @@ TARGETLESS_EXEMPT: set[tuple[str, str]] = {
     ("binary", "pdb show"),
     ("binary", "unpack-lzexe"),
     ("library", "signatures"),
+    ("sig-build", "main"),  # Builds a pack from explicit archives.
+    ("sync-twins", "main"),  # Takes two explicit targets.
     ("binary", "functions"),
     ("build", "order-sources"),
     ("binary", "resource compare"),

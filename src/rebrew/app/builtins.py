@@ -633,7 +633,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="inspect",
             module="rebrew.library.inspect",
-            help="List COFF archive members: sections (size, alignment, COMDAT), defined, COMMON, and undefined symbols, and short import members.",
+            help="List OMF modules or COFF archive members: sections (size, alignment, COMDAT), defined, COMMON, and undefined symbols, and short import members.",
             panel="",
         ),
         CliComponent(

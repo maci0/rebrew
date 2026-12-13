@@ -436,13 +436,15 @@ class TestSecurityScanCli:
         assert '"kind":"usage"' in last
 
     def test_missing_directory_errors(self, tmp_path: Path) -> None:
+        from rebrew.utils import redact_log_personal_data
+
         result = runner.invoke(
             rebrew.app.main.app,
             ["source", "security", str(tmp_path / "absent"), "--json"],
         )
         assert result.exit_code == 2
         assert cli_payload(result) == {
-            "error": f"source directory not found: {tmp_path / 'absent'}",
+            "error": redact_log_personal_data(f"source directory not found: {tmp_path / 'absent'}"),
             "code": 2,
         }
 

@@ -619,8 +619,8 @@ assert.match(element("cards").innerHTML, /57\.0%/);
 // read 28.99999999996 as 29.0% (and 99.99999999996 as a false 100.0%).
 renderSummary({
 	function_stats: { total: 1, by_status: {} },
-	coverage_pct: 28.99999999996,
-	identified_pct: 99.99999999996,
+	coverage_pct: 28.999_999_999_96,
+	identified_pct: 99.999_999_999_96,
 });
 assert.match(element("cards").innerHTML, /28\.9%/);
 assert.match(element("cards").innerHTML, /99\.9%/);

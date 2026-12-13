@@ -61,6 +61,9 @@ if TYPE_CHECKING:
         apply_commands_via_mcp as apply_commands_via_mcp,
     )
     from .client import (
+        elapsed_seconds as elapsed_seconds,
+    )
+    from .client import (
         end_mcp_session as end_mcp_session,
     )
     from .client import (
@@ -104,6 +107,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "McpHttpClient": ".client",
     "McpResponse": ".client",
     "apply_commands_via_mcp": ".client",
+    "elapsed_seconds": ".client",
     "end_mcp_session": ".client",
     "fetch_all_functions": ".client",
     "fetch_all_symbols": ".client",
@@ -132,6 +136,7 @@ __all__ = [
     "apply_commands_via_mcp",
     "build_bookmark_commands",
     "build_new_function_commands",
+    "elapsed_seconds",
     "end_mcp_session",
     "fetch_all_functions",
     "fetch_all_symbols",

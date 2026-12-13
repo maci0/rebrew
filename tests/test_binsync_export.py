@@ -391,9 +391,9 @@ class TestBinsyncExportGlobals:
                 ),
             },
         )
-        with pytest.warns(UserWarning, match="data row .* has no name"):
-            result, outdir = _invoke(tmp_path, monkeypatch)
+        result, outdir = _invoke(tmp_path, monkeypatch)
         assert result.exit_code == 0
+        assert "has no name" in result.output
         gv_path = outdir / "global_vars.toml"
         assert gv_path.exists()
         globals_list = _load_artifacts(gv_path, "global_variable")

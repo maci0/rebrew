@@ -107,7 +107,12 @@ def _run_line(
     # The failures `run_cli` turns into one error line for a single command.
     except (ValueError, OSError, KeyError, RuntimeError) as exc:
         return {"error": redact_log_personal_data(f"{type(exc).__name__}: {exc}")}
-    return {**plan.as_dict(getattr(cfg, "root", None)), **extra, "files_updated": updated}
+    return {
+        **plan.as_dict(getattr(cfg, "root", None)),
+        **extra,
+        "files_updated": updated,
+        "changed": updated > 0,
+    }
 
 
 @app.callback(invoke_without_command=True)

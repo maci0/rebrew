@@ -118,7 +118,7 @@ class TestSweepFilterSelectsTheSweep:
         calls: list[str] = []
         filters: list[str] = []
 
-        def _sweep(params, json_output, only="", exclude=""):  # type: ignore[no-untyped-def]
+        def _sweep(params, json_output, only="", exclude="", *, clock=None):  # type: ignore[no-untyped-def]
             calls.append("sweep")
             filters.append(f"{only}|{exclude}")
 

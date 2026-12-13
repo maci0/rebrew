@@ -376,7 +376,7 @@ def _configs(root: Path) -> tuple[dict[str, ProjectConfig], dict[str, str]]:
             configs[target] = load_config(root, target=target)
         except _READ_ERRORS as exc:
             failures[target] = str(exc)
-            log.warning("coverage_project: target %s failed to load config: %s", target, exc)
+            log.warning("coverage_project: target %s failed to load config: %r", target, str(exc))
     return configs, failures
 
 
@@ -581,7 +581,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     # wire payload withholds on a non-loopback bind, but not
                     # at poll rate.
                     if is_new_failure:
-                        log.warning("coverage_project: target %s failed: %s", target, exc)
+                        log.warning("coverage_project: target %s failed: %r", target, str(exc))
         # A shared input can change after an earlier target finished: validate
         # the whole frame before publishing any target. A single-target project
         # already verified its own before==after inside _target_view.
@@ -596,7 +596,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     except _READ_ERRORS as exc:
                         reason = str(exc)
                     if target not in failures or failures[target] != reason:
-                        log.warning("coverage_project: target %s failed: %s", target, reason)
+                        log.warning("coverage_project: target %s failed: %r", target, reason)
                     state.targets.pop(target, None)
                     failures[target] = reason
                     refused.pop(target, None)

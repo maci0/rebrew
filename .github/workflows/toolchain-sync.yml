@@ -80,7 +80,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); " \
+            "install step re-verifies rustc/cargo pin"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
             echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
@@ -186,7 +187,8 @@ jobs:
           result=$(uv run --frozen --offline --managed-python \
             --python "$python_pin" rebrew toolchain check-updates --json) || _rc=$?
           printf 'toolchain-drift-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/sync-steps.tsv
-          printf 'toolchain-drift-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          printf 'toolchain-drift-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" \
+            >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           : "$_rc"
           # `jq .` alone exits 0 on empty input (no output objects),
           # turning a crashed check-updates (exit 1 swallowed above,

@@ -1605,7 +1605,7 @@ test-one: ensure-test-one-t ensure-flags-value warn-resembl warn-nasm warn-bun w
 	        exit 1; \
 	      fi; \
 	      case "$$t_only" in \
-	        *::*) \
+	        *"::"*) \
 	          t_head=$$(printf '%s' "$$t_suffix" | cut -d: -f1 | cut -d'[' -f1); \
 	          if ! grep -qE "(^|[[:space:]])(class|def)[[:space:]]+$$t_head([[:space:](:]|$$)" "$$t_path" 2>/dev/null; then \
 	            echo "ERROR: make test-one T='$$t_only' names '$$t_head', which '$$t_path' does not define."; \

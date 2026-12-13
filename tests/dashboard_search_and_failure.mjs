@@ -154,13 +154,21 @@ assert.equal(el("retry-functions").hidden, false, "the retry is offered");
 // the label text the stub starts without.
 el("retry-functions").textContent = "Retry functions";
 await el("retry-functions").onclick();
-assert.equal(el("retry-functions").disabled, false, "Retry functions re-enables after the click");
+assert.equal(
+	el("retry-functions").disabled,
+	false,
+	"Retry functions re-enables after the click",
+);
 assert.equal(
 	el("retry-functions").textContent,
 	"Retry functions",
 	"a failed retry keeps its label for the next click",
 );
-assert.equal(el("retry-functions").hidden, false, "Retry functions is offered again after it fails");
+assert.equal(
+	el("retry-functions").hidden,
+	false,
+	"Retry functions is offered again after it fails",
+);
 
 // Unpaged Sections shares this message path. Clear its hint on failure to avoid reporting
 // absent rows. Call the second load directly because loaded views are cached.

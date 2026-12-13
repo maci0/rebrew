@@ -38,6 +38,7 @@ __all__ = [
     "STATE_PATH",
     "MetadataConflictError",
     "RoutedStore",
+    "clear_caches",
 ]
 
 STATE_PATH = ".rebrew/metadata-replication.toml"

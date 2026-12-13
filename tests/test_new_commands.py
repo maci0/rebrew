@@ -584,6 +584,7 @@ class TestCommandWiring:
         from typer.testing import CliRunner
 
         from rebrew.buildsys.residue import app
+        from rebrew.utils import redact_log_personal_data
 
         root = tmp_path
         (root / "rebrew-project.toml").write_text(
@@ -593,7 +594,9 @@ class TestCommandWiring:
         monkeypatch.chdir(root)
         r = CliRunner().invoke(app, ["--json"])
         assert r.exit_code == 2
-        assert cli_payload(r)["error"] == f"Built image not found: {root / 'build' / 'game'}"
+        assert cli_payload(r)["error"] == redact_log_personal_data(
+            f"Built image not found: {root / 'build' / 'game'}"
+        )
 
     def test_residue_rejects_unloadable_layout_package(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -602,6 +605,7 @@ class TestCommandWiring:
         from typer.testing import CliRunner
 
         from rebrew.buildsys.residue import app
+        from rebrew.utils import redact_log_personal_data
 
         root = tmp_path
         (root / "rebrew-project.toml").write_text(
@@ -616,7 +620,7 @@ class TestCommandWiring:
         r = CliRunner().invoke(app, ["--json"])
         assert r.exit_code == 2
         error = cli_payload(r)["error"]
-        assert error.startswith(f"cannot load layout package {layout}:")
+        assert error.startswith(redact_log_personal_data(f"cannot load layout package {layout}:"))
         assert "rebrew-layout.toml" in error
 
     @staticmethod
@@ -743,6 +747,7 @@ class TestCommandWiring:
         from typer.testing import CliRunner
 
         from rebrew.buildsys.residue import app
+        from rebrew.utils import redact_log_personal_data
 
         reference = make_full_pe()
         self._residue_project(tmp_path, reference, reference)
@@ -752,7 +757,7 @@ class TestCommandWiring:
         r = CliRunner().invoke(app, ["--json", "--baseline", str(path)])
         assert r.exit_code == 2, r.exception
         error = cli_payload(r)["error"]
-        assert str(path) in error
+        assert redact_log_personal_data(str(path)) in error
         assert problem in error
 
     def test_residue_baseline_is_read_before_new_baseline_writes_it(

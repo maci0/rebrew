@@ -4,7 +4,8 @@
 		"includes": [
 			"tests/dashboard_*.mjs",
 			"src/rebrew/coverage/dashboard_app.mjs",
-			"src/rebrew/coverage/dashboard_views.mjs"
+			"src/rebrew/coverage/dashboard_views.mjs",
+			"!!.scratch"
 		]
 	},
 	"formatter": {

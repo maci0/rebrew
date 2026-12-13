@@ -98,7 +98,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); " \
+            "install step re-verifies rustc/cargo pin"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
             echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
@@ -335,7 +336,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); " \
+            "install step re-verifies rustc/cargo pin"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
             echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
@@ -961,7 +963,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); " \
+            "install step re-verifies rustc/cargo pin"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
             echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
@@ -1149,7 +1152,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); " \
+            "install step re-verifies rustc/cargo pin"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
             echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"
@@ -1607,7 +1611,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
-            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); install step re-verifies rustc/cargo pin"
+            echo "CACHE-HIT-rust: restored ~/.rustup/toolchains + ~/.cargo (exact key); " \
+            "install step re-verifies rustc/cargo pin"
           elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
             echo "CACHE-PARTIAL-rust: restored via restore-keys prefix (matched key differs from primary)"
             echo "install step re-verifies rustc/cargo pin and reinstalls a mismatched toolchain"

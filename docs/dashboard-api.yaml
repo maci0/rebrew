@@ -1045,7 +1045,8 @@ components:
         latency_exemplar:
           type: array
           prefixItems:
-            - { type: string, description: Trace id (32 hex chars) of the slowest measured request; empty when none measured yet. }
+            - type: string
+              description: Trace id (32 hex chars) of the slowest measured request; empty when none measured yet.
             - { type: string, description: Span id (16 hex chars) of that request; empty when none measured yet. }
           minItems: 2
           maxItems: 2

@@ -862,7 +862,7 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew ops call rebrew.fingerprint --filestore /srv/files\n\n"
-        "  rebrew ops serve --port 8790 --workspace /srv/rebrew-workspace\n\n"
+        "  rebrew ops serve --port 8790 --workspace /srv/work\n\n"
         "serve needs REBREW_OPS_TOKEN. Backend setup: the rebrew repo's docs/CLI.md."
     ),
 )
@@ -992,7 +992,7 @@ SERVE_DRAIN_SECONDS = 30.0
 @app.command(
     "serve",
     epilog="[bold]Examples:[/bold]\n\n"
-    "  rebrew ops serve --port 0 --workspace /srv/rebrew-workspace --filestore /srv/files",
+    "  rebrew ops serve --port 0 --workspace /srv/work --filestore /srv/files",
 )
 def serve_command(
     port: int = typer.Option(..., "--port", help="TCP port; 0 picks a free one", min=0, max=65535),

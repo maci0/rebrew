@@ -93,7 +93,9 @@ assert.match(error.textContent, /Globals could not be loaded/);
 assert.match(error.textContent, /script failed to download/);
 // The painted wait clears on failure, so it cannot sit stale under the error.
 assert.equal(
-	document.getElementById("view-globals").innerHTML.includes("Loading globals…"),
+	document
+		.getElementById("view-globals")
+		.innerHTML.includes("Loading globals…"),
 	false,
 	"failed chunk clears the painted loading line",
 );

@@ -369,7 +369,8 @@ class TestImportsCli:
         binary = Path(__file__).parent / "fixtures" / "malformed" / name
         result = CliRunner().invoke(app, ["list", "--json", str(binary)])
         assert result.exit_code == 2, result.output
-        assert cli_payload(result)["error"].startswith(f"cannot read the import table of {binary}")
+        error = cli_payload(result)["error"]
+        assert error.startswith("cannot read the import table of ") and f"/{name}:" in error
         result = CliRunner().invoke(app, ["list", str(binary)])
         assert result.exit_code == 2, result.output
         assert "cannot read the import table" in result.output

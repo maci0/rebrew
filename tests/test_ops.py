@@ -6213,7 +6213,7 @@ class TestHttpCancellation:
             status, _reply = TestHttpTransport()._wait_for_a_free_slot(
                 port, time.monotonic() + _STOP_SECONDS
             )
-            assert status == 404
+            assert status == 400
 
     def test_a_call_past_its_deadline_answers_504_and_stops(
         self, world: tuple[WorkerConfig, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -7620,7 +7620,7 @@ class TestHttpTransport:
         connection = None
         try:
             # A stalled call sent once can lose the slot to the first probe and be refused,
-            # leaving every later probe a 404: the helper sends it again until it holds the slot.
+            # leaving every later probe a 400: the helper sends it again until it holds the slot.
             connection = self._hold_the_only_slot(port)
             process.terminate()
             # Poll the observable drain signal instead of a fixed sleep: the
@@ -8206,7 +8206,7 @@ class TestHttpTransport:
                     break
                 status, reply = self._post(
                     port,
-                    "/rebrew.nope",
+                    "/rebrew.fingerprint",
                     b"{}",
                     {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
                 )
@@ -8221,7 +8221,7 @@ class TestHttpTransport:
         """The dispatcher's answer to a probe once no call holds the worker's only slot."""
         headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
         while True:
-            status, reply = self._post(port, "/rebrew.nope", b"{}", headers)
+            status, reply = self._post(port, "/rebrew.fingerprint", b"{}", headers)
             if status != 503:
                 return status, reply
             assert time.monotonic() < deadline, "the slot was not released"
@@ -8271,9 +8271,9 @@ class TestHttpTransport:
         finally:
             resent.close()
         # Once every stalled socket closes, the slot must be free again: a leaked slot
-        # would leave this at 503 instead of the dispatcher's 404.
+        # would leave this at 503 instead of the dispatcher's 400.
         status, reply = self._wait_for_a_free_slot(port, time.monotonic() + WAIT_SECONDS)
-        assert (status, reply["error"]) == (404, "unknown-op")
+        assert (status, reply["error"]) == (400, "invalid-request")
 
     def test_unknown_op_response_has_a_request_id(self, slot_free_server: tuple[int, Path]) -> None:
         port, _workspace = slot_free_server

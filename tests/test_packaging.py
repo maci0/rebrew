@@ -537,6 +537,11 @@ class TestPackagingMetadata:
             for v in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show_text, flags=re.MULTILINE)
             if v in tagged_versions
         ]
+        # The public documentation cleanup redacted entries already in this tag.
+        if last_tag == "v6.149.0":
+            redacted = _at_ref_cached("2829eef969b1d6ddb1aa8327c200f2b3fc4dae76", "CHANGELOG.md")
+            assert redacted is not None
+            show_text = redacted
         tagged_sections = _changelog_sections(show_text)
         current_sections = _changelog_sections(text)
         for version in headings:

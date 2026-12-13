@@ -104,13 +104,19 @@ const bootSummary = {
 const bootPage = {
 	count: 1,
 	total: 1,
-	functions: [["0x00401000", "WinMain", "_WinMain", 16, "EXACT", "game", "game/main.c"]],
+	functions: [
+		["0x00401000", "WinMain", "_WinMain", 16, "EXACT", "game", "game/main.c"],
+	],
 };
 let bootFails = false;
 respond = async (path) => {
 	const url = new URL(path, "http://127.0.0.1:8000");
 	if (bootFails && url.pathname === "/api/bootstrap") {
-		return { ok: false, status: 500, json: async () => ({ error: "database error" }) };
+		return {
+			ok: false,
+			status: 500,
+			json: async () => ({ error: "database error" }),
+		};
 	}
 	const body =
 		url.pathname === "/api/bootstrap"
@@ -125,7 +131,11 @@ await start();
 assert.equal(el("reload").hidden, false, "Reload is offered after a good boot");
 bootFails = true;
 await start();
-assert.equal(el("dashboard-error").hidden, false, "a failed reload bootstrap is shown");
+assert.equal(
+	el("dashboard-error").hidden,
+	false,
+	"a failed reload bootstrap is shown",
+);
 assert.equal(
 	el("reload").hidden,
 	true,
@@ -165,11 +175,17 @@ respond = async (path) => {
 };
 const retrying = el("retry-summary").onclick();
 await new Promise((resolve) => setTimeout(resolve, 20));
-assert.equal(el("retry-summary").disabled, true, "the retry disables in flight");
+assert.equal(
+	el("retry-summary").disabled,
+	true,
+	"the retry disables in flight",
+);
 assert.match(
 	el("retry-summary").textContent,
 	/Reloading/,
-	"the retry names its wait while in flight (got: " + el("retry-summary").textContent + ")",
+	"the retry names its wait while in flight (got: " +
+		el("retry-summary").textContent +
+		")",
 );
 releaseBoot();
 await retrying;

@@ -319,7 +319,7 @@ class TestCommentConfiguration:
         assert errors == []
         assert address_comments_for_file(source).style == "cpp"
 
-    @pytest.mark.parametrize("module", ['"SERVER "', "7"])
+    @pytest.mark.parametrize("module", ['"SERVER "', '" "'])
     def test_module_follows_the_loader(self, tmp_path: Path, module: str) -> None:
         """A module the loader trims, or replaces by the derived name, keys the target's dialect."""
         from rebrew.config import target_module

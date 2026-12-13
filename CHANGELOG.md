@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Fixed:** Coverage diagnostics escape non-UTF-8 filename bytes in log messages. Batch renames report whether each item changed files, and the library matcher runs as a standalone module.
+
+- **Breaking:** Internal CLI registries and command callbacks changed. The removed exports are `app.builtins.BUILTIN_COMPONENTS`, `app.builtins.DOMAIN_COMPONENTS`, `app.main.BUILTIN_COMPONENTS`, `cross_import.TargetOption`, `cross_import.main`, `status.app`, `status.main`, `todo.app`, and `todo.main`. The Ghidra CLI backend no longer exports `ghidra.cli_backend.ERROR_PRINT_LIMIT` or `ghidra.cli_backend.SUMMARY_REASON_CHARS`. Signature collection configuration no longer exposes `library.flirt.FLIRT_SIGS_REPO_URL` or `library.flirt.RECONDB_RELEASE`.
+
 - **Documentation:** The sample project configuration lives under `docs/examples/`. The source checkout no longer acts as a default Rebrew project.
 
 - **Added:** Address anchors recognize C++ definitions and accept paired linker symbol overrides. Library matching, reusable signature packs, and cross-target twin discovery are available through the CLI.

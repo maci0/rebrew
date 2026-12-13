@@ -121,14 +121,15 @@ def _command_functions() -> tuple[tuple[str, str, Any], ...]:
 @functools.cache
 def _component_option_names() -> tuple[tuple[str, frozenset[str]], ...]:
     """``(component, option spellings)`` of each component group after global injection."""
+    from typer_command_cache import cached_command
+
+    from rebrew.app.main import app
     from rebrew.cli import add_global_options
 
+    root = add_global_options(cached_command(app))
     out = []
     for comp in BUILTIN_COMPONENTS:
-        app = getattr(importlib.import_module(comp.module), comp.attr or "app", None)
-        if app is None:
-            continue
-        cmd = add_global_options(typer.main.get_group(app))
+        cmd = root.commands[comp.name]
         out.append((comp.name, frozenset(opt for param in cmd.params for opt in param.opts)))
     return tuple(out)
 
@@ -588,10 +589,13 @@ class TestHelpMarkupEscaping:
         bad = []
         for comp in BUILTIN_COMPONENTS:
             app = getattr(importlib.import_module(comp.module), comp.attr or "app", None)
-            if app is None:
+            if comp.attr and not comp.is_group:
+                help_info = {"help": comp.help, "epilog": comp.epilog}
+            elif app is not None:
+                help_info = {field: getattr(app.info, field, None) for field in ("help", "epilog")}
+            else:
                 continue
-            for field in ("help", "epilog"):
-                value = getattr(app.info, field, None)
+            for field, value in help_info.items():
                 if not isinstance(value, str):
                     continue
                 for token in self._eaten(value):
@@ -639,9 +643,12 @@ class TestGroupHelpEpilog:
             if comp.is_group:
                 continue
             app = getattr(importlib.import_module(comp.module), comp.attr or "app", None)
-            if app is None:
+            if comp.attr:
+                epilog = comp.epilog
+            elif app is not None:
+                epilog = getattr(app.info, "epilog", None)
+            else:
                 continue
-            epilog = getattr(app.info, "epilog", None)
             if epilog is None or isinstance(epilog, DefaultPlaceholder):
                 bad.append(comp.name)
                 continue
