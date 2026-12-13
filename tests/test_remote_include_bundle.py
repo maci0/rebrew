@@ -659,3 +659,23 @@ class TestTheReachedHeaderDigestAgreesWithTheBundle:
             path.write_text(path.read_text() + "/* edited */\n", encoding="utf-8")
             moved = entry_headers_fp(cfg, source, "") != before
             assert moved == (header in bundle.includes), header
+
+    def test_shared_read_cache_reuses_headers_and_sees_edits(self, tmp_path: Path) -> None:
+        # A caller bundling many sources shares one stat-keyed read memo:
+        # the second bundle reuses the header bytes, and an edit (stat
+        # change) still ships the new bytes instead of the memo entry.
+        from rebrew.compiler.compile import remote_include_bundle
+
+        cfg, source = self._tree(tmp_path)
+        text = source.read_text(encoding="utf-8")
+        cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]] = {}
+        first = remote_include_bundle(cfg, None, text, [], source.parent, read_cache=cache)
+        assert first is not None and cache
+        second = remote_include_bundle(cfg, None, text, [], source.parent, read_cache=cache)
+        assert second is not None
+        assert second.includes == first.includes
+        shared = cfg.root / "inc_last/shared.h"
+        shared.write_text("#define SHARED 1000\n", encoding="utf-8")
+        third = remote_include_bundle(cfg, None, text, [], source.parent, read_cache=cache)
+        assert third is not None
+        assert third.includes["inc_last/shared.h"] != first.includes["inc_last/shared.h"]

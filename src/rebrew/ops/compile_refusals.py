@@ -86,6 +86,11 @@ def remote_header_refusal(cfg: Any, sources: Iterable[Path]) -> None:
     # Base flags for an empty override depend only on the source directory:
     # sources that share a parent reuse one resolution.
     flags_by_parent: dict[Path, list[str]] = {}
+    # One stat-keyed header-read memo for the whole scan: without it every
+    # source re-reads (and re-hashes) the shared headers its closure reaches.
+    include_read_cache: dict[
+        str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]
+    ] = {}
     for source in sources:
         total += 1
         parent = source.resolve().parent
@@ -100,6 +105,7 @@ def remote_header_refusal(cfg: Any, sources: Iterable[Path]) -> None:
                 source.read_text(encoding="utf-8", errors="surrogateescape"),
                 flags,
                 parent,
+                read_cache=include_read_cache,
             )
         except RecompileError as exc:
             raise OpsError(

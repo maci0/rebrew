@@ -230,6 +230,13 @@ def contract_contexts(
     ] = {}
     resolved_cache: dict[str, Path] = {}
     resolved_source: Path | None = None
+    # One stat-keyed header-read memo for every TU's closure scan: shared
+    # project headers were re-read (and re-hashed) once per including TU.
+    # Entries miss on any stat change, and the observed_contents race guard
+    # below still compares bytes, so a mid-scan edit stays an error.
+    include_read_cache: dict[
+        str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]
+    ] = {}
     with batch_override_scope():
         for source in sources:
             source_str = os.fspath(source)
@@ -312,6 +319,7 @@ def contract_contexts(
                     shadow=include_shadows,
                     probes=include_probes,
                     msvc_include_parents=msvc_include_parents,
+                    read_cache=include_read_cache,
                 )
                 if observed_contents is not None:
                     for header_path, raw in contents.items():

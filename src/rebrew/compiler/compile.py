@@ -1691,6 +1691,9 @@ def remote_include_bundle(
     flags: list[str],
     src_parent: Path,
     extra_include_dirs: list[str] | None = None,
+    *,
+    read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]]
+    | None = None,
 ) -> RemoteBundle | None:
     """The include bundle a remote compile of *source_text* ships, or None.
 
@@ -1783,6 +1786,10 @@ def remote_include_bundle(
             tuple(dict.fromkeys(search)),
             contents=contents,
             msvc_include_parents=msvc,
+            # Stat-keyed header-read memo: a caller bundling many sources
+            # shares one dict so each header is read+hashed once per scan
+            # pass, not once per source (entries miss on any stat change).
+            read_cache=read_cache,
         )
     except ValueError as exc:
         raise RecompileError(
@@ -2353,6 +2360,10 @@ def compile_to_obj(
     remote_compiles: list[dict[str, Any]] | None = None,
     image_receipts: list[str] | None = None,
     timeout: float | None = None,
+    include_read_cache: dict[
+        str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]
+    ]
+    | None = None,
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
@@ -2413,6 +2424,10 @@ def compile_to_obj(
             ``cfg.compile_timeout`` (and the remote HTTP bound derived from
             it).  ``None`` uses the configured bound.  Seeded-replay callers
             raise it so a slow machine cannot time a compile out.
+        include_read_cache: Optional stat-keyed header-read memo for the
+            remote bundle's include-closure scan, shared by a caller
+            compiling many sources so each header is read once per scan
+            pass.  ``None`` reads per call.
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
@@ -2636,7 +2651,13 @@ def compile_to_obj(
 
         try:
             bundle = remote_include_bundle(
-                cfg, spec, compile_text, all_flags, src_parent, extra_include_dirs
+                cfg,
+                spec,
+                compile_text,
+                all_flags,
+                src_parent,
+                extra_include_dirs,
+                read_cache=include_read_cache,
             )
         except RecompileError as exc:
             # The refusal names the source, so the NOT_RUN row it becomes says why.

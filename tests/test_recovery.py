@@ -2379,6 +2379,59 @@ class TestTomlBackup:
         generations = sorted(p.name for p in off.iterdir() if p.is_dir())
         assert first.name in generations and changed.name in generations
 
+    def test_file_digests_streamed_rows_match_content(self, tmp_path: Path) -> None:
+        # ``_file_digests`` hashes via a streamed digest; its rows must stay
+        # exactly ``(relative path, size, sha256)`` for bundle reuse checks.
+        import hashlib
+
+        from rebrew.metadata.sqlite import _file_digests
+
+        bundle = tmp_path / "bundle"
+        (bundle / "sub").mkdir(parents=True)
+        (bundle / "a.toml").write_bytes(b"alpha")
+        (bundle / "sub" / "b.bin").write_bytes(bytes(range(256)) * 64)
+        assert _file_digests(bundle) == (
+            ("a.toml", 5, hashlib.sha256(b"alpha").hexdigest()),
+            ("sub/b.bin", 256 * 64, hashlib.sha256(bytes(range(256)) * 64).hexdigest()),
+        )
+
+    def test_nested_bundle_matches_size_and_content(self, tmp_path: Path) -> None:
+        # The manifest-less reuse check: identical trees match, a same-size
+        # content change and a size change both refuse reuse.
+        import hashlib
+        import json
+
+        from rebrew.metadata.sqlite import _nested_bundle_matches
+
+        def stage(name: str, payload: bytes) -> Path:
+            root = tmp_path / name
+            root.mkdir()
+            (root / "doc.toml").write_bytes(payload)
+            manifest = {
+                "version": 1,
+                "files": [
+                    {
+                        "path": "doc.toml",
+                        "size": len(payload),
+                        "sha256": hashlib.sha256(payload).hexdigest(),
+                    }
+                ],
+            }
+            (root / "rebrew-backup.manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            return root
+
+        identical = stage("identical", b"same-bytes")
+        existing = tmp_path / "existing"
+        existing.mkdir()
+        (existing / "doc.toml").write_bytes(b"same-bytes")
+        assert _nested_bundle_matches(existing, identical)
+        (existing / "doc.toml").write_bytes(b"diff-bytes")
+        assert not _nested_bundle_matches(existing, identical)
+        (existing / "doc.toml").write_bytes(b"same-bytes-longer")
+        assert not _nested_bundle_matches(existing, identical)
+
     def test_extern_and_name_map_caches_ride_along(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         rebrew_dir = tmp_path / ".rebrew"

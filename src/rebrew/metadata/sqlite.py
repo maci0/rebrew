@@ -3817,10 +3817,12 @@ def _file_digests(bundle: Path) -> tuple[tuple[str, int, str], ...] | None:
             p for p in bundle.rglob("*") if p.is_file() and p.name != BACKUP_MANIFEST_FILENAME
         )
         for path in paths:
-            payload = path.read_bytes()
-            rows.append(
-                (str(path.relative_to(bundle)), len(payload), hashlib.sha256(payload).hexdigest())
-            )
+            # Streamed digest (``file_digest``, as ``_verify_backup_manifest``
+            # does per entry): ``read_bytes()`` pinned each bundle file whole
+            # only to hash it, and a SQLite backup document is the large case.
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            rows.append((str(path.relative_to(bundle)), path.stat().st_size, digest))
     except OSError as exc:
         logger.warning("backup bundle at %s unreadable, refusing reuse: %s", bundle, exc)
         return None
@@ -3831,6 +3833,20 @@ def _nested_bundle_matches(existing: Path, staged: Path) -> bool:
     """Whether a manifest-less nested generation holds the staged bytes."""
     staged_rows = _manifest_digests(staged)
     if staged_rows is None:
+        return False
+    # Size pre-check: a generation differing in path set or any file size
+    # differs without hashing every byte of both bundles (stat-only walk);
+    # only a size-identical tree pays the digest pass in ``_file_digests``.
+    try:
+        existing_sizes = sorted(
+            (str(p.relative_to(existing)), p.stat().st_size)
+            for p in existing.rglob("*")
+            if p.is_file() and p.name != BACKUP_MANIFEST_FILENAME
+        )
+    except OSError as exc:
+        logger.warning("backup bundle at %s unreadable, refusing reuse: %s", existing, exc)
+        return False
+    if existing_sizes != [(rel, size) for rel, size, _digest in staged_rows]:
         return False
     return _file_digests(existing) == staged_rows
 
