@@ -57,15 +57,28 @@ def _member(schema: Any, name: str) -> Any:
 
 
 def _host_paths(value: Any, schema: Any, where: str, roots: list[str]) -> Iterator[str]:
-    if isinstance(value, dict):
-        for name, item in value.items():
-            yield from _host_paths(item, _member(schema, name), f"{where}.{name}", roots)
-    elif isinstance(value, list):
-        items = schema.get("items") if isinstance(schema, dict) else None
-        for index, item in enumerate(value):
-            yield from _host_paths(item, items, f"{where}[{index}]", roots)
-    elif isinstance(value, str) and not _is_handle(schema) and any(root in value for root in roots):
-        yield where
+    # Iterative walk: a reply nested 100000 deep (the too-deep refusal case)
+    # exceeds the recursion limit in a recursive walk, turning the refusal
+    # the test asserts on into a "not JSON" engine error. Order is
+    # preserved by pushing children reversed onto the stack.
+    stack: list[tuple[Any, Any, str]] = [(value, schema, where)]
+    while stack:
+        value, schema, where = stack.pop()
+        if isinstance(value, dict):
+            children = [
+                (item, _member(schema, name), f"{where}.{name}") for name, item in value.items()
+            ]
+            stack.extend(reversed(children))
+        elif isinstance(value, list):
+            items = schema.get("items") if isinstance(schema, dict) else None
+            children = [(item, items, f"{where}[{index}]") for index, item in enumerate(value)]
+            stack.extend(reversed(children))
+        elif (
+            isinstance(value, str)
+            and not _is_handle(schema)
+            and any(root in value for root in roots)
+        ):
+            yield where
 
 
 def _wrap_ops_module(ops: Any) -> None:
