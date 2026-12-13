@@ -1,5 +1,7 @@
 """Address anchors locate syntax while metadata owns classification and state."""
 
+lazy from pathlib import Path
+
 import pytest
 
 from rebrew.metadata.anchors import add_address_anchor, parse_address_anchors
@@ -229,3 +231,143 @@ class TestNativeCommentQueries:
         source = "void f(void) {\n// ADDRESS: TEST 0x1000\nextern int value;\n}\n"
         anchors = parse_address_anchors(source)
         assert [(a.name, a.kind, a.definition_line) for a in anchors] == [("value", "DATA", 3)]
+
+
+class TestCppAnchorsAndSymbol:
+    def test_cpp_methods_const_ctors_dtors_and_ref_returns(self) -> None:
+        source = (
+            "// ADDRESS: APP 0x1000\n"
+            "int Foo::bar(int x) const { return x; }\n"
+            "// ADDRESS: APP 0x1020\n"
+            "Foo::Foo(int x) : a_(x), b_{0} { }\n"
+            "// ADDRESS: APP 0x1040\n"
+            "Foo::~Foo() noexcept { }\n"
+            "// ADDRESS: APP 0x1060\n"
+            "Foo& Foo::self_ref() { return *this; }\n"
+            "// ADDRESS: APP 0x1080\n"
+            "const Foo* Foo::self_ptr() const { return this; }\n"
+            "// ADDRESS: APP 0x10a0\n"
+            "std::shared_ptr<std::iostream> GetObj::Body() const { return nullptr; }\n"
+            "// ADDRESS: APP 0x10c0\n"
+            "Foo&& move_foo(Foo& x) { return static_cast<Foo&&>(x); }\n"
+        )
+        anchors = parse_address_anchors(source)
+        assert [(a.va, a.name, a.kind) for a in anchors] == [
+            (0x1000, "Foo::bar", "FUNCTION"),
+            (0x1020, "Foo::Foo", "FUNCTION"),
+            (0x1040, "Foo::~Foo", "FUNCTION"),
+            (0x1060, "Foo::self_ref", "FUNCTION"),
+            (0x1080, "Foo::self_ptr", "FUNCTION"),
+            (0x10A0, "GetObj::Body", "FUNCTION"),
+            (0x10C0, "move_foo", "FUNCTION"),
+        ]
+        assert "const" in anchors[0].prototype
+
+    def test_cpp_operators(self) -> None:
+        source = (
+            "// ADDRESS: APP 0x2000\n"
+            "Foo& Foo::operator=(const Foo& other) { return *this; }\n"
+            "// ADDRESS: APP 0x2020\n"
+            "bool Foo::operator==(const Foo& other) const { return true; }\n"
+            "// ADDRESS: APP 0x2040\n"
+            "int& Foo::operator[](size_t idx) { return data[idx]; }\n"
+            "// ADDRESS: APP 0x2060\n"
+            "void Foo::operator()(int x) const { }\n"
+            "// ADDRESS: APP 0x2080\n"
+            "Foo* Foo::operator->() { return this; }\n"
+            "// ADDRESS: APP 0x20a0\n"
+            "bool operator!=(const Foo& a, const Foo& b) { return false; }\n"
+            "// ADDRESS: APP 0x20c0\n"
+            "Foo::operator bool() const { return true; }\n"
+            "// ADDRESS: APP 0x20e0\n"
+            "void* operator new[](size_t n) { return nullptr; }\n"
+        )
+        anchors = parse_address_anchors(source)
+        assert [(a.va, a.name, a.kind) for a in anchors] == [
+            (0x2000, "Foo::operator=", "FUNCTION"),
+            (0x2020, "Foo::operator==", "FUNCTION"),
+            (0x2040, "Foo::operator[]", "FUNCTION"),
+            (0x2060, "Foo::operator()", "FUNCTION"),
+            (0x2080, "Foo::operator->", "FUNCTION"),
+            (0x20A0, "operator!=", "FUNCTION"),
+            (0x20C0, "Foo::operator bool", "FUNCTION"),
+            (0x20E0, "operator new[]", "FUNCTION"),
+        ]
+
+    def test_cpp_namespaces(self) -> None:
+        source = (
+            "namespace acme {\n"
+            "// ADDRESS: APP 0x3000\n"
+            "void helper(int x) { }\n"
+            "namespace detail {\n"
+            "// ADDRESS: APP 0x3020\n"
+            "std::string Client::serviceName() const { return s; }\n"
+            "// ADDRESS: APP 0x3040\n"
+            "Client::~Client() { }\n"
+            "} // namespace detail\n"
+            "} // namespace acme\n"
+        )
+        anchors = parse_address_anchors(source)
+        assert [(a.va, a.name, a.kind) for a in anchors] == [
+            (0x3000, "helper", "FUNCTION"),
+            (0x3020, "Client::serviceName", "FUNCTION"),
+            (0x3040, "Client::~Client", "FUNCTION"),
+        ]
+
+    def test_symbol_comment_paired_with_address_anchor(self) -> None:
+        from rebrew.metadata.anchors import metadata_comments
+
+        source = (
+            "// ADDRESS: APP 0x4000\n"
+            "// SYMBOL: _ZN3Foo3barEi\n"
+            "int Foo::bar(int x) const { return x; }\n"
+            "// SYMBOL: _ZN3Foo3barEv\n"
+            "// ADDRESS: APP 0x4020\n"
+            "int Foo::bar() const { return 0; }\n"
+            "// ADDRESS: APP_A 0x4040\n"
+            "// ADDRESS: APP_B 0x5040\n"
+            "// SYMBOL: _ZN3FooD1Ev\n"
+            "Foo::~Foo() { }\n"
+            "// ADDRESS: APP_A 0x4060\n"
+            "// SYMBOL: _ZN3Foo3bazEi\n"
+            "// ADDRESS: APP_B 0x5060\n"
+            "// SYMBOL: _ZN3Foo3bazEl\n"
+            "void Foo::baz(int x) { }\n"
+        )
+        assert metadata_comments(source) == []
+        anchors = parse_address_anchors(source)
+        assert [(a.module, a.va, a.name, a.symbol) for a in anchors] == [
+            ("APP", 0x4000, "Foo::bar", "_ZN3Foo3barEi"),
+            ("APP", 0x4020, "Foo::bar", "_ZN3Foo3barEv"),
+            ("APP_A", 0x4040, "Foo::~Foo", "_ZN3FooD1Ev"),
+            ("APP_B", 0x5040, "Foo::~Foo", "_ZN3FooD1Ev"),
+            ("APP_A", 0x4060, "Foo::baz", "_ZN3Foo3bazEi"),
+            ("APP_B", 0x5060, "Foo::baz", "_ZN3Foo3bazEl"),
+        ]
+
+    def test_standalone_symbol_comment_still_rejected_by_metadata_comments(self) -> None:
+        from rebrew.metadata.anchors import metadata_comments
+
+        source = "// SYMBOL: _legacy_sym\nvoid legacy(void) {}\n"
+        assert metadata_comments(source) == [(1, "SYMBOL")]
+
+    def test_malformed_paired_symbol_comment_raises(self) -> None:
+        source = "// ADDRESS: APP 0x4000\n// SYMBOL: bad sym with spaces\nvoid f(void) {}\n"
+        with pytest.raises(ValueError, match="full-line SYMBOL"):
+            parse_address_anchors(source)
+
+    def test_symbol_propagates_to_source_bindings(self, tmp_path: Path) -> None:
+        from rebrew.metadata.bindings import read_source_bindings
+
+        cpp = tmp_path / "sample.cpp"
+        cpp.write_text(
+            "// ADDRESS: APP 0x4000\n"
+            "// SYMBOL: _ZNK3Foo3barEi\n"
+            "int Foo::bar(int x) const { return x; }\n",
+            encoding="utf-8",
+        )
+        bindings = read_source_bindings(cpp, target_name="APP")
+        assert len(bindings) == 1
+        assert bindings[0].name == "Foo::bar"
+        assert bindings[0].symbol == "_ZNK3Foo3barEi"
+        assert bindings[0].va == 0x4000

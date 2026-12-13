@@ -136,6 +136,9 @@ def _has_reserved_key_colon(source: str) -> bool:
     return False
 
 
+_SYMBOL_COMMENT_RE = re.compile(r"SYMBOL:\s+(?P<symbol>\S+)")
+
+
 @dataclass(frozen=True, slots=True)
 class AddressAnchor:
     """An address and the declaration it immediately precedes; no stored state."""
@@ -147,6 +150,7 @@ class AddressAnchor:
     name: str
     kind: str
     prototype: str = ""
+    symbol: str = ""
 
 
 def address_comment(module: str, va: int, *, syntax: AddressCommentFormat | None = None) -> str:
@@ -493,6 +497,512 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     return name, " ".join(header.split())
 
 
+_CPP_NON_FUNC_KEYWORDS = _C_HEADER_KEYWORDS | frozenset(
+    {
+        "catch",
+        "class",
+        "delete",
+        "namespace",
+        "new",
+        "operator",
+        "private",
+        "protected",
+        "public",
+        "template",
+        "throw",
+        "try",
+        "using",
+    }
+)
+
+_CPP_OPERATOR_TOKENS: tuple[str, ...] = (
+    "new[]",
+    "delete[]",
+    "new",
+    "delete",
+    "<<=",
+    ">>=",
+    "<=>",
+    "->*",
+    "->",
+    "++",
+    "--",
+    "<<",
+    ">>",
+    "<=",
+    ">=",
+    "==",
+    "!=",
+    "&&",
+    "||",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "^=",
+    "&=",
+    "|=",
+    "()",
+    "[]",
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "^",
+    "&",
+    "|",
+    "~",
+    "!",
+    "=",
+    "<",
+    ">",
+    ",",
+)
+
+_CPP_TRAILING_QUALIFIERS = frozenset({"const", "volatile", "override", "final", "noexcept"})
+_CPP_FORBIDDEN_RET_HEADS = frozenset(
+    {"namespace", "typedef", "using", "return", "goto", "case", "else", "do"}
+)
+_CPP_QUAL_PREFIX = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^<>]*>)?\s*::\s*)"
+_CPP_DTOR_RE = re.compile(rf"(?P<qual>{_CPP_QUAL_PREFIX}*)~(?P<dtor>[A-Za-z_][A-Za-z0-9_]*)\Z")
+_CPP_IDENT_RE = re.compile(rf"(?P<qual>{_CPP_QUAL_PREFIX}*)(?P<ident>[A-Za-z_][A-Za-z0-9_]*)\Z")
+_CPP_OPERATOR_KW_RE = re.compile(rf"(?P<qual>{_CPP_QUAL_PREFIX}*)operator\b")
+_CPP_OP_TRAILING_QUAL_RE = re.compile(r"^(?:const|volatile|override|final|noexcept)\b")
+
+
+def _strip_c_comments(text: str) -> str:
+    """Replace ``/* ... */`` and ``// ...`` comments with spaces outside string literals."""
+    if "/*" not in text and "//" not in text:
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "'"):
+            quote = ch
+            j = i + 1
+            while j < n:
+                if text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == quote:
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            if nl < 0:
+                out.append(" ")
+                break
+            out.append("\n")
+            i = nl + 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            if end < 0:
+                out.append(" ")
+                break
+            out.append(" ")
+            i = end + 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _skip_balanced(text: str, pos: int, open_ch: str, close_ch: str) -> int:
+    """Return the index immediately after the matching ``close_ch``, or ``-1``."""
+    depth = 0
+    i = pos
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
+
+
+def _normalize_cpp_qual(qual: str) -> str:
+    return re.sub(r"\s*::\s*", "::", qual.strip())
+
+
+def _match_cpp_operator_token(text: str, pos: int) -> tuple[str, int] | None:
+    """Match a C++ overloadable operator symbol at *pos* in *text*."""
+    n = len(text)
+    while pos < n and text[pos].isspace():
+        pos += 1
+    for tok in _CPP_OPERATOR_TOKENS:
+        if text.startswith(tok, pos):
+            end = pos + len(tok)
+            if tok in ("new", "delete") and end < n and (text[end].isalnum() or text[end] == "_"):
+                continue
+            return tok, end
+    return None
+
+
+def _validate_cpp_trailing_suffix(suffix: str) -> bool:
+    """Return True if *suffix* is a valid C++ post-parameter function qualifier/initializer list."""
+    i = 0
+    n = len(suffix)
+    while i < n:
+        while i < n and suffix[i].isspace():
+            i += 1
+        if i >= n:
+            return True
+        if suffix[i] == ":" and (i + 1 >= n or suffix[i + 1] != ":"):
+            # Constructor member initializer list: `: base(x), field(y)`
+            return bool(suffix[i + 1 :].strip())
+        if suffix.startswith("->", i):
+            # Trailing return type: `-> RetType`
+            rest = suffix[i + 2 :].strip()
+            return bool(rest) and "=" not in rest
+        if suffix.startswith("&&", i):
+            i += 2
+            continue
+        if suffix[i] == "&":
+            i += 1
+            continue
+        m = _CPP_OP_TRAILING_QUAL_RE.match(suffix[i:])
+        if m is not None:
+            word = m.group(0)
+            i += len(word)
+            if word == "noexcept":
+                j = i
+                while j < n and suffix[j].isspace():
+                    j += 1
+                if j < n and suffix[j] == "(":
+                    end = _skip_balanced(suffix, j, "(", ")")
+                    if end < 0:
+                        return False
+                    i = end
+            continue
+        if suffix.startswith("throw", i) and (
+            i + 5 >= n or not (suffix[i + 5].isalnum() or suffix[i + 5] == "_")
+        ):
+            j = i + 5
+            while j < n and suffix[j].isspace():
+                j += 1
+            if j < n and suffix[j] == "(":
+                end = _skip_balanced(suffix, j, "(", ")")
+                if end < 0:
+                    return False
+                i = end
+                continue
+            return False
+        if suffix.startswith("__attribute__", i) or suffix.startswith("__attribute", i):
+            j = suffix.find("(", i)
+            if j < 0:
+                return False
+            end = _skip_balanced(suffix, j, "(", ")")
+            if end < 0:
+                return False
+            i = end
+            continue
+        return False
+    return True
+
+
+def _cpp_function_header(header: str) -> tuple[str, str] | None:
+    """Extract ``(name, normalized_signature)`` for a C++ function/method definition header.
+
+    Supports qualified methods (``Class::method``), constructors, destructors
+    (``Class::~Class``), overloaded and conversion operators (``Class::operator=``,
+    ``Class::operator()``, ``operator==``), ``const``/``noexcept``/``override``
+    qualifiers, constructor member initializer lists, template return types, and
+    reference/pointer return types.
+    """
+    cleaned = _strip_c_comments(header).strip()
+    if not cleaned or ";" in cleaned or "#" in cleaned:
+        return None
+    raw_sig = " ".join(cleaned.split())
+
+    idx = 0
+    n = len(cleaned)
+    # Strip optional leading `template <...>` clauses.
+    while cleaned.startswith("template", idx) and (
+        idx + 8 < n and not (cleaned[idx + 8].isalnum() or cleaned[idx + 8] == "_")
+    ):
+        j = idx + 8
+        while j < n and cleaned[j].isspace():
+            j += 1
+        if j >= n or cleaned[j] != "<":
+            return None
+        end = _skip_balanced(cleaned, j, "<", ">")
+        if end < 0:
+            return None
+        idx = end
+        while idx < n and cleaned[idx].isspace():
+            idx += 1
+
+    # Strip optional leading `extern "C"` linkage specifier on a single function.
+    if cleaned.startswith("extern", idx):
+        m_ext = re.match(r'extern\s+"[^"]+"\s+', cleaned[idx:])
+        if m_ext is not None:
+            idx += m_ext.end()
+
+    s = cleaned[idx:]
+    sn = len(s)
+    # Locate the parameter list `(...)`, skipping `operator()`, attributes, and `<...>`.
+    lp = -1
+    i = 0
+    while i < sn:
+        ch = s[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < sn:
+                if s[i] == "\\" and i + 1 < sn:
+                    i += 2
+                    continue
+                if s[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if (
+            ch == "o"
+            and s.startswith("operator", i)
+            and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] == "_"))
+            and (i + 8 >= sn or not (s[i + 8].isalnum() or s[i + 8] == "_"))
+        ):
+            op_match = _match_cpp_operator_token(s, i + 8)
+            if op_match is not None:
+                i = op_match[1]
+                continue
+            i += 8
+            continue
+        if (s.startswith("__attribute__", i) or s.startswith("__declspec", i)) and (
+            i == 0 or not (s[i - 1].isalnum() or s[i - 1] == "_")
+        ):
+            j = s.find("(", i)
+            if j >= 0:
+                end = _skip_balanced(s, j, "(", ")")
+                if end < 0:
+                    return None
+                i = end
+                continue
+        if ch == "<":
+            end = _skip_balanced(s, i, "<", ">")
+            if end > 0:
+                i = end
+                continue
+        if ch == "(":
+            lp = i
+            break
+        i += 1
+    if lp <= 0:
+        return None
+    rp = _skip_balanced(s, lp, "(", ")")
+    if rp < 0:
+        return None
+    if not _validate_cpp_trailing_suffix(s[rp:]):
+        return None
+
+    before = s[:lp].rstrip()
+    if not before or "}" in before:
+        return None
+
+    # 1. Check for `operator` (overloaded or conversion operator) at the end of `before`.
+    op_matches = list(_CPP_OPERATOR_KW_RE.finditer(before))
+    if op_matches:
+        last_op = op_matches[-1]
+        qual = _normalize_cpp_qual(last_op.group("qual") or "")
+        op_rest = before[last_op.end() :].strip()
+        if not op_rest:
+            return None
+        tok_match = _match_cpp_operator_token(op_rest, 0)
+        if tok_match is not None and tok_match[1] == len(op_rest):
+            tok = tok_match[0]
+            ret_part = before[: last_op.start()].strip()
+            if not ret_part or "=" in ret_part:
+                return None
+            if ret_part.split()[0] in _CPP_FORBIDDEN_RET_HEADS:
+                return None
+            sep = " " if tok in ("new", "delete", "new[]", "delete[]") else ""
+            return f"{qual}operator{sep}{tok}", raw_sig
+        # Conversion operator (e.g. `Foo::operator bool` or `operator const char*`).
+        conv_type = " ".join(op_rest.split())
+        if "=" in conv_type or not conv_type:
+            return None
+        return f"{qual}operator {conv_type}", raw_sig
+
+    # 2. Check for destructor: `[Class::]~Class`.
+    dtor_match = _CPP_DTOR_RE.search(before)
+    if dtor_match is not None:
+        start = dtor_match.start()
+        if start == 0 or not (before[start - 1].isalnum() or before[start - 1] == "_"):
+            ret_part = before[:start].strip()
+            if "=" in ret_part:
+                return None
+            qual = _normalize_cpp_qual(dtor_match.group("qual") or "")
+            return f"{qual}~{dtor_match.group('dtor')}", raw_sig
+
+    # 3. Qualified or unqualified identifier: `[ns::][Class::]method` or `Class::Class`.
+    ident_match = _CPP_IDENT_RE.search(before)
+    if ident_match is None:
+        return None
+    start = ident_match.start()
+    if start > 0 and (before[start - 1].isalnum() or before[start - 1] == "_"):
+        return None
+    ident = ident_match.group("ident")
+    if ident in _CPP_NON_FUNC_KEYWORDS:
+        return None
+    qual = _normalize_cpp_qual(ident_match.group("qual") or "")
+    name = f"{qual}{ident}"
+    ret_part = before[:start].strip()
+
+    # Detect constructors (`Class::Class` or `ns::Class::Class`).
+    is_ctor = False
+    if qual:
+        last_scope = qual.rstrip(":").rsplit("::", 1)[-1]
+        base_scope = last_scope.split("<", 1)[0].strip()
+        if base_scope == ident:
+            is_ctor = True
+
+    if not is_ctor:
+        if not ret_part or "=" in ret_part:
+            return None
+        first_tok = ret_part.split()[0]
+        if first_tok in _CPP_FORBIDDEN_RET_HEADS:
+            return None
+    elif "=" in ret_part:
+        return None
+
+    return name, raw_sig
+
+
+def _extract_cpp_header_at(src: bytes, pos: int) -> tuple[str, str] | None:
+    """Scan from *pos* in *src* for a C++ function definition header up to its body ``{``."""
+    n = len(src)
+    i = pos
+    paren_depth = 0
+    seen_rparen = False
+    in_init_list = False
+    brace_pos = -1
+    while i < n:
+        b = src[i]
+        if b in (ord('"'), ord("'")):
+            quote = b
+            i += 1
+            while i < n:
+                if src[i] == ord("\\") and i + 1 < n:
+                    i += 2
+                    continue
+                if src[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if b == ord("/") and i + 1 < n:
+            if src[i + 1] == ord("/"):
+                nl = src.find(b"\n", i + 2)
+                i = n if nl < 0 else nl + 1
+                continue
+            if src[i + 1] == ord("*"):
+                end = src.find(b"*/", i + 2)
+                if end < 0:
+                    return None
+                i = end + 2
+                continue
+        if b == ord("("):
+            paren_depth += 1
+        elif b == ord(")"):
+            if paren_depth > 0:
+                paren_depth -= 1
+                if paren_depth == 0:
+                    seen_rparen = True
+        elif paren_depth == 0:
+            if b == ord(";") or b == ord("}"):
+                return None
+            if b == ord(":") and seen_rparen:
+                if i + 1 < n and src[i + 1] == ord(":"):
+                    i += 2
+                    continue
+                in_init_list = True
+            elif b == ord("{"):
+                # In a constructor member initializer list, handle brace-init `field{val}`.
+                if in_init_list:
+                    j = i - 1
+                    while j > pos and src[j] in (32, 9, 10, 13):
+                        j -= 1
+                    if j >= pos and (
+                        (65 <= src[j] <= 90)
+                        or (97 <= src[j] <= 122)
+                        or (48 <= src[j] <= 57)
+                        or src[j] in (ord("_"), ord(">"))
+                    ):
+                        # Skip balanced `{...}` of brace-initialized member.
+                        b_depth = 1
+                        k = i + 1
+                        while k < n and b_depth > 0:
+                            if src[k] == ord("{"):
+                                b_depth += 1
+                            elif src[k] == ord("}"):
+                                b_depth -= 1
+                            k += 1
+                        if b_depth == 0:
+                            # If followed by `,` or another member init, keep scanning.
+                            m = k
+                            while m < n and src[m] in (32, 9, 10, 13):
+                                m += 1
+                            if m < n and src[m] in (ord(","), ord("{")):
+                                i = k
+                                continue
+                brace_pos = i
+                break
+        i += 1
+    if brace_pos < 0:
+        return None
+    # Reject single-line ambiguous trailing declarations (`void f() {} int g;`).
+    line_end = src.find(b"\n", pos)
+    if line_end < 0:
+        line_end = n
+    if brace_pos < line_end:
+        # Walk balanced braces on the same line to check if anything follows the body `}`.
+        depth = 0
+        k = brace_pos
+        close_pos = -1
+        while k < line_end:
+            ch = src[k]
+            if ch == ord("{"):
+                depth += 1
+            elif ch == ord("}"):
+                depth -= 1
+                if depth == 0:
+                    close_pos = k
+                    break
+            k += 1
+        if close_pos >= 0:
+            trailing = _strip_c_comments(
+                src[close_pos + 1 : line_end].decode("utf-8", errors="surrogateescape")
+            ).strip()
+            if trailing:
+                return None
+    header = src[pos:brace_pos].decode("utf-8", errors="surrogateescape")
+    return _cpp_function_header(header)
+
+
 def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] | None:
     """Fast path for default C files whose ADDRESS: anchors all precede function definitions.
 
@@ -502,6 +1012,8 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     directive, or possible comment/string/brace nesting so the caller falls
     back to the full AST path.
     """
+    if "SYMBOL:" in source:
+        return None
     n = len(source)
     has_block_comment = "/*" in source
     anchors_raw: list[tuple[str, int, int, int]] = []
@@ -712,31 +1224,44 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 simple = _simple_c_function_header(header)
                 if simple is not None:
                     name, sig = simple
+                elif "::" in header or "operator" in header:
+                    cpp = _cpp_function_header(header)
+                    if cpp is None:
+                        return None
+                    name, sig = cpp
                 else:
                     masked_header = mask_msvc_syntax(header)
                     tree, parsed_bytes = parse_c_source(masked_header + "{}")
                     root = tree.root_node
                     if root.has_error or root.named_child_count != 1:
-                        return None
-                    fn = root.named_children[0]
-                    if fn.type != "function_definition":
-                        return None
-                    declarator = fn.child_by_field_name("declarator")
-                    body_node = fn.child_by_field_name("body")
-                    if declarator is None or body_node is None:
-                        return None
-                    raw_header = (
-                        parsed_bytes
-                        if masked_header is header
-                        else header.encode("utf-8", errors="surrogateescape")
-                    )
-                    name = _find_function_name_in_node(declarator, raw_header)
-                    if not name:
-                        return None
-                    sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
-                        "utf-8", errors="surrogateescape"
-                    )
-                    sig = " ".join(sig_text.split())
+                        cpp = _cpp_function_header(header)
+                        if cpp is None:
+                            return None
+                        name, sig = cpp
+                    else:
+                        fn = root.named_children[0]
+                        if fn.type != "function_definition":
+                            cpp = _cpp_function_header(header)
+                            if cpp is None:
+                                return None
+                            name, sig = cpp
+                        else:
+                            declarator = fn.child_by_field_name("declarator")
+                            body_node = fn.child_by_field_name("body")
+                            if declarator is None or body_node is None:
+                                return None
+                            raw_header = (
+                                parsed_bytes
+                                if masked_header is header
+                                else header.encode("utf-8", errors="surrogateescape")
+                            )
+                            name = _find_function_name_in_node(declarator, raw_header)
+                            if not name:
+                                return None
+                            sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
+                                "utf-8", errors="surrogateescape"
+                            )
+                            sig = " ".join(sig_text.split())
                 kind = "FUNCTION"
             decl_cache[target_line] = (name, kind, sig)
         out.append(AddressAnchor(module, va, line, target_line, name, kind, sig))
@@ -747,8 +1272,92 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     return out
 
 
+def _extract_symbol_overrides(
+    src: bytes,
+    comments: list[tuple[int, int]],
+    resolved: list[tuple[str, int, int, int, int, int]],
+) -> list[str]:
+    """Bind optional full-line ``SYMBOL: <name>`` comments adjacent to ``ADDRESS:`` anchors."""
+    if b"SYMBOL:" not in src:
+        return [""] * len(resolved)
+    symbols = [""] * len(resolved)
+    num_comments = len(comments)
+    by_target: dict[int, list[int]] = {}
+    for idx, item in enumerate(resolved):
+        by_target.setdefault(item[3], []).append(idx)
+
+    for group in by_target.values():
+        first_cidx = resolved[group[0]][5]
+        last_cidx = resolved[group[-1]][5]
+        decl_pos = resolved[group[0]][4]
+
+        block_start = first_cidx
+        while block_start > 0:
+            prev_end = comments[block_start - 1][1]
+            cur_start = comments[block_start][0]
+            if src[prev_end:cur_start].strip():
+                break
+            block_start -= 1
+
+        block_end = last_cidx
+        while block_end + 1 < num_comments:
+            nxt_start, nxt_end = comments[block_end + 1]
+            if nxt_end > decl_pos:
+                break
+            if src[comments[block_end][1] : nxt_start].strip():
+                break
+            block_end += 1
+
+        sym_comments: list[tuple[int, str]] = []
+        for cidx in range(block_start, block_end + 1):
+            c_start, c_end = comments[cidx]
+            if src.find(b"SYMBOL:", c_start, c_end) < 0:
+                continue
+            comment = src[c_start:c_end].decode("utf-8", errors="surrogateescape")
+            if comment.startswith("//"):
+                comment = comment.removesuffix("\r")
+            body = comment_body(comment)
+            if not body.startswith("SYMBOL:"):
+                continue
+            line_start = src.rfind(b"\n", 0, c_start) + 1
+            line_end = src.find(b"\n", c_end)
+            line_end = len(src) if line_end < 0 else line_end
+            match = _SYMBOL_COMMENT_RE.fullmatch(body)
+            if (
+                match is None
+                or "\n" in comment
+                or "\r" in comment
+                or src[line_start:c_start].strip()
+                or src[c_end:line_end].strip()
+            ):
+                sym_line = src.count(b"\n", 0, c_start) + 1
+                raise ValueError(f"line {sym_line}: expected a full-line SYMBOL: <name> comment")
+            sym_comments.append((cidx, match["symbol"]))
+
+        if not sym_comments:
+            continue
+
+        # Pair each anchor with any SYMBOL: comment immediately following it before the next anchor.
+        for g_pos, r_idx in enumerate(group):
+            c_cur = resolved[r_idx][5]
+            c_next = resolved[group[g_pos + 1]][5] if g_pos + 1 < len(group) else block_end + 1
+            following_syms = [s for sc, s in sym_comments if c_cur < sc < c_next]
+            if following_syms:
+                symbols[r_idx] = following_syms[-1]
+
+        # If a single SYMBOL: appears in the comment block (e.g. before the first ADDRESS:
+        # or after a stack of ADDRESS: comments), apply it to any anchor without its own.
+        if len(sym_comments) == 1:
+            shared_sym = sym_comments[0][1]
+            for r_idx in group:
+                if not symbols[r_idx]:
+                    symbols[r_idx] = shared_sym
+
+    return symbols
+
+
 def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[AddressAnchor]:
-    """Bind full-line ADDRESS comments to exactly the next C declaration.
+    """Bind full-line ADDRESS comments to exactly the next C/C++ declaration.
 
     Stacked addresses can identify one declaration in several targets. Comments
     and blank lines are skipped; intervening code, directives, ambiguous multiple
@@ -827,11 +1436,11 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             result.append(AddressAnchor(module, va, line, following + 1, name, kind, prototype))
         return result
 
-    # C path: scan forward in src from each anchor's end_byte, skipping
+    # C/C++ path: scan forward in src from each anchor's end_byte, skipping
     # subsequent comment spans without copying or splitting the entire file.
     src_len = len(src)
     num_comments = len(comments)
-    resolved: list[tuple[str, int, int, int, int]] = []
+    resolved: list[tuple[str, int, int, int, int, int]] = []
     for module, va, line, end_byte, comment_idx in pending:
         # Advance past the anchor's own line.
         nl = src.find(b"\n", end_byte)
@@ -866,7 +1475,7 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
                 break
         if found_line is None:
             raise ValueError(f"line {line}: address must precede exactly one declaration")
-        resolved.append((module, va, line, found_line, pos))
+        resolved.append((module, va, line, found_line, pos, comment_idx))
 
     if (
         fn_nodes is not None
@@ -879,12 +1488,38 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         )
     else:
         declarations = _function_declarations(source)
+
+    # C++ fallback: tree-sitter-c cannot parse qualified C++ methods (`Class::method`),
+    # destructors (`Class::~Class`), constructors with initializer lists, operators,
+    # or reference return types cleanly. When a line is missing from C declarations
+    # or the C AST had parse errors on it, try the C++ function header parser.
+    has_parse_error = tree is not None and tree.root_node.has_error
+    cpp_checked: set[int] = set()
+    for _module, _va, _line, found_line, pos, _cidx in resolved:
+        if found_line in cpp_checked:
+            continue
+        cpp_checked.add(found_line)
+        existing_decls = declarations.get(found_line)
+        if existing_decls is None or (
+            has_parse_error and len(existing_decls) == 1 and existing_decls[0][1] == "FUNCTION"
+        ):
+            cpp = _extract_cpp_header_at(src, pos)
+            if cpp is not None:
+                cpp_name, cpp_sig = cpp
+                if existing_decls is None or (
+                    "::" in cpp_name
+                    or "operator" in cpp_name
+                    or "~" in cpp_name
+                    or cpp_name != existing_decls[0][0]
+                ):
+                    declarations[found_line] = [(cpp_name, "FUNCTION", cpp_sig)]
+
     # Most anchored C files contain only function definitions; avoid the extra
     # variable-tree parse/walk unless an anchored line is not a function or may
     # hold another top-level item: a ';' or '}' on it (`int x; int f() {}`,
     # `int f() {} int g_x;`). A line ending in the function's opening '{' cannot.
     need_vars = False
-    for _module, _va, _line, found_line, pos in resolved:
+    for _module, _va, _line, found_line, pos, _cidx in resolved:
         if found_line not in declarations:
             need_vars = True
             break
@@ -897,9 +1532,13 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
     if need_vars:
         _add_variable_declarations(source, declarations)
 
-    for module, va, line, found_line, _pos in resolved:
+    symbol_overrides = _extract_symbol_overrides(src, comments, resolved)
+
+    for (module, va, line, found_line, _pos, _cidx), sym in zip(
+        resolved, symbol_overrides, strict=True
+    ):
         name, kind, prototype = _single_declaration(declarations, line, found_line)
-        result.append(AddressAnchor(module, va, line, found_line, name, kind, prototype))
+        result.append(AddressAnchor(module, va, line, found_line, name, kind, prototype, sym))
     return result
 
 
@@ -941,6 +1580,34 @@ def comment_body(comment: str) -> str:
     return comment[2:].strip()
 
 
+def _is_paired_symbol_comment(src: bytes, all_comments: list[Any], idx: int) -> bool:
+    """Return True if ``all_comments[idx]`` is in the same contiguous comment block as an ADDRESS: comment."""
+    j = idx - 1
+    while j >= 0:
+        if src[all_comments[j].end_byte : all_comments[j + 1].start_byte].strip():
+            break
+        if src.find(b"ADDRESS:", all_comments[j].start_byte, all_comments[j].end_byte) >= 0:
+            text = src[all_comments[j].start_byte : all_comments[j].end_byte].decode(
+                "utf-8", errors="surrogateescape"
+            )
+            if comment_body(text).startswith("ADDRESS:"):
+                return True
+        j -= 1
+    j = idx + 1
+    total = len(all_comments)
+    while j < total:
+        if src[all_comments[j - 1].end_byte : all_comments[j].start_byte].strip():
+            break
+        if src.find(b"ADDRESS:", all_comments[j].start_byte, all_comments[j].end_byte) >= 0:
+            text = src[all_comments[j].start_byte : all_comments[j].end_byte].decode(
+                "utf-8", errors="surrogateescape"
+            )
+            if comment_body(text).startswith("ADDRESS:"):
+                return True
+        j += 1
+    return False
+
+
 def metadata_comments(
     source: str, *, syntax: AddressCommentFormat | None = None
 ) -> list[tuple[int, str]]:
@@ -979,7 +1646,8 @@ def metadata_comments(
     if parse_input is not source and tree.root_node.has_error:
         tree, src = parse_c_source(source)
     found = []
-    for node in comment_nodes(tree):
+    all_comments = comment_nodes(tree)
+    for idx, node in enumerate(all_comments):
         parent = node.parent
         # A tuple constant, not a set literal: this predicate runs once per
         # ancestor of every comment, and a fresh set per step is pure overhead.
@@ -994,6 +1662,8 @@ def metadata_comments(
         body = text[2:-2].strip() if text.startswith("/*") else text[2:].strip()
         key, separator, _value = body.partition(":")
         if separator and key in _RESERVED_METADATA_KEYS:
+            if key == "SYMBOL" and _is_paired_symbol_comment(src, all_comments, idx):
+                continue
             found.append((node.start_point[0] + 1, key))
     store_source_value("metadata_comment_memo", source, tuple(found))
     return found

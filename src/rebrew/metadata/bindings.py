@@ -2468,8 +2468,11 @@ def source_bindings(
                 continue
             if not existing.name:
                 existing.name = anchor.name
-            if not is_data and not existing.symbol:
-                existing.symbol = derive_c_symbol(anchor.name, anchor.prototype)
+            if not is_data:
+                if anchor.symbol:
+                    existing.symbol = anchor.symbol
+                elif not existing.symbol:
+                    existing.symbol = derive_c_symbol(anchor.name, anchor.prototype)
             existing.line = anchor.line
             existing.prototype = anchor.prototype
             continue
@@ -2477,7 +2480,9 @@ def source_bindings(
             va=anchor.va,
             module=stored_module,
             name=anchor.name,
-            symbol="" if is_data else derive_c_symbol(anchor.name, anchor.prototype),
+            symbol=""
+            if is_data
+            else (anchor.symbol or derive_c_symbol(anchor.name, anchor.prototype)),
             kind=anchor.kind,
             line=anchor.line,
             prototype=anchor.prototype,
