@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Increase the bounded unshare overlay for Wine prefix initialization so MSVC can link without running out of space. Wibo keeps its existing limit.
+
 - **Perf:** Waves 14–15 full-stack optimizations across remaining subsystems (`5a741510..a73ad858`): zero-utils/zero-msgspec `rebrew build driver cl` on `guild-rebrew` `REBREW_RUNNER=wibo` (398 ms -> 107 ms wall, 94 modules / 3 `rebrew` modules, `has_typer=False`, `has_rich=False`) and 8x faster cold `load_config` (124 ms -> 15.4 ms); 11–18x faster `SqliteStore.digest()` / `provisioned_documents_named()` via 64-byte SQLite header-cookie cache; 5.5x faster `load_binsync_state` and 3x `remote_sync_records`; 2.7–7.4x faster HTML report generation (-49% peak RAM on 19.4k functions); 52x `ops.checked_cflags`, 2.5x `parse_request`, and 1.9x `ops` metrics; 6.9x `library.match_bytes`, 6.4x `review_organization`, 4.2x `infer_module`, and 3.5x `collect_library_annotations`; 1.77x parallel `run_doctor`, 2.0x `find_orphans`, 1.76x `security_scan`, and 1.73x `recommend`; 8.8x `reloc_diff.pair_operands`, 8x `symbol_addrs.format_csv`, and 2.3x `smart_reloc_compare`; 10x `dead_casts._rewrite`, 4.1x `discover._code_limit_for`, O((F+R) log R) `_coff_references`, 5.4x `merge._layout_one`, 3.5x `inline_named_strings`, and 3.4x fewer Ghidra struct RPCs via stable Kahn topological sort.
 
 ## [6.154.0] - 2026-12-13
