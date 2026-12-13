@@ -5607,3 +5607,32 @@ def clamped_nonneg_int(value: Any, *, base: int = 10) -> int:
     """
     parsed = try_parse_int(value, base=base)
     return parsed if parsed is not None and parsed >= 0 else 0
+
+
+def clamp_finite_float(value: Any, hi: float, *, inf_hi: bool) -> float:
+    """*value* confined to ``[0.0, hi]``; unusable values read as ``0.0``.
+
+    ``bool`` is unusable. Comparison precedes ``isfinite``/``float``
+    conversion so a huge int caps at *hi* instead of raising
+    ``OverflowError``; NaN reads as 0.0 either way. With *inf_hi* a
+    ``+inf`` caps at *hi* through that comparison; without it ``+inf``
+    is rejected by the ``isfinite`` check first (the verify-cache
+    percent contract).
+    """
+    if isinstance(value, bool):
+        return 0.0
+    if not inf_hi and isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    try:
+        if value <= 0:
+            return 0.0
+        if value >= hi:
+            return float(hi)
+    except OverflowError, TypeError:
+        return 0.0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0.0
+    try:
+        return float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0

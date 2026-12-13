@@ -38,6 +38,7 @@ lazy from rebrew.matcher.mutator import (
 lazy from rebrew.matcher.scoring import score_candidate
 lazy from rebrew.utils import (
     atomic_write_text,
+    clamp_finite_float,
     file_lock,
     filename_component,
     floor_places,
@@ -183,21 +184,7 @@ def _clamp_probability(value: float) -> float:
     non-finite values read as unmeasured (``0.0``), and ``bool`` is not a
     probability — mirroring ``verify.cache._clamp_percent``.
     """
-    if isinstance(value, bool):
-        return 0.0
-    try:
-        if value <= 0:
-            return 0.0
-        if value >= 1:
-            return 1.0
-    except OverflowError, TypeError:
-        return 0.0
-    if isinstance(value, float) and not math.isfinite(value):
-        return 0.0
-    try:
-        return float(value)
-    except OverflowError, TypeError, ValueError:
-        return 0.0
+    return clamp_finite_float(value, 1.0, inf_hi=True)
 
 
 #: Stagnation restart: after half the stagnation budget without improvement,

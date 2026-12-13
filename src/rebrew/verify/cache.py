@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
 lazy import logging
-lazy import math
 lazy import os
 lazy import tomllib
 lazy import unicodedata
@@ -33,6 +32,7 @@ lazy import rtoml
 
 lazy from rebrew.utils import (
     atomic_write_text,
+    clamp_finite_float,
     clone_plain,
     file_lock,
     is_racy_stat,
@@ -267,18 +267,7 @@ def _clamp_percent(value: float) -> float:
     cache clamps to ``100.0`` instead of raising ``OverflowError``; ``bool``
     is not a percent (``True`` read as 1%).
     """
-    if isinstance(value, bool):
-        return 0.0
-    if isinstance(value, float) and not math.isfinite(value):
-        return 0.0
-    try:
-        if value <= 0:
-            return 0.0
-        if value >= 100:
-            return 100.0
-    except OverflowError, TypeError:
-        return 0.0
-    return float(value)
+    return clamp_finite_float(value, 100.0, inf_hi=False)
 
 
 def _cached_percent(value: Any) -> float | None:
