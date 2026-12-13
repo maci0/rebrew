@@ -217,6 +217,7 @@ def index_library(path: Path) -> Index:
     """Index every code symbol in *path* by name -> [(object, body, relocs)]."""
     index: Index = {}
     aliases: list[tuple[str, str, str]] = []
+    members = None
     try:
         members = parse_archive(str(path))
         # The generator holds fd+mmap; close it on the error path below
@@ -249,7 +250,7 @@ def index_library(path: Path) -> Index:
                 break
             aliases = pending
     except Exception as exc:  # bad archive / unparsable member
-        _close = getattr(members, "close", None)
+        _close = getattr(members, "close", None) if members is not None else None
         if _close is not None:
             _close()
         error_exit(f"cannot index {path}: {exc}", code=EXIT_ERROR)

@@ -82,7 +82,7 @@ def _run_pdbutil(args: list[str], pdb: Path, *, runner: Callable[..., Any] | Non
 
 
 _COMPILE3_TAG = "S_COMPILE3"
-_COMPILE3_END_RE = re.compile(r"^[^\S\n]*+(?:\d++[ \t]*+\|[ \t]*+)?S_", re.M)
+_COMPILE3_END_RE = re.compile(r"^[^\S\n]*+(?:\d++[ \t]*+\|[ \t]*+)?S_", re.MULTILINE)
 _FRONTEND_RE = re.compile(r"frontend\s*=\s*([^\n,]+)")
 _BACKEND_RE = re.compile(r"backend\s*=\s*([^\n,]+)")
 _FLAGS_RE = re.compile(r"flags\s*=\s*([^\n,]+)")
@@ -112,7 +112,7 @@ def parse_compile3(text: str) -> tuple[str, str, list[str]]:
 
 
 _RECORD_HEADER_RE = re.compile(
-    r"^[ \t]*+(?:\d++[ \t]*+\|[ \t]*+)?(S_[A-Z0-9_]++) \[size = \d++\]", re.M
+    r"^[ \t]*+(?:\d++[ \t]*+\|[ \t]*+)?(S_[A-Z0-9_]++) \[size = \d++\]", re.MULTILINE
 )
 _PROC_KINDS = frozenset({"S_GPROC32", "S_LPROC32", "S_GPROC32_ID", "S_LPROC32_ID"})
 _INLINE_NAME_RE = re.compile(r"(?<![^\S\n])[^\S\n]++`([^`]++)`")

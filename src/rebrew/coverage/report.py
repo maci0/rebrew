@@ -222,7 +222,7 @@ def _scrub_html_context(value: Any) -> Any:
 
 #: CSS comments in the report template, stripped because the stylesheet is
 #: inlined in every page head (721 B raw / 422 B gzip at last measurement).
-_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 #: Selector prefixes only a paged table page can match, dropped from
 #: ``graph.html`` by :func:`_stylesheet`'s ``graph_only`` path (~1.3 KB raw,

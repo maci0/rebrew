@@ -4112,7 +4112,7 @@ class TestCiPins:
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
-            re.S,
+            re.DOTALL,
         )
         assert recipe is not None, "build-repro target not found"
         body = recipe.group("body")
@@ -4166,7 +4166,7 @@ class TestCiPins:
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
-            re.S,
+            re.DOTALL,
         )
         assert recipe is not None, "build-repro target not found"
         body = recipe.group("body")
@@ -4191,7 +4191,7 @@ class TestCiPins:
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
-            re.S,
+            re.DOTALL,
         )
         assert recipe is not None, "build-repro target not found"
         body = recipe.group("body")
@@ -4219,7 +4219,7 @@ class TestCiPins:
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
-            re.S,
+            re.DOTALL,
         )
         assert recipe is not None, "build-repro target not found"
         body = recipe.group("body")
@@ -4241,7 +4241,7 @@ class TestCiPins:
         recipe = re.search(
             r"(?m)^build-repro:.*?^\t@set -eu; \\$(?P<body>.*?)(?=\n\n)",
             text,
-            re.S,
+            re.DOTALL,
         )
         assert recipe is not None, "build-repro target not found"
         body = recipe.group("body")

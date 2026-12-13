@@ -686,6 +686,9 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
     """
     pattern = _anchor_pattern(syntax.regex)
     is_default = syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX
+    fn_nodes: list[Any] | None = None
+    has_top_compound = True
+    tree = None
     if syntax.style == "delphi":
         src = source.encode("utf-8", errors="surrogateescape")
         masked, comments, declarations = pascal_syntax(src)
@@ -712,8 +715,6 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         )
         masked = None
         declarations = None
-        fn_nodes: list[Any] | None = None
-        has_top_compound = True
         if is_default:
             comments, fn_nodes, has_top_compound = _top_level_comments_and_fns(tree)
             pending = _scan_anchor_comments(src, comments, pattern, is_default=True)
@@ -796,7 +797,12 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
             raise ValueError(f"line {line}: address must precede exactly one declaration")
         resolved.append((module, va, line, found_line, pos))
 
-    if fn_nodes is not None and not tree.root_node.has_error and not has_top_compound:
+    if (
+        fn_nodes is not None
+        and tree is not None
+        and not tree.root_node.has_error
+        and not has_top_compound
+    ):
         declarations = _declarations_from_fn_nodes(
             source, src, fn_nodes, {item[3] for item in resolved}
         )

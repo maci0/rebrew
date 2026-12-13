@@ -156,9 +156,9 @@ _GLUED_HEADING = re.compile(r"^### (" + "|".join(CHANGELOG_GROUPS) + r")- (.*)$"
 #: Direct-dep floor lines in pyproject; compiled once for the lock sweep.
 _DEP_FLOOR_RE = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)\s*>=\s*(?P<floor>[0-9][0-9A-Za-z._+]*)")
 #: ``uv.lock`` ``[[package]]`` fields; the license-table gate walks every block.
-_LOCK_NAME_RE = re.compile(r'^name = "(.*)"', re.M)
-_LOCK_VERSION_RE = re.compile(r'^version = "(.*)"', re.M)
-_LOCK_SOURCE_RE = re.compile(r"^source = (.*)$", re.M)
+_LOCK_NAME_RE = re.compile(r'^name = "(.*)"', re.MULTILINE)
+_LOCK_VERSION_RE = re.compile(r'^version = "(.*)"', re.MULTILINE)
+_LOCK_SOURCE_RE = re.compile(r"^source = (.*)$", re.MULTILINE)
 
 # Dev-only trees MANIFEST.in keeps out of the sdist: ``test_prunes_dev_trees``
 # checks the manifest text, ``test_built_sdist_omits_dev_trees_and_egg_info_residue``
@@ -227,9 +227,9 @@ def _expand_glued_heading(line: str) -> list[str]:
     return [f"### {match.group(1)}", f"- {match.group(2)}"]
 
 
-_RELEASE_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\](?: - |\s*$)", re.M)
-_SECTION_START = re.compile(r"^## \[", re.M)
-_GROUP_HEADING = re.compile(r"^### (.*)$", re.M)
+_RELEASE_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\](?: - |\s*$)", re.MULTILINE)
+_SECTION_START = re.compile(r"^## \[", re.MULTILINE)
+_GROUP_HEADING = re.compile(r"^### (.*)$", re.MULTILINE)
 
 
 def _changelog_sections(body: str) -> dict[str, str]:
@@ -415,12 +415,12 @@ class TestPackagingMetadata:
         """
         tags = {t.lstrip("v") for t in _merged_v_tags()}
         text = _changelog_text()
-        sections = set(re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.M))
+        sections = set(re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.MULTILINE))
         # Historical cuts whose tags were never pushed stay readable (and
         # honest) only while their section says so up front; a bare dated
         # heading with no tag reads as a release that exists.
         never_tagged = set(
-            re.findall(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n\n> Never tagged", text, flags=re.M)
+            re.findall(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n\n> Never tagged", text, flags=re.MULTILINE)
         )
         orphaned = sorted(sections - tags - never_tagged)
         assert orphaned == [], (
@@ -439,7 +439,7 @@ class TestPackagingMetadata:
         """
         text = _changelog_text()
         counts: dict[str, int] = {}
-        for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.M):
+        for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.MULTILINE):
             counts[match.group(1)] = counts.get(match.group(1), 0) + 1
         repeated = sorted(v for v, n in counts.items() if n > 1)
         assert repeated == [], f"CHANGELOG.md has more than one section for: {repeated}"
@@ -458,7 +458,9 @@ class TestPackagingMetadata:
         offenders = [
             m.group(1)
             for m in re.finditer(
-                r"^## \[(\d+\.\d+\.\d+)\][^\n]*$(.*?)(?=^## \[|\Z)", text, flags=re.M | re.S
+                r"^## \[(\d+\.\d+\.\d+)\][^\n]*$(.*?)(?=^## \[|\Z)",
+                text,
+                flags=re.MULTILINE | re.DOTALL,
             )
             if int(m.group(1).rsplit(".", 1)[1]) != 0 and "**Breaking:**" in m.group(2)
         ]
@@ -473,7 +475,7 @@ class TestPackagingMetadata:
         """
         text = _changelog_text()
         unreleased = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        heads = re.findall(r"^### (.*)$", unreleased, flags=re.M)
+        heads = re.findall(r"^### (.*)$", unreleased, flags=re.MULTILINE)
         bad = [h for h in heads if h not in CHANGELOG_GROUPS]
         bad += [f"repeated {h}" for h in set(heads) if heads.count(h) > 1]
         assert bad == [], bad
@@ -505,7 +507,7 @@ class TestPackagingMetadata:
         """
         text = _changelog_text()
         unreleased = text.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        opens = re.findall(r"^- (.*)$", unreleased, flags=re.M)
+        opens = re.findall(r"^- (.*)$", unreleased, flags=re.MULTILINE)
         assert len(opens) == len(set(opens)), sorted({o for o in opens if opens.count(o) > 1})
 
     def test_notes_added_after_the_tag_stay_unreleased(self) -> None:
@@ -532,7 +534,7 @@ class TestPackagingMetadata:
         }
         headings = [
             v
-            for v in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show_text, flags=re.M)
+            for v in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show_text, flags=re.MULTILINE)
             if v in tagged_versions
         ]
         tagged_sections = _changelog_sections(show_text)
@@ -666,7 +668,7 @@ class TestPackagingMetadata:
         tagged = re.search(
             r"^CACHE_SCHEMA_VERSION\s*=\s*(\d+)",
             _at_ref("src/rebrew/compiler/cache.py"),
-            flags=re.M,
+            flags=re.MULTILINE,
         )
         if tagged is None:
             pytest.skip(f"no CACHE_SCHEMA_VERSION at {last_tag}")
@@ -714,7 +716,7 @@ class TestPackagingMetadata:
         tagged = re.search(
             r'^DISPATCH_SCHEMA_SHA256\s*=\s*"([0-9a-f]{64})"',
             _at_ref("src/rebrew/ops/core.py"),
-            flags=re.M,
+            flags=re.MULTILINE,
         )
         if tagged is None:
             pytest.skip(f"no DISPATCH_SCHEMA_SHA256 at {last_tag}")

@@ -117,7 +117,7 @@ class TestC89IntroduceTempForCall:
         # The existing declaration is reused as-is: no BOOL redeclaration, and
         # the number of tmp declarations is unchanged.
         assert "BOOL tmp;" not in res
-        assert len(re.findall(r"^\s*(?:int|BOOL)\s+tmp;\s*$", res, re.M)) == 1, res
+        assert len(re.findall(r"^\s*(?:int|BOOL)\s+tmp;\s*$", res, re.MULTILINE)) == 1, res
         # The call still goes through the temp.
         assert "tmp = FuncA(a, b);" in res
         assert "result = tmp;" in res

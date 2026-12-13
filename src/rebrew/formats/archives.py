@@ -4,7 +4,7 @@ from __future__ import annotations
 
 lazy import mmap
 lazy import os
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
@@ -96,7 +96,7 @@ def _resolve_member_name(
         return decode_binary_name(long_bytes)
 
 
-def parse_archive(lib_path: str) -> Iterator[tuple[str, bytes]]:
+def parse_archive(lib_path: str) -> Generator[tuple[str, bytes]]:
     """Parse an ar archive (.lib / .a) and yield (member_name, obj_data).
 
     The ``!<arch>`` layout is shared by MSVC COFF .lib files and GNU/IDO

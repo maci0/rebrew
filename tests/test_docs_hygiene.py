@@ -40,12 +40,12 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_ROOT = ROOT / "src" / "rebrew"
 
 #: ``Externals (the only ... one may import): `a`, `b.sub`, and `c`.``
-_EXTERNALS_RE = re.compile(r"^Externals \(the only [^\n]*?\): (.+)$", re.M)
+_EXTERNALS_RE = re.compile(r"^Externals \(the only [^\n]*?\): (.+)$", re.MULTILINE)
 
 #: CLI reference heading: ``## `rebrew foo``` or ``### `rebrew foo bar```.
-_CLI_HEADING_RE = re.compile(r"^#{2,3} `rebrew ([^`]+)`\s*$", re.M)
+_CLI_HEADING_RE = re.compile(r"^#{2,3} `rebrew ([^`]+)`\s*$", re.MULTILINE)
 #: Option-table header row in a CLI.md command section.
-_CLI_OPTION_TABLE_RE = re.compile(r"^\| Argument or option \|.*$", re.M)
+_CLI_OPTION_TABLE_RE = re.compile(r"^\| Argument or option \|.*$", re.MULTILINE)
 #: Long-option tokens inside a documented table cell.
 _LONG_OPTION_RE = re.compile(r"--[a-z0-9-]+")
 #: Entry Points table row: command, surface count, purpose (one pass, not per cmd).
@@ -63,7 +63,7 @@ _MAKE_TARGET_DEF_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_.-]*):", re.MULTILINE)
 _MAKE_SIMPLE_DEF_RE = re.compile(r"^([a-z][a-z0-9-]*):", re.MULTILINE)
 _MAKE_TARGET_REF_RE = re.compile(r"make ([a-z][a-z0-9-]*)")
 _MAKE_HELP_LISTED_RE = re.compile(r"'\s+make ([a-z][a-z0-9-]*)")
-_PHONY_BLOCK_RE = re.compile(r"(?s)^\.PHONY:(.*?)(?=\n\n)", re.M)
+_PHONY_BLOCK_RE = re.compile(r"(?s)^\.PHONY:(.*?)(?=\n\n)", re.MULTILINE)
 #: Repo-relative path citations in rule files; ALL-CAPS runs mark placeholders.
 _REPO_PATH_REF_RE = re.compile(r"`([\w./-]+\.(?:md|py|toml|json|cmake))`")
 _PLACEHOLDER_CAPS_RE = re.compile(r"[A-Z]{2,}")
@@ -103,7 +103,7 @@ def _repo_text(path: Path) -> str:
 
 
 _LINT_CODE_RE = re.compile(r'\b\w+\.(?:warning|error)\(\s*[^,]+,\s*"([EW]\d{3})"')
-_LINT_DOC_CODE_RE = re.compile(r"^\| ([EW]\d{3}) \|", re.M)
+_LINT_DOC_CODE_RE = re.compile(r"^\| ([EW]\d{3}) \|", re.MULTILINE)
 _PROSE_AFTER_MAKE = frozenset(
     {"a", "an", "each", "it", "sure", "target", "targets", "that", "the", "this"}
 )
@@ -289,7 +289,7 @@ def test_every_cli_option_documented() -> None:
                 if name and not getattr(param, "opts", None):
                     pattern = arg_name_res.get(name)
                     if pattern is None:
-                        pattern = re.compile(rf"\b{re.escape(name)}\b", re.I)
+                        pattern = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
                         arg_name_res[name] = pattern
                     if not pattern.search(labels):
                         problems.append(f"{heading.group(1)}: argument {name} not documented")
@@ -545,7 +545,7 @@ def test_every_project_script_resolves() -> None:
     import importlib
 
     toml = _repo_text(ROOT / "pyproject.toml")
-    entries = re.findall(r'^(rebrew(?:-[\w-]+)?) = "rebrew\.([\w.]+):([\w]+)"$', toml, re.M)
+    entries = re.findall(r'^(rebrew(?:-[\w-]+)?) = "rebrew\.([\w.]+):([\w]+)"$', toml, re.MULTILINE)
     assert entries, "no [project.scripts] entries found"
     for script, mod_path, attr in entries:
         mod = importlib.import_module(f"rebrew.{mod_path}")
@@ -601,11 +601,11 @@ def test_option_help_survives_rich_markup() -> None:
 #: Status values defined by the ADR convention in ``docs/adr/README.md``. A record
 #: outside them has an unresolvable lifecycle state, worse than no record.
 _ADR_STATUS = r"(?:Accepted|Amended by|Superseded by)"
-_ADR_STATUS_LINE_RE = re.compile(rf"^- \*\*Status\*\*:.*{_ADR_STATUS}", re.M)
-_ADR_DATE_LINE_RE = re.compile(r"^- \*\*Date\*\*: *\d{4}-\d{2}", re.M)
-_ADR_HEADER_FIELD_RE = re.compile(r"^- \*\*([^*]+)\*\*:", re.M)
+_ADR_STATUS_LINE_RE = re.compile(rf"^- \*\*Status\*\*:.*{_ADR_STATUS}", re.MULTILINE)
+_ADR_DATE_LINE_RE = re.compile(r"^- \*\*Date\*\*: *\d{4}-\d{2}", re.MULTILINE)
+_ADR_HEADER_FIELD_RE = re.compile(r"^- \*\*([^*]+)\*\*:", re.MULTILINE)
 _ADR_LINK_RE = re.compile(r"\((\d{3}-[\w-]+\.md)\)")
-_ADR_INDEX_ROW_RE = re.compile(r"^\| (\d{3}) \|", re.M)
+_ADR_INDEX_ROW_RE = re.compile(r"^\| (\d{3}) \|", re.MULTILINE)
 _ADR_INDEX_CLAIM_RE = re.compile(r"\[(\d{3})\]\(")
 _ADR_RECORD_RE = re.compile(r"\[ADR-(\d{3})\]\(")
 
@@ -1226,7 +1226,7 @@ class TestStatusReferenceLines:
     classification table above it.
     """
 
-    _SECTION_RE = re.compile(r"^## (?P<title>\S+)$", re.M)
+    _SECTION_RE = re.compile(r"^## (?P<title>\S+)$", re.MULTILINE)
 
     def test_every_summary_status_is_documented(self) -> None:
         from rebrew.status_style import STATUS_SUMMARIES
@@ -1250,7 +1250,7 @@ class TestCellStateMarks:
     ``status_style.STATUS_HEX``.  Pin the hexes so the doc cannot drift back.
     """
 
-    _TABLE_RE = re.compile(r"^\| `(?P<state>\w+)` .*?\| (?P<mark>[^|]+) \|$", re.M)
+    _TABLE_RE = re.compile(r"^\| `(?P<state>\w+)` .*?\| (?P<mark>[^|]+) \|$", re.MULTILINE)
 
     def test_documented_marks_are_the_status_marks(self) -> None:
         from rebrew.status_style import STATUS_HEX

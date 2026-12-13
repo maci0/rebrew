@@ -590,6 +590,7 @@ def _load_cached_store_lint(path: Path, store: Any) -> tuple[list[str], list[str
 
 def _save_cached_store_lint(path: Path, store: Any, w031: list[str], w034: list[str]) -> None:
     """Best-effort atomic write of content-verified W031/W034 problems for large stores."""
+    cache_path: Path | None = None
     try:
         fp = store.fingerprint()
         if _store_total_bytes(fp) < _LINT_STORE_CACHE_MIN_BYTES:
@@ -612,7 +613,7 @@ def _save_cached_store_lint(path: Path, store: Any, w031: list[str], w034: list[
     except OSError as exc:
         # Best-effort cache: a failed write only costs the next lint its
         # re-derivation, but the failure must stay diagnosable.
-        log.debug("lint store cache write skipped for %s: %s", cache_path, exc)
+        log.debug("lint store cache write skipped for %s: %s", cache_path or path, exc)
 
 
 def _w034_problems_for_doc(doc: dict[str, Any]) -> list[str]:

@@ -44,8 +44,8 @@ MAKE_QUERY_TIMEOUT_S = 300.0
 _MAKE_EXPANSION_RE = re.compile(
     r"\$\(\s*(shell|info|warning|error|file|eval|abspath|realpath|patsubst|subst|wildcard|foreach|if|origin|flavor|value|words|word|wordlist|firstword|lastword|dir|notdir|suffix|basename|addsuffix|addprefix|join|sort|strip|findstring|filter|filter-out|call|define|undefine|override|export|unexport|vpath|functions|split|version)\b|\$\{\s*(shell|info|warning|error|file|eval|abspath|realpath|patsubst|subst|wildcard|foreach|if|origin|flavor|value|words|word|wordlist|firstword|lastword|dir|notdir|suffix|basename|addsuffix|addprefix|join|sort|strip|findstring|filter|filter-out|call|define|undefine|override|export|unexport|vpath|functions|split|version)\b|\$\(\$|\$\{\$"
 )
-_MAKE_INCLUDE_RE = re.compile(r"^\s*-?(?:s?include)\s+(.+)$", re.M)
-_MAKE_RECURSIVE_RE = re.compile(r"^\t[\t @-]*\+|\$\(MAKE\)|\$\{MAKE\}", re.M)
+_MAKE_INCLUDE_RE = re.compile(r"^\s*-?(?:s?include)\s+(.+)$", re.MULTILINE)
+_MAKE_RECURSIVE_RE = re.compile(r"^\t[\t @-]*\+|\$\(MAKE\)|\$\{MAKE\}", re.MULTILINE)
 
 #: Reaching this cap refuses the probe rather than leaving includes uninspected.
 _MAKE_INCLUDE_DEPTH_MAX = 32
@@ -75,11 +75,11 @@ _FLAG = re.compile(r"^/[A-Z]")
 # the end of its own line.
 _RECORDED = re.compile(
     r"Custom (?:flags|options): \S*?(\S+\.obj)_(?:FLAGS|OPTIONS) = (.*?)[^\S\n]*$",
-    re.M,
+    re.MULTILINE,
 )
 
 _COMPILER_RECORD_RE = re.compile(r'"([^"\n]*/CMakeCCompiler\.cmake)"')
-_COMPILER_ARG1_RE = re.compile(r'^set\(CMAKE_C_COMPILER_ARG1 "([^"\n]*)"\)', re.M)
+_COMPILER_ARG1_RE = re.compile(r'^set\(CMAKE_C_COMPILER_ARG1 "([^"\n]*)"\)', re.MULTILINE)
 _OBJ_IN_LINE = re.compile(r"(CMakeFiles/[^ ]*?\.obj)\b")
 
 #: The source CMake compiles: the path following ``-c``.  Taking a bare ``*.c``

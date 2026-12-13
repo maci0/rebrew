@@ -60,9 +60,9 @@ from pathlib import Path
 
 _PLAIN_VAR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RECIPE_PREFIX_RE = re.compile(r"^[@\-+]+")
-_WRAPPED_SH_RE = re.compile(r"^\s*(?:sh|bash)\s+-c\s+'(.*)'\s+--\s*$", flags=re.S)
+_WRAPPED_SH_RE = re.compile(r"^\s*(?:sh|bash)\s+-c\s+'(.*)'\s+--\s*$", flags=re.DOTALL)
 _BARE_SH_RE = re.compile(r"^\s*(?:sh|bash)\b")
-_GHA_EXPR_RE = re.compile(r"\$\{\{.*?\}\}", flags=re.S)
+_GHA_EXPR_RE = re.compile(r"\$\{\{.*?\}\}", flags=re.DOTALL)
 
 
 def _is_target_header(line: str) -> bool:

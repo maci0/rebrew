@@ -417,6 +417,12 @@ select = [
     "SIM210", "SIM211", "SIM212", "SIM220", "SIM221", "SIM222", "SIM223",
     "SIM300", "SIM401", "SIM905", "SIM910", "SIM911",
     "SLOT000", "SLOT001", "SLOT002",
+    # FURB167 (regex-flag-alias) joined (2026-12): tree-clean after
+    # autofixing re.I/re.M/re.S aliases to re.IGNORECASE/MULTILINE/DOTALL
+    # (67 sites, rename-only, verified with
+    # `ruff check --select FURB167 .` then a clean full run): a
+    # single-letter flag alias hides the pattern's intent at review.
+    "FURB167",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008 fires only on the
 # Typer Option/Argument call defaults in src/rebrew (verified with

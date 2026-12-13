@@ -170,9 +170,9 @@ _MAX_ARRAY_BYTES = 0xFFFFFFFF
 #: COFF machine → llvm-pdbutil ``MachineType`` name.
 _MACHINES = {0x14C: "x86", 0x8664: "Amd64"}
 
-_SUMMARY_GUID = re.compile(r"^\s*GUID:\s*(\{[0-9A-Fa-f-]+\})\s*$", re.M)
-_SUMMARY_AGE = re.compile(r"^\s*Age:\s*(\d+)\s*$", re.M)
-_SUMMARY_SIGNATURE = re.compile(r"^\s*Signature:\s*(\d+)\s*$", re.M)
+_SUMMARY_GUID = re.compile(r"^\s*GUID:\s*(\{[0-9A-Fa-f-]+\})\s*$", re.MULTILINE)
+_SUMMARY_AGE = re.compile(r"^\s*Age:\s*(\d+)\s*$", re.MULTILINE)
+_SUMMARY_SIGNATURE = re.compile(r"^\s*Signature:\s*(\d+)\s*$", re.MULTILINE)
 
 # ---------------------------------------------------------------------------
 # Target identity

@@ -31,13 +31,13 @@ MAX_SKILL_LINES = 250
 #: invisible at selection time, which is the only time a description is read.
 MAX_DESCRIPTION_CHARS = 1024
 
-_SKILL_NAME_RE = re.compile(r"^name:\s*(\S+)", re.M)
-_SKILL_NAME_PRESENT_RE = re.compile(r"^name:\s*\S", re.M)
-_SKILL_DESCRIPTION_PRESENT_RE = re.compile(r"^description:\s*\S", re.M)
+_SKILL_NAME_RE = re.compile(r"^name:\s*(\S+)", re.MULTILINE)
+_SKILL_NAME_PRESENT_RE = re.compile(r"^name:\s*\S", re.MULTILINE)
+_SKILL_DESCRIPTION_PRESENT_RE = re.compile(r"^description:\s*\S", re.MULTILINE)
 _FOLDED_LINE_RE = re.compile(r"^\s+\S")
 _WHITESPACE_RE = re.compile(r"\s+")
 _REFERENCE_PATH_RE = re.compile(r"((?:rebrew-[a-z-]+/)?)references/([a-z0-9-]+\.md)")
-_FLAG_SWEEP_TIER_RE = re.compile(r"^\| `(\w+)` \| ([\d,]+) \|", re.M)
+_FLAG_SWEEP_TIER_RE = re.compile(r"^\| `(\w+)` \| ([\d,]+) \|", re.MULTILINE)
 
 
 def _render(text: str) -> str:

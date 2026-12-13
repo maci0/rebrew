@@ -54,6 +54,8 @@ from rebrew.coverage.report import SITE_DATA_KINDS
 from rebrew.ops import COMPILING_OPS, OPS, WorkerConfig, dispatch, target_name
 
 if TYPE_CHECKING:
+    from collections.abc import Buffer
+
     from rebrew.ops.requests import VerifyRequest
 
 pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
@@ -10634,7 +10636,8 @@ def test_refusing_connection_carries_a_trace_id(
         server._max_connections = 0
 
         class _FakeSocket(socket.socket):
-            def sendall(self, data: bytes) -> None:
+            @override
+            def sendall(self, data: Buffer, flags: int = 0, /) -> None:
                 pass
 
         with caplog.at_level(logging.WARNING, logger="rebrew.ops.core"):

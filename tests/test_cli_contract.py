@@ -65,7 +65,7 @@ def _pyproject_text() -> str:
     return (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
 
-_SCRIPT_RE = re.compile(r'^([\w-]+) = "([\w.]+):(\w+)"$', re.M)
+_SCRIPT_RE = re.compile(r'^([\w-]+) = "([\w.]+):(\w+)"$', re.MULTILINE)
 
 CANONICAL_MAIN_ENTRY_DOC = "Run the Typer CLI application."
 JSON_HELP = "Output results as JSON"

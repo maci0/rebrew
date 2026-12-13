@@ -52,7 +52,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LOCK = _REPO_ROOT / "uv.lock"
 _INIT = _REPO_ROOT / "src" / "rebrew" / "__init__.py"
 _PYPROJECT = _REPO_ROOT / "pyproject.toml"
-_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.M)
+_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
 
 # A grant goes in ``expression`` when every id is a known SPDX id, else in
 # ``name`` (trove text or prose as shipped); normalizing to an id upstream

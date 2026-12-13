@@ -9,8 +9,8 @@ import threading
 from dataclasses import dataclass, field
 lazy from collections.abc import Iterator
 
-_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.M)
-_COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.M)
+_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.MULTILINE)
+_COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.MULTILINE)
 _BRACE = re.compile(rb"[{}]")
 _MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
 

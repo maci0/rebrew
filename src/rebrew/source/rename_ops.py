@@ -89,7 +89,7 @@ logger = logging.getLogger(__name__)
 
 #: Linker response-file options whose symbol operand a rename rewrites.
 _LINKER_OPTION_RE = re.compile(
-    r'(?<!\S)/(INCLUDE|ALTERNATENAME|EXPORT):("[^"\r\n]*"|[^\s"]+)', re.I
+    r'(?<!\S)/(INCLUDE|ALTERNATENAME|EXPORT):("[^"\r\n]*"|[^\s"]+)', re.IGNORECASE
 )
 
 _DECORATED_SYMBOL_RE = re.compile(r"[$?A-Za-z_][$?A-Za-z0-9_@]*")

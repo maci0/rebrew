@@ -2254,7 +2254,9 @@ class TestDockerfileSanity:
     def test_base_apt_block_has_run(self) -> None:
         text = self._read("base/Dockerfile")
         # One RUN continuation; a lone `&& apt-get` is a parse error.
-        block = re.search(r"^RUN dpkg --add-architecture i386 \\\n(?:.*\\\n)*.*$", text, re.M)
+        block = re.search(
+            r"^RUN dpkg --add-architecture i386 \\\n(?:.*\\\n)*.*$", text, re.MULTILINE
+        )
         assert block, "base Dockerfile lost its `RUN dpkg --add-architecture i386` block"
         assert re.search(r"&& apt-get (?:-o \S+ )*update\b", block[0]), (
             "base Dockerfile i386 apt update is not in the RUN block"

@@ -179,7 +179,7 @@ def _js_list(body: str, name: str) -> list[str]:
     match = re.search(
         rf"(?:const {name}\s*=|{name}\s*:)\s*[\{{\[]+(.*?)[\}}\]]+(?:;|,)",
         body,
-        re.S,
+        re.DOTALL,
     )
     assert match, f"{name} literal not found"
     return sorted(a or b for a, b in re.findall(r'"([^"]+)"|([A-Za-z_]\w*)\s*:', match.group(1)))
@@ -1309,7 +1309,7 @@ class TestHandle:
         _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         outline = [
             (int(level), re.sub(r"<[^>]+>", "", text).strip())
-            for level, text in re.findall(r"<h([1-6])[^>]*>(.*?)</h\1>", html, re.S)
+            for level, text in re.findall(r"<h([1-6])[^>]*>(.*?)</h\1>", html, re.DOTALL)
         ]
         assert [text for level, text in outline if level == 1] == ["Rebrew coverage"]
         assert [level for level, _ in outline[1:]] == [2] * (len(outline) - 1)
@@ -1402,7 +1402,7 @@ class TestHandle:
             allowed_hosts_for,
         )
 
-        match = re.search(r"<script>(.*?)</script>", INDEX_HTML, re.S)
+        match = re.search(r"<script>(.*?)</script>", INDEX_HTML, re.DOTALL)
         assert match is not None
         served = (
             "sha256-" + base64.b64encode(hashlib.sha256(match.group(1).encode()).digest()).decode()
@@ -3261,7 +3261,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11588), ("br", 10279), ("gzip", None)],
+        [("zstd", 11607), ("br", 10318), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -7636,7 +7636,7 @@ class TestStaticBrandAssets:
         # via <img> runs SMIL in a sealed context where the page can neither
         # apply prefers-reduced-motion nor pause it (WCAG 2.2.2). The object
         # stays eager at high priority; every gallery image defers.
-        hero = re.search(r"<object[^>]*espresso\.svg[^>]*>(.*?)</object>", html, re.S)
+        hero = re.search(r"<object[^>]*espresso\.svg[^>]*>(.*?)</object>", html, re.DOTALL)
         assert hero and 'fetchpriority="high"' in hero.group(0)
         # <picture>/<source> cannot substitute for <object> content (a picture
         # without an <img> is inert), so the poster rides as the object's

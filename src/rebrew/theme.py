@@ -204,7 +204,7 @@ _CSS_STRING = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')')
 _CSS_PUNCT = re.compile(r"(?:(?<!\s)\s++)?([;,{}>])\s*+")
 _CSS_COLON = re.compile(r":\s*")
 _CSS_SPACE = re.compile(r"\s+")
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def squeeze_css(css: str) -> str:

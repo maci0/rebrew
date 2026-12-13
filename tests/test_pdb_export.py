@@ -122,7 +122,7 @@ class TestRoundTrip:
 
         summary = _dump(pdb, "-summary")
         assert f"GUID: {GUID_TEXT}" in summary
-        assert re.search(rf"^\s*Age: {AGE}$", summary, re.M)
+        assert re.search(rf"^\s*Age: {AGE}$", summary, re.MULTILINE)
 
         publics = _dump(pdb, "-publics")
         assert re.search(r"`_foo`\n\s+flags = function, addr = 0001:0000", publics)
@@ -138,7 +138,7 @@ class TestRoundTrip:
             symbols,
         )
         assert proc is not None
-        assert re.search(rf"^\s+{proc.group(1)} \| S_END", symbols, re.M)
+        assert re.search(rf"^\s+{proc.group(1)} \| S_END", symbols, re.MULTILINE)
         assert re.search(r"S_GDATA32 \[size = \d+\] `g_counter`\n\s+type = 0x0074 \(int\)", symbols)
 
         types = _dump(pdb, "-types")
@@ -166,7 +166,7 @@ class TestRoundTrip:
         assert payload["output"] == "old.pdb"
         summary = _dump(tmp_path / "old.pdb", "-summary")
         assert f"Signature: {NB10_SIGNATURE}" in summary
-        assert re.search(r"^\s*Age: 2$", summary, re.M)
+        assert re.search(r"^\s*Age: 2$", summary, re.MULTILINE)
         assert "GUID: {00000000-0000-0000-0000-000000000000}" in summary
         assert payload["warnings"]
 

@@ -2155,7 +2155,7 @@ def _run_build_locked(
                 r'\1""',
                 original_cmake,
                 count=1,
-                flags=re.M,
+                flags=re.MULTILINE,
             )
             if patched != original_cmake:
                 # Backup first: a kill before the ``finally`` restore leaves

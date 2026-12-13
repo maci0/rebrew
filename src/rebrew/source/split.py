@@ -609,8 +609,6 @@ def _split_definitions(
                 record_function_rows(meta, identity_rows)
                 keep_backups = False
             except Exception as exc:
-                import logging
-
                 # Restore atomically: the source is read by other commands while
                 # this runs, and a crash mid-restore must not leave it truncated.
                 # A restore failure must not mask the original error, and the

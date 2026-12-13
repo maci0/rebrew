@@ -46,7 +46,7 @@ def _size_within_band(size: int, reference: int) -> bool:
     return 5 * size >= 4 * reference and 4 * size <= 5 * reference
 
 
-def _quick_below(matcher: SequenceMatcher, cut: float) -> bool:
+def _quick_below(matcher: SequenceMatcher[str], cut: float) -> bool:
     """True when the quick-ratio percent is below *cut*, in shortest-repr decimals.
 
     The float product sits 1 ulp below an exact decimal boundary
