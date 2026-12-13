@@ -196,7 +196,9 @@ def test_map_name_collision_cannot_place_a_private_symbol() -> None:
     assert "_local" not in link_map_symbols(rows=parse_link_map(text, include_imports=True))
 
 
-def test_private_data_symbols_reuse_parsed_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_private_data_symbols_reuse_parsed_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
 
     from rebrew.data.placement import private_data_symbols

@@ -1350,9 +1350,7 @@ def main(
             if getattr(cfg, "arch", "x86_32") == "x86_32":
                 from rebrew.data.placement import private_data_symbols
 
-                for name, address in private_data_symbols(
-                    cfg, built_path, rows=_map_rows
-                ).items():
+                for name, address in private_data_symbols(cfg, built_path, rows=_map_rows).items():
                     built_symbols.setdefault(name, address)
         elif link_map is not None:
             error_exit(f"link map not found: {link_map}", json_mode=json_output)
@@ -1558,9 +1556,7 @@ def main(
                 # carry the same functions); reuse, no second read+parse.
                 symbols = _map_rows
             else:
-                symbols = parse_link_map(
-                    decode_link_map(text_map.read_bytes()), image=built_path
-                )
+                symbols = parse_link_map(decode_link_map(text_map.read_bytes()), image=built_path)
                 _map_rows = symbols
                 _map_path = text_map
                 map_path = text_map

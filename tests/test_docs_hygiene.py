@@ -868,8 +868,11 @@ def test_every_rfc_is_listed_and_carries_status() -> None:
     index = _rfc_index_text()
     unlisted = [name for name in texts if name not in index]
     assert not unlisted, f"RFC(s) absent from docs/rfc/README.md: {unlisted}"
-    stale = [num for num in re.findall(r"^\| (\d{3}) \|", index, re.MULTILINE)
-             if not any(name.startswith(num + "-") for name in texts)]
+    stale = [
+        num
+        for num in re.findall(r"^\| (\d{3}) \|", index, re.MULTILINE)
+        if not any(name.startswith(num + "-") for name in texts)
+    ]
     assert not stale, f"RFC index rows with no file: {stale}"
     bad = [
         f"{name}: missing {line}"
