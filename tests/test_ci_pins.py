@@ -5102,10 +5102,17 @@ class TestCiPins:
         """`uv add` default writes an uncapped floor (`name>=X`), which
         `test_package_metadata` then rejects; `--bounds major` writes the
         ceiling alongside the floor so the helper cannot create the
-        invalid state the gate exists to refuse."""
+        invalid state the gate exists to refuse. For a 0.x floor the
+        ceiling is the next minor (`msgspec>=0.23.0,<0.24.0`), not `<1`:
+        `test_zero_x_requirements_stop_at_next_minor` rejects a `<1` 0.x
+        ceiling outright, so every surface naming the flag must say so."""
         text = _makefile_text()
         recipe = text.split("\nadd-dep: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "uv add --bounds major $(ADD_DEP_SPEC)" in recipe
+        assert "next-minor for 0.x" in text
+        contributing = _repo_text(ROOT / "CONTRIBUTING.md")
+        assert "the next minor for 0.x (`msgspec<0.24`" in contributing
+        assert "do not hand-write a tighter sub-major ceiling" not in contributing
 
     def test_makefile_ensure_rust_rejects_broken_rustc(self) -> None:
         """A present-but-broken rustc must fail ensure-rust, not warn empty.

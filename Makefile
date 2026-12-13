@@ -1257,7 +1257,11 @@ setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-
 # pyproject.toml and uv.lock together, and `make setup` / CI sync with
 # --locked, which fails outright on a manifest edit the lock does not
 # describe.  Editing pyproject.toml by hand is the drift that --locked exists
-# to catch, several commands later.
+# to catch, several commands later.  `--bounds major` caps the newest
+# admissible version at the next major for 1.x+, and at the next minor for
+# 0.x (a 0.x minor may break as a major would; see
+# tests/test_package_metadata.py::TestDeclaredDependencies), so the written
+# ceiling always satisfies the metadata gate.
 #
 # The license table is not something uv can fill in: `tools/licenses.py`
 # records the string the pinned artifact declares in its own METADATA, and
@@ -1272,7 +1276,8 @@ add-dep: warn-uv-version
 	  echo "usage: make add-dep ADD_DEP_SPEC='<package-spec>'"; \
 	  echo "  e.g. make add-dep ADD_DEP_SPEC='rapidfuzz'"; \
 	  echo "       make add-dep ADD_DEP_SPEC='--dev pytest-timeout'"; \
-	  echo "Wraps 'uv add --bounds major', which writes pyproject.toml and uv.lock together."; \
+	  echo "Wraps 'uv add --bounds major' (next-major cap; next-minor for 0.x),"; \
+	  echo "which writes pyproject.toml and uv.lock together."; \
 	  exit 2; \
 	fi
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \

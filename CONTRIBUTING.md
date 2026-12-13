@@ -78,9 +78,11 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 
 Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`: it runs
 `uv add --bounds major`, updating `pyproject.toml` and `uv.lock` together and
-keeping the floor inside the major ceiling the metadata gate requires. Every
-dependency carries a floor and a major ceiling (`ty<2`, `skills-ref<1`
-included); do not hand-write a tighter sub-major ceiling. `make setup` and lockfile gates reject drift with `--locked`. Use
+keeping the floor inside the ceiling the metadata gate requires. Every
+dependency carries a floor and a ceiling: the next major for 1.x+ (`ty<2`)
+and the next minor for 0.x (`msgspec<0.24`, `skills-ref<0.10`), since a 0.x
+minor may break as a major would. Do not hand-write the ceiling; let
+`--bounds major` write it. `make setup` and lockfile gates reject drift with `--locked`. Use
 `make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
 or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.
 
