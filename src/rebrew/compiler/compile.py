@@ -2491,7 +2491,7 @@ def compile_to_obj(
             include bundle (``CompareResult.remote_compile``).  Per call, so
             concurrent compiles in one process never report each other's.
         image_receipts: Optional sink for the local runner's measured image ID.
-            A compile-cache hit provides no receipt.
+            Unshare cache hits return the immutable image ID used in the object key.
         timeout: Per-compile bound in seconds overriding
             ``cfg.compile_timeout`` (and the remote HTTP bound derived from
             it).  ``None`` uses the configured bound.  Seeded-replay callers
@@ -2721,6 +2721,8 @@ def compile_to_obj(
                     kind="invocation",
                     name=active,
                 )
+            if image_receipts is not None and admitted_image_id and backend == "unshare":
+                image_receipts.append(admitted_image_id)
             return str(obj_file), ""
 
     if recompile_url(cfg) is not None:
