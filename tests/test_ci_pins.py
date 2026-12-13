@@ -782,6 +782,9 @@ class TestCiPins:
         credential = with_["cache-suffix"]
         assert credential.startswith("${{ inputs.cache-suffix }}-")
         assert "tools/ci_install_rust.sh" in credential
+        # The flirt cargo link shells out to cc; its payload pin (gcc-13)
+        # lives only in ci_apt_install.sh, so a bump there must miss too.
+        assert "tools/ci_apt_install.sh" in credential
         assert "build-constraints.txt" in credential
         assert "rust-toolchain.toml" in credential
         # Makefile carries the third RUST_VERSION pin site (see the
