@@ -4339,6 +4339,27 @@ def read_metadata_database_documents(database: Path) -> dict[str, dict[str, Any]
     return cast("dict[str, dict[str, Any]]", _read_metadata_database(database, rendered_toml.loads))
 
 
+def _stray_toml_stores(root: Path) -> list[Path]:
+    """On-disk managed TOML stores a SQLite project does not read through them.
+
+    A hand-written or pre-migration ``rebrew-libraries.toml`` (and its
+    ``.d`` drop-ins) beside a SQLite database is ignored while the routed
+    store reads the database row, but it is the bytes a later backend
+    switch to TOML would read — and the only copy of a hand edit the
+    database never absorbed. Carry it beside the database so a restore
+    reinstates it instead of silently discarding it; TOML/PGSQL bundles
+    already carry these files as their stores.
+    """
+    seen: set[Path] = set()
+    stores: list[Path] = []
+    for _directory, tree in toml_store_trees(root):
+        for source in tree:
+            if source not in seen:
+                seen.add(source)
+                stores.append(source)
+    return stores
+
+
 def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     """Copy the SQLite database, project config and durable project files to *backup_dir*.
 
@@ -4364,6 +4385,11 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
         for extra in extras:
             mode = extra.stat().st_mode & 0o777 if extra == config else _extra_mode(extra)
             _stage_backup_file(root, bundle, extra, mode, written)
+        for stray in _stray_toml_stores(root):
+            if any(stray == (root / rel) for rel, _payload in written):
+                continue
+            _validate_extra(stray)
+            _stage_backup_file(root, bundle, stray, _extra_mode(stray), written)
         for rel in binsync_state_relpaths(root, required=True):
             for source in sorted(p for p in (root / rel).rglob("*") if p.is_file()):
                 _stage_backup_file(root, bundle, source, _BINSYNC_MODE, written)
@@ -4550,6 +4576,17 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         # uploads ledger / Ghidra JSON as JSON objects, rest as TOML.
         _validate_extra(_src)
         _siblings.append((_src, root / _src.relative_to(_backup_root)))
+    # Stray on-disk TOML stores carried by the bundle (see
+    # ``_stray_toml_stores``): ``extra_durable_sources`` does not walk them,
+    # so plan them here or a restore would silently leave them behind.
+    for stray in _stray_toml_stores(_backup_root):
+        rel = stray.relative_to(_backup_root)
+        if rel not in verified:
+            continue
+        pair = (stray, root / rel)
+        if pair not in _siblings:
+            _validate_extra(stray)
+            _siblings.append(pair)
     for rel in target_binary_relpaths(_backup_root, required=True) if config is not None else ():
         if rel in verified and (_backup_root / rel, root / rel) not in _siblings:
             _siblings.append((_backup_root / rel, root / rel))

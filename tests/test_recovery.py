@@ -893,6 +893,28 @@ class TestSqliteBackup:
         assert _tgt_baseline.read_text(encoding="utf-8") == "target = 'game'\n"
         assert _ghidra.read_text(encoding="utf-8") == '{"a": "b"}\n'
 
+    def test_sqlite_backup_roundtrips_stray_toml_stores(self, tmp_path: Path) -> None:
+        # A hand-written/pre-migration rebrew-libraries.toml beside the
+        # SQLite database is ignored on the routed read path, but it is
+        # the bytes a later TOML switch would read and the only copy of
+        # an edit the database never absorbed. The bundle must carry and
+        # restore it instead of silently discarding it.
+        _project(tmp_path)
+        _store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        _store.write({"format": 2}, "test")
+        _libraries = tmp_path / "rebrew-libraries.toml"
+        _types = tmp_path / "rebrew-types.toml"
+        _libraries.write_text("# libraries\n", encoding="utf-8")
+        _types.write_text("# types\n", encoding="utf-8")
+        _dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert "rebrew-libraries.toml" in verify_backup_manifest(_dest.parent)
+        assert "rebrew-types.toml" in verify_backup_manifest(_dest.parent)
+        _libraries.unlink()
+        _types.unlink()
+        restore_metadata_database(_dest, tmp_path)
+        assert _libraries.read_text(encoding="utf-8") == "# libraries\n"
+        assert _types.read_text(encoding="utf-8") == "# types\n"
+
     def test_sqlite_backup_roundtrips_pgsql_before_transfer_snapshots(self, tmp_path: Path) -> None:
         # The before-transfer snapshot is the only copy of the destination
         # a migrate pgsql replaced; the metadata bundle must carry it.

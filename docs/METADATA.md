@@ -302,7 +302,11 @@ nested project's pending-write journal is not the only copy left behind
 on the restored tree. Preserve:
 
 - The four logical stores and their TOML drop-ins, or `rebrew-metadata.sqlite3`
-  for SQLite.
+  for SQLite. A SQLite bundle also carries any managed TOML stores present
+  on disk beside the database (for example a pre-migration or hand-written
+  `rebrew-libraries.toml`): the routed store reads the database row while
+  SQLite is selected, but the file is the bytes a later TOML switch would
+  read, so restore reinstates it rather than discarding it.
 - `.rebrew/ga_runs.jsonl` with its pruned-loss tombstones in
   `.rebrew/ga_runs.pruned-keys` (one run-key per line; a restored log without
   them resurrects pruned losses on replay), BinSync baselines in
