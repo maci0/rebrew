@@ -179,7 +179,7 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
         if offset + 4 > size and kind:
             raise ValueError("relocation crosses the selected native extent")
         target, name = indexed.get(reloc.symbol_idx, (None, ""))
-        if target is None:
+        if target is None or not name:
             raise ValueError("relocation has no valid symbol")
         relocs.append(CoffRelocRecord(offset, kind, name))
         if not is_compiler_literal(name) and not name.startswith("$SG"):

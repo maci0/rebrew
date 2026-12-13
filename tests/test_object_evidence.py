@@ -217,6 +217,11 @@ class TestLiteralEvidence:
         with pytest.raises(ValueError, match="actual file|file-backed"):
             native_span(load_binary(cfg.target_binary), 0x401000, 4)
 
+    def test_relocation_with_empty_symbol_is_rejected(self) -> None:
+        raw = _object(b"abc\x00", name="")
+        with pytest.raises(ValueError, match="relocation has no valid symbol"):
+            object_function(raw, "_helper", 8)
+
     def test_partial_lief_relocation_parse_is_rejected(self) -> None:
         raw = bytearray(make_coff_obj(b"\x90\x90\x90\xc3"))
         struct.pack_into("<I", raw, 20 + 24, len(raw) + 100)
