@@ -1,6 +1,7 @@
 """Look up address-keyed findings in a project's documents without changing them."""
 
 import re
+lazy import os
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -32,7 +33,7 @@ app = typer.Typer(
     ),
 )
 
-_ADDRESS = re.compile(r"\b0x([0-9a-f]{1,16})\b", re.IGNORECASE)
+_ADDRESS = re.compile(r"\b0[xX]([0-9a-fA-F]{1,16})\b")
 _HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 
 
@@ -57,25 +58,43 @@ def _collect_documented_addresses(
     if documents is not None:
         paths = documents
     else:
-        from rebrew.source.discovery import fold_suffix
+        docs_dir = root / "docs"
+        if docs_dir.is_dir():
+            from rebrew.source.discovery import fold_suffix
 
-        # A casefold walk, not rglob("*.md"): the glob misses NOTES.MD on
-        # case-sensitive filesystems, the same miss files_with_ext fixes
-        # for sources.
-        paths = sorted(p for p in (root / "docs").rglob("*") if fold_suffix(p.suffix) == ".md")
+            md_paths: list[Path] = []
+            for dirpath, _dirnames, filenames in os.walk(docs_dir):
+                for fname in filenames:
+                    if fname.isascii():
+                        if fname.lower().endswith(".md"):
+                            md_paths.append(Path(dirpath, fname))
+                    else:
+                        dot = fname.rfind(".")
+                        if dot != -1 and fold_suffix(fname[dot:]) == ".md":
+                            md_paths.append(Path(dirpath, fname))
+            md_paths.sort()
+            paths = md_paths
+        else:
+            paths = []
     hits: list[dict[str, Any]] = []
     total = 0
     end = None if limit is None else offset + limit
+    addr_finditer = _ADDRESS.finditer
+    heading_match = _HEADING.match
     for document in dict.fromkeys(paths):
         path = document if document.is_absolute() else root / document
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        content = path.read_text(encoding="utf-8", errors="replace")
+        if "0x" not in content and "0X" not in content:
+            continue
+        lines = content.splitlines()
         try:
             display = path.relative_to(root).as_posix()
         except ValueError:
             display = str(path)
         heading = "(no heading)"
+        n_lines = len(lines)
         for index, line in enumerate(lines):
-            if match := _HEADING.match(line):
+            if line.startswith("#") and (match := heading_match(line)):
                 heading = match.group(1).strip()
             # Every _ADDRESS match carries a literal 0x/0X; skip the regex
             # scan on lines that cannot match.
@@ -85,27 +104,39 @@ def _collect_documented_addresses(
             # only advance ``total``, so skip the set/sort there.
             collecting = total >= offset and (end is None or total < end)
             if collecting:
-                found = sorted(
-                    {va for m in _ADDRESS.finditer(line) if lo <= (va := int(m[1], 16)) <= hi}
-                )
-                if not found:
+                first_va: int | None = None
+                va_set: set[int] | None = None
+                for m in addr_finditer(line):
+                    va = int(m[1], 16)
+                    if lo <= va <= hi:
+                        if first_va is None:
+                            first_va = va
+                        elif va_set is None:
+                            if va != first_va:
+                                va_set = {first_va, va}
+                        else:
+                            va_set.add(va)
+                if first_va is None:
                     continue
+                va_strs = (
+                    [f"0x{first_va:x}"]
+                    if va_set is None
+                    else [f"0x{va:x}" for va in sorted(va_set)]
+                )
                 hit: dict[str, Any] = {
                     "doc": display,
                     "line": index + 1,
-                    "va": [f"0x{va:x}" for va in found],
+                    "va": va_strs,
                     "section": heading,
                     "text": line.strip(),
                 }
                 if context:
                     hit["context"] = [
                         {"line": i + 1, "text": lines[i]}
-                        for i in range(
-                            max(0, index - context), min(len(lines), index + context + 1)
-                        )
+                        for i in range(max(0, index - context), min(n_lines, index + context + 1))
                     ]
                 hits.append(hit)
-            elif not any(lo <= int(m[1], 16) <= hi for m in _ADDRESS.finditer(line)):
+            elif not any(lo <= int(m[1], 16) <= hi for m in addr_finditer(line)):
                 continue
             total += 1
     return hits, total

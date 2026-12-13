@@ -23,7 +23,9 @@ import logging
 import threading
 from dataclasses import dataclass
 from typing import Any, Literal
+lazy import re
 lazy from collections.abc import Sequence
+lazy from operator import itemgetter
 lazy from pathlib import Path
 
 import typer
@@ -310,20 +312,37 @@ _RULES: tuple[SecurityRule, ...] = (
 )
 
 
-def _build_rule_index() -> dict[str, tuple[tuple[SecurityRule, RuleFunction], ...]]:
-    """Map each callee name to the ``(rule, function)`` entries matching it.
+def _build_rule_index() -> dict[str, tuple[tuple[SecurityRule, RuleFunction, bool], ...]]:
+    """Map each callee name to the ``(rule, function, needs_args)`` entries matching it.
 
     A callee can belong to more than one rule (``sprintf`` is both an
     unbounded copy and a possible format string), so every entry is kept.
     """
-    index: dict[str, list[tuple[SecurityRule, RuleFunction]]] = {}
+    index: dict[str, list[tuple[SecurityRule, RuleFunction, bool]]] = {}
     for rule in _RULES:
+        needs_args = rule.check in (_CHECK_STRING_LITERAL, _CHECK_INTEGER_LITERAL)
         for entry in rule.functions:
-            index.setdefault(entry.name, []).append((rule, entry))
+            index.setdefault(entry.name, []).append((rule, entry, needs_args))
     return {name: tuple(entries) for name, entries in index.items()}
 
 
-_RULE_INDEX: dict[str, tuple[tuple[SecurityRule, RuleFunction], ...]] = _build_rule_index()
+_RULE_INDEX: dict[str, tuple[tuple[SecurityRule, RuleFunction, bool], ...]] = _build_rule_index()
+
+_candidate_callee_re: re.Pattern[str] | None = None
+_candidate_callee_lock = threading.Lock()
+
+
+def _get_candidate_callee_re() -> re.Pattern[str]:
+    """Compiled word-boundary regex matching any callee name in :data:`_RULE_INDEX`."""
+    global _candidate_callee_re
+    if _candidate_callee_re is not None:
+        return _candidate_callee_re
+    with _candidate_callee_lock:
+        if _candidate_callee_re is None:
+            pattern = r"\b(?:" + "|".join(re.escape(name) for name in sorted(_RULE_INDEX)) + r")\b"
+            _candidate_callee_re = re.compile(pattern)
+        return _candidate_callee_re
+
 
 # ---------------------------------------------------------------------------
 # AST scan
@@ -425,6 +444,16 @@ def _scan_source_unsorted(
                 raise SecurityScanUnavailable("tree-sitter C parser is unavailable")
             return []
         _, language = parsed
+    # Fast lexical prefilter: every rule matches a call_expression whose
+    # function is an identifier in _RULE_INDEX. Unless C backslash-newline
+    # splicing could split an identifier across lines, a file containing none
+    # of those names cannot produce any AST match.
+    if (
+        "\\\n" not in text
+        and "\\\r" not in text
+        and _get_candidate_callee_re().search(text) is None
+    ):
+        return []
     try:
         tree, source_bytes = parse_c_source(text)
     except ImportError as exc:
@@ -463,8 +492,7 @@ def _scan_source_unsorted(
         row = call.start_point[0]
         function: str | None = None
         snippet: str | None = None
-        for rule, entry in entries:
-            need_args = rule.check in (_CHECK_STRING_LITERAL, _CHECK_INTEGER_LITERAL)
+        for rule, entry, need_args in entries:
             if need_args and args is None:
                 args = args_node.named_children
             if not _matches(rule, entry, call, args if args is not None else ()):
@@ -503,7 +531,7 @@ def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str,
     otherwise the function returns an empty list.
     """
     findings = _scan_source_unsorted(text, file=file, strict=strict)
-    findings.sort(key=lambda finding: (finding["line"], finding["rule"]))
+    findings.sort(key=itemgetter("line", "rule"))
     return findings
 
 
@@ -543,7 +571,7 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
                 language=language,
             )
         )
-    findings.sort(key=lambda finding: (finding["file"], finding["line"], finding["rule"]))
+    findings.sort(key=itemgetter("file", "line", "rule"))
     return findings
 
 

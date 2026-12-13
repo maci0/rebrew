@@ -2,6 +2,8 @@
 
 import logging
 from datetime import UTC, datetime, timedelta
+lazy import contextvars
+lazy from concurrent.futures import ThreadPoolExecutor
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -38,6 +40,7 @@ from rebrew.doctor.checks import (
     check_target_binary,
     check_toolchain_alignment,
     check_toolchain_backed,
+    image_availability_cache,
     resolve_pkg_hook,
 )
 lazy import rebrew.doctor.checks as checks_mod
@@ -840,53 +843,99 @@ def run_doctor(target: str | None = None) -> DoctorReport:
 
     report.target = cfg.target_name
 
-    report.checks.append(_resolve_check("check_target_binary")(cfg))
-    report.checks.append(_resolve_check("check_arch_format")(cfg))
-    report.checks.append(_resolve_check("check_toolchain_alignment")(cfg))
-    report.checks.append(_resolve_check("check_cache_backend")(cfg))
-    # Project-level config vs binary fingerprints: CRT linkage + opt-level
-    # are kept in doctor because they diagnose "you configured the wrong
-    # toolchain shape" before any corpus exists.  Per-function metadata
-    # checks (e.g. redundant cflags) live in `rebrew lint` (W029).
-    report.checks.append(_resolve_check("check_crt_linkage")(cfg))
-    report.checks.append(_resolve_check("check_opt_level")(cfg))
-    report.checks.append(_resolve_check("check_objconv")())
-    report.checks.append(_resolve_check("check_toolchain_backed")(cfg))
-    report.checks.append(_resolve_check("check_compiler")(cfg))
-    report.checks.append(_resolve_check("check_runner")(cfg))
-    report.checks.append(_resolve_check("check_includes")(cfg))
-    report.checks.append(_resolve_check("check_libs")(cfg))
-    report.checks.append(_resolve_check("check_function_list")(cfg))
-    # One tree walk for the two source-inventory checks that follow.
+    # One tree walk for the two source-inventory checks.
     from rebrew.source.discovery import scan_files
 
     source_tree = scan_files(cfg.reversed_dir) if cfg.reversed_dir.exists() else None
     source_files_check = _resolve_check("check_source_files")
     function_bindings_check = _resolve_check("check_function_bindings")
-    # Share the walk with the packaged hooks; a patched hook that still
-    # takes only *cfg* is called without *scanned*.
-    report.checks.append(
-        source_files_check(cfg, scanned=source_tree)
-        if source_files_check is check_source_files
-        else source_files_check(cfg)
-    )
-    report.checks.append(_resolve_check("check_bin_dir")(cfg))
-    report.checks.append(_resolve_check("check_metadata_files")(cfg))
-    report.checks.append(
-        function_bindings_check(cfg, scanned=source_tree)
-        if function_bindings_check is check_function_bindings
-        else function_bindings_check(cfg)
-    )
-    report.checks.append(_resolve_check("check_shared_sources")(cfg))
-    report.checks.append(_resolve_check("check_external_libs")(cfg))
-    report.checks.append(_resolve_check("check_layout_package")(cfg))
-    report.checks.append(_resolve_check("check_optional_tools")())
-    report.checks.append(_resolve_check("check_decompilers")(arch=getattr(cfg, "arch", None)))
-    report.checks.append(_resolve_check("check_flirt_sigs")(cfg))
-    report.checks.append(_resolve_check("check_ghidra_sync")(cfg))
-    report.checks.append(_resolve_check("check_binsync_state")(cfg))
-    report.checks.append(_resolve_check("check_backup_readiness")(cfg))
+    optional_tools_check = _resolve_check("check_optional_tools")
+    decompilers_check = _resolve_check("check_decompilers")
 
+    with image_availability_cache(), ThreadPoolExecutor(max_workers=4) as pool:
+        # Overlap the three slowest independent checks (angr/claripy import,
+        # full source binding scan, and decompiler/MCP probes) with the rest
+        # of the checks while preserving exact report.checks ordering.
+        opt_future = pool.submit(contextvars.copy_context().run, optional_tools_check)
+        bindings_future = pool.submit(
+            contextvars.copy_context().run,
+            (
+                (lambda: function_bindings_check(cfg, scanned=source_tree))
+                if function_bindings_check is check_function_bindings
+                else (lambda: function_bindings_check(cfg))
+            ),
+        )
+        decompilers_future = pool.submit(
+            contextvars.copy_context().run,
+            lambda: decompilers_check(arch=getattr(cfg, "arch", None)),
+        )
+
+        # Project-level config vs binary fingerprints: CRT linkage + opt-level
+        # are kept in doctor because they diagnose "you configured the wrong
+        # toolchain shape" before any corpus exists.  Per-function metadata
+        # checks (e.g. redundant cflags) live in `rebrew lint` (W029).
+        r_target_binary = _resolve_check("check_target_binary")(cfg)
+        r_arch_format = _resolve_check("check_arch_format")(cfg)
+        r_toolchain_alignment = _resolve_check("check_toolchain_alignment")(cfg)
+        r_cache_backend = _resolve_check("check_cache_backend")(cfg)
+        r_crt_linkage = _resolve_check("check_crt_linkage")(cfg)
+        r_opt_level = _resolve_check("check_opt_level")(cfg)
+        r_objconv = _resolve_check("check_objconv")()
+        r_toolchain_backed = _resolve_check("check_toolchain_backed")(cfg)
+        r_compiler = _resolve_check("check_compiler")(cfg)
+        r_runner = _resolve_check("check_runner")(cfg)
+        r_includes = _resolve_check("check_includes")(cfg)
+        r_libs = _resolve_check("check_libs")(cfg)
+        r_function_list = _resolve_check("check_function_list")(cfg)
+        r_source_files = (
+            source_files_check(cfg, scanned=source_tree)
+            if source_files_check is check_source_files
+            else source_files_check(cfg)
+        )
+        r_bin_dir = _resolve_check("check_bin_dir")(cfg)
+        r_metadata_files = _resolve_check("check_metadata_files")(cfg)
+        r_shared_sources = _resolve_check("check_shared_sources")(cfg)
+        r_external_libs = _resolve_check("check_external_libs")(cfg)
+        r_layout_package = _resolve_check("check_layout_package")(cfg)
+        r_flirt_sigs = _resolve_check("check_flirt_sigs")(cfg)
+        r_ghidra_sync = _resolve_check("check_ghidra_sync")(cfg)
+        r_binsync_state = _resolve_check("check_binsync_state")(cfg)
+        r_backup_readiness = _resolve_check("check_backup_readiness")(cfg)
+
+        r_function_bindings = bindings_future.result()
+        r_optional_tools = opt_future.result()
+        r_decompilers = decompilers_future.result()
+
+    report.checks.extend(
+        [
+            r_target_binary,
+            r_arch_format,
+            r_toolchain_alignment,
+            r_cache_backend,
+            r_crt_linkage,
+            r_opt_level,
+            r_objconv,
+            r_toolchain_backed,
+            r_compiler,
+            r_runner,
+            r_includes,
+            r_libs,
+            r_function_list,
+            r_source_files,
+            r_bin_dir,
+            r_metadata_files,
+            r_function_bindings,
+            r_shared_sources,
+            r_external_libs,
+            r_layout_package,
+            r_optional_tools,
+            r_decompilers,
+            r_flirt_sigs,
+            r_ghidra_sync,
+            r_binsync_state,
+            r_backup_readiness,
+        ]
+    )
     return report
 
 

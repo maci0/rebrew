@@ -292,6 +292,11 @@ def find_orphans(
         norm = raw if "\\" not in raw else raw.replace("\\", "/")
         return norm if norm.isascii() else unicodedata.normalize("NFC", norm)
 
+    if scanned is None and fn_candidates:
+        from rebrew.source.discovery import scan_files
+
+        scanned = scan_files(cfg.reversed_dir) if cfg.reversed_dir.exists() else []
+
     sources = list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
     src_meta_rels: set[str] = set()
     src_proj_rels: set[str] = set()
@@ -348,14 +353,35 @@ def find_orphans(
     data_remaining = data_candidates - data_live
     any_remaining = fn_remaining | data_remaining
     if any_remaining:
+        from rebrew.config.address_comments import (
+            DEFAULT_ADDRESS_COMMENTS,
+            address_comment_layout,
+            project_toml,
+        )
         from rebrew.metadata.anchors import ADDRESS_BYTES_MODULE_VA_RE, parse_address_anchors
 
-        custom_syntax = bool(getattr(cfg, "address_comments", None))
+        cfg_syntax = getattr(cfg, "address_comments", None)
+        custom_syntax = cfg_syntax is not None and cfg_syntax != DEFAULT_ADDRESS_COMMENTS
+        if not custom_syntax and project_root is not None:
+            toml_path = Path(project_root) / "rebrew-project.toml"
+            if toml_path.is_file():
+                try:
+                    layout = address_comment_layout(Path(project_root), project_toml(toml_path))
+                    custom_syntax = layout.project_comments != DEFAULT_ADDRESS_COMMENTS or any(
+                        t.comments != DEFAULT_ADDRESS_COMMENTS for t in layout.targets
+                    )
+                except OSError, ValueError:
+                    custom_syntax = True
+
         remaining_by_va: dict[int, set[str]] = {}
         for mod, va in any_remaining:
             remaining_by_va.setdefault(va, set()).add(mod)
 
+        fn_pending = set(fn_remaining)
+        data_pending = set(data_remaining)
         for path in sources:
+            if not fn_pending and not data_pending:
+                break
             if not custom_syntax:
                 try:
                     raw = path.read_bytes()
@@ -386,6 +412,7 @@ def find_orphans(
                 # re-open the file (its memo is cold for this path).
                 encoding = detect_source_encoding(raw)
                 text = raw.decode(encoding, errors="replace")
+                syntax = DEFAULT_ADDRESS_COMMENTS
             else:
                 try:
                     text, _encoding = read_source_text(path)
@@ -395,13 +422,15 @@ def find_orphans(
                         "orphans — its ADDRESS anchors cannot be checked, so a "
                         "live row would look orphaned and pruning would delete it."
                     ) from exc
-            syntax = address_comments_for_file(path, project_root=cfg.root)
+                syntax = address_comments_for_file(path, project_root=cfg.root)
             for anchor in parse_address_anchors(text, syntax=syntax):
                 key = (anchor.module, anchor.va)
-                if key in fn_remaining:
+                if key in fn_pending:
                     live.add(key)
-                if anchor.kind == "DATA" and key in data_remaining:
+                    fn_pending.discard(key)
+                if anchor.kind == "DATA" and key in data_pending:
                     data_live.add(key)
+                    data_pending.discard(key)
 
     fn_orphans = [
         (module, va, "rebrew-functions.toml") for (module, va) in sorted(fn_candidates - live)

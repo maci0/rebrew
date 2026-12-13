@@ -839,7 +839,7 @@ def load_layout(
     them without a second store parse.
     """
     from rebrew.config import target_module
-    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.bindings import iter_source_bindings
 
     if sources is None:
         sources = iter_sources(cfg.reversed_dir, cfg)
@@ -851,32 +851,33 @@ def load_layout(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    # Read the store once per walk. Otherwise read_source_bindings repeats
-    # resolution and fingerprinting per source.
+    # Read the store once per walk and batch-resolve bindings across all sources.
     metadata_dir = cfg.metadata_dir
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
-    for cfile in sources:
+    for cfile, bindings in iter_source_bindings(
+        list(sources),
+        target=target,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        function_entries=function_entries,
+        include_evidence=False,
+    ):
         rel = rel_display_path(cfile, cfg.reversed_dir)
-        for entry in read_source_bindings(
-            cfile,
-            target_name=target,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-            data_entries=data_entries,
-        ):
+        stem = cfile.stem
+        for entry in bindings:
             if entry.is_data:
                 continue
-            va_to_file[entry.va] = rel
-            names[entry.va] = entry.symbol or cfile.stem
+            va = entry.va
+            va_to_file[va] = rel
+            names[va] = entry.symbol or stem
             if entry.cflags:
-                flags[entry.va] = entry.cflags
+                flags[va] = entry.cflags
             if entry.cflags or entry.toolchain:
-                flagsets[entry.va] = (entry.toolchain, entry.cflags)
-            sizes[entry.va] = entry.size
+                flagsets[va] = (entry.toolchain, entry.cflags)
+            sizes[va] = entry.size
     return va_to_file, names, flags, flagsets, sizes, data_entries, function_entries
 
 
@@ -939,19 +940,19 @@ def _collect_hygiene(
         cmake = cfg.root / "CMakeLists.txt"
         if cmake.is_file():
             text, _ = read_source_text(cmake)
-            ordered, _ = order_sources(list(sources), target_module_name=cfg.module)
-            # resolved_path memoizes on lstat identity; Path.resolve()
-            # re-walks every component per source (thousands per project).
-            resolved_root = resolved_path(cfg.root)
-            keys: dict[int, str] = {}
-            by_key: dict[str, str] = {}
-            for i, p in enumerate(ordered):
-                key = str(resolved_path(p)) if p.is_absolute() else str(resolved_root / p.name)
-                keys[i] = key
-                by_key[key] = rel_display_path(p, cfg.root) if p.is_absolute() else p.name
             exts = {fold_suffix(ext) for ext in source_exts(cfg)}
             block = find_sources_block(text, exts)
             if block is not None:
+                ordered, _ = order_sources(list(sources), target_module_name=cfg.module)
+                # resolved_path memoizes on lstat identity; Path.resolve()
+                # re-walks every component per source (thousands per project).
+                resolved_root = resolved_path(cfg.root)
+                keys: dict[int, str] = {}
+                by_key: dict[str, str] = {}
+                for i, p in enumerate(ordered):
+                    key = str(resolved_path(p)) if p.is_absolute() else str(resolved_root / p.name)
+                    keys[i] = key
+                    by_key[key] = rel_display_path(p, cfg.root) if p.is_absolute() else p.name
                 current = normalize_listed(cfg.root, block.managed, by_key)
                 want = [by_key.get(keys[i], p.name) for i, p in enumerate(ordered)]
                 listed = set(block.managed) | set(current)
@@ -963,7 +964,12 @@ def _collect_hygiene(
     with _lane("orphans"):
         from rebrew.orphans import OrphanInventoryError, find_orphans, orphan_dicts, split_prunable
 
-        fn, data = find_orphans(cfg, scanned=scanned)
+        fn, data = find_orphans(
+            cfg,
+            scanned=scanned,
+            fn_entries=shared_function_metadata,
+            data_entries=shared_data_metadata,
+        )
         try:
             rec = recommend_orphans(split_prunable(cfg, fn, data))
         except OrphanInventoryError:
@@ -1033,18 +1039,20 @@ def _collect_hygiene(
                 address_syntax_cache=address_syntax_cache,
                 function_index=function_index,
             )
-            for _, code, msg in res.warnings:
-                warnings.append((str(cfile), code))
-                if code == "W021":
-                    m = _W021_SYMBOL_RE.search(msg)
-                    if m:
-                        dup_globals.append((str(cfile), m.group(1)))
-                elif code == "W028":
-                    m = _W028_VA_RE.search(msg)
-                    if m:
-                        stale.append((str(cfile), m.group(0)))
-            for _line, code, msg in res.errors:
-                lint_errors.append((str(cfile), code, msg))
+            if res.warnings or res.errors:
+                cfile_str = str(cfile)
+                for _, code, msg in res.warnings:
+                    warnings.append((cfile_str, code))
+                    if code == "W021":
+                        m = _W021_SYMBOL_RE.search(msg)
+                        if m:
+                            dup_globals.append((cfile_str, m.group(1)))
+                    elif code == "W028":
+                        m = _W028_VA_RE.search(msg)
+                        if m:
+                            stale.append((cfile_str, m.group(0)))
+                for _line, code, msg in res.errors:
+                    lint_errors.append((cfile_str, code, msg))
         rec = recommend_lint_fixable(warnings)
         if rec:
             recs.append(rec)
@@ -1062,9 +1070,12 @@ def _collect_hygiene(
             if len(definitions) != 1:
                 continue
             _name, start_byte, end_byte = definitions[0]
-            body = text.encode("utf-8", errors="surrogateescape")[start_byte:end_byte].decode(
-                "utf-8", errors="surrogateescape"
-            )
+            if text.isascii():
+                body = text[start_byte:end_byte]
+            else:
+                body = text.encode("utf-8", errors="surrogateescape")[start_byte:end_byte].decode(
+                    "utf-8", errors="surrogateescape"
+                )
             bodies.setdefault(body.strip(), []).append(str(cfile))
         twins = [sorted(v) for v in bodies.values() if len(v) > 1]
         recs.extend(recommend_shared_twins(twins))

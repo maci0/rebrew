@@ -1,13 +1,16 @@
 """Core project, binary, toolchain, runner, source, and metadata doctor checks."""
 
 import logging
+import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 lazy import os
 lazy import shlex
 lazy import shutil
 lazy import subprocess
 lazy import sys
-lazy from collections.abc import Sequence
+lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -300,14 +303,45 @@ def toolchain_download_hint(path_str: str) -> str:
     return ""
 
 
+_IMAGE_AVAILABILITY_CACHE: ContextVar[tuple[threading.Lock, dict[tuple[str, str], bool]] | None] = (
+    ContextVar("doctor_image_availability_cache", default=None)
+)
+
+
+@contextmanager
+def image_availability_cache() -> Generator[None]:
+    """Memoize :func:`image_available` answers for the duration of one ``run_doctor`` call.
+
+    ``image_present`` only caches positive hits, so an unbuilt image otherwise
+    spawns a separate ``docker image inspect`` subprocess for each of the five
+    image-probing checks (toolchain, compiler, runner, includes, libs).
+    """
+    token = _IMAGE_AVAILABILITY_CACHE.set((threading.Lock(), {}))
+    try:
+        yield
+    finally:
+        _IMAGE_AVAILABILITY_CACHE.reset(token)
+
+
 def image_available(cfg: ProjectConfig, image: str) -> bool:
     """Inspect the same image store as the configured execution backend."""
     from rebrew.compiler.toolchain import image_present
 
     backend = getattr(cfg, "execution_backend", "")
-    if backend and backend != "unshare":
-        return image_present(image, runtime=backend)
-    return image_present(image)
+    key = (backend if backend and backend != "unshare" else "", image)
+    scoped = _IMAGE_AVAILABILITY_CACHE.get()
+    if scoped is not None:
+        lock, cache = scoped
+        with lock:
+            hit = cache.get(key)
+        if hit is not None:
+            return hit
+    result = image_present(image, runtime=key[0]) if key[0] else image_present(image)
+    if scoped is not None:
+        lock, cache = scoped
+        with lock:
+            cache[key] = result
+    return result
 
 
 def check_compiler(cfg: ProjectConfig) -> CheckResult:
