@@ -362,10 +362,11 @@ class TestJsonRequested:
 
         from rebrew.app.main import app
 
-        result = CliRunner().invoke(app, ["-o", "json", "test", "--cflags", "--json"])
+        result = CliRunner().invoke(
+            app, ["-o", "json", "test", "--cflags", "--json", "--invalid-option"]
+        )
         assert result.exit_code == 2
-        # ``--cflags`` with no value is a click UsageError, so the JSON
-        # envelope kind is ``usage`` (cli.py error hook), not ``failure``.
+        # The unknown option triggers a Click UsageError after --cflags consumes --json.
         assert json.loads(result.stderr.strip().splitlines()[-1])["error"]["kind"] == "usage"
 
     def test_usage_error_does_not_append_a_json_envelope(self) -> None:

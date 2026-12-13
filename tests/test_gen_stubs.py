@@ -23,7 +23,7 @@ from rebrew.buildsys.gen_stubs import (
     parse_unresolved_symbols,
     simplify_type_for_stub,
 )
-from rebrew.utils import is_safe_c_ident, strip_comment_blocks
+from rebrew.utils import is_safe_c_ident, redact_log_personal_data, strip_comment_blocks
 
 
 def _write_src(tmp_path: Path, content: str) -> Path:
@@ -1043,7 +1043,7 @@ class TestCli:
         )
         assert result.exit_code == 2, result.exception
         error = cli_payload(result)["error"]
-        assert str(spec) in error
+        assert redact_log_personal_data(str(spec)) in error
         assert problem in error
 
     def test_dry_run_rejects_a_mutating_build_before_it_runs(

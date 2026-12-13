@@ -120,8 +120,8 @@ function announceEmpty(el) {
   if (!el.hidden) return;
   el.hidden = false;
   const live = (el.querySelector && el.querySelector('[role="status"]')) || el;
-  const message = live.textContent;
-  if (message) live.textContent = message;
+  // biome-ignore lint/correctness/noSelfAssign: Reannounce the now-visible status.
+  if (live.textContent) live.textContent = live.textContent;
 }
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
@@ -1105,8 +1105,8 @@ async function init() {
     // the reveal alone may not announce it (WCAG 4.1.3): re-assert it now
     // that the wrapper is visible, as announceEmpty does.
     const noTargets = $("no-targets");
-    const message = noTargets?.textContent;
-    if (message) noTargets.textContent = message;
+    // biome-ignore lint/correctness/noSelfAssign: Reannounce the now-visible status.
+    if (noTargets && noTargets.textContent) noTargets.textContent = noTargets.textContent;
     $("controls").hidden = true;
     $("views").hidden = true;
     $("summary").hidden = true;

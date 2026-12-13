@@ -30,6 +30,7 @@ from rebrew.cli import (
 )
 from rebrew.config import config_warn
 from rebrew.utils import console as utils_console
+from rebrew.utils import redact_log_personal_data
 
 # ---------------------------------------------------------------------------
 # error_exit helper
@@ -511,7 +512,7 @@ class TestRequireConfig:
             require_config(root=tmp_path)
         assert exc_info.value.exit_code == EXIT_ERROR
         assert exc_info.value.message == (  # type: ignore[attr-defined]
-            f"Config not found: {tmp_path / 'rebrew-project.toml'}"
+            redact_log_personal_data(f"Config not found: {tmp_path / 'rebrew-project.toml'}")
         )
         err = capsys.readouterr().err
         assert "rebrew init" in err  # the remedy rides the hint after the message

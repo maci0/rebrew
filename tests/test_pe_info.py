@@ -28,6 +28,7 @@ from rebrew.binary.pe_info import (
     _timestamp_iso,
     pe_info,
 )
+from rebrew.utils import redact_log_personal_data
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MINI_PE = FIXTURES / "mini_pe.exe"
@@ -760,7 +761,7 @@ class TestPeInfoCli:
         assert result.exit_code == 2
         payload = cli_payload(result)
         assert payload == {
-            "error": f"binary not found: {tmp_path / 'absent.exe'}",
+            "error": redact_log_personal_data(f"binary not found: {tmp_path / 'absent.exe'}"),
             "code": 2,
         }
 
@@ -771,5 +772,5 @@ class TestPeInfoCli:
         assert result.exit_code == 2
         payload = cli_payload(result)
         assert payload["code"] == 2
-        assert payload["error"].startswith(f"cannot inspect {path}: ")
+        assert payload["error"].startswith(redact_log_personal_data(f"cannot inspect {path}: "))
         assert "Cannot detect binary format" in payload["error"]

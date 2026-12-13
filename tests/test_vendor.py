@@ -10,6 +10,7 @@ from cli_json import cli_payload
 from typer.testing import CliRunner
 
 from rebrew.library.vendor import VendorError, app, vendor_trees
+from rebrew.utils import redact_log_personal_data
 
 PRISTINE = "int f(void)\n{\n    return 1;\n}\n"
 PATCH = """--- a/f.c
@@ -229,7 +230,9 @@ class TestVendor:
         result = CliRunner().invoke(app, ["--root", str(tmp_path), "--json", "missing.toml"])
         assert result.exit_code == 2
         assert cli_payload(result) == {
-            "error": f"[Errno 2] No such file or directory: '{tmp_path / 'missing.toml'}'",
+            "error": redact_log_personal_data(
+                f"[Errno 2] No such file or directory: '{tmp_path / 'missing.toml'}'"
+            ),
             "code": 2,
         }
 

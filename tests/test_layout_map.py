@@ -17,6 +17,8 @@ from bin_util import append_pe_section, make_pe
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
+from rebrew.utils import redact_log_personal_data
+
 _TOML = """\
 [project]
 default_target = "game"
@@ -208,7 +210,7 @@ class TestLayoutMapCli:
         result = _invoke(tmp_path, monkeypatch, "--json")
         assert result.exit_code == 2
         assert cli_payload(result) == {
-            "error": f"binary not found: {tmp_path / 'game.exe'}",
+            "error": redact_log_personal_data(f"binary not found: {tmp_path / 'game.exe'}"),
             "code": 2,
         }
 

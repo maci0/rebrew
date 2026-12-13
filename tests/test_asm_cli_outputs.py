@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 
 from rebrew.binary.asm import app
 from rebrew.metadata.functions import get_entry
+from rebrew.utils import redact_log_personal_data
 
 _CODE = bytes.fromhex("558bec83ec08b801000000c9c3")
 
@@ -572,7 +573,7 @@ class TestInspectionArtifacts:
         assert json.loads(result.stderr) == {
             "error": {
                 "kind": "failure",
-                "message": f"[Errno 17] File exists: '{blocked}'",
+                "message": redact_log_personal_data(f"[Errno 17] File exists: '{blocked}'"),
                 "hint": "",
             }
         }

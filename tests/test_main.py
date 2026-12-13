@@ -1,5 +1,7 @@
 """Tests for app/main.py — the umbrella rebrew CLI."""
 
+lazy from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -316,6 +318,16 @@ class TestUmbrellaCli:
 
 
 class TestClosedStdout:
+    @pytest.fixture
+    def project(self, tmp_path: Path) -> Path:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\n'
+            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\n',
+            encoding="utf-8",
+        )
+        return tmp_path
+
     @pytest.mark.parametrize(
         "argv",
         [
@@ -333,7 +345,7 @@ class TestClosedStdout:
             ["rebrew.skills", "show", "rebrew-workflow", "--json"],
         ],
     )
-    def test_closed_pipe_exits_like_sigpipe(self, argv: list[str]) -> None:
+    def test_closed_pipe_exits_like_sigpipe(self, argv: list[str], project: Path) -> None:
         """``rebrew ... | head`` must not warn on stderr or exit 1/120."""
         import os
         import subprocess
@@ -344,6 +356,7 @@ class TestClosedStdout:
         try:
             proc = subprocess.run(
                 [sys.executable, "-m", *argv],
+                cwd=project,
                 stdout=write_fd,
                 stderr=subprocess.PIPE,
                 timeout=120,
@@ -371,7 +384,7 @@ class TestClosedStdout:
             ["rebrew.app.main", "lint"],
         ],
     )
-    def test_closed_stderr_pipe_exits_like_sigpipe(self, argv: list[str]) -> None:
+    def test_closed_stderr_pipe_exits_like_sigpipe(self, argv: list[str], project: Path) -> None:
         """``rebrew status 2> >(head -0)`` must exit 141, not 120."""
         import os
         import subprocess
@@ -382,6 +395,7 @@ class TestClosedStdout:
         try:
             proc = subprocess.run(
                 [sys.executable, "-m", *argv],
+                cwd=project,
                 stdout=subprocess.PIPE,
                 stderr=write_fd,
                 timeout=120,

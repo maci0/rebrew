@@ -5260,6 +5260,8 @@ class TestCiPins:
         with SKIPPED-rust; the same fake at x86_64 hard-fails naming cargo.
         PATH drops every dir holding a real cargo/rustc so absence is real.
         """
+        make = shutil.which("make")
+        assert make is not None
         fake_bin = tmp_path / "fake-bin"
         fake_bin.mkdir()
 
@@ -5285,7 +5287,7 @@ class TestCiPins:
             env = dict(os.environ)
             env["PATH"] = os.pathsep.join([str(fake_bin), *kept])
             return subprocess.run(
-                ["make", "--no-print-directory", "ensure-rust"],
+                [make, "--no-print-directory", "ensure-rust"],
                 cwd=ROOT,
                 env=env,
                 capture_output=True,

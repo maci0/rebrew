@@ -21,6 +21,7 @@ from rebrew.c_syntax.struct_recover import (
     recover_structs,
     synthesize_struct,
 )
+from rebrew.utils import redact_log_personal_data
 
 
 @pytest.mark.parametrize(
@@ -537,7 +538,9 @@ class TestRecoverProjectStructs:
         assert result.exit_code == 2, result.output
         # Pin the unreadable path: the generic phrase also passes if the
         # readable ``f.c`` is the one named as unreadable.
-        assert f"cannot read struct source {missing}" in result.output, result.output
+        assert redact_log_personal_data(f"cannot read struct source {missing}") in result.output, (
+            result.output
+        )
         assert "Traceback" not in result.output
         assert not target.exists()
 

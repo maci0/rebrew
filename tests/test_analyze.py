@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from rebrew.app.main import app
 from rebrew.binary.analyze import build_dossier
+from rebrew.utils import redact_log_personal_data
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -318,7 +319,9 @@ class TestAnalyzeCli:
         result = CliRunner().invoke(app, ["binary", "analyze", "--json"])
         assert result.exit_code == 2  # error_exit convention
         assert cli_payload(result) == {
-            "error": f"Analyze failed: Binary not found: {root / 'original' / 'missing.exe'}",
+            "error": redact_log_personal_data(
+                f"Analyze failed: Binary not found: {root / 'original' / 'missing.exe'}"
+            ),
             "code": 2,
         }
 

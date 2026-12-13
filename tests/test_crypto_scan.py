@@ -25,6 +25,7 @@ from rebrew.binary.crypto_scan import (
     name_findings,
 )
 from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+from rebrew.utils import redact_log_personal_data
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MINI_PE = FIXTURES / "mini_pe.exe"
@@ -358,6 +359,6 @@ class TestCryptoScanCli:
         assert result.exit_code == 2
         payload = cli_payload(result)
         assert payload == {
-            "error": f"binary not found: {tmp_path / 'absent.exe'}",
+            "error": redact_log_personal_data(f"binary not found: {tmp_path / 'absent.exe'}"),
             "code": 2,
         }

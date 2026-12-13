@@ -25,6 +25,7 @@ from rebrew.formats.lzexe import (
     lzexe_version,
     unpack_lzexe,
 )
+from rebrew.utils import redact_log_personal_data
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PACKED = FIXTURES / "tc16_hello_lzexe.exe"
@@ -427,7 +428,9 @@ class TestUnpackCli:
 
         assert result.exit_code == 2, result.stdout
         assert cli_payload(result)["code"] == 2
-        assert cli_payload(result)["error"] == f"binary not found: {missing}"
+        assert cli_payload(result)["error"] == redact_log_personal_data(
+            f"binary not found: {missing}"
+        )
 
     def test_unpacked_mz_reports_the_packer_message(self, tmp_path: Path) -> None:
         """A file that exists but is not packed must say so, not fail later."""

@@ -93,11 +93,15 @@ def test_discovery_mirrors_pytest_norecursedirs(tmp_path: Path) -> None:
     sub.mkdir()
     (sub / "test_nested.py").write_text(body, encoding="utf-8")
 
+    config = tmp_path / "pytest.ini"
+    config.touch()
     result = subprocess.run(
         [
             sys.executable,
             "-m",
             "pytest",
+            "-c",
+            str(config),
             str(tests),
             "--collect-only",
             "-q",

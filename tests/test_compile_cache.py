@@ -1782,7 +1782,7 @@ class TestHeaderDependencyHash:
         inc.mkdir()
         (inc / "settings").write_text("typedef int A;\n")
         src = "int f(void){return 1;}\n"
-        flags = ["/O2", f"{prefix}{inc}/settings"]
+        flags = ["/O2", f"{prefix}settings"]
         k1 = compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL")
 
         assert k1 == compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL")

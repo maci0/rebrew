@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 
 from rebrew.buildsys.layout_meta import extract_layout, write_package
 from rebrew.formats.pe_headers import pe_header
+from rebrew.utils import redact_log_personal_data
 
 _IMAGE_BASE = 0x400000
 _SEC_ALIGN = 0x1000
@@ -135,9 +136,8 @@ class TestExtractLayoutMissingSection:
         result = CliRunner().invoke(app, ["--layout-config", "--json"])
         assert result.exit_code == 2, result.exception
         error = cli_payload(result)["error"]
-        assert (
-            error
-            == f"{tmp_path / 'game.dll'}: missing section '.rdata' (layout needs .text/.data/.rdata)"
+        assert error == redact_log_personal_data(
+            f"{tmp_path / 'game.dll'}: missing section '.rdata' (layout needs .text/.data/.rdata)"
         )
         assert result.stdout == ""
 

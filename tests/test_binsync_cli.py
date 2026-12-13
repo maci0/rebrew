@@ -19,6 +19,7 @@ from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
+from rebrew.utils import redact_log_personal_data
 
 runner = CliRunner()
 
@@ -333,7 +334,9 @@ class TestUserBranches:
 
         assert result.exit_code == 2, result.output
         message = cli_payload(result)["error"]
-        assert message.startswith(f"git commit of {state} ('rebrew binsync export: A @ ")
+        assert message.startswith(
+            redact_log_personal_data(f"git commit of {state} ('rebrew binsync export: A @ ")
+        )
         assert "fatal:" in message  # git's stderr; its wording differs across git versions
         assert _git(state, "log", "--oneline").stdout.count("\n") == 1  # only the root commit
 

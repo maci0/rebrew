@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 
 from rebrew.binary.imports import imports_payload
 from rebrew.formats.import_table import find_import_stubs, parse_import_table, parse_imports
+from rebrew.utils import redact_log_personal_data
 
 IMAGE_BASE = 0x400000
 TEXT_VA = 0x1000
@@ -358,7 +359,9 @@ class TestImportsCli:
         assert result.exit_code == 2, result.output
         # ``"not found"`` alone also passes for a wrong-path / wrong-file
         # error; pin the missing path the user must fix.
-        assert f"binary not found: {missing}" in result.output, result.output
+        assert redact_log_personal_data(f"binary not found: {missing}") in result.output, (
+            result.output
+        )
 
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])
     def test_an_unread_import_table_is_an_error_not_an_empty_list(self, name: str) -> None:

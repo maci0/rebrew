@@ -12,6 +12,7 @@ from tree_snapshot import snapshot, top_level_snapshot
 
 from rebrew.source import rename_ops
 from rebrew.source.rename_ops import rename_function_everywhere
+from rebrew.utils import redact_log_personal_data
 
 
 def _cfg(tmp_path: Path) -> SimpleNamespace:
@@ -1890,7 +1891,7 @@ class TestRenameData:
         monkeypatch.setattr(rename_ops, "read_source_text", _read)
         res = CliRunner().invoke(app, ["$SG18890", "g_100313fc", "--data"])
         assert res.exit_code != 0
-        assert str(locked) in res.output
+        assert redact_log_personal_data(str(locked)) in res.output
         assert get_data_entry(tmp_path, 0x313FC, "SERVER").get("name") == "$SG18890"
         assert "$SG18890" in locked.read_text(encoding="utf-8")
 

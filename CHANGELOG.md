@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- Keep the repository free of active project configuration. The example lives in `docs/examples/`.
+- Preserve test selection for node IDs with spaces and report oversize reply nesting as a schema error.
+
 - **Fixed:** Coverage diagnostics escape non-UTF-8 filename bytes in log messages. Batch renames report whether each item changed files, and the library matcher runs as a standalone module.
 
 - **Breaking:** Internal CLI registries and command callbacks changed. The removed exports are `app.builtins.BUILTIN_COMPONENTS`, `app.builtins.DOMAIN_COMPONENTS`, `app.main.BUILTIN_COMPONENTS`, `cross_import.TargetOption`, `cross_import.main`, `status.app`, `status.main`, `todo.app`, and `todo.main`. The Ghidra CLI backend no longer exports `ghidra.cli_backend.ERROR_PRINT_LIMIT` or `ghidra.cli_backend.SUMMARY_REASON_CHARS`. Signature collection configuration no longer exposes `library.flirt.FLIRT_SIGS_REPO_URL` or `library.flirt.RECONDB_RELEASE`.

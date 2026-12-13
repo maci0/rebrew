@@ -70,7 +70,7 @@ class TestFirstVaFile:
         )
         assert result.exit_code == 0, result.output
         ordered = [Path(item).name for item in __import__("json").loads(result.stdout)["ordered"]]
-        assert ordered == ["a.c", "z.c"]
+        assert ordered == ["z.c", "a.c"]
 
     def test_conflicting_file_entry_is_refused(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner

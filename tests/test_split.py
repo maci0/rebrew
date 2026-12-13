@@ -10,6 +10,7 @@ from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
 from rebrew.source.split import app
+from rebrew.utils import redact_log_personal_data
 
 
 def test_source_layout_preserves_closing_brace_after_inline_asm() -> None:
@@ -372,7 +373,7 @@ class TestSplitBasic:
         assert source.read_bytes() == original
         if restore_fails:
             [backup] = dest.glob(".rebrew-split-*/func_a.c")
-            assert str(backup.parent) in result.output
+            assert redact_log_personal_data(str(backup.parent)) in result.output
             assert "Output rollback failed" in result.output
             preserved = backup
         else:
