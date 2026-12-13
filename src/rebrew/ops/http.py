@@ -1445,6 +1445,18 @@ class OpsHandler(BaseHTTPRequestHandler):
             # instead of waiting forever on a leader that never publishes.
             deadline = ops_binding("time", time).monotonic() + SOCKET_TIMEOUT_SECONDS
         while True:
+            # The claim/abandon churn paths below `continue` without ever
+            # waiting on `done`, so the deadline is the only bound on them:
+            # a key abandoned and reclaimed under a different fingerprint
+            # on every pass would otherwise spin here past the budget (and
+            # past the socket timeout) holding a concurrency slot.
+            if ops_binding("time", time).monotonic() >= deadline:
+                self._refuse(
+                    IDEMPOTENCY_KEY_IN_PROGRESS,
+                    "the call with this Idempotency-Key is still running",
+                    409,
+                )
+                return False
             existing = server._idempotency_claim(key, fingerprint)
             if existing is None:
                 # Re-read under the ledger lock: the claim just inserted

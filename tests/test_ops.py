@@ -10013,6 +10013,46 @@ class TestCallerOpTable:
         monkeypatch.setattr(ops_http, "SOCKET_TIMEOUT_SECONDS", 0.05)
         self._assert_concurrent_duplicate_409()
 
+    def test_idempotency_gate_claim_churn_is_bounded_by_its_deadline(self) -> None:
+        """Claim/abandon churn past the re-read must not spin the gate forever.
+
+        A racing abandon plus a fresh claim under another fingerprint
+        between ``_idempotency_claim`` and the gate's re-read makes the
+        re-read fall through to ``continue`` with no ``done.wait`` — the
+        deadline was only spent on the wait path, so repeated churn spun
+        the gate past its budget holding a concurrency slot. The gate
+        must refuse 409 once the deadline passes on any iteration.
+        """
+        import rebrew.ops.http as http_mod
+
+        handler = http_mod.OpsHandler.__new__(http_mod.OpsHandler)
+        headers = http.client.parse_headers(
+            io.BytesIO(b"Idempotency-Key: call-1\r\nX-Rebrew-Timeout: 0.05\r\n\r\n")
+        )
+        handler.headers = headers
+        refused: list[tuple[str, int]] = []
+
+        def _fake_refuse(code: str, detail: str, status: int, headers: Any = None) -> None:
+            refused.append((code, status))
+
+        handler._refuse = _fake_refuse  # type: ignore[method-assign]
+
+        class _ChurningServer:
+            def __init__(self) -> None:
+                self._idempotency_lock = threading.Lock()
+                self._idempotency: dict[str, http_mod._IdempotencyEntry] = {}
+
+            def _idempotency_claim(
+                self, key: str, fingerprint: bytes
+            ) -> http_mod._IdempotencyEntry | None:
+                with self._idempotency_lock:
+                    self._idempotency[key] = http_mod._IdempotencyEntry(b"other-fingerprint", key)
+                return None
+
+        churning = cast("http_mod.OpsServer", _ChurningServer())
+        assert handler._idempotency_gate(churning, "engine.echo", b"{}") is False
+        assert refused == [("idempotency-key-in-progress", 409)]
+
     def test_a_claim_abandoned_when_the_watcher_cannot_start(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
