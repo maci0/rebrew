@@ -1102,7 +1102,18 @@ def serve_command(
     # AttributeError at startup where SIGTERM is missing.
     sigterm = getattr(signal, "SIGTERM", None)
     previous = signal.signal(sigterm, stop) if sigterm is not None else None
-    restore_log = attach_server_log_handler()
+    try:
+        restore_log = attach_server_log_handler()
+    except BaseException:
+        # Same rule as the failed bind above: the listener and the exporter
+        # thread were acquired before the log attach, so this exit path must
+        # release both instead of leaving a bound socket and a live exporter
+        # in a process that continues serving some other caller.
+        server.server_close()
+        stop_telemetry()
+        if sigterm is not None:
+            signal.signal(sigterm, previous)
+        raise
     try:
         server.serve_forever()
     finally:

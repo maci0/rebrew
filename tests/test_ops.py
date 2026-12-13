@@ -7400,6 +7400,46 @@ class TestHttpTransport:
             )
         assert stopped == [True]
 
+    def test_a_failed_log_attach_closes_the_listener_and_stops_the_exporter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.ops as ops
+        from rebrew.ops import OpsServer
+
+        monkeypatch.setenv(ops.TOKEN_ENV, TOKEN)
+        stopped: list[bool] = []
+        monkeypatch.setattr(
+            telemetry, "configure_from_env", lambda *_args: lambda: stopped.append(True)
+        )
+
+        def failed_attach() -> Any:
+            raise RuntimeError("attach failed")
+
+        monkeypatch.setattr(ops, "attach_server_log_handler", failed_attach)
+        built: list[OpsServer] = []
+        real_server = OpsServer
+
+        def capturing(*args: Any, **kwargs: Any) -> OpsServer:
+            server = real_server(*args, **kwargs)
+            built.append(server)
+            return server
+
+        monkeypatch.setattr(ops, "OpsServer", capturing)
+        with pytest.raises(RuntimeError, match="attach failed"):
+            ops.serve_command(
+                port=0,
+                host="127.0.0.1",
+                filestore=None,
+                workspace=tmp_path,
+                max_download_bytes=1024,
+                max_jobs=1,
+                concurrency=1,
+                allowed_hosts="",
+            )
+        assert stopped == [True]
+        assert len(built) == 1
+        assert built[0].socket.fileno() == -1
+
     def test_post_bind_setup_failure_closes_the_listener(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
