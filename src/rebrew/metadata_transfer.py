@@ -24,6 +24,7 @@ lazy from rebrew.metadata.document import (
 lazy from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
     METADATA_FIELDS,
+    clear_library_override_cache,
     invalidate_metadata_cache_for,
     validate_library_document,
 )
@@ -90,6 +91,10 @@ def _invalidate_store_reads(path: Path) -> None:
             from rebrew.metadata.data import invalidate_data_cache_for
 
             invalidate_data_cache_for(path)
+        case "rebrew-libraries.toml":
+            # Sibling: `rebrew library set/remove` in `rebrew.library.cli`
+            # call `clear_library_override_cache()` after every write.
+            clear_library_override_cache()
 
 
 def reconcile_metadata(cfg: ProjectConfig, *, dry_run: bool = False) -> dict[str, Any]:

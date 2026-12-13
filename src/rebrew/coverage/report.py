@@ -25,7 +25,7 @@ Each output declares its data kinds (:data:`SiteDataKind`) for consumers
 that enforce publication policies. The summary maps every output, including
 sidecars, to its kinds. A missing declaration fails the build.
 
-Every HTML/text page also writes max-effort ``.gz``, ``.br`` and ``.zst`` sidecars
+Every HTML/text page also writes max-effort ``.gz``, ``.br``, ``.zst`` and raw-deflate ``.deflate`` sidecars
 (when smaller) so static servers with precompressed-asset support can skip
 per-request compression.  Gzip sidecars use ``mtime=0``.  A rebuild deletes
 pages and sidecars this run did not write, so a server cannot keep serving
@@ -146,7 +146,7 @@ _REFS_CELL_COUNT = 5
 # Mermaid past this stays out of graph.html (a few thousand functions is
 # hundreds of KB); the page keeps the opening lines and links the file.
 _MERMAID_INLINE_MAX = 32 * 1024
-# Files this command owns inside the output directory (plus .gz / .br / .zst sidecars).
+# Files this command owns inside the output directory (plus .gz / .br / .zst / .deflate sidecars).
 # Anything else in --output is left alone.
 _OWNED_REPORT_FILE = re.compile(
     r"^(?:index|strings|imports|import-stubs)(?:-p[1-9][0-9]*)?\.html$"
@@ -656,7 +656,7 @@ def _write_page(
 ) -> bytes:
     """Write *content* to *path*, record *kinds* in *declared*, and return the raw bytes.
 
-    Its ``.gz`` / ``.br`` / ``.zst`` sidecars are written by the report's codec pool.
+    Its ``.gz`` / ``.br`` / ``.zst`` / ``.deflate`` sidecars are written by the report's codec pool.
     """
     if not kinds or ("none" in kinds and len(kinds) > 1):
         raise ValueError(f"{path.name}: kinds must be 'none' alone or withheld kinds")
@@ -678,7 +678,7 @@ def _owned_report_name(name: str) -> str | None:
     # single ``removesuffix`` chain prunes only one order, leaving the
     # stale double-suffixed sidecar owned-but-unpruned forever. Loop until
     # no suffix matches; a non-owned base still fails the fullmatch.
-    while base.endswith((".gz", ".br", ".zst")):
+    while base.endswith((".gz", ".br", ".zst", ".deflate")):
         base = base.rsplit(".", 1)[0]
     if _OWNED_REPORT_FILE.fullmatch(base):
         return base
@@ -1930,7 +1930,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     Every page is written; a missing or broken data source degrades to a
     note. Oversized index, strings and import tables spill into companion
     pages; Mermaid over ``_MERMAID_INLINE_MAX`` spills into ``callgraph.mmd``.
-    Text assets get ``.gz`` / ``.br`` / ``.zst`` sidecars when smaller. Owned
+    Text assets get ``.gz`` / ``.br`` / ``.zst`` / ``.deflate`` sidecars when smaller. Owned
     files this run did not write are removed.
     """
     out.mkdir(parents=True, exist_ok=True)
@@ -2033,10 +2033,15 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     # is removed, so a server preferring ``name.gz`` cannot serve a stale
     # page; precompress pins gzip mtime=0, so unchanged pages keep
     # byte-identical sidecars.
+    # `.deflate` joins `codec_specs`/`_owned_report_name` for parity with
+    # `precompress` (compression.py) and the dashboard `_ENCODING_PREFERENCE`
+    # (dashboard.py: zstd, br, gzip, deflate); weight 0 stops it displacing
+    # the other sidecars' scheduling priority.
     codec_specs: tuple[tuple[str, WireEncoding, int], ...] = (
         (".br", "br", 3),
         (".zst", "zstd", 2),
         (".gz", "gzip", 1),
+        (".deflate", "deflate", 0),
     )
     jobs: list[tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]]] = []
     for item_name, item_content, item_kinds in written:
