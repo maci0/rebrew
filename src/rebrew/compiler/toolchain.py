@@ -963,6 +963,15 @@ def batch_image_admission() -> Generator[dict[tuple[str, str], str]]:
         _BATCH_ADMITTED_DIGESTS.reset(token)
 
 
+@contextlib.contextmanager
+def warm_session_scope(*, workers: int = 1) -> Generator[None]:
+    """Delegate to :func:`rebrew.compiler.unshare.warm_session_scope` for layering-clean callers."""
+    from rebrew.compiler.unshare import warm_session_scope as _unshare_warm_session_scope
+
+    with _unshare_warm_session_scope(workers=workers):
+        yield
+
+
 def invalidate_toolchain_digest(image: str | None = None) -> None:
     """Drop cached docker content ids used in compile-cache keys.
 
@@ -2260,10 +2269,21 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     try:
         env = image_compile_env(spec)
         run.workdir.mkdir(parents=True, exist_ok=True)
+        entrypoint = spec.image_entrypoint
+        args = run.args
+        if (
+            env.get("REBREW_RUNNER") == "wibo"
+            and spec.family in ("msvc", "borland")
+            and spec.tool_root
+            and entrypoint in ("/usr/local/bin/cl", "/usr/local/bin/bcc32")
+        ):
+            tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
+            entrypoint = "/usr/local/bin/wibo"
+            args = [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *run.args]
         result = run_unshare(
             admitted,
-            run.args,
-            entrypoint=spec.image_entrypoint,
+            args,
+            entrypoint=entrypoint,
             workdir=run.workdir,
             mounts=run.mounts,
             env=env,
@@ -2703,5 +2723,6 @@ __all__ = [
     "toolchain_link_candidates",
     "unshare_image_id",
     "vendored_binary",
+    "warm_session_scope",
     "withdrawn_refusal",
 ]

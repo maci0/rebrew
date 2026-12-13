@@ -1417,7 +1417,8 @@ def _evict_idle_service_gates_locked() -> None:
         victim = next((entry for entry in _service_gates if entry not in _service_gate_users), None)
         if victim is None:
             break
-        del _service_gates[victim]
+        evicted = _service_gates.pop(victim)
+        evicted.close()
 
 
 def _service_gate_locked(url: str, concurrency: int) -> ServiceGate:
@@ -2388,6 +2389,7 @@ def compile_to_obj(
         str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]
     ]
     | None = None,
+    cache_source_dir: Path | None = None,
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
@@ -2452,6 +2454,9 @@ def compile_to_obj(
             remote bundle's include-closure scan, shared by a caller
             compiling many sources so each header is read once per scan
             pass.  ``None`` reads per call.
+        cache_source_dir: Optional directory to resolve relative includes and
+            key the compile cache against instead of ``source_path.parent``
+            (for callers compiling a staged temp copy of a real source file).
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
@@ -2576,7 +2581,9 @@ def compile_to_obj(
 
     use_timeout: float = cfg.compile_timeout if timeout is None else timeout
 
-    src_parent = source_resolved.parent
+    src_parent = (
+        resolved_path(cache_source_dir) if cache_source_dir is not None else source_resolved.parent
+    )
 
     # Per-target version defines (targets.<name>.defines → /DV2 or -DV2)
     # join here via effective_compile_flags so they shape the cache key.
@@ -3458,11 +3465,7 @@ def precompile_batch(
     from rebrew.compiler.overrides import resolve_compile_overrides
 
     log = logging.getLogger(__name__)
-    if (
-        len(entries) < 2
-        or recompile_url(cfg) is not None
-        or getattr(cfg, "execution_backend", "") == "unshare"
-    ):
+    if len(entries) < 2 or recompile_url(cfg) is not None:
         return {}
     if is_delphi(cfg):
         return _precompile_delphi(cfg, entries, lasting)
@@ -3481,7 +3484,7 @@ def precompile_batch(
 
     out: dict[int, str] = {}
     lasting_root: Path | None = None
-    groups: dict[tuple[str, str], list[Any]] = {}
+    groups: dict[tuple[str, str, Path], list[Any]] = {}
     # One admitted image id per tag for this batch.  The cache probe, the
     # container run, and publish share it.  The first admission wins, including
     # a failed inspect, so a later success cannot split the batch across two ids.
@@ -3508,7 +3511,6 @@ def precompile_batch(
     # the cache-key probe instead of once per annotation.
     _text_by_path: dict[Path, str] = {}
     roots = source_roots(cfg)
-    reversed_resolved = Path(cfg.reversed_dir).resolve()
     for e in entries:
         try:
             cfile = contained_path(roots, e.filepath)
@@ -3516,10 +3518,7 @@ def precompile_batch(
                 # A ``file`` escaping the source trees is read below for the
                 # cache key and staged for the build; refuse the group.
                 continue
-            # Single-file compiles pass a basename. A nested batch argv changes
-            # __FILE__ and VC6 register allocation, even with identical tokens.
-            if cfile.parent != reversed_resolved:
-                continue
+            src_parent = resolved_path(cfile).parent
             toolchain, cflags = resolve_compile_overrides(
                 cfg,
                 cfile.parent,
@@ -3544,7 +3543,6 @@ def precompile_batch(
                     if text is None:
                         text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
                         _text_by_path[cfile] = text
-                    src_parent = resolved_path(cfile).parent
                     flags = effective_compile_flags(cfg, spec, cflags, src_parent)
                     key = _cache_key_for(
                         cfg,
@@ -3566,7 +3564,8 @@ def precompile_batch(
                         exc,
                         exc_info=True,
                     )
-            groups.setdefault(_batch_group_key(toolchain or "", cflags), []).append(e)
+            tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
+            groups.setdefault((tc_key, flags_key, src_parent), []).append(e)
         except Exception as exc:
             log.warning(
                 "batch grouping failed for %s (%s); leaving it to the per-file path",
@@ -3575,8 +3574,12 @@ def precompile_batch(
                 exc_info=True,
             )
 
-    def _compile_group(toolchain: str, group_flags: str, members: list[Any]) -> dict[int, str]:
-        """Compile one flag group; returns ``{id(entry): obj_path}``."""
+    _skip_stage_exts = frozenset({".c", ".cc", ".cpp", ".cxx", ".s", ".asm", ".o", ".obj", ".pdb"})
+
+    def _compile_group(
+        toolchain: str, group_flags: str, src_dir: Path, members: list[Any]
+    ) -> dict[int, str]:
+        """Compile one flag/directory group; returns ``{id(entry): obj_path}``."""
         group_out: dict[int, str] = {}
         workdir: Path | None = None
         try:
@@ -3588,95 +3591,84 @@ def precompile_batch(
             staged: dict[str, list[Any]] = {}
             member_includes: list[str] = []
             member_cflags: dict[int, str] = {}
-            # Relative includes can reach OUTSIDE the group (a header with
-            # no annotation of its own), so copy the whole reversed_dir
-            # tree first and overlay staged copies on top: every sibling
-            # header resolves exactly as in the single-file build.
-            # (Symlinks don't survive the container mount: absolute-link
-            # targets are unreadable inside, so the tree is copied.  A few
-            # hundred small files: negligible next to a container spawn.)
-            rev = Path(cfg.reversed_dir)
-            rev_resolved = rev.resolve()
+            rev_resolved = Path(cfg.reversed_dir).resolve()
 
-            def tree_snapshot(
-                paths: list[Path] | None = None,
-            ) -> dict[str, tuple[int, int, int, int]]:
+            def _paths_snapshot(paths: list[Path]) -> dict[str, tuple[int, int, int, int]]:
                 # Change time catches an in-place rewrite that restores the
-                # old mtime and keeps the inode, so a tree edited between
-                # staging and compile is not compiled or published. The
-                # later calls re-stat the walked *paths* (identity can
-                # change in place) without re-walking the tree.
-                if paths is None:
-                    paths = [rev, *rev.rglob("*")]
+                # old mtime and keeps the inode, so files edited between
+                # staging and compile are not compiled or published.
                 return {
                     str(path): (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
                     for path in paths
                     for st in (path.lstat(),)
                 }
 
+            # Stage only immediate non-source/non-object files (headers) in
+            # ``src_dir`` plus the group's own member sources flat into
+            # ``workdir``.  Sibling subdirectories and external headers resolve
+            # through the read-only project root mount and ``-I<src_dir>``
+            # without copying the entire reversed_dir tree.
+            watched_paths: list[Path] = []
             try:
-                # One walk serves both the snapshot and the staging copy:
-                # the snapshot lstat()s each path and the copy loop needs
-                # the same sorted list, so rglob ran twice per batch.
-                rev_paths = [rev, *rev.rglob("*")]
-                staged_snapshot = tree_snapshot(rev_paths)
-                rev_children = rev_paths[1:]
-                for child in sorted(rev_children, key=str):
-                    if child.is_dir() or child.is_symlink():
-                        continue
-                    link = workdir / child.relative_to(rev)
-                    if not link.exists():
-                        link.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(child, link)
+                header_children: list[Path] = []
+                with os.scandir(src_dir) as it:
+                    for dirent in it:
+                        if dirent.is_symlink() or dirent.is_dir():
+                            continue
+                        p = Path(dirent.path)
+                        if p.suffix.lower() in _skip_stage_exts:
+                            continue
+                        header_children.append(p)
+                header_children.sort(key=str)
+                watched_paths.extend(header_children)
+                staged_snapshot = _paths_snapshot(watched_paths)
+                for child in header_children:
+                    shutil.copyfile(child, workdir / child.name)
             except OSError as exc:
-                # A hole in the staged tree is worse than no compile: a
+                # A hole in the staged headers is worse than no compile: a
                 # header reached only through a conditional #ifdef produces
                 # a successful but wrong .obj, which would then be promoted
                 # as the function's verification result.
                 raise CompareResultError(
-                    f"failed to stage the source tree {rev} into {workdir}: {exc}"
+                    f"failed to stage headers from {src_dir} into {workdir}: {exc}"
                 ) from exc
             for e in members:
-                # Mirror the source tree (foo/bar.c → workdir/foo/bar.c):
-                # flat staging breaks relative #includes
-                # ("../../Units/Err/x.h") and same-dir header lookup.
-                # Several functions can share one file: stage the path once
-                # but track EVERY entry (path → entries) so each gets the
-                # built object fanned out below.
-                contained = contained_path(source_roots(cfg), e.filepath)
+                # Every member in this group shares ``src_dir`` so flat staging
+                # preserves basename ``__FILE__`` (VC6 register allocation) with
+                # no collisions.  Several functions can share one file: stage
+                # once and fan out the built object to every entry.
+                contained = contained_path(roots, e.filepath)
                 if contained is None:
                     # ``file`` comes from the metadata TOML: a value escaping
                     # the source trees would stage outside the workdir (and
                     # outside the container mount) instead of compiling.
                     continue
                 source = contained
-                # The workdir mirrors the reversed tree, which is the tree the
-                # relative #include chains were written against; a shared-tree
-                # source resolves outside it and has no place in that mirror,
-                # so it falls back to the per-function path.
                 if not source.is_relative_to(rev_resolved):
                     continue
-                rel = source.relative_to(rev_resolved)
-                target = workdir / rel
-                rel_s = rel.as_posix()
-                if rel_s in staged:
-                    staged[rel_s].append(e)
+                staged_name = source.name
+                target = workdir / staged_name
+                if staged_name in staged:
+                    staged[staged_name].append(e)
                 else:
                     try:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        # Unlink first: target may be a tree copy from above and
-                        # write_bytes must replace it, not merge.
+                        # Unlink first: target may already exist if a file had
+                        # an unusual suffix copied above.
                         if target.is_symlink() or target.exists():
                             target.unlink()
                         target.write_bytes(source.read_bytes())
+                        watched_paths.append(source)
+                        st = source.lstat()
+                        staged_snapshot[str(source)] = (
+                            st.st_mtime_ns,
+                            st.st_size,
+                            st.st_ino,
+                            st.st_ctime_ns,
+                        )
                     except OSError as exc:
-                        # A failed stage would leave the tree copy of this
-                        # path unlinked: its siblings then compile against a
-                        # tree missing a member.  Drop the member and say so
-                        # rather than reporting a wrong object.
                         log.warning("could not stage %s into %s: %s", source, workdir, exc)
                         continue
-                    staged[rel_s] = [e]
+                    staged[staged_name] = [e]
                 # Collect this member's own /I flags for the union below.
                 _, own_cflags = resolve_compile_overrides(
                     cfg,
@@ -3701,17 +3693,16 @@ def precompile_batch(
             # include token (O(includes x flags)); the set is built once.
             _flag_set = set(flags)
             flags += [f for f in dict.fromkeys(member_includes) if f not in _flag_set]
-            # Single-file parity: every member sits directly in reversed_dir
-            # (the grouping above), so its flags are the single-file ones
-            # for that directory: base_cflags first (project-wide /I like
-            # references/zlib-1.1.3), then the group + unioned dirs, relative
-            # /I resolved against the source directory, then the root.
-            flags = effective_compile_flags(cfg, spec, flags, rev_resolved)
+            # Single-file parity: every member sits in ``src_dir``, so its flags
+            # are the single-file ones for that directory: base_cflags first,
+            # then the group + unioned dirs, relative /I resolved against
+            # ``src_dir``, then the root.
+            flags = effective_compile_flags(cfg, spec, flags, src_dir)
             # Same search order as the single-file path (local_include_order):
             # the source directory, the flags' directories, then
             # [compiler] includes, as MSVC searches INCLUDE after every /I.
             inc_prefix = "/I" if spec.flags_style == "msvc" else "-I"
-            lead, tail = local_include_order(cfg, rev_resolved, flags, None, spec=spec)
+            lead, tail = local_include_order(cfg, src_dir, flags, None, spec=spec)
             flags = [inc_prefix + d for d in lead] + flags + [inc_prefix + d for d in tail]
             # Same container setup as the single-file path: project root
             # same-path mounted (relative ../../ includes resolve), the
@@ -3749,11 +3740,8 @@ def precompile_batch(
                 return text
 
             def _staged_cache_key(entry: Any, staged_name: str) -> str | None:
-                src = Path(cfg.reversed_dir) / entry.filepath
-                src_parent = src.resolve().parent
-                member_flags = effective_compile_flags(
-                    cfg, spec, member_cflags[id(entry)], src_parent
-                )
+                src = src_dir / staged_name
+                member_flags = effective_compile_flags(cfg, spec, member_cflags[id(entry)], src_dir)
                 staged_text = _staged_text(staged_name)
                 return _cache_key_for(
                     cfg,
@@ -3761,7 +3749,7 @@ def precompile_batch(
                     staged_text,
                     _cache_src_name(src.name),
                     member_flags,
-                    src_parent,
+                    src_dir,
                     None,
                     src.suffix or ".c",
                     image_id=admitted,
@@ -3778,7 +3766,7 @@ def precompile_batch(
                             staged_key = _staged_cache_key(entry, staged_name)
                             if staged_key is not None:
                                 pre_keys[id(entry)] = staged_key
-            if tree_snapshot(rev_paths) != staged_snapshot:
+            if _paths_snapshot(watched_paths) != staged_snapshot:
                 return group_out
             # Faulty TUs may emit no object. Discard copies of old outputs
             # from this private staging tree before collecting partial results.
@@ -3807,7 +3795,7 @@ def precompile_batch(
                 image_id=admitted,
                 **options,
             )
-            if tree_snapshot(rev_paths) != staged_snapshot:
+            if _paths_snapshot(watched_paths) != staged_snapshot:
                 return group_out
             if err and not objs:
                 log.debug("batch group failed, falling back per file: %s", truncate_text(err, 120))
@@ -3892,13 +3880,13 @@ def precompile_batch(
     batchable = {k: ms for k, ms in groups.items() if len(ms) >= 2}
     if not batchable:
         return out
-    # Lasting home for published .obj files: each group workdir copies the
-    # whole reversed tree and must be removed as soon as the compile finishes,
-    # so survivors are copied here (small).  Swept by :func:`cleanup_batch_obj_dirs`
-    # (verify calls it after extracting) and by atexit as a backstop.
-    # Guarded like every other step here: batch is an optimization, so a
-    # temp dir this process cannot create falls back to per-file compiles
-    # rather than raising out of a function documented never to raise.
+    # Lasting home for published .obj files: each group workdir is removed as
+    # soon as the compile finishes, so survivors are copied here (small).
+    # Swept by :func:`cleanup_batch_obj_dirs` (verify calls it after
+    # extracting) and by atexit as a backstop.  Guarded like every other step
+    # here: batch is an optimization, so a temp dir this process cannot create
+    # falls back to per-file compiles rather than raising out of a function
+    # documented never to raise.
     try:
         lasting_root = writable_temp_dir("rebrew_batch_objs_")
     except OSError as exc:
@@ -3925,7 +3913,8 @@ def precompile_batch(
     batch_jobs = max(1, min(getattr(cfg, "default_jobs", 4) or 4, len(batchable)))
     with interruptible_pool(batch_jobs) as pool:
         future_map = {
-            pool.submit(_compile_group, tc, gf, ms): (tc, gf) for (tc, gf), ms in batchable.items()
+            pool.submit(_compile_group, tc, gf, sd, ms): (tc, gf)
+            for (tc, gf, sd), ms in batchable.items()
         }
         # Collect in submission (group) order, not completion order: the
         # insertion order of *out* is observable -- verify reads
