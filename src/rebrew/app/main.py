@@ -3135,6 +3135,55 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_cmake_sources, json_mode=json_output)
         return True
 
+    if cmd == "build" and rest and rest[0] == "driver":
+        sub = rest[1:]
+        if not sub or sub[0] not in ("cl", "link", "lib"):
+            return False
+        mode_str = sub[0]
+        tail = sub[1:]
+        if not tail:
+            tool_args: list[str] = []
+        elif tail[0] == "--":
+            tool_args = tail[1:]
+        elif any(tok.startswith("-") for tok in tail):
+            return False
+        else:
+            tool_args = tail
+
+        def _run_build_driver() -> None:
+            cmake_tc_mod = _import_mod("rebrew.buildsys.cmake_tc")
+            cmake_tc_mod.driver_main(mode=cmake_tc_mod.ToolMode(mode_str), args=tool_args)
+
+        _run_fast_callable(_run_build_driver, json_mode=False)
+        return True
+
+    if cmd == "build" and rest and rest[0] == "objdiff-driver":
+        sub = rest[1:]
+        json_output = False
+        pos_args: list[str] = []
+        for tok in sub:
+            if tok == "--json":
+                json_output = True
+            elif tok.startswith("-"):
+                return False
+            else:
+                pos_args.append(tok)
+        if len(pos_args) != 2:
+            return False
+        target_name, base_obj_str = pos_args
+
+        def _run_objdiff_driver() -> None:
+            from pathlib import Path
+
+            _load_cmd_main("rebrew.buildsys.objdiff", "build_main")(
+                target_name=target_name,
+                base_object=Path(base_obj_str),
+                json_output=json_output,
+            )
+
+        _run_fast_callable(_run_objdiff_driver, json_mode=json_output)
+        return True
+
     if cmd == "data" and rest and rest[0] == "status":
         sub = rest[1:]
         json_output = False
