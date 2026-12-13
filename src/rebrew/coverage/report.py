@@ -726,11 +726,15 @@ def _no_functions_note(reversed_dir: Path | None) -> Markup:
     if reversed_dir is None:
         return Markup(
             "No reversed functions found. Set <code>reversed_dir</code> in "
-            "rebrew-project.toml, then regenerate this report."
+            "rebrew-project.toml, run <code>rebrew test</code> or "
+            "<code>rebrew verify</code> to record verdicts, then regenerate "
+            "this report with <code>rebrew coverage report</code>."
         )
     return Markup(
         "No reversed functions found. Add annotated sources under "
-        "<code>{}</code>, then regenerate this report."
+        "<code>{}</code>, run <code>rebrew test</code> or <code>rebrew verify</code> "
+        "to record verdicts, then regenerate this report with "
+        "<code>rebrew coverage report</code>."
     ).format(html_safe_text(str(reversed_dir)))
 
 

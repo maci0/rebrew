@@ -161,7 +161,7 @@ __STATUS_CSS__
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     padding: .6rem .8rem; margin: .75rem 0; }
   #empty-fn, #empty-targets, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
-  #results-hint {
+  #results-hint, #q-hint, #gq-hint, #hq-hint {
     color: var(--rb-faint); font-size: var(--rb-size-note); margin: .25rem 0 .5rem; }
   #filter-actions, #show-more-wrap, #retry-bar { margin: .35rem 0 .75rem; }
   .btn { min-height: 2.75rem; padding: .3rem .75rem; border: 1px solid var(--rb-line);
@@ -243,17 +243,17 @@ __STATUS_FORCED__
 <div id="filter-q">
 <label for="q">Search name, symbol, or address</label>
 <input id="q" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off" aria-describedby="q-hint">
-<p class="visually-hidden" id="q-hint">Results update as you type. Press Escape to clear search and filters.</p>
+<p id="q-hint">Results update as you type. Press Escape to clear search and filters.</p>
 </div>
 <div id="filter-gq" hidden>
 <label for="gq">Search name or address</label>
 <input id="gq" type="search" size="24" disabled placeholder="e.g. g_flag or 0x401000" autocomplete="off" aria-describedby="gq-hint">
-<p class="visually-hidden" id="gq-hint">Results update as you type. Press Escape to clear the search.</p>
+<p id="gq-hint">Results update as you type. Press Escape to clear the search.</p>
 </div>
 <div id="filter-hq" hidden>
 <label for="hq">Search name, address, or status</label>
 <input id="hq" type="search" size="24" disabled placeholder="e.g. EXACT or WinMain" autocomplete="off" aria-describedby="hq-hint">
-<p class="visually-hidden" id="hq-hint">Results update as you type. Press Escape to clear the search.</p>
+<p id="hq-hint">Results update as you type. Press Escape to clear the search.</p>
 </div>
 </div>
 <div id="filter-actions" hidden>

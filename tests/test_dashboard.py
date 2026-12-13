@@ -1137,10 +1137,13 @@ class TestHandle:
         assert "esc(target)" not in body and "esc(error)" not in body
         assert '<label for="hq">Search name, address, or status</label>' in body
         # Live-typing + Escape-clear is keyboard-only behavior: name it in
-        # each search box's description (WCAG 3.3.2, 2.1.1).
+        # each search box's description (WCAG 3.3.2, 2.1.1). The hint is
+        # also visible text, so a sighted user discovers the live-search
+        # and Escape affordances without a screen reader.
         for hint_id in ("q-hint", "gq-hint", "hq-hint"):
             assert f'aria-describedby="{hint_id}"' in body, hint_id
             assert f'id="{hint_id}"' in body, hint_id
+            assert f'class="visually-hidden" id="{hint_id}"' not in body, hint_id
         assert "try another query" in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
         assert "<noscript><style>#boot-status{display:none}</style></noscript>" in body
@@ -1247,6 +1250,8 @@ class TestHandle:
         assert 'retry-summary").focus()' in body
         assert "No status changes recorded for this target yet" in body
         assert "No section stats for this target yet" in body
+        # The empty Sections dead end names the command that fills it.
+        assert "coverage export --output snapshots/" in body
         # The unfiltered functions empty state names its filling command in one
         # sentence ("No functions for this target yet. Match work, run ..." read as two).
         assert "No functions recorded for this target yet" in body
@@ -3305,7 +3310,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11668), ("br", 10369), ("gzip", None)],
+        [("zstd", 11672), ("br", 10366), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(

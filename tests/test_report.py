@@ -1321,6 +1321,10 @@ class TestStatusLegend:
             assert "No reversed functions found." in text, page
             assert expected in text, page
             assert "the project's reversed directory" not in text, page
+            # The empty dead end names the verdicts + regeneration commands.
+            assert "rebrew test" in text, page
+            assert "rebrew verify" in text, page
+            assert "coverage report" in text, page
 
 
 class TestChromeTokens:
