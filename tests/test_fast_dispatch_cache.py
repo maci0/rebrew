@@ -192,3 +192,33 @@ class TestFastDispatchCaches:
         assert app_main._cache_doc_if_fresh(cache_path, {"a": 1}) is None
         monkeypatch.setattr(time, "time_ns", lambda: base_wall + 3600 * 10**9)
         assert app_main._cache_doc_if_fresh(cache_path, {"a": 1}) is None
+
+    def test_cmake_stat_tuple_broken_racy_check_fails_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failing ``is_racy_stat`` must add the hash suffix, not certify stable.
+
+        ``_cmake_stat_tuple`` defaulted a raised racy check to ``False``
+        (aged/stable), so a broken clock served a stat-only token for a
+        same-tick rewrite -- the opposite of ``is_racy_stat``'s fail-closed
+        contract and of ``_cache_doc_if_fresh``'s miss on the same error.
+        """
+        import os
+
+        import rebrew.app.main as app_main
+        from rebrew import utils
+
+        path = tmp_path / "watched.toml"
+        path.write_text("x = 1\n", encoding="utf-8")
+        os.utime(path, ns=(10**18, 10**18))
+        aged = app_main._cmake_stat_tuple(str(path))
+        assert aged is not None and len(aged) == 4
+
+        def _broken(_ns: int) -> bool:
+            raise RuntimeError("clock unreadable")
+
+        monkeypatch.setattr(utils, "is_racy_stat", _broken)
+        broken = app_main._cmake_stat_tuple(str(path))
+        assert broken is not None and len(broken) == 5
+        assert broken[:4] == aged[:4]
+        assert broken[4] == "unreadable" or isinstance(broken[4], str)

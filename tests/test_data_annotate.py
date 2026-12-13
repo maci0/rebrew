@@ -328,3 +328,30 @@ def test_gen_header_drops_type_that_ends_the_declaration(tmp_path) -> None:
     gen_globals_header(cfg, src, force=True)
     text = (src / "rebrew_globals.h").read_text(encoding="utf-8")
     assert "break * / out" in text
+
+
+def test_source_decls_parse_failure_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A failed extern parse must warn, not vanish at DEBUG.
+
+    ``_source_decls_by_va`` drops every VA-anchored global in a file whose
+    whole-file parse raises. At DEBUG (dropped by default) that reads as
+    "no globals", the same silent loss the unreadable-file path warns about.
+    """
+    import logging
+    from unittest import mock
+
+    from rebrew.data.annotate import _source_decls_by_va
+
+    src = tmp_path / "a.c"
+    src.write_text("/* 0x502000 ADDRESS: SERVER */ int g_foo;\n", encoding="utf-8")
+    with (
+        mock.patch(
+            "rebrew.data.annotate.find_extern_variables",
+            side_effect=RuntimeError("tree-sitter exploded"),
+        ),
+        caplog.at_level(logging.WARNING, logger="rebrew.data.annotate"),
+    ):
+        result = _source_decls_by_va(tmp_path, cfg=None, scanned=[src])
+    assert result == {}
+    assert "extern-variable parse failed" in caplog.text
+    assert "a.c" in caplog.text

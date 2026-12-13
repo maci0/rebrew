@@ -1694,7 +1694,10 @@ def _cmake_stat_tuple(path_str: str) -> list[Any] | None:
     try:
         racy = _load_cmd_main("rebrew.utils", "is_racy_stat")(st.st_mtime_ns)
     except Exception:
-        racy = False
+        # Fail closed like is_racy_stat itself and _cache_doc_if_fresh:
+        # an unreadable clock must not certify a same-tick rewrite as
+        # stable, so fall through to the content-hash suffix below.
+        racy = True
     if racy:
         try:
             digest = _load_cmd_main("rebrew.utils", "sha256_file_or_none")(path, _st=st)

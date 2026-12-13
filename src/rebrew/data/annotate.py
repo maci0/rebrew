@@ -431,7 +431,11 @@ def _source_decls_by_va(
         try:
             ext_vars = find_extern_variables(text, include_definitions=True)
         except Exception:
-            log.debug("extern-variable parse failed for %s", cfile, exc_info=True)
+            # WARNING, not DEBUG (dropped by default): a failed whole-file
+            # parse drops every VA-anchored global in this file from the
+            # header, so silence would read as "no globals", exactly like
+            # the unreadable-file case above that already warns.
+            log.warning("extern-variable parse failed for %s", cfile, exc_info=True)
             ext_vars = []
         # First declarator per declaration (end_line), in parse order: the
         # probe returned the first declarator of its single declaration.
@@ -454,7 +458,9 @@ def _source_decls_by_va(
                 try:
                     probe_vars = find_extern_variables(decl + ";", include_definitions=True)
                 except Exception:
-                    log.debug(
+                    # WARNING, not DEBUG: this VA loses its source
+                    # name/type and falls back to metadata (or is dropped).
+                    log.warning(
                         "extern-variable parse failed for %r in %s", decl, cfile, exc_info=True
                     )
                     continue
