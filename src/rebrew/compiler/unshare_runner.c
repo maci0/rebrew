@@ -874,8 +874,23 @@ static int init_child(void *opaque) {
   /* Keep disposable overlay state in a private bounded tmpfs: teardown frees
    * it in-kernel with no host disk I/O or mode-000 rmtree walk, and rootless
    * overlayfs works even when the host cache directory sits on overlayfs. */
+  /* Wine can copy more than 512 MiB into a fresh prefix before linking. */
+  bool wine_prefix = false, other_runner = false;
+  json_object *env = field(field(c->cfg, "process"), "env");
+  for (size_t i = 0; i < json_object_array_length(env); i++) {
+    const char *entry = string(json_object_array_get_idx(env, i));
+    if (strcmp(entry, "WINEPREFIX=/opt/wineprefix") == 0) {
+      wine_prefix = true;
+    }
+    if (strncmp(entry, "REBREW_RUNNER=", 14) == 0 &&
+        strcmp(entry, "REBREW_RUNNER=wine") != 0) {
+      other_runner = true;
+    }
+  }
+  const char *overlay_options =
+      wine_prefix && !other_runner ? "size=2g,mode=700" : "size=512m,mode=700";
   if (mount("tmpfs", c->overlay_work, "tmpfs", MS_NOSUID | MS_NODEV,
-            "size=512m,mode=700")) {
+            overlay_options)) {
     fail("overlay tmpfs mount");
   }
   char tmp_upper[PATH_MAX], tmp_work[PATH_MAX];

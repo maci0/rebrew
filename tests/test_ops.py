@@ -1950,14 +1950,17 @@ class TestFunctionOps:
         assert "at3" not in reply["code"]
         assert "*(int *)(param_2 + 3)" in reply["code"]
 
-    def test_decompile(self, world: tuple[WorkerConfig, Path]) -> None:
+    def test_decompile(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         config, project = world
+        TestDecompilersOffered._engine(monkeypatch, kuna=True)
+        code = "int sub_401000(void) { return 42; }"
+        monkeypatch.setattr(
+            "rebrew.decompiler.fetch_decompilation", lambda *_args, **_kw: (code, "kuna")
+        )
         request = {**self._address(project), "backend": "auto", "named": True}
-        status, body = dispatch(config, "rebrew.decompile", json.dumps(request).encode())
-        reply = json.loads(body)
-        if status != 200 and reply["error"] == "decompiler-not-offered":
-            pytest.skip("no decompiler backend is installed")
-        assert status == 200, reply
+        reply = _call(config, "rebrew.decompile", request)
         _validate(_op_schema("rebrew.decompile", "response"), reply)
         assert reply["code"]
 

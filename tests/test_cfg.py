@@ -1137,7 +1137,7 @@ class TestBoolConfigKeysStayInStepWithTheLoader:
 
     def test_every_as_bool_field_is_guarded(self) -> None:
         source = _config_source()
-        fields = set(re.findall(r'_as_bool\(\s*\w+\.get\("([^"]+)"', source))
+        fields = set(re.findall(r'_as_bool\(\s*\w+(?:\.get\(|\[)"([^"]+)"', source))
         assert fields, "no _as_bool fields found; the scan no longer matches the loader"
         assert fields <= _BOOL_CONFIG_KEYS, f"unguarded boolean keys: {fields - _BOOL_CONFIG_KEYS}"
 
