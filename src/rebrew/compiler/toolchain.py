@@ -1465,17 +1465,22 @@ def _match_binary(directory: Path, binary: str) -> Path | None:
     return None
 
 
-def vendored_binary(spec: ToolchainSpec) -> Path | None:
+def vendored_binary(
+    spec: ToolchainSpec, *, project_root: str | Path | None = None
+) -> Path | None:
     """Locate the spec's compiler inside its vendored host tree.
 
     Case-insensitive on both the ``host_bin`` subdir (``Bin`` vs ``BIN``:
     MSVC400's tree is all-caps, MSVC 4.2/5.0's is lowercase) and the binary
     name (``cl`` matches ``CL.EXE``). Returns ``None`` when the spec has
     no ``host_path`` or nothing matches. The native runner requires a match.
+    Relative ``host_path`` values resolve against *project_root* when given.
     """
     if spec.host_path is None:
         return None
     host = Path(spec.host_path)
+    if not host.is_absolute() and project_root is not None:
+        host = Path(project_root) / host
     # Canonical layout: the actual toolchain lives one level deep under
     # ``source/`` (<family>/<ver>-<arch>/source/..., vendored into the
     # recompile-toolchains checkout) so every vendored tree has the same shape.
@@ -1609,7 +1614,9 @@ def image_msvc_env(spec: ToolchainSpec) -> dict[str, str]:
     }
 
 
-def _resolve_binary(spec: ToolchainSpec) -> str:
+def _resolve_binary(
+    spec: ToolchainSpec, *, project_root: str | Path | None = None
+) -> str:
     """The host-side compiler path for a native-runtime spec (no image):
     vendored dir only.  Raises ToolchainError when nothing resolvable
     exists.  Only an image-less spec (a plugin/overlay toolchain)
@@ -1631,7 +1638,7 @@ def _resolve_binary(spec: ToolchainSpec) -> str:
             kind="validation",
             name=spec.name,
         )
-    hit = vendored_binary(spec)
+    hit = vendored_binary(spec, project_root=project_root)
     if hit is not None:
         return str(hit)
     # No vendored hit: fail closed.  Do not fall back to PATH.
@@ -1974,6 +1981,7 @@ class _ToolchainRun:
     project_cwd: Path | None
     capture_image: bool
     session: list[str] | None
+    project_root: Path | None = None
 
 
 def image_runner_override(spec: ToolchainSpec) -> str:
@@ -2330,7 +2338,7 @@ def _run_native_compiler(run: _ToolchainRun) -> RunResult:
     spec = run.spec
     # An image-less compiler uses the vendored binary
     # executed directly.  No wine glue is involved.
-    binary = _resolve_binary(spec)
+    binary = _resolve_binary(spec, project_root=run.project_root)
     try:
         env = native_compiler_env(process_env_snapshot(), workdir=run.workdir)
     except ConfigError as exc:
@@ -2371,6 +2379,7 @@ def run_toolchain(
     project_cwd: str | Path | None = None,
     capture_image: bool = False,
     session: list[str] | None = None,
+    project_root: str | Path | None = None,
 ) -> RunResult:
     """Invoke a toolchain's compiler on the local backend.
 
@@ -2419,6 +2428,8 @@ def run_toolchain(
         session: With project_cwd under unshare, the argv that starts state
             later runs may share; ``rebrew build warm-sessions`` then runs this
             in a warm sandbox (:func:`rebrew.compiler.unshare.run_unshare`).
+        project_root: Project root used to resolve relative ``host_path``
+            entries in native toolchain overlays.
 
     Raises:
         ToolchainError: withdrawn profile (``kind="validation"``), bad
@@ -2447,6 +2458,7 @@ def run_toolchain(
         project_cwd=Path(project_cwd) if project_cwd is not None else None,
         capture_image=capture_image,
         session=session,
+        project_root=Path(project_root) if project_root is not None else None,
     )
     if execution_backend == "unshare":
         return _run_unshare_compiler(run)

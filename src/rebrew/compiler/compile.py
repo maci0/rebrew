@@ -378,6 +378,15 @@ def resolve_cl_command(cfg: ProjectConfig) -> list[str]:
     """
     cmd_parts = safe_shlex_split(cfg.compiler_command)
     if not cmd_parts:
+        profile = str(getattr(cfg, "compiler_profile", "") or "").strip()
+        if profile:
+            spec = toolchain_registry.TOOLCHAINS.get(profile)
+            if spec is not None and spec.image is None and spec.runtime == "native":
+                from rebrew.compiler.toolchain import vendored_binary
+
+                hit = vendored_binary(spec, project_root=getattr(cfg, "root", None))
+                if hit is not None:
+                    return [str(hit)]
         # Docker-only configs (empty host command; the image is the
         # compiler) - nothing to resolve.
         return []
@@ -851,7 +860,9 @@ _SHA256_HEX_LEN = 64
 _SHA256_HEX_RE = re.compile(rf"^[0-9a-f]{{{_SHA256_HEX_LEN}}}$")
 
 
-def _native_toolchain_id(spec: ToolchainSpec) -> str | None:
+def _native_toolchain_id(
+    spec: ToolchainSpec, *, project_root: str | Path | None = None
+) -> str | None:
     """The compile-cache toolchain id for a host-only (native) compiler.
 
     Image-backed specs key on the admitted docker image id
@@ -868,7 +879,7 @@ def _native_toolchain_id(spec: ToolchainSpec) -> str | None:
     # This identity helper can also fingerprint a PATH hit.
     from rebrew.compiler.toolchain import vendored_binary
 
-    resolved = vendored_binary(spec)
+    resolved = vendored_binary(spec, project_root=project_root)
     if resolved is None:
         found = shutil.which(name)
         resolved = Path(found) if found else None
@@ -2293,7 +2304,7 @@ def _cache_key_for(
         # Native (host) spec: the compiler binary is the toolchain.  Two
         # native compilers must never share a cache entry, and neither may
         # a compiler upgrade (see _native_toolchain_id).
-        toolchain_id = _native_toolchain_id(spec)
+        toolchain_id = _native_toolchain_id(spec, project_root=getattr(cfg, "root", None))
         if toolchain_id is None:
             return None
     else:
@@ -2816,6 +2827,8 @@ def compile_to_obj(
             execution_options: dict[str, Any] = {"execution_backend": backend} if backend else {}
             if image_receipts is not None:
                 execution_options["capture_image"] = True
+            if spec.image is None and getattr(cfg, "root", None) is not None:
+                execution_options["project_root"] = cfg.root
             tr = run_toolchain(
                 spec,
                 args,
@@ -3056,6 +3069,7 @@ def compile_batch_objs(
     image_id: str | None = None,
     execution_backend: str | None = None,
     image_receipts: list[str] | None = None,
+    project_root: str | Path | None = None,
 ) -> tuple[dict[str, str], str]:
     """Compile N sources already staged in *workdir* with one container run.
 
@@ -3105,6 +3119,8 @@ def compile_batch_objs(
     )
     if image_receipts is not None:
         execution_options["capture_image"] = True
+    if project_root is not None:
+        execution_options["project_root"] = project_root
     try:
         tr = run_toolchain(
             spec,
@@ -3763,6 +3779,8 @@ def precompile_batch(
                 options["image_receipts"] = group_receipts
             if getattr(cfg, "execution_backend", ""):
                 options["execution_backend"] = cfg.execution_backend
+            if spec.image is None and getattr(cfg, "root", None) is not None:
+                options["project_root"] = cfg.root
             objs, err = compile_batch_objs(
                 spec,
                 sorted(staged),

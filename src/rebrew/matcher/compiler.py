@@ -797,6 +797,22 @@ def build_candidate_obj_only(
             except OSError as exc:
                 log.warning("could not remove temp dir %s (leaving for stale sweep): %s", base, exc)
 
+    if not cl_cmd.strip() and profile:
+        import shlex
+
+        from rebrew.compiler.toolchain import TOOLCHAINS, vendored_binary
+
+        native_spec = TOOLCHAINS.get(profile)
+        if (
+            native_spec is not None
+            and native_spec.image is None
+            and native_spec.runtime == "native"
+        ):
+            cfg_root = getattr(cfg, "root", None) if cfg is not None else None
+            hit = vendored_binary(native_spec, project_root=cfg_root)
+            if hit is not None:
+                cl_cmd = shlex.quote(str(hit))
+
     src_name = f"cand{source_ext}"
     all_flags = safe_shlex_split(cflags)
     # The raw path adds per-target defines (targets.<name>.defines) as compile_to_obj applies
