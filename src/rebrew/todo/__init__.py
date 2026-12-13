@@ -169,7 +169,11 @@ def collect_all(
         return postlink_copied_ranges(target_cfg)
 
     def _span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
-        if not copied and "rebrew.status.collect" not in sys.modules and "rebrew.status" not in sys.modules:
+        if (
+            not copied
+            and "rebrew.status.collect" not in sys.modules
+            and "rebrew.status" not in sys.modules
+        ):
             return False
         from rebrew.status.collect import span_is_copied
 

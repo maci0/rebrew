@@ -224,7 +224,9 @@ def main(
                 json_mode=json_output,
             )
         source_vas = {only_vas[0]: only_source_va} if only_source_va is not None else None
-        rows, inputs_digest = _ci.same_va_preview_rows(cfg_src, cfg, only_vas, source_vas=source_vas)
+        rows, inputs_digest = _ci.same_va_preview_rows(
+            cfg_src, cfg, only_vas, source_vas=source_vas
+        )
         payload: dict[str, Any] = {
             "target": cfg.target_name,
             "from": from_target,

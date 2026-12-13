@@ -2935,7 +2935,9 @@ class TestDataDrift:
                 }
             ],
         )
-        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(0x1000, 0x1004)])
+        monkeypatch.setattr(
+            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(0x1000, 0x1004)]
+        )
         assert _collect_data_drift(cfg) == []
         monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [])
         assert _collect_data_drift(cfg)[0].size == 4

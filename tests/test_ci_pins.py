@@ -5730,10 +5730,9 @@ class TestCiPins:
             # or host TZ/locale must not change the verdict (or, for
             # biome-format's --write, the bytes written) under one pin.
             assert "env -u CPATH" in recipe, target
-            assert (
-                "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check"
-                in recipe
-            ), target
+            assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check" in recipe, (
+                target
+            )
 
     def test_biome_format_check_target_runs_in_make_all(self) -> None:
         """Dashboard-JS gate must be runnable without pre-commit (``make all`` owns it).

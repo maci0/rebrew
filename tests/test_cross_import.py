@@ -1288,7 +1288,9 @@ class TestCLI:
 
         self._project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(import_related_app, ["--from", "SRC", "--bindiff-review", flag, "--json"])
+        result = CliRunner().invoke(
+            import_related_app, ["--from", "SRC", "--bindiff-review", flag, "--json"]
+        )
         assert result.exit_code == 2
         assert "separate read-only report" in result.output
 
@@ -1349,7 +1351,9 @@ class TestCLI:
         _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va: {A_F1: F1})
         _patch_matching(monkeypatch, "unmatched_dest_bytes", lambda cfg, va: {B_F1: F1})
         monkeypatch.setitem(sys.modules, "angr", None)
-        result = CliRunner().invoke(import_related_app, ["--from", "SRC", "--bindiff-review", "--json"])
+        result = CliRunner().invoke(
+            import_related_app, ["--from", "SRC", "--bindiff-review", "--json"]
+        )
         assert result.exit_code == 2
         assert "[prove]" in cli_payload(result)["error"]
 

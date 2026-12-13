@@ -34,7 +34,9 @@ lazy from rebrew.utils import atomic_write_text, read_source_text, untrusted_tex
 #: output. A rerun whose input is the previous output (``source_file ==
 #: --output``) must not stack a second banner: the fixed source already
 #: carries it, so the banner is emitted only when absent.
-_COMPILE_CHECK_BANNER = "// fixup: --compile-check failed — the fixed source still does not compile."
+_COMPILE_CHECK_BANNER = (
+    "// fixup: --compile-check failed — the fixed source still does not compile."
+)
 
 
 @dataclass(slots=True)

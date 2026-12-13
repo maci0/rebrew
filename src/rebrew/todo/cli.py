@@ -102,12 +102,8 @@ def main(
     json_mode = option_default(json_output, False)
     selected = select_output_fields(fields, TODO_FIELDS, json_mode=json_mode)
     selected_fields = list(selected) or None
-    count = require_non_negative(
-        option_default(count, 20), "--limit", json_mode=json_mode
-    )
-    offset = require_non_negative(
-        option_default(offset, 0), "--offset", json_mode=json_mode
-    )
+    count = require_non_negative(option_default(count, 20), "--limit", json_mode=json_mode)
+    offset = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_mode)
     if category is not None and category not in CATEGORY_COLORS:
         error_exit(
             f"Unknown category {category!r}; choose one of: {', '.join(CATEGORY_COLORS)}",
