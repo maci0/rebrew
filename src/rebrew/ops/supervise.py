@@ -75,7 +75,12 @@ lazy from rebrew.ops.core import (
     request_id,
     trace_id,
 )
-lazy from rebrew.utils import process_env_locked, process_env_snapshot, remove_tree
+lazy from rebrew.utils import (
+    process_env_locked,
+    process_env_snapshot,
+    redact_log_personal_data,
+    remove_tree,
+)
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -1095,10 +1100,15 @@ class _Records(logging.Handler):
     @override
     def emit(self, record: logging.LogRecord) -> None:
         # The message is formatted here: its arguments and traceback may not pickle.
-        record.msg = record.getMessage()
+        # Redact at capture, not only at the worker's formatter: the record is
+        # pickled to the worker and handed to whatever handlers exist there,
+        # so an email, URL query, or home path must not ride it verbatim.
+        record.msg = redact_log_personal_data(record.getMessage())
         record.args = None
         if record.exc_info:
-            record.exc_text = logging.Formatter().formatException(record.exc_info)
+            record.exc_text = redact_log_personal_data(
+                logging.Formatter().formatException(record.exc_info)
+            )
             record.exc_info = None
         # Capture correlation here, while the child's span is open: the
         # worker re-emitting this record has no span to read, so an
