@@ -1709,6 +1709,12 @@ class TestReaderFailures:
                 write_coverage_toml(tmp_path, outside)
             assert "outside the project tree" in caplog.text
             assert str(outside.resolve()) in caplog.text
+            # The resolved path is recorded in-tree so doctor can keep
+            # naming it after the export-time warning scrolls past.
+            record = json.loads(
+                (tmp_path / ".rebrew" / "coverage-exports.json").read_text(encoding="utf-8")
+            )
+            assert record["dirs"] == [str(outside.resolve())]
             caplog.clear()
             with caplog.at_level(logging.WARNING, logger="rebrew.coverage.toml"):
                 write_coverage_toml(tmp_path, tmp_path / "snapshots")

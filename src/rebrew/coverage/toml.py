@@ -785,6 +785,31 @@ def render_coverage_toml(
     return "\n".join(lines) + "\n"
 
 
+def _record_coverage_export(root_dir: Path, db_directory: Path) -> None:
+    """Append *db_directory* to ``<root>/.rebrew/coverage-exports.json``.
+
+    Derived state (like the backup receipt): it names where durable
+    evidence lives so ``rebrew doctor`` can keep warning about it; it is
+    never a bundle member itself. A malformed prior record starts fresh.
+    """
+    from rebrew.utils import atomic_write_bytes
+
+    record = Path(root_dir) / ".rebrew" / "coverage-exports.json"
+    dirs: list[str] = []
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        data = None
+    if isinstance(data, dict) and isinstance(data.get("dirs"), list):
+        dirs = [entry for entry in data["dirs"] if isinstance(entry, str)]
+    resolved = str(db_directory)
+    if resolved not in dirs:
+        dirs.append(resolved)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"dirs": sorted(dirs)}, sort_keys=True).encode("utf-8")
+    atomic_write_bytes(record, payload)
+
+
 def write_coverage_toml(
     root_dir: Path,
     output_dir: Path,
@@ -813,9 +838,11 @@ def write_coverage_toml(
     db_directory.mkdir(parents=True, exist_ok=True)
     # An off-tree export is the portability point, but its history rides
     # nowhere rebrew backs up: ``extra_durable_sources`` carries only
-    # in-tree ``coverage-*.toml``, and no config records this path for
-    # doctor to name later. Say so while the choice is still the
-    # operator's (mirrors the ``--collect-pairs`` warning).
+    # in-tree ``coverage-*.toml``. Record the resolved path in-tree
+    # (``.rebrew/coverage-exports.json``, read by doctor via
+    # ``metadata.sqlite.off_tree_coverage_exports``) so the warning is
+    # not lost when this log line scrolls past. Best-effort: a failed
+    # record must not fail the export.
     if not db_directory.is_relative_to(Path(root_dir).resolve()):
         log.warning(
             "coverage export directory %s is outside the project tree; "
@@ -823,6 +850,12 @@ def write_coverage_toml(
             "back them up separately or export inside the tree",
             db_directory,
         )
+        try:
+            _record_coverage_export(root_dir, db_directory)
+        except OSError:
+            log.warning(
+                "could not record coverage export directory %s", db_directory, exc_info=True
+            )
     datasets = load_coverage_datasets(
         root_dir,
         target=target,

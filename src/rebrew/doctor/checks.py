@@ -1324,6 +1324,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         backup_receipt_age,
         backup_receipt_bundle,
         extra_durable_sources,
+        off_tree_coverage_exports,
         toml_store_trees,
         uncarried_backup_references,
     )
@@ -1342,9 +1343,12 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
 
     if backend == "pgsql":
         # Any `.rebrew/pgsql-before-transfer/` snapshot is the only copy
-        # of the destination a migrate replaced; the pgsql WARN must not
-        # swallow that the snapshots themselves ride in the metadata
-        # backup bundle (extra_durable_sources covers them).
+        # of the destination a migrate replaced. `rebrew metadata backup`
+        # refuses a pgsql project outright, so no bundle carries these:
+        # they ride only in the manual project-file copy the fix names.
+        # (extra_durable_sources lists them, but only a TOML/SQLite
+        # bundle publishes them — claiming "carried" here would read a
+        # pgsql tree as backed up when nothing was.)
         snapshot_dir = root / ".rebrew" / "pgsql-before-transfer"
         # Count matches extra_durable_sources: latest *.toml plus rotated
         # *.toml.<n> copies; rglob("*.toml") alone undercounts the latter.
@@ -1356,7 +1360,9 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             else 0
         )
         snapshot_note = (
-            f" + {snapshot_count} before-transfer snapshot(s) carried by the metadata backup"
+            f" + {snapshot_count} before-transfer snapshot(s) — only copy of "
+            "what a migrate replaced; include them in the manual project-file "
+            "copy (no metadata backup bundle carries them)"
             if snapshot_is_dir
             else ""
         )
@@ -1382,6 +1388,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                     "— the bundle alone does not recover the project; back it up separately."
                     for p in skipped_sources
                 ),
+                *(
+                    f"Coverage export dir {p} is outside the project tree and is "
+                    "not carried by any metadata backup — back it up separately."
+                    for p in off_tree_coverage_exports(root)
+                ),
             ]
         )
         message = "PostgreSQL backend has no rebrew-side backup command" + snapshot_note
@@ -1392,7 +1403,9 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=message,
             fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
-            "the project-file copy is a manual tree copy, not `rebrew metadata backup`. "
+            "the project-file copy is a manual tree copy, not `rebrew metadata backup` — "
+            "include the `.rebrew/` extras (ga_runs log, journal, "
+            "pgsql-before-transfer/ and prune snapshots) in that copy. "
             "Back up the target binary, any out-of-tree BinSync state and the "
             "source trees separately (see docs/METADATA.md#backup-and-restore).",
         )
@@ -1474,6 +1487,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 f"Source tree {p} is not carried by the backup bundle "
                 "— the bundle alone does not recover the project; back it up separately."
                 for p in skipped_sources
+            ),
+            *(
+                f"Coverage export dir {p} is outside the project tree and is "
+                "not carried by the backup bundle — back it up separately."
+                for p in off_tree_coverage_exports(root)
             ),
         ]
     )

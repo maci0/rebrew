@@ -341,6 +341,11 @@ on the restored tree. Preserve:
   Losing them restarts an hours-long search. An absolute or parent-relative
   `output_dir` (relative to the project root, from any working directory) is not
   carried and `rebrew doctor` names it; copy it separately.
+- Off-tree coverage exports (`coverage export --output <absolute path>`):
+  the only copy of their retained history. The writer records the resolved
+  directory in `.rebrew/coverage-exports.json` (derived state, never in a
+  bundle) so `rebrew doctor`'s Backup readiness check keeps naming it as
+  uncarried; copy it separately or export inside the tree.
 
 The bundle also includes regenerable caches: `verify_cache.toml`, root and
 per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,
@@ -429,6 +434,9 @@ rides in the metadata bundle (see `extra_durable_sources`).
 rotated rather than overwritten) stay out of the bundle and persist until
 explicitly removed; keep prior bundles as off-tree copies. Transfer snapshots are
 included: the PostgreSQL TOML snapshots under `.rebrew/pgsql-before-transfer/`
+(on TOML/SQLite projects; a pgsql project's own transfer snapshots ride only
+in its manual project-file copy, since `rebrew metadata backup` refuses
+pgsql)
 and the SQLite `.rebrew/rebrew-metadata.sqlite3.before-transfer` snapshots
 (`.before-transfer.1`, …), each with numbered siblings, are the only copy of what each
 backend migrate replaced. Prune snapshots ride likewise:
@@ -549,8 +557,13 @@ pg_dump --format=custom --file=rebrew-metadata.backup.dump <dsn>
 ```
 
 Then copy the project files off-tree by the manual procedure above: sources,
-`rebrew-project.toml`, reference binaries, `.rebrew/` extras and any configured
-source or BinSync directories outside the project.
+`rebrew-project.toml`, reference binaries, `.rebrew/` extras (the `ga_runs`
+log, journal/replication sidecars, verify caches, and the
+`pgsql-before-transfer/` and prune snapshots — each the only copy of what a
+migrate or prune replaced) and any configured source or BinSync directories
+outside the project. No `rebrew metadata backup` bundle carries a pgsql
+project's extras: the command refuses pgsql outright, so the manual copy
+is the only protection those snapshots have.
 
 Create the database and role, then restore the example dump with
 `pg_restore --dbname=<dsn> rebrew-metadata.backup.dump` (`psql` for a plain SQL

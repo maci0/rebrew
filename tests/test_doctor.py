@@ -1166,6 +1166,36 @@ class TestBackupReadiness:
         (snap / "rebrew-functions.toml.1").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path, "pgsql"))
         assert "2 before-transfer snapshot(s)" in result.message, result.message
+        # No bundle carries them: `rebrew metadata backup` refuses pgsql,
+        # so doctor must not claim a bundle carries the snapshots.
+        assert "snapshot(s) carried by" not in result.message, result.message
+        assert "manual project-file copy" in result.message, result.message
+        assert ".rebrew/" in result.fix, result.fix
+
+    def test_off_tree_coverage_export_warns_bundle_skips_it(self, tmp_path: Path) -> None:
+        # An off-tree `coverage export --output` holds the only copy of its
+        # history; the writer records it in .rebrew/coverage-exports.json
+        # so doctor names it long after the export-time warning.
+        import json
+
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        outside = tmp_path.parent / f"{tmp_path.name}-coverage-out"
+        outside.mkdir()
+        try:
+            record = tmp_path / ".rebrew" / "coverage-exports.json"
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(json.dumps({"dirs": [str(outside.resolve())]}), encoding="utf-8")
+            result = check_backup_readiness(self._cfg(tmp_path))
+            assert result.status == WARN, result.message
+            assert "Coverage export dir" in result.message
+            assert str(outside.resolve()) in result.message
+            # A stale record for a deleted directory names nothing.
+            outside.rmdir()
+            result = check_backup_readiness(self._cfg(tmp_path))
+            assert "Coverage export dir" not in result.message, result.message
+        finally:
+            if outside.exists():
+                outside.rmdir()
 
     def test_missing_sqlite_database_warns(self, tmp_path: Path) -> None:
         result = check_backup_readiness(self._cfg(tmp_path, "sqlite"))

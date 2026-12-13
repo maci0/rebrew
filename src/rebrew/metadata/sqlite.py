@@ -50,6 +50,7 @@ __all__ = [
     "BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S",
     "BACKUP_RECEIPT_REL",
     "BACKUP_RECEIPT_STALE_SECONDS",
+    "COVERAGE_EXPORTS_REL",
     "DATABASE_FILENAME",
     "METADATA_TOML_BACKUP_DIRNAME",
     "TOML_BACKUP_DIRNAME",
@@ -67,6 +68,7 @@ __all__ = [
     "extra_durable_sources",
     "metadata_database_documents",
     "metadata_paths",
+    "off_tree_coverage_exports",
     "preserve_displaced",
     "preserve_prune_snapshot",
     "preserve_sqlite_before_prune",
@@ -2041,6 +2043,38 @@ BACKUP_MANIFEST_VERSION = 1
 #: bundle the receipt names), never store mtimes (a checkout touches
 #: every mtime).
 BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
+
+#: Record of off-tree `coverage export --output` directories (the only copy of
+#: exported coverage history; no config names them, so `rebrew doctor` could
+#: not warn about them after the export-time warning scrolled past).
+#: `rebrew.coverage.toml.write_coverage_toml` appends the resolved path here;
+#: doctor names every recorded directory still present as uncarried. Like the
+#: receipt, derived state, never in a bundle, and a stale record for a
+#: deleted directory is ignored.
+COVERAGE_EXPORTS_REL = Path(".rebrew") / "coverage-exports.json"
+
+
+def off_tree_coverage_exports(root: Path) -> tuple[str, ...]:
+    """Resolved off-tree coverage-export directories recorded in *root*.
+
+    Only paths that still exist are returned; a malformed or unreadable
+    record names nothing (doctor then falls back to no coverage note, as
+    before the record existed)."""
+    record = root / COVERAGE_EXPORTS_REL
+    try:
+        import json as _json
+
+        data = _json.loads(record.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return ()
+    if not isinstance(data, dict) or not isinstance(data.get("dirs"), list):
+        return ()
+    out: list[str] = []
+    for entry in data["dirs"]:
+        if isinstance(entry, str) and entry and Path(entry).is_dir():
+            out.append(entry)
+    return tuple(out)
+
 
 #: Age past which doctor calls the last backup stale. One week: the operator
 #: owns the cadence (docs/METADATA.md), so this is a nudge, not a promised
