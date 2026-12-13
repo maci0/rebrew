@@ -657,6 +657,41 @@ class TestCheckFlirtSigs:
         assert "python-flirt" in result.message
 
 
+class TestCheckObjconv:
+    """check_objconv: warn with a wheel-install fix when objconv is unreachable."""
+
+    def test_missing_warns_with_path_fix(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.doctor import check_objconv
+
+        # Vendored copy unreachable (wheel install) and nothing on PATH.
+        monkeypatch.setattr("rebrew.utils.find_install_tool", lambda _rel: None)
+        monkeypatch.setattr("rebrew.doctor.checks.shutil.which", lambda _name: None)
+        result = check_objconv()
+        assert result.status == WARN
+        assert "objconv not found" in result.message
+        assert "PATH" in result.fix
+        assert "make build-objconv" in result.fix
+
+    def test_on_path_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.doctor import check_objconv
+
+        monkeypatch.setattr("rebrew.utils.find_install_tool", lambda _rel: None)
+        monkeypatch.setattr("rebrew.doctor.checks.shutil.which", lambda _name: "/usr/bin/objconv")
+        result = check_objconv()
+        assert result.status == OK
+        assert "/usr/bin/objconv" in result.message
+
+    def test_vendored_passes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        from rebrew.doctor import check_objconv
+
+        vendored = tmp_path / "objconv"
+        monkeypatch.setattr("rebrew.utils.find_install_tool", lambda _rel: vendored)
+        monkeypatch.setattr("rebrew.doctor.checks.shutil.which", lambda _name: None)
+        result = check_objconv()
+        assert result.status == OK
+        assert str(vendored) in result.message
+
+
 class TestCheckOptionalToolsClaripy:
     """The bundled Claripy solver must import with angr."""
 

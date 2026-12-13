@@ -40,6 +40,7 @@ lazy from rebrew.doctor.checks import check_includes as check_includes
 lazy from rebrew.doctor.checks import check_layout_package as check_layout_package
 lazy from rebrew.doctor.checks import check_libs as check_libs
 lazy from rebrew.doctor.checks import check_metadata_files as check_metadata_files
+lazy from rebrew.doctor.checks import check_objconv as check_objconv
 lazy from rebrew.doctor.checks import check_runner as check_runner
 lazy from rebrew.doctor.checks import check_shared_sources as check_shared_sources
 lazy from rebrew.doctor.checks import check_source_files as check_source_files

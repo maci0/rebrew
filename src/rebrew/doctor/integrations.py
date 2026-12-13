@@ -31,6 +31,7 @@ from rebrew.doctor.checks import (
     check_layout_package,
     check_libs,
     check_metadata_files,
+    check_objconv,
     check_runner,
     check_shared_sources,
     check_source_files,
@@ -792,6 +793,7 @@ _DEFAULT_CORE_CHECKS: dict[str, Any] = {
     "check_arch_format": check_arch_format,
     "check_toolchain_alignment": check_toolchain_alignment,
     "check_cache_backend": check_cache_backend,
+    "check_objconv": check_objconv,
     "check_toolchain_backed": check_toolchain_backed,
     "check_compiler": check_compiler,
     "check_runner": check_runner,
@@ -847,6 +849,7 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     # checks (e.g. redundant cflags) live in `rebrew lint` (W029).
     report.checks.append(_resolve_check("check_crt_linkage")(cfg))
     report.checks.append(_resolve_check("check_opt_level")(cfg))
+    report.checks.append(_resolve_check("check_objconv")())
     report.checks.append(_resolve_check("check_toolchain_backed")(cfg))
     report.checks.append(_resolve_check("check_compiler")(cfg))
     report.checks.append(_resolve_check("check_runner")(cfg))

@@ -655,6 +655,35 @@ def check_toolchain_alignment(
     )
 
 
+def check_objconv() -> CheckResult:
+    """Check objconv reachability for OMF object parsing.
+
+    Only 32-bit OMF objects need objconv; the built-in 16-bit parser covers
+    the rest. Doctor therefore warns instead of failing: a wheel install has
+    no vendored ``tools/objconv`` and must put objconv on PATH, so naming
+    that fix here beats discovering it mid-verify. Mirrors the matcher
+    fallback in ``rebrew.matcher.parsers._omf_to_coff``.
+    """
+    from rebrew.utils import find_install_tool
+
+    found = find_install_tool("tools/objconv/objconv") or shutil.which("objconv")
+    if found:
+        return CheckResult(
+            name="Objconv",
+            status=OK,
+            message=f"objconv available for OMF parsing ({found})",
+        )
+    return CheckResult(
+        name="Objconv",
+        status=WARN,
+        message="objconv not found (needed only for 32-bit OMF objects)",
+        fix=(
+            "Install objconv on PATH, or in a rebrew checkout run "
+            "`make build-objconv` for the vendored copy."
+        ),
+    )
+
+
 def check_toolchain_backed(cfg: ProjectConfig) -> CheckResult:
     """Check the image; a vendored build-source tree cannot replace it."""
     profile = str(getattr(cfg, "compiler_profile", ""))
