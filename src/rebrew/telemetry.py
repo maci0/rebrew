@@ -317,7 +317,12 @@ def _wire(opened: Span) -> dict[str, Any]:
         "kind": opened.kind,
         "startTimeUnixNano": str(opened.start_ns),
         "endTimeUnixNano": str(opened.end_ns),
-        "attributes": [{"key": k, "value": _value(v)} for k, v in opened.attributes.items()],
+        # Attribute keys are caller-chosen too: a key built from
+        # request-derived text must not carry personal data either.
+        "attributes": [
+            {"key": redact_log_personal_data(k), "value": _value(v)}
+            for k, v in opened.attributes.items()
+        ],
     }
     if opened.parent_id:
         wire["parentSpanId"] = opened.parent_id
@@ -605,7 +610,7 @@ def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Call
         if warn:
             logger.warning(
                 "OTLP endpoint %s is plain http: spans travel unencrypted (allowed by %s)",
-                endpoint,
+                redact_log_personal_data(endpoint),
                 ALLOW_HTTP_ENV,
             )
     exporter = _Exporter(endpoint.rstrip("/"), service, version)

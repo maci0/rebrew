@@ -48,6 +48,7 @@ lazy from rebrew.ops.requests import (
 lazy from rebrew.utils import (
     declared_length_over_limit,
     path_is_relative_to,
+    redact_log_personal_data,
     resolved_path,
     sha256_file,
 )
@@ -363,7 +364,9 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
         # refusal with the cause, not escape as an unhandled OSError that
         # the caller reports as an internal error.  The partial file is
         # left for binary_file's finally to unlink.
-        raise OpsError(f"url download failed: {exc}") from exc
+        # The transport error names the presigned URL (its query and any
+        # home path in it); redact before it crosses to the HTTP caller.
+        raise OpsError(f"url download failed: {redact_log_personal_data(str(exc))}") from exc
     if refusal is not None:
         raise refusal
     if digest.hexdigest() != wanted:

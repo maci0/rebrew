@@ -1329,7 +1329,9 @@ def _fetch_discovery_json(
                 sent.fail(f"status {reply.status_code}")
     except Exception as exc:
         raise RecompileError(
-            f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
+            f"recompile service at {redact_log_personal_data(url)} unreachable: {exc}",
+            kind="network",
+            retryable=True,
         ) from exc
     if reply.status_code == 404:
         return False, None
@@ -1574,17 +1576,18 @@ def compile_source(
         _check_bundle(includes or {}, source_dir)
 
     # Fail fast on a mistyped base URL before opening a client / posting.
-    display_base = base_url.replace(configured_key, "[redacted]") if configured_key else base_url
+    # The configured URL (env/project file) is operator-supplied text that
+    # these validation errors carry to callers and retained errors; redact
+    # personal data (userinfo, query, home path) like the remote-body path.
+    display_base = redact_log_personal_data(
+        base_url.replace(configured_key, "[redacted]") if configured_key else base_url
+    )
     try:
         parsed = urlparse(base_url.strip())
-    except ValueError as exc:
-        if configured_key:
-            raise RecompileError(
-                f"invalid recompile base URL: {display_base!r}", kind="validation"
-            ) from None
+    except ValueError:
         raise RecompileError(
             f"invalid recompile base URL: {display_base!r}", kind="validation"
-        ) from exc
+        ) from None
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise RecompileError(
             f"recompile base URL must be http(s) with a host: {display_base!r}",
@@ -1634,7 +1637,7 @@ def compile_source(
         raise RecompileError(
             "authenticated recompile base URL has forbidden components", kind="validation"
         )
-    safe_url = url.replace(api_key, "[redacted]") if api_key else url
+    safe_url = redact_log_personal_data(url.replace(api_key, "[redacted]") if api_key else url)
     auth_headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
     # A fresh key identifies this attempt. An input digest would replay
     # an earlier compile of identical source and flags.
@@ -1749,7 +1752,9 @@ def compile_source(
                     )
                     read(rule)
                     raise _answered(
-                        f"recompile service at {url} unreachable: {exc}", rule, kind="network"
+                        f"recompile service at {safe_url} unreachable: {exc}",
+                        rule,
+                        kind="network",
                     ) from exc
                 try:
                     if resp.status_code != 200:

@@ -276,6 +276,17 @@ def test_configure_takes_plain_http_to_a_remote_collector_on_opt_in(
         "OTLP endpoint http://otelcol.invalid:4318 is plain http: spans travel unencrypted "
         "(allowed by REBREW_OTLP_ALLOW_HTTP)"
     ]
+    # The retained warning redacts personal data in the endpoint itself
+    # (URL query or a home-directory path), like every other log egress.
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="rebrew.telemetry"):
+        stop = telemetry.configure(
+            "http://otelcol.invalid:4318/home/alice/traces?token=secret", "s", "v"
+        )
+    stop()
+    warned = caplog.records[-1].getMessage()
+    assert "alice" not in warned
+    assert "token=secret" not in warned
     monkeypatch.setenv("REBREW_OTLP_ALLOW_HTTP", "maybe")
     with pytest.raises(ValueError, match="REBREW_OTLP_ALLOW_HTTP"):
         telemetry.configure("http://otelcol.invalid:4318", "s", "v")
@@ -655,6 +666,7 @@ def test_exported_span_redacts_personal_data(collector: _Collector) -> None:
             "ghidra.mcp.tool_for_jane.doe@example.com", kind=telemetry.KIND_CLIENT
         ) as opened:
             opened.set("ghidra.tool", "x john@example.com")
+            opened.set("user:alice@example.com", "bob@example.com")
             opened.set("http.route", "/home/alice/x?token=secret")
             opened.set("rebrew.exit_code", 0)
             opened.fail("failed for john@example.com /home/alice https://user:p@h/p?token=x")
@@ -664,6 +676,9 @@ def test_exported_span_redacts_personal_data(collector: _Collector) -> None:
     assert "jane.doe" not in wire["name"]
     assert "example.com" not in wire["name"]
     attrs = _attributes(wire)
+    # Attribute keys are caller-chosen too: a key built from
+    # request-derived text must not carry personal data to the collector.
+    assert "user:[redacted-email]" in attrs
     assert attrs["ghidra.tool"] == "x [redacted-email]"
     assert "alice" not in attrs["http.route"]
     assert attrs["rebrew.exit_code"] == "0"

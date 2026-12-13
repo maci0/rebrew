@@ -2898,6 +2898,44 @@ class TestUrlBinaries:
             assert seen["headers"]["Host"] == "example.com"
             assert seen["extensions"]["sni_hostname"] == "example.com"
 
+    def test_transport_failure_redacts_the_presigned_url_query(self, tmp_path: Path) -> None:
+        # The transport error names the presigned URL, query included; the
+        # refusal crossing to the HTTP caller must not echo it.
+        from unittest import mock
+
+        import httpx
+
+        def _public(*args: Any, **kwargs: Any) -> Any:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        def _down_client(*args: Any, **kwargs: Any) -> Any:
+            class _Client:
+                def __enter__(self) -> Any:
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    return None
+
+                def stream(self, method: str, url: str, **kw: Any) -> Any:
+                    raise httpx.ConnectError(f"cannot connect to {url}", request=kw.get("request"))
+
+            return _Client()
+
+        with (
+            mock.patch.object(socket, "getaddrinfo", _public),
+            mock.patch.object(httpx, "Client", _down_client),
+            mock.patch.dict("os.environ", {"REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD": "0"}),
+        ):
+            refusal = _refusal(
+                self._config(tmp_path),
+                "rebrew.fingerprint",
+                json.dumps(
+                    self._url_file("https://example.com", "/home/alice/mini.exe?X-Signature=s3cret")
+                ).encode(),
+            )
+        assert "s3cret" not in refusal["detail"]
+        assert "alice" not in refusal["detail"]
+
     def test_a_failed_lookup_is_retryable(self, tmp_path: Path) -> None:
         from unittest import mock
 

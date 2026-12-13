@@ -18,7 +18,7 @@ lazy from rebrew.ops.core import (
     ops_binding,
 )
 lazy from rebrew.ops.staging import project_file, retained_metadata_backend
-lazy from rebrew.utils import resolved_path
+lazy from rebrew.utils import redact_log_personal_data, resolved_path
 
 __all__ = [
     "follow_candidate_name",
@@ -121,7 +121,8 @@ def remote_header_refusal(cfg: Any, sources: Iterable[Path]) -> None:
     extent = f"; {affected} of {total} sources read project headers" if total > 1 else ""
     raise OpsError(
         bounded(
-            f"{first}{extent}. The recompile service at {url} does not accept include bundles:"
+            f"{first}{extent}. The recompile service at {redact_log_personal_data(url)} "
+            "does not accept include bundles:"
             " upgrade it, or compile with a local backend"
         ),
         code=REMOTE_HEADERS,

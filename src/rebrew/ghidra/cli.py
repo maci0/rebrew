@@ -85,9 +85,12 @@ def _probe_program_path(endpoint: str, program_path: str, json_output: bool) -> 
             finally:
                 end_mcp_session(probe_client, endpoint, session)
     except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
-        detail = str(exc).strip() or type(exc).__name__
+        from rebrew.utils import redact_log_personal_data
+
+        detail = redact_log_personal_data(str(exc).strip() or type(exc).__name__)
         error_exit(
-            f"MCP unreachable at {endpoint} ({detail}) — cannot apply Ghidra operations",
+            f"MCP unreachable at {redact_log_personal_data(endpoint)} ({detail}) "
+            "— cannot apply Ghidra operations",
             json_mode=json_output,
         )
 

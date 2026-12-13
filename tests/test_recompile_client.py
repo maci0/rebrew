@@ -380,6 +380,26 @@ class TestCompileSource:
         assert ei.value.status_code is None
         assert ei.value.retryable is True
 
+    def test_configured_url_personal_data_is_redacted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The configured base URL is operator-supplied text the validation
+        # and unreachable errors carry to callers and retained errors:
+        # userinfo, a URL query, and a home path in it must not survive.
+        bad_url = "https://user:pass@svc/home/alice/x?token=secret"
+        with pytest.raises(RecompileError, match="recompile base URL") as ei:
+            compile_source("not a url " + bad_url, "msvc-6.0", "int f(void){}", [])
+        message = str(ei.value)
+        assert "alice" not in message
+        assert "token=secret" not in message
+        assert "user:pass@" not in message
+        _patch(monkeypatch, httpx.ConnectError("refused"))
+        with pytest.raises(RecompileError, match="unreachable") as ei2:
+            compile_source(bad_url, "msvc-6.0", "int f(void){}", [])
+        message2 = str(ei2.value)
+        assert "alice" not in message2
+        assert "token=secret" not in message2
+
     def test_flag_caps_are_enforced(self, monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(RecompileError, match="too many flags") as ei:
             compile_source("http://svc", "msvc-6.0", "x", ["/c"] * 65)
