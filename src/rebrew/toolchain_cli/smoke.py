@@ -2504,7 +2504,7 @@ def docker_build(
     context: Path,
     *,
     stream: bool,
-    pull: bool = True,
+    pull: bool,
     run_fn: Callable[..., subprocess.CompletedProcess[Any]] | None = None,
     runtime_fn: Callable[[], str] | None = None,
 ) -> tuple[int, str]:
@@ -2534,11 +2534,12 @@ def docker_build(
     caller's environment on its own.
 
     Pull policy: ``docker build --pull`` is a boolean ("always pull") and
-    refuses a ``never`` policy, so the default (:data:`pull` true) passes
-    no flag and a missing base is fetched — the path the digest-pinned
-    distribution base at the bottom of a ``rebrew/`` chain needs.
-    *pull* false passes ``--pull=false`` instead: a local base must
-    resolve locally. Docker accepts it; podman needs the explicit
+    refuses a ``never`` policy, so *pull* true passes no flag and a
+    missing base is fetched — the path the digest-pinned distribution
+    base at the bottom of a ``rebrew/`` chain needs. *pull* is required
+    (no default) so a new caller cannot inherit pull-on-missing by
+    omission. *pull* false passes ``--pull=false`` instead: a local base
+    must resolve locally. Docker accepts it; podman needs the explicit
     ``=false`` (a bare ``--pull`` there means ``always``) and nerdctl
     takes the same boolean spelling. The caller passes *pull* false for
     every build whose chain contains a locally built ``rebrew/`` image

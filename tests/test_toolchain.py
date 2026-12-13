@@ -3681,7 +3681,7 @@ class TestDockerBuildProcessGroup:
         monkeypatch.setattr(smoke, "run_process_group", _run)
         monkeypatch.setattr(smoke, "container_runtime", lambda: "docker")
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "1767225600")
-        rc, log = smoke.docker_build("rebrew/msvc-6.0:6.0", tmp_path, stream=False)
+        rc, log = smoke.docker_build("rebrew/msvc-6.0:6.0", tmp_path, stream=False, pull=True)
         assert rc == 0
         assert log == "log lineerr line"
         assert calls[0]["argv"] == [
@@ -3715,7 +3715,7 @@ class TestDockerBuildProcessGroup:
         monkeypatch.setattr(smoke, "run_process_group", _run)
         monkeypatch.setattr(smoke, "container_runtime", lambda: "docker")
         monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
-        rc, log = smoke.docker_build("rebrew/base:latest", tmp_path, stream=True)
+        rc, log = smoke.docker_build("rebrew/base:latest", tmp_path, stream=True, pull=True)
         assert (rc, log) == (1, "")
         assert "capture_output" not in calls[0]["kwargs"]
         # No caller epoch: pin 0 instead of stamping the build wall clock.
@@ -3755,7 +3755,7 @@ class TestDockerBuildProcessGroup:
 
         monkeypatch.setattr(smoke, "run_process_group", _run)
         rc, _log = smoke.docker_build(
-            "rebrew/base:latest", tmp_path, stream=True, runtime_fn=lambda: runtime
+            "rebrew/base:latest", tmp_path, stream=True, pull=True, runtime_fn=lambda: runtime
         )
         assert rc == 0
         assert calls[0][:2] == [runtime, "build"]
@@ -3768,8 +3768,8 @@ class TestDockerBuildProcessGroup:
     ) -> None:
         """`pull=False` is the local-chain build: `--pull=false` on every
         runtime (podman's bare `--pull` means ``always``), never a bare
-        `--pull`, while the default keeps the pull-on-missing path the
-        digest-pinned distribution base needs."""
+        `--pull`, while explicit `pull=True` keeps the pull-on-missing
+        path the digest-pinned distribution base needs."""
         from rebrew.toolchain_cli import smoke
 
         calls: list[list[str]] = []
@@ -3785,9 +3785,30 @@ class TestDockerBuildProcessGroup:
         assert calls[0][:2] == [runtime, "build"]
         assert "--pull=false" in calls[0]
         assert "--pull" not in calls[0]
-        smoke.docker_build("rebrew/base:1.0", tmp_path, stream=True, runtime_fn=lambda: runtime)
+        smoke.docker_build(
+            "rebrew/base:1.0", tmp_path, stream=True, pull=True, runtime_fn=lambda: runtime
+        )
         assert "--pull=false" not in calls[1]
         assert "--pull" not in calls[1]
+
+    def test_pull_policy_is_required(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Omitting `pull=` must fail at the call site, not silently fetch.
+
+        `stream` is likewise required; `pull` having a default let a new
+        caller inherit pull-on-missing (an unpinned registry fetch of a
+        ``rebrew/`` base) without ever stating the policy.
+        """
+        import inspect
+
+        from rebrew.toolchain_cli import smoke
+
+        param = inspect.signature(smoke.docker_build).parameters["pull"]
+        assert param.default is inspect.Parameter.empty
+        monkeypatch.setattr(smoke, "run_process_group", lambda argv, **_kw: _FakeProc(0))
+        with pytest.raises(TypeError):
+            smoke.docker_build("rebrew/base:1.0", tmp_path, stream=True)  # type: ignore[call-arg]
 
 
 class TestGeneratedBaseDependency:
@@ -3816,7 +3837,7 @@ class TestGeneratedBaseDependency:
         monkeypatch.setattr(tc, "require_toolchains_repo", lambda: tmp_path)
         monkeypatch.setattr(tc, "swap_toolchain_image", lambda image, build: build())
 
-        def build(tag: str, path: Path, *, stream: bool, pull: bool = True) -> tuple[int, str]:
+        def build(tag: str, path: Path, *, stream: bool, pull: bool) -> tuple[int, str]:
             calls.append((tag, path, pull))
             return 0, ""
 
