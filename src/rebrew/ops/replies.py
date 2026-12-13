@@ -1710,6 +1710,7 @@ class RenameResult(TypedDict, total=False):
     move: Required[list[str] | None]
     notes: Required[list[str]]
     files_updated: Required[int]
+    changed: bool
     dry_run: Required[bool]
     # a plan read against the files it hashed: each file's digest, by project path
     input_digest: str

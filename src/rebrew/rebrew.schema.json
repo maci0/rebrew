@@ -13629,6 +13629,9 @@
               {
                 "additionalProperties": false,
                 "properties": {
+                  "changed": {
+                    "type": "boolean"
+                  },
                   "dry_run": {
                     "type": "boolean"
                   },
