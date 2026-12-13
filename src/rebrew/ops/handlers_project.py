@@ -7,6 +7,7 @@ lazy import base64
 lazy import hashlib
 lazy import re
 lazy import shutil
+lazy import stat
 lazy import tempfile
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -78,6 +79,7 @@ lazy from rebrew.ops.staging import (
     checked_coverage_input,
     config_pointer_width,
     confined_snapshot_config,
+    inside_dir,
     project_config,
     project_file,
     project_root,
@@ -226,47 +228,64 @@ def apply_candidate(config: WorkerConfig, req: ApplyCandidateRequest) -> dict[st
     return _run_candidate(config, req, apply=True)
 
 
-def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
+def _candidate_with_anchor(
+    candidate: str, module: str, va: int, *, definition_line: int | None = None
+) -> str:
     """Keep the retained identity immediately above the candidate's definition."""
     from rebrew.c_syntax.parser import comment_nodes, find_c_function_definitions, parse_c_source
     from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS
     from rebrew.metadata.anchors import address_comment, comment_body
     from rebrew.utils import within_char_limit
 
-    tree, raw = parse_c_source(candidate)
-    removals = []
-    for node in comment_nodes(tree):
-        comment = raw[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
-        body = comment_body(comment)
-        if not body.startswith("ADDRESS:"):
-            continue
-        if not within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS):
-            raise address_comment_refused("invalid candidate ADDRESS comment")
-        match = _DEFAULT_ANCHOR_BODY_RE.fullmatch(body)
-        if match is None:
-            raise address_comment_refused("invalid candidate ADDRESS comment")
-        if int(match["va"], 16) != va:
-            raise address_comment_refused("candidate ADDRESS comment names a different VA")
-        start = raw.rfind(b"\n", 0, node.start_byte) + 1
-        end = raw.find(b"\n", node.end_byte)
-        end = len(raw) if end < 0 else end + 1
-        if (
-            "\n" in comment
-            or raw[start : node.start_byte].strip()
-            or raw[node.end_byte : end].strip()
-        ):
-            raise address_comment_refused("candidate ADDRESS comment must occupy one full line")
-        if module:
-            removals.append((start, end))
-    if not module:
+    if "ADDRESS:" in candidate:
+        tree, raw = parse_c_source(candidate)
+        removals: list[tuple[int, int]] = []
+        for node in comment_nodes(tree):
+            comment = raw[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
+            body = comment_body(comment)
+            if not body.startswith("ADDRESS:"):
+                continue
+            if not within_char_limit(body, ADDRESS_COMMENT_BODY_MAX_CHARS):
+                raise address_comment_refused("invalid candidate ADDRESS comment")
+            match = _DEFAULT_ANCHOR_BODY_RE.fullmatch(body)
+            if match is None:
+                raise address_comment_refused("invalid candidate ADDRESS comment")
+            if int(match["va"], 16) != va:
+                raise address_comment_refused("candidate ADDRESS comment names a different VA")
+            start = raw.rfind(b"\n", 0, node.start_byte) + 1
+            end = raw.find(b"\n", node.end_byte)
+            end = len(raw) if end < 0 else end + 1
+            if (
+                "\n" in comment
+                or raw[start : node.start_byte].strip()
+                or raw[node.end_byte : end].strip()
+            ):
+                raise address_comment_refused("candidate ADDRESS comment must occupy one full line")
+            if module:
+                removals.append((start, end))
+        if not module:
+            return candidate
+        if removals:
+            chunks: list[bytes] = []
+            cursor = 0
+            for start, end in removals:
+                chunks.append(raw[cursor:start])
+                cursor = end
+            chunks.append(raw[cursor:])
+            candidate = b"".join(chunks).decode("utf-8", errors="surrogateescape")
+            definition_line = None
+    elif not module:
         return candidate
-    for start, end in reversed(removals):
-        raw = raw[:start] + raw[end:]
-    candidate = raw.decode("utf-8", errors="surrogateescape")
-    ((_, line),) = find_c_function_definitions(candidate)
+    if definition_line is None:
+        ((_, line),) = find_c_function_definitions(candidate)
+    else:
+        line = definition_line
     newline = "\r\n" if "\r\n" in candidate else "\n"
+    anchor_line = address_comment(module, va) + newline
+    if line == 1:
+        return anchor_line + candidate
     lines = split_source_lines(candidate, keepends=True)
-    lines.insert(line - 1, address_comment(module, va) + newline)
+    lines.insert(line - 1, anchor_line)
     return "".join(lines)
 
 
@@ -289,14 +308,15 @@ def _run_candidate(
             code=CANDIDATE_NOT_ONE_FUNCTION,
             status=400,
         )
-    name = definitions[0][0]
+    name, definition_line = definitions[0]
     if req.va < 0 or not 1 <= req.size <= 1048576:
         raise invalid_request("invalid function extent")
     check_manifest_size(req.files)
     paths = [f.path for f in req.files]
+    path_set = set(paths)
     if (
-        len(set(paths)) != len(paths)
-        or req.source not in paths
+        len(path_set) != len(paths)
+        or req.source not in path_set
         or any(not portable_path_parts(path) for path in paths)
     ):
         raise invalid_request("invalid retained source manifest paths")
@@ -337,7 +357,10 @@ def _run_candidate(
                 ) from None
         if apply and not module:
             raise invalid_request("the function has no address anchor in the retained source")
-        candidate = _candidate_with_anchor(req.candidate, module, req.va)
+        candidate = _candidate_with_anchor(
+            req.candidate, module, req.va, definition_line=definition_line
+        )
+        candidate_bytes = candidate.encode("utf-8", errors="surrogateescape")
         # Atomic: the digest check below must never read a half-written
         # candidate, and a crash must not leave a truncated snippet source.
         # Candidate may carry surrogateescape code points from a legacy
@@ -377,8 +400,7 @@ def _run_candidate(
             outcome_exit=True,
         )
         if sha256_file(destination) != req.sha256 or (
-            not apply
-            and not file_bytes_equal(source, candidate.encode("utf-8", errors="surrogateescape"))
+            not apply and not file_bytes_equal(source, candidate_bytes)
         ):
             raise invalid_request("snapshot candidate or binary changed during verification")
         if (
@@ -388,22 +410,34 @@ def _run_candidate(
         ):
             raise invalid_request("snapshot source changed during verification")
         _skip_paths = {req.source, registry}
+        verified_digests: dict[Path, str] = {}
         for entry in req.files:
             if entry.path in _skip_paths:
                 continue
-            path = project_file(root, entry.path, "source file")
+            path = inside_dir(root, entry.path, "source file", "project_dir")
+            try:
+                st = path.stat()
+            except OSError:
+                raise invalid_request("source file is not a file of the project") from None
+            if not stat.S_ISREG(st.st_mode):
+                raise invalid_request("source file is not a file of the project")
             size, digest = (
                 rewritten
                 if rewritten and entry.path == "rebrew-project.toml"
                 else (entry.size, entry.digest)
             )
-            if path.stat().st_size != size or sha256_file(path) != digest:
+            if st.st_size != size or sha256_file(path) != digest:
                 raise invalid_request("snapshot source changed during verification")
+            verified_digests[path] = digest
         from rebrew.workspace.status import comparison_verdict_valid
 
         result["source"] = req.source
         result["compile_inputs"] = _compile_inputs(
-            root, source, candidate.encode("utf-8", errors="surrogateescape"), result.get("compile")
+            root,
+            source,
+            candidate_bytes,
+            result.get("compile"),
+            verified_digests=verified_digests,
         )
         result["verdict_valid"] = comparison_verdict_valid(result, req.source, req.va, req.size)
         if applying is not None:
@@ -412,7 +446,12 @@ def _run_candidate(
 
 
 def _compile_inputs(
-    root: Path, source: Path, compiled: bytes, remote: Any = None
+    root: Path,
+    source: Path,
+    compiled: bytes,
+    remote: Any = None,
+    *,
+    verified_digests: dict[Path, str] | None = None,
 ) -> dict[str, Any]:
     """The project inputs a retained candidate compile read, in the descriptor shape.
 
@@ -426,12 +465,15 @@ def _compile_inputs(
     from rebrew.metadata.storage import metadata_store
 
     config = root / "rebrew-project.toml"
+    config_digest = (
+        verified_digests.get(config) if verified_digests is not None else None
+    ) or sha256_file(config)
     files = [
         {
             "path": source.relative_to(root).as_posix(),
             "sha256": hashlib.sha256(compiled).hexdigest(),
         },
-        {"path": config.name, "sha256": sha256_file(config)},
+        {"path": config.name, "sha256": config_digest},
     ]
     shipped = remote.get("includes", []) if isinstance(remote, dict) else []
     if not isinstance(shipped, list):
@@ -442,7 +484,10 @@ def _compile_inputs(
         ):
             raise OpsError("the compile reported a malformed include bundle")
         path = project_file(root, header["path"], "include")
-        if sha256_file(path) != header["sha256"]:
+        actual_digest = (
+            verified_digests.get(path) if verified_digests is not None else None
+        ) or sha256_file(path)
+        if actual_digest != header["sha256"]:
             raise invalid_request("snapshot source changed during verification")
         files.append({"path": header["path"], "sha256": header["sha256"]})
     documents = []
@@ -695,8 +740,8 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
         raise invalid_request("toolchain selectors must be at most 1024 characters")
 
     check_manifest_size(req.files)
-    paths = [f.path for f in req.files]
-    if len(set(paths)) != len(paths) or req.source not in paths:
+    path_set = {f.path for f in req.files}
+    if len(path_set) != len(req.files) or req.source not in path_set:
         raise invalid_request("invalid retained source manifest paths")
     with scratch_tempdir(config, "flag-search-") as temp:
         root = Path(temp).resolve()
@@ -892,23 +937,28 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
         except OSError:
             raise invalid_request("retained security source is unreadable") from None
         verify_files()
-        for finding in findings:
-            # ``scan_paths`` names files with ``str(path)``: on Windows that
-            # spells the root with backslashes and possibly different casing
-            # than *root* (``C:\Proj`` vs a resolved ``c:\proj`` spelling), so
-            # a string prefix cut silently no-ops and ``project_file`` then
-            # rejects the still-absolute name. Cut with Path instead, which
-            # applies the host's separator and case rules.
-            try:
-                relative = Path(finding["file"]).relative_to(root)
-            except ValueError:
-                relative = Path(finding["file"])
-            path = project_file(root, relative.as_posix(), "source")
-            if path not in expected:
-                raise invalid_request("security finding escapes the retained snapshot")
-            finding["file"] = path.relative_to(root).as_posix()
+        validated_files: dict[str, str] = {}
         by_severity = dict.fromkeys(SEVERITY_ORDER, 0)
         for finding in findings:
+            raw_file = finding["file"]
+            normalized = validated_files.get(raw_file)
+            if normalized is None:
+                # ``scan_paths`` names files with ``str(path)``: on Windows that
+                # spells the root with backslashes and possibly different casing
+                # than *root* (``C:\Proj`` vs a resolved ``c:\proj`` spelling), so
+                # a string prefix cut silently no-ops and ``project_file`` then
+                # rejects the still-absolute name. Cut with Path instead, which
+                # applies the host's separator and case rules.
+                try:
+                    relative = Path(raw_file).relative_to(root)
+                except ValueError:
+                    relative = Path(raw_file)
+                path = project_file(root, relative.as_posix(), "source")
+                if path not in expected:
+                    raise invalid_request("security finding escapes the retained snapshot")
+                normalized = path.relative_to(root).as_posix()
+                validated_files[raw_file] = normalized
+            finding["file"] = normalized
             by_severity[str(finding["severity"])] += 1
         result = filter_by_severity(
             {

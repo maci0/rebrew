@@ -70,6 +70,7 @@ type Attribute = str | int | float | bool
 #: ``elapsed_ms * 1_000_000`` overflows to inf and ``round`` raises.
 #: (``float_info.max / 1e6 * 1e6`` itself rounds up to inf.)
 MAX_LATENCY_MS = 1e302
+_MAX_LATENCY_NS = round(MAX_LATENCY_MS * 1_000_000)
 
 
 def latency_ns_from_ms(elapsed_ms: float) -> int:
@@ -89,22 +90,26 @@ def latency_ns_from_ms(elapsed_ms: float) -> int:
     the product converts it to float, so no huge-int intermediate is
     formed from the corrupt value itself.
     """
-    if isinstance(elapsed_ms, bool) or not isinstance(elapsed_ms, (int, float)):
+    if type(elapsed_ms) is float:
+        if 0.0 < elapsed_ms < MAX_LATENCY_MS:
+            return round(elapsed_ms * 1_000_000)
+        if math.isfinite(elapsed_ms) and elapsed_ms >= MAX_LATENCY_MS:
+            return _MAX_LATENCY_NS
         return 0
-    if isinstance(elapsed_ms, float) and not math.isfinite(elapsed_ms):
+    if isinstance(elapsed_ms, bool):
         return 0
-    if elapsed_ms <= 0:
+    if isinstance(elapsed_ms, int):
+        if elapsed_ms <= 0:
+            return 0
+        if elapsed_ms >= MAX_LATENCY_MS:
+            return _MAX_LATENCY_NS
+        return elapsed_ms * 1_000_000
+    if not isinstance(elapsed_ms, float) or not math.isfinite(elapsed_ms) or elapsed_ms <= 0:
         return 0
-    # Compare in the input type before any float conversion: a huge int
-    # past float range must saturate (``min`` keeps it an int, and the
-    # multiply then raises OverflowError only to be caught below), not
-    # materialize ``10**400 * 1_000_000`` as an exact huge int.
-    if isinstance(elapsed_ms, int) and elapsed_ms > MAX_LATENCY_MS:
-        return round(MAX_LATENCY_MS * 1_000_000)
     try:
         return round(min(elapsed_ms, MAX_LATENCY_MS) * 1_000_000)
     except OverflowError:
-        return round(MAX_LATENCY_MS * 1_000_000)
+        return _MAX_LATENCY_NS
 
 
 def latency_ms_from_ns(ns: float) -> float:
@@ -112,21 +117,24 @@ def latency_ms_from_ns(ns: float) -> float:
     # try_parse-free bare ``ns <= 0`` raised TypeError on str/None totals
     # (corrupt metric input), crashing the metrics render instead of
     # reading as unmeasured. Only int/float totals carry a latency.
-    if isinstance(ns, bool) or not isinstance(ns, (int, float)):
+    if isinstance(ns, bool):
         return 0.0
-    if isinstance(ns, float) and not math.isfinite(ns):
-        return sys.float_info.max if ns > 0 else 0.0
-    try:
+    if isinstance(ns, int):
         if ns <= 0:
             return 0.0
+        try:
+            ms = ns / 1_000_000
+        except OverflowError:
+            return sys.float_info.max
+        return ms if math.isfinite(ms) else sys.float_info.max
+    if isinstance(ns, float):
+        if not math.isfinite(ns):
+            return sys.float_info.max if ns > 0 else 0.0
+        if ns <= 0.0:
+            return 0.0
         ms = ns / 1_000_000
-    except OverflowError:
-        return sys.float_info.max if ns > 0 else 0.0
-    # Huge ints can raise above; some platforms yield ±inf from the
-    # quotient instead. Metrics and OTLP JSON need a finite millisecond.
-    if isinstance(ms, float) and not math.isfinite(ms):
-        return sys.float_info.max if ns > 0 else 0.0
-    return ms
+        return ms if math.isfinite(ms) else sys.float_info.max
+    return 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +142,7 @@ def latency_ms_from_ns(ns: float) -> float:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class Span:
     """One timed operation; ``traceparent`` is what a child call sends."""
 
@@ -174,7 +182,7 @@ class Span:
                 self.span_id,
                 self.parent_id,
                 self.start_ns,
-                attributes=dict(self.attributes),
+                attributes=self.attributes.copy(),
                 error=self.error,
                 end_ns=self.end_ns,
                 _start_mono_ns=self._start_mono_ns,
@@ -196,7 +204,7 @@ def current() -> Span | None:
 
 def current_trace_id() -> str:
     """Trace id of the open span, or ``"-"`` outside one (the log placeholder)."""
-    opened = current()
+    opened = _current.get()
     return opened.trace_id if opened is not None else "-"
 
 
@@ -207,7 +215,7 @@ def stamp_log_record(record: logging.LogRecord, request_id_of: Callable[[], str]
     there, where the child's span is closed and its thread-local stamp is
     gone: without the captured ids the re-emitted line joins no trace.
     """
-    opened = current()
+    opened = _current.get()
     if opened is not None:
         record.rebrew_trace_id = opened.trace_id
     stamped = request_id_of()
@@ -223,7 +231,7 @@ def current_span_context() -> dict[str, str]:
     access line and its exported span carry, so an operator pivots by id
     instead of by timestamp guesswork.
     """
-    opened = current()
+    opened = _current.get()
     if opened is None:
         return {}
     return {
@@ -235,13 +243,15 @@ def current_span_context() -> dict[str, str]:
 
 def valid_traceparent(value: str | None) -> bool:
     """Whether ``value`` is a version-00 ``traceparent`` with non-zero trace and span ids."""
-    match = _TRACEPARENT.match(value or "")
+    if not value:
+        return False
+    match = _TRACEPARENT.match(value)
     return match is not None and match[1] != _ZERO_TRACE and match[2] != _ZERO_SPAN
 
 
 def child_environment() -> dict[str, str]:
     """The environment a child process needs to continue the open span: empty outside one."""
-    opened = current()
+    opened = _current.get()
     return {} if opened is None else {TRACEPARENT_ENV: opened.traceparent}
 
 
@@ -254,28 +264,34 @@ def span(
     Without a valid inbound header, use the active span when present or
     start a new trace. An exception marks the span failed and propagates.
     """
-    parent = current()
-    inbound = _TRACEPARENT.match(traceparent or "")
+    inbound = _TRACEPARENT.match(traceparent) if traceparent else None
     if inbound is not None and inbound[1] != _ZERO_TRACE and inbound[2] != _ZERO_SPAN:
         trace_id, parent_id = inbound[1], inbound[2]
-    elif parent is not None:
-        trace_id, parent_id = parent.trace_id, parent.span_id
+        span_id = os.urandom(8).hex()
     else:
-        trace_id, parent_id = os.urandom(16).hex(), ""
+        parent = _current.get()
+        if parent is not None:
+            trace_id, parent_id = parent.trace_id, parent.span_id
+            span_id = os.urandom(8).hex()
+        else:
+            raw_ids = os.urandom(24).hex()
+            trace_id, span_id, parent_id = raw_ids[:32], raw_ids[32:], ""
+    # Correlation ids on every span, not only server spans: without them a
+    # child span cannot be joined to its log lines or request id.
     opened = Span(
         name,
         kind,
         trace_id,
-        os.urandom(8).hex(),
+        span_id,
         parent_id,
         time.time_ns(),
+        attributes={
+            "trace_id": trace_id,
+            "span_id": span_id,
+            "traceparent": f"00-{trace_id}-{span_id}-01",
+        },
         _start_mono_ns=time.monotonic_ns(),
     )
-    # Correlation ids on every span, not only server spans: without them a
-    # child span cannot be joined to its log lines or request id.
-    opened.set("trace_id", opened.trace_id)
-    opened.set("span_id", opened.span_id)
-    opened.set("traceparent", opened.traceparent)
     token = _current.set(opened)
     try:
         yield opened
@@ -293,9 +309,10 @@ def span(
         elapsed_ns = max(0, time.monotonic_ns() - opened._start_mono_ns)
         with opened._attr_lock:
             opened.end_ns = opened.start_ns + elapsed_ns
-        exporter = _current_exporter()
-        if exporter is not None:
-            exporter.submit(opened)
+        if _exporter is not None:
+            exporter = _current_exporter()
+            if exporter is not None:
+                exporter.submit(opened)
 
 
 # ---------------------------------------------------------------------------
@@ -303,37 +320,48 @@ def span(
 # ---------------------------------------------------------------------------
 
 
+def _redact_if_needed(text: str) -> str:
+    """Redact *text* when it carries any trigger character ``redact_log_personal_data`` scans."""
+    # ``redact_log_personal_data`` only transforms strings containing ``://``,
+    # ``@``, ``/``, ``\\``, or ``~`` (and ``://`` contains ``/``). Most span
+    # attribute keys and correlation/identifier values contain none of them.
+    if "/" in text or "@" in text or "\\" in text or "~" in text:
+        return redact_log_personal_data(text)
+    return text
+
+
 def _value(value: Attribute) -> dict[str, Any]:
+    if isinstance(value, str):
+        # A string attribute is exported verbatim to the collector: redact
+        # personal data (email, URL query/userinfo, home path) here, the one
+        # egress every attribute crosses, as the retained-log path does.
+        return {"stringValue": _redact_if_needed(value)}
     if isinstance(value, bool):
         return {"boolValue": value}
     if isinstance(value, int):
         return {"intValue": str(value)}
-    if isinstance(value, float):
-        # JSON has no NaN/Infinity; one non-finite attribute would fail the
-        # whole batch POST, so send it as unmeasured 0.0.
-        return {"doubleValue": value if math.isfinite(value) else 0.0}
-    # A string attribute is exported verbatim to the collector: redact
-    # personal data (email, URL query/userinfo, home path) here, the one
-    # egress every attribute crosses, as the retained-log path does.
-    return {"stringValue": redact_log_personal_data(value)}
+    # JSON has no NaN/Infinity; one non-finite attribute would fail the
+    # whole batch POST, so send it as unmeasured 0.0.
+    return {"doubleValue": value if math.isfinite(value) else 0.0}
 
 
 def _wire(opened: Span) -> dict[str, Any]:
+    redact = _redact_if_needed
+    val_fn = _value
     wire: dict[str, Any] = {
         "traceId": opened.trace_id,
         "spanId": opened.span_id,
         # Span names are normally bounded (method + route, tool name), but a
         # name built from request-derived text must not carry personal data
         # to the collector either.
-        "name": redact_log_personal_data(opened.name),
+        "name": redact(opened.name),
         "kind": opened.kind,
         "startTimeUnixNano": str(opened.start_ns),
         "endTimeUnixNano": str(opened.end_ns),
         # Attribute keys are caller-chosen too: a key built from
         # request-derived text must not carry personal data either.
         "attributes": [
-            {"key": redact_log_personal_data(k), "value": _value(v)}
-            for k, v in opened.attributes.items()
+            {"key": redact(k), "value": val_fn(v)} for k, v in opened.attributes.items()
         ],
     }
     if opened.parent_id:
@@ -341,7 +369,7 @@ def _wire(opened: Span) -> dict[str, Any]:
     if opened.error is not None:
         wire["status"] = {
             "code": STATUS_ERROR,
-            "message": redact_log_personal_data(opened.error),
+            "message": redact(opened.error),
         }
     return wire
 
@@ -402,6 +430,8 @@ class _Exporter:
         # caller that keeps the reference can mutate ``attributes`` /
         # ``error`` / ``end_ns`` after the context exits while the exporter
         # thread is still wiring the queued object.
+        if self._closed.is_set():
+            return
         snapshot = opened.export_copy()
         first_drop = False
         with self._lock:
@@ -726,7 +756,7 @@ class EscapingFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         """Escape newlines/home paths so one record stays on one log line."""
-        return escape_log_text(super().format(record))
+        return escape_log_text(logging.Formatter.format(self, record))
 
 
 def make_correlated_formatter(request_id_of: Callable[[], str]) -> type[EscapingFormatter]:
@@ -737,6 +767,7 @@ def make_correlated_formatter(request_id_of: Callable[[], str]) -> type[Escaping
     so the prefix logic lives once here and each transport supplies its read.
     Off request the record renders as the plain escaped line.
     """
+    current_get = _current.get
 
     class CorrelatedFormatter(EscapingFormatter):
         """Prefix the stamped request id (and trace id, when open).
@@ -750,10 +781,13 @@ def make_correlated_formatter(request_id_of: Callable[[], str]) -> type[Escaping
         @override
         def format(self, record: logging.LogRecord) -> str:
             req_id = getattr(record, "rebrew_request_id", None) or request_id_of()
-            line = super().format(record)
+            line = EscapingFormatter.format(self, record)
             if req_id == "-":
                 return line
-            tr_id = getattr(record, "rebrew_trace_id", None) or current_trace_id()
+            tr_id = getattr(record, "rebrew_trace_id", None)
+            if not tr_id:
+                opened = current_get()
+                tr_id = opened.trace_id if opened is not None else "-"
             return f"{req_id} {tr_id} {line}" if tr_id != "-" else f"{req_id} {line}"
 
     return CorrelatedFormatter

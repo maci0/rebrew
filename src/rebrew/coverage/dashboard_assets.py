@@ -299,26 +299,47 @@ __STATUS_FORCED__
 """
 
 
-def _literal_step(source: str, index: int, mode: str) -> tuple[int, str, str | None]:
-    """Advance one character inside a string or regex literal.
+_DQ_LITERAL_RE = re.compile(r'"(?:\\[\s\S]|[^"\\])*"')
+_SQ_LITERAL_RE = re.compile(r"'(?:\\[\s\S]|[^'\\])*'")
+_REGEX_LITERAL_RE = re.compile(r"/(?:\\[\s\S]|\[(?:\\[\s\S]|[^\]\\])*\]|[^/\\\[])*/")
+_SQUEEZE_SCAN_RE = re.compile(r"['\"/ ]")
+_COMMENT_SCAN_RE = re.compile(r"['\"/]")
+_DECL_SCAN_RE = re.compile(r"['\"/;{}]")
+_TRIM_SCAN_RE = re.compile(r"['\"/;{}\n]|true|false")
 
-    ``mode`` is the opening quote, ``"regex"``, or ``"class"`` inside a regex
-    character class. Returns ``(next_index, next_mode, closed)`` where
-    ``closed`` is the closing character when the literal ends here, ``""``
-    for an escaped pair (the next character is content, never a closer),
-    and ``None`` otherwise. Callers emitting the literal copy
-    ``source[index:next_index]`` verbatim.
-    """
-    char = source[index]
-    if char == "\\" and index + 1 < len(source):
-        return index + 2, mode, ""
-    if mode == "regex" and char == "[":
-        return index + 1, "class", None
-    if mode == "class" and char == "]":
-        return index + 1, "regex", None
-    if char == mode or (mode == "regex" and char == "/"):
-        return index + 1, "", char
-    return index + 1, mode, None
+_SQUEEZE_DROP_AFTER = frozenset("(,=:[!&|?{;+-*%<>^~'\"")
+_SQUEEZE_DROP_BEFORE = frozenset("),;}{]=:")
+_SQUEEZE_OP_NEXT = frozenset("+-*%=<>!&|?:.,")
+_SQUEEZE_OP_PREV = frozenset("+-*/%=<>!&|?:.")
+_IDENT_EXTRA = frozenset("_$")
+_IDENT_DOT_EXTRA = frozenset("_$.")
+_REGEX_NO_OPEN_PREV = frozenset("_$)]")
+_IDENT_QUOTE_SLASH_EXTRA = frozenset("_$'\"/")
+_BLOCK_OPEN_PREV = frozenset("){;}")
+_BLOCK_CLOSE_PREV = frozenset(";{}")
+
+
+def _last_nonspace(chunk: str, fallback: str) -> str:
+    """Return the last non-whitespace character in *chunk*, or *fallback*."""
+    last = chunk[-1]
+    if not last.isspace():
+        return last
+    stripped = chunk.rstrip()
+    return stripped[-1] if stripped else fallback
+
+
+def _tail_chars(out: list[str], limit: int = 12) -> str:
+    """Return up to the last *limit* characters accumulated in *out*."""
+    parts: list[str] = []
+    remaining = limit
+    for chunk in reversed(out):
+        if len(chunk) >= remaining:
+            parts.append(chunk[-remaining:])
+            break
+        parts.append(chunk)
+        remaining -= len(chunk)
+    parts.reverse()
+    return "".join(parts)
 
 
 def _squeeze_script_spaces(source: str) -> str:
@@ -335,42 +356,72 @@ def _squeeze_script_spaces(source: str) -> str:
     Spaces after a closing quote and before ``{=:`` also go (``"a"+"b"``,
     ``){``, ``)==``, ``x?y:z``): they are never tokens outside strings/regexes.
     """
+    scan = _SQUEEZE_SCAN_RE.search
+    match = scan(source, 0)
+    if match is None:
+        return source
     out: list[str] = []
+    append = out.append
     prev = ""
-    mode = ""
     index = 0
-    while index < len(source):
-        char = source[index]
-        if mode:
-            index, mode, closed = _literal_step(source, index, mode)
-            out.append(source[index - 2 : index] if closed == "" else char)
-            if closed:
-                prev = closed
-            continue
-        if char in "'\"":
-            # Outside a regex every quote opens a string, after a keyword or an operand.
-            mode = char
-        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
-            mode = "regex"
-        elif char == " ":
-            nxt = source[index + 1] if index + 1 < len(source) else ""
+    n = len(source)
+    while match is not None:
+        pos = match.start()
+        if pos > index:
+            chunk = source[index:pos]
+            append(chunk)
+            prev = _last_nonspace(chunk, prev)
+        char = source[pos]
+        if char == " ":
+            nxt = source[pos + 1] if pos + 1 < n else ""
             # After a string (``"a"+"b"``) and before ``{=:`` (``){``, ``)==``,
             # ``x?y:z``) the space is never a token; dropping it is what every
             # JS minifier does and saves cold-flight bytes on /app.js.
-            if prev in "(,=:[!&|?{;+-*%<>^~'\"" or nxt in "),;}{]=:":
-                index += 1
-                continue
-            if (prev.isalnum() or prev in "_$") and nxt in "+-*%=<>!&|?:.,":
-                # Not ``/``: after a keyword (``return /re/``) the space marks a regex.
-                index += 1
-                continue
-            if prev in "+-*/%=<>!&|?:." and nxt and (nxt.isalnum() or nxt in "_$'\"/"):
-                index += 1
-                continue
-        out.append(char)
-        if not char.isspace():
-            prev = char
-        index += 1
+            if (
+                prev in _SQUEEZE_DROP_AFTER
+                or nxt in _SQUEEZE_DROP_BEFORE
+                or ((prev in _IDENT_EXTRA or prev.isalnum()) and nxt in _SQUEEZE_OP_NEXT)
+                or (
+                    prev in _SQUEEZE_OP_PREV
+                    and nxt
+                    and (nxt in _IDENT_QUOTE_SLASH_EXTRA or nxt.isalnum())
+                )
+            ):
+                index = pos + 1
+            else:
+                append(" ")
+                index = pos + 1
+        elif char == '"':
+            lit = _DQ_LITERAL_RE.match(source, pos)
+            if lit is None:
+                append(source[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(source[pos:index])
+            prev = '"'
+        elif char == "'":
+            lit = _SQ_LITERAL_RE.match(source, pos)
+            if lit is None:
+                append(source[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(source[pos:index])
+            prev = "'"
+        elif not (prev in _REGEX_NO_OPEN_PREV or prev.isalnum()):
+            lit = _REGEX_LITERAL_RE.match(source, pos)
+            if lit is None:
+                append(source[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(source[pos:index])
+            prev = "/"
+        else:
+            append("/")
+            prev = "/"
+            index = pos + 1
+        match = scan(source, index)
+    if index < n:
+        append(source[index:])
     return "".join(out)
 
 
@@ -388,38 +439,68 @@ def _merge_adjacent_decls(source: str) -> str:
     followed by the keyword. Fixed point: a joined list's trailing ``;`` is
     followed by the next statement, whose start the walk-back re-reads.
     """
+    if ";let " not in source and ";const " not in source:
+        return source
     prev = ""
-    mode = ""
     index = 0
+    n = len(source)
     # Keyword of the statement in flight, read at its first token (the char
     # after ``;``, ``{``, ``}`` or the start). ``{``/``}`` inside a statement
     # (blocks, object literals, destructuring) clear it only at that first
     # token: an opening brace mid-statement is not a statement start.
     stmt_keyword = ""
     at_start = True
-    decl_at: dict[int, str] = {}
-    while index < len(source):
-        char = source[index]
-        if mode:
-            index, mode, closed = _literal_step(source, index, mode)
-            if closed:
-                prev = closed
+    decl_at: list[tuple[int, int]] = []
+    scan = _DECL_SCAN_RE.search
+    while index < n:
+        if at_start:
+            ws = index
+            while ws < n and source[ws].isspace():
+                ws += 1
+            if ws < n:
+                at_start = False
+                if source.startswith("let ", ws):
+                    stmt_keyword = "let"
+                elif (
+                    source.startswith("const ", ws)
+                    or source.startswith("const{", ws)
+                    or source.startswith("const[", ws)
+                ):
+                    stmt_keyword = "const"
+        match = scan(source, index)
+        if match is None:
+            break
+        pos = match.start()
+        if pos > index:
+            prev = _last_nonspace(source[index:pos], prev)
+        char = source[pos]
+        if char == '"':
+            lit = _DQ_LITERAL_RE.match(source, pos)
+            if lit is None:
+                break
+            index = lit.end()
+            prev = '"'
             continue
-        if at_start and not char.isspace():
-            at_start = False
-            for keyword in ("let ", "const ", "const{", "const["):
-                if source.startswith(keyword, index):
-                    stmt_keyword = keyword.rstrip("{[ ")
+        if char == "'":
+            lit = _SQ_LITERAL_RE.match(source, pos)
+            if lit is None:
+                break
+            index = lit.end()
+            prev = "'"
+            continue
+        if char == "/":
+            if not (prev in _REGEX_NO_OPEN_PREV or prev.isalnum()):
+                lit = _REGEX_LITERAL_RE.match(source, pos)
+                if lit is None:
                     break
-        if char in "'\"":
-            mode = char
-        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
-            mode = "regex"
+                index = lit.end()
+                prev = "/"
+                continue
         elif char == ";":
-            for keyword in ("let", "const"):
-                if source.startswith(keyword + " ", index + 1) and stmt_keyword == keyword:
-                    decl_at[index] = keyword
-                    break
+            if stmt_keyword == "let" and source.startswith("let ", pos + 1):
+                decl_at.append((pos, 5))
+            elif stmt_keyword == "const" and source.startswith("const ", pos + 1):
+                decl_at.append((pos, 7))
             at_start = True
             stmt_keyword = ""
         elif char == "}":
@@ -427,25 +508,24 @@ def _merge_adjacent_decls(source: str) -> str:
             # pattern alike; only a block end (``}`` after ``;``, ``{`` or
             # ``}``) starts the next statement. Inside a declaration the
             # pattern/object close leaves the statement in flight.
-            if prev in ";{}":
+            if prev in _BLOCK_CLOSE_PREV:
                 at_start = True
                 stmt_keyword = ""
-        elif char == "{" and prev in "){;}":
+        elif char == "{" and prev in _BLOCK_OPEN_PREV:
             # A block opener starts a statement; a brace inside one
             # (destructuring ``const{...}``, an object literal) does not.
             at_start = True
             stmt_keyword = ""
-        if not char.isspace():
-            prev = char
-        index += 1
+        prev = char
+        index = pos + 1
     if not decl_at:
         return source
     parts: list[str] = []
     last = 0
-    for semi, keyword in sorted(decl_at.items()):
+    for semi, skip in decl_at:
         parts.append(source[last:semi])
         parts.append(",")
-        last = semi + 1 + len(keyword) + 1
+        last = semi + skip
     parts.append(source[last:])
     return "".join(parts)
 
@@ -461,35 +541,61 @@ def _strip_block_comments(source: str) -> str:
     unterminated comment keeps the source untouched: the client reports the
     syntax error either way, and guessing an end would hide it.
     """
+    if "/*" not in source:
+        return source
     out: list[str] = []
+    append = out.append
     prev = ""
-    mode = ""
     index = 0
-    while index < len(source):
-        char = source[index]
-        if mode:
-            index, mode, closed = _literal_step(source, index, mode)
-            out.append(source[index - 2 : index] if closed == "" else char)
-            if closed:
-                prev = closed
-            continue
-        if char in "'\"":
-            mode = char
-        elif char == "/" and index + 1 < len(source) and source[index + 1] == "*":
-            end = source.find("*/", index + 2)
+    n = len(source)
+    scan = _COMMENT_SCAN_RE.search
+    match = scan(source, 0)
+    while match is not None:
+        pos = match.start()
+        if pos > index:
+            chunk = source[index:pos]
+            append(chunk)
+            prev = _last_nonspace(chunk, prev)
+        char = source[pos]
+        if char == '"':
+            lit = _DQ_LITERAL_RE.match(source, pos)
+            if lit is None:
+                append(source[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(source[pos:index])
+            prev = '"'
+        elif char == "'":
+            lit = _SQ_LITERAL_RE.match(source, pos)
+            if lit is None:
+                append(source[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(source[pos:index])
+            prev = "'"
+        elif pos + 1 < n and source[pos + 1] == "*":
+            end = source.find("*/", pos + 2)
             if end < 0:
                 return source
-            nxt = source[end + 2] if end + 2 < len(source) else ""
-            if (prev.isalnum() or prev in "_$") and (nxt.isalnum() or nxt in "_$"):
-                out.append(" ")
+            nxt = source[end + 2] if end + 2 < n else ""
+            if (prev in _IDENT_EXTRA or prev.isalnum()) and (nxt in _IDENT_EXTRA or nxt.isalnum()):
+                append(" ")
             index = end + 2
-            continue
-        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
-            mode = "regex"
-        out.append(char)
-        if not char.isspace():
-            prev = char
-        index += 1
+        elif not (prev in _REGEX_NO_OPEN_PREV or prev.isalnum()):
+            lit = _REGEX_LITERAL_RE.match(source, pos)
+            if lit is None:
+                append(source[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(source[pos:index])
+            prev = "/"
+        else:
+            append("/")
+            prev = "/"
+            index = pos + 1
+        match = scan(source, index)
+    if index < n:
+        append(source[index:])
     return "".join(out)
 
 
@@ -509,10 +615,11 @@ def script_for_wire(source: str) -> str:
     """
     kept: list[str] = []
     for line in source.splitlines():
-        if line.lstrip().startswith("//"):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("//"):
             continue
-        marker = line.find("//")
-        dedented = (line[:marker].rstrip() if marker >= 0 else line).lstrip()
+        marker = stripped.find("//")
+        dedented = stripped[:marker].rstrip() if marker >= 0 else stripped
         # Blank lines are source layout only.
         if dedented:
             kept.append(_squeeze_script_spaces(dedented))
@@ -550,81 +657,122 @@ def _trim_wire_dead_code(script: str) -> str:
     base (``true.x``) or object key (``{true: 1}``). Wire copy only; the
     ``.mjs`` sources stay readable.
     """
+    scan = _TRIM_SCAN_RE.search
+    match = scan(script, 0)
+    if match is None:
+        return script
     out: list[str] = []
+    append = out.append
     # Brace kinds: True for a block, False for an object literal/pattern.
     stack: list[bool] = []
     prev = ""  # last significant character emitted
-    mode = ""  # quote char, "regex", or "class" inside one
-    word_start = -1  # out index where the pending word began
-    word_prev = ""  # ``prev`` captured when that word began
     index = 0
+    n = len(script)
 
-    def flush_word(end: int) -> None:
-        nonlocal word_start
-        if word_start < 0:
-            return
-        word = "".join(out[word_start:])
-        start, word_start = word_start, -1
-        if word not in ("true", "false"):
-            return
-        # A ``.`` or word char before the word means a property name, and a
-        # following ``:``/``.`` an object key or member base (``!0.x`` would
-        # negate the ``0`` instead).
-        if word_prev.isalnum() or word_prev in "_$.":
-            return
-        if script[end:].lstrip(" ")[:1] in (":", "."):
-            return
-        out[start:] = ["!0" if word == "true" else "!1"]
-        # ``return true`` -> ``return!0``: the ``!`` terminates the keyword,
-        # so the separating space goes too -- and a second squeeze pass then
-        # finds nothing to change (the trim stays a fixed point).
-        if (
-            start >= 2
-            and out[start - 1] == " "
-            and (out[start - 2].isalnum() or out[start - 2] in "_$")
-        ):
-            del out[start - 1]
-
-    while index < len(script):
-        char = script[index]
-        if mode:
-            index, mode, closed = _literal_step(script, index, mode)
-            out.append(script[index - 2 : index] if closed == "" else char)
-            if not char.isspace():
-                prev = char
-            continue
-        if char.isalnum() or char in "_$":
-            if word_start < 0 and not ("0" <= char <= "9"):
-                word_start = len(out)
-                # The immediately preceding emitted character, space included:
-                # ``prev`` is the last *significant* one, which for
-                # ``return true`` is the ``n`` of the keyword.
-                word_prev = out[-1] if out else ""
-        elif word_start >= 0:
-            flush_word(index)
-        if char in "'\"":
-            mode = char
-        elif char == "/" and not (prev.isalnum() or prev in "_$)]"):
-            mode = "regex"
-        elif (char == ";" and script[index + 1 : index + 2] == "}") or (
-            char == "\n" and prev == "}" and stack and stack[-1]
-        ):
-            index += 1
-            continue
-        elif char == "{":
-            tail = "".join(out[-12:])
-            stack.append(
-                prev in "){;}"
+    while match is not None:
+        pos = match.start()
+        if pos > index:
+            chunk = script[index:pos]
+            append(chunk)
+            prev = _last_nonspace(chunk, prev)
+        tok = match.group(0)
+        if tok == '"':
+            lit = _DQ_LITERAL_RE.match(script, pos)
+            if lit is None:
+                append(script[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(script[pos:index])
+            prev = '"'
+        elif tok == "'":
+            lit = _SQ_LITERAL_RE.match(script, pos)
+            if lit is None:
+                append(script[pos:])
+                return "".join(out)
+            index = lit.end()
+            append(script[pos:index])
+            prev = "'"
+        elif tok == "/":
+            if not (prev in _REGEX_NO_OPEN_PREV or prev.isalnum()):
+                lit = _REGEX_LITERAL_RE.match(script, pos)
+                if lit is None:
+                    append(script[pos:])
+                    return "".join(out)
+                index = lit.end()
+                append(script[pos:index])
+                prev = "/"
+            else:
+                append("/")
+                prev = "/"
+                index = pos + 1
+        elif tok == ";":
+            if pos + 1 < n and script[pos + 1] == "}":
+                index = pos + 1
+            else:
+                append(";")
+                prev = ";"
+                index = pos + 1
+        elif tok == "\n":
+            if prev == "}" and stack and stack[-1]:
+                index = pos + 1
+            else:
+                append("\n")
+                index = pos + 1
+        elif tok == "{":
+            is_block = (
+                prev in _BLOCK_OPEN_PREV
                 or not prev
-                or tail.rstrip().endswith(("else", "try", "finally", "do"))
+                or _tail_chars(out).rstrip().endswith(("else", "try", "finally", "do"))
             )
-        elif char == "}" and stack:
-            stack.pop()
-        out.append(char)
-        if not char.isspace():
-            prev = char
-        index += 1
-    flush_word(index)
+            stack.append(is_block)
+            append("{")
+            prev = "{"
+            index = pos + 1
+        elif tok == "}":
+            if stack:
+                stack.pop()
+            append("}")
+            prev = "}"
+            index = pos + 1
+        else:
+            # ``true`` or ``false``
+            end = match.end()
+            before = script[pos - 1] if pos > 0 else ""
+            after = script[end] if end < n else ""
+            can_replace = not (
+                (before and (before in _IDENT_DOT_EXTRA or before.isalnum()))
+                or (after and (after in _IDENT_EXTRA or after.isalnum()))
+            )
+            if can_replace:
+                k = end
+                while k < n and script[k] == " ":
+                    k += 1
+                if k < n and script[k] in ":.":
+                    can_replace = False
+            if can_replace:
+                # ``return true`` -> ``return!0``: the ``!`` terminates the keyword,
+                # so the separating space goes too -- and a second squeeze pass then
+                # finds nothing to change (the trim stays a fixed point).
+                if out and out[-1].endswith(" "):
+                    last = out[-1]
+                    if len(last) >= 2:
+                        prev2 = last[-2]
+                        if prev2 in _IDENT_EXTRA or prev2.isalnum():
+                            out[-1] = last[:-1]
+                    elif len(out) >= 2 and out[-2]:
+                        prev2 = out[-2][-1]
+                        if prev2 in _IDENT_EXTRA or prev2.isalnum():
+                            out.pop()
+                repl = "!0" if tok == "true" else "!1"
+                append(repl)
+                prev = repl[-1]
+            else:
+                append(tok)
+                prev = tok[-1]
+            index = end
+        match = scan(script, index)
+    if index < n:
+        append(script[index:])
     return "".join(out)
 
 
@@ -669,7 +817,8 @@ VIEWS_JS_BYTES, VIEWS_JS_VERSION, VIEWS_JS_ETAG, VIEWS_JS_URL = _versioned_asset
 APP_JS = APP_JS.replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
 APP_JS_WIRE = script_for_wire(APP_JS)
 APP_JS_BYTES, APP_JS_VERSION, APP_JS_ETAG, APP_JS_URL = _versioned_asset(APP_JS_WIRE, "/app.js")
-BOOT_GUARD_JS_BYTES = script_for_wire(BOOT_GUARD_JS).encode("utf-8")
+_BOOT_GUARD_JS_WIRE = script_for_wire(BOOT_GUARD_JS)
+BOOT_GUARD_JS_BYTES = _BOOT_GUARD_JS_WIRE.encode("utf-8")
 #: ``script-src`` expression for the inline guard, keeping a strict policy.
 BOOT_GUARD_HASH = "sha256-" + base64.b64encode(hashlib.sha256(BOOT_GUARD_JS_BYTES).digest()).decode(
     "ascii"
@@ -698,7 +847,7 @@ INDEX_HTML = inline(INDEX_HTML)
 INDEX_HTML = (
     INDEX_HTML.replace("__APP_JS_URL__", APP_JS_URL)
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
-    .replace("__BOOT_GUARD_JS__", script_for_wire(BOOT_GUARD_JS))
+    .replace("__BOOT_GUARD_JS__", _BOOT_GUARD_JS_WIRE)
     .replace("__FAVICON__", FAVICON_URL)
     # Browser chrome follows the ``ink`` token, like the report head and favicon chip.
     .replace("__THEME_COLOR__", TOKENS["ink"])

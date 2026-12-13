@@ -9,7 +9,7 @@ lazy import dataclasses
 lazy import hashlib
 lazy import ipaddress
 lazy import os
-lazy import shutil
+lazy import stat
 lazy import tempfile
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -513,6 +513,45 @@ def target_options(root: Path, sha256: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def _read_stored_file_bytes(
+    config: WorkerConfig, key: str, sha256: str, expected_size: int
+) -> bytes:
+    """Resolve and read a filestore file in one pass, preserving ``stored_file``'s error contract."""
+    root = config.require_filestore()
+    wanted = sha256_hex(sha256)
+    parts = key.split("/")
+    if not key or "\\" in key or "\0" in key or any(p in ("", ".", "..") for p in parts):
+        raise invalid_request("file key must be a clean relative filestore key")
+    try:
+        path = root.joinpath(*parts).resolve(strict=True)
+    except FileNotFoundError:
+        raise OpsError("no stored file for the key") from None
+    if not path_is_relative_to(path, root) or not path.is_file():
+        raise OpsError("the key does not name a stored file")
+    hasher = hashlib.sha256()
+    with path.open("rb") as inp:
+        data = inp.read(expected_size + 1)
+        hasher.update(data)
+        if len(data) > expected_size:
+            while chunk := inp.read(65536):
+                hasher.update(chunk)
+    if hasher.hexdigest() != wanted:
+        raise OpsError("the stored file does not match its sha256")
+    if len(data) != expected_size:
+        raise invalid_request("source does not match retained manifest")
+    return data
+
+
+def _copy_and_sha256(src: Path, dst: Path) -> str:
+    """Copy *src* to *dst* while computing its SHA-256 hex digest in one pass."""
+    hasher = hashlib.sha256()
+    with src.open("rb") as inp, dst.open("wb") as out:
+        while chunk := inp.read(65536):
+            hasher.update(chunk)
+            out.write(chunk)
+    return hasher.hexdigest()
+
+
 def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclusive: bool) -> None:
     """Write a retained manifest into *root*, checking sizes and digests."""
     max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
@@ -520,15 +559,14 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
     # the mkdir or the write would fail as an engine error.
     paths = {entry.path for entry in files}
     for path in sorted(paths):
-        parts = path.split("/")
-        parent = next(
-            (p for i in range(1, len(parts)) if (p := "/".join(parts[:i])) in paths),
-            None,
-        )
-        if parent is not None:
-            raise invalid_request(
-                f"retained source manifest names a file and a path below it: {parent}, {path}"
-            )
+        idx = path.find("/")
+        while idx != -1:
+            parent = path[:idx]
+            if parent in paths:
+                raise invalid_request(
+                    f"retained source manifest names a file and a path below it: {parent}, {path}"
+                )
+            idx = path.find("/", idx + 1)
     created_dirs: set[Path] = set()
     for entry in files:
         if (
@@ -544,16 +582,10 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
         if parent_dir not in created_dirs:
             parent_dir.mkdir(parents=True, exist_ok=True)
             created_dirs.add(parent_dir)
-        if exclusive:
-            with (
-                binary_file(config, entry.key, entry.url, entry.digest, "key") as src,
-                src.open("rb") as inp,
-                dest.open("xb") as out,
-            ):
-                data = inp.read(entry.size + 1)
-                if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
-                    raise invalid_request("source does not match retained manifest")
-                out.write(data)
+        if entry.key and not entry.url:
+            check_cancelled()
+            with step("reading a stored file"):
+                data = _read_stored_file_bytes(config, entry.key, entry.digest, entry.size)
         else:
             with (
                 binary_file(config, entry.key, entry.url, entry.digest, "key") as src,
@@ -562,9 +594,13 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
                 data = inp.read(entry.size + 1)
             if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
                 raise invalid_request("source does not match retained manifest")
+        if exclusive:
+            with dest.open("xb") as out:
+                out.write(data)
+        else:
             # Atomic publish: an in-place write_bytes leaves a torn file for
             # a concurrent reader (or a crash) between truncate and close.
-            handle, name = tempfile.mkstemp(prefix=".stage-", dir=dest.parent)
+            handle, name = tempfile.mkstemp(prefix=".stage-", dir=parent_dir)
             try:
                 # os.fdopen owns *handle* only once it succeeds; close it
                 # on a construction failure or it leaks (the except below
@@ -610,9 +646,10 @@ def stage_retained_binary(
             os.close(handle)
             staged = Path(name)
             try:
-                shutil.copyfile(binary, staged)
+                copied_sha256 = _copy_and_sha256(binary, staged)
                 try:
                     os.link(staged, destination)
+                    destination_sha256 = copied_sha256
                 except FileExistsError:
                     if not destination.is_file() or sha256_file(destination) != sha256:
                         raise invalid_request(
@@ -741,9 +778,8 @@ def retained_target_snapshot(
     if not target_name or not files:
         raise invalid_request("invalid retained source manifest")
     check_manifest_size(files)
-    if len({f.path for f in files}) != len(files) or any(
-        not portable_path_parts(f.path) for f in files
-    ):
+    staged = {f.path for f in files}
+    if len(staged) != len(files) or any(not portable_path_parts(f.path) for f in files):
         raise invalid_request("duplicate retained source path")
     with worker_address_comments(), scratch_tempdir(config, "retained-target-") as temp:
         root = temp.resolve()
@@ -762,7 +798,6 @@ def retained_target_snapshot(
             )
             if backend == "toml":
                 registry, ignored = ignored, registry
-            staged = {entry.path for entry in files}
             required = (inventory_path_for(cfg.reversed_dir, cfg), registry)
             if any(
                 not path.is_file() or path.relative_to(root).as_posix() not in staged
@@ -781,13 +816,19 @@ def retained_target_snapshot(
             if sha256_file(destination) != sha256:
                 raise invalid_request("snapshot target binary changed during operation")
             for entry in files:
-                path = project_file(root, entry.path, "source file")
+                path = inside_dir(root, entry.path, "source file", "project_dir")
+                try:
+                    st = path.stat()
+                except OSError:
+                    raise invalid_request("source file is not a file of the project") from None
+                if not stat.S_ISREG(st.st_mode):
+                    raise invalid_request("source file is not a file of the project")
                 size, digest = (
                     rewritten
                     if rewritten and entry.path == "rebrew-project.toml"
                     else (entry.size, entry.digest)
                 )
-                if path.stat().st_size != size or sha256_file(path) != digest:
+                if st.st_size != size or sha256_file(path) != digest:
                     raise invalid_request("snapshot source changed during operation")
 
 
