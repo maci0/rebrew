@@ -1948,15 +1948,6 @@ def _tag_or_typedef_name(definition: str, specifier_type: str) -> str:
     return ""
 
 
-def _struct_name(typedef_text: str) -> str:
-    """Struct name: the typedef alias after the closing brace, else the ``struct Name {`` tag.
-
-    The alias follows the outermost ``}``; a nested member aggregate
-    (``struct { ... } check;``) closes earlier and is not the type's name.
-    """
-    return _tag_or_typedef_name(typedef_text, "struct_specifier")
-
-
 def _node_type_name(node: Any, raw: bytes, node_text: Callable[[Any, bytes], str]) -> str:
     """Extract the declared type/tag name directly from an already-parsed AST node."""
     if node.type == "type_definition":
@@ -2097,7 +2088,7 @@ def collect_struct_definitions(
                     unsafe_cache[path] = unsafe
             named_defs: list[tuple[str, str]] = []
             for typedef_text in definitions:
-                name = _struct_name(typedef_text)
+                name = _tag_or_typedef_name(typedef_text, "struct_specifier")
                 if not name:
                     continue
                 if name in unsafe:
@@ -2197,11 +2188,6 @@ def _iter_definition_files(cfg: ProjectConfig) -> list[Path]:
     return headers + sources
 
 
-def _enum_name(definition: str) -> str:
-    """Enum name: the trailing typedef identifier, else the ``enum Tag`` name."""
-    return _tag_or_typedef_name(definition, "enum_specifier")
-
-
 def _enum_members(definition: str) -> dict[str, int]:
     """``{member: value}`` for an enum body.
 
@@ -2296,7 +2282,7 @@ def collect_enum_definitions(
                 continue
             unsafe: set[str] | None = None
             for text in enum_blocks:
-                name = _enum_name(text)
+                name = _tag_or_typedef_name(text, "enum_specifier")
                 if not name:
                     continue
                 if unsafe is None:

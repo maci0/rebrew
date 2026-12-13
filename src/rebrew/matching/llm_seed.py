@@ -467,17 +467,6 @@ def seed_usage_total() -> SeedUsage | None:
     return getattr(_usage_tls, "value", None)
 
 
-def _clear_usage_total() -> None:
-    """Drop this thread's accumulated usage total.
-
-    The fold itself is O(1), but the slot pins one record per pool thread
-    for that thread's lifetime; a caller handing a thread unrelated work
-    (a reused pool worker) clears between tasks so spend from one task is
-    never reported as the next one's.
-    """
-    _usage_tls.value = None
-
-
 _SYSTEM_PROMPT = """\
 You are helping byte-match a C function in an old MSVC binary.  The current
 C implementation almost matches the target assembly but the bytes differ.

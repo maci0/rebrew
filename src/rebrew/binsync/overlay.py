@@ -278,12 +278,6 @@ def _source_signatures(cfg_src: ProjectConfig, vas: list[int]) -> dict[int, dict
     return signatures_for(cfg_src, codes)
 
 
-def _dest_signatures(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
-    """Structural signatures for this target's not-yet-matched functions."""
-    codes = unmatched_dest_bytes(cfg)
-    return signatures_for(cfg, codes)
-
-
 def _dest_annotation(
     cfg: ProjectConfig,
     va: int,
@@ -428,7 +422,7 @@ def overlay_state(
     module_selected = module_predicate(wanted_module)
 
     src_sigs = _source_signatures(cfg_src, sorted(funcs_by_va))
-    dest_sigs = _dest_signatures(cfg)
+    dest_sigs = signatures_for(cfg, unmatched_dest_bytes(cfg))
     matches = cross_match(dest_sigs, src_sigs, min_score=min_score, min_gap=min_gap)
 
     statuses = annotations_by_va(cfg)
