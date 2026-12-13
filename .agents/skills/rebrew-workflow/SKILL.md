@@ -7,8 +7,9 @@ description: >-
   sources.
   Trigger: "reverse/decompile/disassemble this function",
   "generate a skeleton", "rebrew skeleton/decompile/test/diff/verify",
-  "it won't compile", "how close is this match", "how close to exact",
-  "byte-exact", "rebrew binary asm show", "what next", "rebrew todo",
+  "it won't compile", "compile error", "how close is this match", "how close to exact",
+  "byte-exact", "rebrew binary asm show", "what next", "rebrew todo/status",
+  "rebrew doctor", "doctor fails",
   "split/merge/reorganize this file",
   "round-trip splice", "recover structs", "rebrew types recover",
   "call graph", "rebrew lint", "coverage dashboard", "show progress".

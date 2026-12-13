@@ -459,6 +459,29 @@ class TestSkillFacts:
             "rebrew-intake SKILL.md coverage serve default URL drifted from the CLI default"
         )
 
+    def test_descriptions_route_doctor_and_status_to_workflow(self) -> None:
+        """Descriptions are the trigger; sibling ownership must be explicit.
+
+        ``rebrew doctor``/``status`` on an already-onboarded target are
+        workflow work (its body carries the doctor step), while init/intake
+        keep only the scaffold/onboarded qualifiers. A reword that drops
+        the routing sends "doctor fails" to a skill that never mentions it.
+        """
+        descriptions = {
+            name: _flattened_description(text) for name, text in _frontmatter().items()
+        }
+        workflow = descriptions["rebrew-workflow"]
+        for trigger in ('"rebrew doctor"', '"doctor fails"', '"rebrew todo/status"'):
+            assert trigger in workflow, f"rebrew-workflow description lacks {trigger}"
+        assert '"rebrew doctor after' in descriptions["rebrew-init"]
+        assert "doctor fails on" in descriptions["rebrew-intake"]
+        matching = descriptions["rebrew-matching"]
+        for trigger in ('"structural diff"', '"GA not converging"'):
+            assert trigger in matching, f"rebrew-matching description lacks {trigger}"
+        data = descriptions["rebrew-data-analysis"]
+        for trigger in ('"who owns this global"', '"where is this global defined"'):
+            assert trigger in data, f"rebrew-data-analysis description lacks {trigger}"
+
     def test_skills_carry_no_em_dash(self) -> None:
         """Packaged skills carry no em dashes (CHANGELOG 2.17.1).
 

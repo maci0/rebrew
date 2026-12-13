@@ -5,12 +5,13 @@ description: >-
   EXACT, GA not converging) with structural diffs, compiler flag sweeps, GA,
   statement/qualifier search, symbolic proving, library flag overrides, and
   objdiff export. Trigger: "stuck/near/almost byte match",
+  "bytes still differ", "structural diff", "stuck match",
   "run GA/flag sweep", "function won't match", "rebrew match/prove/diagnose",
   "prove this function", "make this function EXACT", "objdiff",
   "run match batch", "statement search", "qualifier sweep",
   "compare toolchains", "climb this function", "rebrew match run/flags/",
   "qualifiers", "angr", "symbolic equivalence", "library flag override",
-  "bytes still differ".
+  "GA not converging", "won't converge".
   Use only after ordinary C edits stop improving a match; for the routine
   edit/test/diff loop use rebrew-workflow, for onboarding rebrew-intake.
 license: MIT
@@ -127,10 +128,13 @@ Key flags: `-g/--generations` (default 100), `-p/--pop-size` (64), `-j/--jobs`,
 Best source goes to `best.c` under `--output`; review it before updating the
 input, then retest. Inspect saved wins with `rebrew match solutions`.
 Exit: `0` match · `1` no match · `2` build/config error.
-`match batch --dry-run` lists the selection without compiling;
-`match run --seed-llm --dry-run` previews the seed request (`match run`
-otherwise rejects `--dry-run`); `match qualifiers --dry-run` lists
-candidates; `match flags`/`toolchains --count` estimates compiles.
+Preview before a long run: `match batch --dry-run` lists the selection
+without compiling; confirm generations/pop-size/jobs with the user before
+launching above the example. `match run` otherwise rejects `--dry-run`
+without `--seed-llm`.
+`match run --seed-llm --dry-run` previews the seed request;
+`match qualifiers --dry-run` lists candidates;
+`match flags`/`toolchains --count` estimates compiles.
 
 ## 3. Flag Sweep
 

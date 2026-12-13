@@ -3,15 +3,14 @@ name: rebrew-data-analysis
 description: >-
   Analyze and verify Rebrew globals and data (dedicated data metadata,
   complete extents, BSS gaps, dispatch tables/vtables, relocation mismatches,
-  missing globals, and cross-TU type conflicts). Covers data layout repairs
-  and stored verdict accounting. Trigger: "fix/missing/wrong global",
+  missing globals, and cross-TU type conflicts). Trigger: "fix/missing/wrong global",
+  "who owns this global", "where is this global defined",
   "XX rows", "missing_globals", "relocation mismatch", "BSS gap",
   "vtable/dispatch table", "data layout", "type conflict", "data drift",
   "wrong data bytes", "data mismatch", "DISPLACED global",
   "verify data bytes", "data verdict", "duplicate storage",
   "header consolidation", "one owner per global", "rebrew data",
   "rebrew verify --data", "rebrew data fix-bss/layout",
-  "rebrew data audit-literals/resolve/pair/dispatch",
   "global variables", "globals", "extern", "static variable",
   "where should this global be declared/defined", "declared vs defined".
   Already-onboarded targets only; use rebrew-intake for onboarding,
