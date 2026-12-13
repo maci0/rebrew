@@ -1898,6 +1898,13 @@ def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[A
                 if type(k) not in atomic or type(v) not in atomic:
                     return copy.deepcopy(value)
             return value.copy()
+        all_atomic = True
+        for v in value.values():
+            if type(v) not in atomic:
+                all_atomic = False
+                break
+        if all_atomic:
+            return value.copy()
         out: dict[Any, Any] = {}
         for k, v in value.items():
             if type(v) is dict:
@@ -1954,23 +1961,8 @@ def apply_metadata_entry(
 
     raw_size = get("size", missing)
     if raw_size is not missing:
-        try:
-            parsed_size = raw_size if type(raw_size) is int else as_metadata_int(raw_size)
-        except (ValueError, TypeError) as exc:
-            # ann.size 0 would read as unknown extent and classify the
-            # function MISSING_SIZE without saying a value was dropped.
-            logger.warning(
-                "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
-                "leaving the annotation's own size",
-                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
-                getattr(ann, "va", 0) or 0,
-                raw_size,
-                exc,
-            )
-        else:
-            # Writers refuse negatives; keeping one would shrink a VA span
-            # backward in verify/todo and invent a negative SIZE mismatch.
-            if parsed_size < 0:
+        if type(raw_size) is int:
+            if raw_size < 0:
                 logger.warning(
                     "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
                     "leaving the annotation's own size",
@@ -1979,7 +1971,34 @@ def apply_metadata_entry(
                     raw_size,
                 )
             else:
-                ann.size = parsed_size
+                ann.size = raw_size
+        else:
+            try:
+                parsed_size = as_metadata_int(raw_size)
+            except (ValueError, TypeError) as exc:
+                # ann.size 0 would read as unknown extent and classify the
+                # function MISSING_SIZE without saying a value was dropped.
+                logger.warning(
+                    "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                    "leaving the annotation's own size",
+                    getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                    getattr(ann, "va", 0) or 0,
+                    raw_size,
+                    exc,
+                )
+            else:
+                # Writers refuse negatives; keeping one would shrink a VA span
+                # backward in verify/todo and invent a negative SIZE mismatch.
+                if parsed_size < 0:
+                    logger.warning(
+                        "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
+                        "leaving the annotation's own size",
+                        getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                        getattr(ann, "va", 0) or 0,
+                        raw_size,
+                    )
+                else:
+                    ann.size = parsed_size
 
     status = get("status", missing)
     if status is not missing:

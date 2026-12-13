@@ -56,12 +56,16 @@ def _is_src_dir(path: PurePath) -> bool:
     same entry as ``src``; on POSIX the two spellings are distinct trees and
     must not be conflated, so the fold is the parser's own ``normcase``.
     """
-    return path.parser.normcase(path.name) == path.parser.normcase("src")
+    name = path.name
+    return name == "src" or path.parser.normcase(name) == path.parser.normcase("src")
 
 
 def _is_functions_store(path: PurePath) -> bool:
     """Whether *path* names the functions store, under its parser's case rules."""
-    return path.parser.normcase(path.name) == path.parser.normcase("rebrew-functions.toml")
+    name = path.name
+    return name == "rebrew-functions.toml" or path.parser.normcase(name) == path.parser.normcase(
+        "rebrew-functions.toml"
+    )
 
 
 def resolve_metadata_dir(directory: Path | str | Any) -> Path:
@@ -219,10 +223,30 @@ def parse_stamp(value: str, *, field: str) -> datetime:
     return stamp
 
 
+def _retired_source_store_exists(path: Path) -> bool:
+    """True when a retired ``rebrew-source.toml`` or ``rebrew-source.d/*.toml`` exists."""
+    parent = path.parent
+    try:
+        (parent / "rebrew-source.toml").stat()
+        return True
+    except FileNotFoundError:
+        pass
+    try:
+        with os.scandir(parent / "rebrew-source.d") as entries:
+            return any(
+                entry.name.casefold().endswith(".toml")
+                and len(entry.name) > len(".toml")
+                and entry.is_file()
+                for entry in entries
+            )
+    except FileNotFoundError, NotADirectoryError:
+        return False
+
+
 def metadata_format(path: Path) -> int:
     """Select the current schema and refuse the retired separate source store."""
     if _is_functions_store(path):
-        if metadata_store(path.parent / "rebrew-source.toml").exists():
+        if _retired_source_store_exists(path):
             raise ValueError(
                 "separate rebrew-source.toml is retired; run rebrew source consolidate --dry-run"
             )
@@ -386,7 +410,33 @@ def _slim_doc_cache_file(path: Path) -> Path:
 
 
 _KNOWN_FIELDS_SORTED_CACHE: dict[frozenset[str], list[str]] = {}
+_KNOWN_FIELDS_KEY_CACHE: dict[frozenset[str], str] = {}
+_LOWERED_KNOWN_FIELDS_CACHE: dict[frozenset[str], frozenset[str]] = {}
 _DOC_CACHE_PAYLOAD_TYPE: Any = None
+
+
+def _known_fields_key(known_fields: frozenset[str] | None) -> str:
+    if known_fields is None:
+        return ""
+    with _METADATA_DOC_CACHE_LOCK:
+        cached = _KNOWN_FIELDS_KEY_CACHE.get(known_fields)
+        if cached is not None:
+            return cached
+        key = ",".join(sorted(known_fields))
+        if len(_KNOWN_FIELDS_KEY_CACHE) < 64:
+            _KNOWN_FIELDS_KEY_CACHE[known_fields] = key
+        return key
+
+
+def _lowered_known_fields(known_fields: frozenset[str]) -> frozenset[str]:
+    with _METADATA_DOC_CACHE_LOCK:
+        cached = _LOWERED_KNOWN_FIELDS_CACHE.get(known_fields)
+        if cached is not None:
+            return cached
+        lowered = frozenset(f.lower() for f in known_fields if f.lower().upper() == f)
+        if len(_LOWERED_KNOWN_FIELDS_CACHE) < 64:
+            _LOWERED_KNOWN_FIELDS_CACHE[known_fields] = lowered
+        return lowered
 
 
 def _doc_cache_payload_type() -> Any:
@@ -568,7 +618,7 @@ def _record_written_sidecar(cache_path: Path, token: list[Any]) -> None:
             _WRITTEN_DOC_CACHES.popitem(last=False)
 
 
-def _write_sidecar(cache_path: Path, token: list[Any], rows: list[list[Any]], label: str) -> bool:
+def _write_sidecar(cache_path: Path, token: list[Any], rows: list[Any], label: str) -> bool:
     payload = {"version": _DOC_CACHE_VERSION, "fingerprint": token, "rows": rows}
     try:
         atomic_write_bytes(cache_path, msgspec.json.encode(payload), durable=False)
@@ -585,24 +635,29 @@ def _write_slim_doc_cache(
     known_fields: frozenset[str] | None,
     result: dict[tuple[str, int], dict[str, Any]],
     digest: str | None = None,
+    *,
+    token: list[Any] | None = None,
 ) -> None:
     """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
     if digest is None or not _is_functions_store(path):
         return
-    omit = _SLIM_OMIT_FIELDS
-    rows: list[list[Any]] = []
+    rows: list[tuple[str, int, dict[str, Any]]] = []
     append = rows.append
     for (module, va), fields in result.items():
-        if omit.isdisjoint(fields):
-            append([module, va, fields])
-        else:
+        has_verif = "verification" in fields
+        has_hist = "status_history" in fields
+        if has_verif or has_hist:
             slim_fields = fields.copy()
-            for field_name in omit:
-                slim_fields.pop(field_name, None)
-            append([module, va, slim_fields])
+            if has_verif:
+                del slim_fields["verification"]
+            if has_hist:
+                del slim_fields["status_history"]
+            append((module, va, slim_fields))
+        else:
+            append((module, va, fields))
     _write_sidecar(
         _slim_doc_cache_file(path),
-        _fingerprint_token(fingerprint, known_fields, digest),
+        token if token is not None else _fingerprint_token(fingerprint, known_fields, digest),
         rows,
         "slim metadata doc cache",
     )
@@ -624,14 +679,15 @@ def _write_doc_cache(
     """
     if digest is None:
         return
-    rows = [[module, va, fields] for (module, va), fields in result.items()]
+    token = _fingerprint_token(fingerprint, known_fields, digest)
+    rows = [(module, va, fields) for (module, va), fields in result.items()]
     if _write_sidecar(
         _doc_cache_file(path),
-        _fingerprint_token(fingerprint, known_fields, digest),
+        token,
         rows,
         "metadata doc cache",
     ):
-        _write_slim_doc_cache(path, fingerprint, known_fields, result, digest)
+        _write_slim_doc_cache(path, fingerprint, known_fields, result, digest, token=token)
 
 
 def _publish_doc_cache(
@@ -772,7 +828,7 @@ def load_metadata_doc(
         # known-field set joins the key since it changes which rows
         # parse_metadata_doc rejects; a broader-set hit must not answer a narrower
         # reader.
-        fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
+        fields_key = _known_fields_key(known_fields)
         cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
         use_slim = slim and _is_functions_store(path)
         with _METADATA_DOC_CACHE_LOCK:
@@ -874,6 +930,9 @@ def qualified_key(module: str | None, va: int) -> str:
     raise ValueError("metadata identities require a non-empty target module")
 
 
+_META_KEY_MATCH = re.compile(r"(.*)\.0[xX]0*([0-9a-fA-F]{1,16})\Z", re.DOTALL).match
+
+
 def parse_metadata_key(key: str) -> tuple[str, int] | None:
     """Parse a metadata TOML key into ``(module, va_int)``.
 
@@ -889,23 +948,11 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
         True
 
     """
-    module, sep, address = key.rpartition(".")
-    if not sep or address[:2] not in ("0x", "0X"):
+    match = _META_KEY_MATCH(key)
+    if match is None:
         return None
-    digits = address[2:]
-    # int() accepts underscores, Unicode digits and trailing whitespace, which
-    # must not resolve to a VA other readers skip.
-    if not digits or digits.strip("0123456789abcdefABCDEF"):
-        return None
-    # Bound significant digits before int(): past the signed-64-bit VA bound
-    # (16 hex digits) no consumer can hold the address -- cli.parse_va
-    # rejects it there -- and an unbounded hex string would build an int
-    # whose decimal spelling later trips the conversion limit. Zero padding
-    # of any length stays valid, as before.
-    significant = digits.lstrip("0")
-    if len(significant) > 16:
-        return None
-    return nfc_module(module), int(significant or "0", 16)
+    module, digits = match.group(1, 2)
+    return (module if module.isascii() else unicodedata.normalize("NFC", module)), int(digits, 16)
 
 
 def build_metadata_key_index(doc: dict[str, Any]) -> dict[tuple[str, int], str]:
@@ -1009,27 +1056,39 @@ def parse_metadata_doc(
             f"{source}: metadata requires format = {version}; run rebrew source consolidate --dry-run for format-2 functions"
         )
     # Spellings the full test below accepts without calling upper/lower per key.
-    lowered = (
-        frozenset(f.lower() for f in known_fields if f.lower().upper() == f)
-        if known_fields is not None
-        else frozenset()
-    )
-    result = {}
+    lowered = _lowered_known_fields(known_fields) if known_fields is not None else None
+    check_marker_first = lowered is None or "marker_type" in lowered
+    match_key = _META_KEY_MATCH
+    is_func_ver = version == FUNCTION_FORMAT_VERSION
+    int_fn = int
+    result: dict[tuple[str, int], dict[str, Any]] = {}
     for key, value in doc.items():
         if key == FORMAT_KEY:
             continue
-        if version == FUNCTION_FORMAT_VERSION and key == "source":
+        if is_func_ver and key == "source":
             if validate_source:
                 validate_source_metadata(value)
             continue
-        parsed = parse_metadata_key(key)
-        if parsed is None or not parsed[0] or not isinstance(value, dict):
+        m = match_key(key)
+        if m is None:
             raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
+        module, digits = m.group(1, 2)
+        if not module or not isinstance(value, dict):
+            raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
+        parsed = (
+            module if module.isascii() else unicodedata.normalize("NFC", module),
+            int_fn(digits, 16),
+        )
         if parsed in result:
             raise ValueError(f"{source}: duplicate metadata keys for {key!r}")
-        if "marker_type" in value:
+        if check_marker_first and "marker_type" in value:
             raise ValueError(f"{source}: unsupported marker_type field; current metadata uses kind")
-        if known_fields is not None and not lowered.issuperset(value):
+        if lowered is not None and not lowered.issuperset(value):
+            if "marker_type" in value:
+                raise ValueError(
+                    f"{source}: unsupported marker_type field; current metadata uses kind"
+                )
+            assert known_fields is not None
             unknown = [
                 str(k)
                 for k in value

@@ -20,6 +20,7 @@ lazy from bisect import bisect_right
 lazy from collections import defaultdict
 lazy from collections.abc import Callable, Sequence
 lazy from itertools import combinations
+lazy from operator import attrgetter
 lazy from pathlib import Path
 
 lazy import msgspec
@@ -39,7 +40,6 @@ lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
     is_racy_stat,
-    merged_span_bytes,
     numpy_module,
     read_source_text,
     rel_display_path,
@@ -48,6 +48,7 @@ lazy from rebrew.utils import (
     source_stamp,
     try_parse_int,
 )
+lazy from rebrew.utils import merged_span_bytes as merged_span_bytes
 lazy from rebrew.workspace.config import walk_up_to_root
 
 log = logging.getLogger(__name__)
@@ -131,21 +132,43 @@ class GlobalEntry:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of this global; address-bearing keys appear only when set."""
-        d: dict[str, Any] = {"name": self.name, "type": self.type_str}
-        if self.has_address:
-            d["va"] = f"0x{self.va:08x}"
-        if self.section:
-            d["section"] = self.section
-        d["declared_in"] = self.declared_in
-        d["defined_in"] = self.defined_in
-        d["referenced_in"] = self.referenced_in
-        d["library_owners"] = self.library_owners
-        d["storage_kind"] = self.storage_kind
-        d["size"] = self.size
-        d["backing"] = self.backing
-        d["link_symbol"] = self.link_symbol
-        d["generated_owners"] = self.generated_owners
-        d["annotated"] = self.annotated
+        va = self.va
+        annotated = self.annotated
+        has_addr = annotated or va != 0
+        section = self.section
+        if has_addr and section:
+            d: dict[str, Any] = {
+                "name": self.name,
+                "type": self.type_str,
+                "va": f"0x{va:08x}",
+                "section": section,
+                "declared_in": self.declared_in,
+                "defined_in": self.defined_in,
+                "referenced_in": self.referenced_in,
+                "library_owners": self.library_owners,
+                "storage_kind": self.storage_kind,
+                "size": self.size,
+                "backing": self.backing,
+                "link_symbol": self.link_symbol,
+                "generated_owners": self.generated_owners,
+                "annotated": annotated,
+            }
+        else:
+            d = {"name": self.name, "type": self.type_str}
+            if has_addr:
+                d["va"] = f"0x{va:08x}"
+            if section:
+                d["section"] = section
+            d["declared_in"] = self.declared_in
+            d["defined_in"] = self.defined_in
+            d["referenced_in"] = self.referenced_in
+            d["library_owners"] = self.library_owners
+            d["storage_kind"] = self.storage_kind
+            d["size"] = self.size
+            d["backing"] = self.backing
+            d["link_symbol"] = self.link_symbol
+            d["generated_owners"] = self.generated_owners
+            d["annotated"] = annotated
         if self.module:
             d["module"] = self.module
         if self.declaration:
@@ -165,24 +188,29 @@ class ScanResult:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of the scan, with per-category counts in ``summary``."""
-        annotated = unannotated = multiple_definitions = library_owned = 0
-        for g in self.globals.values():
+        annotated = 0
+        multiple_definitions = 0
+        library_owned = 0
+        globals_map = self.globals
+        globals_out: dict[str, dict[str, Any]] = {}
+        for k in sorted(globals_map):
+            g = globals_map[k]
             if g.annotated:
                 annotated += 1
-            else:
-                unannotated += 1
             if len(g.defined_in) > 1:
                 multiple_definitions += 1
             if g.library_owners:
                 library_owned += 1
+            globals_out[k] = g.to_dict()
+        total = len(globals_map)
         return {
-            "globals": {k: v.to_dict() for k, v in sorted(self.globals.items())},
+            "globals": globals_out,
             "data_annotations": self.data_annotations,
             "type_conflicts": self.type_conflicts,
             "summary": {
-                "total": len(self.globals),
+                "total": total,
                 "annotated": annotated,
-                "unannotated": unannotated,
+                "unannotated": total - annotated,
                 "data_entries": len(self.data_annotations),
                 "conflicts": len(self.type_conflicts),
                 "multiple_definitions": multiple_definitions,
@@ -323,7 +351,18 @@ class SectionClassifier:
 
     def __call__(self, va: int) -> str:
         """Section containing *va*, or ``""`` when no section covers it."""
-        return _classify_in_ranges(va, self._ranges, starts=self._starts)
+        ranges = self._ranges
+        if not ranges:
+            return ""
+        idx = bisect_right(self._starts, va) - 1
+        while idx >= 0:
+            start, end, sec_name = ranges[idx]
+            if start <= va < end:
+                return sec_name
+            if idx == 0 or ranges[idx - 1][1] <= va:
+                break
+            idx -= 1
+        return ""
 
 
 # ---------------------------------------------------------------------------
@@ -1613,10 +1652,29 @@ def scan_data_annotations(
 
 def enrich_with_sections(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> None:
     """Classify each annotated global into its binary section."""
-    classify = SectionClassifier(sections)
+    ranges = _section_ranges(sections)
+    if not ranges:
+        for entry in scan.globals.values():
+            if entry.annotated or entry.va:
+                entry.section = ""
+        return
+    starts = [start for start, _end, _name in ranges]
+    br = bisect_right
     for entry in scan.globals.values():
-        if entry.has_address:
-            entry.section = classify(entry.va)
+        va = entry.va
+        if not (entry.annotated or va):
+            continue
+        idx = br(starts, va) - 1
+        sec = ""
+        while idx >= 0:
+            start, end, sec_name = ranges[idx]
+            if start <= va < end:
+                sec = sec_name
+                break
+            if idx == 0 or ranges[idx - 1][1] <= va:
+                break
+            idx -= 1
+        entry.section = sec
 
 
 # ---------------------------------------------------------------------------
@@ -2046,68 +2104,76 @@ def verify_bss_layout(
 
     # Collect BSS globals (those with VAs in the .bss range)
     bss_entries: list[BssEntry] = []
+    append_entry = bss_entries.append
     for entry in scan.globals.values():
-        if entry.has_address and bss_va <= entry.va < bss_end:
-            size_hint = (
-                entry.size
-                if entry.size is not None
-                else (estimate_type_size(entry.type_str) if entry.type_str else 4)
-            )
-            # Coverage already used ``max(size_hint, 0)``; gap frontiers must
-            # too. A negative hint (``size = -4``) moved the frontier backward
-            # and invented a gap that ``data fix-bss`` would materialize.
-            if type(size_hint) is not int or size_hint < 0:
+        va = entry.va
+        if (entry.annotated or va) and bss_va <= va < bss_end:
+            size = entry.size
+            if type(size) is int and size >= 0:
+                size_hint = size
+            else:
                 size_hint = estimate_type_size(entry.type_str) if entry.type_str else 4
                 if type(size_hint) is not int or size_hint < 0:
                     size_hint = 0
-            bss_entries.append(
+            decl = entry.declared_in
+            append_entry(
                 BssEntry(
                     name=entry.name,
-                    va=entry.va,
+                    va=va,
                     size_hint=size_hint,
-                    source_file=entry.declared_in[0] if entry.declared_in else "",
+                    source_file=decl[0] if decl else "",
                 )
             )
 
-    bss_entries.sort(key=lambda e: e.va)
+    bss_entries.sort(key=attrgetter("va"))
     report.known_entries = bss_entries
 
     if not bss_entries:
         return report
 
-    if bss_entries[0].va > bss_va:
-        gap_size = bss_entries[0].va - bss_va
+    first = bss_entries[0]
+    if first.va > bss_va:
+        gap_size = first.va - bss_va
         if gap_size >= _BSS_GAP_BYTES_MIN:
             report.gaps.append(
                 BssGap(
                     offset=bss_va,
                     size=gap_size,
                     before="<bss_start>",
-                    after=bss_entries[0].name,
+                    after=first.name,
                 )
             )
 
-    frontier = bss_entries[0].va + bss_entries[0].size_hint
-    frontier_name = bss_entries[0].name
+    frontier = first.va + first.size_hint
+    frontier_name = first.name
+    # Calculate coverage in the same sorted pass: union of [va, va + size_hint)
+    # clipped to [bss_va, bss_end). Every entry satisfies bss_va <= va < bss_end
+    # and size_hint >= 0, sorted by va.
+    cov_hi = min(bss_end, frontier)
+    cov_bytes = cov_hi - first.va
+    gaps_append = report.gaps.append
     for bss_entry in bss_entries[1:]:
-        if bss_entry.va - frontier >= _BSS_GAP_BYTES_MIN:
-            report.gaps.append(
+        ev = bss_entry.va
+        if ev - frontier >= _BSS_GAP_BYTES_MIN:
+            gaps_append(
                 BssGap(
                     offset=frontier,
-                    size=bss_entry.va - frontier,
+                    size=ev - frontier,
                     before=frontier_name,
                     after=bss_entry.name,
                 )
             )
-        end = bss_entry.va + bss_entry.size_hint
+        end = ev + bss_entry.size_hint
         if end > frontier:
             frontier, frontier_name = end, bss_entry.name
+        hi = min(end, bss_end)
+        if ev > cov_hi:
+            cov_bytes += hi - ev
+            cov_hi = hi
+        elif hi > cov_hi:
+            cov_bytes += hi - cov_hi
+            cov_hi = hi
 
-    # Calculate coverage: the union of the entries' spans, clipped to .bss.
-    # Summing double-counts two names for one address (an alias, a struct and
-    # its first member) and the min() cap only hid the overshoot.
-    report.coverage_bytes = merged_span_bytes(
-        [(e.va, e.va + max(e.size_hint, 0)) for e in bss_entries], (bss_va, bss_size)
-    )
+    report.coverage_bytes = cov_bytes
 
     return report

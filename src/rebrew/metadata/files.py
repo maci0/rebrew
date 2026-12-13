@@ -28,10 +28,10 @@ lazy from rebrew.utils import (
     clone_plain,
     is_racy_stat,
     read_toml_text,
-    sha256_file,
     unlink_readonly,
 )
 lazy from rebrew.utils import load_toml_for_write_strict as load_toml_for_write_strict
+lazy from rebrew.utils import sha256_file as sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,32 @@ METADATA_FILENAMES = frozenset(
 )
 
 
+def _dropins_dir(path: Path) -> str:
+    """Return ``path.with_suffix('.d')`` as a string without Path segment rebuilds."""
+    raw = os.fspath(path)
+    if raw.endswith(".toml"):
+        return raw[:-5] + ".d"
+    return os.fspath(path.with_suffix(".d"))
+
+
+def _crc64_file(path: Path) -> str:
+    """Fast 64-bit dual-stream CRC32 + length content token for a single file."""
+    crc32 = zlib.crc32
+    c0 = 0
+    c1 = 0
+    total = 0
+    idx = 0
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            if idx & 1:
+                c1 = crc32(chunk, c1)
+            else:
+                c0 = crc32(chunk, c0)
+            total += len(chunk)
+            idx += 1
+    return f"crc64:{c0:08x}{c1:08x}:{total:x}"
+
+
 def metadata_paths(path: Path) -> tuple[Path, ...]:
     """Return the optional main TOML followed by direct, sorted ``.d/*.toml`` files.
 
@@ -74,7 +100,7 @@ def metadata_paths(path: Path) -> tuple[Path, ...]:
     else:
         paths = [path]
     try:
-        with os.scandir(path.with_suffix(".d")) as entries:
+        with os.scandir(_dropins_dir(path)) as entries:
             members = sorted(
                 (
                     Path(entry.path)
@@ -113,7 +139,7 @@ def metadata_fingerprint(
         )
         if is_racy_stat(st.st_mtime_ns):
             try:
-                entry = (*entry, sha256_file(target, _st=st))
+                entry = (*entry, _crc64_file(target))
             except OSError as exc:
                 logger.debug("metadata fingerprint: cannot hash %s: %s", label, exc)
                 entry = (*entry, "unreadable")
@@ -125,9 +151,9 @@ def metadata_fingerprint(
     except FileNotFoundError:
         pass
     else:
-        result.append(_fingerprint_entry(str(path), path, stat))
+        result.append(_fingerprint_entry(os.fspath(path), path, stat))
     try:
-        with os.scandir(path.with_suffix(".d")) as entries:
+        with os.scandir(_dropins_dir(path)) as entries:
             members = sorted(
                 (
                     entry
@@ -203,21 +229,13 @@ _DIGEST_RACY_MARGIN_NS = 2_000_000_000
 
 def _crc64_collection_paths(path: Path, paths: tuple[Path, ...]) -> str:
     """Fast 64-bit dual-stream CRC32 + length token for pre-resolved *paths*."""
+    if paths == (path,):
+        return _crc64_file(path)
     crc32 = zlib.crc32
     c0 = 0
     c1 = 0
     total = 0
     idx = 0
-    if paths == (path,):
-        with path.open("rb") as fh:
-            while chunk := fh.read(1024 * 1024):
-                if idx & 1:
-                    c1 = crc32(chunk, c1)
-                else:
-                    c0 = crc32(chunk, c0)
-                total += len(chunk)
-                idx += 1
-        return f"crc64:{c0:08x}{c1:08x}:{total:x}"
     header = b"rebrew metadata collection\0"
     c0 = crc32(header, c0)
     total += len(header)
@@ -487,16 +505,23 @@ def load_metadata_collection(
         return {}
     # Split .d/ collections: write_metadata_collection diffs against
     # original_records and opens only modified drop-ins via _roundtrip_member,
-    # so no eager tomlkit.parse here.
+    # so no eager tomlkit.parse here.  ``_parsed_member(..., clone=False)``
+    # still returns an owned, detached document (cloned on cache hit, freshly
+    # parsed and uncached on miss), so multi-file cold reads skip redundant
+    # ``clone_plain`` passes.
     merged: dict[str, Any] = {}
     owners: dict[tuple[str, ...], Path] = {}
+    top_owners: dict[str, Path] = {}
     has_format = False
     first_format: Any = None
     first_doc: dict[str, Any] | None = None
+    path_name = path.name
+    is_flat_store = path_name in ("rebrew-functions.toml", "rebrew-data.toml")
+    is_functions = path_name == "rebrew-functions.toml"
     for member in paths:
         stat = member.stat()
         fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
-        doc = _parsed_member(member, fingerprint, clone=clone_member)
+        doc = _parsed_member(member, fingerprint, clone=clone)
         if "format" in doc:
             member_format = doc["format"]
             if has_format and member_format != first_format:
@@ -519,16 +544,36 @@ def load_metadata_collection(
             if not isinstance(doc["source"], dict) and validate is not None:
                 validate(doc)
             merged.setdefault("source", {"definitions": {}, "files": {}})
-        for keys, value in metadata_records(doc, path):
-            if keys in owners:
-                raise ValueError(
-                    f"duplicate metadata record {keys!r} in {owners[keys]} and {member}"
-                )
-            owners[keys] = member
-            if len(keys) == 1:
-                merged[keys[0]] = value
-            else:
-                _set_record(merged, keys, value, clone=False)
+        if is_flat_store:
+            for key, value in doc.items():
+                if key == "format":
+                    continue
+                if is_functions and key == "source":
+                    for keys, subvalue in metadata_records({"source": value}, path):
+                        if keys in owners:
+                            raise ValueError(
+                                f"duplicate metadata record {keys!r} in {owners[keys]} and {member}"
+                            )
+                        owners[keys] = member
+                        _set_record(merged, keys, subvalue, clone=False)
+                else:
+                    if key in top_owners:
+                        raise ValueError(
+                            f"duplicate metadata record {(key,)!r} in {top_owners[key]} and {member}"
+                        )
+                    top_owners[key] = member
+                    merged[key] = value
+        else:
+            for keys, value in metadata_records(doc, path):
+                if keys in owners:
+                    raise ValueError(
+                        f"duplicate metadata record {keys!r} in {owners[keys]} and {member}"
+                    )
+                owners[keys] = member
+                if len(keys) == 1:
+                    merged[keys[0]] = value
+                else:
+                    _set_record(merged, keys, value, clone=False)
     if validate is not None:
         validate(merged)
     return merged

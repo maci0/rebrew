@@ -14,6 +14,7 @@ lazy import copy
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
+lazy from operator import attrgetter
 lazy from pathlib import Path
 lazy from typing import Any, ClassVar, Final
 
@@ -1056,13 +1057,24 @@ def _metadata_file_index(
                 _LAST_FILE_INDEX = (entries_by_key, cached)
                 return copy_file_index(cached) if copy else cached
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    isascii = str.isascii
+    normalize = unicodedata.normalize
+    index_get = index.get
     for (module, va), entry in entries_by_key.items():
-        stored = str(entry.get("file", "")).replace("\\", "/")
-        if stored:
-            # NFC on both sides: stored identities are NFC (validate_identity_file),
-            # but a decomposing volume hands back NFD path spellings from scan_files.
-            norm = stored if stored.isascii() else unicodedata.normalize("NFC", stored)
-            index.setdefault(norm, []).append((module, va, entry))
+        raw_file = entry.get("file")
+        if not raw_file:
+            continue
+        stored = raw_file if type(raw_file) is str else str(raw_file)
+        if "\\" in stored:
+            stored = stored.replace("\\", "/")
+        # NFC on both sides: stored identities are NFC (validate_identity_file),
+        # but a decomposing volume hands back NFD path spellings from scan_files.
+        norm = stored if isascii(stored) else normalize("NFC", stored)
+        bucket = index_get(norm)
+        if bucket is None:
+            index[norm] = [(module, va, entry)]
+        else:
+            bucket.append((module, va, entry))
     with _METADATA_FILE_INDEX_LOCK:
         existing_index = _METADATA_FILE_INDEX.get(key)
         if existing_index is not None and _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
@@ -1233,7 +1245,7 @@ def _annotations_from_metadata(
             )
         )
     if len(results) > 1:
-        results.sort(key=lambda ann: ann.va)
+        results.sort(key=attrgetter("va"))
     return results
 
 
@@ -1641,7 +1653,8 @@ def iter_source_bindings(
     metadata_root: Path | None = None
     metadata_root_str = ""
     metadata_ready = False
-    syntax_cache: dict[tuple[Path, str], Any] = {}
+    syntax_cache: dict[tuple[str, str], Any] = {}
+    va_key = attrgetter("va")
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
         # Reuse store indexes across files.
@@ -1714,19 +1727,23 @@ def iter_source_bindings(
                     include_evidence=include_evidence,
                     display_path=display_rel,
                 )
-                annos.extend(
-                    _data_annotations_from_metadata(
-                        src,
-                        target,
-                        base_dir,
-                        metadata_dir,
-                        rows=data_rows,
-                        display_path=display_rel,
+                if data_rows:
+                    annos.extend(
+                        _data_annotations_from_metadata(
+                            src,
+                            target,
+                            base_dir,
+                            metadata_dir,
+                            rows=data_rows,
+                            display_path=display_rel,
+                        )
                     )
-                )
-                annos.sort(key=lambda ann: ann.va)
+                if len(annos) > 1:
+                    annos.sort(key=va_key)
                 if check_sources:
-                    syn_key = (src.parent, src.suffix.casefold())
+                    parent_str, _, fname_str = src_str.rpartition(os.sep)
+                    _, dot, ext = fname_str.rpartition(".")
+                    syn_key = (parent_str, f".{ext.casefold()}" if dot else "")
                     cached_syntax = syntax_cache.get(syn_key)
                     if cached_syntax is None:
                         from rebrew.config import address_comments_for_file
@@ -2248,15 +2265,26 @@ def source_bindings(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata, resolve_metadata_dir
 
-    if syntax is None:
-        from rebrew.config import address_comments_for_file
-
-        syntax = address_comments_for_file(filepath, module=target_name, project_root=project_root)
-
     if resolved_metadata_dir is not None:
         metadata_dir = resolved_metadata_dir
     elif metadata_dir is not None:
         metadata_dir = resolve_metadata_dir(metadata_dir)
+
+    if project_root is None and metadata_dir is not None:
+        # When filepath sits directly in metadata_dir, both address_comments_for_file
+        # and _function_annotations_from_metadata would otherwise walk up from the
+        # exact same directory.
+        meta_root = _binding_project_root(metadata_dir)
+        syntax_root = meta_root if filepath.parent == metadata_dir else None
+        effective_project_root: Path | None = meta_root
+    else:
+        syntax_root = project_root
+        effective_project_root = project_root
+
+    if syntax is None:
+        from rebrew.config import address_comments_for_file
+
+        syntax = address_comments_for_file(filepath, module=target_name, project_root=syntax_root)
 
     if check_forbidden_comments:
         forbidden = metadata_comments(text, syntax=syntax)
@@ -2288,7 +2316,7 @@ def source_bindings(
         base_dir,
         metadata_dir,
         text=text,
-        project_root=project_root,
+        project_root=effective_project_root,
         prototypes_needed=prototypes_needed,
         anchored_prototypes=(
             {anchor.name: anchor.prototype for anchor in anchors if anchor.kind == "FUNCTION"}
