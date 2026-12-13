@@ -301,10 +301,12 @@ def main(
 
     map_path = link_map or built_path.with_suffix(".map")
     if map_path.is_file():
-        from rebrew.data.ownership import decode_link_map
+        from rebrew.data.ownership import cached_parse_link_map
 
         try:
-            symbols = link_map_index(decode_link_map(map_path.read_bytes()), image=built_path)
+            symbols = NameIndex(
+                [(s.va, 0, s.name) for s in cached_parse_link_map(map_path, image=built_path)[0]]
+            )
         except ValueError as exc:
             error_exit(str(exc), json_mode=json_output)
     elif link_map is not None:

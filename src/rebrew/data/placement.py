@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 lazy from collections import defaultdict
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path, PureWindowsPath
 
 lazy from rebrew.formats.coff import load_coff
@@ -134,14 +134,13 @@ def private_data_symbols(
     built: Path,
     map_path: Path | None = None,
     *,
-    rows: list[LinkSymbol] | None = None,
+    rows: Sequence[LinkSymbol] | None = None,
 ) -> dict[str, int]:
     """Read selected project objects and cached archives, without compiling."""
     from rebrew.data.ownership import (
         cached_data_archives,
-        decode_link_map,
+        cached_parse_link_map,
         library_key,
-        parse_link_map,
         project_build_file,
     )
     from rebrew.formats.archives import parse_archive
@@ -153,7 +152,7 @@ def private_data_symbols(
     if rows is None:
         if map_path is None:
             raise ValueError("private_data_symbols needs a link map or parsed rows")
-        rows = parse_link_map(decode_link_map(map_path.read_bytes()), image=built)
+        rows = cached_parse_link_map(map_path, image=built)[0]
     by_object: dict[str, list[LinkSymbol]] = defaultdict(list)
     by_library_member: dict[str, dict[str, list[LinkSymbol]]] = defaultdict(
         lambda: defaultdict(list)

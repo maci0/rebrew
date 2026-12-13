@@ -163,11 +163,11 @@ def relocation_images(
     cfg: Any, built: Path, link_map: Path, *, unique: bool = False
 ) -> RelocationImages:
     """Load the link map and PE images once for many per-source relocation scans."""
-    from rebrew.data.ownership import decode_link_map, parse_link_map
+    from rebrew.data.ownership import cached_parse_link_map
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.relocations import relocation_spans
 
-    symbols = parse_link_map(decode_link_map(link_map.read_bytes()), image=built)
+    symbols = list(cached_parse_link_map(link_map, image=built)[0])
     rows = defined_data_rows(
         cfg, {sym.name for sym in symbols if not sym.is_function}, unique=unique
     )

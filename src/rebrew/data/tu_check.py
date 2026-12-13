@@ -34,9 +34,8 @@ from rebrew.cli import (
 )
 lazy from rebrew.data.ownership import (
     LinkSymbol,
-    decode_link_map,
+    cached_parse_link_map,
     is_compiler_literal,
-    parse_link_map,
 )
 lazy from rebrew.utils import TerminalTable
 
@@ -152,11 +151,11 @@ def main(
     if not map_path.is_absolute():
         map_path = root / map_path
     try:
-        text = decode_link_map(map_path.read_bytes())
+        rows = cached_parse_link_map(map_path)[0]
     except OSError as exc:
         error_exit(f"cannot read link map {map_path}: {exc}", json_mode=json_output)
     try:
-        rows = tu_data_shapes(parse_link_map(text))
+        rows = tu_data_shapes(list(rows))
     except ValueError as exc:  # a TLINK32 map: no object origins to group by
         error_exit(str(exc), json_mode=json_output)
     flagged = [row for row in rows if row["issues"]]

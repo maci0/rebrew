@@ -115,10 +115,9 @@ def collect_actual_vas(root: Path, binary: Path) -> dict[str, int]:
     text_base = built_text_va(binary)
     link_map = binary.with_suffix(".map")
     if link_map.is_file():
-        from rebrew.data.ownership import decode_link_map, parse_link_map
+        from rebrew.data.ownership import cached_parse_link_map
 
-        text = decode_link_map(link_map.read_bytes())
-        return map_function_vas(parse_link_map(text, image=binary))
+        return map_function_vas(cached_parse_link_map(link_map, image=binary)[0])
 
     try:
         objects = link_objects(root)

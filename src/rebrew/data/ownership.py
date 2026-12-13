@@ -19,7 +19,14 @@ lazy import lief
 lazy import msgspec
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
-lazy from rebrew.utils import detect_source_encoding, fold_ident, read_json_text, sha256_file
+lazy from rebrew.utils import (
+    BoundedLRU,
+    detect_source_encoding,
+    fold_ident,
+    is_racy_stat,
+    read_json_text,
+    sha256_file,
+)
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -93,6 +100,99 @@ def _map_sections_lines(lines: list[str]) -> dict[int, list[tuple[int, int, str]
             (begin, begin + int(length, 16), name.split("$", 1)[0])
         )
     return segments
+
+
+#: Stat-fingerprint memo for :func:`cached_parse_link_map`, mirroring the
+#: source-text memo: one command that symbolizes many sources (or verifies
+#: and then resolves library providers) re-read and re-parsed the same
+#: multi-MB map for every file. Keyed on
+#: ``(map resolved path, include_imports, image spelling, ino, mtime_ns,
+#: ctime_ns, size)`` — an atomic-rename rewrite (new inode) or any in-place
+#: edit (ctime/size change) misses. Inside the racily-clean window
+#: (:func:`is_racy_stat`) a same-size rewrite can share the fingerprint, so
+#: hits are neither served nor published there (reparse every call).
+#: ``LinkSymbol`` is a frozen dataclass, so sharing the parsed rows is safe:
+#: every consumer only reads rows (verify's ``_map_rows`` already shares one
+#: parse across its data and text passes). Bounded LRU so a long-lived
+#: process retains at most a handful of parsed maps.
+_LinkMapKey = tuple[str, bool, str, int, int, int, int]
+_LINK_MAP_CACHE: BoundedLRU[_LinkMapKey, tuple[tuple[LinkSymbol, ...], str]] = BoundedLRU(8)
+
+
+def clear_link_map_cache() -> None:
+    """Drop every memoized link-map parse; next loads re-read the map file."""
+    _LINK_MAP_CACHE.clear()
+
+
+def _link_map_key(
+    map_path: Path, include_imports: bool, image: Path | None
+) -> tuple[_LinkMapKey, bool] | None:
+    """``(cache key, racy)`` for *map_path*, or None when it cannot be stat'ed.
+
+    The map spelling is resolved first (memoized in ``utils``), so the same
+    map reached as ``build/x.dll.map`` and ``./build/x.dll.map`` shares one
+    entry. *image* contributes only its spelling: a TLINK32 parse places
+    symbols from the image's sections, and that image parse is itself
+    memoized by ``load_binary``.
+    """
+    from rebrew.utils import resolved_path
+
+    try:
+        st = map_path.stat()
+    except OSError:
+        return None
+    key: _LinkMapKey = (
+        str(resolved_path(map_path)),
+        include_imports,
+        str(image) if image is not None else "",
+        st.st_ino,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+        st.st_size,
+    )
+    return key, is_racy_stat(st.st_mtime_ns)
+
+
+def cached_parse_link_map(
+    map_path: Path,
+    *,
+    include_imports: bool = False,
+    image: Path | None = None,
+) -> tuple[tuple[LinkSymbol, ...], str]:
+    """Parsed rows for *map_path* plus its SHA-256, memoized on stat identity.
+
+    Returns ``(rows, map_hash)`` where *rows* is the parse shared (frozen
+    dataclasses, read-only consumers) and *map_hash* is the digest of the
+    bytes the rows came from — ``enrich_library_owners`` stamps it as
+    evidence, so a hit must never pair new rows with a stale digest.
+    Unreadable maps raise ``OSError`` from the read, as the direct
+    ``read_bytes`` + :func:`parse_link_map` sequence did. Inside the
+    racily-clean window the map is re-read and re-parsed every call and
+    never published, so a same-stat rewrite cannot serve stale rows.
+    A caller that already holds the map bytes should parse them directly
+    instead of paying a second read here.
+    """
+    keyed = _link_map_key(map_path, include_imports, image)
+    if keyed is None:
+        raw = map_path.read_bytes()
+        rows = parse_link_map(decode_link_map(raw), include_imports=include_imports, image=image)
+        return tuple(rows), hashlib.sha256(raw).hexdigest()
+    key, racy = keyed
+    if not racy:
+        hit = _LINK_MAP_CACHE.get(key)
+        if hit is not None:
+            return hit
+    raw = map_path.read_bytes()
+    rows = tuple(parse_link_map(decode_link_map(raw), include_imports=include_imports, image=image))
+    digest = hashlib.sha256(raw).hexdigest()
+    if not racy:
+        # Publish only when the file still carries the fingerprint we read
+        # (a concurrent rewrite must not pin stale rows), and never inside
+        # the racy window.
+        after = _link_map_key(map_path, include_imports, image)
+        if after is not None and after == (key, False):
+            _LINK_MAP_CACHE.put(key, (rows, digest))
+    return rows, digest
 
 
 def decode_link_map(raw: bytes) -> str:
@@ -442,9 +542,7 @@ def enrich_library_owners(
         if not link_map.is_file():
             resolve_backing_owners(scan)
             return
-    map_bytes = link_map.read_bytes()
-    rows = parse_link_map(decode_link_map(map_bytes), image=image)
-    map_hash = hashlib.sha256(map_bytes).hexdigest()
+    rows, map_hash = cached_parse_link_map(link_map, image=image)
     symbols: dict[str, LinkSymbol | None] = {}
     for row in rows:
         if row.is_function:

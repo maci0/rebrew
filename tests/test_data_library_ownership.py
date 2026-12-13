@@ -125,6 +125,32 @@ def test_library_keys_are_normalized_once_per_spelling_per_call(
     assert calls == ["CRT.lib", "crt.LIB"] * 2
 
 
+def test_cached_parse_link_map_reuses_parse_until_stat_changes(tmp_path: Path) -> None:
+    import os
+    import time
+
+    from rebrew.data.ownership import cached_parse_link_map, clear_link_map_cache
+
+    link_map = tmp_path / "server.map"
+    link_map.write_text(" 0003:00000000 _a 10000000 CRT.lib:one.obj\n")
+    # Age the map out of the racily-clean window so the memo may publish.
+    aged = time.time() - 10
+    os.utime(link_map, (aged, aged))
+    clear_link_map_cache()
+    rows1, hash1 = cached_parse_link_map(link_map)
+    rows2, hash2 = cached_parse_link_map(link_map)
+    assert rows1 is rows2
+    assert hash1 == hash2
+    assert [row.name for row in rows1] == ["_a"]
+    # A rewrite (new size/ctime/inode class) misses and re-parses.
+    link_map.write_text(
+        " 0003:00000000 _a 10000000 CRT.lib:one.obj\n 0003:00000004 _b 10000004 CRT.lib:two.obj\n"
+    )
+    rows3, hash3 = cached_parse_link_map(link_map)
+    assert [row.name for row in rows3] == ["_a", "_b"]
+    assert hash3 != hash1
+
+
 def test_library_key_unifies_nfd_and_sharp_s_spellings() -> None:
     from rebrew.data.ownership import library_key
 

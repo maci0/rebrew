@@ -12,7 +12,7 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print
-lazy from rebrew.data.ownership import decode_link_map, parse_link_map
+lazy from rebrew.data.ownership import cached_parse_link_map
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.utils import console, process_env_snapshot, run_process_group
@@ -137,7 +137,7 @@ def link_providers(
     from fnmatch import translate as fnmatch_translate
 
     try:
-        rows = parse_link_map(decode_link_map(link_map.read_bytes()))
+        rows = cached_parse_link_map(link_map)[0]
         if not rows:
             raise ValueError(f"no symbols found in link map {link_map}")
     except (OSError, ValueError) as exc:

@@ -11,6 +11,7 @@ link; the binary-reading thin layer lives in ``verify --data``.
 """
 
 lazy import hashlib
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -231,7 +232,7 @@ def link_map_symbols(
     text: str | None = None,
     *,
     image: Path | None = None,
-    rows: list[Any] | None = None,
+    rows: Sequence[Any] | None = None,
 ) -> dict[str, int]:
     """Unambiguous data symbol names and VAs from an MSVC or TLINK32 link map.
 

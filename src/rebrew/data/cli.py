@@ -1103,7 +1103,7 @@ def mark_literals(
 ) -> None:
     """Mark rows the link map shows to be compiler literals (storage_kind=literal)."""
     from rebrew.data.annotate import mark_literal_rows
-    from rebrew.data.ownership import decode_link_map, parse_link_map
+    from rebrew.data.ownership import cached_parse_link_map
 
     cfg = require_config(target=target, json_mode=json_output)
     image = None
@@ -1114,8 +1114,9 @@ def mark_literals(
         image = Path(raw)
         link_map = image.with_suffix(".map")
     try:
-        text = decode_link_map(link_map.read_bytes())
-        report = mark_literal_rows(cfg, parse_link_map(text, image=image), dry_run=dry_run)
+        report = mark_literal_rows(
+            cfg, cached_parse_link_map(link_map, image=image)[0], dry_run=dry_run
+        )
     except OSError as exc:
         error_exit(f"cannot read link map: {exc}", json_mode=json_output)
     except ValueError as exc:

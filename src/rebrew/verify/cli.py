@@ -1312,7 +1312,7 @@ def main(
     # Shared link-map rows for the data and text blocks below; defined here
     # so a text-only run (no data block) does not hit an unbound name.
     # ``_map_rows`` holds the include_imports parse; ``_map_path`` its source.
-    _map_rows: list[Any] | None = None
+    _map_rows: Any = None
     _map_path: Path | None = None
     map_path: Path | None = None
     if data:
@@ -1336,15 +1336,13 @@ def main(
         map_path = link_map or built_path.with_suffix(".map")
         built_symbols = None
         if map_path.is_file():
-            from rebrew.data.ownership import decode_link_map, parse_link_map
+            from rebrew.data.ownership import cached_parse_link_map
             from rebrew.data.verify import link_map_symbols
 
             # One parse serves both consumers: link_map_symbols keeps imports
             # (include_imports=True), private_data_symbols drops them via its
             # member/object filters, so the import-inclusive rows are safe to share.
-            _map_rows = parse_link_map(
-                decode_link_map(map_path.read_bytes()), include_imports=True, image=built_path
-            )
+            _map_rows = cached_parse_link_map(map_path, include_imports=True, image=built_path)[0]
             _map_path = map_path
             built_symbols = link_map_symbols(rows=_map_rows)
             if getattr(cfg, "arch", "x86_32") == "x86_32":
@@ -1549,14 +1547,14 @@ def main(
         # plain concatenation in link order.
         text_map = link_map or built_path.with_suffix(".map")
         if text_map.is_file():
-            from rebrew.data.ownership import decode_link_map, parse_link_map
+            from rebrew.data.ownership import cached_parse_link_map
 
             if _map_rows is not None and text_map == _map_path:
                 # Data block already parsed this map (import-inclusive rows
                 # carry the same functions); reuse, no second read+parse.
                 symbols = _map_rows
             else:
-                symbols = parse_link_map(decode_link_map(text_map.read_bytes()), image=built_path)
+                symbols = cached_parse_link_map(text_map, image=built_path)[0]
                 _map_rows = symbols
                 _map_path = text_map
                 map_path = text_map

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -291,7 +292,7 @@ _LITERAL_REPLACEABLE_KINDS = ("", "object", "literal")
 
 
 def mark_literal_rows(
-    cfg: ProjectConfig, symbols: list[Any], *, dry_run: bool = False
+    cfg: ProjectConfig, symbols: Sequence[Any], *, dry_run: bool = False
 ) -> dict[str, Any]:
     """Mark data rows at a compiler literal's linked VA as ``storage_kind = "literal"``.
 
