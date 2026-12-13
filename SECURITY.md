@@ -110,6 +110,13 @@ Operators control these trust boundaries.
   a retry instead of sweeping with an empty held-out set, and DOSBox sandbox
   deletes (`remove_sandbox_tree` in `src/rebrew/compiler/dosbox.py`, also
   `compiler/delphi16.py`) warn at WARNING when a tree survives deletion.
+  Delphi NE sandboxes additionally register each just-returned result in a
+  process-local capped registry (`_RETURNED_SANDBOXES`, max 64,
+  `_register_returned_sandbox` under `_SANDBOX_LOCK` in
+  `src/rebrew/compiler/delphi16.py`, commit c50c99aee), so a concurrent
+  peer sweep in the same process cannot delete files a caller is still
+  reading; aged-out registrations revert to the newest-`_SANDBOX_KEEP`
+  sweep rule.
   Project sweeps in `.rebrew/climb` and `.rebrew/qualsweep` derive a confined
   prefix from the function's symbol. Eligibility uses the newest subtree
   mtime, a 24-hour age threshold (`STALE_TEMP_DIR_AGE_S` in
@@ -652,7 +659,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   with `Retry-After: 60` after 5 bearer failures from one peer inside 60 s
   (1 s delay, no compare run; table capped at 4096 peers; a successful
   bearer does not clear the count, failures expire by window only, commit
-  514336f90). Tenant-parsing ops run in supervised forkserver children with
+  514336f90; each 401/429 increments the lifetime `auth_failures`/
+  `auth_throttled` counters exported on the bearer-gated `/health` and
+  `/metrics` routes as `rebrew_ops_auth_failures_total`/
+  `rebrew_ops_auth_throttled_total`, commit 2d535436e — counters only, no
+  peer or token data retained). Tenant-parsing ops run in supervised forkserver children with
   per-op CPU/address-space ceilings and an allow-listed environment (no
   `REBREW_OPS_TOKEN`/API/job keys; on Windows only the host-binary
   essentials — `SystemRoot`, `ComSpec`, `PATHEXT`, `WINDIR`,
@@ -661,7 +672,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   a host that cannot supervise answers 501
   instead of running the op in-process (`src/rebrew/ops/supervise.py`,
   ADR-036). The dispatch schema digest is `DISPATCH_SCHEMA_SHA256` in
-  `src/rebrew/ops/core.py` (refreshed with the schema in commit 1dc8954df, which also declares the emitted `data_list` envelope and the `link-map+archive` ownership-evidence value in `src/rebrew/ops/replies.py`).
+  `src/rebrew/ops/core.py` (refreshed with the schema in commit 1dc8954df, which also declares the emitted `data_list` envelope and the `link-map+archive` ownership-evidence value in `src/rebrew/ops/replies.py`; the schema also declares the CRT candidate `source_ref`, commits b2fda82db/830daf9b8, digest restamped commit ae2498b14).
 - **Analyst-side git exec pins and BinSync peer confinement.** Checked
   `git -C` reads (`git_text` in `src/rebrew/utils.py`, used by checkpoint,
   symbol-rewrite and readability scans) pin `_GIT_EXEC_PINS` on the argv
@@ -1517,3 +1528,17 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `.github/workflows/ci.yml`), and the benchmark harness refuses
   int stand-ins for bool labels (commit e56d7df33,
   `tools/bench_hotpaths.py`). See `docs/THREAT_MODEL.md` section 9.
+- **Post-sync hardening (2026-12-13, commits since f18d9520f).** Ops
+  auth refusals are counted on the bearer-gated routes (commit 2d535436e,
+  `auth_failures`/`auth_throttled` in `src/rebrew/ops/http.py`); a
+  just-returned Delphi sandbox is held against peer sweeps in-process
+  (commit c50c99aee, `_RETURNED_SANDBOXES` in
+  `src/rebrew/compiler/delphi16.py`); digest joins over non-UTF-8 names
+  encode safely instead of raising (commit fd9b28009, `_utf8_len` refuse
+  in `src/rebrew/binary/pdb_export.py`, encoding-safe joins in
+  `src/rebrew/coverage/project.py`); a metadata rehome rerun converges
+  via the `moved_from` stamp instead of double-moving (commit 2c859469b,
+  `src/rebrew/source/rehome.py`); the dispatch schema declares the CRT
+  candidate `source_ref` (commits b2fda82db/830daf9b8, digest restamped
+  commit ae2498b14, `DISPATCH_SCHEMA_SHA256` in `src/rebrew/ops/core.py`).
+  See `docs/THREAT_MODEL.md` section 9.
