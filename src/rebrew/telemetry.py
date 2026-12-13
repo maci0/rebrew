@@ -411,10 +411,19 @@ class _Exporter:
                 self._queue.put_nowait(snapshot)
             except queue.Full:
                 self._dropped += 1
+                # Re-arm the log per loss episode: ``_losing`` clears on the
+                # next accepted batch, so a later saturation is a new
+                # incident, not the lifetime first drop. ``getattr``: unit
+                # tests build ``__new__`` exporters without ``__init__``.
+                first_drop = not getattr(self, "_losing", False)
                 self._losing = True
-                first_drop = self._dropped == 1
         if first_drop:
-            logger.warning("trace queue full (%d); spans dropped until it drains", QUEUE_SIZE)
+            logger.warning(
+                "trace queue full (%d); spans dropped until it drains trace_id=%s span_id=%s",
+                QUEUE_SIZE,
+                opened.trace_id,
+                opened.span_id,
+            )
 
     @property
     def queued_spans(self) -> int:
@@ -559,18 +568,25 @@ class _Exporter:
             # killing the long-lived worker and silently filling the queue.
             with self._lock:
                 self._export_failed += len(batch)
+                first_failure = not getattr(self, "_losing", False)
                 self._losing = True
-                first_failure = self._export_failed == len(batch)
                 total_failed = self._export_failed
-            # Logged once per exporter, like the queue-full drop, so a dead
-            # collector does not bury request lines; the /health + /metrics
-            # counter still moves per batch.
-            if first_failure:
+            # Logged once per loss episode, like the queue-full drop, so a
+            # dead collector does not bury request lines; the /health +
+            # /metrics counter still moves per batch. ``_losing`` clears on
+            # the next accepted batch, so a later outage logs again instead
+            # of staying silent for the process lifetime. The first lost
+            # span's ids are the pivot back to the trace that never left.
+            if first_failure and batch:
                 logger.warning(
-                    "trace export failed (%d spans, %d lost so far): %s",
+                    "trace export failed (%d spans, %d lost so far): %s "
+                    "trace_id=%s span_id=%s first_span=%s",
                     len(batch),
                     total_failed,
                     type(exc).__name__,
+                    batch[0].trace_id,
+                    batch[0].span_id,
+                    redact_log_personal_data(batch[0].name),
                 )
 
 

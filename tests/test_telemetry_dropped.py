@@ -61,6 +61,50 @@ def test_failed_export_counts_per_batch_and_logs_once(
     assert len(warnings) == 1
 
 
+def test_export_failure_relogs_after_recovery_and_names_first_span(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second outage after the collector accepts a batch logs again, with ids.
+
+    The lifetime-once gate went silent for the rest of the process after the
+    first failure, so a recovered-then-dead collector lost traces with no
+    log line while ``/health`` degraded on a counter nobody was paging on.
+    """
+    exporter = telemetry._Exporter.__new__(telemetry._Exporter)
+    exporter._lock = threading.Lock()
+    exporter._export_failed = 0
+    exporter._losing = False
+    exporter._url = "http://collector.invalid/v1/traces"
+    exporter._resource = {}
+    exporter._client_lock = threading.Lock()
+    batch = [telemetry.Span("POST /verify", telemetry.KIND_INTERNAL, "a" * 32, "b" * 16, "", 0)]
+
+    class _Collector:
+        up = False
+
+        def post(self, *_args: object, **_kwargs: object) -> object:
+            if not self.up:
+                raise httpx.ConnectError("collector down")
+            return httpx.Response(200, request=httpx.Request("POST", exporter._url))
+
+    collector = _Collector()
+    exporter._client = collector
+    with caplog.at_level(logging.WARNING, logger="rebrew.telemetry"):
+        exporter._post(batch)
+        exporter._post(batch)
+        collector.up = True
+        exporter._post(batch)
+        collector.up = False
+        exporter._post(batch)
+    assert exporter.export_failed_spans == 3
+    warnings = [r for r in caplog.records if "trace export failed" in r.getMessage()]
+    assert len(warnings) == 2
+    for warning in warnings:
+        assert "a" * 32 in warning.getMessage()
+        assert "b" * 16 in warning.getMessage()
+        assert "POST /verify" in warning.getMessage()
+
+
 def test_close_waits_for_in_flight_post_before_closing_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

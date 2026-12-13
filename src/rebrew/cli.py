@@ -99,11 +99,28 @@ class _RedactingFormatter(logging.Formatter):
     ``?token=`` URL query in a warning survived verbatim in retained logs,
     and a newline, bidi override or terminal ESC in a binary- or
     remote-derived name forged a second log line or drove the terminal.
+
+    Inside a span (a supervised child's command, a remote-compile caller)
+    the line also carries ``trace_id=<id>``, matching the servers'
+    correlated form, so a library warning raised during the command pivots
+    to the exported span instead of only to its timestamp. A record
+    replayed from a supervised child carries the id its emit captured
+    (``rebrew_trace_id``); the worker re-emitting it has no open span.
     """
 
     @override
     def format(self, record: logging.LogRecord) -> str:
-        return escape_log_text(super().format(record))
+        line = escape_log_text(super().format(record))
+        trace_id = getattr(record, "rebrew_trace_id", None)
+        if not trace_id:
+            # Lazy: a formatter import cycle at module load; telemetry is
+            # leaf-light and already imported by the span-opening paths.
+            from rebrew import telemetry
+
+            trace_id = telemetry.current_trace_id()
+        if trace_id and trace_id != "-":
+            line = f"trace_id={trace_id} {line}"
+        return line
 
 
 # ---------------------------------------------------------------------------

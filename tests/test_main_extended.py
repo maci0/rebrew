@@ -88,6 +88,37 @@ class TestVerbosity:
             root.setLevel(saved_level)
             logging.basicConfig = saved_basic
 
+    def test_log_lines_carry_trace_id_inside_a_span(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A library warning during a traced command pivots to its span.
+
+        The child command's root handler is the only handler that lines
+        reach; without the id they join the trace by timestamp alone.
+        """
+        import logging
+
+        from rebrew import telemetry
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        saved_basic = logging.basicConfig
+        root.handlers.clear()
+        try:
+            cli_mod.reset_verbosity()
+            cli_mod.configure_logging(0)
+            with telemetry.span("cmd") as opened:
+                logging.getLogger("rebrew.test").warning("inside span")
+            logging.getLogger("rebrew.test").warning("outside span")
+            out = capsys.readouterr().err
+            assert f"trace_id={opened.trace_id}" in out
+            assert out.count("trace_id=") == 1
+        finally:
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            logging.basicConfig = saved_basic
+
     def test_warning_lines_redact_personal_data(self, capsys: pytest.CaptureFixture[str]) -> None:
         """``warnings.warn`` egress redacts like log lines, not verbatim stderr."""
         import logging
