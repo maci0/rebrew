@@ -1481,4 +1481,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   inconclusive (commit 6714b1c95, `compare_verdict` in
   `tools/bench_hotpaths.py`), and the shipped-asset gate plus
   `promo/encode.sh` refuse decoder-skipped shapes (commit
-  8062ab6a8).
+  8062ab6a8). Since that sync: supervised-child log records redact
+  personal data at capture before pickling to the worker, not only at
+  the worker formatter (commit e7ac4d846, `_Records.emit` in
+  `src/rebrew/ops/supervise.py`); the shared library-match bucket memo
+  publishes under a lock so concurrent ops probes cannot receive a
+  peer's buckets (commit f93958c53, `_LAST_BUCKETS_LOCK` in
+  `src/rebrew/library/match.py`); and the config fingerprint is routed
+  through metadata storage (commit b65aae542, `metadata_fingerprint`
+  re-exported by `src/rebrew/metadata/storage.py`).
