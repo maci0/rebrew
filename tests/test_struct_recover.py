@@ -664,6 +664,46 @@ class TestRecoverProjectStructs:
         with pytest.raises(NoDecompilationError):
             recover_project_structs(cfg, decompiler="kuna", functions="0x401000", json_output=True)
 
+    def test_stock_backend_fetches_concurrently_in_selection_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The batch fan-out overlaps backend calls; results stay complete."""
+        import threading
+        import time
+
+        import rebrew.decompiler as decompiler_mod
+        from rebrew.utils import available_cpus
+
+        if available_cpus() < 2:
+            pytest.skip("single-CPU host cannot overlap backend fetches")
+        cfg = _project_cfg(tmp_path)
+        lock = threading.Lock()
+        active = 0
+        peak = 0
+
+        def slow_backend(binary: object, va: int, root: object = None, **_kwargs: object) -> str:
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            try:
+                time.sleep(0.05)
+                return "Player *p; p->field_0;"
+            finally:
+                with lock:
+                    active -= 1
+
+        monkeypatch.setattr(
+            decompiler_mod,
+            "_BACKEND_MAP",
+            {**decompiler_mod._BACKEND_MAP, "kuna": slow_backend},
+        )
+        funcs = ",".join(f"0x{0x401000 + i * 16:x}" for i in range(8))
+        payload = recover_project_structs(cfg, decompiler="kuna", functions=funcs, json_output=True)
+        assert payload["decompiled"] == 8
+        assert payload["skipped"] == 0
+        assert peak > 1
+
     def test_functions_and_filter_are_rejected(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

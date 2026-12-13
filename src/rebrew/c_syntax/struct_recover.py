@@ -83,6 +83,8 @@ lazy from rebrew.c_syntax.parser import (
 lazy from rebrew.c_syntax.types import type_size
 lazy from rebrew.utils import (
     atomic_write_text,
+    available_cpus,
+    context_thread_pool,
     fold_ident,
     parse_int_literal,
     read_source_text,
@@ -1086,7 +1088,9 @@ def recover_project_structs(
     skipped = 0
     if not json_output:
         console.print(f"[bold]Decompiling {len(funcs)} function(s) via {decompiler}...[/bold]")
-    for va, name in funcs:
+
+    def _fetch_one(item: tuple[int, str]) -> tuple[int, str, str | None]:
+        va, name = item
         code, _backend = fetch_decompilation(
             decompiler,
             cfg.target_binary,
@@ -1094,6 +1098,24 @@ def recover_project_structs(
             cfg.root,
             program_path=getattr(cfg, "ghidra_program_path", ""),
         )
+        return va, name, code
+
+    # One subprocess (or MCP round-trip) per function makes --all pay the
+    # backend latency serially N times. Fan out bounded by CPU count and
+    # merge in selection order so the result is timing-independent. The
+    # rizin backend's shared project is read-only per call
+    # (``r2 -p`` under a borrow) and its ``aaa`` run is singleflighted in
+    # ``_re_cached_project``, so concurrent fetches share one analysis;
+    # falls back to inline fetches for 0/1 functions or patched backends
+    # whose thread-safety is unknown (tests stub ``fetch_decompilation``).
+    workers = min(len(funcs), max(1, available_cpus())) if len(funcs) > 1 else 1
+    stock_backend = getattr(fetch_decompilation, "__module__", "") == "rebrew.decompiler"
+    if workers > 1 and stock_backend:
+        with context_thread_pool(workers) as pool:
+            fetched = list(pool.map(_fetch_one, funcs))
+    else:
+        fetched = [_fetch_one(item) for item in funcs]
+    for va, name, code in fetched:
         if not code:
             skipped += 1
             continue
