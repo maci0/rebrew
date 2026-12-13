@@ -1311,7 +1311,7 @@ class TestArchitectureLists:
         for name in ARCH_PRESETS:
             assert f"`{name}`" in config, f"CONFIG.md arch lists omit {name}"
             assert name in cli, f"CLI.md arch lists omit {name}"
-        example = _repo_text(ROOT / "rebrew-project.toml.example")
+        example = _repo_text(ROOT / "docs/examples/rebrew-project.toml.example")
         template = _repo_text(ROOT / "src" / "rebrew" / "init_profiles.py")
         for name in ARCH_PRESETS:
             assert f'"{name}"' in example, f"example arch list omits {name}"

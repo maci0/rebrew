@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Documentation:** The sample project configuration lives under `docs/examples/`. The source checkout no longer acts as a default Rebrew project.
+
 - **Added:** Address anchors recognize C++ definitions and accept paired linker symbol overrides. Library matching, reusable signature packs, and cross-target twin discovery are available through the CLI.
 
 - **Documentation:** Public integration guides describe Rebrew’s CLI, configuration, and file formats. Removed private service deployment details and the unused `rebrew.library.flirt.FLIRT_SIGS_REPO_URL` and `RECONDB_RELEASE` constants.

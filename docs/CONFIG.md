@@ -2,7 +2,7 @@
 
 Project commands read target and toolchain settings from `rebrew-project.toml`.
 
-Copy the commented [`rebrew-project.toml.example`](../rebrew-project.toml.example)
+Copy the commented [`rebrew-project.toml.example`](examples/rebrew-project.toml.example)
 to `rebrew-project.toml`. Unknown top-level, project, target, compiler, and
 linker keys warn. The retired `marker` key and unknown keys in strict sections
 such as `[metadata]` and `address_comments` fail.

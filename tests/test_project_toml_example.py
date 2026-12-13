@@ -1,4 +1,4 @@
-"""Guard rebrew-project.toml.example against drift from the loader's schema.
+"""Guard docs/examples/rebrew-project.toml.example against drift from the loader's schema.
 
 The example is the only complete list of every ``rebrew-project.toml`` key an
 operator can copy, and ``load_config`` only *warns* on a key it does not know,
@@ -28,7 +28,7 @@ from rebrew.config import (
 )
 
 _REPO = Path(__file__).resolve().parents[1]
-_EXAMPLE = _REPO / "rebrew-project.toml.example"
+_EXAMPLE = _REPO / "docs/examples/rebrew-project.toml.example"
 
 #: Keys written by a command rather than a human (``rebrew cfg module set-cflags`` /
 #: ``rebrew cfg module add`` / ``rebrew build layout --layout-config``).  The
@@ -73,7 +73,9 @@ class TestProjectTomlExample:
         """
         raw = _example()
         unknown = set(raw) - KNOWN_TOP_KEYS
-        assert not unknown, f"rebrew-project.toml.example: unknown sections {sorted(unknown)}"
+        assert not unknown, (
+            f"docs/examples/rebrew-project.toml.example: unknown sections {sorted(unknown)}"
+        )
         assert "targets" in raw, "the example declares no [targets.*]"
 
     def test_template_sets_no_unknown_key(self) -> None:
@@ -114,5 +116,5 @@ class TestProjectTomlExample:
         ):
             undocumented = sorted(key for key in keys if key not in text)
             assert not undocumented, (
-                f"rebrew-project.toml.example: {label} never documents {undocumented}"
+                f"docs/examples/rebrew-project.toml.example: {label} never documents {undocumented}"
             )
