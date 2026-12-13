@@ -272,9 +272,11 @@ class TypeTable:
 
     pointer_size: int
     records: list[dict[str, Any]] = field(default_factory=list)
-    _index: dict[str, int] = field(default_factory=dict)
+    _index: dict[Any, int] = field(default_factory=dict)
+    _simple_cache: dict[str, int] = field(default_factory=dict)
+    _array_cache: dict[tuple[str, int | None], int] = field(default_factory=dict)
 
-    def _add(self, key: str, record: dict[str, Any]) -> int:
+    def _add(self, key: Any, record: dict[str, Any]) -> int:
         found = self._index.get(key)
         if found is not None:
             return found
@@ -290,7 +292,7 @@ class TypeTable:
             return mode | referent
         attrs = _PTR_ATTRS_64 if self.pointer_size == 8 else _PTR_ATTRS_32
         return self._add(
-            f"P{referent}",
+            ("P", referent),
             {"Kind": "LF_POINTER", "Pointer": {"ReferentType": referent, "Attrs": attrs}},
         )
 
@@ -298,7 +300,7 @@ class TypeTable:
         """An array of *element* spanning *total_size* bytes."""
         index_type = _INDEX_TYPE_64 if self.pointer_size == 8 else _INDEX_TYPE_32
         return self._add(
-            f"A{element}:{total_size}",
+            ("A", element, total_size),
             {
                 "Kind": "LF_ARRAY",
                 "Array": {
@@ -322,6 +324,19 @@ class TypeTable:
         size: int = record["Array"]["Size"]
         return size
 
+    def _resolve_base_and_pointers(self, base: str, *, has_dims: bool) -> int:
+        if "(" in base or ")" in base:
+            return _NO_TYPE
+        stars = base.count("*")
+        cleaned = base.replace("*", " ") if stars else base
+        words = [w for w in cleaned.split() if w not in _QUALIFIERS]
+        index = _SIMPLE_TYPES.get(" ".join(words), _NO_TYPE)
+        if index == _NO_TYPE or (index == _SIMPLE_TYPES["void"] and not stars and not has_dims):
+            return _NO_TYPE
+        for _ in range(stars):
+            index = self.pointer_to(index)
+        return index
+
     def type_for(self, type_text: str, known_size: int | None) -> int:
         """The CodeView type index for C *type_text*, or 0 when unsupported.
 
@@ -329,28 +344,37 @@ class TypeTable:
         either.  An omitted outermost bound (``char[]``) is taken from
         *known_size* when it divides evenly.  Qualifiers are dropped.
         """
+        if "[" not in type_text:
+            cached = self._simple_cache.get(type_text)
+            if cached is not None:
+                return cached
+            index = self._resolve_base_and_pointers(type_text, has_dims=False)
+            self._simple_cache[type_text] = index
+            return index
+
+        cache_key = (type_text, known_size)
+        cached = self._array_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
         from rebrew.c_syntax.parser import array_type_shape
 
         base, dims = array_type_shape(type_text)
-        if "(" in base or ")" in base:
-            return _NO_TYPE
-        stars = base.count("*")
-        words = [w for w in base.replace("*", " ").split() if w not in _QUALIFIERS]
-        index = _SIMPLE_TYPES.get(" ".join(words), _NO_TYPE)
-        if index == _NO_TYPE or (index == _SIMPLE_TYPES["void"] and not stars and not dims):
-            return _NO_TYPE
-        for _ in range(stars):
-            index = self.pointer_to(index)
-        if not dims:
+        index = self._resolve_base_and_pointers(base, has_dims=bool(dims))
+        if index == _NO_TYPE or not dims:
+            self._array_cache[cache_key] = index
             return index
         element_size = self.size_of(index)
         if element_size is None:
+            self._array_cache[cache_key] = _NO_TYPE
             return _NO_TYPE
         for bound in reversed(dims[1:]):
             if not isinstance(bound, int) or bound <= 0:
+                self._array_cache[cache_key] = _NO_TYPE
                 return _NO_TYPE
             element_size *= bound
             if element_size > _MAX_ARRAY_BYTES:
+                self._array_cache[cache_key] = _NO_TYPE
                 return _NO_TYPE
             index = self.array_of(index, element_size)
         outer = dims[0]
@@ -364,11 +388,15 @@ class TypeTable:
         ):
             outer = known_size // element_size
         if not isinstance(outer, int) or outer <= 0:
+            self._array_cache[cache_key] = _NO_TYPE
             return _NO_TYPE
         total_size = element_size * outer
         if total_size > _MAX_ARRAY_BYTES:
+            self._array_cache[cache_key] = _NO_TYPE
             return _NO_TYPE
-        return self.array_of(index, total_size)
+        result = self.array_of(index, total_size)
+        self._array_cache[cache_key] = result
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -434,24 +462,31 @@ def merge_data(
     vas: set[int] = set()
     kept: dict[int, DataSymbol] = {}
     collisions: list[str] = []
-
-    def take(row: SymbolRow, what: str) -> bool:
-        assert row.va is not None
-        if row.va in vas or row.name in names:
-            collisions.append(
-                f"{row.name} (0x{row.va:08X}, {what}) collides with an earlier symbol"
-            )
-            return False
-        vas.add(row.va)
-        names.add(row.name)
-        merged.append(row)
-        return True
+    vas_add = vas.add
+    names_add = names.add
+    merged_append = merged.append
+    collisions_append = collisions.append
 
     for row in sorted(rows, key=lambda r: (r.va or 0, r.name)):
-        take(row, "function")
+        va = row.va
+        assert va is not None
+        name = row.name
+        if va in vas or name in names:
+            collisions_append(f"{name} (0x{va:08X}, function) collides with an earlier symbol")
+            continue
+        vas_add(va)
+        names_add(name)
+        merged_append(row)
     for item in data:
-        if take(SymbolRow(va=item.va, name=item.name, kind="data", size=item.size), "data"):
-            kept[item.va] = item
+        va = item.va
+        name = item.name
+        if va in vas or name in names:
+            collisions_append(f"{name} (0x{va:08X}, data) collides with an earlier symbol")
+            continue
+        vas_add(va)
+        names_add(name)
+        merged_append(SymbolRow(va=va, name=name, kind="data", size=item.size))
+        kept[va] = item
     return merged, kept, collisions
 
 
@@ -492,16 +527,23 @@ class PdbPlan:
 
 def _utf8_len(name: str) -> int | None:
     """UTF-8 byte length of *name*, or ``None`` when it holds a lone surrogate."""
+    if name.isascii():
+        return len(name)
     try:
         return len(name.encode("utf-8"))
     except UnicodeEncodeError:
         return None
 
 
+def _record_size_for_len(fixed: int, name_utf8_len: int) -> int:
+    raw = _RECORD_HEADER + fixed + name_utf8_len + 1
+    return (raw + _RECORD_ALIGN - 1) & ~(_RECORD_ALIGN - 1)
+
+
 def _record_size(fixed: int, name: str) -> int:
     # Callers have already refused an unencodable name (_utf8_len is None).
-    raw = _RECORD_HEADER + fixed + len(name.encode("utf-8")) + 1
-    return (raw + _RECORD_ALIGN - 1) // _RECORD_ALIGN * _RECORD_ALIGN
+    name_len = len(name) if name.isascii() else len(name.encode("utf-8"))
+    return _record_size_for_len(fixed, name_len)
 
 
 def _locate(sections: list[Section], rva: int) -> tuple[int, Section] | None:
@@ -537,70 +579,129 @@ def build_plan(
     offset = _MODULE_STREAM_SIGNATURE + _record_size(_OBJNAME_FIXED, _OBJECT_NAME)
     publics: list[dict[str, Any]] = []
     contribs: list[dict[str, Any]] = []
+
+    # Precompute section extents once; when sections are sorted and disjoint
+    # (every normal PE), the sorted-VA loop locates each row in O(1) amortized.
+    sec_bounds = [
+        (
+            s.virtual_address,
+            s.virtual_address + (max(s.virtual_size, s.raw_size)),
+            idx,
+            s.characteristics,
+        )
+        for idx, s in enumerate(sections, start=1)
+    ]
+    n_secs = len(sec_bounds)
+    sections_disjoint = all(sec_bounds[i][1] <= sec_bounds[i + 1][0] for i in range(n_secs - 1))
+    sec_idx = 0
+
+    kind_func = KIND_FUNC
+    publics_append = publics.append
+    records_append = records.append
+    contribs_append = contribs.append
+    data_get = data.get
+    type_for = types.type_for
+    contribs_sorted = True
+    prev_sect = -1
+    prev_off = -1
+
     for row in sorted(rows, key=lambda r: (r.va or 0, r.name)):
-        if row.va is None:
+        va = row.va
+        if va is None:
             continue
-        display_row = row.display_name or row.name
-        if (
-            "\x00" in row.name
-            or not row.name
-            or "\x00" in display_row
-            or _utf8_len(display_row) is None
-            or _utf8_len(row.name) is None
-        ):
-            plan.unnamed.append(f"0x{row.va:08X}")
+        name = row.name
+        if not name or "\x00" in name:
+            plan.unnamed.append(f"0x{va:08X}")
             continue
-        located = _locate(sections, row.va - image_base)
-        if located is None:
-            plan.outside_sections.append(f"{row.name}@0x{row.va:08X}")
+        name_len = len(name) if name.isascii() else _utf8_len(name)
+        if name_len is None:
+            plan.unnamed.append(f"0x{va:08X}")
             continue
-        segment, section = located
-        sect_offset = row.va - image_base - section.virtual_address
-        is_function = row.kind == KIND_FUNC
-        display = display_row
-        publics.append(
+        display_row = row.display_name or name
+        if display_row is name:
+            display_len = name_len
+        else:
+            if "\x00" in display_row:
+                plan.unnamed.append(f"0x{va:08X}")
+                continue
+            dlen = len(display_row) if display_row.isascii() else _utf8_len(display_row)
+            if dlen is None:
+                plan.unnamed.append(f"0x{va:08X}")
+                continue
+            display_len = dlen
+
+        rva = va - image_base
+        segment = 0
+        sect_va = 0
+        sect_chars = 0
+        if sections_disjoint:
+            while sec_idx < n_secs and rva >= sec_bounds[sec_idx][1]:
+                sec_idx += 1
+            if sec_idx < n_secs and sec_bounds[sec_idx][0] <= rva:
+                sect_va, _, segment, sect_chars = sec_bounds[sec_idx]
+        else:
+            for lo, hi, num, chars in sec_bounds:
+                if lo <= rva < hi:
+                    sect_va = lo
+                    segment = num
+                    sect_chars = chars
+                    break
+        if segment == 0:
+            plan.outside_sections.append(f"{name}@0x{va:08X}")
+            continue
+
+        sect_offset = rva - sect_va
+        is_function = row.kind == kind_func
+        publics_append(
             {
                 "Kind": "S_PUB32",
                 "PublicSym32": {
                     "Flags": ["Function"] if is_function else [],
                     "Offset": sect_offset,
                     "Segment": segment,
-                    "Name": row.name,
+                    "Name": name,
                 },
             }
         )
         if is_function:
             plan.functions += 1
-            if not row.size:
+            size = row.size
+            if not size:
                 continue
             plan.procedures += 1
-            end = offset + _record_size(_GPROC32_FIXED, display)
-            records.append(
+            end = offset + _record_size_for_len(_GPROC32_FIXED, display_len)
+            records_append(
                 {
                     "Kind": "S_GPROC32",
                     "ProcSym": {
                         "PtrParent": 0,
                         "PtrEnd": end,
                         "PtrNext": 0,
-                        "CodeSize": row.size,
+                        "CodeSize": size,
                         "DbgStart": 0,
                         "DbgEnd": 0,
                         "FunctionType": _NO_TYPE,
                         "Offset": sect_offset,
                         "Segment": segment,
                         "Flags": [],
-                        "DisplayName": display,
+                        "DisplayName": display_row,
                     },
                 }
             )
-            records.append({"Kind": "S_END", "ScopeEndSym": {}})
+            records_append({"Kind": "S_END", "ScopeEndSym": {}})
             offset = end + _RECORD_HEADER
-            contribs.append(
+            if contribs_sorted and (
+                segment < prev_sect or (segment == prev_sect and sect_offset < prev_off)
+            ):
+                contribs_sorted = False
+            prev_sect = segment
+            prev_off = sect_offset
+            contribs_append(
                 {
                     "ISect": segment,
                     "Offset": sect_offset,
-                    "Size": row.size,
-                    "Characteristics": section.characteristics,
+                    "Size": size,
+                    "Characteristics": sect_chars,
                     "Imod": 0,
                     "DataCrc": 0,
                     "RelocCrc": 0,
@@ -609,22 +710,24 @@ def build_plan(
             )
             continue
         plan.data += 1
-        item = data.get(row.va)
-        type_index = types.type_for(item.type_text, item.size) if item and item.type_text else 0
+        item = data_get(va)
+        type_index = type_for(item.type_text, item.size) if item and item.type_text else 0
         if type_index:
             plan.typed_data += 1
-        records.append(
+        records_append(
             {
                 "Kind": "S_GDATA32",
                 "DataSym": {
                     "Type": type_index,
                     "Offset": sect_offset,
                     "Segment": segment,
-                    "DisplayName": display,
+                    "DisplayName": display_row,
                 },
             }
         )
-        offset += _record_size(_GDATA32_FIXED, display)
+        offset += _record_size_for_len(_GDATA32_FIXED, display_len)
+    if not contribs_sorted:
+        contribs.sort(key=lambda c: (c["ISect"], c["Offset"]))
     plan.document = {
         "PdbStream": {
             "Age": identity.age,
@@ -665,7 +768,7 @@ def build_plan(
             ],
             "SectionContribs": {
                 "Version": "Ver60",
-                "Items": sorted(contribs, key=lambda c: (c["ISect"], c["Offset"])),
+                "Items": contribs,
             },
         },
         "TpiStream": {"Version": "VC80", "Records": types.records},

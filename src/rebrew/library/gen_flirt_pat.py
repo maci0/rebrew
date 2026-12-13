@@ -147,6 +147,12 @@ def _i386_function_starts(
     reached: set[int] = set()
     called: set[int] = set()
     tables_read: set[tuple[int, int]] = set()
+    reached_add = reached.add
+    called_add = called.add
+    no_fallthrough = _X86_NO_FALLTHROUGH
+    disasm_lite = md_lite.disasm_lite
+    min_ref = min(refs) if refs else 0
+    max_ref = max(refs) if refs else -1
 
     def table(section: int, at: int) -> list[int]:
         """The case offsets of the jump table at *at*: a run of entry fields."""
@@ -159,6 +165,8 @@ def _i386_function_starts(
 
     def descend(start: int) -> None:
         work = [start]
+        work_append = work.append
+        work_extend = work.extend
         while work:
             at = work.pop()
             chunk = 256
@@ -166,37 +174,37 @@ def _i386_function_starts(
                 win_end = min(content_len, at + chunk)
                 advanced = at
                 stopped = False
-                for addr, insn_size, mnem, op_str in md_lite.disasm_lite(mv[at:win_end], at):
+                for addr, insn_size, mnem, op_str in disasm_lite(mv[at:win_end], at):
                     if addr in reached:
                         stopped = True
                         break
-                    reached.add(addr)
+                    reached_add(addr)
                     end = addr + insn_size
                     advanced = end
-                    in_place = not relocated or relocated.isdisjoint(range(addr, end))
                     base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
-                    is_call = base_mnem in ("call", "lcall")
-                    if is_call:
-                        if in_place and (target := parse_branch_immediate(op_str)) is not None:
-                            called.add(target)
+                    if base_mnem in ("call", "lcall"):
+                        if (not relocated or relocated.isdisjoint(range(addr, end))) and (
+                            target := parse_branch_immediate(op_str)
+                        ) is not None:
+                            called_add(target)
                     else:
                         if (
-                            in_place
-                            and (
+                            (
                                 base_mnem[0] == "j"
                                 or base_mnem.startswith("loop")
                                 or base_mnem == "ljmp"
                             )
+                            and (not relocated or relocated.isdisjoint(range(addr, end)))
                             and (target := parse_branch_immediate(op_str)) is not None
                         ):
-                            work.append(target)
-                        if refs:
+                            work_append(target)
+                        if refs and addr <= max_ref and end > min_ref:
                             for field in range(addr, end):
                                 if field in refs and (cases := table(*refs[field])):
-                                    work.extend(cases)
+                                    work_extend(cases)
                                     if refs[field][0] == section_idx:
-                                        reached.add(refs[field][1])
-                    if mnem in _X86_NO_FALLTHROUGH:
+                                        reached_add(refs[field][1])
+                    if mnem in no_fallthrough:
                         stopped = True
                         break
                 if stopped or advanced == at or win_end >= content_len:
@@ -309,21 +317,28 @@ def parse_coff_obj(
     # target symbol).  Each function then takes its own by bisection instead of walking
     # the whole section, so cutting a section is linear in its relocations and symbols.
     section_relocations: dict[int, list[tuple[int, int, bool, Any]]] = {}
+    reloc_type_cache: dict[Any, tuple[int | None, bool]] = {}
 
     def relocations_of(section_idx: int, section: Any) -> list[tuple[int, int, bool, Any]]:
         known = section_relocations.get(section_idx)
         if known is None:
             rows: list[tuple[int, int, bool, Any]] = []
             for reloc in section.relocations:
-                type_name = str(reloc.type).rsplit(".", 1)[-1]
-                if type_name.endswith("_ABSOLUTE"):
-                    width = 0
-                else:
-                    width = _COFF_FIXUP_WIDTHS.get(type_name)
-                    if width is None:
-                        bits = try_parse_int(getattr(reloc, "size", 0))
-                        width = max(bits // 8, 1) if bits is not None and bits > 0 else 1
-                rows.append((reloc.address, width, type_name == _I386_DIR32, reloc.symbol))
+                rtype = reloc.type
+                cached_rt = reloc_type_cache.get(rtype)
+                if cached_rt is None:
+                    type_name = str(rtype).rsplit(".", 1)[-1]
+                    if type_name.endswith("_ABSOLUTE"):
+                        cached_width: int | None = 0
+                    else:
+                        cached_width = _COFF_FIXUP_WIDTHS.get(type_name)
+                    cached_rt = (cached_width, type_name == _I386_DIR32)
+                    reloc_type_cache[rtype] = cached_rt
+                width, is_dir32 = cached_rt
+                if width is None:
+                    bits = try_parse_int(getattr(reloc, "size", 0))
+                    width = max(bits // 8, 1) if bits is not None and bits > 0 else 1
+                rows.append((reloc.address, width, is_dir32, reloc.symbol))
             rows.sort(key=lambda row: row[0])
             section_relocations[section_idx] = rows
             known = rows
@@ -367,7 +382,10 @@ def parse_coff_obj(
         else:
             relocated: set[int] = set()
             for address, width, _is_dir32, _target in relocations:
-                relocated.update(range(address, address + width))
+                if width == 4:
+                    relocated.update((address, address + 1, address + 2, address + 3))
+                elif width:
+                    relocated.update(range(address, address + width))
             starts = _i386_function_starts(
                 section_idx,
                 content,
@@ -402,7 +420,10 @@ def parse_coff_obj(
                 first : bisect.bisect_left(addresses, func_end, first)
             ]:
                 func_rel = address - func_start
-                reloc_offsets.update(range(func_rel, func_rel + width))
+                if width == 4:
+                    reloc_offsets.update((func_rel, func_rel + 1, func_rel + 2, func_rel + 3))
+                elif width:
+                    reloc_offsets.update(range(func_rel, func_rel + width))
                 if is_dir32 and target is not None and target.section_idx == section_idx:
                     self_relocations[func_rel] = target.value - func_start
             yield ObjectFunction(
@@ -537,8 +558,9 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         pairs.sort(key=lambda pair: pair[0])
         relocs_by_sec[sec_key] = ([a for a, _ in pairs], [w for _, w in pairs])
 
+    func_type = lief.ELF.Symbol.TYPE.FUNC
     for sym in elf.symbols:
-        if sym.type != lief.ELF.Symbol.TYPE.FUNC:
+        if sym.type != func_type:
             continue
         if sym.binding not in bindings:
             continue
@@ -553,7 +575,8 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         if content is None:
             content = bytes(section.content)
             section_bytes[sec_key] = content
-        func_start = try_parse_int(sym.value)
+        raw_val = sym.value
+        func_start = raw_val if type(raw_val) is int else try_parse_int(raw_val)
         if func_start is None:
             continue
         if is_arm:
@@ -677,7 +700,8 @@ def _elf_fixup_width(reloc: Any) -> int:
     archive; a non-integral float (``12.9``) truncated to a 1-byte mask for a
     32-bit field.  Only a real positive bit-width uses the size path.
     """
-    size_bits = try_parse_int(getattr(reloc, "size", 0))
+    raw_size = getattr(reloc, "size", 0)
+    size_bits = raw_size if type(raw_size) is int else try_parse_int(raw_size)
     if size_bits is not None and 0 < size_bits <= 8 * 64:
         return _reloc_span(size_bits)
     name = str(getattr(reloc, "type", "")).rsplit(".", 1)[-1]
@@ -687,7 +711,7 @@ def _elf_fixup_width(reloc: Any) -> int:
     return 4
 
 
-def _build_crc16_table() -> list[int]:
+def _build_crc16_table() -> tuple[int, ...]:
     """Build the 256-entry lookup table for IDA's FLIRT CRC16 variant."""
     table = []
     for byte in range(256):
@@ -698,10 +722,11 @@ def _build_crc16_table() -> list[int]:
             else:
                 crc >>= 1
         table.append(crc & 0xFFFF)
-    return table
+    return tuple(table)
 
 
-_CRC16_TABLE = _build_crc16_table()
+_CRC16_TABLE: tuple[int, ...] = _build_crc16_table()
+_HEX_UPPER: tuple[str, ...] = tuple(f"{b:02X}" for b in range(256))
 
 
 def _crc16_flirt(buf: bytes) -> int:
@@ -736,19 +761,23 @@ def bytes_to_pat_line(
     local name at its offset, ``:0064@ LeadUpVec``.
     """
     total_size = len(code_bytes)
-    lead_len = min(max_lead, total_size)
+    lead_len = min(total_size, max_lead)
     crc_start = lead_len
     crc_end = total_size
     if reloc_offsets:
-        hex_buf = bytearray(code_bytes[:lead_len].hex().upper(), "ascii")
+        has_lead_reloc = False
         for r in reloc_offsets:
             if 0 <= r < lead_len:
-                pos = r * 2
-                hex_buf[pos] = 46  # '.'
-                hex_buf[pos + 1] = 46
+                has_lead_reloc = True
             elif crc_start <= r < crc_end:
                 crc_end = r
-        lead = hex_buf.decode("ascii")
+        if has_lead_reloc:
+            hex_upper = _HEX_UPPER
+            lead = "".join(
+                ".." if i in reloc_offsets else hex_upper[code_bytes[i]] for i in range(lead_len)
+            )
+        else:
+            lead = code_bytes[:lead_len].hex().upper()
     else:
         lead = code_bytes[:lead_len].hex().upper()
 
@@ -789,11 +818,17 @@ def is_weak_signature(line: str) -> bool:
     the tail.  Observed in practice: one such libc sig matched 30 unrelated
     offsets in a real DLL.
     """
-    parts = line.split()
+    parts = line.split(None, 6)
     if len(parts) < 6:
         return False
     lead = parts[0]
-    literal = sum(1 for i in range(0, len(lead), 2) if lead[i : i + 2] != "..")
+    lead_len = len(lead)
+    if lead_len >= _MIN_LITERAL_LEAD_BYTES * 2:
+        if "." not in lead:
+            return False
+        if (lead_len >> 1) - lead.count(".") >= _MIN_LITERAL_LEAD_BYTES:
+            return False
+    literal = sum(1 for i in range(0, lead_len, 2) if lead[i : i + 2] != "..")
     if literal >= _MIN_LITERAL_LEAD_BYTES:
         return False
     return int(parts[1], 16) < 8
@@ -875,9 +910,7 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
     # pairs with a per-destination file_lock for cross-process runs.
     with _pat_publish_lock(out_path), file_lock(out_path.with_suffix(out_path.suffix + ".lock")):
         if pat_lines:
-            atomic_write_text(
-                out_path, "".join(line + "\n" for line in pat_lines) + "---\n", encoding="utf-8"
-            )
+            atomic_write_text(out_path, "\n".join(pat_lines) + "\n---\n", encoding="utf-8")
         elif out_path.exists():
             out_path.unlink()
     return {

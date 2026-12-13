@@ -80,21 +80,24 @@ lazy from rebrew.utils import (
 #: ``dsn`` covers ``[metadata.pgsql] dsn``, whose value embeds the database
 #: password in the URL authority.
 _SECRET_KEY_SUFFIXES = ("api_key", "password", "secret", "token", "dsn")
+_SECRET_KEY_SET = frozenset(_SECRET_KEY_SUFFIXES)
+_SECRET_KEY_UNDERSCORE_SUFFIXES = tuple(f"_{suffix}" for suffix in _SECRET_KEY_SUFFIXES)
+_PLAIN_SCALAR_TYPES = (str, int, float, bool, type(None))
 
 
 def _is_secret_key(key: str) -> bool:
     """True when *key* (dotted or bare) names a credential field."""
-    leaf = key.rsplit(".", 1)[-1].lower()
-    if leaf in _SECRET_KEY_SUFFIXES or any(
-        leaf.endswith(f"_{suffix}") for suffix in _SECRET_KEY_SUFFIXES
-    ):
+    leaf = key.rsplit(".", 1)[-1].lower() if "." in key else key.lower()
+    if leaf in _SECRET_KEY_SET or leaf.endswith(_SECRET_KEY_UNDERSCORE_SUFFIXES):
         return True
     # A segment match (`secret_key`, `tokens`, `api_keys`) names a credential
     # too: a trailing plural ``s`` per segment folds back to the singular.
+    if "_" not in leaf:
+        return leaf.rstrip("s") in _SECRET_KEY_SET
     segments = [segment.rstrip("s") for segment in leaf.split("_")]
-    if any(segment in _SECRET_KEY_SUFFIXES for segment in segments):
+    if any(segment in _SECRET_KEY_SET for segment in segments):
         return True
-    return any(f"{left}_{right}" in _SECRET_KEY_SUFFIXES for left, right in pairwise(segments))
+    return any(f"{left}_{right}" in _SECRET_KEY_SET for left, right in pairwise(segments))
 
 
 def _display_config_value(key: str, value: Any) -> Any:
@@ -121,10 +124,10 @@ def _url_config_label(key: str, parts: list[str]) -> str | None:
 #: next config load.
 def _llm_budget_parser(leaf: str, parts: list[str]) -> Any | None:
     """The LLM budget parser for *leaf* under an ``[llm]`` path, or None."""
-    from rebrew import config as config_mod
-
     if "llm" not in parts:
         return None
+    from rebrew import config as config_mod
+
     return {
         "max_requests": config_mod.llm_max_requests,
         "max_tokens": config_mod.llm_max_tokens,
@@ -147,7 +150,7 @@ def _plain_value(obj: Any) -> Any:
         return {k: _plain_value(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_plain_value(v) for v in obj]
-    if type(obj) in (str, int, float, bool, type(None)):
+    if type(obj) in _PLAIN_SCALAR_TYPES:
         return obj
     # tomlkit scalars (String/Integer/...) and datetimes: unwrap to the
     # stdlib twin; anything else keeps its type via clone_plain.
@@ -164,10 +167,25 @@ def _redact_secrets(obj: Any) -> Any:
         }
     if isinstance(obj, list):
         return [_redact_secrets(v) for v in obj]
-    if type(obj) in (str, int, float, bool, type(None)):
+    if type(obj) in _PLAIN_SCALAR_TYPES:
         return obj
     unwrap = getattr(obj, "unwrap", None)
     return unwrap() if callable(unwrap) else obj
+
+
+def _plain_redacted(obj: Any) -> Any:
+    """Single-pass plain-Python copy of a tomlkit container with secret keys redacted."""
+    if isinstance(obj, dict):
+        return {
+            k: ("***" if _is_secret_key(str(k)) and v not in (None, "") else _plain_redacted(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_plain_redacted(v) for v in obj]
+    if type(obj) in _PLAIN_SCALAR_TYPES:
+        return obj
+    unwrap = getattr(obj, "unwrap", None)
+    return unwrap() if callable(unwrap) else clone_plain(obj)
 
 
 def _redact_secrets_value(key: str, value: Any) -> Any:
@@ -482,14 +500,14 @@ def list_targets(
         result = []
         project = doc.get("project", {})
         default_target = project.get("default_target") if isinstance(project, dict) else None
-        for name in targets:
-            tgt = targets[name]
+        effective_default = default_target or next(iter(targets))
+        for name, tgt in targets.items():
             result.append(
                 {
                     "name": name,
                     "binary": tgt.get("binary", "?"),
                     "arch": tgt.get("arch", "?"),
-                    "default": name == (default_target or next(iter(targets))),
+                    "default": name == effective_default,
                 }
             )
         json_print({"items": result, "total": len(result)})
@@ -497,8 +515,7 @@ def list_targets(
         project = doc.get("project", {})
         default_target = project.get("default_target") if isinstance(project, dict) else None
         default_target = default_target or next(iter(targets))
-        for name in targets:
-            tgt = targets[name]
+        for name, tgt in targets.items():
             binary = tgt.get("binary", "?")
             arch = tgt.get("arch", "?")
             marker = "→" if name == default_target else " "
@@ -525,13 +542,13 @@ def show(
     doc, _ = load_toml(json_mode=json_output)
 
     if key is None:
-        # Plain-copy the document first so credential values never leave
+        # Plain-copy and redact in one pass so credential values never leave
         # the process via stdout (the copy also drops comments).
-        raw_doc = _plain_value(doc)
+        redacted_doc = _plain_redacted(doc)
         if json_output:
-            json_print(_redact_secrets(raw_doc))
+            json_print(redacted_doc)
         else:
-            print(tomlkit.dumps(_redact_secrets(raw_doc)))
+            print(tomlkit.dumps(redacted_doc))
         return
 
     # Bare scoped keys resolve where `cfg set` writes them.
@@ -546,13 +563,12 @@ def show(
     current = parent[final_key]
 
     if json_output:
-        raw_val = _plain_value(current)
         json_print(
-            {"key": key, "value": _display_config_value(final_key, _redact_secrets(raw_val))}
+            {"key": key, "value": _display_config_value(final_key, _plain_redacted(current))}
         )
     elif isinstance(current, (dict, list)):
         if isinstance(current, dict):
-            print(tomlkit.dumps(_redact_secrets(_plain_value(current))))
+            print(tomlkit.dumps(_plain_redacted(current)))
         else:
             print(str(_redact_secrets_value(final_key, current)))
     else:
@@ -700,7 +716,7 @@ def raw(
         )
     doc, _ = load_toml(json_mode=json_requested and fmt == "json")
 
-    raw_doc = _redact_secrets(_plain_value(doc))
+    raw_doc = _plain_redacted(doc)
     if fmt == "toml" or (not json_requested and _explicit_text_choice()):
         print(tomlkit.dumps(raw_doc))
     else:

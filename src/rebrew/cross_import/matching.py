@@ -7,7 +7,6 @@ import math
 import threading
 from decimal import Decimal
 lazy import hashlib
-lazy import heapq
 lazy from collections.abc import Callable, Iterable, Iterator, MutableMapping
 lazy from typing import Any
 
@@ -163,6 +162,19 @@ def score_gap_at_least(top: float, other: float, gap: float) -> bool:
     corrupt score row) cannot confirm a gap: ``Decimal(repr(nan))`` raises
     ``InvalidOperation`` and would abort ranking mid-import.
     """
+    if type(top) is float and type(other) is float and type(gap) is float:
+        if not (math.isfinite(top) and math.isfinite(other) and math.isfinite(gap)):
+            return False
+        if abs(top) < 1e6 and abs(other) < 1e6 and abs(gap) < 1e6:
+            diff = top - other
+            if diff > gap + 1e-9:
+                return True
+            if diff < gap - 1e-9:
+                return False
+        try:
+            return Decimal(repr(top)) - Decimal(repr(other)) >= Decimal(repr(gap))
+        except OverflowError, ValueError, ArithmeticError:
+            return False
     if not (_finite_number(top) and _finite_number(other) and _finite_number(gap)):
         return False
     try:
@@ -190,6 +202,234 @@ def score_gate_usable(min_score: float, min_gap: float) -> bool:
     return min_score >= 0.0 and min_gap >= 0.0
 
 
+_MAX_SAFE_INT = 1 << 1000
+_COSINE_ONE_EPS = 8 * 2.220446049250313e-16
+
+
+def _clean_count(value: Any) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        cleaned = float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0
+    return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
+
+
+def _size_or_zero(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float) and (
+        not math.isfinite(value) or not value.is_integer() or abs(value) > 2**53
+    ):
+        return 0
+    return int(value) if value > 0 else 0
+
+
+def _count_ratio(a: Any, b: Any) -> float:
+    if type(a) is int and type(b) is int:
+        a = max(0, a)
+        b = max(0, b)
+        if a == b:
+            return 1.0
+        if a == 0 or b == 0:
+            return 0.0
+        try:
+            ratio = a / b if a < b else b / a
+        except OverflowError:
+            return 0.0
+        return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
+    a_f, b_f = _clean_count(a), _clean_count(b)
+    if a_f == b_f:
+        return 1.0
+    if a_f == 0 or b_f == 0:
+        return 0.0
+    try:
+        ratio = min(a_f, b_f) / max(a_f, b_f)
+    except OverflowError:
+        return 0.0
+    return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio
+
+
+def _encode_unit_histograms(
+    sigs: list[dict[str, Any]],
+    vmap: dict[str, int],
+    dim: int,
+) -> Any:
+    """Encode signature histograms into row-max-scaled L2-normalized float64 rows."""
+    import numpy as np
+
+    n_sigs = len(sigs)
+    rows = np.zeros((n_sigs, dim), dtype=float)
+    if not n_sigs or not dim:
+        return rows
+    mv = memoryview(rows.ravel())
+    vmap_get = vmap.__getitem__
+    int_type = int
+    max_safe = _MAX_SAFE_INT
+    clean = _clean_count
+    base = 0
+    for s in sigs:
+        for m, c in s["histogram"].items():
+            if type(c) is int_type:
+                if 0 < c < max_safe:
+                    mv[base + vmap_get(m)] = c
+                elif c > 0:
+                    mv[base + vmap_get(m)] = clean(c)
+            else:
+                cleaned = clean(c)
+                if cleaned > 0.0:
+                    mv[base + vmap_get(m)] = cleaned
+        base += dim
+    scale = rows.max(axis=1, keepdims=True)
+    np.divide(rows, scale, out=rows, where=scale > 0)
+    norms = np.sqrt(np.einsum("ij,ij->i", rows, rows))[:, None]
+    np.divide(rows, norms, out=rows, where=norms > 0)
+    return rows
+
+
+def _rank_stock_similarity_scores(
+    dest_sigs: dict[int, dict[str, Any]],
+    src_sigs: dict[int, dict[str, Any]],
+    min_score: float,
+    min_gap: float,
+    gate_usable: bool,
+) -> Iterator[tuple[int, list[tuple[float, int]], str]]:
+    """Batched ranking when using stock :func:`rebrew.compare.similar.similarity_scores`.
+
+    Encodes and L2-normalizes source histograms once across all destinations,
+    computes cosines in 256-destination blocks via a single matrix multiply per
+    block, and prunes candidates whose cosine upper bound cannot beat the
+    current runner-up before calling ``floor_places``.
+    """
+    import numpy as np
+
+    from rebrew.utils import floor_places
+
+    src_vas = tuple(src_sigs)
+    src_list = list(src_sigs.values())
+    dest_items = list(dest_sigs.items())
+
+    vocab_set: set[str] = set()
+    vocab_update = vocab_set.update
+    for _va, d_sig in dest_items:
+        vocab_update(d_sig["histogram"])
+    for s_sig in src_list:
+        vocab_update(s_sig["histogram"])
+    vocab = sorted(vocab_set)
+    vmap = {m: i for i, m in enumerate(vocab)}
+    dim = len(vocab)
+
+    hb = _encode_unit_histograms(src_list, vmap, dim)
+    hb_t = np.ascontiguousarray(hb.T)
+
+    src_meta = [
+        (
+            bool(s and (_size_or_zero(s.get("size")) > 0 or s.get("histogram"))),
+            s["calls"],
+            s["branches"],
+            _size_or_zero(s.get("size")),
+        )
+        for s in src_list
+    ]
+    isfinite = math.isfinite
+    snap_threshold = 60.0 * (1.0 - _COSINE_ONE_EPS)
+
+    for start in range(0, len(dest_items), 256):
+        chunk = dest_items[start : start + 256]
+        ha = _encode_unit_histograms([d_sig for _va, d_sig in chunk], vmap, dim)
+        if ha.size:
+            ha *= 60.0
+        cos_block = ha @ hb_t
+        cos_block[cos_block > snap_threshold] = 60.0
+        cos_block *= 1_000_000.0
+        np.floor(cos_block, out=cos_block)
+        cos_block /= 1_000_000.0
+
+        for (d_va, d_sig), cos_row in zip(chunk, cos_block, strict=True):
+            d_size = _size_or_zero(d_sig.get("size"))
+            if d_size == 0 and not d_sig.get("histogram"):
+                ranked_empty: list[tuple[float, int]] = [
+                    (0.0, va) for va in sorted(src_vas, reverse=True)[:2]
+                ]
+                verdict = "no-match"
+                if ranked_empty and gate_usable and ranked_empty[0][0] >= min_score:
+                    second = ranked_empty[1][0] if len(ranked_empty) > 1 else -1.0
+                    verdict = (
+                        "matched"
+                        if score_gap_at_least(ranked_empty[0][0], second, min_gap)
+                        else "ambiguous"
+                    )
+                yield d_va, ranked_empty, verdict
+                continue
+            d_calls = d_sig["calls"]
+            d_branches = d_sig["branches"]
+            cos_vals: list[float] = cos_row.tolist()
+            count = 0
+            s1 = 0.0
+            v1 = 0
+            s2 = 0.0
+            v2 = 0
+            for va, (non_empty, sc, sb, s_size), raw_scaled in zip(
+                src_vas, src_meta, cos_vals, strict=True
+            ):
+                if not non_empty:
+                    score = 0.0
+                else:
+                    cos = raw_scaled / 60.0
+                    if not isfinite(cos) or cos < 0.0:
+                        cos = 0.0
+                    elif cos > 1.0:
+                        cos = 1.0
+                    hist = cos * 100.0
+                    has_sizes = d_size and s_size
+                    # Upper bound: remaining terms sum to at most 50 (with size) or 40 (without).
+                    if count == 2:
+                        upper = (0.5 * hist + 50.0) if has_sizes else (0.6 * hist + 40.0)
+                        if upper < s2:
+                            continue
+                    calls = _count_ratio(d_calls, sc) * 100.0
+                    branches = _count_ratio(d_branches, sb) * 100.0
+                    if has_sizes:
+                        size_r = _count_ratio(d_size, s_size) * 100.0
+                        raw_score = 0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size_r
+                    else:
+                        raw_score = 0.6 * hist + 0.2 * calls + 0.2 * branches
+                    if count == 2 and raw_score < s2:
+                        continue
+                    score = floor_places(raw_score, 6)
+                if count == 0:
+                    s1, v1 = score, va
+                    count = 1
+                elif count == 1:
+                    if score > s1 or (score == s1 and va > v1):
+                        s2, v2 = s1, v1
+                        s1, v1 = score, va
+                    else:
+                        s2, v2 = score, va
+                    count = 2
+                elif score > s2 or (score == s2 and va > v2):
+                    if score > s1 or (score == s1 and va > v1):
+                        s2, v2 = s1, v1
+                        s1, v1 = score, va
+                    else:
+                        s2, v2 = score, va
+            ranked: list[tuple[float, int]]
+            if count == 0:
+                ranked = []
+            elif count == 1:
+                ranked = [(s1, v1)]
+            else:
+                ranked = [(s1, v1), (s2, v2)]
+            verdict = "no-match"
+            if ranked and gate_usable and ranked[0][0] >= min_score:
+                second = ranked[1][0] if len(ranked) > 1 else -1.0
+                verdict = (
+                    "matched" if score_gap_at_least(ranked[0][0], second, min_gap) else "ambiguous"
+                )
+            yield d_va, ranked, verdict
+
+
 def rank_source_candidates(
     dest_sigs: dict[int, dict[str, Any]],
     src_sigs: dict[int, dict[str, Any]],
@@ -202,8 +442,26 @@ def rank_source_candidates(
     """Yield each destination with its top two (score, source VA) pairs and gate outcome."""
     if similarity_score_fn is None and similarity_scores_fn is None:
         raise ValueError("similarity_score_fn or similarity_scores_fn is required")
-    candidates = list(src_sigs.values())
     gate_usable = score_gate_usable(min_score, min_gap)
+    if (
+        similarity_scores_fn is not None
+        and getattr(similarity_scores_fn, "__module__", "") == "rebrew.compare.similar"
+        and getattr(similarity_scores_fn, "__qualname__", "") == "similarity_scores"
+        and len(dest_sigs) > 1
+        and len(src_sigs) > 1
+        and all(s is not None for s in dest_sigs.values())
+        and all(s is not None for s in src_sigs.values())
+    ):
+        yield from _rank_stock_similarity_scores(
+            dest_sigs, src_sigs, min_score, min_gap, gate_usable
+        )
+        return
+
+    candidates = list(src_sigs.values())
+    src_vas = tuple(src_sigs)
+    isfinite = math.isfinite
+    float_type = float
+    int_type = int
     for d_va, d_sig in dest_sigs.items():
         # Select the top two (descending ``(score, va)`` tie-break) in O(S), not a full sort.
         if similarity_scores_fn is not None:
@@ -211,18 +469,45 @@ def rank_source_candidates(
         else:
             assert similarity_score_fn is not None
             scores = (similarity_score_fn(d_sig, sig) for sig in candidates)
-        # A corrupt non-finite score must not enter the heap: NaN compares
-        # false against everything, so nlargest ordering (and the verdict
-        # below) becomes input-order noise, and inf/NaN would reach JSON
-        # consumers that cannot represent them. Read it as 0.0 (no
-        # similarity), the same fail-closed value similarity_score uses.
-        ranked = heapq.nlargest(
-            2,
-            (
-                (score if _finite_number(score) else 0.0, va)
-                for score, va in zip(scores, src_sigs, strict=True)
-            ),
-        )
+        # A corrupt non-finite score must not enter the top two: NaN compares
+        # false against everything, so ordering becomes input-order noise, and
+        # inf/NaN would reach JSON consumers that cannot represent them. Read
+        # it as 0.0 (no similarity), the same fail-closed value similarity_score uses.
+        count = 0
+        s1: float = 0.0
+        v1 = 0
+        s2: float = 0.0
+        v2 = 0
+        for score, va in zip(scores, src_vas, strict=True):
+            stype = type(score)
+            if stype is float_type:
+                s = score if isfinite(score) else 0.0
+            elif stype is int_type:
+                s = score
+            else:
+                s = score if _finite_number(score) else 0.0
+            if count == 0:
+                s1, v1 = s, va
+                count = 1
+            elif count == 1:
+                if s > s1 or (s == s1 and va > v1):
+                    s2, v2 = s1, v1
+                    s1, v1 = s, va
+                else:
+                    s2, v2 = s, va
+                count = 2
+            elif s > s2 or (s == s2 and va > v2):
+                if s > s1 or (s == s1 and va > v1):
+                    s2, v2 = s1, v1
+                    s1, v1 = s, va
+                else:
+                    s2, v2 = s, va
+        if count == 0:
+            ranked: list[tuple[float, int]] = []
+        elif count == 1:
+            ranked = [(s1, v1)]
+        else:
+            ranked = [(s1, v1), (s2, v2)]
         verdict = "no-match"
         if ranked and gate_usable and ranked[0][0] >= min_score:
             second = ranked[1][0] if len(ranked) > 1 else -1.0
@@ -497,36 +782,35 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else {}
     )
     module = (target_module(cfg_src) or "") if metadata else ""
-    # A corrupt float size falls back to the registry size, not truncation (12.9 -> 12).
-    # A negative size is likewise sizeless: ``or`` chaining would keep -8
-    # and hand target_bytes_by_va a negative extent.
-    sizes = {
-        va: (
-            next(
-                (
-                    v
-                    for v in (
-                        try_parse_int(metadata.get((module, va), {}).get("size") or 0),
-                        try_parse_int(reg.get("canonical_size") or 0),
-                    )
-                    if v is not None and v > 0
-                ),
-                0,
-            )
+    # Filter to matched statuses first so unmatched functions never pay metadata/size lookups.
+    vas: dict[int, int] = {}
+    sizeless: list[int] = []
+    int_type = int
+    for va, reg in entries.items():
+        status_pair = statuses.get(va)
+        if status_pair is None or status_pair[0] not in MATCHED_STATUSES:
+            continue
+        meta_entry = metadata.get((module, va)) if metadata else None
+        raw_meta = meta_entry.get("size") if meta_entry is not None else None
+        size = (
+            raw_meta
+            if type(raw_meta) is int_type
+            else (try_parse_int(raw_meta) if raw_meta else None)
         )
-        for va, reg in entries.items()
-    }
-    vas = {
-        va: sizes[va]
-        for va in entries
-        if sizes[va] > 0 and statuses.get(va, ("", ""))[0] in MATCHED_STATUSES
-    }
-    sizeless = [
-        va for va in entries if sizes[va] <= 0 and statuses.get(va, ("", ""))[0] in MATCHED_STATUSES
-    ]
+        if size is None or size <= 0:
+            raw_reg = reg.get("canonical_size")
+            size = (
+                raw_reg
+                if type(raw_reg) is int_type
+                else (try_parse_int(raw_reg) if raw_reg else None)
+            )
+        if size is not None and size > 0:
+            vas[va] = size
+        else:
+            sizeless.append(va)
     if sizeless:
-        sizes, _refused = disasm_sizes(cfg_src, sizeless)
-        vas.update(sizes)
+        dis_sizes, _refused = disasm_sizes(cfg_src, sizeless)
+        vas.update(dis_sizes)
     return target_bytes_by_va(cfg_src, vas)
 
 
@@ -679,16 +963,21 @@ def unmatched_dest_bytes(
     entries = registry(cfg_dst)
     if only_va is not None:
         entries = {only_va: entries.get(only_va, {})}
-    candidates = {va: entry for va, entry in entries.items() if eligible(va)}
-    # A non-integral size (int() would truncate 12.9 -> 12) falls back to the disassembly extent.
-    vas = {
-        va: size
-        for va, reg in candidates.items()
-        if (size := try_parse_int(reg.get("canonical_size") or 0) or 0) > 0
-    }
-    missing = list(candidates.keys() - vas.keys())
+    vas: dict[int, int] = {}
+    missing: list[int] = []
+    int_type = int
+    for va, reg in entries.items():
+        if not eligible(va):
+            continue
+        raw_sz = reg.get("canonical_size")
+        size = raw_sz if type(raw_sz) is int_type else (try_parse_int(raw_sz) if raw_sz else 0)
+        if size is not None and size > 0:
+            vas[va] = size
+        else:
+            missing.append(va)
     if missing:
-        sizes, _refused = disasm_sizes(cfg_dst, sorted(missing))
+        missing.sort()
+        sizes, _refused = disasm_sizes(cfg_dst, missing)
         vas.update(sizes)
     return target_bytes_by_va(cfg_dst, vas)
 
@@ -827,7 +1116,7 @@ def same_va_preview_rows(
                 verdict = "differ"
                 message = f"{mismatches}/{size} byte(s) differ at the same VA"
         src_sha256 = hashlib.sha256(src_code).hexdigest()
-        dst_sha256 = hashlib.sha256(dst_code).hexdigest()
+        dst_sha256 = src_sha256 if verdict == "exact" else hashlib.sha256(dst_code).hexdigest()
         if verdict == "reloc-equal":
             assert masked_pair is not None
             src_masked, dst_masked = masked_pair

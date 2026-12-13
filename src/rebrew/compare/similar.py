@@ -16,6 +16,7 @@ lazy from collections.abc import Iterator
 lazy from typing import Any
 
 import typer
+lazy import capstone
 
 from rebrew.cli import (
     TargetOption,
@@ -43,6 +44,7 @@ lazy from rebrew.matcher.scoring import (
     X86_32_JCC_MNEMS,
     X86_32_MODRM_MNEMS,
     X86_32_ONE_BYTE_MNEMS,
+    get_cs,
 )
 lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int, untrusted_ident
 
@@ -57,6 +59,80 @@ MIN_CLUSTER_SIZE = 2
 #: swap in a million-instruction body (true cosine 1 - 5e-13) as perfect.
 _COSINE_ONE_EPS = 8 * 2.220446049250313e-16
 
+#: x86-32 group 2 (shift/rotate) mnemonics indexed by ModRM reg field (reg 6 falls back to Capstone).
+_X86_32_GRP2_MNEMS: tuple[str | None, ...] = (
+    "rol",
+    "ror",
+    "rcl",
+    "rcr",
+    "shl",
+    "shr",
+    None,
+    "sar",
+)
+#: x86-32 group 3 (F6/F7) mnemonics for reg 2..7 (reg 0 = test+imm, reg 1 falls back to Capstone).
+_X86_32_GRP3_UNARY: tuple[str | None, ...] = (
+    None,
+    None,
+    "not",
+    "neg",
+    "mul",
+    "imul",
+    "div",
+    "idiv",
+)
+#: Single-byte accumulator-immediate opcodes: 0x04..0x3C step 8 (imm8) and 0x05..0x3D step 8 (imm32).
+_X86_32_IMM2_MNEMS: tuple[str | None, ...] = tuple(
+    "mov"
+    if 0xB0 <= op <= 0xB7
+    else "test"
+    if op == 0xA8
+    else "jmp"
+    if op == 0xEB
+    else "push"
+    if op == 0x6A
+    else ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")[op >> 3]
+    if op <= 0x3C and (op & 7) == 4
+    else None
+    for op in range(256)
+)
+_X86_32_IMM5_MNEMS: tuple[str | None, ...] = tuple(
+    "call"
+    if op == 0xE8
+    else "jmp"
+    if op == 0xE9
+    else "mov"
+    if (0xB8 <= op <= 0xBF or 0xA0 <= op <= 0xA3)
+    else "push"
+    if op == 0x68
+    else "test"
+    if op == 0xA9
+    else ("add", "or", "adc", "sbb", "and", "sub", "xor", "cmp")[op >> 3]
+    if op <= 0x3D and (op & 7) == 5
+    else None
+    for op in range(256)
+)
+
+
+def _modrm_len_32(code: bytes, modrm_pos: int, code_len: int) -> int:
+    """Byte length of x86-32 ModRM + optional SIB + optional displacement, or -1 if truncated."""
+    modrm = code[modrm_pos]
+    mod = modrm >> 6
+    if mod == 3:
+        return 1
+    rm = modrm & 7
+    if mod == 1:
+        return 3 if rm == 4 else 2
+    if mod == 0:
+        if rm == 5:
+            return 5
+        if rm == 4:
+            if modrm_pos + 1 >= code_len:
+                return -1
+            return 6 if (code[modrm_pos + 1] & 7) == 5 else 2
+        return 1
+    return 6 if rm == 4 else 5
+
 
 def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
     """Build a mnemonic histogram for x86-32 *code* with Capstone fallback for rare ops."""
@@ -67,6 +143,11 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
     fast_modrm = X86_32_MODRM_MNEMS
     jcc_mnems = X86_32_JCC_MNEMS
     grp1_mnems = X86_32_GRP1_MNEMS
+    grp2_mnems = _X86_32_GRP2_MNEMS
+    grp3_unary = _X86_32_GRP3_UNARY
+    imm2_mnems = _X86_32_IMM2_MNEMS
+    imm5_mnems = _X86_32_IMM5_MNEMS
+    mv: memoryview | None = None
     pos = 0
     while pos < code_len:
         op0 = code[pos]
@@ -114,63 +195,84 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
                     mnemonics[mm] = mnem_get(mm, 0) + 1
                     pos += ilen
                     continue
-        if pos + 5 <= code_len:
-            if op0 == 0xE8:
-                mnemonics["call"] = mnem_get("call", 0) + 1
-                pos += 5
-                continue
-            if op0 == 0xE9:
-                mnemonics["jmp"] = mnem_get("jmp", 0) + 1
-                pos += 5
-                continue
-            if 0xB8 <= op0 <= 0xBF or 0xA0 <= op0 <= 0xA3:
-                mnemonics["mov"] = mnem_get("mov", 0) + 1
-                pos += 5
-                continue
-            if op0 == 0x68:
-                mnemonics["push"] = mnem_get("push", 0) + 1
-                pos += 5
-                continue
-        if pos + 2 <= code_len:
-            if 0x70 <= op0 <= 0x7F:
-                jm = jcc_mnems[op0 - 0x70]
-                mnemonics[jm] = mnem_get(jm, 0) + 1
-                pos += 2
-                continue
-            if op0 == 0xEB:
-                mnemonics["jmp"] = mnem_get("jmp", 0) + 1
-                pos += 2
-                continue
-            if op0 == 0x6A:
-                mnemonics["push"] = mnem_get("push", 0) + 1
-                pos += 2
-                continue
-        if op0 == 0x83 and pos + 2 <= code_len:
-            modrm = code[pos + 1]
-            mod = modrm >> 6
-            if mod == 3 and pos + 3 <= code_len:
-                gm = grp1_mnems[(modrm >> 3) & 7]
+        m5 = imm5_mnems[op0]
+        if m5 is not None and pos + 5 <= code_len:
+            mnemonics[m5] = mnem_get(m5, 0) + 1
+            pos += 5
+            continue
+        m2 = imm2_mnems[op0]
+        if m2 is not None and pos + 2 <= code_len:
+            mnemonics[m2] = mnem_get(m2, 0) + 1
+            pos += 2
+            continue
+        if 0x70 <= op0 <= 0x7F and pos + 2 <= code_len:
+            jm = jcc_mnems[op0 - 0x70]
+            mnemonics[jm] = mnem_get(jm, 0) + 1
+            pos += 2
+            continue
+        if op0 == 0xC2 and pos + 3 <= code_len:
+            mnemonics["ret"] = mnem_get("ret", 0) + 1
+            pos += 3
+            continue
+        if op0 in (0x80, 0x81, 0x83) and pos + 2 <= code_len:
+            mlen = _modrm_len_32(code, pos + 1, code_len)
+            imm_len = 4 if op0 == 0x81 else 1
+            if mlen > 0 and pos + 1 + mlen + imm_len <= code_len:
+                gm = grp1_mnems[(code[pos + 1] >> 3) & 7]
                 mnemonics[gm] = mnem_get(gm, 0) + 1
-                pos += 3
+                pos += 1 + mlen + imm_len
                 continue
-            if mod == 1:
-                ilen = 5 if (modrm & 7) == 4 else 4
-                if pos + ilen <= code_len:
-                    gm = grp1_mnems[(modrm >> 3) & 7]
-                    mnemonics[gm] = mnem_get(gm, 0) + 1
-                    pos += ilen
+        if op0 in (0xC6, 0xC7) and pos + 2 <= code_len and ((code[pos + 1] >> 3) & 7) == 0:
+            mlen = _modrm_len_32(code, pos + 1, code_len)
+            imm_len = 4 if op0 == 0xC7 else 1
+            if mlen > 0 and pos + 1 + mlen + imm_len <= code_len:
+                mnemonics["mov"] = mnem_get("mov", 0) + 1
+                pos += 1 + mlen + imm_len
+                continue
+        if op0 in (0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3) and pos + 2 <= code_len:
+            g2 = grp2_mnems[(code[pos + 1] >> 3) & 7]
+            if g2 is not None:
+                mlen = _modrm_len_32(code, pos + 1, code_len)
+                imm_len = 1 if op0 <= 0xC1 else 0
+                if mlen > 0 and pos + 1 + mlen + imm_len <= code_len:
+                    mnemonics[g2] = mnem_get(g2, 0) + 1
+                    pos += 1 + mlen + imm_len
                     continue
-            if modrm == 0x3D and pos + 7 <= code_len:
-                mnemonics["cmp"] = mnem_get("cmp", 0) + 1
-                pos += 7
-                continue
-        if op0 == 0x0F and pos + 6 <= code_len:
+        if op0 in (0xF6, 0xF7) and pos + 2 <= code_len:
+            reg = (code[pos + 1] >> 3) & 7
+            if reg == 0:
+                mlen = _modrm_len_32(code, pos + 1, code_len)
+                imm_len = 4 if op0 == 0xF7 else 1
+                if mlen > 0 and pos + 1 + mlen + imm_len <= code_len:
+                    mnemonics["test"] = mnem_get("test", 0) + 1
+                    pos += 1 + mlen + imm_len
+                    continue
+            else:
+                g3 = grp3_unary[reg]
+                if g3 is not None:
+                    mlen = _modrm_len_32(code, pos + 1, code_len)
+                    if mlen > 0 and pos + 1 + mlen <= code_len:
+                        mnemonics[g3] = mnem_get(g3, 0) + 1
+                        pos += 1 + mlen
+                        continue
+        if op0 == 0x0F and pos + 3 <= code_len:
             op1 = code[pos + 1]
-            if 0x80 <= op1 <= 0x8F:
+            if 0x80 <= op1 <= 0x8F and pos + 6 <= code_len:
                 jm = jcc_mnems[op1 - 0x80]
                 mnemonics[jm] = mnem_get(jm, 0) + 1
                 pos += 6
                 continue
+            if op1 in (0xB6, 0xB7, 0xBE, 0xBF, 0xAF):
+                mlen = _modrm_len_32(code, pos + 2, code_len)
+                if mlen > 0 and pos + 2 + mlen <= code_len:
+                    mn = (
+                        "movzx"
+                        if op1 in (0xB6, 0xB7)
+                        else ("movsx" if op1 in (0xBE, 0xBF) else "imul")
+                    )
+                    mnemonics[mn] = mnem_get(mn, 0) + 1
+                    pos += 2 + mlen
+                    continue
         if op0 == 0xFF and pos + 6 <= code_len:
             op1 = code[pos + 1]
             if op1 == 0x15:
@@ -181,9 +283,9 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
                 mnemonics["jmp"] = mnem_get("jmp", 0) + 1
                 pos += 6
                 continue
-        decoded = next(
-            md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], va + pos, count=1), None
-        )
+        if mv is None:
+            mv = memoryview(code)
+        decoded = next(md.disasm_lite(mv[pos : pos + X86_MAX_INSN_BYTES], va + pos, count=1), None)
         if decoded is None:
             break
         _, size, mnemonic, _ = decoded
@@ -192,28 +294,11 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
     return mnemonics
 
 
-def disasm_signature(
-    code: bytes, va: int, cs_arch: int | str, cs_mode: int | str
+def _disasm_signature_resolved(
+    code: bytes, va: int, arch: int, mode: int, md: Any
 ) -> dict[str, Any] | None:
-    """Disassemble *code* and build a structural signature.
-
-    Signature: mnemonic histogram, call/branch counts and the byte length.
-    The length is part of the signature so :func:`similarity_score` can
-    penalise a size difference on its own: without it a 40-byte function
-    whose opcode mix sits inside a 400-byte function scored in the high 90s
-    against it (the source importer then offered that one source for dozens of
-    unrelated destinations).  Returns ``None`` when nothing disassembles
-    (empty or undecodable input).
-    """
     if not code:
         return None
-    import capstone
-
-    from rebrew.matcher.scoring import get_cs
-
-    arch = cs_arch if isinstance(cs_arch, int) else int(getattr(capstone, cs_arch))
-    mode = cs_mode if isinstance(cs_mode, int) else int(getattr(capstone, cs_mode))
-    md = get_cs(arch, mode)
     if arch == capstone.CS_ARCH_X86 and mode == capstone.CS_MODE_32:
         mnemonics = _x86_32_histogram(code, va, md)
     else:
@@ -231,6 +316,26 @@ def disasm_signature(
         elif mnemonic.startswith("j"):
             branches += count
     return {"histogram": mnemonics, "calls": calls, "branches": branches, "size": len(code)}
+
+
+def disasm_signature(
+    code: bytes, va: int, cs_arch: int | str, cs_mode: int | str
+) -> dict[str, Any] | None:
+    """Disassemble *code* and build a structural signature.
+
+    Signature: mnemonic histogram, call/branch counts and the byte length.
+    The length is part of the signature so :func:`similarity_score` can
+    penalise a size difference on its own: without it a 40-byte function
+    whose opcode mix sits inside a 400-byte function scored in the high 90s
+    against it (the source importer then offered that one source for dozens of
+    unrelated destinations).  Returns ``None`` when nothing disassembles
+    (empty or undecodable input).
+    """
+    if not code:
+        return None
+    arch = cs_arch if isinstance(cs_arch, int) else int(getattr(capstone, cs_arch))
+    mode = cs_mode if isinstance(cs_mode, int) else int(getattr(capstone, cs_mode))
+    return _disasm_signature_resolved(code, va, arch, mode, get_cs(arch, mode))
 
 
 def clean_count(value: Any) -> float:
@@ -253,6 +358,8 @@ def clean_count(value: Any) -> float:
 # Ints below this convert to float exactly enough for a cosine ratio and
 # well below float64 overflow (~1.8e308); past it, ``clean_count`` decides.
 MAX_SAFE_INT = 1 << 1000
+#: Ints below this cannot overflow float64 when squared and summed over a histogram.
+_FAST_COSINE_INT_CAP = 1 << 100
 
 
 def _clean_histogram(hist: dict[str, int]) -> dict[str, float]:
@@ -287,6 +394,49 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     cleaning, its per-row max scale (which cancels in the cosine and keeps
     huge counts finite), and its zero-norm -> 0.0 rule.
     """
+    if not hist_a or not hist_b:
+        return 0.0
+    # Fast path: plain positive ints below 2**100 (every real disassembly
+    # histogram) avoid allocating two cleaned dicts and per-element scaling.
+    int_type = int
+    cap = _FAST_COSINE_INT_CAP
+    fast = True
+    norm_sq_a = 0
+    for v in hist_a.values():
+        if type(v) is int_type and 0 < v < cap:
+            norm_sq_a += v * v
+        else:
+            fast = False
+            break
+    if fast:
+        norm_sq_b = 0
+        for v in hist_b.values():
+            if type(v) is int_type and 0 < v < cap:
+                norm_sq_b += v * v
+            else:
+                fast = False
+                break
+        if fast:
+            dot_i = 0
+            if len(hist_a) <= len(hist_b):
+                b_get = hist_b.get
+                for m, va in hist_a.items():
+                    vb = b_get(m)
+                    if vb is not None:
+                        dot_i += va * vb
+            else:
+                a_get = hist_a.get
+                for m, vb in hist_b.items():
+                    va = a_get(m)
+                    if va is not None:
+                        dot_i += va * vb
+            if dot_i <= 0:
+                return 0.0
+            cosine = dot_i / (math.sqrt(norm_sq_a) * math.sqrt(norm_sq_b))
+            if cosine > 1.0 - _COSINE_ONE_EPS:
+                return 1.0
+            return cosine
+
     clean_a = _clean_histogram(hist_a)
     if not clean_a:
         return 0.0
@@ -520,21 +670,27 @@ def _weighted_score(
 
 def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:
     """Yield the scalar similarity score per candidate, computing cosines in batches of up to 256."""
+    if not candidates:
+        return
+    if query is None or _is_empty_signature(query):
+        for _ in candidates:
+            yield 0.0
+        return
+
     from rebrew.binary.similarity import score_matrix
 
+    query_row = [{"histogram": query["histogram"], "calls": 0, "branches": 0}]
     for start in range(0, len(candidates), 256):
         batch = candidates[start : start + 256]
-        if query is None or any(sig is None for sig in batch):
+        if any(sig is None for sig in batch):
             yield from (similarity_score(query, sig) for sig in batch)
             continue
         scaled = score_matrix(
-            [{"histogram": query["histogram"], "calls": 0, "branches": 0}],
+            query_row,
             [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in batch],
         )[0]
-        # Hoist the query-invariant empty test out of the per-candidate loop.
-        query_empty = _is_empty_signature(query)
         for sig, value in zip(batch, scaled, strict=True):
-            if query_empty or _is_empty_signature(sig):
+            if _is_empty_signature(sig):
                 yield 0.0
             else:
                 yield _weighted_score(query, sig, _unscale_cosine(float(value)))
@@ -572,6 +728,17 @@ def find_similar(
 
     cs_arch = getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH)
     cs_mode = getattr(cfg, "capstone_mode", DEFAULT_CS_MODE)
+    stock_disasm = (
+        getattr(disasm_signature, "__module__", "") == __name__
+        and getattr(disasm_signature, "__qualname__", "") == "disasm_signature"
+    )
+    resolved_arch = 0
+    resolved_mode = 0
+    md: Any = None
+    if stock_disasm:
+        resolved_arch = cs_arch if isinstance(cs_arch, int) else int(getattr(capstone, cs_arch))
+        resolved_mode = cs_mode if isinstance(cs_mode, int) else int(getattr(capstone, cs_mode))
+        md = get_cs(resolved_arch, resolved_mode)
 
     funcs = cached_function_list(cfg)
     registry = build_function_registry(funcs, cfg, cfg.target_binary)
@@ -596,6 +763,8 @@ def find_similar(
         if image is None:
             image = load_binary(cfg.target_binary)
         code = extract_bytes_at_va(image, va, extent, trim_padding=False)
+        if stock_disasm:
+            return _disasm_signature_resolved(code or b"", va, resolved_arch, resolved_mode, md)
         return disasm_signature(code or b"", va, cs_arch, cs_mode)
 
     query_sig = signature(query_va, query_size)
@@ -607,33 +776,33 @@ def find_similar(
     # at most 80.0 (see ``_weighted_score``: 50 hist + 15 calls + 15 branches);
     # when min_score > 80.0, candidates outside the feasible size
     # ratio band cannot possibly qualify and skip Capstone disassembly entirely.
-    # Cross-multiply in Decimal (20*lo >= need*hi): a float ``lo/hi`` plus an
-    # absolute 1e-9 either rejected a just-at-cut int ratio by one ulp or kept
-    # a below-cut pair the scorer would still fail.
-    from decimal import Decimal
-
-    size_need: Decimal | None = None
+    # Precompute exact integer bounds [min_cand_size, max_cand_size] in Decimal
+    # once so the per-candidate check is two integer comparisons.
+    min_cand_size = 1
+    max_cand_size: int | None = None
     if query_size > 0 and isinstance(min_score, (int, float)) and not isinstance(min_score, bool):
+        from decimal import Decimal
+        from fractions import Fraction
+
         try:
             if math.isfinite(min_score) and min_score > 80.0:
-                need = Decimal(repr(float(min_score))) - Decimal(80)
+                need = Fraction(Decimal(repr(float(min_score)))) - 80
                 if need > 0:
-                    size_need = need
+                    if need > 20:
+                        return []
+                    min_cand_size = math.ceil(need * query_size / 20)
+                    max_cand_size = int((20 * query_size) // need)
         except OverflowError, ValueError:
-            size_need = None
-    _DECIMAL_20 = Decimal(20)
+            pass
+
+    int_type = int
     for va, cand in registry.items():
         if va == query_va:
             continue
-        cand_size = try_parse_int(cand.get("canonical_size", 0)) or 0
-        if cand_size <= 0:
+        raw_sz = cand.get("canonical_size", 0)
+        cand_size = raw_sz if type(raw_sz) is int_type else (try_parse_int(raw_sz) or 0)
+        if cand_size < min_cand_size or (max_cand_size is not None and cand_size > max_cand_size):
             continue
-        if size_need is not None:
-            lo = min(cand_size, query_size)
-            hi = max(query_size, cand_size)
-            # 20 * lo/hi >= need  ⇔  20 * lo >= need * hi
-            if _DECIMAL_20 * lo < size_need * hi:
-                continue
         sig = signature(va, cand_size)
         if sig is None:
             continue
