@@ -20,7 +20,7 @@ lazy import weakref
 lazy from collections.abc import Iterable
 lazy from typing import Any, Self
 
-lazy from rebrew.compiler import cache as compiler_cache
+lazy import rebrew.compiler.cache as compiler_cache
 lazy from rebrew.compiler.compile import (
     extract_include_dirs,
     local_include_order,

@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-## [6.151.0] - 2026-12-13
+## [6.152.0] - 2026-12-13
 
 - **Fixed:** Stop struct layout parsing at field declarations with NUL bytes in their names or types.
 
@@ -112,6 +112,10 @@
 - **Breaking:** `decode_link_map` and `parse_link_map` are no longer re-exported from `rebrew.buildsys.artifact_checks` or `rebrew.data.tu_check` since `v6.149.0`; import them from `rebrew.data.ownership` (`rebrew.data.ownership.decode_link_map`, `rebrew.data.ownership.parse_link_map`). `RICH_STYLES` is no longer re-exported from `rebrew.cli` (`rebrew.cli.RICH_STYLES`); import it from `rebrew.theme` (`rebrew.theme.RICH_STYLES`, also re-exported at `rebrew.utils.RICH_STYLES`). `mark_literal_rows` (`rebrew.data.annotate.mark_literal_rows`) widened its `symbols` parameter from `list[Any]` to `Sequence[Any]` since `v6.149.0`; callers annotating against the old type should widen theirs. `DEFAULT_REBREW_TOML` (`rebrew.init_profiles.DEFAULT_REBREW_TOML`, re-exported as `rebrew.init.DEFAULT_REBREW_TOML`) changed value since `v6.149.0`: its lint comment now says an unknown enum value fails at load (`lint_enum`) instead of warning and falling back to `"none"`; consumers comparing the template byte for byte must refresh their fixture.
 - **Fixed:** `release_check` now also refuses a minor cut whose `**Breaking:**` entries remove or rename a CLI command or flag or a config key (CONTRIBUTING.md reserves those for a major), so a CLI/config break cannot ship silently in a minor the way a patch break already could not. CONTRIBUTING.md's pin advice names the three-segment `~=6.149.0` form, which admits patches only, instead of the two-segment form that admits every 6.x minor. Pinned in `tests/test_packaging.py::TestReleaseCheck::test_cli_flag_break_in_a_minor_fails_and_in_a_major_passes`.
 - **Changed:** DFM `AnsiString` values decode as cp1252 (bytes 0x80–0x9F take their Windows-1252 characters; the five cp1252-undefined bytes keep their latin1 code point) instead of latin1, so a stored `Str` value or listing rendering changes for those bytes; `Identifier` values stay latin1. Parsers emitting RELA relocations now set `CoffRelocRecord.addend_explicit` (a new keyword field, default `False`), so an explicit zero addend links to the symbol itself instead of reading the slot's inline field; hand-built records keep the inline fallback unless they set it. Explicit `R_PPC_REL24` bindings on `elf-ppc` records are now validated (`ppc_rel24` joins the supported link kinds; a `relocation_bindings` row for one carries `record_addend`/`addend_explicit`).
+
+## [6.151.0] - 2026-12-13
+
+> Never tagged on the remote. Replaced by 6.152.0 before publication.
 
 ## [6.149.0] - 2026-12-12
 

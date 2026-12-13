@@ -161,7 +161,7 @@ Prefix breaking entries with `**Breaking:**` in the changelog. Name the
 affected command, symbol, route, or format and describe the migration. Use
 `tools/public_surface.py --diff <tag>` to inspect changes to the Python API.
 Library consumers can pin a minor version to avoid breaking updates:
-`~=6.149.0` admits patches only (`6.149.x`), while `~=6.149` admits every
+`~=6.152.0` admits patches only (`6.152.x`), while `~=6.152` admits every
 6.x minor. Pin the three-segment form to stay off a breaking minor.
 
 `src/rebrew/__init__.py` owns `__version__`. Keep it at the last release
