@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.155.0] - 2026-12-14
+
 - **Breaking:** Import `select_annotation` from `rebrew.matching.sweep`. The incidental `rebrew.matching.run.select_annotation` export was removed.
 - **Fixed:** Reanalysis reports disagreements in retained source bindings even when the stub files already exist.
 
