@@ -2045,7 +2045,10 @@ def project(value: dict[str, Any], declared: Any, where: str) -> dict[str, Any]:
         )
         if is_typeddict(inner) and isinstance(item, dict):
             item = project(item, inner, f"{where}.{name}")
-        elif get_origin(inner) is list and isinstance(item, list):
+        elif get_origin(inner) is list and isinstance(item, (list, tuple)):
+            # Tuples ride along in handler answers and ``json`` encodes them
+            # as arrays: project their rows too, or undeclared members reach
+            # the decoded schema check and refuse the whole reply.
             (element,) = get_args(inner)
             if is_typeddict(element):
                 item = [

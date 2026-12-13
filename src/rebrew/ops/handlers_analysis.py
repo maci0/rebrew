@@ -1207,15 +1207,19 @@ def capture_project(
             relative = row.get("source_path", "")
             if not relative:
                 continue
+            on_disk = root / relative
             if not relative.isascii():
                 # Report spellings are NFC identity; captured entries are
                 # NFC too, but a report may name the raw on-disk spelling.
+                # Stat through the raw spelling (an NFC path need not
+                # exist on a case-sensitive Linux volume) and record it
+                # below so the stability re-check stats the same file.
                 relative = unicodedata.normalize("NFC", relative)
             captured = by_path.get(relative)
             if captured is not None and captured["kind"] == "file":
                 captured["role"] = "source"
                 continue
-            path = root / relative
+            path = on_disk
             if captured is not None or not path.is_file() or path.is_symlink():
                 raise capture_failed(f"{what} report names a source it cannot capture")
             if len(by_path) >= max_files:

@@ -412,6 +412,50 @@ NOTEPAD = (
 NOTEPAD_SHA256 = "d765da6b0ad1a3f1a4b0a0beadc854b9b12d76ccf73d3855e7a5409bb6b42916"
 
 
+@pytest.mark.usefixtures("intake_copy")
+def test_nfd_report_only_source_captured_under_nfc_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An NFD-named source only the report names is captured, not refused.
+
+    The report-source loop folds the spelling to NFC for the manifest but
+    then stats ``root / <NFC>``: on Linux an NFD-named file has no NFC
+    spelling on disk, so capture refused it as uncapturable. The on-disk
+    (NFD) path must be stat'ed and recorded, as the coverage-input loop
+    already does via ``on_disk_paths``.
+    """
+    import unicodedata
+
+    nfc = unicodedata.normalize("NFC", "caf\u00e9.c")
+    nfd = unicodedata.normalize("NFD", "caf\u00e9.c")
+    assert nfd != nfc
+    intake = ops.run_intake
+
+    def run(binary: Path, root: Path, target: str) -> dict[str, Any]:
+        result = intake(binary, root, target)
+        # Created at intake time (before capture), outside the reversed
+        # tree: a library reference source the report alone names, never
+        # part of the captured coverage readset or the source scan.
+        outside = root / "outside" / nfd
+        outside.parent.mkdir(parents=True, exist_ok=True)
+        outside.write_text("int cafe(void) { return 1; }\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(ops, "run_intake", run)
+    report = ops.project_report
+
+    def mutate(root: Path, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = report(root, *args, **kwargs)
+        result["targets"][0]["functions"][0]["source_path"] = f"outside/{nfd}"
+        return result
+
+    monkeypatch.setattr(ops, "project_report", mutate)
+    capture, _ = _capture(tmp_path)
+    (entry,) = [item for item in capture["entries"] if item["path"] == f"outside/{nfc}"]
+    assert (entry["kind"], entry["role"]) == ("file", "source")
+    assert base64.b64decode(entry["data"]).decode("utf-8") == "int cafe(void) { return 1; }\n"
+
+
 def test_notepad_function_and_import_stub_share_no_report_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

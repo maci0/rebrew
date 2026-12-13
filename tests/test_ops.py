@@ -8763,6 +8763,74 @@ class TestSurrogatePaths:
             "rebrew.fingerprint produced a reply that is not JSON"
         )
 
+    def test_declared_reply_strips_withheld_member_from_tuple_rows(self) -> None:
+        """A withheld member inside tuple rows is stripped like list rows.
+
+        ``json`` encodes tuples as arrays: the withheld/declared lanes must
+        walk tuples too, or a tuple-carried ``map`` (a host path) survives
+        projection and the decoded schema check then refuses the whole
+        reply as outside its schema, while the list form answers clean.
+        """
+        import json
+
+        from rebrew.ops.core import declared_reply
+        from rebrew.ops.replies import reply_schema_error
+
+        owner = {
+            "symbol": "g",
+            "library": "crt",
+            "member": "crt.lib",
+            "map_hash": "0" * 64,
+            "evidence": "link-map",
+            "map": "C:\\host\\secret.map",
+        }
+        reply: dict[str, Any] = {
+            "globals": {
+                "g": {
+                    "name": "g",
+                    "type": "int",
+                    "declared_in": [],
+                    "defined_in": [],
+                    "referenced_in": [],
+                    "library_owners": (owner,),
+                    "storage_kind": "data",
+                    "size": None,
+                    "backing": "",
+                    "link_symbol": "g",
+                    "generated_owners": [],
+                    "annotated": False,
+                }
+            },
+            "count": 1,
+            "data_annotations": [],
+            "limit": None,
+            "offset": 0,
+            "sections": None,
+            "summary": {
+                "total": 1,
+                "annotated": 0,
+                "unannotated": 1,
+                "data_entries": 0,
+                "conflicts": 0,
+                "multiple_definitions": 0,
+                "library_owned": 0,
+            },
+            "truncated": False,
+            "type_conflicts": [],
+            "unread": [],
+        }
+        declared = declared_reply("rebrew.data_list", reply)
+        assert declared["globals"]["g"]["library_owners"] == [
+            {
+                "symbol": "g",
+                "library": "crt",
+                "member": "crt.lib",
+                "map_hash": "0" * 64,
+                "evidence": "link-map",
+            }
+        ]
+        assert reply_schema_error("rebrew.data_list", json.dumps(declared).encode()) is None
+
 
 class TestImportArchive:
     @pytest.fixture(autouse=True)

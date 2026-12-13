@@ -1069,7 +1069,11 @@ def withheld(value: Any, steps: list[str]) -> Any:
     of a list, ``*`` for each value of an object.  Copies what it changes."""
     step, rest = steps[0], steps[1:]
     if step == "[]":
-        return [withheld(item, rest) for item in value] if isinstance(value, list) else value
+        # Tuples ride along in handler answers and ``json`` encodes them as
+        # arrays: walk them too, or the withheld member survives to the wire.
+        return (
+            [withheld(item, rest) for item in value] if isinstance(value, (list, tuple)) else value
+        )
     if not isinstance(value, dict):
         return value
     if step == "*":
