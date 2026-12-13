@@ -510,8 +510,13 @@ def gen_globals_header(
     # stub-held globals (e.g. .rdata constants of the rdata_restore blob) are
     # bound and declared only there.
     stub_path = cfg.root / "src" / "link_stubs.c"
-    # One tree walk for _source_decls_by_va and the binding scan.
-    header_sources = sorted(iter_sources(src_dir, cfg)) if src_dir.exists() else []
+    # One tree walk feeds both: scan_files once, iter_sources filters it.
+    # Passing only the filtered list as ``scanned=`` re-walked the tree
+    # inside _source_decls_by_va's fallback (and again for the shared root).
+    from rebrew.source.discovery import scan_files
+
+    scanned = scan_files(src_dir) if src_dir.exists() else []
+    header_sources = sorted(iter_sources(src_dir, cfg, scanned=scanned)) if scanned else []
     source_decls = _source_decls_by_va(
         src_dir, cfg, extra_files=[stub_path], scanned=header_sources
     )

@@ -736,14 +736,14 @@ class _PartitionScorer:
             return matched, invokes
 
 
-def _load_annotations(cfg: ProjectConfig) -> dict[int, Any]:
+def _load_annotations(cfg: ProjectConfig, sources: list[Path] | None = None) -> dict[int, Any]:
     """VA to annotation over every reversed source for the active target."""
     from rebrew.metadata.bindings import iter_source_bindings
 
     target_module_name = target_module(cfg)
     out: dict[int, Any] = {}
     for _path, anns in iter_source_bindings(
-        iter_sources(cfg.reversed_dir, cfg),
+        sources if sources is not None else iter_sources(cfg.reversed_dir, cfg),
         target=target_module_name,
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
@@ -767,7 +767,9 @@ def _initial_partition_for_annotated(
     ]
 
 
-def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
+def _parse_annotations_fallback(
+    cfg: ProjectConfig, sources: list[Path] | None = None
+) -> dict[int, Any]:
     """VA to annotation via direct per-file parse (no metadata overlay)."""
     target_module_name = target_module(cfg)
     out: dict[int, Any] = {}
@@ -779,7 +781,7 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
-    for src in iter_sources(cfg.reversed_dir, cfg):
+    for src in sources if sources is not None else iter_sources(cfg.reversed_dir, cfg):
         try:
             anns = read_source_bindings(
                 src,
@@ -841,9 +843,16 @@ def main(
     if not registry:
         error_exit("No functions in registry", json_mode=json_output)
 
-    annotations = _load_annotations(cfg)
+    # One walk serves both annotation passes: the fallback (empty first
+    # pass) re-used the same source list instead of re-walking the tree.
+    from rebrew.source.discovery import scan_files
+
+    scanned = scan_files(cfg.reversed_dir)
+    annotations = _load_annotations(cfg, iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
     if not annotations:
-        annotations = _parse_annotations_fallback(cfg)
+        annotations = _parse_annotations_fallback(
+            cfg, iter_sources(cfg.reversed_dir, cfg, scanned=scanned)
+        )
     if not annotations:
         error_exit("No annotated functions found", json_mode=json_output)
 
