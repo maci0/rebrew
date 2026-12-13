@@ -1,7 +1,6 @@
 ## [Unreleased]
 
-- Keep the repository free of active project configuration. The example lives in `docs/examples/`.
-- Preserve test selection for node IDs with spaces and report oversize reply nesting as a schema error.
+- **Fixed:** Preserve test selection for node IDs with spaces, report replies that exceed JSON nesting limits as schema errors, and keep forced-include fingerprints stable when unrelated files change.
 
 - **Fixed:** Coverage diagnostics escape non-UTF-8 filename bytes in log messages. Batch renames report whether each item changed files, and the library matcher runs as a standalone module.
 

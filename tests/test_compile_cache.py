@@ -1782,7 +1782,7 @@ class TestHeaderDependencyHash:
         inc.mkdir()
         (inc / "settings").write_text("typedef int A;\n")
         src = "int f(void){return 1;}\n"
-        flags = ["/O2", f"{prefix}settings"]
+        flags = ["/O2", f"{prefix}{inc}/settings"]
         k1 = compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL")
 
         assert k1 == compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL")
@@ -1790,6 +1790,31 @@ class TestHeaderDependencyHash:
         include_fingerprint.cache_clear()
         k2 = compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL")
         assert k1 != k2
+
+    def test_absolute_force_include_survives_unrelated_ancestor_edit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        inc = tmp_path / "inc"
+        inc.mkdir()
+        header = inc / "settings"
+        header.write_text("typedef int A;\n")
+        original_watch = cache_module._dir_watch_changed
+
+        def update_ancestor(
+            watch: dict[str, tuple[int, int, int, int, int]], *, length: bool
+        ) -> bool:
+            if str(tmp_path) in watch:
+                (tmp_path / "unrelated").touch()
+            return original_watch(watch, length=length)
+
+        monkeypatch.setattr(cache_module, "_dir_watch_changed", update_ancestor)
+        src = "int f(void){return 1;}\n"
+        flags = [f"/FI{header}"]
+        first = compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL")
+        assert compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL") == first
+        assert (tmp_path / "unrelated").is_file()
+        header.write_text("typedef long A;\n")
+        assert compile_cache_key(src, "f.c", flags, [str(inc)], "wine CL") != first
 
     def test_forced_header_with_image_only_include_is_stable(self, tmp_path: Path) -> None:
         """<windows.h> lives in the toolchain image, which the key pins by id."""

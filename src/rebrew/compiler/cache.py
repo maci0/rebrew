@@ -57,7 +57,7 @@ import re
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from functools import lru_cache
 from typing import Any, Protocol, override
 lazy import atexit
@@ -2304,7 +2304,13 @@ def _resolve_include_paths_with_stats(
         tuple(dict.fromkeys(misses)),
         tuple(dict.fromkeys(shadows)),
     )
-    if not consistent or _dir_watch_changed(scan_watch, length=two_scan[0]):
+    if not consistent:
+        return paths, True, None
+    if _dir_watch_changed(scan_watch, length=two_scan[0]):
+        # An absolute include also watches ancestors where unrelated files can change.
+        # Recheck the actual dependencies outside the batch cache without storing this closure.
+        if not two_scan[0] and Context().run(_include_closure_valid, closure):
+            return paths, fallback, observed
         return paths, True, None
     # Validate outside the memo lock: ``_include_closure_valid`` stats the
     # reached tree (and may take ``_DIR_INDEX_LOCK``). Holding
