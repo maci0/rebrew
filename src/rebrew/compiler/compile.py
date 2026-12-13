@@ -3540,7 +3540,6 @@ def precompile_batch(
                 exc,
                 exc_info=True,
             )
-    import concurrent.futures as _futures
 
     def _compile_group(toolchain: str, group_flags: str, members: list[Any]) -> dict[int, str]:
         """Compile one flag group; returns ``{id(entry): obj_path}``."""
@@ -3892,8 +3891,13 @@ def precompile_batch(
         future_map = {
             pool.submit(_compile_group, tc, gf, ms): (tc, gf) for (tc, gf), ms in batchable.items()
         }
-        for future in _futures.as_completed(future_map):
-            group_tc, group_flags = future_map[future]
+        # Collect in submission (group) order, not completion order: the
+        # insertion order of *out* is observable -- verify reads
+        # ``_batch_objs.get(id(entry))`` per entry, but a replayed run's
+        # dict order (and any dump of it) must not be a function of thread
+        # timing.  ``future.result()`` still blocks per future, so the
+        # waits overlap; only the merge order is pinned.
+        for future, (group_tc, group_flags) in future_map.items():
             try:
                 out.update(future.result())
             except Exception as exc:

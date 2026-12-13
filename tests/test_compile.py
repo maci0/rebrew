@@ -2604,7 +2604,7 @@ class TestPinnedImageExecution:
         """Every flag group runs once with default_jobs=2; odd group counts too.
 
         ``precompile_batch`` fans groups out over ``interruptible_pool`` and
-        merges ``as_completed`` results by ``id(entry)``; a group dropped,
+        merges results by ``id(entry)`` in submission order; a group dropped,
         duplicated, or published under a sibling group's id would silently
         lose or misattribute objects.  Five groups on two workers (more
         groups than workers) plus a repeat pass prove the threaded path ran
@@ -2654,6 +2654,53 @@ class TestPinnedImageExecution:
             assert len(worker_threads) >= 2, worker_threads
             for entry in entries:
                 assert Path(out[id(entry)]).is_file()
+
+    def test_threaded_merge_order_is_submission_not_completion(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The merged dict's insertion order is group submission order.
+
+        ``_compile_group`` sleeps inversely to its group index, so groups
+        finish in reverse order; merging in completion order
+        (``as_completed``) would replay differently on every run.  The
+        merge walks the future map in submission order, so the result
+        order is a pure function of the entry list.
+        """
+        import time
+
+        from rebrew.compiler.compile import precompile_batch
+
+        rev = tmp_path / "reversed"
+        rev.mkdir()
+        names = [f"g{i}.c" for i in range(6)]
+        for name in names:
+            (rev / name).write_text(f"int {name[0]}(void){{return 1;}}\n", encoding="utf-8")
+
+        def _batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            del spec, flags, mounts, timeout, image_id
+            # First group (g0/g1) finishes last.
+            delay = 0.05 if src_names[0] == "g0.c" else 0.0
+            time.sleep(delay)
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                obj.write_bytes(b"batch-" + Path(src).stem.encode())
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _ID_A)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _batch)
+        _patch_posix_batch_toolchain(monkeypatch, keep_cflags=True)
+        entries = [
+            SimpleNamespace(filepath=name, toolchain="", cflags=f"/DGRP{i // 2}", module="")
+            for i, name in enumerate(names)
+        ]
+        cfg = _batch_cfg(tmp_path, rev, default_jobs=3)
+        out = precompile_batch(cfg, entries, cache=None)
+        assert len(out) == len(entries), out
+        # Submission order: group 0's entries first, even though it
+        # finished last; within a group, staging order.
+        assert list(out) == [id(e) for e in entries]
 
     def test_batch_discards_tree_changed_during_staging(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

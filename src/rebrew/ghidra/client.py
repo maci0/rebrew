@@ -12,7 +12,7 @@ from typing import Any, Literal, NamedTuple, Protocol, get_args, runtime_checkab
 lazy import contextlib
 lazy import math
 lazy import time
-lazy from collections.abc import Mapping
+lazy from collections.abc import Callable, Mapping
 
 lazy import msgspec
 
@@ -1105,6 +1105,7 @@ def apply_commands_via_mcp(
     *,
     client: McpHttpClient | None = None,
     timeout: float = MCP_REQUEST_TIMEOUT_S,
+    sleep: Callable[[float], None] | None = None,
 ) -> McpApplyResult:
     """Apply sync commands to Ghidra via ReVa MCP Streamable HTTP.
 
@@ -1114,8 +1115,16 @@ def apply_commands_via_mcp(
     *client*, when given, must satisfy :class:`McpHttpClient`: an
     ``httpx.Client`` or a stand-in with ``post`` / ``delete``.  The caller owns
     its lifetime; the function does not close it.
+
+    *sleep* is the rate-limit pause's only time source (the seam
+    :func:`rebrew.decompme.upload_scratch` takes): inject a stepper so a
+    scripted-client replay advances virtual time instead of waiting it out.
+    Left unset it reads :func:`time.sleep` per pause, so a patched clock is
+    honoured.
     """
     import httpx  # Defer to save ~46 ms on non-Ghidra startup.
+
+    nap = sleep if sleep is not None else time.sleep
 
     success = 0
     errors = 0
@@ -1280,7 +1289,7 @@ def apply_commands_via_mcp(
 
             # Rate limiting: don't overwhelm the server
             if (i + 1) % 100 == 0:
-                time.sleep(0.1)
+                nap(0.1)
 
         # Retry failed parse-c-structure ops (dependency ordering).
         # Retry ids continue past ``total`` by cumulative retry count, not

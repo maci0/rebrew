@@ -1152,6 +1152,26 @@ class TestApplyCommandsViaMcp:
         # The server-side session is terminated, not left to accumulate.
         assert fake.deleted == ["s1"]
 
+    def test_injected_sleep_drives_rate_limit_pause(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The rate-limit pause reads the injected *sleep* seam, not the clock.
+
+        100 commands pause once; a replay passes a stepper so the pause
+        advances virtual time instead of waiting it out, and the sequence
+        of pauses is the observable record.
+        """
+        from rebrew.ghidra.client import apply_commands_via_mcp
+
+        script: list[object] = [
+            _FakeResp(headers={"Mcp-Session-Id": "s1"}),  # init
+            _ok_rpc(),  # initialized
+        ] + [_ok_rpc()] * 100
+        monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
+        pauses: list[float] = []
+        cmds = [self._cmd("create-function", address=f"0x{i:x}") for i in range(100)]
+        success, errors = apply_commands_via_mcp(cmds, sleep=pauses.append)
+        assert (success, errors) == (100, 0)
+        assert pauses == [0.1]
+
     def test_phase_transition_and_tool_error_suppression(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
