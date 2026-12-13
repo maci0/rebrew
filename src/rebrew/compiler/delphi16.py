@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -82,11 +84,33 @@ def _discard_sandbox(path: Path) -> None:
 
 
 #: Reused-base subdirectories kept between successful :func:`compile_ne`
-#: calls on one thread. Without a bound, a long-lived worker (the ops
-#: worker loops compilations) accumulates one full result tree per call
-#: until process exit, since success deliberately retains the result and
-#: the atexit sweep only runs then.
+#: calls. Without a bound, a long-lived worker (the ops worker loops
+#: compilations) accumulates one full result tree per call until process
+#: exit, since success deliberately retains the result and the atexit
+#: sweep only runs then.
 _SANDBOX_KEEP = 4
+#: Sandboxes handed to a caller by :func:`compile_ne` and not yet aged out
+#: of this registry. A concurrent ``compile_ne`` (verify/ops pool workers
+#: share the default reused base) must not sweep a sandbox whose result a
+#: peer thread is still reading: the sweep deletes by mtime order, so a
+#: just-returned result becomes deletable the moment ``_SANDBOX_KEEP``
+#: newer builds land, inside the caller's read window. The registry is
+#: the protection window (same lasting-root idiom as the batch compile
+#: dirs): a swept-under caller then re-checks ``is_file`` and rebuilds,
+#: while a registered result always survives its immediate reads. Capped
+#: like ``_BATCH_OBJ_DIRS_MAX`` so one process cannot pin a tree per call.
+_SANDBOX_RETURNED_MAX = 64
+_RETURNED_SANDBOXES: OrderedDict[Path, None] = OrderedDict()
+_SANDBOX_LOCK = threading.Lock()
+
+
+def _register_returned_sandbox(sandbox: Path) -> None:
+    """Record *sandbox* as handed out; oldest registrations age out."""
+    with _SANDBOX_LOCK:
+        _RETURNED_SANDBOXES[sandbox] = None
+        _RETURNED_SANDBOXES.move_to_end(sandbox)
+        while len(_RETURNED_SANDBOXES) > _SANDBOX_RETURNED_MAX:
+            _RETURNED_SANDBOXES.popitem(last=False)
 
 
 def _sweep_stale_sandboxes(base: Path, *, keep: Path) -> None:
@@ -95,10 +119,20 @@ def _sweep_stale_sandboxes(base: Path, *, keep: Path) -> None:
     Both the default reused base and an explicit *workdir* are swept:
     a long-lived caller looping ``compile_ne`` over either retains one
     tree per call otherwise. *keep* is the newest result and is never
-    removed here.
+    removed here, and neither is any sandbox still registered as
+    returned to a caller (see :data:`_RETURNED_SANDBOXES`). The whole
+    select-and-delete runs under :data:`_SANDBOX_LOCK` so two concurrent
+    sweeps cannot pick overlapping victims or race a registration.
     """
+    with _SANDBOX_LOCK:
+        protected = set(_RETURNED_SANDBOXES) | {keep}
+        _sweep_stale_sandboxes_locked(base, protected=protected)
+
+
+def _sweep_stale_sandboxes_locked(base: Path, *, protected: set[Path]) -> None:
+    """Delete excess unprotected siblings; caller holds :data:`_SANDBOX_LOCK`."""
     try:
-        siblings = [p for p in base.glob("delphi16-build-*") if p.is_dir() and p != keep]
+        siblings = [p for p in base.glob("delphi16-build-*") if p.is_dir() and p not in protected]
     except OSError:
         return
     excess = len(siblings) + 1 - _SANDBOX_KEEP
@@ -245,6 +279,7 @@ def compile_ne(
     # explicit case retained one full sandbox per call for the process
     # lifetime; only the newest _SANDBOX_KEEP results stay, and the one
     # just returned is never swept from under its caller.
+    _register_returned_sandbox(sandbox)
     _sweep_stale_sandboxes(base, keep=sandbox)
     return Delphi16Result(executable, functions, log, map_path, [*flags, staged_name])
 

@@ -197,19 +197,55 @@ class TestCompileNe:
             compile_ne(source, tmp_path / "work")
         assert compile_ne(source, tmp_path / "work", stage_siblings=False).exe_path.is_file()
 
+    def test_returned_sandboxes_survive_peer_sweeps(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Verify/ops pool workers compile concurrently against the shared
+        # default base. A peer's sweep must not delete a sandbox whose
+        # result was just handed out: the owner reads its exe after
+        # compile_ne returns (compare_ne_function read_bytes).
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        import rebrew.compiler.delphi16 as delphi16
+
+        source = tmp_path / "HELLO.DPR"
+        source.write_text("program Hello; begin end.")
+        _fake_runner(monkeypatch)
+        barrier = threading.Barrier(8)
+
+        def build(_index: int) -> bool:
+            result = compile_ne(source)
+            barrier.wait(timeout=30)
+            return result.exe_path.is_file()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert all(pool.map(build, range(8)))
+        assert delphi16._RETURNED_SANDBOXES
+
     def test_default_base_sweeps_older_successes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Long-lived callers loop compile_ne with the default reused base:
         # success retains each result tree, so without a bound the base
-        # grows one tree per call until process exit. Only the newest few
-        # results stay; the newest is never swept from under its caller.
+        # grows one tree per call until process exit. Results still
+        # registered as handed out survive a peer's sweep (a concurrent
+        # caller reads its exe after compile_ne returns); once a result
+        # ages out of that registry the sweep bounds the base again.
         import rebrew.compiler.delphi16 as delphi16
 
         source = tmp_path / "HELLO.DPR"
         source.write_text("program Hello; begin end.")
         _fake_runner(monkeypatch)
         results = [compile_ne(source) for _ in range(delphi16._SANDBOX_KEEP + 2)]
+        kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
+        assert results[-1].exe_path.is_file()
+        assert len(kept) == len(results)
+        for result in results:
+            delphi16._RETURNED_SANDBOXES.pop(result.exe_path.parent, None)
+        delphi16._sweep_stale_sandboxes(
+            results[-1].exe_path.parent.parent, keep=results[-1].exe_path.parent
+        )
         kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
         assert results[-1].exe_path.is_file()
         assert len(kept) <= delphi16._SANDBOX_KEEP
@@ -266,8 +302,9 @@ class TestCompileNe:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # A long-lived caller looping compile_ne with an explicit workdir
-        # retained one sandbox per call for the process lifetime; only the
-        # newest few results stay, never the just-returned one.
+        # retained one sandbox per call for the process lifetime. Handed-out
+        # results stay registered against peer sweeps; once unregistered the
+        # sweep bounds the workdir again, newest always kept.
         import rebrew.compiler.delphi16 as delphi16
 
         source = tmp_path / "HELLO.DPR"
@@ -275,6 +312,12 @@ class TestCompileNe:
         _fake_runner(monkeypatch)
         work = tmp_path / "work"
         results = [compile_ne(source, work) for _ in range(delphi16._SANDBOX_KEEP + 2)]
+        kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
+        assert results[-1].exe_path.is_file()
+        assert len(kept) == len(results)
+        for result in results:
+            delphi16._RETURNED_SANDBOXES.pop(result.exe_path.parent, None)
+        delphi16._sweep_stale_sandboxes(work, keep=results[-1].exe_path.parent)
         kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
         assert results[-1].exe_path.is_file()
         assert len(kept) <= delphi16._SANDBOX_KEEP
