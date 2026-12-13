@@ -2956,8 +2956,14 @@ def validate_compare_baseline(
             " a 'random' label is a per-process draw and cannot verdict"
             " equal workloads; re-measure with PYTHONHASHSEED=0"
         )
+    # Bool labels read by equality alone accept an int stand-in
+    # (``1 == True``, ``0 == False``): a hand-edited baseline stating the
+    # counted clock / fixed-seed run as a bare number verdicted as that
+    # run while its figures never named it. Require an actual bool,
+    # as for the other labels above.
     if (
-        before.get("hash_randomization") != HASH_RANDOMIZATION
+        not isinstance(before.get("hash_randomization"), bool)
+        or before.get("hash_randomization") != HASH_RANDOMIZATION
         or before.get("hash_seed") != HASH_SEED
     ):
         raise ValueError(
@@ -2975,7 +2981,7 @@ def validate_compare_baseline(
     saved_child = before.get("child_cpu_counted")
     if saved_child is None and isinstance(before.get("environment"), dict):
         saved_child = before["environment"].get("child_cpu_counted")
-    if saved_child != _child_cpu_counted():
+    if not isinstance(saved_child, bool) or saved_child != _child_cpu_counted():
         raise ValueError(
             "comparison requires the same child-CPU accounting"
             f" (baseline child_cpu_counted={saved_child!r} != {_child_cpu_counted()!r});"

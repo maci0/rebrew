@@ -175,26 +175,29 @@ class TestMeasurement:
         # from one side only and reads as a speedup. Refuse whole.
         import platform as _platform
 
-        with pytest.raises(ValueError, match="child-CPU accounting"):
-            bench.validate_compare_baseline(
-                {
-                    "benchmark_sha256": "fp",
-                    "build_mode": bench.BUILD_MODE,
-                    "clock": bench.CLOCK,
-                    "child_cpu_counted": not bench._child_cpu_counted(),
-                    "native_threads": 1,
-                    "hash_randomization": bench.HASH_RANDOMIZATION,
-                    "hash_seed": bench.HASH_SEED,
-                    "revision": "a" * 40,
-                    "diff_sha256": "b" * 64,
-                    "platform": _platform.platform(),
-                    "python": sys.version,
-                    "workloads": {"unit": {}},
-                },
-                fingerprint="fp",
-                workload_names=("unit",),
-                rows={"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])},
-            )
+        # An int stand-in (``1 == True``) names no measured run either:
+        # equality alone accepted it as the counted baseline.
+        for bad_child in (not bench._child_cpu_counted(), int(bench._child_cpu_counted())):
+            with pytest.raises(ValueError, match="child-CPU accounting"):
+                bench.validate_compare_baseline(
+                    {
+                        "benchmark_sha256": "fp",
+                        "build_mode": bench.BUILD_MODE,
+                        "clock": bench.CLOCK,
+                        "child_cpu_counted": bad_child,
+                        "native_threads": 1,
+                        "hash_randomization": bench.HASH_RANDOMIZATION,
+                        "hash_seed": bench.HASH_SEED,
+                        "revision": "a" * 40,
+                        "diff_sha256": "b" * 64,
+                        "platform": _platform.platform(),
+                        "python": sys.version,
+                        "workloads": {"unit": {}},
+                    },
+                    fingerprint="fp",
+                    workload_names=("unit",),
+                    rows={"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])},
+                )
 
     def test_wall_below_cpu_pair_is_refused(self) -> None:
         # wall < cpu (outside read-order jitter) describes no physical
@@ -338,7 +341,9 @@ class TestMeasurement:
         import platform as _platform
 
         rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
-        for bad in (not bench.HASH_RANDOMIZATION, None):
+        # An int stand-in (``0 == False``) names no measured run either:
+        # equality alone accepted it as the fixed-seed baseline.
+        for bad in (not bench.HASH_RANDOMIZATION, None, int(bench.HASH_RANDOMIZATION)):
             before = {
                 "benchmark_sha256": "fp",
                 "build_mode": bench.BUILD_MODE,
