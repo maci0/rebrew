@@ -192,6 +192,9 @@ lazy from rebrew.compiler.toolchain import (
     select_host_pe_runner,
     unshare_image_id,
 )
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission as batch_image_admission,
+)
 lazy from rebrew.config import (
     DEFAULT_COMPILE_TIMEOUT,
     DEFAULT_RECOMPILE_CONCURRENCY,

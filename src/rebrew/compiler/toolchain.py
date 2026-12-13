@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import re
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast, get_args
 lazy import json
@@ -929,6 +930,37 @@ _TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S = 30.0
 _TOOLCHAIN_DIGEST_WAIT_DEADLINE_S = 3 * _TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S
 _IMAGE_ID_HEX_LEN = 64
 _IMAGE_ID_RE = re.compile(rf"^sha256:[0-9a-f]{{{_IMAGE_ID_HEX_LEN}}}$")
+#: Optional per-batch admitted image-digest map set by :func:`batch_image_admission`.
+#: When active, ``cached_image_digest(..., refresh=True)`` inspects each
+#: ``(backend_or_runtime, image)`` pair once and reuses that admitted digest
+#: across subsequent compiles in the same batch scope.
+_BATCH_ADMITTED_DIGESTS: ContextVar[dict[tuple[str, str], str] | None] = ContextVar(
+    "_BATCH_ADMITTED_DIGESTS", default=None
+)
+
+
+@contextlib.contextmanager
+def batch_image_admission() -> Generator[dict[tuple[str, str], str]]:
+    """Reuse each image's first refreshed digest across compiles in this scope.
+
+    Inside ``with batch_image_admission():``, ``compile_to_obj`` /
+    :func:`cached_image_digest` (even with ``refresh=True``) and
+    :func:`unshare_image_id` inspect each ``(runtime_or_backend, image)`` once
+    and reuse that admitted digest for subsequent compiles in the same scope,
+    avoiding a ``docker image inspect`` subprocess on every warm compile-cache
+    hit.  Nested scopes share the outer admission map.  Outside any scope,
+    single-call ``refresh=True`` behavior is unchanged.
+    """
+    existing = _BATCH_ADMITTED_DIGESTS.get()
+    if existing is not None:
+        yield existing
+        return
+    admitted: dict[tuple[str, str], str] = {}
+    token = _BATCH_ADMITTED_DIGESTS.set(admitted)
+    try:
+        yield admitted
+    finally:
+        _BATCH_ADMITTED_DIGESTS.reset(token)
 
 
 def invalidate_toolchain_digest(image: str | None = None) -> None:
@@ -941,6 +973,7 @@ def invalidate_toolchain_digest(image: str | None = None) -> None:
     global _toolchain_digest_generation
     from rebrew.compiler.unshare import forget_image_tag
 
+    batch_map = _BATCH_ADMITTED_DIGESTS.get()
     with _DOCKER_MEMO_LOCK:
         _toolchain_digest_generation += 1
         if image is None:
@@ -948,6 +981,8 @@ def invalidate_toolchain_digest(image: str | None = None) -> None:
             _image_presence.clear()
             _runtime_availability.clear()
             _runtime_on_path_cache.clear()
+            if batch_map is not None:
+                batch_map.clear()
         else:
             for key in list(_toolchain_digest_cache):
                 if key[1] == image:
@@ -955,6 +990,10 @@ def invalidate_toolchain_digest(image: str | None = None) -> None:
             for key in list(_image_presence):
                 if key[1] == image:
                     _image_presence.pop(key, None)
+            if batch_map is not None:
+                for key in list(batch_map):
+                    if key[1] == image:
+                        batch_map.pop(key, None)
     forget_image_tag(image)
 
 
@@ -1036,6 +1075,14 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
     # manifest or index digest, which nerdctl exposes in RepoDigests.
     inspect_format = "{{index .RepoDigests 0}}" if nerdctl else "{{.Id}}"
     key = (backend if backend in CONTAINERD_SHIMS else selected_runtime, image)
+    batch_map = _BATCH_ADMITTED_DIGESTS.get()
+    if batch_map is not None:
+        with _DOCKER_MEMO_LOCK:
+            batch_hit = batch_map.get(key)
+        if batch_hit:
+            valid = image_content_id(batch_hit)
+            if valid:
+                return valid
     generation = 0
     wait_deadline = time.monotonic() + _TOOLCHAIN_DIGEST_WAIT_DEADLINE_S
     while True:
@@ -1045,6 +1092,8 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
                 if cached is not None:
                     valid = image_content_id(cached)
                     if valid:
+                        if batch_map is not None:
+                            batch_map.setdefault(key, valid)
                         return valid
                     _toolchain_digest_cache.pop(key, None)
             event = _toolchain_digest_inflight.get(key)
@@ -1059,6 +1108,8 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
         event.wait(timeout=min(_TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S, remaining_wait_s))
         with _DOCKER_MEMO_LOCK:
             cached = image_content_id(_toolchain_digest_cache.get(key, ""))
+            if cached and batch_map is not None:
+                batch_map.setdefault(key, cached)
         if cached:
             return cached
         # The leader failed, was invalidated, or its wait timed out. One
@@ -1119,6 +1170,8 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
                         digest = stored
                     else:
                         _toolchain_digest_cache[key] = digest
+                if batch_map is not None:
+                    batch_map.setdefault(key, digest)
         return digest
     finally:
         with _DOCKER_MEMO_LOCK:
@@ -2611,6 +2664,7 @@ __all__ = [
     "ToolchainError",
     "ToolchainErrorKind",
     "ToolchainSpec",
+    "batch_image_admission",
     "bind_mount",
     "build_toolchain_registry",
     "cached_image_digest",
