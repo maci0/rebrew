@@ -436,19 +436,26 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     # A same-size in-place rewrite inside one stat tick leaves the key
     # unchanged (mtime/ctime steps of 4ms+ on some filesystems), and an aged
     # file's stat cannot tell a rewrite with a restored mtime from the bytes
-    # a cached parse was made from.  Validate by content hash on every read;
-    # the hash is what tells the two apart.
-    content_hash = sha256_file_or_none(cache_path)
+    # a cached parse was made from.  Validate by content hash; the hash is
+    # what tells the two apart.  Outside the racily-clean window the stat
+    # key already distinguishes a rewrite (ctime/size move), so the
+    # whole-file hash is skipped and the memo is trusted on its key.
+    content_hash: str | None = None
     hit: object = _VERIFY_CACHE_MEMO_MISS
     with _VERIFY_CACHE_MEMO_LOCK:
-        if key in _VERIFY_CACHE_MEMO:
-            if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
-                hit = _VERIFY_CACHE_MEMO[key]
-            else:
-                # Same stat, different (or unreadable) bytes: drop the stale
-                # memo entry; the read below re-parses and re-memoizes.
-                _VERIFY_CACHE_MEMO.pop(key, None)
-                _VERIFY_CACHE_MEMO_HASH.pop(key, None)
+        if key in _VERIFY_CACHE_MEMO and not is_racy_stat(max(st.st_mtime_ns, st.st_ctime_ns)):
+            hit = _VERIFY_CACHE_MEMO[key]
+    if hit is _VERIFY_CACHE_MEMO_MISS:
+        content_hash = sha256_file_or_none(cache_path)
+        with _VERIFY_CACHE_MEMO_LOCK:
+            if key in _VERIFY_CACHE_MEMO:
+                if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
+                    hit = _VERIFY_CACHE_MEMO[key]
+                else:
+                    # Same stat, different (or unreadable) bytes: drop the stale
+                    # memo entry; the read below re-parses and re-memoizes.
+                    _VERIFY_CACHE_MEMO.pop(key, None)
+                    _VERIFY_CACHE_MEMO_HASH.pop(key, None)
     # Hit-path clone outside the lock: ``clone_plain`` walks every nested
     # entry of a large cache, and holding ``_VERIFY_CACHE_MEMO_LOCK`` across
     # it starved ``verify -j`` workers that share this memo (same shape as

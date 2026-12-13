@@ -463,7 +463,10 @@ def import_verify_rows(
             if module == target_mod and "similarity" in metadata_row:
                 durable[va] = metadata_row
     cache_path = cache_path_for(cfg, for_read=True)
-    raw = load_verify_cache_raw(cfg)
+    # Read-only here (rows are built below; the similarity merge copies its
+    # own dicts), so share the memoized document instead of deep-cloning
+    # the whole cache on every coverage poll.
+    raw = load_verify_cache_raw(cfg, isolate=False)
     entries = None
     if isinstance(raw, dict) and _verify_cache_belongs_to_project(
         root_dir, target_name, raw, cfg=cfg

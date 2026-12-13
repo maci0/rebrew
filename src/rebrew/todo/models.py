@@ -881,7 +881,9 @@ def load_verify_entries(cfg: ProjectConfig) -> dict[str, VerifyCacheEntry]:
     """
     from rebrew.verify.cache import load_verify_cache_raw
 
-    raw = load_verify_cache_raw(cfg)
+    # Read-only here (entries are rebuilt as dataclasses below), so share
+    # the memoized document instead of deep-cloning the whole cache.
+    raw = load_verify_cache_raw(cfg, isolate=False)
     if raw is None:
         return {}
     try:
