@@ -4,7 +4,7 @@ The umbrella `rebrew` CLI composition layer (ADR 037, ADR 026): the only code th
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `cli`, `errors`, `registry`, `telemetry`, `utils`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `cli`, `errors`, `registry`, `telemetry`, `theme`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

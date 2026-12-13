@@ -77,6 +77,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "errors",
             "registry",
             "telemetry",
+            "theme",
             "utils",
         }
     ),
