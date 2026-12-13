@@ -119,6 +119,61 @@ def _cache_key(binary_path: Path) -> str | None:
     return key
 
 
+_pe_imports_cfg: Any = None
+_elf_imports_cfg: Any = None
+_elf_dyn_only_cfg: Any = None
+
+
+def _parse_pe_for_imports(path_str: str) -> Any:
+    """Parse only the PE headers and import table (skip exports/relocs/rsrc/sig)."""
+    global _pe_imports_cfg
+    if _pe_imports_cfg is None:
+        cfg = lief.PE.ParserConfig()
+        cfg.parse_imports = True
+        cfg.parse_exports = False
+        cfg.parse_reloc = False
+        cfg.parse_rsrc = False
+        cfg.parse_signature = False
+        cfg.parse_exceptions = False
+        cfg.parse_arm64x_binary = False
+        _pe_imports_cfg = cfg
+    try:
+        return lief.PE.parse(path_str, _pe_imports_cfg)
+    except TypeError:
+        return lief.PE.parse(path_str)
+
+
+def _parse_elf_for_imports(path_str: str, *, relocations: bool = True) -> Any:
+    """Parse only the ELF dynamic/import tables (skip symtab/notes/overlay)."""
+    global _elf_imports_cfg, _elf_dyn_only_cfg
+    if relocations:
+        if _elf_imports_cfg is None:
+            cfg = lief.ELF.ParserConfig()
+            cfg.parse_dyn_symbols = True
+            cfg.parse_relocations = True
+            cfg.parse_symbol_versions = True
+            cfg.parse_symtab_symbols = False
+            cfg.parse_notes = False
+            cfg.parse_overlay = False
+            _elf_imports_cfg = cfg
+        cfg = _elf_imports_cfg
+    else:
+        if _elf_dyn_only_cfg is None:
+            cfg = lief.ELF.ParserConfig()
+            cfg.parse_dyn_symbols = False
+            cfg.parse_relocations = False
+            cfg.parse_symbol_versions = False
+            cfg.parse_symtab_symbols = False
+            cfg.parse_notes = False
+            cfg.parse_overlay = False
+            _elf_dyn_only_cfg = cfg
+        cfg = _elf_dyn_only_cfg
+    try:
+        return lief.ELF.parse(path_str, cfg)
+    except TypeError:
+        return lief.ELF.parse(path_str)
+
+
 def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
     """Uncached import-table parse; see :func:`parse_imports` for the shape.
 
@@ -163,9 +218,10 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                 )
         return ne_out
 
-    if lief.is_elf(str(binary_path)):
+    path_str = str(binary_path)
+    if lief.is_elf(path_str):
         try:
-            elf = lief.ELF.parse(str(binary_path))
+            elf = _parse_elf_for_imports(path_str)
         except Exception as exc:  # LIEF raises on a malformed image
             log.warning("ELF import parse failed for %s: %s", binary_path, exc)
             return None
@@ -175,7 +231,7 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
         return elf_import_records(elf)
 
     try:
-        pe = lief.PE.parse(str(binary_path))
+        pe = _parse_pe_for_imports(path_str)
     except Exception as exc:
         log.warning("PE import parse failed for %s: %s", binary_path, exc)
         return None
@@ -191,13 +247,16 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
     if opt.magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
         log.warning("PE import parse of %s: unsupported optional-header magic", binary_path)
         return None
-    imagebase = try_parse_int(getattr(opt, "imagebase", None))
+    raw_base = getattr(opt, "imagebase", None)
+    imagebase = raw_base if type(raw_base) is int else try_parse_int(raw_base)
     if imagebase is None or imagebase < 0:
         log.warning("PE image base unreadable for %s", binary_path)
         return None
     out: list[dict[str, Any]] = []
+    append = out.append
     try:
         for entry in pe.imports:
+            dll_name = str(entry.name or "")
             for fn in entry.entries:
                 # Ordinal-only imports (nearly all of MFC's) have no hint/name
                 # entry; ``ordinal_<N>`` keeps the IAT slot visible, and
@@ -206,25 +265,32 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                 raw_ordinal = getattr(fn, "ordinal", None)
                 if raw_ordinal is None:
                     ordinal = 0
+                elif type(raw_ordinal) is int:
+                    if raw_ordinal < 0:
+                        continue
+                    ordinal = raw_ordinal
                 else:
                     parsed_ordinal = try_parse_int(raw_ordinal)
                     if parsed_ordinal is None or parsed_ordinal < 0:
                         continue
                     ordinal = parsed_ordinal
-                iat_address = try_parse_int(getattr(fn, "iat_address", None))
+                raw_iat = getattr(fn, "iat_address", None)
+                iat_address = raw_iat if type(raw_iat) is int else try_parse_int(raw_iat)
                 if iat_address is None or iat_address < 0:
                     continue
                 hint_name_rva: int | None
                 if fn.is_ordinal:
                     hint_name_rva = None
                 else:
-                    hint_name_rva = try_parse_int(getattr(fn, "data", None))
+                    raw_data = getattr(fn, "data", None)
+                    hint_name_rva = raw_data if type(raw_data) is int else try_parse_int(raw_data)
                     if hint_name_rva is None or hint_name_rva < 0:
                         continue
-                out.append(
+                fn_name = fn.name
+                append(
                     {
-                        "dll": str(entry.name or ""),
-                        "name": str(fn.name) if fn.name else f"ordinal_{ordinal}",
+                        "dll": dll_name,
+                        "name": str(fn_name) if fn_name else f"ordinal_{ordinal}",
                         "iat_va": iat_address + imagebase,
                         "ordinal": ordinal or None,
                         "hint_name_rva": hint_name_rva,
@@ -330,16 +396,26 @@ def _elf_import_slots(elf: Any) -> dict[str, int]:
         name = str(relocation.symbol.name or "")
         if not name:
             continue
-        address = try_parse_int(getattr(relocation, "address", None))
+        raw_addr = getattr(relocation, "address", None)
+        address = raw_addr if type(raw_addr) is int else try_parse_int(raw_addr)
         if address is None or address < 0:
             continue
-        if name not in out or address < out[name]:
+        prev = out.get(name)
+        if prev is None or address < prev:
             out[name] = address
     return out
 
 
 def parse_import_table(binary_path: Path) -> dict[int, str]:
     """Return ``{iat_va: api_name}`` for *binary_path* (convenience view)."""
+    if parse_imports is _ORIG_PARSE_IMPORTS and read_imports is _ORIG_READ_IMPORTS:
+        key = _cache_key(binary_path)
+        if key is not None:
+            with _imports_lock:
+                cached = _imports_cache.get(key)
+                if cached is not None:
+                    _imports_cache[key] = _imports_cache.pop(key)
+                    return {rec["iat_va"]: rec["name"] for rec in cached}
     return {rec["iat_va"]: rec["name"] for rec in parse_imports(binary_path)}
 
 
@@ -418,39 +494,38 @@ def _find_import_stub_slots_with_table(
         return {}
     rip_relative = info.pointer_size == 8
     stub_va = text.va
-    blob = info.data[text.file_offset : text.file_offset + text.size]
+    data = info.data
+    base = text.file_offset
+    end = min(len(data), base + text.size)
+    sec_len = end - base
+    if sec_len < IMPORT_THUNK_SIZE:
+        return {}
+    va_delta = stub_va - base
     stubs: dict[int, int] = {}
     unpack_i32 = _UNPACK_I32
-    limit = max(0, len(blob) - 4)
-    pos = 0
-    while (i := blob.find(b"\xff\x25", pos, limit)) != -1:
+    find = data.find
+    limit = base + max(0, sec_len - 4)
+    pos = base
+    while (i := find(b"\xff\x25", pos, limit)) != -1:
         pos = i + 1
         # ``<i`` is signed (RIP-relative disp32), but a PE32 operand is an
         # absolute VA: mask to 32 bits so images based at >= 0x80000000 do
         # not look up a negative key.
-        operand = unpack_i32(blob, i + 2)[0]
+        operand = unpack_i32(data, i + 2)[0]
         target = (
-            (stub_va + i + IMPORT_THUNK_SIZE + operand) & 0xFFFFFFFFFFFFFFFF
+            (va_delta + i + IMPORT_THUNK_SIZE + operand) & 0xFFFFFFFFFFFFFFFF
             if rip_relative
             else operand & 0xFFFFFFFF
         )
         if target in table:
-            stubs[stub_va + i] = target
+            stubs[va_delta + i] = target
     if not stubs:
         return {}
-    called: set[int] = set()
-    pos = 0
-    while (i := blob.find(b"\xe8", pos, limit)) != -1:
-        pos = i + 1
-        callee = stub_va + i + _CALL_SIZE + unpack_i32(blob, i + 1)[0]
-        if callee in stubs:
-            called.add(callee)
-    alone = {
-        va
-        for va in stubs
-        if va == stub_va or va in called or blob[va - stub_va - 1] in _STUB_PRECEDERS
-    }
-    # Grow through runs: a stub beside a stub is one.
+    # Seed ``alone`` from section-start / preceder bytes and flood-fill through
+    # adjacent stubs first: when every stub is already in a preceder-rooted run
+    # (the standard MSVC import thunk table), the full-section ``E8`` call scan
+    # cannot add anything and is skipped completely.
+    alone = {va for va in stubs if va == stub_va or data[va - va_delta - 1] in _STUB_PRECEDERS}
     pending = list(alone)
     while pending:
         va = pending.pop()
@@ -458,6 +533,26 @@ def _find_import_stub_slots_with_table(
             if neighbour in stubs and neighbour not in alone:
                 alone.add(neighbour)
                 pending.append(neighbour)
+    if len(alone) == len(stubs):
+        return stubs
+    remaining = stubs.keys() - alone
+    pos = base
+    while (i := find(b"\xe8", pos, limit)) != -1:
+        pos = i + 1
+        callee = va_delta + i + _CALL_SIZE + unpack_i32(data, i + 1)[0]
+        if callee in remaining:
+            alone.add(callee)
+            remaining.discard(callee)
+            pending = [callee]
+            while pending:
+                va = pending.pop()
+                for neighbour in (va - IMPORT_THUNK_SIZE, va + IMPORT_THUNK_SIZE):
+                    if neighbour in remaining:
+                        alone.add(neighbour)
+                        remaining.discard(neighbour)
+                        pending.append(neighbour)
+            if not remaining:
+                return stubs
     return {va: slot for va, slot in stubs.items() if va in alone}
 
 
@@ -465,13 +560,13 @@ def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
     """Resolve the ELF ``$gp`` base for MIPS stub GOT offsets, if available."""
 
     try:
-        elf = lief.ELF.parse(str(binary_path))
+        elf = _parse_elf_for_imports(str(binary_path), relocations=False)
     except Exception as exc:
         log.debug("ELF $gp parse failed for %s (%s); MIPS stubs may be missed", binary_path, exc)
         return None
     if elf is None:
         return None
-    for entry in list(getattr(elf, "dynamic_entries", None) or []):
+    for entry in getattr(elf, "dynamic_entries", None) or []:
         if entry.tag == lief.ELF.DynamicEntry.TAG.MIPS_GP_VALUE:
             return try_parse_int(getattr(entry, "value", None))
     got_sec = info.sections.get(".got")
@@ -671,22 +766,23 @@ def _find_elf_import_stub_slots(
         return stubs
 
     try:
-        elf = lief.ELF.parse(str(binary_path))
+        elf = _parse_elf_for_imports(str(binary_path))
     except Exception as exc:
         log.debug("ELF PLT parse failed for %s (%s); stub scan may be incomplete", binary_path, exc)
         elf = None
     if elf is None:
         return stubs
 
-    pltgot: list[Any] = []
+    pltgot_slots: list[int] = []
     for r in getattr(elf, "pltgot_relocations", None) or []:
         if not getattr(r, "has_symbol", False):
             continue
-        address = try_parse_int(getattr(r, "address", None))
+        raw_addr = getattr(r, "address", None)
+        address = raw_addr if type(raw_addr) is int else try_parse_int(raw_addr)
         if address is None or address not in valid_slots:
             continue
-        pltgot.append(r)
-    if not pltgot:
+        pltgot_slots.append(address)
+    if not pltgot_slots:
         return stubs
     plt_layout = (
         (".plt.sec", 0, 16),
@@ -701,11 +797,14 @@ def _find_elf_import_stub_slots(
         sec = info.sections.get(sec_name)
         if sec is None:
             continue
-        if sec.file_offset >= 0 and sec.raw_size >= hdr_size + len(pltgot) * entry_size:
-            for idx, reloc in enumerate(pltgot):
-                slot = try_parse_int(getattr(reloc, "address", None))
-                if slot is None or slot in mapped_slots:
+        if sec.file_offset >= 0 and sec.raw_size >= hdr_size + len(pltgot_slots) * entry_size:
+            for idx, slot in enumerate(pltgot_slots):
+                if slot in mapped_slots:
                     continue
                 stubs.setdefault(sec.va + hdr_size + idx * entry_size, slot)
         break
     return stubs
+
+
+_ORIG_PARSE_IMPORTS = parse_imports
+_ORIG_READ_IMPORTS = read_imports

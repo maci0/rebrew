@@ -52,6 +52,7 @@ functions, reporting how many it skipped rather than truncating silently.
 from __future__ import annotations
 
 import re
+import struct
 from dataclasses import dataclass, field
 from functools import lru_cache
 lazy import difflib
@@ -163,6 +164,27 @@ _MODRM_REG_RM_OPS: dict[int, tuple[str, bool]] = {
     0x8B: ("mov", True),
 }
 
+_UNPACK_I32 = struct.Struct("<i").unpack_from
+_UNPACK_U32 = struct.Struct("<I").unpack_from
+_UNPACK_U16 = struct.Struct("<H").unpack_from
+
+
+def _build_one_byte_table() -> tuple[tuple[str, str] | None, ...]:
+    tbl: list[tuple[str, str] | None] = [None] * 256
+    for i, r in enumerate(_REG32):
+        tbl[0x40 + i] = (f"inc {r}", "inc R")
+        tbl[0x48 + i] = (f"dec {r}", "dec R")
+        tbl[0x50 + i] = (f"push {r}", "push R")
+        tbl[0x58 + i] = (f"pop {r}", "pop R")
+    tbl[0x90] = ("nop", "nop")
+    tbl[0xC3] = ("ret", "ret")
+    tbl[0xC9] = ("leave", "leave")
+    tbl[0xCC] = ("int3", "int3")
+    return tuple(tbl)
+
+
+_ONE_BYTE_INSN: tuple[tuple[str, str] | None, ...] = _build_one_byte_table()
+
 
 def _fmt_cs_signed_imm8(val: int) -> str:
     """Format a signed 8-bit immediate exactly as Capstone x86 Intel syntax does."""
@@ -170,6 +192,22 @@ def _fmt_cs_signed_imm8(val: int) -> str:
         return str(val) if val < 10 else f"0x{val:x}"
     aval = -val
     return f"-{aval}" if aval < 10 else f"-0x{aval:x}"
+
+
+#: Unsigned byte -> Capstone signed imm8 text (avoids branching + formatting per hit).
+_IMM8_SIGNED_STR: tuple[str, ...] = tuple(
+    _fmt_cs_signed_imm8(b - 256 if b >= 0x80 else b) for b in range(256)
+)
+
+#: Unsigned byte -> (suffix_txt, suffix_key) for ``[reg + disp8]`` / ``[reg - disp8]``.
+_DISP8_MEM_SUFFIX: tuple[tuple[str, str], ...] = tuple(
+    ("", "")
+    if b == 0
+    else (f" + {b if b < 10 else f'0x{b:x}'}", " + IMM")
+    if b < 0x80
+    else (f" - {(256 - b) if (256 - b) < 10 else f'0x{256 - b:x}'}", " - IMM")
+    for b in range(256)
+)
 
 
 @lru_cache(maxsize=4096)
@@ -210,45 +248,28 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     append = out.append
     insn_cls = NormalizedInsn
     reg32 = _REG32
+    one_byte = _ONE_BYTE_INSN
+    imm8_str = _IMM8_SIGNED_STR
+    disp8_suffix = _DISP8_MEM_SUFFIX
     jcc_mnems = X86_32_JCC_MNEMS
     grp1_mnems = X86_32_GRP1_MNEMS
     modrm_ops = _MODRM_REG_RM_OPS
+    unpack_i32 = _UNPACK_I32
+    unpack_u32 = _UNPACK_U32
+    unpack_u16 = _UNPACK_U16
     norm_ops = normalize_operands
     pos = 0
     while pos < code_len:
         op0 = code[pos]
         cur_va = va + pos
-        # 1-byte push/pop/inc/dec reg, nop, ret, leave
-        if 0x50 <= op0 <= 0x57:
-            append(insn_cls(cur_va, 1, f"push {reg32[op0 - 0x50]}", "push R"))
-            pos += 1
-            continue
-        if 0x58 <= op0 <= 0x5F:
-            append(insn_cls(cur_va, 1, f"pop {reg32[op0 - 0x58]}", "pop R"))
-            pos += 1
-            continue
-        if 0x40 <= op0 <= 0x47:
-            append(insn_cls(cur_va, 1, f"inc {reg32[op0 - 0x40]}", "inc R"))
-            pos += 1
-            continue
-        if 0x48 <= op0 <= 0x4F:
-            append(insn_cls(cur_va, 1, f"dec {reg32[op0 - 0x48]}", "dec R"))
-            pos += 1
-            continue
-        if op0 == 0xC3:
-            append(insn_cls(cur_va, 1, "ret", "ret"))
-            pos += 1
-            continue
-        if op0 == 0x90:
-            append(insn_cls(cur_va, 1, "nop", "nop"))
-            pos += 1
-            continue
-        if op0 == 0xC9:
-            append(insn_cls(cur_va, 1, "leave", "leave"))
+        # 1-byte push/pop/inc/dec reg, nop, ret, leave, int3
+        one = one_byte[op0]
+        if one is not None:
+            append(insn_cls(cur_va, 1, one[0], one[1]))
             pos += 1
             continue
 
-        # Common ModR/M ALU + mov + test (mod == 3, mod == 0 no-SIB/no-disp32, mod == 1 no-SIB)
+        # Common ModR/M ALU + mov + test
         spec = modrm_ops.get(op0)
         if spec is not None and pos + 2 <= code_len:
             mnem, reg_is_dst = spec
@@ -264,53 +285,205 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
                     append(insn_cls(cur_va, 2, f"{mnem} {rm_r}, {reg_r}", f"{mnem} R, R"))
                 pos += 2
                 continue
-            if mod == 0 and rm not in (4, 5):
-                rm_r = reg32[rm]
-                if reg_is_dst:
-                    append(
-                        insn_cls(
-                            cur_va,
-                            2,
-                            f"{mnem} {reg_r}, dword ptr [{rm_r}]",
-                            f"{mnem} R, dword ptr [R]",
+            if mod == 0:
+                if rm not in (4, 5):
+                    rm_r = reg32[rm]
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                2,
+                                f"{mnem} {reg_r}, dword ptr [{rm_r}]",
+                                f"{mnem} R, dword ptr [R]",
+                            )
                         )
-                    )
-                else:
-                    append(
-                        insn_cls(
-                            cur_va,
-                            2,
-                            f"{mnem} dword ptr [{rm_r}], {reg_r}",
-                            f"{mnem} dword ptr [R], R",
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                2,
+                                f"{mnem} dword ptr [{rm_r}], {reg_r}",
+                                f"{mnem} dword ptr [R], R",
+                            )
                         )
-                    )
-                pos += 2
-                continue
-            if mod == 1 and rm != 4 and pos + 3 <= code_len:
-                rm_r = reg32[rm]
-                d8 = code[pos + 2]
-                if d8 == 0:
-                    mem_txt = f"dword ptr [{rm_r}]"
-                    mem_key = "dword ptr [R]"
-                elif d8 < 0x80:
-                    d_str = str(d8) if d8 < 10 else f"0x{d8:x}"
-                    mem_txt = f"dword ptr [{rm_r} + {d_str}]"
-                    mem_key = "dword ptr [R + IMM]"
-                else:
-                    ad = 256 - d8
-                    d_str = str(ad) if ad < 10 else f"0x{ad:x}"
-                    mem_txt = f"dword ptr [{rm_r} - {d_str}]"
-                    mem_key = "dword ptr [R - IMM]"
-                if reg_is_dst:
-                    append(
-                        insn_cls(cur_va, 3, f"{mnem} {reg_r}, {mem_txt}", f"{mnem} R, {mem_key}")
-                    )
-                else:
-                    append(
-                        insn_cls(cur_va, 3, f"{mnem} {mem_txt}, {reg_r}", f"{mnem} {mem_key}, R")
-                    )
-                pos += 3
-                continue
+                    pos += 2
+                    continue
+                if rm == 4 and pos + 3 <= code_len and code[pos + 2] == 0x24:
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                3,
+                                f"{mnem} {reg_r}, dword ptr [esp]",
+                                f"{mnem} R, dword ptr [R]",
+                            )
+                        )
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                3,
+                                f"{mnem} dword ptr [esp], {reg_r}",
+                                f"{mnem} dword ptr [R], R",
+                            )
+                        )
+                    pos += 3
+                    continue
+                if rm == 5 and pos + 6 <= code_len:
+                    d32 = unpack_u32(code, pos + 2)[0]
+                    d_str = str(d32) if d32 < 10 else f"0x{d32:x}"
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                6,
+                                f"{mnem} {reg_r}, dword ptr [{d_str}]",
+                                f"{mnem} R, dword ptr [IMM]",
+                            )
+                        )
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                6,
+                                f"{mnem} dword ptr [{d_str}], {reg_r}",
+                                f"{mnem} dword ptr [IMM], R",
+                            )
+                        )
+                    pos += 6
+                    continue
+            elif mod == 1:
+                if rm != 4 and pos + 3 <= code_len:
+                    rm_r = reg32[rm]
+                    suf_txt, suf_key = disp8_suffix[code[pos + 2]]
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                3,
+                                f"{mnem} {reg_r}, dword ptr [{rm_r}{suf_txt}]",
+                                f"{mnem} R, dword ptr [R{suf_key}]",
+                            )
+                        )
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                3,
+                                f"{mnem} dword ptr [{rm_r}{suf_txt}], {reg_r}",
+                                f"{mnem} dword ptr [R{suf_key}], R",
+                            )
+                        )
+                    pos += 3
+                    continue
+                if rm == 4 and pos + 4 <= code_len and code[pos + 2] == 0x24:
+                    suf_txt, suf_key = disp8_suffix[code[pos + 3]]
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                4,
+                                f"{mnem} {reg_r}, dword ptr [esp{suf_txt}]",
+                                f"{mnem} R, dword ptr [R{suf_key}]",
+                            )
+                        )
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                4,
+                                f"{mnem} dword ptr [esp{suf_txt}], {reg_r}",
+                                f"{mnem} dword ptr [R{suf_key}], R",
+                            )
+                        )
+                    pos += 4
+                    continue
+            elif mod == 2:
+                if rm != 4 and pos + 6 <= code_len:
+                    rm_r = reg32[rm]
+                    sd32 = unpack_i32(code, pos + 2)[0]
+                    if sd32 == 0:
+                        suf_txt = ""
+                        suf_key = ""
+                    elif sd32 > 0:
+                        suf_txt = f" + {sd32 if sd32 < 10 else f'0x{sd32:x}'}"
+                        suf_key = " + IMM"
+                    else:
+                        ad = -sd32
+                        suf_txt = f" - {ad if ad < 10 else f'0x{ad:x}'}"
+                        suf_key = " - IMM"
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                6,
+                                f"{mnem} {reg_r}, dword ptr [{rm_r}{suf_txt}]",
+                                f"{mnem} R, dword ptr [R{suf_key}]",
+                            )
+                        )
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                6,
+                                f"{mnem} dword ptr [{rm_r}{suf_txt}], {reg_r}",
+                                f"{mnem} dword ptr [R{suf_key}], R",
+                            )
+                        )
+                    pos += 6
+                    continue
+                if rm == 4 and pos + 7 <= code_len and code[pos + 2] == 0x24:
+                    sd32 = unpack_i32(code, pos + 3)[0]
+                    if sd32 == 0:
+                        suf_txt = ""
+                        suf_key = ""
+                    elif sd32 > 0:
+                        suf_txt = f" + {sd32 if sd32 < 10 else f'0x{sd32:x}'}"
+                        suf_key = " + IMM"
+                    else:
+                        ad = -sd32
+                        suf_txt = f" - {ad if ad < 10 else f'0x{ad:x}'}"
+                        suf_key = " - IMM"
+                    if reg_is_dst:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                7,
+                                f"{mnem} {reg_r}, dword ptr [esp{suf_txt}]",
+                                f"{mnem} R, dword ptr [R{suf_key}]",
+                            )
+                        )
+                    else:
+                        append(
+                            insn_cls(
+                                cur_va,
+                                7,
+                                f"{mnem} dword ptr [esp{suf_txt}], {reg_r}",
+                                f"{mnem} dword ptr [R{suf_key}], R",
+                            )
+                        )
+                    pos += 7
+                    continue
+
+        # mov r32, imm32 (B8..BF)
+        if 0xB8 <= op0 <= 0xBF and pos + 5 <= code_len:
+            imm32 = unpack_u32(code, pos + 1)[0]
+            imm_txt = str(imm32) if imm32 < 10 else f"0x{imm32:x}"
+            append(insn_cls(cur_va, 5, f"mov {reg32[op0 - 0xB8]}, {imm_txt}", "mov R, IMM"))
+            pos += 5
+            continue
+
+        # push imm8 (6A) / push imm32 (68)
+        if op0 == 0x6A and pos + 2 <= code_len:
+            append(insn_cls(cur_va, 2, f"push {imm8_str[code[pos + 1]]}", "push IMM"))
+            pos += 2
+            continue
+        if op0 == 0x68 and pos + 5 <= code_len:
+            imm32 = unpack_u32(code, pos + 1)[0]
+            imm_txt = str(imm32) if imm32 < 10 else f"0x{imm32:x}"
+            append(insn_cls(cur_va, 5, f"push {imm_txt}", "push IMM"))
+            pos += 5
+            continue
 
         # 0x83 ALU reg, imm8 (mod == 3)
         if op0 == 0x83 and pos + 3 <= code_len:
@@ -318,13 +491,88 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
             if (modrm >> 6) == 3:
                 mnem = grp1_mnems[(modrm >> 3) & 7]
                 rm_r = reg32[modrm & 7]
-                imm = code[pos + 2]
-                if imm >= 0x80:
-                    imm -= 256
-                imm_txt = _fmt_cs_signed_imm8(imm)
-                append(insn_cls(cur_va, 3, f"{mnem} {rm_r}, {imm_txt}", f"{mnem} R, IMM"))
+                append(
+                    insn_cls(
+                        cur_va, 3, f"{mnem} {rm_r}, {imm8_str[code[pos + 2]]}", f"{mnem} R, IMM"
+                    )
+                )
                 pos += 3
                 continue
+
+        # 0x8D lea r32, [reg + disp8] / [esp + disp8]
+        if op0 == 0x8D and pos + 3 <= code_len:
+            modrm = code[pos + 1]
+            if (modrm >> 6) == 1:
+                reg_r = reg32[(modrm >> 3) & 7]
+                rm = modrm & 7
+                if rm != 4:
+                    suf_txt, suf_key = disp8_suffix[code[pos + 2]]
+                    append(
+                        insn_cls(
+                            cur_va,
+                            3,
+                            f"lea {reg_r}, [{reg32[rm]}{suf_txt}]",
+                            f"lea R, [R{suf_key}]",
+                        )
+                    )
+                    pos += 3
+                    continue
+                if pos + 4 <= code_len and code[pos + 2] == 0x24:
+                    suf_txt, suf_key = disp8_suffix[code[pos + 3]]
+                    append(
+                        insn_cls(
+                            cur_va,
+                            4,
+                            f"lea {reg_r}, [esp{suf_txt}]",
+                            f"lea R, [R{suf_key}]",
+                        )
+                    )
+                    pos += 4
+                    continue
+
+        # ret imm16 (C2)
+        if op0 == 0xC2 and pos + 3 <= code_len:
+            imm16 = unpack_u16(code, pos + 1)[0]
+            imm_txt = str(imm16) if imm16 < 10 else f"0x{imm16:x}"
+            append(insn_cls(cur_va, 3, f"ret {imm_txt}", "ret IMM"))
+            pos += 3
+            continue
+
+        # Common 0xFF forms: call [disp32], push [reg + d8], push [esp + d8]
+        if op0 == 0xFF and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            if modrm == 0x15 and pos + 6 <= code_len:
+                d32 = unpack_u32(code, pos + 2)[0]
+                d_str = str(d32) if d32 < 10 else f"0x{d32:x}"
+                append(insn_cls(cur_va, 6, f"call dword ptr [{d_str}]", "call dword ptr [IMM]"))
+                pos += 6
+                continue
+            if (modrm & 0xF8) == 0x70:
+                rm = modrm & 7
+                if rm != 4 and pos + 3 <= code_len:
+                    suf_txt, suf_key = disp8_suffix[code[pos + 2]]
+                    append(
+                        insn_cls(
+                            cur_va,
+                            3,
+                            f"push dword ptr [{reg32[rm]}{suf_txt}]",
+                            f"push dword ptr [R{suf_key}]",
+                        )
+                    )
+                    pos += 3
+                    continue
+                if rm == 4 and pos + 4 <= code_len and code[pos + 2] == 0x24:
+                    suf_txt, suf_key = disp8_suffix[code[pos + 3]]
+                    append(
+                        insn_cls(
+                            cur_va,
+                            4,
+                            f"push dword ptr [esp{suf_txt}]",
+                            f"push dword ptr [R{suf_key}]",
+                        )
+                    )
+                    pos += 4
+                    continue
 
         # Short branches (jcc rel8, jmp rel8)
         if pos + 2 <= code_len:
@@ -350,7 +598,7 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
 
         # Near call / jmp rel32
         if pos + 5 <= code_len and op0 in (0xE8, 0xE9):
-            rel32 = int.from_bytes(code[pos + 1 : pos + 5], "little", signed=True)
+            rel32 = unpack_i32(code, pos + 1)[0]
             target = (cur_va + 5 + rel32) & 0xFFFFFFFF
             t_str = str(target) if target < 10 else f"0x{target:x}"
             mnem = "call" if op0 == 0xE8 else "jmp"
@@ -362,7 +610,7 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
         if op0 == 0x0F and pos + 6 <= code_len:
             op1 = code[pos + 1]
             if 0x80 <= op1 <= 0x8F:
-                rel32 = int.from_bytes(code[pos + 2 : pos + 6], "little", signed=True)
+                rel32 = unpack_i32(code, pos + 2)[0]
                 target = (cur_va + 6 + rel32) & 0xFFFFFFFF
                 t_str = str(target) if target < 10 else f"0x{target:x}"
                 jm = jcc_mnems[op1 - 0x80]
@@ -384,6 +632,41 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     return out
 
 
+_DEFAULT_ARCH_MODE: tuple[int, int] | None = None
+
+
+def _resolve_normalizer(
+    cs_arch: int | str, cs_mode: int | str, *, via_full_capstone: bool = False
+) -> tuple[Any, bool]:
+    """Resolve Capstone handle and whether the x86-32 fast decoder applies."""
+    global _DEFAULT_ARCH_MODE
+    if _DEFAULT_ARCH_MODE is None:
+        _DEFAULT_ARCH_MODE = (resolve_capstone(DEFAULT_CS_ARCH), resolve_capstone(DEFAULT_CS_MODE))
+    arch = _DEFAULT_ARCH_MODE[0] if cs_arch == DEFAULT_CS_ARCH else resolve_capstone(cs_arch)
+    mode = _DEFAULT_ARCH_MODE[1] if cs_mode == DEFAULT_CS_MODE else resolve_capstone(cs_mode)
+    md = capstone_handle(arch, mode)
+    use_fast = not via_full_capstone and (arch, mode) == _DEFAULT_ARCH_MODE
+    return md, use_fast
+
+
+def _normalize_with_handle(code: bytes, va: int, md: Any, use_fast: bool) -> list[NormalizedInsn]:
+    if not code:
+        return []
+    if use_fast:
+        return _x86_32_normalized_instructions(code, va, md)
+    norm_ops = normalize_operands
+    insn_cls = NormalizedInsn
+    return [
+        insn_cls(
+            address,
+            size,
+            f"{mnemonic} {op_str}" if op_str else mnemonic,
+            f"{mnemonic} {norm_ops(op_str)}" if op_str else mnemonic,
+        )
+        for address, size, mnemonic, op_str in md.disasm_lite(code, va)
+    ]
+
+
 def normalized_instructions(
     code: bytes,
     va: int,
@@ -399,24 +682,8 @@ def normalized_instructions(
     """
     if not code:
         return []
-    arch = resolve_capstone(cs_arch)
-    mode = resolve_capstone(cs_mode)
-    md = capstone_handle(arch, mode)
-    if (
-        not _via_full_capstone
-        and arch == resolve_capstone(DEFAULT_CS_ARCH)
-        and mode == resolve_capstone(DEFAULT_CS_MODE)
-    ):
-        return _x86_32_normalized_instructions(code, va, md)
-    return [
-        NormalizedInsn(
-            va=address,
-            size=size,
-            text=f"{mnemonic} {op_str}" if op_str else mnemonic,
-            key=f"{mnemonic} {normalize_operands(op_str)}" if op_str else mnemonic,
-        )
-        for address, size, mnemonic, op_str in md.disasm_lite(code, va)
-    ]
+    md, use_fast = _resolve_normalizer(cs_arch, cs_mode, via_full_capstone=_via_full_capstone)
+    return _normalize_with_handle(code, va, md, use_fast)
 
 
 if __debug__:
@@ -438,11 +705,17 @@ if __debug__:
             bytes.fromhex("83e8ffc3"),  # sub eax, -1
             bytes.fromhex("8b4508c3"),  # mov eax, [ebp+8]
             bytes.fromhex("8b45f8c3"),  # mov eax, [ebp-8]
+            bytes.fromhex("8b442404894424fc"),  # mov [esp+4] / [esp-4]
+            bytes.fromhex("8b0424890424"),  # mov [esp]
+            bytes.fromhex("8b0510204000890509000000"),  # mov [disp32]
+            bytes.fromhex("8b85000100008b8424f0feffff"),  # mov [ebp+d32] / [esp-d32]
+            bytes.fromhex("8d45f08d442404"),  # lea [ebp-0x10] / [esp+4]
+            bytes.fromhex("6a006aff6810204000"),  # push imm8 / push imm32
+            bytes.fromhex("b801000000bfffffffffc20800cc"),  # mov r32,imm32 / ret 8 / int3
+            bytes.fromhex("ff1500204000ff7508ff7424fc"),  # call [disp32] / push [ebp/esp+d8]
             bytes.fromhex("8901c3"),  # mov [ecx], eax
             bytes.fromhex("85c0c3"),  # test eax, eax
             bytes.fromhex("01c1c3"),  # add ecx, eax
-            bytes.fromhex("b801000000c3"),  # mov eax, 1 (Capstone fallback)
-            bytes.fromhex("ff1500004000c3"),  # call [abs32] (Capstone fallback)
             b"\x90\x90\xc3",
         )
         for code in cases:
@@ -483,7 +756,7 @@ def find_common_runs(
             f"(cap {MAX_SUBMATCH_INSTRUCTIONS} per function): the match is quadratic, "
             "split the function or lower the scope"
         )
-    if not left or not right:
+    if not left or not right or len(left) < min_run or len(right) < min_run:
         return []
 
     matcher = difflib.SequenceMatcher(
@@ -529,26 +802,46 @@ def cluster_units(units: list[FunctionUnit], min_size: int = 2) -> list[Duplicat
     """
     if min_size < 2:
         raise ValueError(f"min_size must be at least 2, got {min_size}")
-    groups: dict[str, list[FunctionUnit]] = {}
+    # Bucket by instruction count first: a unit whose length is shared by fewer
+    # than ``min_size`` units can never form a cluster, avoiding string joins
+    # and SHA-256 digests on unique-length functions.
+    by_len: dict[int, list[FunctionUnit]] = {}
     for unit in units:
-        if not unit.instructions:
-            continue
-        groups.setdefault(_sequence_signature(unit.instructions), []).append(unit)
+        n_insns = len(unit.instructions)
+        if n_insns:
+            bucket = by_len.get(n_insns)
+            if bucket is None:
+                by_len[n_insns] = [unit]
+            else:
+                bucket.append(unit)
 
     clusters: list[DuplicateCluster] = []
-    for signature, members in groups.items():
-        if len(members) < min_size:
+    sha256 = hashlib.sha256
+    for n_insns, bucket in by_len.items():
+        if len(bucket) < min_size:
             continue
-        members.sort(key=lambda u: u.va)
-        clusters.append(
-            DuplicateCluster(
-                signature=signature,
-                members=[u.va for u in members],
-                size=len(members),
-                instruction_count=len(members[0].instructions),
-                names=[u.name for u in members],
+        by_payload: dict[str, list[FunctionUnit]] = {}
+        for unit in bucket:
+            payload = "\n".join(insn.key for insn in unit.instructions)
+            members = by_payload.get(payload)
+            if members is None:
+                by_payload[payload] = [unit]
+            else:
+                members.append(unit)
+        for payload, members in by_payload.items():
+            if len(members) < min_size:
+                continue
+            signature = sha256(payload.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
+            members.sort(key=lambda u: u.va)
+            clusters.append(
+                DuplicateCluster(
+                    signature=signature,
+                    members=[u.va for u in members],
+                    size=len(members),
+                    instruction_count=n_insns,
+                    names=[u.name for u in members],
+                )
             )
-        )
     clusters.sort(key=lambda c: (-c.size, c.members[0]))
     return clusters
 
@@ -598,14 +891,25 @@ def function_units(cfg: Any, vas: Any) -> dict[int, FunctionUnit | None]:
         from rebrew.formats.binary_loader import extract_bytes_many
 
         codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in rows])
-        for (va, size, name), code in zip(rows, codes, strict=True):
-            if code:
-                result[va] = FunctionUnit(
-                    va=va,
-                    size=size,
-                    name=name,
-                    instructions=normalized_instructions(code, va, cs_arch, cs_mode),
-                )
+        if normalized_instructions is _ORIG_NORMALIZED_INSTRUCTIONS:
+            md, use_fast = _resolve_normalizer(cs_arch, cs_mode)
+            for (va, size, name), code in zip(rows, codes, strict=True):
+                if code:
+                    result[va] = FunctionUnit(
+                        va=va,
+                        size=size,
+                        name=name,
+                        instructions=_normalize_with_handle(code, va, md, use_fast),
+                    )
+        else:
+            for (va, size, name), code in zip(rows, codes, strict=True):
+                if code:
+                    result[va] = FunctionUnit(
+                        va=va,
+                        size=size,
+                        name=name,
+                        instructions=normalized_instructions(code, va, cs_arch, cs_mode),
+                    )
     return result
 
 
@@ -683,16 +987,34 @@ def load_function_units(
     codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])
     units: list[FunctionUnit] = []
     unreadable = 0
-    for (va, size, name), code in zip(eligible, codes, strict=True):
-        if not code:
-            unreadable += 1
-            continue
-        units.append(
-            FunctionUnit(
-                va=va,
-                size=size,
-                name=name,
-                instructions=normalized_instructions(code, va, cs_arch, cs_mode),
+    if normalized_instructions is _ORIG_NORMALIZED_INSTRUCTIONS:
+        md, use_fast = _resolve_normalizer(cs_arch, cs_mode)
+        for (va, size, name), code in zip(eligible, codes, strict=True):
+            if not code:
+                unreadable += 1
+                continue
+            units.append(
+                FunctionUnit(
+                    va=va,
+                    size=size,
+                    name=name,
+                    instructions=_normalize_with_handle(code, va, md, use_fast),
+                )
             )
-        )
+    else:
+        for (va, size, name), code in zip(eligible, codes, strict=True):
+            if not code:
+                unreadable += 1
+                continue
+            units.append(
+                FunctionUnit(
+                    va=va,
+                    size=size,
+                    name=name,
+                    instructions=normalized_instructions(code, va, cs_arch, cs_mode),
+                )
+            )
     return units, skipped + unreadable
+
+
+_ORIG_NORMALIZED_INSTRUCTIONS = normalized_instructions

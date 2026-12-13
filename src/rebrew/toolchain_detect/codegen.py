@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import re
 import threading
-lazy import bisect
 lazy import sys
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
@@ -169,6 +168,14 @@ PROBE_SYMBOLS: dict[str, tuple[str, str]] = {
 }
 
 
+_CONST_HOIST_OPCODES: tuple[tuple[bytes, int], ...] = (
+    (b"\xbb", 3 << 3),  # ebx -> 89 /3
+    (b"\xbd", 5 << 3),  # ebp -> 89 /5
+    (b"\xbe", 6 << 3),  # esi -> 89 /6
+    (b"\xbf", 7 << 3),  # edi -> 89 /7
+)
+
+
 def count_const_hoists(text: bytes) -> int:
     """Count pre-6.0 constant-caching fingerprints in raw code bytes.
 
@@ -180,36 +187,29 @@ def count_const_hoists(text: bytes) -> int:
     The window + same-reg + small-immediate tests keep loop counters and
     address loads out of the count (Win32 pointers have non-zero high bytes).
     """
-    n = 0
-    reg_field = {0xBB: 3, 0xBD: 5, 0xBE: 6, 0xBF: 7}  # opcode -> 89 /r reg field
-    # ``bytes.find`` (C memmem) locates each opcode instead of a Python
-    # per-byte scan over the whole .text: candidate opcodes are sparse, so
-    # the hoist scan touches only their sites, not every byte.
-    store_sites: list[tuple[int, int]] = []
-    pos = text.find(b"\x89")
-    while pos >= 0:
-        # A trailing 0x89 has no ModRM byte; the per-byte scan stopped before it.
-        if pos + 1 < len(text):
-            rm = text[pos + 1]
-            if (rm >> 6) != 3:
-                store_sites.append((pos, (rm >> 3) & 7))
-        pos = text.find(b"\x89", pos + 1)
-    if not store_sites:
+    text_len = len(text)
+    if text_len < 7:
         return 0
-    site_pos = [p for p, _ in store_sites]
-    bisect_left = bisect.bisect_left
-    for opcode, reg in reg_field.items():
-        pos = text.find(bytes((opcode,)))
+    n = 0
+    find = text.find
+    max_pos = text_len - 5
+    max_store_end = text_len - 1
+    # Locate sparse small-immediate mov candidates via C memchr first, then
+    # scan for ``0x89`` only inside each candidate's 32-byte follow window.
+    # Avoids indexing every ``0x89`` byte in a multi-MB .text section.
+    for needle, reg_bits in _CONST_HOIST_OPCODES:
+        pos = find(needle, 0, max_pos)
         while pos >= 0:
-            # pos+4 < len(text) is the small-immediate test's in-range guard.
-            if pos + 5 < len(text) and text[pos + 3] == 0 and text[pos + 4] == 0:
-                lo = bisect_left(site_pos, pos + 5)
-                hi = bisect_left(site_pos, pos + 5 + 32)
-                for k in range(lo, hi):
-                    if store_sites[k][1] == reg:
+            if text[pos + 3] == 0 and text[pos + 4] == 0:
+                win_end = min(pos + 37, max_store_end)
+                s = find(b"\x89", pos + 5, win_end)
+                while s >= 0:
+                    rm = text[s + 1]
+                    if rm < 0xC0 and (rm & 0x38) == reg_bits:
                         n += 1
                         break
-            pos = text.find(bytes((opcode,)), pos + 1)
+                    s = find(b"\x89", s + 1, win_end)
+            pos = find(needle, pos + 1, max_pos)
     return n
 
 
@@ -273,6 +273,112 @@ O1_WRAPPERS: tuple[bytes, ...] = (
 OPT_MIN_SITES = 3
 
 
+def _merge_exclude_ranges(exclude: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Return sorted, disjoint ``(lo, hi)`` intervals for *exclude* (empty ranges dropped)."""
+    if not exclude:
+        return []
+    ordered = sorted((lo, hi) for lo, hi in exclude if lo <= hi)
+    if not ordered:
+        return []
+    merged: list[tuple[int, int]] = []
+    cur_lo, cur_hi = ordered[0]
+    for lo, hi in ordered[1:]:
+        if lo <= cur_hi + 1:
+            cur_hi = max(cur_hi, hi)
+        else:
+            merged.append((cur_lo, cur_hi))
+            cur_lo, cur_hi = lo, hi
+    merged.append((cur_lo, cur_hi))
+    return merged
+
+
+def _iter_masked_merged(
+    text: bytes, pattern: bytes, base_va: int, merged: list[tuple[int, int]]
+) -> Iterator[int]:
+    """Yield non-overlapping *pattern* hits outside sorted disjoint *merged* intervals."""
+    find = text.find
+    text_len = len(text)
+    step = max(1, len(pattern))
+    start = 0
+    if not merged:
+        while start <= text_len:
+            index = find(pattern, start)
+            if index < 0:
+                return
+            yield base_va + index
+            start = index + step
+        return
+
+    idx = 0
+    n_ranges = len(merged)
+    cur_lo, cur_hi = merged[0]
+    while start <= text_len:
+        index = find(pattern, start)
+        if index < 0:
+            return
+        va = base_va + index
+        while cur_hi < va:
+            idx += 1
+            if idx >= n_ranges:
+                yield va
+                start = index + step
+                while start <= text_len:
+                    index = find(pattern, start)
+                    if index < 0:
+                        return
+                    yield base_va + index
+                    start = index + step
+                return
+            cur_lo, cur_hi = merged[idx]
+        if va < cur_lo:
+            yield va
+        start = index + step
+
+
+def _count_masked_merged(
+    text: bytes, patterns: tuple[bytes, ...], base_va: int, merged: list[tuple[int, int]]
+) -> int:
+    """Count non-overlapping *patterns* hits outside sorted disjoint *merged* intervals."""
+    if not merged:
+        return sum(text.count(p) for p in patterns)
+    find = text.find
+    count = text.count
+    text_len = len(text)
+    n_ranges = len(merged)
+    first_lo, first_hi = merged[0]
+    total = 0
+    for pattern in patterns:
+        step = max(1, len(pattern))
+        start = 0
+        idx = 0
+        cur_lo, cur_hi = first_lo, first_hi
+        while start <= text_len:
+            index = find(pattern, start)
+            if index < 0:
+                break
+            va = base_va + index
+            if va > cur_hi:
+                while cur_hi < va:
+                    idx += 1
+                    if idx >= n_ranges:
+                        total += 1
+                        next_start = index + step
+                        if next_start <= text_len:
+                            total += count(pattern, next_start)
+                        break
+                    cur_lo, cur_hi = merged[idx]
+                else:
+                    if va < cur_lo:
+                        total += 1
+                    start = index + step
+                    continue
+                break
+            if va < cur_lo:
+                total += 1
+            start = index + step
+    return total
+
+
 def iter_masked(
     text: bytes, pattern: bytes, base_va: int, exclude: list[tuple[int, int]]
 ) -> Iterator[int]:
@@ -283,35 +389,17 @@ def iter_masked(
     pattern length (one byte for an empty pattern) so the yield count matches
     the ``bytes.count`` fast path when nothing is excluded.
     """
-    ordered = sorted(exclude)
-    starts = [lo for lo, _ in ordered]
-    pref: list[int] = []
-    best = -1
-    for _, hi in ordered:
-        best = max(best, hi)
-        pref.append(best)
-
-    def excluded(va: int) -> bool:
-        i = bisect.bisect_right(starts, va) - 1
-        return i >= 0 and pref[i] >= va
-
-    start = 0
-    step = max(1, len(pattern))
-    while start <= len(text):
-        index = text.find(pattern, start)
-        if index < 0:
-            return
-        va = base_va + index
-        if not excluded(va):
-            yield va
-        start = index + step
+    return _iter_masked_merged(text, pattern, base_va, _merge_exclude_ranges(exclude))
 
 
 def pattern_vas(
     text: bytes, base_va: int, patterns: tuple[bytes, ...], exclude: list[tuple[int, int]]
 ) -> list[int]:
     """VAs of non-overlapping *patterns* in *text* that fall outside *exclude*."""
-    return [va for pattern in patterns for va in iter_masked(text, pattern, base_va, exclude)]
+    merged = _merge_exclude_ranges(exclude)
+    return [
+        va for pattern in patterns for va in _iter_masked_merged(text, pattern, base_va, merged)
+    ]
 
 
 def opt_level_from_counts(o2: int, o1: int) -> str:
@@ -368,7 +456,7 @@ def count_masked(
     """
     if not exclude:
         return sum(text.count(p) for p in patterns)
-    return sum(1 for pattern in patterns for _ in iter_masked(text, pattern, base_va, exclude))
+    return _count_masked_merged(text, patterns, base_va, _merge_exclude_ranges(exclude))
 
 
 def count_codegen_signals(
@@ -387,8 +475,9 @@ def count_codegen_signals(
     s.x87_fp = sum(text.count(p) for p in X87_ESP_LOADS)
     s.fp_prologues = text.count(FP_PROLOGUE)
     s.mov_edi_edi = text.count(MOV_EDI_EDI)
-    s.pp_compares = count_masked(text, PP_COMPARES, base_va, exclude or [])
-    s.plain_compares = count_masked(text, PLAIN_COMPARES, base_va, exclude or [])
+    merged = _merge_exclude_ranges(exclude) if exclude else []
+    s.pp_compares = _count_masked_merged(text, PP_COMPARES, base_va, merged)
+    s.plain_compares = _count_masked_merged(text, PLAIN_COMPARES, base_va, merged)
     return s
 
 
@@ -473,7 +562,7 @@ def msvc_version_hint(version: str, profiles: tuple[str, ...] | None) -> str:
     build).  The version is CL's own version string, whose scheme is NOT the
     product-era number (cl 11.00 = VC 5.0, cl 17.00 = VC 11.0) — prefix the
     era name so "MSVC 11.00.0" never reads as VS2012 when it means VC 5.0."""
-    era = next((h for p, h in MSVC_VERSION_HINTS.items() if version.startswith(p)), "")
+    era = MSVC_VERSION_HINTS.get(version[:5], "")
     hint = f"{era} (cl {version})" if era else f"MSVC {version}"
     if profiles:
         hint += f": matches {', '.join(profiles)}"
@@ -483,6 +572,31 @@ def msvc_version_hint(version: str, profiles: tuple[str, ...] | None) -> str:
 # ---------------------------------------------------------------------------
 # Backend 2.5: PE metadata fingerprinting (Rich header, linker version, CRT)
 # ---------------------------------------------------------------------------
+
+_pe_meta_cfg: Any = None
+
+
+def _parse_pe_meta(lief_mod: Any, path_str: str) -> Any:
+    """Parse only PE headers, Rich header, and imports when ``lief.parse`` is unpatched."""
+    global _pe_meta_cfg
+    parse_fn = lief_mod.parse
+    # Tests monkeypatch ``rebrew.toolchain_detect.lief.parse`` with a Python callable;
+    # only bypass to ``lief.PE.parse`` with minimal ParserConfig on the real C++ binding.
+    if type(parse_fn).__name__ == "nb_func" and hasattr(lief_mod, "is_pe"):
+        if not lief_mod.is_pe(path_str):
+            return None
+        if _pe_meta_cfg is None:
+            cfg = lief_mod.PE.ParserConfig()
+            cfg.parse_imports = True
+            cfg.parse_exports = False
+            cfg.parse_reloc = False
+            cfg.parse_rsrc = False
+            cfg.parse_signature = False
+            cfg.parse_exceptions = False
+            cfg.parse_arm64x_binary = False
+            _pe_meta_cfg = cfg
+        return lief_mod.PE.parse(path_str, _pe_meta_cfg)
+    return parse_fn(path_str)
 
 
 def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
@@ -506,7 +620,7 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
     else:
         import lief as lief_mod
     try:
-        pe = lief_mod.parse(str(path))
+        pe = _parse_pe_meta(lief_mod, str(path))
     except Exception:
         logger.debug("LIEF parse failed for %s", path, exc_info=True)
         return None

@@ -195,60 +195,92 @@ def _first_fault_merge(
     Returns ``(fault, True)`` when both streams stayed unique-ascending, or
     ``(None, False)`` when a duplicate/descending offset forces the maps path.
     """
-
     i = j = 0
     n_ref = len(ref_insns)
     n_obj = len(obj_insns)
     prev_ref = prev_obj = -1
-    while i < n_ref or j < n_obj:
-        if i < n_ref and (j >= n_obj or ref_insns[i][0] < obj_insns[j][0]):
-            off, raw, mnemonic, op = ref_insns[i]
-            if off <= prev_ref:
+    has_relocs = bool(relocated)
+    while i < n_ref and j < n_obj:
+        r_item = ref_insns[i]
+        o_item = obj_insns[j]
+        roff = r_item[0]
+        ooff = o_item[0]
+        if roff == ooff:
+            if roff <= prev_ref or ooff <= prev_obj:
+                return None, False
+            prev_ref = roff
+            prev_obj = ooff
+            rraw = r_item[1]
+            oraw = o_item[1]
+            if r_item[2] != o_item[2] or (
+                rraw != oraw
+                and (
+                    not has_relocs
+                    or _unrelocated_key(roff, rraw, relocated)
+                    != _unrelocated_key(roff, oraw, relocated)
+                )
+            ):
+                return (
+                    {
+                        "ref_off": roff,
+                        "obj_off": roff,
+                        "reference": _insn_row(rraw, r_item[2], r_item[3]),
+                        "object": _insn_row(oraw, o_item[2], o_item[3]),
+                    },
+                    True,
+                )
+            i += 1
+            j += 1
+        elif roff < ooff:
+            if roff <= prev_ref:
                 return None, False
             return (
                 {
-                    "ref_off": off,
+                    "ref_off": roff,
                     "obj_off": None,
-                    "reference": _insn_row(raw, mnemonic, op),
+                    "reference": _insn_row(r_item[1], r_item[2], r_item[3]),
                     "object": None,
                 },
                 True,
             )
-        if j < n_obj and (i >= n_ref or obj_insns[j][0] < ref_insns[i][0]):
-            off, raw, mnemonic, op = obj_insns[j]
-            if off <= prev_obj:
+        else:
+            if ooff <= prev_obj:
                 return None, False
             return (
                 {
                     "ref_off": None,
-                    "obj_off": off,
+                    "obj_off": ooff,
                     "reference": None,
-                    "object": _insn_row(raw, mnemonic, op),
+                    "object": _insn_row(o_item[1], o_item[2], o_item[3]),
                 },
                 True,
             )
+    if i < n_ref:
         roff, rraw, rm, rop = ref_insns[i]
-        ooff, oraw, om, oop = obj_insns[j]
-        if roff <= prev_ref or ooff <= prev_obj:
+        if roff <= prev_ref:
             return None, False
-        prev_ref = roff
-        prev_obj = ooff
-        fault = rm != om or (
-            rraw != oraw
-            and _unrelocated_key(roff, rraw, relocated) != _unrelocated_key(roff, oraw, relocated)
+        return (
+            {
+                "ref_off": roff,
+                "obj_off": None,
+                "reference": _insn_row(rraw, rm, rop),
+                "object": None,
+            },
+            True,
         )
-        if fault:
-            return (
-                {
-                    "ref_off": roff,
-                    "obj_off": roff,
-                    "reference": _insn_row(rraw, rm, rop),
-                    "object": _insn_row(oraw, om, oop),
-                },
-                True,
-            )
-        i += 1
-        j += 1
+    if j < n_obj:
+        ooff, oraw, om, oop = obj_insns[j]
+        if ooff <= prev_obj:
+            return None, False
+        return (
+            {
+                "ref_off": None,
+                "obj_off": ooff,
+                "reference": None,
+                "object": _insn_row(oraw, om, oop),
+            },
+            True,
+        )
     return None, True
 
 
@@ -386,17 +418,8 @@ def trace_gaps(
 
 
 _MAYBE_BRANCH_PREFIXES: tuple[str, ...] = ("j", "call", "loop", "b", "bl", "cb", "tb")
-
-
-def _mask_reloc_bytes(raw: bytes, off: int, size: int, relocated: set[int]) -> bytes:
-    """Zero any byte in *raw* whose offset ``off + k`` lies in *relocated*."""
-    out: bytearray | None = None
-    for k in range(size):
-        if off + k in relocated:
-            if out is None:
-                out = bytearray(raw)
-            out[k] = 0
-    return bytes(out) if out is not None else raw
+_BRANCH_FIRST_CHARS: frozenset[str] = frozenset("jclbt")
+_ZERO_PAD: tuple[bytes, ...] = tuple(b"\x00" * n for n in range(16))
 
 
 def _key_seq(
@@ -409,30 +432,43 @@ def _key_seq(
     has_relocs = bool(relocated)
 
     if hasattr(md, "disasm_lite"):
+        # Pre-mask relocated byte offsets once instead of probing ``relocated``
+        # per byte of every decoded instruction.
+        if has_relocs:
+            buf = bytearray(code)
+            code_len = len(buf)
+            for r in relocated:
+                if 0 <= r < code_len:
+                    buf[r] = 0
+            masked = bytes(buf)
+        else:
+            masked = code
         is_x86 = getattr(md, "arch", None) == 3  # capstone.CS_ARCH_X86 == 3
+        first_chars = _BRANCH_FIRST_CHARS
+        prefixes = _MAYBE_BRANCH_PREFIXES
+        zero_pad = _ZERO_PAD
         for address, size, mnemonic, op_str in md.disasm_lite(code, va):
             off = address - va
-            raw = code[off : off + size]
-            if not mnemonic.startswith(_MAYBE_BRANCH_PREFIXES) and mnemonic not in _BRANCHES:
-                key = _mask_reloc_bytes(raw, off, size, relocated) if has_relocs else raw
-                append((off, key, mnemonic, op_str))
+            if not mnemonic or mnemonic[0] not in first_chars or not mnemonic.startswith(prefixes):
+                append((off, masked[off : off + size], mnemonic, op_str))
                 continue
             if is_x86:
-                op0 = raw[0]
+                op0 = code[off]
                 if (op0 in (0xE8, 0xE9) and size == 5) or (
                     (op0 == 0xEB or 0x70 <= op0 <= 0x7F) and size == 2
                 ):
-                    key = raw[:1] + b"\x00" * (size - 1)
-                    if has_relocs and off in relocated:
-                        key = b"\x00" * size
-                    append((off, key, mnemonic, op_str))
+                    append((off, masked[off : off + 1] + zero_pad[size - 1], mnemonic, op_str))
                     continue
-                if op0 == 0x0F and size == 6 and 0x80 <= raw[1] <= 0x8F:
-                    key = raw[:2] + b"\x00\x00\x00\x00"
-                    if has_relocs:
-                        key = _mask_reloc_bytes(key, off, size, relocated)
-                    append((off, key, mnemonic, op_str))
+                if op0 == 0x0F and size == 6 and 0x80 <= code[off + 1] <= 0x8F:
+                    append((off, masked[off : off + 2] + b"\x00\x00\x00\x00", mnemonic, op_str))
                     continue
+                if op0 == 0xFF and mnemonic in ("call", "jmp") and size <= 15:
+                    append((off, masked[off : off + 1] + zero_pad[size - 1], mnemonic, op_str))
+                    continue
+                if mnemonic[0] in ("b", "t") or mnemonic.startswith("cb"):
+                    append((off, masked[off : off + size], mnemonic, op_str))
+                    continue
+            raw = code[off : off + size]
             insn = next(md.disasm(raw, address, count=1), None)
             if insn is not None:
                 inside: Collection[int] = (
