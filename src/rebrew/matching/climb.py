@@ -58,6 +58,11 @@ lazy from rebrew.compare.coff_reloc import build_name_to_va
 lazy from rebrew.compiler.compile import CompareResult, compile_and_compare, matched_byte_count
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.metadata.bindings import read_source_bindings
@@ -672,7 +677,12 @@ def main(
     try:
         if not dry_run:
             previous_handlers = _install_restore_handler(path, original, encoding)
-        with backup as backup_path:
+        with (
+            backup as backup_path,
+            batch_image_admission(),
+            warm_session_scope(workers=1),
+            include_cache_scope(),
+        ):
             if backup_path is not None:
                 console.print(f"  [dim]pre-run copy: {untrusted_ident(backup_path)}[/dim]")
             baseline, baseline_obj = scorer(

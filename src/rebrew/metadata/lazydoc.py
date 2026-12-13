@@ -34,6 +34,7 @@ LAZY_MIN_CHARS = 256 * 1024
 # `[name]` after one is comment text, not a header.
 _LINE_BREAKS = "\n\r"
 _HEADER_BODY = re.compile(r"\[\[?([^" + _LINE_BREAKS + "]*)")
+_BARE_KEY_MATCH = re.compile(r"[A-Za-z0-9_-]+\Z").match
 
 #: A document split at its top-level records: preamble text, preamble values and
 #: ``(key, record text, value)`` per record, in document order.
@@ -297,13 +298,17 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
         return None
     preamble = ""
     chunks: list[_Chunk] = []
+    chunks_append = chunks.append
     key = ""
     key_len = 0
     key_is_bare = False
+    key_quoted = ""
+    key_quoted_len = 0
     start = 0
     seen: set[str] = set()
+    seen_add = seen.add
     line_breaks = _LINE_BREAKS
-    bare_chars = BARE_TOML_KEY_CHARS
+    bare_match = _BARE_KEY_MATCH
     for header in _HEADER_BODY.finditer(text):
         line = header.start()
         if line:
@@ -316,6 +321,13 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
                 if line and text[line - 1] not in line_breaks:
                     continue
         body = header[1]
+        if (
+            key_quoted
+            and body.startswith(key_quoted)
+            and len(body) > key_quoted_len
+            and body[key_quoted_len] in ".]"
+        ):
+            continue
         if key_is_bare and body.startswith(key) and len(body) > key_len and body[key_len] in ".]":
             continue
         first = _first_key(body)
@@ -325,17 +337,23 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
             continue
         if first in seen:
             return None
-        seen.add(first)
+        seen_add(first)
         if key:
-            chunks.append(_Chunk(text[start:line], key))
+            chunks_append(_Chunk(text[start:line], key))
         else:
             preamble = text[start:line]
         key = first
         key_len = len(first)
-        key_is_bare = bool(key_len) and all(c in bare_chars for c in first)
+        key_is_bare = bool(key_len) and bare_match(first) is not None
+        if not key_is_bare and '"' not in first and "\\" not in first:
+            key_quoted = f'"{first}"'
+            key_quoted_len = key_len + 2
+        else:
+            key_quoted = ""
+            key_quoted_len = 0
         start = line
     if key:
-        chunks.append(_Chunk(text[start:], key))
+        chunks_append(_Chunk(text[start:], key))
     else:
         preamble = text[start:]
     return preamble, chunks
@@ -423,7 +441,8 @@ def _records(preamble: str, chunks: list[_Chunk]) -> Split | None:
     except tomllib.TOMLDecodeError:
         return None
     with _RECORDS_LOCK:
-        known = [_RECORDS.get(chunk.raw) for chunk in chunks]
+        records_get = _RECORDS.get
+        known = [records_get(chunk.raw) for chunk in chunks]
     records: list[tuple[str, str, Any]] = []
     parsed: list[tuple[str, Any]] = []
     for chunk, record in zip(chunks, known, strict=True):
@@ -494,7 +513,7 @@ def parse_roundtrip(
         plain = dict(head)
         plain.update((key, value) for key, _raw, value in records)
         lazy = LazyDocument(preamble, [_Chunk(raw, key) for key, raw, _value in records], plain)
-        if list(lazy) == list(plain):
+        if list(lazy._preamble) == list(head):
             if validate is not None:
                 validate(plain)
             # Typed as dict; writers use only mapping operations, which

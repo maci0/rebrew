@@ -140,17 +140,24 @@ def _sort_posix_strs(paths: list[str]) -> list[str]:
 def _scan_file_strs(directory: Path | str) -> list[str]:
     """Raw unsorted non-symlink file path strings under *directory*."""
     files: list[str] = []
+    append = files.append
     stack: list[str] = [os.fspath(Path(directory))]
+    stack_append = stack.append
+    stack_pop = stack.pop
     excluded = _EXCLUDE_DIRS_FOLDED
+    scandir = os.scandir
     while stack:
-        current = stack.pop()
+        current = stack_pop()
         try:
-            with os.scandir(current) as entries:
+            with scandir(current) as entries:
                 for entry in entries:
                     try:
+                        if entry.is_file(follow_symlinks=False):
+                            append(entry.path)
+                            continue
                         if entry.is_dir(follow_symlinks=False):
                             if entry.name.casefold() not in excluded:
-                                stack.append(entry.path)
+                                stack_append(entry.path)
                             continue
                         if entry.is_symlink():
                             # Symlinked files are out of scope; a symlinked
@@ -167,9 +174,63 @@ def _scan_file_strs(directory: Path | str) -> list[str]:
                             exc,
                         )
                         continue
-                    files.append(entry.path)
+                    append(entry.path)
         except OSError as exc:
             logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+    return files
+
+
+def _scan_file_strs_posix_sorted(directory: Path | str) -> list[str]:
+    """POSIX non-symlink file path strings under *directory* in exact ``Path.parts`` order.
+
+    Pre-order DFS sorting each directory's basenames once produces identical
+    ``Path.parts`` order without building full-path ``replace("/", "\\x00")``
+    sort keys across thousands of files.
+    """
+    files: list[str] = []
+    append = files.append
+    excluded = _EXCLUDE_DIRS_FOLDED
+    scandir = os.scandir
+
+    def _walk(current: str) -> None:
+        items: list[tuple[str, bool, str]] = []
+        items_append = items.append
+        try:
+            with scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            items_append((entry.name, False, entry.path))
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            name = entry.name
+                            if name.casefold() not in excluded:
+                                items_append((name, True, entry.path))
+                            continue
+                        if entry.is_symlink():
+                            if entry.is_dir():
+                                logger.warning("skipping symlinked source directory %s", entry.path)
+                            continue
+                    except OSError as exc:
+                        logger.warning(
+                            "skipping unreadable source directory %s: %s",
+                            exc.filename or entry.path,
+                            exc,
+                        )
+                        continue
+                    items_append((entry.name, False, entry.path))
+        except OSError as exc:
+            logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+            return
+        if len(items) > 1:
+            items.sort()
+        for _name, is_dir, entry_path in items:
+            if is_dir:
+                _walk(entry_path)
+            else:
+                append(entry_path)
+
+    _walk(os.fspath(Path(directory)))
     return files
 
 
@@ -197,6 +258,8 @@ def _component_order(path: str) -> str:
 
 def scan_file_strs(directory: Path | str) -> list[str]:
     """Every non-symlink file path string under *directory*, sorted in ``Path`` order."""
+    if os.name == "posix":
+        return _scan_file_strs_posix_sorted(directory)
     return sort_path_strs(_scan_file_strs(directory))
 
 
@@ -223,10 +286,10 @@ def scan_files(directory: Path | str) -> list[Path]:
     flag from the same ``getdents`` batch, so the per-file syscall is gone
     and one directory costs one read instead of one per entry.
     """
-    files = _scan_file_strs(directory)
     if os.name == "posix":
-        return [Path(s) for s in _sort_posix_strs(files)]
-    return sorted(Path(s) for s in files)
+        concrete = type(Path())
+        return list(map(concrete, _scan_file_strs_posix_sorted(directory)))
+    return sorted(Path(s) for s in _scan_file_strs(directory))
 
 
 def _resolve_dir_and_cfg(

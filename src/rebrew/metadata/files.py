@@ -408,6 +408,11 @@ def _parsed_member(
             "metadata member %s unreadable (%s); treating as unreadable in cache key", path, exc
         )
         raw = None
+    if not clone:
+        with _PARSED_MEMBERS.lock:
+            has_entries = bool(_PARSED_MEMBERS._cache)
+        if not has_entries:
+            return _load_member(path, raw)
     content = hashlib.blake2b(raw, digest_size=16).hexdigest() if raw is not None else "unreadable"
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
