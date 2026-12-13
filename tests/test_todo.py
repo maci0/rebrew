@@ -2560,7 +2560,9 @@ class TestTodoCli:
         import rebrew.status
 
         monkeypatch.setattr(
-            rebrew.status, "load_verify_statuses", lambda _cfg: {0x2000: "NEAR_MATCHING"}
+            rebrew.status,
+            "load_verify_statuses",
+            lambda _cfg, raw=None: {0x2000: "NEAR_MATCHING"},
         )
         result = self._invoke(
             tmp_path,

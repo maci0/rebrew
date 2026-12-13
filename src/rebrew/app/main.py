@@ -2231,7 +2231,11 @@ def _fast_todo_json(
         metadata=function_entries,
     )
     status_collect = _import_mod("rebrew.status.collect")
-    verify_statuses = status_collect.load_verify_statuses(cfg)
+    # One validated cache read serves the overlay here and collect_status
+    # below; loading twice re-hashed the whole cache file and re-walked
+    # every entry.
+    verify_raw = status_collect.load_cache_raw(cfg)
+    verify_statuses = status_collect.load_verify_statuses(cfg, raw=verify_raw)
     effective_status = status_collect.effective_status
     canonical_status = _load_cmd_main("rebrew.metadata.functions", "canonical_status")
     non_target_markers = todo_mod.NON_TARGET_MARKERS
@@ -2257,7 +2261,9 @@ def _fast_todo_json(
     binary = Path(getattr(cfg, "target_binary", "") or "")
     if binary.is_file():
         try:
-            progress = status_collect.collect_status(cfg, tree=tree, data=loaded)
+            progress = status_collect.collect_status(
+                cfg, tree=tree, data=loaded, verify_raw=verify_raw
+            )
         except OSError, ValueError, KeyError:
             progress = None
         else:

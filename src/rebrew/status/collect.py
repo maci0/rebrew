@@ -827,13 +827,14 @@ def load_verify_info(
     )
 
 
-def load_verify_statuses(cfg: ProjectConfig) -> dict[int, str]:
+def load_verify_statuses(cfg: ProjectConfig, raw: dict[str, Any] | None = None) -> dict[int, str]:
     """Load per-VA verify statuses from the verify cache.
 
     Returns a dict mapping VA -> verify status (e.g. "EXACT", "NEAR_MATCHING",
-    "COMPILE_ERROR").  Used to override optimistic source statuses.
+    "COMPILE_ERROR").  Used to override optimistic source statuses. *raw* is
+    the already-validated document when the caller has one.
     """
-    details = load_verify_details(cfg)
+    details = load_verify_details(cfg, raw=raw)
     return {va: status for va, (status, _effective) in details.items()}
 
 
@@ -1567,6 +1568,11 @@ def _trusted_status_map(
     return out
 
 
+#: Sentinel for "caller did not supply the validated verify-cache document".
+#: ``None`` is a supplied value (no cache), so it cannot mark omission.
+_VERIFY_CACHE_UNSET: Any = object()
+
+
 def collect_status(
     cfg: ProjectConfig,
     *,
@@ -1576,6 +1582,7 @@ def collect_status(
     trusted: Any = None,
     bound_inventory: list[dict[str, Any]] | None = None,
     source_bindings: Any = None,
+    verify_raw: Any = _VERIFY_CACHE_UNSET,
 ) -> StatusReport:
     """Collect all project health data into a StatusReport.
 
@@ -1596,6 +1603,11 @@ def collect_status(
     *bound_inventory* is the retained inventory (``trusted_function_list``) a
     caller has already bound *trusted* against for this config and *tree*
     (``trusted.bind``); the source scan and the bind are not repeated.
+
+    *verify_raw* is the already-validated verify-cache document
+    (:func:`load_cache_raw` result, ``None`` when absent) a caller that also
+    needs the per-VA statuses (``todo`` does) has loaded; passing it skips the
+    second whole-file hash and entries walk this function would otherwise pay.
     """
     from rebrew.naming import load_data
     from rebrew.source.discovery import iter_source_strs, scan_file_strs
@@ -1695,7 +1707,12 @@ def collect_status(
     # metadata PROVEN/SKIP; metadata STUB wins over cached STUB/SIZE_MISMATCH/
     # MISSING_SIZE placeholders (effective_status). One validated read serves
     # per-VA details and the summary, since each load deep-copies the document.
-    cache_raw = load_cache_raw(cfg) if trusted is None else None
+    if trusted is not None:
+        cache_raw = None
+    elif verify_raw is _VERIFY_CACHE_UNSET:
+        cache_raw = load_cache_raw(cfg)
+    else:
+        cache_raw = verify_raw
     # One entries walk yields both the per-VA details and the summary counts:
     # load_verify_details and load_verify_info each re-walked every entry
     # (VA parse + status check), so collect_status paid the pass twice.

@@ -138,9 +138,18 @@ def main(
     # Overlay verify cache on annotation statuses (same logic + target guard
     # as rebrew.status.collect. A different target's cache must not leak into this
     # project's coverage stats).
-    from rebrew.status import collect_status, effective_status, load_verify_statuses
+    from rebrew.status import (
+        collect_status,
+        effective_status,
+        load_cache_raw,
+        load_verify_statuses,
+    )
 
-    verify_statuses = load_verify_statuses(cfg)
+    # One validated cache read serves the per-VA overlay here and the
+    # collect_status pass below; loading twice re-hashed the whole cache
+    # file and re-walked every entry.
+    verify_raw = load_cache_raw(cfg)
+    verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
 
     from rebrew.metadata.functions import canonical_status
 
@@ -172,7 +181,7 @@ def main(
     binary = Path(getattr(cfg, "target_binary", "") or "")
     if binary.is_file():
         try:
-            progress = collect_status(cfg, tree=tree, data=loaded)
+            progress = collect_status(cfg, tree=tree, data=loaded, verify_raw=verify_raw)
         except OSError, ValueError, KeyError:
             progress = None
         else:
