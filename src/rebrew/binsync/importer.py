@@ -1257,13 +1257,21 @@ def import_state(
                     skipped += 1
 
     # Per-instruction comments live only in the lossless metadata comments store.
+    # Collect every VA whose comments drop out, then filter once: rebuilding
+    # the dict per VA copied all remaining comments each time (O(F x C)).
     incoming_function_keys = keys_by_va(incoming_sync, "function")
-    for va, entry in funcs_by_va.items():
-        original = incoming_sync.get(incoming_function_keys.get(va, ""), {})
-        if "comments" in original and "comments" not in entry:
-            comments_by_addr = {
-                a: c for a, c in comments_by_addr.items() if c.get("func_addr") != va
-            }
+    dropped_comment_vas = {
+        va
+        for va, entry in funcs_by_va.items()
+        if "comments" in incoming_sync.get(incoming_function_keys.get(va, ""), {})
+        and "comments" not in entry
+    }
+    if dropped_comment_vas:
+        comments_by_addr = {
+            a: c
+            for a, c in comments_by_addr.items()
+            if c.get("func_addr") not in dropped_comment_vas
+        }
     comments_by_func = _route_comments(comments_by_addr, local_by_va, module)
     local_function_keys = keys_by_va(before_sync, "function")
     for owner_va in sorted(comments_by_func):
