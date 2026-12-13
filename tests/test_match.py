@@ -3414,6 +3414,50 @@ class TestFlagSweepDeadline:
         ):
             assert "clock" in inspect.signature(fn).parameters, fn.__qualname__
 
+    def test_cli_forwards_replay_seams_to_batch_and_single_ga(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """The CLI driver must forward *clock*/*now* to every search path.
+
+        ``execute_search`` is the one entry point both modes share; a seam
+        dropped at the batch partial (or absent from the signature, so a
+        caller cannot pass it) forces the batch onto the real clocks, and
+        the same seed then stops at a different generation and stamps a
+        different run log than its replay.
+        """
+        from datetime import UTC, datetime
+
+        from rebrew.matching import cli as match_mod
+
+        def clock() -> float:
+            return 0.0
+
+        def now() -> datetime:
+            return datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+        seen: dict[str, Any] = {}
+        monkeypatch.setattr(match_mod, "run_all", lambda **kw: (seen.update(kw), (0, 0))[1])
+        fake_cfg = SimpleNamespace(default_jobs=1, target_name="T", all_targets=[])
+        monkeypatch.setattr(match_mod, "require_config", lambda **k: fake_cfg)
+        match_mod.execute_search(
+            all_mode=True, clock=clock, now=now, json_output=True, dry_run=True
+        )
+        assert seen["clock"] is clock
+        assert seen["now"] is now
+
+        seed_c = tmp_path / "seed.c"
+        seed_c.write_text("int f(void) { return 1; }\n", encoding="utf-8")
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        params = SimpleNamespace(
+            seed_c=seed_c, seed_src="int f(void) { return 1; }", cfg=SimpleNamespace()
+        )
+        monkeypatch.setattr(match_mod, "resolve_arg_params", lambda *a, **k: params)
+        single: dict[str, Any] = {}
+        monkeypatch.setattr(match_mod, "run_single_ga", lambda *a, **kw: single.update(kw))
+        match_mod.execute_search(seed_c=str(seed_c), clock=clock, now=now, json_output=True)
+        assert single["clock"] is clock
+        assert single["now"] is now
+
     def test_threaded_sweep_runs_every_combo_once_like_serial(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

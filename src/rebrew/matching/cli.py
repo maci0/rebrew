@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 lazy import functools
 lazy from collections.abc import Callable
+lazy from datetime import datetime
 lazy from pathlib import Path
 lazy from typing import Any, Literal
 
@@ -200,16 +201,18 @@ def execute_search(
     target: str | None = None,
     count_only: bool = False,
     clock: Callable[[], float] | None = None,
+    now: Callable[[], datetime] | None = None,
 ) -> None:
     """Search source mutations, compiler flags, and toolchains for byte matches.
 
     *count_only* (a single-function GA, flag or toolchain search) prints how many
     compiles the search would make, a ceiling, and compiles nothing.
 
-    *clock* is not a CLI option: the single-function replay seam. An injected
+    *clock* and *now* are not CLI options: the replay seams. An injected
     virtual clock bounds ``--mutation-focus auto``'s live classification and
-    every sweep/GA compile by virtual time (see ``run_single_ga``), so one
-    seed replays byte-for-byte; the default is the real monotonic clock.
+    every sweep/GA compile by virtual time, and *now* stamps persisted
+    instants, so one seed replays byte-for-byte in single and batch mode;
+    the defaults are the real monotonic and wall clocks.
     """
     if option_default(watch, False) and option_default(json_output, False):
         error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
@@ -328,6 +331,8 @@ def execute_search(
         resume=resume,
         mutation_weights=batch_mutation_weights,
         collect_pairs=collect_pairs,
+        clock=clock,
+        now=now,
     )
 
     if all_mode:
@@ -584,6 +589,7 @@ def execute_search(
         mutation_weights=mutation_weights,
         link=link,
         clock=clock,
+        now=now,
     )
 
 
