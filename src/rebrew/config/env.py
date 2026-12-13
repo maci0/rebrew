@@ -1041,28 +1041,19 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
 
         return _parse
 
-    def _decompme_api(raw: str) -> None:
-        validate_http_url(raw, DECOMPME_API_ENV)
+    def _url_parser(name: str) -> Callable[[str], None]:
+        def _parse(raw: str) -> None:
+            validate_http_url(raw, name)
 
-    def _otlp_endpoint(raw: str) -> None:
-        validate_http_url(raw, OTLP_ENDPOINT_ENV)
-
-    def _recompile_url(raw: str) -> None:
-        validate_http_url(raw, "REBREW_RECOMPILE_URL")
-
-    def _llm_endpoint(raw: str) -> None:
-        validate_http_url(raw, "REBREW_LLM_ENDPOINT")
+        return _parse
 
     def _llm_model(raw: str) -> None:
         if raw.strip():
             validate_llm_model(raw.strip())
 
-    def _ghidra_endpoint(raw: str) -> None:
-        validate_http_url(raw, GHIDRA_MCP_ENDPOINT_ENV)
-
     return (
         (ALLOW_PRIVATE_DOWNLOAD_ENV, _bool_parser(ALLOW_PRIVATE_DOWNLOAD_ENV, default=False)),
-        (GHIDRA_MCP_ENDPOINT_ENV, _ghidra_endpoint),
+        (GHIDRA_MCP_ENDPOINT_ENV, _url_parser(GHIDRA_MCP_ENDPOINT_ENV)),
         (STRICT_REPLIES_ENV, _bool_parser(STRICT_REPLIES_ENV, default=False)),
         (
             "REBREW_WORKER_ADDRESS_COMMENTS",
@@ -1094,11 +1085,11 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
             "REBREW_SKIPPED_RECORDS_FILE",
             partial(check_env_absolute_path, name="REBREW_SKIPPED_RECORDS_FILE"),
         ),
-        (OTLP_ENDPOINT_ENV, _otlp_endpoint),
+        (OTLP_ENDPOINT_ENV, _url_parser(OTLP_ENDPOINT_ENV)),
         (OTLP_ALLOW_HTTP_ENV, _bool_parser(OTLP_ALLOW_HTTP_ENV, default=False)),
         ("REBREW_CONTAINER_RUNTIME", container_runtime),
         ("REBREW_OCI_RUNTIME", container_oci_runtime),
-        (DECOMPME_API_ENV, _decompme_api),
+        (DECOMPME_API_ENV, _url_parser(DECOMPME_API_ENV)),
         (REBREW_FLIRT_SIGS_DIR_ENV, partial(check_env_dir, REBREW_FLIRT_SIGS_DIR_ENV)),
         (KUNA_SPECS_ENV, partial(check_env_dir, KUNA_SPECS_ENV)),
         (
@@ -1123,8 +1114,8 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_TOOLCHAIN", check_env_toolchain_pin),
         ("REBREW_WINE_HEADLESS", _bool_parser("REBREW_WINE_HEADLESS", default=True)),
         (XVFB_DISPLAY_ENV, check_env_display),
-        ("REBREW_RECOMPILE_URL", _recompile_url),
-        ("REBREW_LLM_ENDPOINT", _llm_endpoint),
+        ("REBREW_RECOMPILE_URL", _url_parser("REBREW_RECOMPILE_URL")),
+        ("REBREW_LLM_ENDPOINT", _url_parser("REBREW_LLM_ENDPOINT")),
         ("REBREW_LLM_MODEL", _llm_model),
         ("REBREW_LLM_MAX_REQUESTS", llm_max_requests),
         ("REBREW_LLM_MAX_TOKENS", llm_max_tokens),

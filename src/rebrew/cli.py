@@ -1982,9 +1982,6 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                     value_options |= param_spellings
             eager = {"--help", "-h"}
 
-            def _is_eager(following: str) -> bool:
-                return following in eager
-
             tokens = iter(enumerate(argv))
             for index, token in tokens:
                 if token == "--":  # ruff: ignore[hardcoded-password-string] -- argv terminator, not a credential
@@ -1992,7 +1989,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 if token in value_options:
                     if token in target_option.opts:
                         following = argv[index + 1] if index + 1 < len(argv) else None
-                        if following is not None and _is_eager(following):
+                        if following is not None and following in eager:
                             return None
                         if following is not None and (
                             following == "--"
