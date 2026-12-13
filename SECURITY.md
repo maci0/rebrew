@@ -633,7 +633,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   a host that cannot supervise answers 501
   instead of running the op in-process (`src/rebrew/ops/supervise.py`,
   ADR-036). The dispatch schema digest is `DISPATCH_SCHEMA_SHA256` in
-  `src/rebrew/ops/core.py` (refreshed with the schema in commit a781e0ad5).
+  `src/rebrew/ops/core.py` (refreshed with the schema in commit 1dc8954df, which also declares the emitted `data_list` envelope and the `link-map+archive` ownership-evidence value in `src/rebrew/ops/replies.py`).
 - **Analyst-side git exec pins and BinSync peer confinement.** Checked
   `git -C` reads (`git_text` in `src/rebrew/utils.py`, used by checkpoint,
   symbol-rewrite and readability scans) pin `_GIT_EXEC_PINS` on the argv
@@ -826,6 +826,16 @@ These are checked behaviors, not guarantees beyond their stated scope.
   carries the binary's SHA-256, re-hashed inside the racy window and
   stat-memoized after, so an unchanged reference keeps one id as it ages and
   a verify baseline saved right after checkout still gates `--compare`.
+  The fast-dispatch cache (`_cache_doc_if_fresh` in `src/rebrew/app/main.py`,
+  commit e7958cb27) judges freshness with the monotonic-anchored
+  `is_racy_stat` in `src/rebrew/utils.py` rather than wall-clock age alone,
+  so a forward NTP/manual step cannot age a fresh same-tick stamp past the
+  window and certify it; a broken clock or a failing freshness check misses
+  (fails closed). The compile cache is at schema 21
+  (`CACHE_SCHEMA_VERSION` in `src/rebrew/compiler/cache.py`, commits
+  5438365d9/5d147d921): entries written under the old keys, which did not
+  separate cache keys by invocation dialect (`arg_style`), are retired and
+  recompile on first use after upgrade.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   via a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches through the
@@ -1014,7 +1024,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   symbol/module/file/status names through `untrusted_ident` in
   `src/rebrew/utils.py` (markup escaped, invisible/control characters as
   `\xNN`, line breaks escaped so a name cannot fake an extra line); block
-  text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path, where `_fast_write_error` in `src/rebrew/app/main.py` redacts message/hint via `redact_log_personal_data` before writing (commit b8f79ef41) rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal.
+  text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path, where `_fast_write_error` in `src/rebrew/app/main.py` redacts message/hint via `redact_log_personal_data` before writing (commit b8f79ef41) rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal. The `PERMANENT FAIL` definition/error lines in `src/rebrew/ghidra/client.py` and the library-presence header/detail lines in `src/rebrew/library/presence.py` also render binary-derived names through `untrusted_ident`/`untrusted_text` (commit 0d6e6683e); a new print site interpolating such a name raw is the recur shape to refuse in review.
 - **Job-compile socket spelling at consumers.** `REBREW_JOB_COMPILE_SOCKET`
   must be exactly `/run/rebrew-job/owner.sock`, checked in `cfg effective`
   (`check_env_job_compile_socket` in `src/rebrew/config/env.py`) and by the
@@ -1027,6 +1037,35 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`src/rebrew/ops/core.py`); compiling-op refusals, including the transport
   engine-failure 500, keep their `remote_compile` totals
   (`_request_error_body` in `src/rebrew/ops/http.py`).
+- **Dashboard unknown query parameters refused.** `/api/summary` and
+  `/api/sections` declare only `target`
+  (`_SUMMARY_QUERY_PARAMS`/`_SECTION_QUERY_PARAMS` in
+  `src/rebrew/coverage/dashboard.py`, commit 20dbef74a): any other query
+  name (including `limit`/`offset` on sections) answers 400
+  `invalid_status`, like the paged list routes, instead of being silently
+  ignored and answering the unfiltered page. On summary the 404 for an
+  unknown target still wins. Non-target-scoped routes still ignore
+  undeclared parameters.
+- **Damaged BinSync sync baseline refused.** `load_sync_baseline` in
+  `src/rebrew/binsync/state.py` (commit 4b2e4f111) raises `ValueError` on
+  a sidecar with the wrong `format`, non-dict `records`/record values, an
+  invalid definition extent, or deep nesting, instead of manufacturing a
+  trusted baseline mid-sync; a missing sidecar or a foreign `binary_hash`
+  still yields `{}` (discard). Fuzzed by `tests/fuzz_sync_baseline.py`
+  (mirror `tests/test_property_sync_baseline.py`).
+- **NFC source identity; surrogatepass name hashing.**
+  `TrustedVerification.__post_init__` in `src/rebrew/workspace/status.py`
+  NFC-folds `source` at ingestion (commit e01a727ef), and the
+  status/report/bind consumers NFC-fold the on-disk relative name, so an
+  NFD spelling from a decomposing volume still binds its NFC record
+  instead of silently dropping the verdict; `sync_baseline_path` in
+  `src/rebrew/binsync/state.py` and the fingerprint hashing in
+  `src/rebrew/binary/fingerprints.py` encode with `surrogatepass`
+  (commits e01a727ef/df68e7134), so a non-UTF-8 (surrogateescape) name
+  hashes instead of crashing and valid text hashes identically;
+  `fold_suffix`/`_str_folded_suffix` in `src/rebrew/source/discovery.py`
+  NFC-then-casefold non-ASCII suffixes so extension matching holds across
+  volumes.
 - **Lone-surrogate JSON output.** `--json` stdout sanitizes lone surrogates
   to U+FFFD before encoding (`_json_safe` in `src/rebrew/cli.py`, commit
   60d7293c2): a non-UTF-8 filename decoded `surrogateescape` would otherwise
@@ -1261,4 +1300,23 @@ These are checked behaviors, not guarantees beyond their stated scope.
   longer skips on early return at four sites (commit a7e36b7e7), and
   non-ASCII/surrogate paths round-trip instead of crashing (commit
   e8286b366). See the dated ledger in
+  [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+- **Post-sync hardening (2026-12-13, commits since a229a4095).**
+  Unknown query parameters on `/api/summary` and `/api/sections` answer
+  400 `invalid_status` (`_SUMMARY_QUERY_PARAMS`/`_SECTION_QUERY_PARAMS`
+  in `src/rebrew/coverage/dashboard.py`, commit 20dbef74a). Damaged
+  BinSync sync baselines are refused on load (`load_sync_baseline` in
+  `src/rebrew/binsync/state.py`, commit 4b2e4f111). Source identities
+  NFC-fold at ingestion and non-UTF-8 names hash via `surrogatepass`
+  (commits e01a727ef/df68e7134). Binary-derived names are escaped at the
+  Ghidra `PERMANENT FAIL` and library-presence sinks (commit 0d6e6683e).
+  Fast-dispatch freshness uses the monotonic-anchored `is_racy_stat`
+  so a wall-clock step cannot certify a fresh stamp (commit e7958cb27);
+  sweep candidate compiles honour the replay clock without forwarding
+  it (commit 99572b96e). The dispatch schema digest is refreshed and
+  declares the `data_list` envelope and `link-map+archive` evidence
+  (commit 1dc8954df); the compile cache is at schema 21, retiring
+  pre-`arg_style` entries (commits 5438365d9/5d147d921); post-sync CI
+  `uv run` steps pass `--offline` (commit d9da9e35a). See the dated
+  ledger in
   [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
