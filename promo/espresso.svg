@@ -4,7 +4,7 @@
 <pattern id="dots" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.7" fill="#6f301e"/></pattern>
 <pattern id="paper" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.3" fill="#de9845"/></pattern>
 <g id="lens"><circle r="51" fill="#b86525"/><circle cy="-5" r="49" fill="#ffc15b"/><circle cy="-5" r="37" fill="#146255"/><path d="M-32 6A34 34 0 0 1 29 -23L-16 24Q-29 18 -32 6" fill="#38c19c" stroke="none"/><path d="M-22 3L3 -22M-9 8L6 -7" stroke="#fff1d4" stroke-width="7"/></g>
-<path id="spark" fill="#ffae32" stroke="none" d="M0 -33Q4 -4 23 0Q4 3 0 33Q-4 3 -23 0Q-4 -4 0 -33"/>
+<path id="spark" fill="#ffc15b" stroke="none" d="M0 -33Q4 -4 23 0Q4 3 0 33Q-4 3 -23 0Q-4 -4 0 -33"/>
 </defs><style>@media (prefers-reduced-motion: reduce){svg *{animation:none!important}}</style>
 <rect width="1280" height="720" fill="#fff4df"/>
 <path d="M0 0H1280L0 380ZM1280 720H0L1280 370Z" fill="url(#paper)" opacity=".35"/>

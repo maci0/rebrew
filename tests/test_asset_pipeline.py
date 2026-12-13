@@ -2250,6 +2250,13 @@ class TestHtmlReferences:
         assert 'property="og:image" content="social-light.png"' in assets_html
         assert 'name="twitter:card" content="summary_large_image"' in assets_html
         assert 'name="twitter:image" content="social-light.png"' in assets_html
+        # The brand preview names its shipped preview.png the same way, so a
+        # shared link carries the identity card instead of a crawler fallback.
+        brand_head = brand_html[: brand_html.find("</head>")]
+        assert 'property="og:image" content="preview.png"' in brand_head
+        assert 'name="twitter:card" content="summary_large_image"' in brand_head
+        assert 'name="twitter:image" content="preview.png"' in brand_head
+        assert (BRAND / "preview.png").is_file()
         # The assets favicon resolves beside the page; the brand preview
         # stays self-contained, so its mark rides as a data URI.
         assert (ASSETS / "web/favicon.svg").is_file()
