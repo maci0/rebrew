@@ -396,6 +396,27 @@ def _tools_ci_sh_files() -> tuple[Path, ...]:
 
 
 @cache
+def _promo_sh_files() -> tuple[Path, ...]:
+    """Tracked shell scripts outside ``tools/`` the shell gates cover:
+    ``promo/*.sh|bash`` and ``tests/*.sh|bash`` (recursive, like the
+    shell-syntax hook). ``promo/encode.sh`` encodes shipped promo
+    media; a timed/profile recipe there takes a figure over shipped
+    artefacts with no bench-runner refusal in between, and a new
+    tests/ helper must not prescribe an optimized-mode figure
+    unscanned, so both mode gates glob these like ``tools/``."""
+    return tuple(
+        sorted(
+            [
+                *(ROOT / "promo").rglob("*.sh"),
+                *(ROOT / "promo").rglob("*.bash"),
+                *(ROOT / "tests").rglob("*.sh"),
+                *(ROOT / "tests").rglob("*.bash"),
+            ]
+        )
+    )
+
+
+@cache
 def _makefile_target_deps() -> dict[str, set[str]]:
     """First-rule deps for every Makefile target; pin checks reuse the map."""
     deps: dict[str, set[str]] = {}
@@ -7899,6 +7920,16 @@ unshare() {
             *_tools_py_files(),
             *_tools_sh_files(),
             *_agent_skills_md_files(),
+            # Same promo/tests + root-instruction surfaces as the
+            # sibling bench gate (see there): an unpinned timed recipe
+            # in promo/encode.sh or SECURITY.md inherited an ambient
+            # PYTHONOPTIMIZE=1 unscanned while tools/ was globbed.
+            *_promo_sh_files(),
+            *(
+                ROOT / name
+                for name in ("CLAUDE.md", "PRINCIPLES.md", "SECURITY.md")
+                if (ROOT / name).is_file()
+            ),
         ]
         # A recipe is a command line: ``python -O`` / ``python3 -O`` /
         # ``PYTHONOPTIMIZE=1 python`` before ``-m cProfile``, a bench
@@ -12396,6 +12427,22 @@ class TestBenchBuildModeGate:
             ROOT / "pyproject.toml",
             *_docs_md_files(),
             *_agent_skills_md_files(),
+            # promo/tests shell helpers and the remaining root
+            # instruction docs prescribe figures the same way: a
+            # timed wrong-mode recipe in promo/encode.sh (the one
+            # tracked encode script outside tools/) or an unpinned
+            # perf/hyperfine fragment copied from SECURITY.md read
+            # shipped-mode figures optimized with no sign while every
+            # sibling tree was globbed. CLAUDE.md forwards to
+            # AGENTS.md, so it inherits the scanned surface. CHANGELOG
+            # stays out: it narrates past gate fixes (describing -O
+            # figures), it prescribes none.
+            *_promo_sh_files(),
+            *(
+                ROOT / name
+                for name in ("CLAUDE.md", "PRINCIPLES.md", "SECURITY.md")
+                if (ROOT / name).is_file()
+            ),
         ]
         offenders: list[str] = []
         for path in dict.fromkeys(paths):
@@ -12404,6 +12451,27 @@ class TestBenchBuildModeGate:
             "timing/benchmark/profile commands in optimized mode "
             f"(shipped mode is standard; -O strips asserts): {offenders}"
         )
+
+    def test_mode_gates_cover_promo_tests_and_root_instruction_docs(self, tmp_path: Path) -> None:
+        # promo/encode.sh (the one tracked encode script outside
+        # tools/), tests/*.sh helpers and the root CLAUDE/PRINCIPLES/
+        # SECURITY docs were in NEITHER mode gate's surface list while
+        # README/CONTRIBUTING/AGENTS and every tools/ script were
+        # globbed: a timed wrong-mode recipe there (``PYTHONOPTIMIZE=1
+        # hyperfine …`` in promo/, an optimized perf fragment copied
+        # from SECURITY.md) recorded shipped-mode figures optimized
+        # with no sign. Both gates now glob them like tools/;
+        # CHANGELOG stays out — it narrates past -O fixes rather than
+        # prescribing recipes. The scanner already fails this content
+        # (probe below); the gap was only the surface lists.
+        assert Path("promo/encode.sh") in {p.relative_to(ROOT) for p in _promo_sh_files()}
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "PYTHONOPTIMIZE=1 hyperfine bench_hotpaths.py\n"
+            "PYTHONOPTIMIZE=0 hyperfine bench_hotpaths.py\n",
+            encoding="utf-8",
+        )
+        assert len(self._offenders(probe)) == 1, self._offenders(probe)
 
     def test_offenders_catch_austin_and_samply_spellings(self, tmp_path: Path) -> None:
         # ``austin``/``samply`` were in ``_PROFILER_FIGURE_RE`` /
