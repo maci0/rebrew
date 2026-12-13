@@ -864,7 +864,15 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
     # must not resolve to a VA other readers skip.
     if not digits or digits.strip("0123456789abcdefABCDEF"):
         return None
-    return nfc_module(module), int(digits, 16)
+    # Bound significant digits before int(): past the signed-64-bit VA bound
+    # (16 hex digits) no consumer can hold the address -- cli.parse_va
+    # rejects it there -- and an unbounded hex string would build an int
+    # whose decimal spelling later trips the conversion limit. Zero padding
+    # of any length stays valid, as before.
+    significant = digits.lstrip("0")
+    if len(significant) > 16:
+        return None
+    return nfc_module(module), int(significant or "0", 16)
 
 
 def build_metadata_key_index(doc: dict[str, Any]) -> dict[tuple[str, int], str]:
@@ -1012,10 +1020,9 @@ def canonical_va_key(va: Any) -> Any:
     """
     if type(va) is str:
         if va.startswith("0x"):
-            try:
-                return int(va, 16)
-            except ValueError:
-                pass
+            parsed = _bare_va_int(va)
+            if parsed is not None:
+                return parsed
     elif type(va) is int:
         # type() rejects bool: isinstance(True, int) is true and would
         # collapse a corrupt JSON ``true`` onto VA 1 alongside a real 0x1.
@@ -1024,11 +1031,24 @@ def canonical_va_key(va: Any) -> Any:
         return str(va)
     s = va.strip()
     if s[:2].lower() == "0x":
-        try:
-            return int(s, 16)
-        except ValueError:
-            return s
+        parsed = _bare_va_int(s)
+        return s if parsed is None else parsed
     return va if type(va) is str else str(va)
+
+
+def _bare_va_int(text: str) -> int | None:
+    """*text* as a VA int when it is a plain ASCII ``0x`` hex spelling.
+
+    ``int(text, 16)`` alone also reads underscores and non-ASCII digits
+    (``0x1_0``, ``0x١٠``) as that VA, collapsing a corrupt key onto a real
+    neighbour other readers skip.  Past 16 significant hex digits the value
+    exceeds VA_MAX, so it passes through as the original string instead of
+    building an int whose decimal spelling trips the conversion limit.
+    """
+    digits = text[2:].lstrip("0")
+    if not text[2:] or text[2:].strip("0123456789abcdefABCDEF") or len(digits) > 16:
+        return None
+    return int(digits or "0", 16)
 
 
 def build_metadata_doc(

@@ -946,7 +946,17 @@ def _constant_sites(raw: bytes, specs: list[str]) -> dict[int, bytes]:
             )
         ):
             raise ValueError(f"expected LINE:COLUMN=NAME, got {spec!r}")
-        line, column = int(line_text), int(column_text)
+        # Bound significant digits before int(): a digit string past the
+        # conversion limit raises its own message instead of the outside
+        # error below, and no line/column past the file size can be inside.
+        line_digits = line_text.lstrip("0")
+        column_digits = column_text.lstrip("0")
+        if len(line_digits) > len(str(len(lines))) or len(column_digits) > len(
+            str(max(len(line) for line in lines))
+        ):
+            raise ValueError(f"constant position outside the source: {position}")
+        line = int(line_digits or "0")
+        column = int(column_digits or "0")
         # A CRLF line's trailing ``\r`` is part of the terminator, not a
         # column a user can name: bound by the line without it, so the same
         # LINE:COLUMN spec means the same position on LF and CRLF checkouts.

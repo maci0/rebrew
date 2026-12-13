@@ -322,6 +322,18 @@ class TestCanonicalVaKey:
 
         assert canonical_va_key(0x1000) == 0x1000
 
+    def test_lax_int_spellings_stay_distinct_strings(self) -> None:
+        from rebrew.metadata.document import canonical_va_key
+
+        # int(s, 16) alone reads underscores and non-ASCII digits as a VA
+        # other readers skip; those keys must pass through unchanged.
+        assert canonical_va_key("0x1_0") == "0x1_0"
+        assert canonical_va_key("0x١٠") == "0x١٠"
+        # Past the signed-64-bit VA bound (16 significant hex digits) the
+        # value names no address a consumer can hold; pass it through too.
+        overlong = "0x" + "f" * 5000
+        assert canonical_va_key(overlong) == overlong
+
     def test_non_va_values_stay_distinct(self) -> None:
         from rebrew.metadata.document import canonical_va_key
 
@@ -363,6 +375,12 @@ class TestParseMetadataKey:
         from rebrew.metadata.document import parse_metadata_key
 
         assert parse_metadata_key("not_a_key") is None
+
+    def test_overlong_hex_address_returns_none_not_digit_limit_crash(self) -> None:
+        from rebrew.metadata.document import parse_metadata_key
+
+        assert parse_metadata_key("SERVER.0x" + "f" * 5000) is None
+        assert parse_metadata_key("SERVER.0x" + "0" * 5000 + "1") == ("SERVER", 1)
 
 
 class TestResolveMetadataKey:

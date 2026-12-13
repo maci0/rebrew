@@ -15,6 +15,16 @@ from rebrew.source.rewrite_gate import apply_verified_rewrite, reviewed_link_che
 pytestmark = pytest.mark.skipif(shutil.which("clang") is None, reason="requires Clang")
 
 
+class TestConstantSites:
+    def test_overlong_line_and_column_are_outside_the_source(self) -> None:
+        from rebrew.source.dead_casts import _constant_sites
+
+        raw = b"int x;\nint y;\n"
+        for spec in ("9" * 5000 + ":1=FOO", "1:" + "9" * 5000 + "=FOO"):
+            with pytest.raises(ValueError, match="constant position outside the source"):
+                _constant_sites(raw, [spec])
+
+
 class TestClangOperand:
     def test_dash_led_source_name_is_an_operand(self, tmp_path: Path) -> None:
         from rebrew.source.dead_casts import _clang_ast

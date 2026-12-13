@@ -37,6 +37,22 @@ lazy from rebrew.utils import split_source_lines, within_char_limit
 
 _VA_RE = re.compile(r"0x[0-9a-fA-F]+")
 
+
+def _anchor_va(address: str) -> int | None:
+    """Anchor *address* as an int, or ``None`` when no consumer can hold it.
+
+    VAs past the signed-64-bit bound (16 significant hex digits, the
+    ``cli.parse_va`` limit) would mint a TOML key ``parse_metadata_key``
+    refuses on reload.  Zero padding of any length stays valid.
+    """
+    if _VA_RE.fullmatch(address) is None:
+        return None
+    significant = address[2:].lstrip("0")
+    if len(significant) > 16:
+        return None
+    return int(significant or "0", 16)
+
+
 #: Default ``ADDRESS: MODULE 0xVA`` byte scan (module capture). Shared by
 #: unindexed-source filters so each status/depgraph/cmake pass compiles once.
 ADDRESS_BYTES_MODULE_RE = re.compile(rb"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
@@ -369,14 +385,10 @@ def _scan_anchor_comments(
         ):
             raise ValueError(f"line {line}: expected a full-line ADDRESS: MODULE 0xVA comment")
         module, address = match["module"], match["va"]
-        if (
-            not module
-            or any(c.isspace() for c in module)
-            or not address
-            or _VA_RE.fullmatch(address) is None
-        ):
+        va = _anchor_va(address) if address else None
+        if not module or any(c.isspace() for c in module) or va is None:
             raise ValueError(f"line {line}: expected module and hexadecimal va captures")
-        pending.append((nfc_module(module), int(address, 16), line, end_byte, comment_idx))
+        pending.append((nfc_module(module), va, line, end_byte, comment_idx))
     return pending
 
 
@@ -528,9 +540,8 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             and len(parts[2]) > 2
             and parts[2][2:].isalnum()
         ):
-            try:
-                va_val = int(parts[2], 16)
-            except ValueError:
+            va_val = _anchor_va(parts[2])
+            if va_val is None:
                 return None
             module = parts[1]
         else:
@@ -538,15 +549,11 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             if match is None:
                 return None
             raw_module, address = match["module"], match["va"]
-            if (
-                not raw_module
-                or any(c.isspace() for c in raw_module)
-                or not address
-                or _VA_RE.fullmatch(address) is None
-            ):
+            parsed_va = _anchor_va(address) if address else None
+            if not raw_module or any(c.isspace() for c in raw_module) or parsed_va is None:
                 return None
             module = nfc_module(raw_module)
-            va_val = int(address, 16)
+            va_val = parsed_va
         # Check the immediately preceding line for a backslash line continuation
         # (a multiline string literal cannot reach this line without one).
         if line_start >= 2 and (

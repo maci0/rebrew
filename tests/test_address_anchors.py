@@ -16,6 +16,15 @@ class TestAddressAnchors:
         one_line = "/* ADDRESS: GAME 0x401000 */\nint f(void) { return 0; }\n"
         assert [a.name for a in parse_address_anchors(one_line)] == ["f"]
 
+    def test_va_past_sixteen_hex_digits_is_rejected(self) -> None:
+        # cli.parse_va bounds VAs at the signed-64-bit VA_MAX (16 hex
+        # digits); an anchor past it would mint a TOML key no reader parses.
+        source = "// ADDRESS: SERVER 0x" + "f" * 17 + "\nint entry(void) { return 0; }\n"
+        with pytest.raises(ValueError, match="hexadecimal va"):
+            parse_address_anchors(source)
+        padded = "// ADDRESS: SERVER 0x" + "0" * 40 + "1000\nint entry(void) { return 0; }\n"
+        assert parse_address_anchors(padded)[0].va == 0x1000
+
     @pytest.mark.parametrize("blank", [" ", "　", "\x1c", "\x85", " \t "])
     @pytest.mark.parametrize(
         "declaration",
