@@ -196,7 +196,7 @@ VC 5.0, 31/52 in VC 6.0. VC 7.0 inlines all three at both settings.
 - **Probe27 (5.0)**: **byte-slot or begins (`or ch,0x10` for |=0x1000)**; shared fail epilogue; entry-push callee-saves.  See RULES.md C32/F25.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (5.0)**: **the FP-const quirk; `a+1.0` → `fsub qword [−1.0]` (`dc 25`) with negated const in .rdata (5.0-only)**; setne+dec -1 compare; setcc cmp encodings.  See RULES.md D10/F25/C33.
 

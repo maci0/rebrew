@@ -616,7 +616,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
                 "[bold]Examples:[/bold]\n\n"
                 "  rebrew library init-signatures\n\n"
                 "  rebrew library init-signatures --matched-only --json\n\n"
-                "Requires the recondb checkout; existing project files are retained."
+                "Requires a shared signature directory; existing project files are retained."
             ),
         ),
         CliComponent(
@@ -1009,7 +1009,7 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     CliComponent(
         name="ops",
         module="rebrew.ops",
-        help="Answer the relumea backend's rebrew ops over stdin/stdout or HTTP.",
+        help="Serve Rebrew operations over stdin/stdout or HTTP.",
         panel=Panel.EXPORT_SYNC,
         is_group=True,
     ),

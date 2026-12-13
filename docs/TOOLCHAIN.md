@@ -16,14 +16,14 @@ The default backend runs the profile's toolchain image through Docker.
 ### Remote recompile service
 
 `[compiler] recompile_url` (`REBREW_RECOMPILE_URL` wins) routes every compile
-through the sibling [recompile](https://github.com/relumea/recompile) service:
-the same pinned images over `POST /api/v1/compile` plus an artifact download,
-optional assembly via `recompile_emit_assembly`. The client grants no training
+through a compatible remote compile service. Rebrew submits source to
+`POST /api/v1/compile` and downloads the object. Set
+`recompile_emit_assembly` to request assembly. The client grants no training
 consent. An authenticated HTTPS service takes `REBREW_RECOMPILE_API_KEY` from
 the environment, sent as a bearer credential to the service and its same-origin
 artifact endpoint. Inside Kubernetes the service may be plain HTTP: set
 `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` to that one host (ending in `.svc` or
-`.svc.cluster.local`, for example `recompile.recompile.svc.cluster.local`); rebrew sends
+`.svc.cluster.local`, for example `compiler.example.svc.cluster.local`); rebrew sends
 the key over HTTP only when the URL host equals it exactly and refuses any other
 HTTP URL. The compensating control is the cluster NetworkPolicy: rebrew's pods
 must reach that service and nothing else, or the key travels readable in clear text.
@@ -31,10 +31,7 @@ must reach that service and nothing else, or the key travels readable in clear t
 Each compile call is one attempt with its own random `Idempotency-Key`. A retry
 after a lost reply resends it, so the service reconciles rather than compiles
 twice; a later compile of the same input (after a failure or image update) gets
-a new key. Neither key nor request is saved. Job-socket compiles use their own
-capability, and the jobs owner keys each attempt: same key after an ambiguous
-outcome or a refusal that may follow a billed compile, new key after a refusal
-without a verdict ([Relumea jobs service](https://github.com/relumea/rebrew-jobs/blob/main/README.md)).
+a new key. Rebrew does not save the key or request.
 
 ### Remote retries and billing
 
@@ -120,15 +117,13 @@ image), as does recompile 13 when its runtime does not answer; such a listing, a
 listing is remembered for the same 30 s (one request per window, not per
 compile). The read takes a slot of the shared service gate (waiting out its
 `Retry-After`), times out after 10 s (`compile.LISTING_TIMEOUT_SECONDS`), and is
-not sent if it could not finish before the call's deadline. A job compile reads
-the listing through the jobs owner's mediator, cut to the job's compilers, so it
-gates only when one of those reads `"admitted"`.
+not sent if it could not finish before the call's deadline.
 
 Under `rebrew ops` the child knows its op's deadline (`REBREW_CALL_DEADLINE`;
 3600 s for `verify_target`) and starts no attempt or wait that a whole request
 (`compile_timeout` + 120 s) could not finish before it. A remote compile without
-a verdict, any `RecompileError` (refused or failed by the service or jobs owner,
-after retries or by an unretried refusal such as a spent job budget or `timeout`,
+a verdict, any `RecompileError` (refused or failed by the service,
+after retries or by an unretried refusal such as `timeout`,
 or never sent: the deadline, headers a bundle cannot ship), is `NOT_RUN` ("not
 run (service unavailable)"), never `COMPILE_ERROR` or a verdict. `rebrew verify`
 reports it in its results and summary `not_run`, keeps the stored STATUS and

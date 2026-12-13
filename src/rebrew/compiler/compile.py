@@ -1726,8 +1726,7 @@ def remote_include_bundle(
     (:func:`local_include_order`), except a ``[compiler] includes`` directory
     under the project's ``toolchain/`` layout or outside the project: that is
     the toolchain's own header tree, which the service's image carries.  Its
-    flags name the directories relative to the source's directory (relumea
-    ADR 0010, decision 4).
+    flags name the directories relative to the source's directory.
 
     Raises :class:`~rebrew.compiler.recompile_client.RecompileError`
     (``kind="validation"``) when the headers cannot ship: an ``#include`` a

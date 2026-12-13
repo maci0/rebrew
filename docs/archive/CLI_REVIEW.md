@@ -134,7 +134,7 @@ validation). Four help-copy contracts pass; 1,669 command/flag combinations
 validate against the live tree. The final pass checks all 46 roots: zero
 scaffold drift, zero writes on repeat refresh. Before/after hashes preserve
 19,486 native source files, 185 configuration/metadata stores, and both
-customized AGENTS tails. Existing Rebrew/Recoverage environments and
+customized AGENTS tails. Existing project environments and
 configured dependency paths resolve to the canonical checkouts. Historical
 project receipts remain historical.
 
@@ -427,30 +427,6 @@ scaffold commands and checked for drift. Four generated toolchain files were
 regenerated, and both Guild CMake build directories were configured with the
 new compiler-driver paths. Durable metadata was unchanged.
 
-Recoverage consumes the same coverage schema and direct Rebrew Python APIs.
-Its backend suite, frontend type and lint checks, and ten browser interactions
-run against the changed checkout and regenerated assets. An integration check
-regenerates a coverage document twice through Rebrew, then serves it through
-both dashboards and the function/data APIs. Backend: **2,254 tests** pass with
-two platform-specific skips; all **10 browser tests** pass. Read-only HTTP
-checks serve both dashboards and the stats, functions, and data APIs for all
-**three real Guild targets**. Positive and negative server smoke checks and the
-compressed-page budget pass. All were repeated after the follow-up
-documentation and help corrections.
-
-Reportal imports the same TOML documents through the shared reader instead of
-removed SQLite workspace helpers. Regeneration uses the public writer, all
-target documents are checked before import writes, and fixtures cover
-malformed input, configured directories, and repeated imports. A real binary
-fixture generates coverage, imports twice without duplicates, and serves its
-functions through the Reportal API. Contributor, CI, and container dependency
-pins match the supported Rebrew release.
-
-Reportal's full `make check` passes **10,528 tests** at **92.95% coverage**,
-including packaging and browser smoke checks. The final UI audit covers
-**116 route renders** with zero violations. Focused compatibility and
-regression checks pass **387 tests** against the current checkout.
-
 Commands to repeat the checks:
 
 ```bash
@@ -464,13 +440,6 @@ make gen-skills-check
 make build sdist-check smoke-wheel
 uv run --frozen python tools/validate_skill_commands.py --docs
 ```
-
-In the sibling Recoverage checkout, run `make test`, `make test-browser`,
-`make lint format-check type-check`, `make web-lint typecheck-web`, and
-`make smoke smoke-fail payload-budget`; first rebuild edited frontend sources
-with `make web-build`.
-
-In the sibling Reportal checkout, `make check` runs full validation.
 
 Consumer workspaces follow [the migration guide](../CLI_MIGRATION.md) to
 refresh agents and skills and regenerate any CMake or objdiff configuration.

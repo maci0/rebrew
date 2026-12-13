@@ -190,10 +190,10 @@ Breaking renames; no aliases remain.
   Compiler/linker/archive calls use `rebrew build driver MODE -- ARG...`.
 - Regenerate objdiff files with `rebrew export objdiff`; `custom_args` starts with
   `build`, `objdiff-driver`, and the target name.
-- Recoverage reads canonical project inputs directly; refresh no longer
+- The coverage dashboard reads canonical project inputs directly; refresh no longer
   generates coverage documents. Portable documents come from
   `rebrew coverage export --output snapshots/`. Import old exported history
-  before retiring exports; use `RECOVERAGE_SNAPSHOTS` only for offline Recoverage.
+  before retiring exports.
 
 Historical changelog and ADR examples describe their releases; current
 guidance uses the routes above.

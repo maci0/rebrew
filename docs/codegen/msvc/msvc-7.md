@@ -228,7 +228,7 @@ shifts `edx` before moving the result to `eax`.
 - **Probe27 (7.0)**: `|=0x1000` becomes `or ecx,0x1000` (`81 c9`); shared fail tail; entry-push.  See RULES.md C32.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (7.0)**: mirrors 6.0 (fadd const, setcc encodings, setne+dec).  See RULES.md D10/C33.
 

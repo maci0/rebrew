@@ -111,7 +111,7 @@ rebrew cfg detect-crt apply
 rebrew library crt-match --all --json
 ```
 
-With a compatible shared ReconDB checkout,
+With a compatible shared shared signature collection checkout,
 `rebrew library init-signatures --matched-only` copies the relevant set into
 the project. Review signature hits before using a metadata writer. After
 reviewing CRT source matches, `rebrew library crt-match --all --fix-source --json`

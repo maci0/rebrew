@@ -1649,7 +1649,7 @@ reported TL0x57c7b0 against its one-argument daily-update body.
 
 `library identify` currently scans only `<project>/flirt_sigs` independently by
 file, while `library scan-signatures` merges that directory with the configured
-shared recondb database and applies architecture selection. The difference is
+shared shared signature collection database and applies architecture selection. The difference is
 not visible in identify's JSON summary. A project with millions of configured
 signatures can thus run identify without using its shared DirectX/CRT
 signatures. Reuse a common signature-source resolver, retain per-file provenance
@@ -1660,7 +1660,7 @@ never improve coverage by blindly assigning the first plausible library name.
 Evidence: guild-rebrew `.scratch/goal43/library-identify-audit.json` reports790
 candidates (mostly generic short patterns/import thunks) from local signatures;
 `library scan-signatures` loads7,102,296 signatures from project plus shared
-recondb. Existing TL accounting already credits1,008 D3DX8 functions and455
+shared signature collection. Existing TL accounting already credits1,008 D3DX8 functions and455
 other library functions; references/dxsdk8/lib/d3dx8.lib is configured. Replay
 `rebrew library identify --dry-run --json --target Europa1400Gold_TL.exe`
 and `rebrew library scan-signatures --show-ambiguous --json --target
@@ -3013,7 +3013,7 @@ The MSVC server walkthrough uses its separate base image.
 
 ### Generated project rules require editable tooling (2026-10-18)
 
-Rebrew 5.0's `AGENTS.md.template` requires editable canonical Rebrew/Recoverage
+Rebrew 5.0's `AGENTS.md.template` requires editable canonical Rebrew
 checkouts, contradicting project environments pinned to released wheels.
 Refreshing 45 projects kept that requirement; projects must not need sibling
 development checkouts to run tooling. Generated guidance now defaults to
@@ -5100,7 +5100,7 @@ and `rebrew library inspect LIBCMT --member exsup3.obj --target server_de.dll`.
 
 Implemented in released Rebrew 6.105.1 (status) and 6.105.2 (live and exported
 section grids). On this project the status comparison verifies all eight bytes,
-and Recoverage serves one eight-byte data cell at the reference address.
+and the coverage view shows one eight-byte data cell at the reference address.
 
 ## 2026-12-13: Let a checkpoint finish or fail clearly on a slow full verify
 

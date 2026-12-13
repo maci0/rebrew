@@ -114,15 +114,13 @@ cascade cliff, agents sent at nonexistent walls, stale blockers (round
 186: 11 of 19).
 
 Do **not** put Jev in rebrew core. It sits *on top of* the deterministic
-classifiers' JSON, in a guild script or later in `reagent`. If it mostly
+classifiers' JSON, in a guild script or later in the caller. If it mostly
 echoes `diagnose near` / `todo`, delete it.
 
 ### 3.1 Next-tool Choice
 
 After `rebrew test --no-promote --json` + `rebrew diagnose near --json` + blocker text,
-one Choice names the next command from `reagent`'s existing enum
-(`skip` / `ga_only` / `llm_then_ga` / `llm_only` / `flag_sweep_first`;
-do not re-derive it in markdown).
+one Choice names the next action from a fixed list supplied by the caller.
 
 State = function JSON (VA, size, STATUS, delta, diagnose near category,
 blocker, SIZE, CFLAGS) + first ~2k of the `.c` header + a
@@ -767,7 +765,7 @@ into a byte count.
 ### 5.13 Deeper bounds and extra help
 
 Research pass over jaggedness, advanced structured criteria,
-consistency numbers, `behavioral-verdicts.md`, Relumea PRDs 02/03.
+earlier consistency measurements.
 This pass *removes* more than it adds.
 
 #### What this pass kills
@@ -805,24 +803,6 @@ LLM from C and from Ghidra/`asm` **in English** ("else stores 0
 into slot[9]"; "reference stores (char)arg8"). Jev never sees
 the listing (citation-check cookbook). This is the only honest way to
 ask "is this residue a bug" without pretending Jev reads x86.
-
-#### Relumea personas → one router
-
-PRD 02 wants Architect / Type Theorist / Linguist / Critic as four LLM
-agents, exactly what TypeSafe's intent-routing cookbook collapses.
-
-| Persona | Already a Jev pack | LLM still needed? |
-| ------- | ------------------ | ----------------- |
-| Architect | origin / CU / folder Choice (§5.1, §5.10) | no |
-| Type Theorist | `lift_to` / `same_layout` (§5.11) | only to propose a field-name candidate list |
-| Linguist | naming cascade (§5.10) | yes, 3–5 guesses |
-| Critic | SDE cascade + guardrails + `verdict` | no, except the behavior-card writer |
-
-`reagent` already has `skip` / `ga_only` / `llm_then_ga` /
-`llm_only` / `flag_sweep_first`. Jev Choice *is* that enum.
-Do not stand up CrewAI. Knowledge-graph RAG (PRD 03) is the
-filter that keeps state small (jaggedness 5): Cypher/`binary function`
-first, Jev second.
 
 #### Structured criteria (advanced primitive)
 
@@ -894,7 +874,7 @@ bytes.
   first; leftover Choice only on an English "callee pops N bytes"
   card the LLM wrote.
 - Jev as Ghidra. Generation.
-- Four Relumea LLM personas in parallel. Route with Jev, run at
+- Parallel persona calls. Route with Jev, run at
   most one LLM.
 - A whole-binary (or whole-function) disassembly dump as Jev
   state: [§5.14](#514-disassembly-as-state).
@@ -1003,7 +983,7 @@ One script. No rebrew package change. No new CLI.
 Keep the script only if it catches lib-shaped / stale-blocker /
 "don't LLM this" / inverted-brief cases `todo` misses; delete it if it
 echoes `diagnose near`. Promote a family list into `diagnose near` or a
-`reagent` pre-router only after those labeled wins; no `typesafe-sdk` in
+the caller pre-router only after those labeled wins; no `typesafe-sdk` in
 rebrew until then.
 
 Sketch of the questions (criteria text is the contract; keep it in the

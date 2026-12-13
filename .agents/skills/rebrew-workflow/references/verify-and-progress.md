@@ -108,12 +108,10 @@ exits 1 on regression and preserves the baseline; a scoped run leaves the
 whole-project baseline alone.
 
 Local dashboards read canonical project metadata, inventory and binaries directly.
-Run `rebrew coverage serve` (or `recoverage serve` in a Recoverage
-checkout) inside the project; no `db_dir` setting or prerequisite
+Run `rebrew coverage serve` inside the project; no `db_dir` setting or prerequisite
 export exists. Optional portable snapshots come from
 `rebrew coverage export --output snapshots/`; serve them with
-`rebrew coverage serve --snapshots snapshots/` or
-`RECOVERAGE_SNAPSHOTS` for Recoverage. Comparison writers append transitions to
+`rebrew coverage serve --snapshots snapshots/`. Comparison writers append transitions to
 `STATUS_HISTORY` atomically; generic field setters cannot edit it, and automatic
 source cleanup preserves identities carrying it. Before retiring older
 exports, preview `rebrew coverage import-history --snapshots db/ --dry-run`,

@@ -90,22 +90,12 @@ _MAX_AMBIGUOUS_REPORT = 12  # cap on candidate names kept per ambiguous match
 #: system ``lib`` that could hold an unrelated directory of the same name.
 NO_SIGS_CHECKOUT = Path("__no_rebrew_flirt_sigs_checkout__")
 
-#: Where the recondb signature library lives.  It is not a public repository: a
-#: checkout needs access to it.
-FLIRT_SIGS_REPO_URL = "https://github.com/relumea/recondb"
-
-#: The recondb release tag to clone. It publishes the ``withdrawn`` entries and the
-#: unstated-architecture marker this rebrew acts on; every release from
-#: :data:`RECONDB_INDEX_RELEASE` still loads.
-RECONDB_RELEASE = "v4.0.0"
-
 
 def _no_library_hint() -> str:
-    """Hint shown when no recondb signature checkout is configured."""
+    """Hint shown when no shared signature directory is configured."""
     return (
-        f"the recondb signature library ({FLIRT_SIGS_REPO_URL}) is not public: point "
-        f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout of release {RECONDB_RELEASE} you have access "
-        "to; without one only the project's own flirt_sigs/ is read"
+        f"Set {REBREW_FLIRT_SIGS_DIR_ENV} to a shared signature directory, "
+        "or put signatures in the project's flirt_sigs/ directory"
     )
 
 
@@ -229,8 +219,7 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
     if not repo.is_dir():
         if repo == NO_SIGS_CHECKOUT:
             error_exit(
-                "no recondb checkout: this rebrew is installed as a package, so no "
-                f"source checkout sits beside it; {_no_library_hint()}",
+                f"no shared signature directory configured. {_no_library_hint()}",
                 json_mode=json_output,
             )
         error_exit(
@@ -452,7 +441,9 @@ def _remove_withdrawn(
     if not local_sig.exists() and not local_sig.is_symlink():
         return False
     if not _stock_copy(local_sig, installed.get(key, {}).get("sha256", digest)):
-        preserved[key] = f"the local copy has been edited; recondb withdrew it: {reason}"
+        preserved[key] = (
+            f"the local copy has been edited; the signature index withdrew it: {reason}"
+        )
         return False
     local_sig.unlink()
     installed.pop(key, None)
@@ -732,7 +723,7 @@ def _read_sig_index(base: Path) -> dict[str, Any] | None:
         versions = " or ".join(map(str, _SIGNATURE_INDEX_SCHEMA_VERSIONS))
         raise ConfigError(
             f"signature index {candidate} must use schema_version {versions}; "
-            f"use a checkout of recondb {RECONDB_INDEX_RELEASE} or later with a supported schema"
+            "use a signature directory with a supported index"
         )
     if not isinstance(data.get("files"), dict):
         raise ConfigError(f"signature index {candidate} has no object of files")
@@ -867,7 +858,7 @@ def select_signature_files(
                 recorded.setdefault(key, str(record.get("arch", "")))
     if stale:
         console.print(
-            f"Skipped {len(stale)} signature file(s) recondb withdrew; run "
+            f"Skipped {len(stale)} withdrawn signature file(s); run "
             "`rebrew library init-signatures` to replace or remove them"
         )
     if dropped:
@@ -1444,7 +1435,7 @@ app = typer.Typer(
         "  rebrew library scan-signatures --min-size 32\n\n"
         "[bold]How it works:[/bold]\n\n"
         "  Scans the target binary using FLIRT (Fast Library Identification and Recognition Technology) signatures to identify known library functions (MSVCRT, DirectX, Zlib, etc.).\n\n"
-        "[dim]Signatures load from the project's flirt_sigs/ merged with the recondb checkout (REBREW_FLIRT_SIGS_DIR overrides); or pass a SIG_DIR argument. Reads target binary path from rebrew-project.toml.[/dim]"
+        "[dim]Signatures load from the project's flirt_sigs/ and the shared directory configured by REBREW_FLIRT_SIGS_DIR; or pass a SIG_DIR argument. Reads target binary path from rebrew-project.toml.[/dim]"
     ),
 )
 

@@ -224,7 +224,7 @@ add eax,2; ret`. The tested VC 7.0+ compilers also inline them. Rerun via
 - **Probe27 (MinGW GCC)**: fail paths merge; memory-operand `or`; recorded in
   the corpus. See RULES.md F25/C32.
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (MinGW GCC)**: FP const via x87 fadd; compares via setcc;
   recorded in the corpus. See RULES.md D10/C33.

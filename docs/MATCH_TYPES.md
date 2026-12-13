@@ -309,10 +309,7 @@ bytes and relocations):
 
 ## Color roles
 
-Status words and terminal output follow the shared
-[Relumea brand palette](https://github.com/relumea/ai.relumea.brand/blob/36c575575f9186181664f73e320680af9c828246/docs/brand/BRAND.md#cli-standard)
-as copied into `rebrew.theme` (`LIGHT` for web/report marks, `TERMINAL` for
-terminal output). EXACT is emerald, RELOC cyan teal, PROVEN forest green,
+Status colors are defined in `rebrew.theme`. EXACT is emerald, RELOC cyan teal, PROVEN forest green,
 NEAR_MATCHING steel blue, STUB neutral gray, SIZE_MISMATCH failure brick.
 LIBRARY is mulberry origin attribution, not a byte-verification result. LIVE is
 activity only, never a stored verification verdict. Colors never change

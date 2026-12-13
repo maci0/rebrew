@@ -214,7 +214,7 @@ VC 6.0 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
 - **Probe27 (6.0)**: byte-slot or `or ch,0x10` (the doc's `or dh,0x10` form); same-constant fail paths merge to one `xor eax,eax; ret` tail (the doc's F46 reference shape); callee-save at entry.  See RULES.md C32/F25/E23.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (6.0)**: FP const `fadd qword [+1.0]` (`dc 05`); `<=0` test+setle 2B vs `<1` cmp+setl 3B; `x==-1` setne+dec; short return `mov ax`.  See RULES.md D10/C33/C34.
 

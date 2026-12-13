@@ -24,24 +24,17 @@ namesake is a different package).
 `rebrew library scan-signatures` loads both. A compressed `.sig` body inflates
 to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`); larger is refused as a file
 python-flirt cannot read. The largest of 3,165 compressed files in the measured
-ReconDB collection inflated to about 41 MiB.
+example signature collection inflated to about 41 MiB.
 
 ## Obtaining pre-made signatures
 
-### Shared ReconDB signatures
+### Shared signature directories
 
-ReconDB is a private signature collection. With access, clone release
-`v4.0.0` (publishes withdrawn files and the unstated-architecture marker); any
-release from 3.0.0 still loads. A Rebrew source checkout finds a sibling
-`../recondb`; for a wheel install or a checkout elsewhere, set
-`REBREW_FLIRT_SIGS_DIR` to an absolute directory path. An invalid directory
-fails the scan. See [configuration](CONFIG.md#paths--overlays).
-
-`rebrew library scan-signatures` scans the shared collection plus the
-project's `flirt_sigs/`. `rebrew library init-signatures --matched-only` copies
-the signatures for the detected CRT and WinAPI imports into the project.
-Without ReconDB, use project signatures, an explicit signature directory, or
-signatures generated from stock archives.
+Set `REBREW_FLIRT_SIGS_DIR` to a directory of shared signatures. Indexed
+collections can use schema 3 or 4. `rebrew library scan-signatures` scans
+that directory and the project's `flirt_sigs/`.
+`rebrew library init-signatures --matched-only` copies signatures for the
+detected CRT and WinAPI imports into the project.
 
 ### Community repositories
 
@@ -265,7 +258,7 @@ The file must end with a line containing only `---`.
 ### Scanning a target binary
 
 ```bash
-# Scan project signatures and any configured ReconDB collection
+# Scan project signatures and any configured shared signature directory
 rebrew library scan-signatures
 
 # Scan with a custom signature directory
@@ -301,8 +294,7 @@ drops a hit only when every compared byte is zero.
 
 The 16-byte `COPYLZFILE` lead matched where a zero run ends. Among function
 starts in two linked MSC 6.0 programs, none began with 12 or more zero bytes;
-one began with eight. Among 49,347 x86 patterns in recondb's regenerated OMF
-tree, only the all-zero lead started with at least eight. Shorter zero leads
+one began with eight. Shorter zero leads
 can still match because the binding exposes no lead length.
 
 **Candidate names.** Each `scan-signatures` match has `names`: real names
@@ -310,7 +302,7 @@ deduplicated and sorted, `?` last when present. `--show-ambiguous` reports hits
 above the candidate-count limit in `ambiguous_matches`. Candidate order is not
 a ranking; `rebrew library identify` leaves ambiguous functions unnamed.
 
-**Unstated architecture.** Files whose ReconDB `arch` is absent or empty are
+**Unstated architecture.** Indexed files whose `arch` is absent or empty are
 skipped by default. Load them with `--with-unknown-arch`, or
 `include_unknown_architecture` on the `rebrew.identify_library` op or in
 `rebrew.library.identify.collect_candidates`. Their matches report
@@ -351,7 +343,7 @@ your-project/
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| `No signatures loaded` | None of the scan directories supplied a usable signature | Add signatures to `flirt_sigs/`, configure ReconDB, or pass a signature directory |
+| `No signatures loaded` | None of the scan directories supplied a usable signature | Add signatures to `flirt_sigs/`, configure a shared signature directory, or pass a signature directory |
 | No matches found | Wrong compiler version or optimization flags | Generate sigs from the exact library version linked into the binary |
 | Too many ambiguous matches | Overly broad signature database | Use `--min-size 32` to skip tiny functions, or use more targeted `.pat` files |
 | `flirt` module not found | Dependency missing from the environment | Reinstall Rebrew, or run `make setup` in a checkout; the maintained binding comes from its pinned release archive, not PyPI |

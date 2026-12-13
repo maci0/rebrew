@@ -22,10 +22,10 @@ Status/todo use separate byte denominators. Grid cells are presentation data.
 
 | Operation | Command | Result |
 | --- | --- | --- |
-| View live project | `rebrew coverage serve` or `recoverage serve` | Reads project inputs directly |
+| View live project | `rebrew coverage serve` | Reads project inputs directly |
 | Export for offline use | `rebrew coverage export --output snapshots/` | `snapshots/coverage-<target>.toml` |
 | View offline exports | `rebrew coverage serve --snapshots snapshots/` | Read-only exported state |
-| View offline in Recoverage | Set `RECOVERAGE_SNAPSHOTS` to the export directory | Read-only exported state |
+| View offline | Run `rebrew coverage serve --snapshots DIRECTORY` | Read-only exported state |
 | Preserve older history | `rebrew coverage import-history --snapshots db/ --dry-run` | Preview a legacy export directory. Substitute its path and repeat without `--dry-run` to apply. |
 
 Comparison writers store status transitions with the verdict in the configured

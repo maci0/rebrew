@@ -151,7 +151,7 @@ identical to RTM (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 - **Probe27 (7.1)**: mirrors 7.0; SP1 byte-identical.  See RULES.md C32.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (7.1)**: mirrors 7.0.  See RULES.md D10.
 

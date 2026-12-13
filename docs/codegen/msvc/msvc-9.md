@@ -142,7 +142,7 @@ Small static helpers inline at /O2 and /O1 (the VC 7.0+ era marker). Verified in
 - **Probe27 (9.0)**: mirrors 8.0 (memory or, sub-over-dec) + ebp frames.  See RULES.md C32/J4.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (9.0)**: **short return becomes `mov eax,N` (no truncation; the 9.0+ width marker)**; memory compares.  See RULES.md C34/J4.
 

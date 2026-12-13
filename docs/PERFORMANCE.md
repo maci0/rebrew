@@ -28,7 +28,7 @@ production cache hit rates are unknown.
 | --- | --- |
 | CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
 | Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 100 rows and append 25 (25-row slices; shrinks as the live table grows). |
-| Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. The Go jobs service moved out of this repo in 6.98.0. |
+| Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. |
 | Compilation and integrations | CMake and objdiff drivers, local compiler profiles, Docker/Podman/unshare, remote compile, metadata TOML/SQLite and optional PostgreSQL, Ghidra/BinSync, and optional model seeding. The Linux C namespace helper was built with the host compiler. There is no native GUI. |
 | Developer and release | `make test-one`, `test`, `coverage`, `pr-check`, wheel, sdist, SBOM and provenance targets. Inspected lint, tests, platforms, pre-commit, packaging, CLI contract and toolchain sync in the two workflow files. |
 
@@ -223,17 +223,14 @@ passed. Existing tests and telemetry were retained.
 
 ## Whole-repository review of 6.95.0
 
-Baseline `65485d66` (6.95.0, before the Go jobs service moved to the
-Relumea repository in 6.98.0; jobs measurements below describe that
-baseline, not this tree). Its CLI schema listed 211 leaf commands. The
+Baseline `65485d66` (6.95.0). Its CLI schema listed 211 leaf commands. The
 [Guild command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers leaf and
 group routes, including previews, refusals and dependencies that blocked
 execution. This pass used the ledger's disposable Guild project at
 `3505929c0`: 5,166 C files, a 2,850,888-byte PE target, a 31,203,863-byte
 function store. The [earlier entry-point map](#entry-points-and-scale) also
 covers Python library and plugin hooks, build drivers, dashboard and static
-reports, the Python exec and HTTP worker, the Go loopback jobs service and
-compiler mediator, and external integrations. No native graphical client
+reports, the Python exec and HTTP worker, and external integrations. No native graphical client
 exists here; native code is the Linux namespace helper and compiler inputs.
 Windows is a Go build target.
 
@@ -299,10 +296,7 @@ concurrent-user distributions are unknown.
   Fixture availability, host load and instrumentation differ between the
   baseline clone and patched worktree. Local
   `make test-one` for the new gate took 0.73 / 2.64 s and
-  `make cli-contract` 0.52 / 0.56 s (21 each). At that baseline,
-  `make jobs-check` passed, including Windows cross-vet/build and Linux
-  race tests; the target no longer exists in this tree. Three warmed Go
-  race invocations took 4.92–8.13 s, median 8.12 s including the Go driver.
+  `make cli-contract` 0.52 / 0.56 s (21 each).
 - The in-process Go HTTP replay used four logical CPUs, a discarded log
   sink and 1,536 requests per route and concurrency, after 32 warm-ups.
   Health was 0.63 / 1.01 µs at one worker and 0.64 / 2.14 µs at eight.
@@ -812,7 +806,7 @@ operation.
 | 14 | Build and verify cache | Compile cache took 2.95 ms, verify cache 1.79 ms and cached verification 7.14 ms. Host and remote compiler service latency remain unmeasured. |
 | 15 | Dashboard mobile page append | With 4,040 rows already loaded, appending 500 took 636 / 993 ms elapsed p50/p95. The resulting table held 36,320 descendants. |
 | 16 | Dashboard scrolling and layout | Three jumps across 4,540 rows took 541 / 730 ms. The replay measured 205 / 394 ms of layout. Both browser rounds used current static assets, a 390 by 844 viewport, 4x throttling and 21 samples after three warm-ups. |
-| 17 | Worker dispatch and Go jobs | A 198-reference reply took 10.72 / 11.18 ms elapsed with its scan cache cleared, and 1.17 / 1.18 ms warm. The Go 1.27.4 trace-header benchmark used 18.81 ns/op median and zero allocations across five runs of 500,000 iterations. |
+| 17 | Worker dispatch | A 198-reference reply took 10.72 / 11.18 ms elapsed with its scan cache cleared, and 1.17 / 1.18 ms warm. |
 | 18 | Static report generation and delivery | Rendering 6,335 functions took 28.83 ms elapsed median. Writing 26 pages with compressed variants took 516.34 ms median over nine runs. The first page was 66,428 bytes raw, 6,257 gzip and 4,470 Zstandard. |
 | 19 | Packaging and local builds | Normalizing the existing 6.93.1 wheel and sdist took 188.11 and 287.19 ms CPU respectively over five runs, producing identical bytes on repeat. An offline wheel and sdist build from current source took 0.784 s elapsed median over five incremental builds. |
 | 20 | Command bodies across the suite | All 214 distinct callbacks were observed. The largest cumulative time in mixed tests was `init` at 3.51 s across 91 calls, then `doctor` at 2.13 s across seven. These totals reflect the tests' workload and include child-process wait. |
@@ -1002,9 +996,7 @@ the full parse cost.
 
 ## Whole-repository review (2026-11-29)
 
-Baseline `ce6d26a5` (6.93.2, before the Go jobs service moved to the
-Relumea repository in 6.98.0; its `make jobs-check` and `services/jobs/`
-references below describe that baseline, not this tree). The host was a Ryzen 9 9950X with 16 cores,
+Baseline `ce6d26a5` (6.93.2). The host was a Ryzen 9 9950X with 16 cores,
 32 logical CPUs, 123 GiB RAM, Btrfs on NVMe and Linux 7.3.6-2-cachyos.
 The Python floor is 3.15. Tests used CPython 3.15.2 built with Clang 23.1.3,
 pytest 9.2.0, xdist 3.8.0, Bun 1.4.5, SQLite 3.53.1, Capstone 5.0.9 and
@@ -1024,9 +1016,8 @@ Chromium, 0–7 for pytest and 12–15 for Go and the four coverage shards.
 | CLI and Python package | The `rebrew` console script mounts 36 root entries. `app/builtins.py` maps their domains and `app/plugin.py` composes installed plugins. This covers init, intake, binary and format inspection, source and metadata edits, library and data inventory, status and todo, build and verification, matching and proving, and synchronization. | Fresh help and version processes, 18 hot-path workloads, 13 source-scan workloads and the format, analysis, metadata and workflow benchmarks under `tools/`. Fixed inputs range from a two-function PE catalog to 24,000 todo rows and 12,000 globals. |
 | Dashboard and reports | `rebrew coverage serve` serves HTML, a deferred content-hashed client, a favicon and JSON for bootstrap, summaries, filters, pages, globals, sections, history and health. `rebrew coverage report` generates linked static pages and compressed sidecars. | In-process HTTP handler with 6,335 rows, the inventory scale recorded in `IDEAS-GUILD.md`. Chromium used the real static assets and controlled API responses. Generated report index rendered 6,335 rows onto 26 pages. |
 | Python worker | The exec and HTTP transports in `rebrew ops` share 47 operations. They stage local or remote inputs, dispatch analysis or child commands and validate bounded replies. | Local `call_references` dispatch on the 129,350-byte checked-in PE fixture. Exec and HTTP boundary coverage also ran in pytest. |
-| Go jobs service | `rebrew-jobs` startup and workspace digest, job admission, lifecycle and output routes, SSE, metrics and the job-scoped compiler mediator. | In-process health, receipt and capped output handler replay. Race suite exercises Unix sockets, the Docker double, cancellation and durable recovery. Windows is a build target. |
 | Compiler and external integrations | CMake and objdiff drivers, native unshare helper, compiler object and verdict caches, Docker and remote compile, Ghidra and BinSync, similarity and optional model seeding. | Local parser, scorer, cache and integration tests. Model request caps, usage accounting, coalescing and retries have local doubles. Earlier local compiler traces and Guild observations are recorded below. Live compiler queues, model latency and Ghidra startup were outside this replay. |
-| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, `make jobs-check` (baseline only; the Go jobs service moved out in 6.98.0), wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
+| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
 
 The repository ships a web dashboard, static reports and a CLI. There
 is no native graphical app or client-side bundle pipeline. The sample scales
@@ -1044,7 +1035,6 @@ and network distributions, cache hit rates and hosted queue times are unknown.
 | 5 | Medium, confirmed | Fresh `rebrew --version`, `rebrew test --help`, `rebrew source register --help` and root help took 87 / 104, 154 / 195, 123 / 146 and 279 / 310 ms respectively, in 41 runs each after four warm-ups. CPU medians were 86, 152, 122 and 276 ms. Import profiling showed eager Rich Markdown work in the error-hook installation. | Startup is CPU-bound on this host. Deferring help-only work would require preserving text and JSON parse failures in Typer and plugin entry points. Medium effort. |
 | 6 | Medium, confirmed | First `/` and `/app.js` requests each prepared both encodings in `coverage/dashboard.py`. cProfile put 120 of 122 ms for 12 cold gzip replays in compression. | Retained a route-local fix with identical wire bytes. Low effort. |
 | 7 | Medium, confirmed | `tools/normalize_sdist.py`, repeated gzip input traversal and a whole decompressed tar buffer. The package build used 2.25 CPU-s median on a fresh source tree with a warm dependency cache. | Retained a forward input pass and streaming output. Low effort. |
-| 8 | Low locally, confirmed under replay load | `services/jobs/job.go`, eight concurrent receipt reads moved p95 from 32 to 435 µs, and 1 MiB outputs moved p95 from 99 to 994 µs. The five-batch mutex profile attributed 225 ms of aggregate contention to `Owner.Get`. | Preserve atomic receipts and ordering. The Go service owner can use a mixed update and read workload to decide whether shortening the lock is worthwhile. Medium effort. |
 
 Browser numbers are p50 / nearest-rank p95, 41 samples per throttle after
 three warm-ups, at 1280 × 900. The browser loaded static files through
@@ -1165,10 +1155,7 @@ gates use the host and tool versions above and assert work rather than time.
   traces before changing retry policy.
 - For a warmed tool cache, `UV_OFFLINE=1 make dist/rebrew.buildinfo` used
   2.25 CPU-s for fresh source trees (2.21–2.40), 0.047 s for no-op
-  (0.044–0.047), and 2.25 s for a one-file edit (2.24–2.38). The Go
-  `go build -mod=readonly -o <private-path> ./cmd/rebrew-jobs` figures were
-  0.676, 0.085 and 0.406 CPU-s, three runs each. The initial empty Go build
-  cache took 21.3 CPU-s in one run. The native unshare helper built its
+  (0.044–0.047), and 2.25 s for a one-file edit (2.24–2.38). The native unshare helper built its
   29,540-byte C input in 194 ms median (189–199 ms), reused a verified
   helper in 0.79 ms and rebuilt after a one-comment edit in 193 ms
   (187–198 ms). Each is nine runs after three warm-up rounds. Compare hosted queue and checkout,
@@ -1977,12 +1964,11 @@ every ancestor and fingerprints the store (opening SQLite). The scans now pass
 down one read-only snapshot (`function_entries`, `data_entries`,
 `data_file_index` rows).
 
-Measured on the YC server.dll target (572 sources, SQLite metadata; the
-recoverage review lane's project): baseline `c74bce11` (6.46.0) vs the change,
+Measured on the YC server.dll target (572 sources, SQLite metadata; a
+coverage replay fixture): baseline `c74bce11` (6.46.0) vs the change,
 both byte-compiled, same interpreter. Each run stages a fresh project copy, as
 the coverage worker does, one process per side; the first run warms imports,
-the median covers the next seven. The map is recoverage 9.0.0's
-`coverage_map` via `recoverage.ops.dispatch`. Opens are `sqlite3.connect`
+the median covers the next seven. Opens are `sqlite3.connect`
 audit events and `os.stat`/`os.lstat` count Python calls, both within one op;
 syscalls are `strace -f -c` of a three-map process minus a two-map one.
 

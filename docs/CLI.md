@@ -146,7 +146,7 @@ nested operations.
 | [`rebrew todo`](#rebrew-todo) | 1 | Prioritized actions by overall impact, then estimated effort. |
 | [`rebrew doctor`](#rebrew-doctor) | 1 | Diagnostic checks for rebrew project health. |
 | [`rebrew schema`](#rebrew-schema) | 1 | Print the clispec 0.3 JSON document for this CLI. |
-| [`rebrew ops`](#rebrew-ops) | 3 | Answer the relumea backend's rebrew ops over stdin/stdout or HTTP. |
+| [`rebrew ops`](#rebrew-ops) | 3 | Serve Rebrew operations over stdin/stdout or HTTP. |
 | [`rebrew prove`](#rebrew-prove) | 1 | Prove semantic equivalence of eligible functions via symbolic execution. |
 | [`rebrew recommend`](#rebrew-recommend) | 1 | Deterministic project advice: TU layout, hygiene, next steps. |
 | [`rebrew sync`](#rebrew-sync) | 8 | Exchange metadata with Ghidra through BinSync and perform structural operations. |
@@ -5575,7 +5575,7 @@ with a `.map` suffix.
 
 `catalog` inspects the source/binary catalog, `export` writes explicit portable
 documents, `import-history` preserves old exported status transitions, and `report`
-renders a static report directory. `serve` and Recoverage read canonical project
+renders a static report directory. `serve` reads canonical project
 inputs through the shared live reader; `serve --snapshots` selects offline
 exports instead. Live refresh writes no coverage documents.
 
@@ -6704,26 +6704,12 @@ about 1 µs CPU per code byte with a 3,114-pattern set (about 0.6 s for a
 640 KiB MZ load module). NE code segments have no such bound; the operation
 deadline bounds them.
 
-Each directory loads one file per stem, `.sig` over the `.pat` it was built
-from (the set recondb indexes). A directory shipping `sigs/index.json` or
-`index.json` (a recondb checkout) is filtered by it: keys are paths relative to
-`sigs/`; a file listed under another architecture than the target's is skipped
-(for a target rebrew maps to no index label, every file listed under an
-architecture is), and an unlisted file is not loaded (the
-scan prints the count and names the first). The index must have
-`schema_version` 3 (recondb 3.0.0 or later, published as
-`sigs/index.schema.json`); a missing or other value (an older checkout) is
-refused naming that release, as is an unreadable index. recondb is not public:
-a checkout needs access; without one the scan reads only the project's
-`flirt_sigs/`. A directory without an index (a project's `flirt_sigs/`, your
-own) loads every file except a copy whose path the checkout's index lists
-under another architecture. A file listed without an architecture (`arch`
-absent or empty) loads for no target unless `--with-unknown-arch` is given; the
-scan counts skipped ones in `skipped_unknown_architecture`, and with the flag
-their matches carry `signature_file` (its key) and
-`architecture_not_stated: true`. On two linked MSC 6.0 programs, recondb's 238
-such files added 231 and 220 reports at offsets starting no function, some
-with wrong names.
+Each directory prefers a `.sig` over a `.pat` with the same stem. A directory
+with `sigs/index.json` or `index.json` uses index schema 3 or 4 to select entries
+for the target architecture. Unlisted files are skipped. Files with unset or
+empty `arch` load only with `--with-unknown-arch`. The scan counts skipped entries
+in `skipped_unknown_architecture` and labels matches from those files with
+`signature_file` and `architecture_not_stated: true`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6739,10 +6725,9 @@ with wrong names.
 
 `rebrew library init-signatures [OPTIONS]`
 
-Setup step (separate from scanning): copy shared signature files from the
-`recondb` checkout (release `v4.0.0`; 3.0.0 or later loads; not public, so you
-need an accessible checkout) into `flirt_sigs/`, each under its path relative
-to the checkout's `sigs/` (`flirt_sigs/msvc/vc6/libcmt_vc6.sig`), so
+Copy files from the signature directory configured by
+`REBREW_FLIRT_SIGS_DIR` into `flirt_sigs/`, preserving paths relative to the
+source signature root (`flirt_sigs/msvc/vc6/libcmt_vc6.sig`), so
 same-named files in different directories both arrive and the index still
 filters them. Ordinary project copies are kept. When the index withdraws a
 compiled OMF signature, the newer pattern
@@ -6774,7 +6759,7 @@ stub takes the decorated symbol its configured import library (`external_libs`,
 path specs, cached stock archives) records for that DLL and ordinal, e.g.
 `_bind@12` for WS2_32 ordinal 2; otherwise it stays `ordinal_N`. FLIRT
 candidates come from the files `rebrew library scan-signatures` selects for the
-target (project `flirt_sigs/`, then the recondb checkout), so
+target (project `flirt_sigs/`, then the configured shared signature directory), so
 `init-signatures` is not required.
 
 | Argument or option | Type | Default | Meaning |
@@ -7679,7 +7664,7 @@ Pretty-print the SKILL.md for the named skill.
 
 `rebrew ops [OPTIONS] COMMAND [ARGS]…`
 
-Answers the relumea backend's `rebrew` dispatch service. Ops, request
+Serves Rebrew operations over stdin/stdout or HTTP. Ops, request
 fields, and replies are the backend's contract (`internal/engines/rebrew` and
 generated `contracts/dispatch/rebrew.schema.json` in the backend repository).
 Both transports serve the registered ops. Requests with missing or unknown
@@ -7961,8 +7946,7 @@ Op details the contract leaves open:
   read and carry metadata file sets; the client never parses or names rebrew's
   metadata files. See
   [the dispatch metadata contract](METADATA.md#dispatch-metadata-contract).
-- A remote compile without a verdict (refused or failed by the service, or by
-  the jobs owner past the job's budget, or never sent) is no verdict:
+- A remote compile that fails to produce a verdict yields `NOT_RUN`:
   `rebrew.verify_function` answers 200 with the `rebrew test` report, `status`
   `NOT_RUN`, plus `not_run_reason` (the compile client's outcome kind:
   `network`, `http`, `validation`, `protocol`, `service`, `deadline`,
@@ -8241,11 +8225,6 @@ Op details the contract leaves open:
   the target's flags: the private snapshot they run in gets them as its project `cflags`
   (`[compiler] cflags`, and the target's own compiler override when it sets cflags), so a function's own
   cflags metadata still overrides them. A request without a retained snapshot (`files`) refuses it.
-
-The backend selects a transport with `RELUMEA_DISPATCH_REBREW`:
-`exec:rebrew ops call --filestore DIR --workspace DIR` runs one process per
-call, or `http://127.0.0.1:PORT` reaches `rebrew ops serve` with the token in
-`RELUMEA_DISPATCH_REBREW_TOKEN`.
 
 | Operation | Purpose |
 | --- | --- |

@@ -263,7 +263,7 @@ hold `clock`, `updated_at_ns`, `content`, `deleted`, `digest` and
 `content_sha256` (raw SHA-256 of `content`). Format 1 stays readable; Rebrew
 6.59.0 added `content_sha256` to it, and the next write converts it to format 2.
 Format 2 requires Rebrew 6.60.0 or newer, including in tools reading the project
-through Rebrew such as recoverage's live mode. A newer, unsupported format raises
+through Rebrew. A newer, unsupported format raises
 an upgrade error naming the format number.
 
 Recovered destinations catch up during the next metadata write, or explicitly:
@@ -853,7 +853,7 @@ reports stale measurement evidence independently.
   (`rebrew sync create-functions`, `rebrew sync bookmarks`, `rebrew sync pull-data`).
   `src/<target>/function_structure.json` and `ghidra_data_labels.json` are
   Ghidra exports used as **registry inputs** (not sync outputs).
-- **recondb checkout** (release `v4.0.0`, 3.0.0 or later loads; sibling repo, `REBREW_FLIRT_SIGS_DIR`
+- **shared signature directory** (`REBREW_FLIRT_SIGS_DIR`
   overrides): standard-library `.sig`/`.pat` signatures and `sigs/index.json`,
   merged at load time with the project's `flirt_sigs/` (a project file at the
   same path relative to `sigs/` wins). Read-only external input like the

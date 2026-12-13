@@ -4,7 +4,7 @@ Two directions, both over the names the code actually mentions:
 
 * every ``REBREW_*`` name in ``src/`` Python, ``tools/*.py``, and the two
   ``tools/ci_install_*.sh`` helpers (minus the compile-time defines, CMake
-  variables emitted for generated projects, and C header guards below)
+  variables emitted for generated projects, C header guards and launcher settings below)
   appears in ``docs/CONFIG.md``; the Python names also appear in
   ``.env.example`` (the shell-only install destinations stay out of the
   ``rebrew`` runtime template);
@@ -60,6 +60,25 @@ _NOT_ENV_VARS = frozenset(
 )
 
 
+# Environment set by managed launchers. Rebrew checks these values when present,
+# but the public config and example are for configuring Rebrew itself.
+_LAUNCHER_ENV = frozenset(
+    {
+        "REBREW_BINARY",
+        "REBREW_DOCKER_BINARY",
+        "REBREW_JOBS_ADDR",
+        "REBREW_JOB_COMPILE_SOCKET",
+        "REBREW_JOB_DIR",
+        "REBREW_JOB_DOCKER_IMAGE",
+        "REBREW_JOB_TOKEN",
+        "REBREW_MANAGED_COMPILERS",
+        "REBREW_MANAGED_COMPILE_LIMIT",
+        "REBREW_MANAGED_RECOMPILE_URL",
+        "REBREW_WORKSPACE",
+    }
+)
+
+
 @cache
 def _source_names() -> set[str]:
     """REBREW_* tokens under ``src/`` and ``tools/*.py``.
@@ -105,9 +124,12 @@ class TestEnvVarDocs:
         doc = _config_md()
         example = _env_example()
         undocumented = sorted(
-            name for name in _source_names() if name not in doc or name not in example
+            name
+            for name in _source_names() - _LAUNCHER_ENV
+            if name not in doc or name not in example
         )
         assert not undocumented, f"undocumented env vars: {undocumented}"
+        assert not _LAUNCHER_ENV.intersection(_NAME_RE.findall(doc + example))
 
     def test_shell_installer_vars_documented(self) -> None:
         doc = _config_md()

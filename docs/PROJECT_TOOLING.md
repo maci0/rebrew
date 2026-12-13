@@ -1,8 +1,7 @@
 # Project tooling consolidation
 
 The October 2026 audit covered Guild, Holidaydecomp, and `rebrew-test-projects`
-with sibling `rebrew`, `recoverage`, and `recompile-toolchains` under
-`relumea/repos`. `Holiday` paths below are in the Holidaydecomp checkout, not
+alongside Rebrew and its toolchains. `Holiday` paths below are in the Holidaydecomp checkout, not
 this repo's `tools/`. The ledger includes Guild's December 6.97.1 migration.
 Project-specific reconstruction facts and acceptance checks stay in their
 projects; reusable operations go in Rebrew. Follow-up: [Guild findings](IDEAS-GUILD.md).
@@ -29,7 +28,7 @@ projects; reusable operations go in Rebrew. Follow-up: [Guild findings](IDEAS-GU
 | Emit exact BSS layout | Guild `scripts/gen_bss_layout.py` | Retained in the project. Use Rebrew's ownership and span APIs for general layout work. Stock CRT objects keep established ownership. |
 | Read native link/archive timestamps | Guild `scripts/native_timestamps.py` | CMake consumes `binary pe` JSON; independent configure passes; old parser retired |
 | Gate and summarize project objectives | Guild `gate.sh`, `verify_objective.py`, `update_state_table.py` | Retain independent acceptance and project-specific orchestration |
-| Bind installed packages and checkout paths | Editable installs and legacy tool links in all projects | Verified canonical editable origins; installed canonical Recoverage+Rebrew; repaired Docker settings and removed 23 obsolete links across 44 projects |
+| Bind installed packages and checkout paths | Editable installs and legacy tool links in all projects | Verified canonical editable origins; installed the canonical Rebrew checkout; repaired Docker settings and removed 23 obsolete links across 44 projects |
 | Keep workflow guidance current | AGENTS template, packaged skills, generated project copies | Updated packaged sources and regenerated all 46 projects. All scaffold checks passed with local rules preserved. |
 
 ## Guild tooling shipped in 6.97.1
@@ -85,7 +84,7 @@ In October 2026, an independent Guild CMake build reproduced all 286,720
 reference bytes; the final Holiday Docker build and map preserved the
 482,560-byte program; native import anchors survived the LIEF/ordinal repair.
 Six installed or project interpreters imported the canonical Rebrew checkout,
-and both Recoverage interpreters the canonical sibling.
+the canonical checkout.
 
 Holiday's parent project passed 416 Python tests; its broader `make check` failed
 at the unrelated GELD.HIS web smoke assertion (251×251 versus expected 128×192).

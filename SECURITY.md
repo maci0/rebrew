@@ -39,9 +39,7 @@ answers 429 `auth-throttled` ([`ops/http.py`](src/rebrew/ops/http.py)
 `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`).
 The bearer check precedes any 404/405 routing answer, so unauthenticated
 requests learn no paths. The coverage dashboard defaults to loopback and
-serves reachable clients that pass the Host check. The experimental
-`rebrew-jobs` service binds loopback only; job routes need a bearer token,
-liveness routes are public within that boundary. See the
+serves reachable clients that pass the Host check. See the
 [threat model](docs/THREAT_MODEL.md#1-attack-surface-inventory) for
 listeners, trusted inputs, and mitigations.
 
@@ -433,9 +431,7 @@ channel) by hand; the attestation identifies what CI built. See the
   service and its same-origin artifact endpoint, over HTTPS or the
   explicitly configured in-cluster HTTP host. Direct compile calls generate
   a fresh idempotency key, reused by eligible in-call retries after an
-  ambiguous outcome; managed jobs persist their own attempt keys for
-  recovery. See [remote compile](docs/TOOLCHAIN.md#compile-backends) and the
-  [Relumea jobs service](https://github.com/relumea/rebrew-jobs/blob/main/README.md).
+  ambiguous outcome. See [remote compile](docs/TOOLCHAIN.md#compile-backends).
 - No claim that a recompile endpoint only receives the source. Its returned
   object is written to the compile workdir and parsed for that run (LIEF's
   COFF parser, or host `objconv` on an OMF profile), but never published to
@@ -653,8 +649,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `REBREW_OPS_MAX_DOWNLOAD` (≤16 GiB) / `REBREW_OPS_CONCURRENCY` /
   `REBREW_OPS_MAX_JOBS` (≤1024) via `check_env_ops_positive_int`, with the
   `serve_command` Typer bounds and `WorkerConfig.__post_init__` in
-  `src/rebrew/ops/core.py` re-refusing programmatic values; and
-  `REBREW_JOB_COMPILE_SOCKET`. `cfg effective` thus reports a mistyped value
+  `src/rebrew/ops/core.py` re-refusing programmatic values. `cfg effective` thus reports a mistyped value
   instead of silently discarding trace context, failing the first presigned
   download, or orphaning a spawned Xvfb.
 - **Ops bearer throttling and supervised parsers.** `rebrew ops serve`
@@ -662,9 +657,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   a control/bidi character (`check_env_ops_token` in
   `src/rebrew/config/env.py`, the single owner, called from `serve` and
   reported by `rebrew cfg effective` via `env_knob_parsers` at config time,
-  commit 863e56b6a). `REBREW_JOB_TOKEN` gets the same analyst-side rule via
-  `check_env_job_token`, but the external Go jobs owner enforces only its
-  own ≥32-byte floor: config parity, not owner parity. The HTTP layer
+  commit 863e56b6a). The HTTP layer
   (`src/rebrew/ops/http.py` `_auth_throttled`) answers 429 `auth-throttled`
   with `Retry-After: 60` after 5 bearer failures from one peer inside 60 s
   (1 s delay, no compare run; table capped at 4096 peers; a successful
@@ -1111,11 +1104,6 @@ These are checked behaviors, not guarantees beyond their stated scope.
   permanent-fail lines in `src/rebrew/ghidra/client.py` and the
   object-path/symbol detail in `src/rebrew/library/presence.py`); block
   text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path, where `_fast_write_error` in `src/rebrew/app/main.py` redacts message/hint via `redact_log_personal_data` before writing (commit b8f79ef41) rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal. The `PERMANENT FAIL` definition/error lines in `src/rebrew/ghidra/client.py` and the library-presence header/detail lines in `src/rebrew/library/presence.py` also render binary-derived names through `untrusted_ident`/`untrusted_text` (commit 0d6e6683e); a new print site interpolating such a name raw is the recur shape to refuse in review.
-- **Job-compile socket spelling at consumers.** `REBREW_JOB_COMPILE_SOCKET`
-  must be exactly `/run/rebrew-job/owner.sock`, checked in `cfg effective`
-  (`check_env_job_compile_socket` in `src/rebrew/config/env.py`) and by the
-  compile consumers in `src/rebrew/compiler/compile.py`, so a misspelling
-  cannot silently disable the recompile-key gate and fall back to TCP.
 - **Ops non-UTF-8 disk names.** `dispatch` refuses as 500 a successful ops
   answer carrying a lone surrogate (a non-UTF-8 filename decoded
   `surrogateescape`; `_has_lone_surrogate` in `src/rebrew/ops/__init__.py`);
@@ -1451,7 +1439,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   folded, subdomain and non-ASCII/confusable spellings refused
   fail-closed, any loopback IP literal accepted — the gates for LLM and
   recompile key transport, project-endpoint trust, plain-http OTLP,
-  `REBREW_JOBS_ADDR`, PostgreSQL DSN locality and dashboard
+  PostgreSQL DSN locality and dashboard
   `coverage_source` disclosure can no longer drift apart on spelling.
   `validate_7z_listing` refuses ambiguous listings (control-char names,
   a second `Attributes` line, bare continuation lines) in the same

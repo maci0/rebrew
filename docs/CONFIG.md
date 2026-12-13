@@ -618,11 +618,6 @@ by the CLI layer and win for that invocation.
   keeps the key HTTPS-only. `rebrew ops serve` hands it, with the key, to a compiling op's
   supervised child (`supervise.COMPILE_ENVIRONMENT`). See [TOOLCHAIN.md](TOOLCHAIN.md) for the
   NetworkPolicy it relies on.
-- `REBREW_JOB_COMPILE_SOCKET`: internal job-worker transport, set by the jobs owner
-  to `/run/rebrew-job/owner.sock` together with `REBREW_RECOMPILE_URL=http://rebrew-job`.
-  This selects a job-scoped Unix socket capability; the owner retains the caller credential
-  and the worker does not receive it. Other socket paths or URLs are rejected. This is
-  not a general configuration knob for direct CLI use.
 - `REBREW_CALL_DEADLINE`: internal, set by `rebrew ops` on each child command it runs: the
   Unix time by which the child must have printed its answer. Remote compiles start no attempt
   or retry wait past it, less one request's timeout. A value that is not a finite number fails
@@ -671,37 +666,7 @@ by the CLI layer and win for that invocation.
 - `REBREW_OPS_TOKEN`: bearer token `rebrew ops serve` requires on every
   request. Provide at least 32 UTF-8 bytes and at least eight distinct
   characters after trimming whitespace, with no control or bidi-format
-  characters. Give the backend the same value
-  (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
-- `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
-  ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on
-  every request except the liveness probes. The owner itself refuses only a
-  token shorter than 32 bytes. Rebrew's own config check is stricter: it
-  also refuses fewer than eight distinct characters and control or
-  bidi-format characters, so a token rebrew accepts can start the owner.
-  Distinct from `REBREW_OPS_TOKEN`.
-- `REBREW_JOBS_ADDR`: bind `host:port` for `rebrew-jobs`. Default
-  `127.0.0.1:8089`. Only a loopback `host:port` (an IP-literal loopback
-  address or `localhost`) is accepted; a non-loopback or malformed value
-  is fatal at startup.
-- `REBREW_MANAGED_RECOMPILE_URL`: upstream for the owner-mediated managed
-  compile path. Must be `https`, or `http` to `127.0.0.1`/`::1`, with no
-  path, query, fragment or credentials. Unset disables the managed path.
-- `REBREW_MANAGED_COMPILE_LIMIT`: per-job managed-compile budget,
-  required with `REBREW_MANAGED_RECOMPILE_URL`. Must be an int in `1..1000`.
-- `REBREW_MANAGED_COMPILERS`: allowed compilers for managed compile,
-  required with `REBREW_MANAGED_RECOMPILE_URL`. Comma-separated,
-  non-empty entries (for example `msvc-6.0,gcc-14.2.0`).
-- `REBREW_WORKSPACE` / `REBREW_JOB_DIR`: required by `rebrew-jobs`, the
-  workspace it copies/seals and the private job directory outside it.
-  Use absolute paths. The workspace must exist. The service can create the
-  job directory. `rebrew cfg effective` checks that it already exists when set.
-- `REBREW_BINARY` / `REBREW_DOCKER_BINARY`: absolute path to the Rebrew
-  executable for the direct provider or to Docker for the Docker provider.
-- `REBREW_JOB_DOCKER_IMAGE`: Docker provider image, a `sha256:` image id
-  (`sha256:` followed by 64 lowercase hex digits). Required with
-  `REBREW_DOCKER_BINARY`.
-
+  characters. Configure clients with the same value.
 ### Paths / overlays
 
 Every path knob below expands a leading `~` before it is checked and before
@@ -724,12 +689,8 @@ rebrew receives.
   else fails the call that reads it). Unset, `rebrew ops` offers no `ghidra`
   decompiler (`rebrew.vocabulary` lists it `not-installed`, `no-endpoint`), and
   `rebrew decompile` and `rebrew doctor` use `http://localhost:8080/mcp/message`.
-- `REBREW_FLIRT_SIGS_DIR`: path to the `recondb` checkout, release `v4.0.0`
-  (Recondb index schemas 3 and 4 load, starting with Recondb 3.0.0).
-  Default: the sibling of the rebrew source checkout, which a wheel install
-  has none of, so a packaged rebrew needs this set. When set, a path that is
-  not a directory fails `rebrew library scan-signatures` instead of scanning without library
-  sigs.
+- `REBREW_FLIRT_SIGS_DIR`: path to a directory of shared FLIRT signatures.
+  Indexed collections can use schema 3 or 4. An invalid directory fails the scan.
 - `REBREW_SKILLS_DIR`: user/community Agent Skills directory (overrides
   packaged skills of the same name).
 - `REBREW_OPS_FILESTORE` / `REBREW_OPS_WORKSPACE`: defaults for `rebrew ops`
@@ -890,8 +851,7 @@ rebrew receives.
 - `SOURCE_DATE_EPOCH`: reproducible-build clock in decimal UTC seconds
   (0 to 253402300799). `rebrew cfg effective` reports a value outside that
   range or not in decimal.
-- `RELUMEA_DISPATCH_PROGRESS_FD`: open file descriptor the Relumea dispatch
-  host uses for progress replies. `rebrew cfg effective` reports a value
+- `RELUMEA_DISPATCH_PROGRESS_FD`: open file descriptor for `rebrew ops call` progress replies. `rebrew cfg effective` reports a value
   that does not name an open descriptor.
 
 ## Validation

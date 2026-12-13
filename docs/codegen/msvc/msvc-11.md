@@ -187,7 +187,7 @@ Small static helpers inline at /O2 and /O1 (VC 7.0+ era marker).  Verified in pr
 - **Probe27 (11.0)**: memory-operand `or`; `cmov`-era guard tails; frame-based prologues.  See RULES.md C32.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (11.0)**: FP const via SSE (`movsd; addsd; movsd`); short return `mov eax`; memory compares.  See RULES.md D10/C34.
 

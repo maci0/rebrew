@@ -17,7 +17,7 @@ the user:
 - Cannot tell what is done, in progress, or untouched.
 - Cannot separate first-party game code from third-party library code (CRT,
   zlib, DirectX) matchable from upstream sources.
-- Has no machine-readable coverage data for dashboards (recoverage) or CI gates.
+- Has no machine-readable coverage data for dashboards or CI gates.
 - Re-disassembles the same VA instead of extracting `.bin` files once.
 
 The catalog merges **all** known function metadata (Ghidra exports, the
@@ -164,7 +164,7 @@ All three take `--binary` and `--json`; `list` and `batch` also take
 3. With the inventory from `rebrew intake` or `rebrew binary functions`,
    `rebrew binary extract batch 20` writes up to 20 `.bin` files.
 4. `rebrew coverage export --output snapshots/` writes
-   `snapshots/coverage-<target>.toml` for offline Recoverage viewing.
+   `snapshots/coverage-<target>.toml` for offline viewing.
 
 ### Story 2: Mapping library functions to upstream source
 
@@ -187,8 +187,7 @@ All three take `--binary` and `--json`; `list` and `batch` also take
 ### Story 4: Dashboard refresh
 
 1. CI runs `rebrew coverage export --output snapshots/ --json` on every push to main.
-2. CI uploads `snapshots/coverage-<target>.toml` for offline Recoverage
-   viewing via `RECOVERAGE_SNAPSHOTS`.
+2. CI uploads `snapshots/coverage-<target>.toml` for offline viewing.
 
 ## CLI Surface
 
@@ -212,7 +211,7 @@ Command reference: [`rebrew coverage`](../CLI.md#rebrew-coverage),
 ## Open Questions / Known Limitations
 
 - Rebrew ships no `.sig` files. `rebrew library init-signatures` copies the
-  sibling `recondb` checkout into `flirt_sigs/` (`--matched-only` copies only
+  sibling `shared signature collection` checkout into `flirt_sigs/` (`--matched-only` copies only
   sigs matching the target); `rebrew library signatures` builds `.pat` files
   from `.lib` archives. `.pat` → `.sig` still needs upstream `sigmake`.
 - CRT matching uses symbol heuristics; ambiguous names yield multiple

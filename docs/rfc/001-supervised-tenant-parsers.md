@@ -108,7 +108,7 @@ The six compiling ops and the `rebrew.call_references` scan run supervised (`COM
 
 ## Stage (d)
 
-Measured on the largest inputs at hand: `tcmd1100x32.exe` (5.6 MB PE), the recondb `v4.0.0` checkout, and `bench-rebrew` compiled locally through `unshare`.
+Measured on the largest inputs at hand: `tcmd1100x32.exe` (5.6 MB PE), the shared signature collection `v4.0.0` checkout, and `bench-rebrew` compiled locally through `unshare`.
 
 - **Published.** Each supervised op's `ceilings` and measured `peak_rss_bytes`, and `memory` (worker, fork server and the sum), are in the dispatch schema (`supervise.PEAK_RSS_BYTES`, `WORKER_RSS_BYTES`, `FORK_SERVER_RSS_BYTES`). `apply_candidate`, `flag_search` and `retained_source_operation` are unmeasured; their address-space ceiling is their bound.
 - **Address space is not resident memory.** Wine reserves its address space: MSVC 6.0 compiled under 3.5 GiB but not under 3 GiB, at 121 MiB resident (`LOCAL_COMPILE_ADDRESS_SPACE_BYTES`; `serve` refuses to start below it when compiling locally). Ceilings cannot be summed against a pod's memory limit; measured peaks inform sizing. The dispatch schema's resident-memory estimate covers the worker, fork server, supervised children and their applicable commands and local compiler processes; its inputs include `--concurrency` and `--max-jobs`.

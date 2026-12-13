@@ -215,9 +215,7 @@ The result depends only on the name. When two configured targets share a
 binary digest, use the checked target key as `rebrew_target` in a decompile
 request alongside the digest.
 
-An engine that serves retained requests beside rebrew (recoverage's coverage
-ops) stages each request's snapshot as rebrew's own retained ops do, with these
-helpers from `rebrew.ops`. This fragment takes the filestore, workspace, and
+An external caller can stage a retained request with these helpers from `rebrew.ops`. This fragment takes the filestore, workspace, and
 manifest from the caller.
 
 ```python

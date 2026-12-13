@@ -189,7 +189,7 @@ VC 2.0 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
 - **Probe27 (2.0-era)**: same-constant fail paths share one tail (partial inline); callee-save entry push; `|=0x1000` immediate `0d`.  See RULES.md F25/C32/E23.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (2.0-era)**: FP const via `fld1`+fadd; `x==-1` inc/sbb family; `<=0` branchy; short return `mov ax`.  See RULES.md D10/F25/C33/C34.
 

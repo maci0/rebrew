@@ -27,6 +27,6 @@ Every command and group has useful help examples, shared verbosity/version optio
 
 ## Consequences
 
-Breaking path and option changes, without compatibility aliases. Consumers must refresh guidance and regenerate CMake/objdiff configurations, then reconfigure CMake build directories. At acceptance, Recoverage kept calling `catalog.cli.run_catalog` and `coverage_toml.write_coverage_toml` in process and reading the same coverage document schema; its CLI hints then used `rebrew coverage build`, superseded by `rebrew coverage export --output` under [ADR-031](031-live-coverage-views.md).
+Breaking path and option changes, without compatibility aliases. Consumers must refresh guidance and regenerate CMake/objdiff configurations, then reconfigure CMake build directories. At acceptance, downstream coverage consumers kept calling `catalog.cli.run_catalog` and `coverage_toml.write_coverage_toml` in process and reading the same coverage document schema; its CLI hints then used `rebrew coverage build`, superseded by `rebrew coverage export --output` under [ADR-031](031-live-coverage-views.md).
 
 The root is smaller; specialized operations need another command word. Explicit callbacks add signatures but preserve distinct owners and make writes visible. Tests traverse nested routes, enforce shared help contracts, validate examples, and exercise generated build argv and the coverage-consumer contract.

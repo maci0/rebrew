@@ -182,7 +182,7 @@ frame save, including the variant with a local buffer and a `/GS` cookie.
 - **Probe27 (10.0)**: mirrors 8.0/9.0 (memory or, sub-over-dec); SP1 byte-identical.  See RULES.md C32.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (10.0)**: mirrors 9.0 (mov eax short return, memory compares).  See RULES.md C34.
 

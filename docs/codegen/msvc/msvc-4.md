@@ -158,7 +158,7 @@ VC 4.1 keeps the helper calls in `f1`, `f2`, `fl` at `/O1` and
 - **Probe27 (4.x-era)**: mirrors 2.0 (shared fail tail, entry push, immediate or).  See RULES.md F25/C32.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (4.x-era)**: mirrors 2.0 (fld1, inc/sbb, branchy cmp, mov ax).  See RULES.md D10/F25.
 

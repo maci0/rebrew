@@ -142,7 +142,7 @@ in every MSVC era.
 | Fill-loop counter | `for (i=0;i<n;i++) p[i]=f();` | `57 … 56 … 6a 40 e8 … 89 06 83 c6 04 4f 75 eb` (running pointer + `dec edi; jne` countdown) | **counter KEPT (countdown) in every version**: the F49/F50 elimination needs the nested 768x768 context; 8.0/9.0 add-over-inc + sub-over-dec on the pair |
 | Byte-slot or `\|=0x1000` | `*p \|= 0x1000;` | `8b 44 24 04 8b 08 80 cd 10 89 08` (`or ch,0x10`) | **5.0/6.0-only byte-slot or** (the doc's `or dh,0x10`); 2.0/4.1 `or eax,0x1000` imm; 7.0/7.1 `or ecx,imm`; 8.0+ memory `or dword [mem],imm` |
 
-## Decompedia / CODEGEN_PATTERNS claims (probe28)
+## prior code-generation notes claims (probe28)
 
 | Idiom | C shape | VC 6.0 /O2 signature | Look for |
 |---|---|---|---|
@@ -219,7 +219,7 @@ validation negatives, not absence claims.
   winmine 1×), `fill_iv` (countdown fill loop; TL 1× + np_recompiled 1×),
   `or_100000` (mspaint 1× + wordpad 1×). **Negatives**: `or_1000`
   (5.0/6.0 byte-slot or), `fill_nested`.
-- Probe28 hits (decompedia DP + CODEGEN_PATTERNS sources): `cmp_ge1`/
+- Probe28 hits (prior code-generation notes DP + CODEGEN_PATTERNS sources): `cmp_ge1`/
   `cmp_lt1` (guild 6-8× + server.dll 1× + pinball 2×), `cmp_gt0`/`cmp_le0`
   (guild 6-12×), `m1idiom`/`m1alt` (setne/subtract-one -1 compare; guild
   6-8× + server.dll 1×), `fp4` (float const form; guild 3×), `ret_int`

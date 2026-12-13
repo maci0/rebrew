@@ -107,7 +107,7 @@ zig-vs-gcc byte marker in either dimension.
 
 - **Probe27 (Zig/LLVM)**: fail paths merge; LLVM traits.  See RULES.md F25.
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (Zig/LLVM)**: FP const via SSE; the rotation shapes use a left shift or scaled LEA, an arithmetic right shift and OR. No `rol` occurs in `rot3`, `rot8`, or `rot16`.  See RULES.md D10/D11.
 

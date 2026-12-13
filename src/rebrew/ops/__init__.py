@@ -1,4 +1,4 @@
-"""The op worker the relumea backend dispatches rebrew calls to.
+"""The worker for external callers of Rebrew operations.
 
 The backend names each call ``rebrew.<op>`` with a JSON request and reads a
 JSON reply (contract: the backend's ``internal/engines/rebrew`` package and its
@@ -857,12 +857,12 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
 # ---------------------------------------------------------------------------
 
 app = typer.Typer(
-    help="Answer the relumea backend's rebrew ops over stdin/stdout or HTTP.",
+    help="Serve Rebrew operations over stdin/stdout or HTTP.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew ops call rebrew.fingerprint --filestore /srv/files\n\n"
-        "  rebrew ops serve --port 8790 --workspace /srv/relumea\n\n"
+        "  rebrew ops serve --port 8790 --workspace /srv/rebrew-workspace\n\n"
         "serve needs REBREW_OPS_TOKEN. Backend setup: the rebrew repo's docs/CLI.md."
     ),
 )
@@ -992,7 +992,7 @@ SERVE_DRAIN_SECONDS = 30.0
 @app.command(
     "serve",
     epilog="[bold]Examples:[/bold]\n\n"
-    "  rebrew ops serve --port 0 --workspace /srv/relumea --filestore /srv/files",
+    "  rebrew ops serve --port 0 --workspace /srv/rebrew-workspace --filestore /srv/files",
 )
 def serve_command(
     port: int = typer.Option(..., "--port", help="TCP port; 0 picks a free one", min=0, max=65535),

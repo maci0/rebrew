@@ -14,7 +14,7 @@ command.
   metadata, binary sections and inventory through shared Rebrew accounting.
   Remove (not rename) the required snapshot-generation step and project `db`
   configuration. Cache derived views with complete input invalidation; keep
-  explicit portable/offline snapshot export. Update Recoverage and active
+  explicit portable/offline snapshot export. Update active
   project callers, preserve historical progress and existing exported
   documents during migration, and keep standalone serving.
 - [x] Separate complete decompiler-body validation from GA population limits;
@@ -60,7 +60,7 @@ owning APIs. Existing experiments and receipt files stay ignored.
 ## Established checks
 
 These record the Rebrew 4.1.0 candidate, the separately frozen Guild repair
-suite and the Recoverage 8.0.0 preparation.
+suite.
 
 Each capability has focused rejecting controls and a bounded adversarial
 review. Source/binding/data controls: stale-input refusal, failed-write
@@ -81,20 +81,13 @@ generation, cycle/layer checks and read/write idempotency checks passed.
 
 The Rebrew 4.1.0 candidate passed installed-wheel smoke, independent sdist/wheel
 member equality, and reproducible wheel/sdist/SBOM/buildinfo and provenance
-checks. Recoverage's clean task-only checkout passed 2,292 backend tests with
-one optional skip, strict typing over 38 files and its complete local
-build/lint/smoke gates. Its 8.0.0 preparation merges the published 7.0.1 fixes
-and preserves released notes. A target-scoped file route supports configured
-source/binary roots and explicit portable binary references, with encoding and
-containment controls.
-
+checks.
 The final 46-project guidance refresh/check passed after the last skill
 corrections; refresh left custom rules and 19,661 protected
 source/config/metadata files unchanged. Two active `db_dir` settings and
 obsolete comments were removed earlier; existing exports remain. Guild's 3,033
 exported status events were imported idempotently through the metadata owner.
-All six installed runtime origins and configured Rebrew/Recoverage dependency
-paths resolve to the canonical checkouts. Guild's latest guidance-only commit
+Guild's latest guidance-only commit
 is separate from its active reversing changes.
 
 At plan end, canonical main included the optional-root/VA-help, inline-C
@@ -104,8 +97,7 @@ calling-convention-independent void returns, standalone command registration
 and existing epoch-timestamp configs. Earlier interrupted/failed runs remain
 receipts, not publication evidence.
 
-Publication uses the exact artifacts from green CI on each release commit,
-including immutable Recoverage dependency pins and an isolated task-only tree.
+Publication uses the exact artifacts from green CI on each release commit.
 Unrelated branding and native reversing work stay outside these changes.
 
 The separately recorded independent already-bound same-name caller-ownership

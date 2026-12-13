@@ -190,7 +190,7 @@ in probe12 (`f1`/`f2`/`fl`).
 - **Probe27 (8.0)**: `|=0x1000` memory-operand `or dword [mem],0x1000` (`81 08`); fill loops `add-over-inc` + `sub-over-dec`.  See RULES.md C32/B10.
 
 
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
+## Probe28: prior code-generation notes claims (round 25)
 
 - **Probe28 (8.0)**: compares switch to MEMORY operands (`39 44 24 04`); float const reload dance; short return `mov ax`.  See RULES.md C33/D10.
 

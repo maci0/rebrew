@@ -154,12 +154,12 @@ def test_one_file_per_stem_per_directory_with_the_sig_preferred(tmp_path: Path) 
     ],
     ids=["names", "paths-2.0.0", "version-2", "version-5", "version-text"],
 )
-def test_an_index_of_another_format_is_refused_with_the_release_it_needs(
+def test_an_index_of_another_format_names_supported_schemas(
     tmp_path: Path, files: dict[str, str], schema_version: int | str | None
 ) -> None:
     """An absent or unsupported schema version is refused."""
     repo = _checkout(tmp_path, files, schema_version)
-    with pytest.raises(ConfigError, match=r"recondb 3\.0\.0 or later"):
+    with pytest.raises(ConfigError, match="schema_version 3 or 4"):
         flirt.load_signatures_for([repo], "x86")
 
 
@@ -250,7 +250,7 @@ def test_init_signatures_copies_two_files_of_one_name(
     assert copied == ["gcc/arm/lib.pat", "gcc/x86/lib.pat"]
 
 
-def test_init_signatures_without_a_checkout_names_the_release_to_clone(
+def test_init_signatures_without_a_checkout_names_the_directory_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import typer
@@ -258,7 +258,7 @@ def test_init_signatures_without_a_checkout_names_the_release_to_clone(
     monkeypatch.setattr(flirt, "_flirt_sigs_repo", lambda: NO_SIGS_CHECKOUT)
     with pytest.raises(typer.Exit):
         flirt._init_project_sigs(SimpleNamespace(root=tmp_path), json_output=True)
-    assert "release v4.0.0" in json.loads(capsys.readouterr().err)["error"]["message"]
+    assert "Set REBREW_FLIRT_SIGS_DIR" in json.loads(capsys.readouterr().err)["error"]["message"]
 
 
 @pytest.mark.parametrize("managed", [False, True], ids=["legacy", "managed"])
@@ -413,7 +413,7 @@ def test_a_scan_does_not_load_a_stock_copy_of_a_withdrawn_signature(
 
     loaded = flirt.load_signatures_for([project, repo], "x86")
     assert len(loaded) == (3 if replaced else 1)
-    assert "Skipped 1 signature file(s) recondb withdrew" in capsys.readouterr().err
+    assert "Skipped 1 withdrawn signature file(s)" in capsys.readouterr().err
 
 
 #: Keys of the reviewer's checkouts for D3-data8-064: a replaced OMF collection and a

@@ -36,7 +36,6 @@ setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple ta
 - [Name normalization](NAME_NORMALIZATION.md) · symbol names from Ghidra and rizin
 - [Python API](PYTHON_API.md) · library imports, registries, errors, and service clients
 - [Ecosystem](ECOSYSTEM.md) and [architecture diagrams](architecture.drawio) · Rebrew, Resembl, and third-party interfaces
-- [Relumea jobs service](https://github.com/relumea/rebrew-jobs) · separately maintained service for Relumea operators
 
 ## Contributing
 
