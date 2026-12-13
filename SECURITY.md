@@ -923,6 +923,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `tests/fuzz_ne_segment_loader.py` (NE segment loader `load_ne_segment`
   in `src/rebrew/formats/ne_relocations.py`: documented `NeParseError`
   only; seed corpus `tests/fixtures/ne_segment_loader/`, commit 9d98c9ea7),
+  `tests/fuzz_ne_binary_loader.py` (NE binary loader `load_ne_binary`
+  + capstone sweep `enumerate_ne_functions` in
+  `src/rebrew/formats/ne_loader.py`: documented `NeParseError` only;
+  loader/sweep geometry re-checked on a second load; seed corpus
+  `tests/fixtures/mini_ne.exe`, `tests/fixtures/ne_segment_loader/`),
   `tests/fuzz_source_encoding.py` (`detect_source_encoding` in
   `src/rebrew/utils.py`: returned name strict-decodes the exact input,
   BOM+legacy payload included; seed corpus
