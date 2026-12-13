@@ -3040,6 +3040,10 @@ class TestEnvKnobValidators:
         assert "SSL_CERT_DIR" in env_knob_errors({"SSL_CERT_DIR": str(bundle)})
         assert env_knob_errors({"REBREW_XVFB_AUTH": str(tmp_path / "auth")}) == {}
         assert "REBREW_XVFB_AUTH" in env_knob_errors({"REBREW_XVFB_AUTH": "relative/auth"})
+        assert env_knob_errors({"XAUTHORITY": str(tmp_path / ".Xauthority")}) == {}
+        assert env_knob_errors({"XAUTHORITY": "~/.Xauthority"}) == {}
+        assert env_knob_errors({"XAUTHORITY": ""}) == {}
+        assert "XAUTHORITY" in env_knob_errors({"XAUTHORITY": "relative/.Xauthority"})
 
     def test_wineprefix_unset_or_absolute_passes(self, tmp_path: Path) -> None:
         from rebrew.config import check_env_wineprefix

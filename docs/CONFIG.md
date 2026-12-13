@@ -816,6 +816,11 @@ rebrew receives.
   value is ignored (the server is not reused); do not set it yourself.
   `rebrew cfg effective` reports a relative value as an error: it can never
   name that file.
+- `XAUTHORITY`: operator X cookie file the headless resolver may reuse
+  (absolute path, `~` expanded). `rebrew cfg effective` reports a relative
+  value as an error: it resolves against the process cwd and silently
+  fails the readable-cookie probe, so rebrew starts a second Xvfb instead
+  of adopting the operator's server. Blank is valid (no local cookie).
 - `REBREW_WINEPREFIX`: Wine prefix for cmake toolchain bridge scripts.
   Must be an absolute path (`~` expands); a relative value is an error.
   Default: `rebrew-<toolchain>-wineprefix` under the user cache directory

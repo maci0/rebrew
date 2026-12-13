@@ -906,6 +906,23 @@ def check_env_xvfb_auth(raw: str) -> None:
     check_env_absolute_path(raw, name="REBREW_XVFB_AUTH")
 
 
+def check_env_xauthority(raw: str) -> None:
+    """Raise when ``XAUTHORITY`` is present but not an absolute path after ``~`` expansion.
+
+    The headless resolver adopts an operator's ``XAUTHORITY`` cookie file
+    (``compiler.headless._local_cookie``); a relative value names a file in
+    whatever directory the process happens to sit in, so it silently fails
+    the readable-cookie probe and rebrew starts a second Xvfb instead of
+    reusing the operator's. Blank is valid: no local cookie is offered.
+    Mirrors ``XDG_CACHE_HOME``/``REBREW_XVFB_AUTH`` handling.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    if not Path(value).expanduser().is_absolute():
+        raise ConfigError(f"XAUTHORITY={value!r} must be an absolute path")
+
+
 def check_env_wineprefix(raw: str) -> None:
     """Raise when ``REBREW_WINEPREFIX`` is set to a relative path.
 
@@ -1157,6 +1174,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("SSL_CERT_FILE", check_env_ssl_cert_file),
         ("SSL_CERT_DIR", check_env_ssl_cert_dir),
         ("REBREW_XVFB_AUTH", check_env_xvfb_auth),
+        ("XAUTHORITY", check_env_xauthority),
         ("COLUMNS", check_env_columns),
         ("FORCE_COLOR", check_env_force_color),
         ("NO_COLOR", check_env_no_color),

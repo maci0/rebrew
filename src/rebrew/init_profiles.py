@@ -27,7 +27,7 @@ jobs = {default_jobs}              # default parallelism for verify/batch/GA
 # shared_dir = "src/shared"        # sources scanned for every target; "" disables
 
 # Optional style rules for `rebrew lint` (W024-W027). All default to off;
-# an unknown value warns and falls back to "none".
+# an unknown enum value fails at load (`lint_enum`).
 # [project.lint]
 # naming_convention = "snake_case" # snake_case | camelCase | none
 # brace_style = "same_line"        # same_line | new_line | none
