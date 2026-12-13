@@ -109,17 +109,19 @@ def collect_strings(
     # filtered count the CLI reports.
     total = 0
     strings: list[Any] = []
+    append = strings.append
     page_end = offset + limit if limit is not None else None
+    matcher_search = matcher.search if matcher is not None else None
     for entry in iter_strings_stream(info, min_len=min_len, section_names=section_names):
-        if matcher is not None and not matcher.search(entry.text):
+        if matcher_search is not None and matcher_search(entry.text) is None:
             continue
         index = total
         total += 1
         if index < offset or (page_end is not None and index >= page_end):
             continue
-        strings.append(entry)
+        append(entry)
     refs: dict[int, list[Xref]] = {}
-    if xref:
+    if xref and strings:
         refs = string_refs(info, strings)
 
     if not total and not json_output:
@@ -143,7 +145,11 @@ def collect_strings(
                 "kind": s.kind,
                 "size": s.size,
                 "text": s.text,
-                "xrefs": [{"kind": x.kind, "from_va": x.from_va} for x in refs.get(s.va, [])],
+                "xrefs": (
+                    [{"kind": x.kind, "from_va": x.from_va} for x in refs.get(s.va, ())]
+                    if refs
+                    else []
+                ),
             }
             for s in strings
         ],

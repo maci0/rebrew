@@ -227,6 +227,7 @@ def _find_edits(
     copies: bool = False,
 ) -> tuple[dict[tuple[int, int], _Edit], set[str], set[_Copy]]:
     current_file = ""
+    path_str = str(path)
     casts: dict[tuple[int, int], _Edit] = {}
     tokens: dict[int, tuple[int, int]] = {}
     functions: set[str] = set()
@@ -235,10 +236,14 @@ def _find_edits(
         nonlocal current_file
         if "spellingLoc" in location or "expansionLoc" in location:
             for key in ("spellingLoc", "expansionLoc"):
-                offset(location.get(key, {}))
+                sub = location.get(key)
+                if sub is not None:
+                    offset(sub)
             return None
-        current_file = location.get("file", current_file)
-        if current_file == str(path) and "includedFrom" not in location:
+        file_val = location.get("file")
+        if file_val is not None:
+            current_file = file_val
+        if current_file == path_str and "includedFrom" not in location:
             return location.get("offset")
         return None
 
@@ -246,34 +251,54 @@ def _find_edits(
         node: dict[str, Any], function: str = "", parent_kind: str = ""
     ) -> tuple[int | None, int | None]:
         start = end = None
-        for key, value in node.items():
-            if key == "loc":
-                offset(value)
-            elif key == "range":
-                start = offset(value.get("begin", {}))
-                location = value.get("end", {})
+        has_loc = "loc" in node
+        has_range = "range" in node
+        if has_loc and has_range:
+            for key in node:
+                if key == "loc":
+                    offset(node["loc"])
+                elif key == "range":
+                    rng = node["range"]
+                    begin = rng.get("begin")
+                    if begin is not None:
+                        start = offset(begin)
+                    location = rng.get("end")
+                    if location is not None:
+                        last = offset(location)
+                        if last is not None:
+                            end = last + location.get("tokLen", 0)
+        elif has_loc:
+            offset(node["loc"])
+        elif has_range:
+            rng = node["range"]
+            begin = rng.get("begin")
+            if begin is not None:
+                start = offset(begin)
+            location = rng.get("end")
+            if location is not None:
                 last = offset(location)
                 if last is not None:
                     end = last + location.get("tokLen", 0)
-        children = node.get("inner", [])
+        node_kind = node.get("kind", "")
+        children = node.get("inner", ())
+        is_func_decl = node_kind == "FunctionDecl"
+        func_name = node.get("name", "") if is_func_decl else ""
         ranges = [
             walk(
                 child,
-                node.get("name", "")
-                if node.get("kind") == "FunctionDecl" and child.get("kind") == "CompoundStmt"
-                else function,
-                node.get("kind", ""),
+                func_name if is_func_decl and child.get("kind") == "CompoundStmt" else function,
+                node_kind,
             )
             for child in children
         ]
-        if simplify and node.get("kind") == "FunctionDecl" and node.get("name"):
+        if simplify and is_func_decl and func_name:
             for child, (body_start, _) in zip(children, ranges, strict=True):
                 if child.get("kind") == "CompoundStmt" and body_start is not None:
-                    functions.add(node["name"])
+                    functions.add(func_name)
         if (
             start is not None
             and end is not None
-            and ((simplify and function) or node.get("kind") in {"DeclRefExpr", "IntegerLiteral"})
+            and ((simplify and function) or node_kind in {"DeclRefExpr", "IntegerLiteral"})
         ):
             tokens[id(node)] = start, end
         if simplify:
@@ -658,22 +683,73 @@ def _shared_edits(observations: list[dict[tuple[int, int], _Edit]]) -> list[_Edi
 
 
 def _rewrite(raw: bytes, edits: list[_Edit]) -> bytes:
+    if not edits:
+        return raw
+    parts: list[bytes] = []
+    cursor = len(raw)
+    next_byte: int | None = None
     for cast in reversed(edits):
+        end = cast.end if cast.replacement is not None else cast.operand
+        if end > cursor:
+            # Overlapping spans fall back to sequential slicing to preserve exact behavior.
+            out = raw
+            for item in reversed(edits):
+                if item.replacement is not None:
+                    prefix = out[: item.start]
+                    if prefix and _word_byte(prefix[-1:]) and _word_byte(item.replacement[:1]):
+                        prefix += b" "
+                    suffix = out[item.end :]
+                    if suffix and _word_byte(suffix[:1]) and _word_byte(item.replacement[-1:]):
+                        suffix = b" " + suffix
+                    out = prefix + item.replacement + suffix
+                    continue
+                prefix = out[item.start : item.operand]
+                spacing = (
+                    bytes(char for char in prefix if char in (10, 13))
+                    if b"\n" in prefix or b"\r" in prefix
+                    else b""
+                )
+                if not spacing and item.start and not out[item.start - 1 : item.start].isspace():
+                    spacing = b" "
+                out = out[: item.start] + spacing + out[item.operand :]
+            return out
+        if cursor > end:
+            parts.append(raw[end:cursor])
+            next_byte = raw[end]
         if cast.replacement is not None:
-            prefix = raw[: cast.start]
-            if prefix and _word_byte(prefix[-1:]) and _word_byte(cast.replacement[:1]):
-                prefix += b" "
-            suffix = raw[cast.end :]
-            if suffix and _word_byte(suffix[:1]) and _word_byte(cast.replacement[-1:]):
-                suffix = b" " + suffix
-            raw = prefix + cast.replacement + suffix
-            continue
-        prefix = raw[cast.start : cast.operand]
-        spacing = bytes(char for char in prefix if char in (10, 13))
-        if not spacing and cast.start and not raw[cast.start - 1 : cast.start].isspace():
-            spacing = b" "
-        raw = raw[: cast.start] + spacing + raw[cast.operand :]
-    return raw
+            repl = cast.replacement
+            if repl:
+                if (
+                    next_byte is not None
+                    and _word_byte(bytes((next_byte,)))
+                    and _word_byte(repl[-1:])
+                ):
+                    parts.append(b" ")
+                parts.append(repl)
+                next_byte = repl[0]
+                if (
+                    cast.start
+                    and _word_byte(raw[cast.start - 1 : cast.start])
+                    and _word_byte(repl[:1])
+                ):
+                    parts.append(b" ")
+                    next_byte = 32
+        else:
+            prefix = raw[cast.start : cast.operand]
+            spacing = (
+                bytes(char for char in prefix if char in (10, 13))
+                if b"\n" in prefix or b"\r" in prefix
+                else b""
+            )
+            if not spacing and cast.start and not raw[cast.start - 1 : cast.start].isspace():
+                spacing = b" "
+            if spacing:
+                parts.append(spacing)
+                next_byte = spacing[0]
+        cursor = cast.start
+    if cursor > 0:
+        parts.append(raw[:cursor])
+    return b"".join(reversed(parts))
 
 
 def _word_byte(token: bytes) -> bool:
@@ -807,6 +883,7 @@ def _plan(
             _resolved_roots[path] = hit
         return hit
 
+    metadata_by_dir: dict[Path, Any] = {}
     for cfg in configs:
         module = target_module(cfg)
         roots = [cfg.reversed_dir, *([cfg.shared_dir] if cfg.shared_dir is not None else [])]
@@ -820,12 +897,16 @@ def _plan(
             continue
         # File-indexed rows: scanning the whole store for one relative path
         # paid O(functions) per configured target on every cast review.
-        metadata = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+        metadata_dir = cfg.metadata_dir
+        metadata = metadata_by_dir.get(metadata_dir)
+        if metadata is None:
+            metadata = load_metadata(metadata_dir, deepcopy=False, slim=True)
+            metadata_by_dir[metadata_dir] = metadata
         rows = [
             row
             for owner, _va, row in function_rows_for_file(
                 source,
-                cfg.metadata_dir,
+                metadata_dir,
                 metadata,
                 project_root=getattr(cfg, "root", None),
             )
@@ -1135,9 +1216,13 @@ def _review(
                             raise ValueError("review input or candidate changed")
                         atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
                 applied = bool(edits)
-        # Line numbers: one newline-offset scan answers every cast/copy
-        # instead of rescanning ``raw`` from byte zero per item.
-        newline_offsets = [i for i, byte in enumerate(raw) if byte == 0x0A]
+        # Line numbers: one C-level newline scan answers every cast/copy
+        # instead of a Python per-byte loop or rescanning ``raw`` per item.
+        newline_offsets: list[int] = []
+        nl_pos = raw.find(b"\n")
+        while nl_pos != -1:
+            newline_offsets.append(nl_pos)
+            nl_pos = raw.find(b"\n", nl_pos + 1)
 
         def _line_at(offset: int) -> int:
             return bisect_left(newline_offsets, offset) + 1

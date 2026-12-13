@@ -22,10 +22,13 @@ yield an empty result, and unresolvable entries are shown as raw VAs.
 from __future__ import annotations
 
 lazy import logging
+lazy import struct
+lazy from bisect import bisect_right
 lazy from collections.abc import Callable
-lazy from typing import Any, Literal
+lazy from typing import Any
 
 import typer
+lazy import capstone
 
 from rebrew.cli import (
     EXIT_OK,
@@ -40,16 +43,120 @@ from rebrew.cli import (
     require_config,
     select_output_fields,
 )
+lazy from rebrew.binary.analysis import capstone_handle
 lazy from rebrew.binary.jump_table import (
     BOUND_WINDOW,
     MAX_TABLE_ENTRIES,
     dispatch_operand_insn,
     index_bound,
 )
+lazy from rebrew.config import arch_byte_order
+lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.utils import TerminalTable, parse_int_literal, untrusted_ident
 
 #: TerminalTable rows shown in the human table before collapsing the rest.
 _MAX_TABLE_ROWS = 24
+
+_ExtentIndex = tuple[list[int], list[int], list[int]]
+
+
+def _section_extent_index(info: Any) -> _ExtentIndex:
+    """Sorted section starts, ends, and prefix-max ends for O(log S) containment checks."""
+    ordered = sorted((s.va, s.va + (s.size or s.raw_size)) for s in info.sections.values())
+    extent_starts = [lo for lo, _hi in ordered]
+    extent_ends = [hi for _lo, hi in ordered]
+    prefix_max_ends: list[int] = []
+    running_max = 0
+    for hi in extent_ends:
+        running_max = max(running_max, hi)
+        prefix_max_ends.append(running_max)
+    return extent_starts, extent_ends, prefix_max_ends
+
+
+def _x86_mode_and_width(cfg: Any) -> tuple[int, int]:
+    arch = str(getattr(cfg, "arch", "") or "")
+    if arch == "x86_16":
+        return capstone.CS_MODE_16, 2
+    if arch == "x86_64":
+        return capstone.CS_MODE_64, 8
+    return capstone.CS_MODE_32, 4
+
+
+def _find_switches_impl(
+    cfg: Any,
+    va: int,
+    window: int = 512,
+    *,
+    info: Any | None = None,
+    md_lite: Any | None = None,
+    md_detail: Any | None = None,
+    entry_width: int | None = None,
+    extent_index: _ExtentIndex | None = None,
+) -> list[dict[str, Any]]:
+    try:
+        # One BinaryInfo for the function window and every dispatch table:
+        # extract_raw_bytes + a second load_binary per table was N+1 work.
+        if info is None:
+            info = load_binary(cfg.target_binary)
+        raw = extract_bytes_at_va(info, va, window, trim_padding=False) or b""
+    except Exception:  # missing/unreadable binary → no dispatch
+        # WARNING, not DEBUG (dropped by default): otherwise an unreadable
+        # binary looks like one with no dispatch. The empty result stands.
+        logging.getLogger(__name__).warning(
+            "switch dispatch read failed at 0x%x from %s; reporting no dispatch",
+            va,
+            cfg.target_binary,
+            exc_info=True,
+        )
+        return []
+    if not raw or b"\xff" not in raw:
+        return []
+
+    if md_lite is None or entry_width is None:
+        cs_mode, entry_width = _x86_mode_and_width(cfg)
+        md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
+    else:
+        cs_mode = None
+    # Two-phase: ``--all`` scans every function, most of which have no indirect
+    # jump. Screen cheaply with disasm_lite before materializing detail CsInsns.
+    if not any(
+        mnem == "jmp" and "[" in op_str for _, _, mnem, op_str in md_lite.disasm_lite(raw, va)
+    ):
+        return []
+    if md_detail is None:
+        if cs_mode is None:
+            cs_mode, _ = _x86_mode_and_width(cfg)
+        md_detail = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True)
+    insns = list(md_detail.disasm(raw, va))
+    if not insns:
+        return []
+
+    results: list[dict[str, Any]] = []
+    for idx, insn in enumerate(insns):
+        if insn.mnemonic != "jmp":
+            continue
+        operand = dispatch_operand_insn(insn, entry_width)
+        if operand is None:
+            continue
+        index_reg, table_va = operand
+        bounds = index_bound(insns[max(0, idx - BOUND_WINDOW) : idx], index_reg)
+        if extent_index is None:
+            extent_index = _section_extent_index(info)
+        cases = _read_table(
+            cfg, table_va, bounds, entry_width, info=info, extent_index=extent_index
+        )
+        results.append(
+            {
+                "jmp_va": insn.address,
+                "index_reg": index_reg,
+                "table_va": table_va,
+                "bounds": bounds,
+                "cases": cases,
+                "entries": len(cases),
+                "entry_width": entry_width,
+            }
+        )
+    return results
 
 
 def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
@@ -75,70 +182,10 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
     32-bit mode with 4-byte entries.  16-bit dispatches have no scaled
     index (no SIB byte) — the entry count comes from the bounds check only.
     """
-    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+    return _find_switches_impl(cfg, va, window)
 
-    try:
-        # One BinaryInfo for the function window and every dispatch table:
-        # extract_raw_bytes + a second load_binary per table was N+1 work.
-        info = load_binary(cfg.target_binary)
-        raw = extract_bytes_at_va(info, va, window, trim_padding=False) or b""
-    except Exception:  # missing/unreadable binary → no dispatch
-        # WARNING, not DEBUG (dropped by default): otherwise an unreadable
-        # binary looks like one with no dispatch. The empty result stands.
-        logging.getLogger(__name__).warning(
-            "switch dispatch read failed at 0x%x from %s; reporting no dispatch",
-            va,
-            cfg.target_binary,
-            exc_info=True,
-        )
-        return []
-    if not raw or b"\xff" not in raw:
-        return []
 
-    import capstone
-
-    from rebrew.binary.analysis import capstone_handle
-
-    arch = str(getattr(cfg, "arch", "") or "")
-    if arch == "x86_16":
-        cs_mode, entry_width = capstone.CS_MODE_16, 2
-    elif arch == "x86_64":
-        cs_mode, entry_width = capstone.CS_MODE_64, 8
-    else:
-        cs_mode, entry_width = capstone.CS_MODE_32, 4
-    # Two-phase: ``--all`` scans every function, most of which have no indirect
-    # jump. Screen cheaply with disasm_lite before materializing detail CsInsns.
-    md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
-    if not any(
-        mnem == "jmp" and "[" in op_str for _, _, mnem, op_str in md_lite.disasm_lite(raw, va)
-    ):
-        return []
-    insns = list(capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True).disasm(raw, va))
-    if not insns:
-        return []
-
-    results: list[dict[str, Any]] = []
-    for idx, insn in enumerate(insns):
-        if insn.mnemonic != "jmp":
-            continue
-        operand = dispatch_operand_insn(insn, entry_width)
-        if operand is None:
-            continue
-        index_reg, table_va = operand
-        bounds = index_bound(insns[max(0, idx - BOUND_WINDOW) : idx], index_reg)
-        cases = _read_table(cfg, table_va, bounds, entry_width, info=info)
-        results.append(
-            {
-                "jmp_va": insn.address,
-                "index_reg": index_reg,
-                "table_va": table_va,
-                "bounds": bounds,
-                "cases": cases,
-                "entries": len(cases),
-                "entry_width": entry_width,
-            }
-        )
-    return results
+_DEFAULT_FIND_SWITCHES = find_switches
 
 
 def _entry_encoding(image: Any, table: Any, targets: list[int]) -> str:
@@ -147,22 +194,25 @@ def _entry_encoding(image: Any, table: Any, targets: list[int]) -> str:
     if width not in (1, 2, 4, 8):
         return "unknown"
     loader = image.project.loader
+    n_targets = len(targets)
     try:
-        raw = loader.memory.load(table.addr, len(targets) * width)
+        raw = loader.memory.load(table.addr, n_targets * width)
     except KeyError:
         return "unknown"
-    if len(raw) != len(targets) * width:
+    if len(raw) != n_targets * width:
         return "unknown"
-    order: Literal["little", "big"] = (
-        "little" if image.project.arch.memory_endness == "Iend_LE" else "big"
-    )
-    slots = [raw[i : i + width] for i in range(0, len(raw), width)]
-    values = [int.from_bytes(slot, order) for slot in slots]
+    prefix = "<" if image.project.arch.memory_endness == "Iend_LE" else ">"
+    ufmt = {1: "B", 2: "H", 4: "I", 8: "Q"}[width]
+    values = list(struct.unpack(f"{prefix}{n_targets}{ufmt}", raw))
     if values == targets:
         return "absolute"
-    if [table.addr + int.from_bytes(slot, order, signed=True) for slot in slots] == targets:
+    sfmt = {1: "b", 2: "h", 4: "i", 8: "q"}[width]
+    signed_values = struct.unpack(f"{prefix}{n_targets}{sfmt}", raw)
+    base_addr = table.addr
+    if [base_addr + v for v in signed_values] == targets:
         return "table-relative"
-    if [loader.main_object.mapped_base + value for value in values] == targets:
+    mapped_base = loader.main_object.mapped_base
+    if [mapped_base + value for value in values] == targets:
         return "image-relative"
     return "unknown"
 
@@ -230,16 +280,50 @@ def _switch_scanner(
 ) -> Callable[[int], list[dict[str, Any]]]:
     """Build one CFG on the first fallback in this invocation."""
     image = None
+    arch = getattr(cfg, "arch", "")
+    use_native = not use_angr or not arch or arch in {"x86_16", "x86_32", "x86_64"}
+    shared_info: Any | None = None
+    shared_extents: _ExtentIndex | None = None
+    shared_lite: Any | None = None
+    shared_detail: Any | None = None
+    shared_width: int | None = None
+    info_loaded = False
 
     def scan(va: int) -> list[dict[str, Any]]:
-        nonlocal image
+        nonlocal \
+            image, \
+            shared_info, \
+            shared_extents, \
+            shared_lite, \
+            shared_detail, \
+            shared_width, \
+            info_loaded
         # The native pattern decoder is x86-only. Other architectures go straight to CFGFast.
-        arch = getattr(cfg, "arch", "")
-        rows = (
-            find_switches(cfg, va, window=window)
-            if not use_angr or not arch or arch in {"x86_16", "x86_32", "x86_64"}
-            else []
-        )
+        if not use_native:
+            rows: list[dict[str, Any]] = []
+        elif find_switches is _DEFAULT_FIND_SWITCHES:
+            if not info_loaded:
+                info_loaded = True
+                try:
+                    shared_info = load_binary(cfg.target_binary)
+                    shared_extents = _section_extent_index(shared_info)
+                    cs_mode, shared_width = _x86_mode_and_width(cfg)
+                    shared_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
+                    shared_detail = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=True)
+                except Exception:
+                    shared_info = None
+            rows = _find_switches_impl(
+                cfg,
+                va,
+                window=window,
+                info=shared_info,
+                md_lite=shared_lite,
+                md_detail=shared_detail,
+                entry_width=shared_width,
+                extent_index=shared_extents,
+            )
+        else:
+            rows = find_switches(cfg, va, window=window)
         if not use_angr or any(row["entries"] for row in rows):
             return rows
 
@@ -277,6 +361,7 @@ def _read_table(
     entry_width: int = 4,
     *,
     info: Any | None = None,
+    extent_index: _ExtentIndex | None = None,
 ) -> list[tuple[int, int]]:
     """Read the dispatch table entries as ``(index, target_va)`` pairs.
 
@@ -285,8 +370,6 @@ def _read_table(
     outside the image or the entry cap. Return ``[]`` for an unreadable table.
     *info* reuses a BinaryInfo already loaded by :func:`find_switches`.
     """
-    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-
     count = (bounds + 1) if bounds is not None else MAX_TABLE_ENTRIES
     count = max(1, min(count, MAX_TABLE_ENTRIES))
     if info is None:
@@ -305,33 +388,23 @@ def _read_table(
     raw = extract_bytes_at_va(info, table_va, count * entry_width, trim_padding=False) or b""
     if len(raw) < entry_width:
         return []
-    import struct
 
     # x86 tables are little-endian, but read the image's own byte order (via
     # arch_byte_order, the same helper data.scan and catalog.registry use) so a big-endian
     # image is not byte-reversed.  The arch comes from the image; fall back to
     # the cfg arch, then little-endian (x86 default).
-    from rebrew.config import arch_byte_order
-
     image_arch = str(getattr(info, "arch", "") or "") or str(getattr(cfg, "arch", "") or "")
     image_endian = getattr(info, "endian", "") or ""
     order = arch_byte_order(image_arch, image_endian)
     fmt_char = {2: "H", 4: "I", 8: "Q"}.get(entry_width, "I")
     unpack_entry = struct.Struct(f"{order}{fmt_char}").unpack_from
 
-    # Sorted extents + prefix-max ends, built once per table: a linear
-    # ``any(...)`` scan per entry was O(sections) per target. Same walk
-    # back over overlaps as ``binary_model.section_at_va``.
-    from bisect import bisect_right
-
-    ordered = sorted((s.va, s.va + (s.size or s.raw_size)) for s in info.sections.values())
-    extent_starts = [lo for lo, _hi in ordered]
-    extent_ends = [hi for _lo, hi in ordered]
-    prefix_max_ends: list[int] = []
-    _running_max = 0
-    for _hi in extent_ends:
-        _running_max = max(_running_max, _hi)
-        prefix_max_ends.append(_running_max)
+    # Sorted extents + prefix-max ends, built once per table (or reused from
+    # the scanner): a linear ``any(...)`` scan per entry was O(sections) per
+    # target. Same walk back over overlaps as ``binary_model.section_at_va``.
+    if extent_index is None:
+        extent_index = _section_extent_index(info)
+    extent_starts, extent_ends, prefix_max_ends = extent_index
 
     def _in_image(target: int) -> bool:
         at = bisect_right(extent_starts, target) - 1
@@ -344,9 +417,10 @@ def _read_table(
         return False
 
     entries: list[tuple[int, int]] = []
+    raw_len = len(raw)
     for i in range(count):
         off = i * entry_width
-        if off + entry_width > len(raw):
+        if off + entry_width > raw_len:
             break
         target = unpack_entry(raw, off)[0]
         # A bounded table can contain an unused slot, as in the MSVC byte-tail
@@ -534,11 +608,14 @@ def _scan_all(
         va = func.get("va")
         if va is None:
             continue
-        try:
-            # Accept both 0x-prefixed hex strings and decimal inventory VAs.
-            va_int = parse_int_literal(str(va))
-        except ValueError:
-            continue
+        if type(va) is int:
+            va_int = va
+        else:
+            try:
+                # Accept both 0x-prefixed hex strings and decimal inventory VAs.
+                va_int = parse_int_literal(str(va))
+            except ValueError:
+                continue
         switches = scan(va_int)
         if switches:
             name = func.get("name") or f"fcn.{va_int:08x}"

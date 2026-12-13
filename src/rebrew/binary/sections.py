@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any
 lazy import unicodedata
 lazy from pathlib import Path
 
+lazy from rebrew.binary.analysis import capstone_for
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.formats.binary_loader import parse_branch_immediate
 lazy from rebrew.utils import try_parse_int
 
 logger = logging.getLogger(__name__)
@@ -25,8 +27,11 @@ _DEFAULT_PADDING_LOCK = threading.Lock()
 
 def _default_padding() -> bytes:
     """``PADDING_BYTES`` as one ``bytes``, built once."""
+    global _DEFAULT_PADDING
+    pad = _DEFAULT_PADDING
+    if pad is not None:
+        return pad
     with _DEFAULT_PADDING_LOCK:
-        global _DEFAULT_PADDING
         if _DEFAULT_PADDING is None:
             from rebrew.formats.binary_loader import PADDING_BYTES
 
@@ -51,7 +56,12 @@ def trim_trailing_padding(data: bytes, padding: tuple[int, ...] | None = None) -
 
 def is_all_padding(data: bytes, padding: tuple[int, ...] | bytes | None = None) -> bool:
     """True when every byte of *data* is padding (empty counts as all padding)."""
-    pad = _default_padding() if padding is None else bytes(padding)
+    if padding is None:
+        pad = _default_padding()
+    elif isinstance(padding, bytes):
+        pad = padding
+    else:
+        pad = bytes(padding)
     return not data.strip(pad)
 
 
@@ -79,8 +89,6 @@ def has_back_jumps(
     """
     if not _RELATIVE_JUMP_OPCODE.search(data):
         return False
-    from rebrew.binary.analysis import capstone_for
-    from rebrew.formats.binary_loader import parse_branch_immediate
 
     for _addr, _size, mnemonic, op_str in capstone_for(detail=False).disasm_lite(data, base_offset):
         if not mnemonic.startswith("j") or mnemonic in _NOT_A_BACK_JUMP:
@@ -145,6 +153,7 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
     metadata_dir = cfg.metadata_dir if cfg else src_dir
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     globals_dict: dict[int, dict[str, Any]] = {}
+    seen_str_lists: dict[int, dict[str, set[str]]] = {}
     entries = sorted(
         scan.globals.values(),
         key=lambda entry: (
@@ -157,23 +166,23 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
     for entry in entries:
         if not entry.annotated:
             continue
-        meta: dict[str, Any] = {}
-        if entry.module:
-            if data_entries is None:
-                from rebrew.metadata.data import load_data_metadata
+        row: dict[str, Any] | None = globals_dict.get(entry.va)
+        if row is None:
+            meta: dict[str, Any] = {}
+            if entry.module:
+                if data_entries is None:
+                    from rebrew.metadata.data import load_data_metadata
 
-                data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-            # ASCII module names are already NFC (same skip as nfc_module);
-            # get_globals walks every annotated global.
-            module_key = (
-                entry.module
-                if entry.module.isascii()
-                else unicodedata.normalize("NFC", entry.module)
-            )
-            meta = data_entries.get((module_key, entry.va), {})
-        row = globals_dict.setdefault(
-            entry.va,
-            {
+                    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+                # ASCII module names are already NFC (same skip as nfc_module);
+                # get_globals walks every annotated global.
+                module_key = (
+                    entry.module
+                    if entry.module.isascii()
+                    else unicodedata.normalize("NFC", entry.module)
+                )
+                meta = data_entries.get((module_key, entry.va), {})
+            row = {
                 "va": entry.va,
                 "name": entry.name,
                 "decl": entry.declaration,
@@ -190,24 +199,31 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
                 "generated_owners": [],
                 "storage_kind": entry.storage_kind,
                 "backing": entry.backing,
-            },
-        )
-        for key in (
-            "defined_in",
-            "referenced_in",
-            "declared_in",
-            "library_owners",
-            "generated_owners",
-        ):
-            if entry.name != row["name"] and key in {
-                "defined_in",
-                "library_owners",
-                "generated_owners",
-            }:
+            }
+            globals_dict[entry.va] = row
+            seen_str_lists[entry.va] = {
+                "defined_in": set(),
+                "referenced_in": set(),
+                "declared_in": set(),
+                "generated_owners": set(),
+            }
+        same_name = entry.name == row["name"]
+        row_seen = seen_str_lists[entry.va]
+        for key in ("defined_in", "referenced_in", "declared_in", "generated_owners"):
+            if not same_name and key in ("defined_in", "generated_owners"):
                 continue
+            target_list = row[key]
+            seen_set = row_seen[key]
             for value in getattr(entry, key):
-                if value not in row[key]:
-                    row[key].append(value)
+                if value not in seen_set:
+                    seen_set.add(value)
+                    target_list.append(value)
+        if same_name:
+            lib_owners = row["library_owners"]
+            for value in entry.library_owners:
+                if value not in lib_owners:
+                    lib_owners.append(value)
+    for row in globals_dict.values():
         row["files"] = list(row["declared_in"])
         row["owners"] = [
             *row["defined_in"],

@@ -2,6 +2,7 @@
 
 import re
 lazy import hashlib
+lazy from operator import itemgetter
 lazy from typing import Any
 
 import typer
@@ -65,10 +66,11 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
     discovery range merging later bodies never lends their paths to its start.
     A jump-ended window is explicitly a prefix, not a complete function extent.
     """
+    fullmatch = _SOURCE_PATH.fullmatch
     strings = {
         s.va: s
         for s in iter_strings(info, section_names=list(info.sections))
-        if _SOURCE_PATH.fullmatch(s.text)
+        if "." in s.text and ("/" in s.text or "\\" in s.text) and fullmatch(s.text)
     }
     paths: dict[int, dict[str, Any]] = {
         va: {"path": s.text, "string_va": va, "section": s.section, "references": []}
@@ -80,14 +82,18 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
     # must read as unknown (refused below), not truncate to 12/1 or crash
     # the whole report with OverflowError/ValueError on "12.9".
     def _va_of(fn: dict[str, Any]) -> int:
-        parsed = try_parse_int(fn.get("va"))
+        raw_va = fn.get("va")
+        if type(raw_va) is int:
+            return raw_va
+        parsed = try_parse_int(raw_va)
         return parsed if parsed is not None else -1
 
-    ordered = sorted(functions, key=_va_of)
+    ordered = sorted(((_va_of(fn), fn) for fn in functions), key=itemgetter(0))
+    n_ordered = len(ordered)
     refused: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
-    for index, function in enumerate(ordered):
-        va = _va_of(function)
+    has_strings = bool(strings)
+    for index, (va, function) in enumerate(ordered):
         if va < 0:
             refused.append({"function_va": va, "reason": "no bounded extent"})
             continue
@@ -101,13 +107,13 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
         if not raw_size:
             size = 0
         else:
-            parsed_size = try_parse_int(raw_size)
+            parsed_size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
             if parsed_size is None or parsed_size < 0:
                 refused.append({"function_va": va, "reason": "no bounded extent"})
                 continue
             size = parsed_size
-        if index + 1 < len(ordered):
-            next_va = _va_of(ordered[index + 1])
+        if index + 1 < n_ordered:
+            next_va = ordered[index + 1][0]
             size = min(size, next_va - va) if size > 0 else next_va - va
         if size <= 0:
             refused.append({"function_va": va, "reason": "no bounded extent"})
@@ -143,12 +149,17 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
                 refused.append({"function_va": va, "reason": str(exc)})
                 continue
             scan_size = len(raw)
+            references = [r for r in refs if r.to_va in strings]
+            if not references:
+                continue
         else:
-            decoded = iter_instructions(info, va, scan_size)
+            if not has_strings:
+                continue
             refs = data_references(info, va, scan_size)
-        references = [r for r in refs if r.to_va in strings]
-        if not references:
-            continue
+            references = [r for r in refs if r.to_va in strings]
+            if not references:
+                continue
+            decoded = iter_instructions(info, va, scan_size)
         instructions = {i.va: instruction_text(i) for i in decoded}
         found_paths: set[str] = set()
         for ref in references:
@@ -168,23 +179,26 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
             )
         if len(found_paths) > 1:
             conflicts.append({"function_va": va, "paths": sorted(found_paths)})
-    attributed = {
-        (ref["instruction_va"], path["string_va"])
-        for path in paths.values()
-        for ref in path["references"]
-    }
-    unattributed = [
-        {
-            "instruction_va": ref.from_va,
-            "string_va": ref.to_va,
-            "path": strings[ref.to_va].text,
-            "operand_kind": ref.kind,
-            "scope": "section-linear",
-            "function_va": None,
+    if has_strings:
+        attributed = {
+            (ref["instruction_va"], path["string_va"])
+            for path in paths.values()
+            for ref in path["references"]
         }
-        for ref in scan_references(info)
-        if ref.to_va in strings and (ref.from_va, ref.to_va) not in attributed
-    ]
+        unattributed = [
+            {
+                "instruction_va": ref.from_va,
+                "string_va": ref.to_va,
+                "path": strings[ref.to_va].text,
+                "operand_kind": ref.kind,
+                "scope": "section-linear",
+                "function_va": None,
+            }
+            for ref in scan_references(info)
+            if ref.to_va in strings and (ref.from_va, ref.to_va) not in attributed
+        ]
+    else:
+        unattributed = []
     return {
         "paths": list(paths.values()),
         "conflicts": conflicts,
@@ -199,18 +213,21 @@ def collect_source_units(cfg: ProjectConfig) -> dict[str, Any]:
     rows = load_metadata(cfg.metadata_dir, deepcopy=False)
     module = target_module(cfg)
     bindings: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    target_rows: list[tuple[int, dict[str, Any]]] = []
     for (target_module_name, va), row in rows.items():
-        if row.get("file") and row.get("name"):
-            key = (str(row["file"]), str(row["name"]))
+        row_file = row.get("file")
+        row_name = row.get("name")
+        if row_file and row_name:
+            key = (str(row_file), str(row_name))
             bindings.setdefault(key, []).append({"module": target_module_name, "va": va})
+        if target_module_name == module:
+            target_rows.append((va, row))
     # cached_function_by_va already keeps typed integer VAs; copying from the
     # indexed map avoids re-parsing every inventory row's VA on each report.
     functions: dict[int, dict[str, Any]] = {
         va: dict(f) for va, f in cached_function_by_va(cfg).items()
     }
-    for (target_module_name, va), row in rows.items():
-        if target_module_name != module:
-            continue
+    for va, row in target_rows:
         function = functions.setdefault(va, {"va": va})
         function.update(row)
         function["bindings"] = bindings.get((str(row.get("file")), str(row.get("name"))), [])

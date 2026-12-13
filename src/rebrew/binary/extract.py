@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+lazy from operator import itemgetter
 lazy from pathlib import Path
 
 import typer
@@ -73,15 +74,21 @@ def load_functions(cfg: ProjectConfig) -> list[dict[str, int | str]]:
             "`rebrew binary functions` first"
         )
     functions: list[dict[str, int | str]] = []
+    append = functions.append
     for fn in cached_function_list(cfg):
         # try_parse_int, not bare int(): a hand-edited float size (12.9)
         # must fail loudly instead of truncating to a 12-byte extent, and
-        # a bool is not a VA/size.
-        va = try_parse_int(fn["va"])
-        size = try_parse_int(fn["size"])
+        # a bool is not a VA/size. Exact ``type(v) is int`` excludes bools.
+        raw_va = fn["va"]
+        va = raw_va if type(raw_va) is int else try_parse_int(raw_va)
+        raw_size = fn["size"]
+        size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
         if va is None or size is None:
             raise ValueError(f"malformed function inventory entry: {fn!r}")
-        functions.append({"va": va, "size": size, "name": str(fn["name"])})
+        raw_name = fn["name"]
+        append(
+            {"va": va, "size": size, "name": raw_name if type(raw_name) is str else str(raw_name)}
+        )
     return functions
 
 
@@ -301,6 +308,7 @@ def _setup_candidates(
     max_size: int | None,
     *,
     unreversed_only: bool = True,
+    sort: bool = True,
 ) -> tuple[ProjectConfig, list[tuple[int, int, str]], Path]:
     cfg = require_config(target=target, json_mode=json_output)
 
@@ -317,21 +325,23 @@ def _setup_candidates(
         console.print(f"Found {len(reversed_vas)} already-reversed functions")
 
     candidates: list[tuple[int, int, str]] = []
+    append = candidates.append
     for fn in funcs:
-        va = try_parse_int(fn["va"])
-        size = try_parse_int(fn["size"])
+        raw_va = fn["va"]
+        va = raw_va if type(raw_va) is int else try_parse_int(raw_va)
+        raw_size = fn["size"]
+        size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
         if va is None or size is None:
             error_exit("malformed function inventory entry", json_mode=json_output)
-        name = str(fn["name"])
-
         if va in reversed_vas:
             continue
         if size < min_size or (max_size is not None and size > max_size):
             continue
+        raw_name = fn["name"]
+        append((va, size, raw_name if type(raw_name) is str else str(raw_name)))
 
-        candidates.append((va, size, name))
-
-    candidates.sort(key=lambda x: x[1])
+    if sort:
+        candidates.sort(key=itemgetter(1))
     return cfg, candidates, exe_path
 
 
@@ -431,7 +441,7 @@ def show_candidate(
     dry_run = option_default(dry_run, False)
     target_va = parse_va(va, json_mode=json_output)
     cfg, candidates, exe_path = _setup_candidates(
-        target, json_output, binary, 0, None, unreversed_only=False
+        target, json_output, binary, 0, None, unreversed_only=False, sort=False
     )
     # --size override: inject a synthetic candidate entry so the VA is found
     # even when the VA is absent from the inventory or its size is wrong.

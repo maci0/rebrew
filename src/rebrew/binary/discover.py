@@ -38,6 +38,7 @@ lazy import struct
 lazy import subprocess
 lazy from collections import Counter
 lazy from concurrent.futures import Future
+lazy from operator import itemgetter
 lazy from typing import Any
 
 import typer
@@ -56,6 +57,7 @@ from rebrew.cli import (
     select_output_fields,
 )
 from rebrew.errors import RebrewError
+lazy from rebrew.binary import analysis as _analysis
 lazy from rebrew.binary.analysis import (
     direct_call_target,
     is_function_opener,
@@ -255,13 +257,18 @@ def _parse_eh_frame(
     """
     order = ">" if big_endian else "<"
     formats = {0x00: "Q" if pointer_size == 8 else "I", **_EH_PE_FORMATS}
+    unpackers = {
+        code: (s.unpack_from, s.size)
+        for code, ch in formats.items()
+        for s in (struct.Struct(order + ch),)
+    }
 
     def pointer(pos: int, encoding: int, *, pc_relative: bool = True) -> tuple[int, int]:
-        fmt = order + formats[encoding & 0x0F]
-        (value,) = struct.unpack_from(fmt, data, pos)
+        unpack_fn, width = unpackers[encoding & 0x0F]
+        (value,) = unpack_fn(data, pos)
         if pc_relative and encoding & _EH_PE_APPLICATION_MASK == _EH_PE_PCREL:
             value += section_va + pos
-        return value, pos + struct.calcsize(fmt)
+        return value, pos + width
 
     def fde_encoding(pos: int, end: int) -> int:
         version = data[pos]
@@ -681,10 +688,8 @@ def _is_padding(info: Any, va: int, end: int) -> bool:
     full gap as the function size and swallows every start between ``ret`` and
     the next candidate, which then ships as a validated inventory.
     """
-    from rebrew.binary.analysis import extract_bytes
-
     try:
-        raw = extract_bytes(info, va, end - va)
+        raw = _analysis.extract_bytes(info, va, end - va)
     except Exception as exc:
         _report_prologue_read_failed(
             "could not read %d bytes at 0x%x for a padding test (%s); "
@@ -726,10 +731,8 @@ def _function_start(info: Any, va: int) -> int | None:
     function, so anything that is not one of those exact shapes returns None
     and the caller keeps the conservative gap.
     """
-    from rebrew.binary.analysis import extract_bytes
-
     try:
-        window = extract_bytes(info, va, 16)
+        window = _analysis.extract_bytes(info, va, 16)
     except Exception as exc:
         _report_prologue_read_failed(
             "could not read 16 bytes at 0x%x for a prologue test (%s); "
@@ -763,9 +766,26 @@ DISCOVERY_RULE = 1
 _UNBOUNDED_WINDOW = 0x400
 
 
+def _section_code_end(s: Any) -> int:
+    sz, rsz = s.size, s.raw_size
+    if sz > 0 and rsz > 0:
+        return int(s.va) + (min(rsz, sz))
+    if sz > 0:
+        return int(s.va) + int(sz)
+    if rsz > 0:
+        return int(s.va) + int(rsz)
+    return int(s.va)
+
+
 def _code_limit_index(
     info: Any,
-) -> tuple[tuple[int, ...], tuple[int, ...], tuple[Any, ...], list[int], tuple[Any, ...]]:
+) -> tuple[
+    tuple[int, ...],
+    tuple[int, ...],
+    tuple[tuple[int, int, int], ...],
+    list[int],
+    tuple[tuple[int, int], ...],
+]:
     """Section index and sorted data-directory starts for repeated limits.
 
     Mirrors ``section_at_va`` selection (sorted starts, prefix-max extent
@@ -776,42 +796,59 @@ def _code_limit_index(
     values = sections.values() if hasattr(sections, "values") else sections
     ordered = tuple(sorted(values, key=lambda s: s.va))
     prefix_max: list[int] = []
+    ordered_spans: list[tuple[int, int, int]] = []
     running = -1
     for s in ordered:
-        running = max(running, s.va + (s.size or s.raw_size))
+        full_end = s.va + (s.size or s.raw_size)
+        running = max(running, full_end)
         prefix_max.append(running)
+        ordered_spans.append((s.va, full_end, _section_code_end(s)))
     dir_starts = sorted(d.va for d in getattr(info, "data_directories", ()))
-    return (tuple(s.va for s in ordered), tuple(prefix_max), ordered, dir_starts, tuple(values))
+    mapping_spans = tuple((s.va, _section_code_end(s)) for s in values)
+    return (
+        tuple(s.va for s in ordered),
+        tuple(prefix_max),
+        tuple(ordered_spans),
+        dir_starts,
+        mapping_spans,
+    )
 
 
 def _code_limit_for(
-    index: tuple[tuple[int, ...], tuple[int, ...], tuple[Any, ...], list[int], tuple[Any, ...]],
+    index: tuple[
+        tuple[int, ...],
+        tuple[int, ...],
+        tuple[tuple[int, int, int], ...],
+        list[int],
+        tuple[tuple[int, int], ...],
+    ],
     va: int,
 ) -> int | None:
     """Code limit for *va* via a precomputed index; see :func:`_code_limit_index`."""
-    starts, prefix_max, ordered, dir_starts, mapping_order = index
-    section: Any = None
+    starts, prefix_max, ordered_spans, dir_starts, mapping_spans = index
     at = bisect.bisect_right(starts, va) - 1
     while at >= 0:
         if va >= prefix_max[at]:
             break
-        s = ordered[at]
-        if va < s.va + (s.size or s.raw_size):
-            section = s
+        s_va, full_end, code_end = ordered_spans[at]
+        if va < full_end:
+            if s_va <= va < code_end:
+                if dir_starts:
+                    at_dir = bisect.bisect_right(dir_starts, va)
+                    if at_dir < len(dir_starts) and dir_starts[at_dir] < code_end:
+                        return dir_starts[at_dir]
+                return code_end
             break
         at -= 1
-    candidates = [section] if section is not None else []
-    # Fallback scan in mapping order when the selected
-    # section does not hold *va* by its min(size, raw_size) end (or none did).
-    candidates.extend(s for s in mapping_order if s is not section)
-    for s in candidates:
-        sizes = [size for size in (s.size, s.raw_size) if size > 0]
-        end: int = s.va + min(sizes) if sizes else s.va
-        if s.va <= va < end:
-            at_dir = bisect.bisect_right(dir_starts, va)
-            if at_dir < len(dir_starts) and dir_starts[at_dir] < end:
-                return min(end, dir_starts[at_dir])
-            return end
+    # Fallback scan in mapping order when the selected section does not hold
+    # *va* by its min(size, raw_size) end (or none did).
+    for s_va, code_end in mapping_spans:
+        if s_va <= va < code_end:
+            if dir_starts:
+                at_dir = bisect.bisect_right(dir_starts, va)
+                if at_dir < len(dir_starts) and dir_starts[at_dir] < code_end:
+                    return dir_starts[at_dir]
+            return code_end
     return None
 
 
@@ -865,7 +902,7 @@ def _validate_and_refine(
             *(f for f in funcs if not _in_dir(f[0])),
             *((va, IMPORT_THUNK_SIZE, "") for va in thunks),
         ],
-        key=lambda f: f[0],
+        key=itemgetter(0),
     )
     vouched |= thunks
     starts = Counter(f[0] for f in funcs)
@@ -936,7 +973,11 @@ def _validate_and_refine(
             and nxt not in vouched
             and decoded_end >= nxt
             and last_mnemonic
-            and last_mnemonic.split()[-1] != "jmp"
+            and (
+                last_mnemonic.rsplit(None, 1)[-1] != "jmp"
+                if " " in last_mnemonic
+                else last_mnemonic != "jmp"
+            )
             and last_mnemonic not in ("int3", "hlt", "ud2", "nop")
         )
 

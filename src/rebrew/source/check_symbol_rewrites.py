@@ -11,6 +11,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
+lazy import lief
 
 from rebrew.cli import (
     EXIT_MISMATCH,
@@ -52,6 +53,8 @@ lazy from rebrew.utils import (
 )
 lazy from rebrew.workspace import read_config, targets_table
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
 
 class _AuditCompileError(ValueError):
     """Compilation rejected the source before its relocations could be checked."""
@@ -82,8 +85,6 @@ def _identifier_counts(text: str) -> dict[str, Counter[str]]:
 
 
 def _coff_references(path: Path) -> dict[str, tuple[Counter[str], Counter[str]]]:
-    import lief
-
     loaded = load_coff(path.read_bytes())
     if loaded is None:
         raise ValueError(f"could not read COFF object {path}")
@@ -96,10 +97,15 @@ def _coff_references(path: Path) -> dict[str, tuple[Counter[str], Counter[str]]]
         index += 1 + len(symbol.auxiliary_symbols)
         if symbol.is_function and symbol.section_idx > 0 and name:
             by_section[symbol.section_idx].append((symbol.value, _name(name)))
+    external_class = lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
     result = {}
     for index, section in enumerate(obj.sections, 1):
         starts = sorted(by_section[index])
-        relocations = list(section.relocations)
+        if not starts:
+            continue
+        relocations = sorted(section.relocations, key=lambda r: r.address)
+        rel_idx = 0
+        n_relocs = len(relocations)
         for (start, function), (end, _) in zip(
             starts, [*starts[1:], (section.size, "")], strict=False
         ):
@@ -107,19 +113,19 @@ def _coff_references(path: Path) -> dict[str, tuple[Counter[str], Counter[str]]]
                 raise ValueError(f"ambiguous COFF function {function}")
             external: Counter[str] = Counter()
             private: Counter[str] = Counter()
-            for reloc in relocations:
-                if not start <= reloc.address < end:
-                    continue
+            while rel_idx < n_relocs and relocations[rel_idx].address < start:
+                rel_idx += 1
+            scan = rel_idx
+            while scan < n_relocs and relocations[scan].address < end:
+                reloc = relocations[scan]
+                scan += 1
                 relocated = reloc.symbol
                 target_name = relocation_names.get(reloc.symbol_idx)
                 if relocated is None or not target_name:
                     raise ValueError(f"unresolved COFF relocation in {function}")
-                counts = (
-                    external
-                    if relocated.storage_class == lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
-                    else private
-                )
+                counts = external if relocated.storage_class == external_class else private
                 counts[_name(target_name)] += 1
+            rel_idx = scan
             result[function] = external, private
     return result
 
@@ -270,9 +276,7 @@ def _audit_file(
         unexpanded = raw_new.get(function, Counter()) - raw_old.get(function, Counter())
         for symbol in sorted((expanded.keys() | unexpanded.keys()) - {function}):
             if symbol not in names and not (
-                symbol.startswith("g_")
-                and len(symbol) > 2
-                and all(c in "0123456789abcdefABCDEF" for c in symbol[2:])
+                symbol.startswith("g_") and len(symbol) > 2 and _HEX_DIGITS.issuperset(symbol[2:])
             ):
                 continue
             if expanded[symbol] < unexpanded[symbol]:
