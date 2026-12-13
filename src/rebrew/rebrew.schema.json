@@ -5738,6 +5738,7 @@
                       "evidence": {
                         "enum": [
                           "link-map",
+                          "link-map+archive",
                           "link-map+archive-symbol"
                         ],
                         "type": "string"
@@ -5824,6 +5825,138 @@
               "type": "object"
             },
             "type": "object"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "annotated": {
+                  "type": "boolean"
+                },
+                "backing": {
+                  "type": "string"
+                },
+                "conflict": {
+                  "type": "boolean"
+                },
+                "declaration": {
+                  "type": "string"
+                },
+                "declared_in": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "defined_in": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "generated_owners": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "library_owners": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "archive_hash": {
+                        "type": "string"
+                      },
+                      "evidence": {
+                        "enum": [
+                          "link-map",
+                          "link-map+archive",
+                          "link-map+archive-symbol"
+                        ],
+                        "type": "string"
+                      },
+                      "library": {
+                        "type": "string"
+                      },
+                      "linked_va": {
+                        "type": "string"
+                      },
+                      "map_hash": {
+                        "type": "string"
+                      },
+                      "member": {
+                        "type": "string"
+                      },
+                      "symbol": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "symbol",
+                      "library",
+                      "member",
+                      "map_hash",
+                      "evidence"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "link_symbol": {
+                  "type": "string"
+                },
+                "module": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "referenced_in": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "section": {
+                  "type": "string"
+                },
+                "size": {
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "storage_kind": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "va": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "type",
+                "declared_in",
+                "defined_in",
+                "referenced_in",
+                "library_owners",
+                "storage_kind",
+                "size",
+                "backing",
+                "link_symbol",
+                "generated_owners",
+                "annotated"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "limit": {
             "oneOf": [
@@ -5922,6 +6055,9 @@
               "library_owned"
             ],
             "type": "object"
+          },
+          "total": {
+            "type": "integer"
           },
           "truncated": {
             "type": "boolean"

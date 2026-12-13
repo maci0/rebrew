@@ -1419,9 +1419,10 @@ class LibraryOwner(TypedDict, total=False):
     library: Required[str]
     member: Required[str]
     map_hash: Required[str]
-    evidence: Required[Literal["link-map", "link-map+archive-symbol"]]
+    evidence: Required[Literal["link-map", "link-map+archive", "link-map+archive-symbol"]]
     # link-map: where the map places it
     linked_va: str
+    # link-map+archive: the selected COMMON-defining archive member;
     # link-map+archive-symbol: the archive the symbol was found in
     archive_hash: str
 
@@ -1500,6 +1501,10 @@ class DataListReply(TypedDict):
     offset: int
     limit: int | None
     truncated: bool
+    # Clispec collection envelope mirroring the paged globals; absent on the
+    # --summary view, which replaces summary and skips paging.
+    items: NotRequired[list[GlobalVariable]]
+    total: NotRequired[int]
     skipped_records: NotRequired[SkippedRecords]
 
 
