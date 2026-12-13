@@ -46,6 +46,7 @@ lazy import hashlib
 lazy import json
 lazy import logging
 lazy import math
+lazy import unicodedata
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from fractions import Fraction
 lazy from pathlib import Path
@@ -858,6 +859,10 @@ def _trusted_status_by_va(
             rel_by_source[key] = None
             return None
         name = resolved.relative_to(resolved_root).as_posix()
+        # NFC: records carry the NFC identity; an NFD on-disk spelling on a
+        # decomposing volume must still match (see ``TrustedVerification``).
+        if not name.isascii():
+            name = unicodedata.normalize("NFC", name)
         rel_by_source[key] = name
         return name
 

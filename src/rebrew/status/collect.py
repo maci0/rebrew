@@ -12,6 +12,7 @@ from itertools import pairwise
 from typing import Any
 lazy import bisect
 lazy import math
+lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
@@ -1547,6 +1548,10 @@ def _trusted_status_map(
             rel_by_name[filename] = None
             return None
         name = source.relative_to(resolved_root).as_posix()
+        # NFC: records carry the NFC identity; an NFD on-disk spelling on a
+        # decomposing volume must still match (see ``TrustedVerification``).
+        if not name.isascii():
+            name = unicodedata.normalize("NFC", name)
         rel_by_name[filename] = name
         return name
 

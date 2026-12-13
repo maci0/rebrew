@@ -1000,7 +1000,10 @@ def sync_baseline_path(cfg: ProjectConfig, state_dir: Path) -> Path:
     from rebrew.config import target_module
 
     identity = f"{state_dir.resolve()}\0{target_module(cfg)}"
-    key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+    # ``surrogatepass``: a state dir name with non-UTF-8 bytes arrives as
+    # surrogateescape halves with no strict UTF-8 form; valid text hashes
+    # identically either way, so existing sidecar names stand.
+    key = hashlib.sha256(identity.encode("utf-8", "surrogatepass")).hexdigest()[:24]
     root = Path(getattr(cfg, "root", None) or Path(cfg.reversed_dir).parent)
     return root / ".rebrew" / "sync" / f"{key}.toml"
 

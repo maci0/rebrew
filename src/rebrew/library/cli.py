@@ -293,7 +293,9 @@ def bind_source_cmd(
             json_mode=json_output,
         )
     identity = {
-        "file": candidate.relative_to(resolved_root).as_posix(),
+        # NFC: the stored identity is NFC (``validate_identity_file``); the
+        # review digest below must not vary with the volume's spelling.
+        "file": unicodedata.normalize("NFC", candidate.relative_to(resolved_root).as_posix()),
         "symbol": symbol,
         "kind": "LIBRARY",
     }
@@ -842,7 +844,10 @@ def adopt_cmd(
         name = _safe_library_name(symbol)
     header = cfg.reversed_dir / library_header_name(family)
     try:
-        relative_header = header.resolve().relative_to(cfg.root.resolve()).as_posix()
+        # NFC: same identity convention as ``validate_identity_file``.
+        relative_header = unicodedata.normalize(
+            "NFC", header.resolve().relative_to(cfg.root.resolve()).as_posix()
+        )
     except ValueError:
         error_exit(f"library header {header} is outside the project root", json_mode=json_output)
     identity = {"file": relative_header, "symbol": symbol, "name": name, "kind": "LIBRARY"}

@@ -9,6 +9,7 @@ portal statuses are not interchangeable with :data:`KNOWN_STATUSES`.
 from __future__ import annotations
 
 import functools
+import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 lazy from collections import Counter
@@ -28,6 +29,14 @@ class TrustedVerification:
     size: int
     status: str
     match_count: int = 0
+
+    def __post_init__(self) -> None:
+        # NFC at ingestion, as ``validate_identity_file``: an NFD spelling
+        # from a decomposing volume (macOS) must hit the NFC record, or
+        # ``verdict``/``bind`` and the status/report consumers comparing the
+        # on-disk relative name to ``source`` silently drop the verdict.
+        if not self.source.isascii():
+            object.__setattr__(self, "source", unicodedata.normalize("NFC", self.source))
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +70,10 @@ class TrustedCoverage:
         if not source.is_relative_to(resolved_root):
             return None
         name = source.relative_to(resolved_root).as_posix()
+        # ``record.source`` is NFC (``__post_init__``); the on-disk spelling
+        # may be NFD on a decomposing volume.
+        if not name.isascii():
+            name = unicodedata.normalize("NFC", name)
         return record if record.source == name else None
 
     def bind(self, cfg: Any, entries: list[Any], funcs: Sequence[Mapping[str, Any]]) -> list[Any]:
@@ -121,10 +134,11 @@ class TrustedCoverage:
                     source = resolved_by_filepath[entry.filepath] = resolved_path(
                         reversed_dir / entry.filepath
                     )
-                matched = (
-                    source.is_relative_to(root)
-                    and source.relative_to(root).as_posix() == rec.source
-                )
+                if source.is_relative_to(root):
+                    rel = source.relative_to(root).as_posix()
+                    matched = rel == rec.source or (
+                        not rel.isascii() and unicodedata.normalize("NFC", rel) == rec.source
+                    )
             if matched:
                 if entry.va in bound:
                     raise ValueError("ambiguous trusted verification binding")

@@ -554,6 +554,21 @@ class TestPeerDir:
                 _peer_dir(cfg, state_dir, peer)  # ty: ignore[invalid-argument-type]
 
 
+class TestSyncBaselinePath:
+    def test_surrogateescape_state_dir_does_not_crash_the_hash(self, tmp_path: Path) -> None:
+        # A non-UTF-8 byte in the state dir name arrives surrogateescaped;
+        # the baseline key hash must not raise UnicodeEncodeError on it.
+        import os
+
+        from rebrew.binsync.state import sync_baseline_path
+
+        cfg = SimpleNamespace(root=tmp_path, reversed_dir=tmp_path / "src")
+        state_dir = Path(os.fsdecode(os.fsencode(tmp_path) + b"/caf\xe9dir"))
+        path = sync_baseline_path(cfg, state_dir)  # ty: ignore[invalid-argument-type]
+        assert path.parent.name == "sync"
+        assert path.suffix == ".toml"
+
+
 class TestNormalizeSyncValueSizes:
     """Negative and truncating sizes must not enter synced metadata."""
 

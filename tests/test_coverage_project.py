@@ -66,6 +66,24 @@ class TestTrustedVerdict:
         assert trusted.verdict(root, root / "src/function.c", 0x402000) is None
         assert resolved.count(root) == 1
 
+    def test_verdict_matches_nfd_filename_to_nfc_record(self, tmp_path: Path) -> None:
+        # A decomposing volume (macOS) spells the file NFD while the record
+        # carries the NFC identity; the verdict must still bind, both ways.
+        import unicodedata
+
+        from rebrew.workspace.status import TrustedCoverage, TrustedVerification
+
+        nfd = unicodedata.normalize("NFD", "café.c")
+        nfc = unicodedata.normalize("NFC", nfd)
+        (tmp_path / nfd).write_text("int foo(void) { return 0; }\n")
+        record = TrustedVerification(nfc, 0x401000, 1, "EXACT", 1)
+        assert TrustedCoverage((record,)).verdict(tmp_path, tmp_path / nfd, 0x401000) is record
+        nfd_record = TrustedVerification(nfd, 0x401000, 1, "EXACT", 1)
+        assert nfd_record.source == nfc
+        assert (
+            TrustedCoverage((nfd_record,)).verdict(tmp_path, tmp_path / nfc, 0x401000) is nfd_record
+        )
+
     def test_verdict_rechecks_a_retargeted_source_directory(self, tmp_path: Path) -> None:
         from rebrew.workspace.status import TrustedCoverage, TrustedVerification
 
