@@ -3100,10 +3100,39 @@ def extra_durable_sources(root: Path) -> list[Path]:
     # Store dirs come from the TOML walk (nested projects skipped, so a
     # sibling checkout is never swept in); the SQLite database rides at
     # the root and its beside-the-database snapshots follow it there.
+    # A pure-Sqlite nested ``metadata_dir`` has no TOML tree, so the walk
+    # alone missed its journal/ledger/extern-names (the DB row's
+    # ``exists()`` is what resolves that dir); also adopt any dir holding
+    # a carried ``.rebrew`` extra, same skip rules as the TOML walk.
     state_bases: list[Path] = [root]
     for _directory, _tree in toml_store_trees(root):
         if _directory not in state_bases:
             state_bases.append(_directory)
+    _base_markers = (
+        _GA_RUNS_REL,
+        _GA_PRUNED_KEYS_REL,
+        _UPLOADS_REL,
+        COVERAGE_EXPORTS_REL,
+        _VERIFY_CACHE_REL,
+        _VERIFY_BASELINE_REL,
+        _GHIDRA_SYNC_STATE_REL,
+        _VERIFY_JSON_REL,
+        _NAME_COVER_REL,
+        _DATA_SCAN_ROLES_REL,
+        _EXTERN_NAMES_REL,
+        _NAME_TO_VA_CACHE_REL,
+        _INCLUDE_CLOSURES_REL,
+        Path(".rebrew") / "metadata-journal.toml",
+        Path(".rebrew") / "metadata-replication.toml",
+    )
+    for _directory, _folders, _files in os.walk(root):
+        _parent = Path(_directory)
+        if _parent != root and _PROJECT_CONFIG_NAME in _files:
+            _folders[:] = []
+            continue
+        if any(_kept(_parent / _rel) for _rel in _base_markers) and _parent not in state_bases:
+            state_bases.append(_parent)
+        _prune_walk_dirs(_folders)
 
     def _add_base_extras(base: Path) -> None:
         ga_runs = base / _GA_RUNS_REL

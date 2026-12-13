@@ -2012,6 +2012,34 @@ class TestBackupManifest:
         assert verify_cache.read_text(encoding="utf-8") == "entries = {}\n"
         assert uploads.stat().st_mode & 0o777 == 0o600
 
+    def test_nested_sqlite_metadata_dir_extras_ride_along(self, tmp_path: Path) -> None:
+        # A pure-SQLite nested metadata_dir has no TOML tree, so the TOML-walk
+        # bases missed its journal/extern-names; the rows live in the DB at
+        # the root while writers keyed by metadata_dir sit beside the store.
+        _project(tmp_path, backend="sqlite")
+        nested_store = metadata_store(
+            tmp_path / "src" / "rebrew-functions.toml", backend="sqlite", root=tmp_path
+        )
+        nested_store.write({"format": 3, "GAME.0x1000": {"size": 4}}, "test")
+        nested = tmp_path / "src"
+        journal = nested / ".rebrew" / "metadata-journal.toml"
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        journal.write_text("x = 1\n", encoding="utf-8")
+        extern = nested / ".rebrew" / "extern-names.json"
+        extern.write_text('{"version": 1}\n', encoding="utf-8")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        checked = verify_backup_manifest(backup.parent)
+        assert "src/.rebrew/metadata-journal.toml" in checked
+        assert "src/.rebrew/extern-names.json" in checked
+        restored = tmp_path / "restored"
+        restore_metadata_database(backup, restored)
+        assert (restored / "src" / ".rebrew" / "metadata-journal.toml").read_text(
+            encoding="utf-8"
+        ) == "x = 1\n"
+        assert (restored / "src" / ".rebrew" / "extern-names.json").read_text(
+            encoding="utf-8"
+        ) == '{"version": 1}\n'
+
     def test_corrupt_durable_extra_fails_backup_before_publish(self, tmp_path: Path) -> None:
         # A bundle that restore would refuse must not be published as if
         # it were a good backup: the backup names the corrupt extra.
