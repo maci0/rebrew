@@ -176,6 +176,8 @@ _PROJECT_CACHE_LOCK = threading.Lock()
 
 def parse_address_comment_format(project: Any, target: Any = None) -> AddressCommentFormat:
     """Resolve project defaults and per-target overrides without reading a binary."""
+    if project is None and target is None:
+        return DEFAULT_ADDRESS_COMMENTS
     values: dict[str, str] = {}
     for table in (project, target):
         if table is None:

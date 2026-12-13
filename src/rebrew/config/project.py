@@ -8,6 +8,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 lazy import os
+lazy import stat as _stat_mod
+lazy import time
+lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Generator, Mapping
 lazy from typing import Any
@@ -60,6 +63,7 @@ from rebrew.config.schema import (
     as_bool,
     as_str,
     as_table,
+    check_project_document,
     install_tool_alt,
     merge_cflags_presets,
     non_negative_int,
@@ -109,10 +113,184 @@ lazy from rebrew.utils import (
     stat_identity,
     try_parse_int,
 )
-lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
 
 _as_bool = as_bool
+_FAST_EXECUTION_BACKENDS = frozenset({"docker", "podman", "unshare", "edera", "sbx"})
+_FAST_RESERVED_WINDOWS_STEMS = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+_FAST_FORBIDDEN_TARGET_CHARS = frozenset('/\\<>"|?*:')
+_FAST_LOCAL_METADATA_BACKENDS = frozenset({"toml", "sqlite"})
+_FAST_METADATA_KEYS = frozenset({"backend", "read_backends", "write_backends"})
+_RACY_STAT_WINDOW_NS = 2_000_000_000
+_PROJECT_TOML_CACHE_MAX = 16
+_PROJECT_TOML_CACHE: dict[Path, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
+_PROJECT_TOML_CACHE_LOCK = threading.Lock()
+
+
+def _is_fast_valid_target_name(name: str) -> bool:
+    """Fast path for ``validate_target_name`` on clean printable ASCII names.
+
+    Avoids importing ``rebrew.utils`` (for ``strip_bidi_format``) on the common
+    ASCII path. Any non-ASCII, suspicious, or invalid name returns ``False`` so
+    ``validate_target_name`` runs and raises the exact canonical error.
+    """
+    if (
+        not name
+        or len(name) > 220
+        or not name.isascii()
+        or name != name.strip()
+        or name in (".", "..")
+        or name.endswith(".")
+    ):
+        return False
+    for ch in name:
+        code = ord(ch)
+        if code < 0x20 or code >= 0x7F or ch in _FAST_FORBIDDEN_TARGET_CHARS:
+            return False
+    return name.partition(".")[0].upper() not in _FAST_RESERVED_WINDOWS_STEMS
+
+
+def _fast_backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """Resolve simple ``toml``/``sqlite`` ``[metadata]`` routes without importing ``metadata.storage``.
+
+    Returns ``None`` for ``pgsql``, custom backends, or any invalid shape so
+    ``backend_routes`` runs and produces the exact canonical validation error.
+    """
+    if not isinstance(raw, dict):
+        return None
+    if not raw:
+        return ("toml",), ("toml",)
+    if not set(raw).issubset(_FAST_METADATA_KEYS):
+        return None
+    if "backend" in raw and "read_backends" in raw:
+        return None
+    reads = raw.get("read_backends", [raw.get("backend", "toml")])
+    writes = raw.get("write_backends", reads)
+    for names in (reads, writes):
+        if (
+            not isinstance(names, list)
+            or not names
+            or any(type(n) is not str or n not in _FAST_LOCAL_METADATA_BACKENDS for n in names)
+            or len(set(names)) != len(names)
+        ):
+            return None
+    return tuple(reads), tuple(writes)
+
+
+def _fast_positive_int(value: Any, default: int, field_name: str, *, maximum: int) -> int:
+    """Fast path for ``positive_int`` when *value* is already an in-range ``int``."""
+    if type(value) is int and 1 <= value <= maximum:
+        return value
+    return positive_int(value, default, field_name, maximum=maximum)
+
+
+def _fast_non_negative_int(
+    value: Any, default: int, field_name: str, *, maximum: int | None = None
+) -> int:
+    """Fast path for ``non_negative_int`` when *value* is already an in-range ``int``."""
+    if type(value) is int and value >= 0 and (maximum is None or value <= maximum):
+        return value
+    return non_negative_int(value, default, field_name, maximum=maximum)
+
+
+def _fast_parse_va_ranges(raw: Any, field_name: str) -> list[tuple[int, int]]:
+    """Fast path for ``parse_va_ranges`` on clean ``0xLO-0xHI`` strings."""
+    if not isinstance(raw, list):
+        return parse_va_ranges(raw, field_name)
+    out: list[tuple[int, int]] = []
+    for item in raw:
+        if type(item) is not str:
+            return parse_va_ranges(raw, field_name)
+        lo_s, sep, hi_s = item.partition("-")
+        if not sep or "-" in hi_s:
+            return parse_va_ranges(raw, field_name)
+        lo_s = lo_s.strip()
+        hi_s = hi_s.strip()
+        if not lo_s or not hi_s or not (lo_s.isascii() and hi_s.isascii()):
+            return parse_va_ranges(raw, field_name)
+        try:
+            lo = int(lo_s, 0)
+            hi = int(hi_s, 0)
+        except ValueError:
+            return parse_va_ranges(raw, field_name)
+        if lo < 0 or hi < lo:
+            return parse_va_ranges(raw, field_name)
+        out.append((lo, hi))
+    return out
+
+
+def _available_cpus() -> int:
+    """CPUs this process may run on (stdlib-only twin of ``utils.available_cpus``)."""
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    count: int | None = process_cpu_count() if process_cpu_count is not None else None
+    if count:
+        return int(count)
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            affinity = len(os.sched_getaffinity(0))
+        except OSError:
+            affinity = 0
+        if affinity:
+            return affinity
+    return os.cpu_count() or 1
+
+
+def _fast_resolved_path(path: Path) -> Path:
+    """Resolve *path* via ``os.path.realpath`` without importing ``rebrew.utils``."""
+    return Path(os.path.realpath(path))
+
+
+def _clone_toml_value(value: Any) -> Any:
+    """Deep-copy plain TOML container types (dict/list) without ``rebrew.utils``."""
+    t = type(value)
+    if t is dict:
+        return {k: _clone_toml_value(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_toml_value(v) for v in value]
+    return value
+
+
+def _read_project_toml_cached(path: Path) -> dict[str, Any]:
+    """Read and validate ``rebrew-project.toml`` via stdlib ``tomllib`` with stat caching."""
+    try:
+        st = path.stat()
+    except OSError:
+        return read_project_toml(path)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    racy = abs(time.time_ns() - st.st_mtime_ns) < _RACY_STAT_WINDOW_NS
+    if not racy:
+        with _PROJECT_TOML_CACHE_LOCK:
+            hit = _PROJECT_TOML_CACHE.get(path)
+            if hit is not None and hit[0] == stamp:
+                cloned: dict[str, Any] = _clone_toml_value(hit[1])
+                return cloned
+    try:
+        data = path.read_bytes()
+        raw: dict[str, Any] = tomllib.loads(data.decode("utf-8-sig"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    check_project_document(raw)
+    if not racy:
+        retained: dict[str, Any] = _clone_toml_value(raw)
+        try:
+            st_now = path.stat()
+        except OSError:
+            return raw
+        if (st_now.st_mtime_ns, st_now.st_size, st_now.st_ino, st_now.st_ctime_ns) == stamp:
+            with _PROJECT_TOML_CACHE_LOCK:
+                if len(_PROJECT_TOML_CACHE) >= _PROJECT_TOML_CACHE_MAX:
+                    _PROJECT_TOML_CACHE.pop(next(iter(_PROJECT_TOML_CACHE)), None)
+                _PROJECT_TOML_CACHE[path] = (stamp, retained)
+    return raw
 
 
 def _content_window(value: Any, target: str) -> int:
@@ -500,6 +678,26 @@ class ProjectConfig:
             _METADATA_DIR_CACHE[key] = resolved
             return resolved
 
+    def _metadata_candidates(self) -> list[Path]:
+        """Candidate metadata directories from innermost to outermost (up to ``self.root``)."""
+        candidates: list[Path] = []
+        candidate = (
+            self.reversed_dir if self.root == self.reversed_dir else self.reversed_dir.parent
+        )
+        under_root = (
+            self.root is not None and candidate != self.root and candidate.is_relative_to(self.root)
+        )
+        while True:
+            candidates.append(candidate)
+            if candidate == candidate.parent:
+                break
+            if self.root is not None and (candidate == self.root or not under_root):
+                break
+            candidate = candidate.parent
+        if self.reversed_dir != candidate and self.reversed_dir not in candidates:
+            candidates.insert(0, self.reversed_dir)
+        return candidates
+
     def _metadata_candidate_stamp(self) -> tuple[Any, ...]:
         """Change token for the store at every directory :meth:`_resolve_metadata_dir` probes.
 
@@ -508,57 +706,43 @@ class ProjectConfig:
         long-lived worker, an external ``rm``) changes the key and the walk
         re-runs, instead of the immortal pre-creation answer routing every
         later metadata read/write to the wrong directory.
-
-        A present store contributes its backend fingerprint (empty when the
-        backend reports the document absent). A missing store contributes
-        the candidate directory's own stat identity: creating or removing
-        the store changes that directory's entry set, hence its identity on
-        every backend — a TOML file appears beside it, a SQLite database
-        file appears beside it, a shard directory (``.d``) appears beside
-        it — while a project-config rewrite, which can reroute the backend
-        and thus the answer, moves only the config file and so does not
-        spuriously re-resolve. One stat per ancestor: resolving a store
-        just to ask whether it exists re-walks the project-root search and
-        re-reads the routing config per ancestor, which dominated every
-        per-file ``metadata_dir`` probe.
         """
-        candidates: list[Path] = []
-        candidate = (
-            self.reversed_dir if self.root == self.reversed_dir else self.reversed_dir.parent
-        )
-        while True:
-            candidates.append(candidate)
-            if candidate == candidate.parent:
-                break
-            if self.root is not None:
-                if candidate == self.root:
-                    break
-                if self.root not in candidate.parents:
-                    break
-            candidate = candidate.parent
-        if self.reversed_dir != candidate and self.reversed_dir not in candidates:
-            candidates.insert(0, self.reversed_dir)
+        candidates = self._metadata_candidates()
+        # Fast path: when the outermost candidate is self.root and holds the
+        # primary TOML metadata file (and pgsql validation is not active),
+        # outermost is guaranteed to be self.root regardless of inner dirs.
+        if (
+            self.root is not None
+            and candidates
+            and candidates[-1] == self.root
+            and "toml" in self.metadata_read_backends
+            and "pgsql" not in self.metadata_read_backends
+        ):
+            try:
+                st_root = (self.root / METADATA_FILENAME).stat()
+            except OSError:
+                pass
+            else:
+                if _stat_mod.S_ISREG(st_root.st_mode):
+                    return (
+                        (
+                            "root-toml",
+                            st_root.st_mtime_ns,
+                            st_root.st_ctime_ns,
+                            st_root.st_ino,
+                            st_root.st_size,
+                        ),
+                    )
         stamp: list[Any] = []
         toml_only = self.metadata_read_backends == ("toml",) and self.metadata_write_backends == (
             "toml",
         )
         for c in candidates:
-            # Fast path for the default TOML backend: the store's own
-            # fingerprint is a stat of the main file plus a scandir of the
-            # shard directory, with no backend routing at all. Only a
-            # candidate with no TOML store can be a non-TOML store (a routed
-            # backend is selected by the one project config, so its members
-            # share one backend; a directory holding only the SQLite/PGSQL
-            # form has no TOML members), and only then is the routed store
-            # resolved and fingerprinted.
             toml_fp = metadata_fingerprint(c / METADATA_FILENAME)
             if toml_fp:
                 stamp.append(toml_fp)
                 continue
             if toml_only:
-                # TOML-only routing: no non-TOML store can exist at this
-                # candidate, and the TOML fingerprint above already says
-                # absent. Skip the routed resolution entirely.
                 try:
                     st = c.stat()
                 except OSError:
@@ -568,12 +752,6 @@ class ProjectConfig:
                 continue
             store = metadata_store(c / METADATA_FILENAME, root=self.root)
             if store.exists():
-                # Existence alone is the token for a non-TOML store: its
-                # appearance/disappearance re-resolves (the correctness the
-                # stamp exists for), and fingerprinting it here would open
-                # the backend (a PGSQL connection) on every probe, which
-                # exists() avoids for an absent document. Content edits to
-                # an existing store do not move the outermost directory.
                 stamp.append(True)
             else:
                 try:
@@ -586,27 +764,42 @@ class ProjectConfig:
 
     def _resolve_metadata_dir(self) -> Path:
         parent = self.reversed_dir.parent
-        # No store above the source tree: TOMLs may be inside it or up at
-        # ``root``. The outermost wins so all targets share one file.
+        candidates = self._metadata_candidates()
+        # Fast path matching _metadata_candidate_stamp: outermost root TOML
+        # store wins immediately without importing metadata.storage.
+        if (
+            self.root is not None
+            and candidates
+            and candidates[-1] == self.root
+            and "toml" in self.metadata_read_backends
+            and "pgsql" not in self.metadata_read_backends
+        ):
+            try:
+                st_root = (self.root / METADATA_FILENAME).stat()
+            except OSError:
+                pass
+            else:
+                if _stat_mod.S_ISREG(st_root.st_mode):
+                    return self.root
+
+        # Walk outermost-to-innermost: the first existing store is outermost.
         outermost: Path | None = self.reversed_dir if self.root == self.reversed_dir else None
-        if metadata_store(self.reversed_dir / METADATA_FILENAME).exists():
-            outermost = self.reversed_dir
-        candidate = self.reversed_dir if self.root == self.reversed_dir else parent
-        while True:
-            if metadata_store(candidate / METADATA_FILENAME).exists():
+        toml_only = self.metadata_read_backends == ("toml",) and self.metadata_write_backends == (
+            "toml",
+        )
+        for candidate in reversed(candidates):
+            if toml_only:
+                exists = bool(metadata_fingerprint(candidate / METADATA_FILENAME))
+            else:
+                exists = (
+                    "toml" in self.metadata_read_backends
+                    and bool(metadata_fingerprint(candidate / METADATA_FILENAME))
+                ) or metadata_store(candidate / METADATA_FILENAME, root=self.root).exists()
+            if exists:
                 outermost = candidate
-            if candidate == candidate.parent:
                 break
-            if self.root is not None:
-                if candidate == self.root:
-                    break
-                if self.root not in candidate.parents:
-                    # reversed_dir is outside root: climbing would adopt an
-                    # unrelated store.
-                    break
-            candidate = candidate.parent
         if outermost is None:
-            if self.root is not None and self.root in self.reversed_dir.parents:
+            if self.root is not None and self.reversed_dir.is_relative_to(self.root):
                 outermost = self.root
             else:
                 outermost = (
@@ -615,7 +808,7 @@ class ProjectConfig:
                     else parent
                 )
         if self.root is not None and "pgsql" in self.metadata_read_backends:
-            raw = load_tomllib(self.root / "rebrew-project.toml")
+            raw = _read_project_toml_cached(self.root / "rebrew-project.toml")
             validate_source_directories(
                 self.root,
                 normalized_targets(raw["targets"]),
@@ -758,7 +951,11 @@ class ProjectConfig:
                     f"cache_backend {self.cache_backend!r} is not a registered backend "
                     f"(known: {', '.join(known_backends)})"
                 )
-        if self.execution_backend and self.execution_backend not in COMPILER_EXECUTION_BACKENDS:
+        if (
+            self.execution_backend
+            and self.execution_backend not in _FAST_EXECUTION_BACKENDS
+            and self.execution_backend not in COMPILER_EXECUTION_BACKENDS
+        ):
             raise ConfigError(f"{EXECUTION_BACKEND_ERROR} (got {self.execution_backend!r})")
         for value, lo, hi, label, suffix in (
             (self.default_jobs, 1, MAX_PROJECT_JOBS, "project.jobs", ""),
@@ -1113,6 +1310,8 @@ def validate_source_directories(
     shared_dir: Any = "src/shared",
     *,
     metadata_root: Path | None = None,
+    read_backends: tuple[str, ...] | None = None,
+    write_backends: tuple[str, ...] | None = None,
 ) -> None:
     """Reject source roots that cannot have metadata-relative file identities."""
     source_dirs = {
@@ -1126,26 +1325,37 @@ def validate_source_directories(
             root, shared_dir, "src/shared", "[project].shared_dir"
         )
     if metadata_root is None:
-        try:
-            reads, _ = backend_routes(
-                load_tomllib(root / "rebrew-project.toml").get("metadata", {})
-            )
-        except ValueError as exc:
-            raise ConfigError(str(exc)) from exc
+        if read_backends is None:
+            try:
+                reads, writes = backend_routes(
+                    _read_project_toml_cached(root / "rebrew-project.toml").get("metadata", {})
+                )
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+        else:
+            reads = read_backends
+            writes = write_backends if write_backends is not None else ("toml",)
         # A remote store's root is checked on first resolution, keeping config loads offline.
         if "pgsql" in reads:
             return
         metadata_root = ProjectConfig(
-            root=root, reversed_dir=source_dirs[f"[targets.{target}].reversed_dir"]
+            root=root,
+            reversed_dir=source_dirs[f"[targets.{target}].reversed_dir"],
+            metadata_read_backends=reads,
+            metadata_write_backends=writes,
         ).metadata_dir
-    metadata_root = resolved_path(metadata_root)
+    metadata_root = _fast_resolved_path(metadata_root)
+    checked: set[Path] = set()
     for field_name, directory in source_dirs.items():
-        if not resolved_path(directory).is_relative_to(metadata_root):
+        if directory in checked:
+            continue
+        if not _fast_resolved_path(directory).is_relative_to(metadata_root):
             raise ConfigError(
                 f"rebrew-project.toml {field_name} ({directory}) is outside metadata "
                 f"directory {metadata_root}; move the store to the project root, "
                 "or move the directory under the store"
             )
+        checked.add(directory)
 
 
 def load_config(
@@ -1165,7 +1375,7 @@ def load_config(
     if not toml_path.exists():
         raise ConfigNotFoundError(f"Config not found: {toml_path}")
 
-    raw = read_project_toml(toml_path)
+    raw = _read_project_toml_cached(toml_path)
 
     project_raw = as_table(raw.get("project", {}), "project")
     targets_dict = normalized_targets(as_table(raw.get("targets", {}), "targets"))
@@ -1177,21 +1387,18 @@ def load_config(
         config_warn(
             f"rebrew-project.toml: unrecognized top-level keys: {sorted(unknown_top)}",
         )
-    for sec_name, known_keys in (
-        ("compiler", KNOWN_COMPILER_KEYS),
-        ("project", KNOWN_PROJECT_KEYS),
-        ("link", KNOWN_LINK_KEYS),
+    link_raw_section = as_table(raw.get("link", {}), "link")
+    for sec_name, sec, known_keys in (
+        ("compiler", global_compiler_raw, KNOWN_COMPILER_KEYS),
+        ("project", project_raw, KNOWN_PROJECT_KEYS),
+        ("link", link_raw_section, KNOWN_LINK_KEYS),
     ):
-        sec = (
-            as_table(raw.get("link", {}), "link")
-            if sec_name == "link"
-            else (global_compiler_raw if sec_name == "compiler" else project_raw)
-        )
-        unknown_sec = set(sec) - known_keys
-        if unknown_sec:
-            config_warn(
-                f"rebrew-project.toml [{sec_name}]: unrecognized keys: {sorted(unknown_sec)}",
-            )
+        if sec:
+            unknown_sec = set(sec) - known_keys
+            if unknown_sec:
+                config_warn(
+                    f"rebrew-project.toml [{sec_name}]: unrecognized keys: {sorted(unknown_sec)}",
+                )
     # read_project_toml has held every [targets.X] to a table.
     for tgt_name, tgt_data in targets_dict.items():
         if "marker" in tgt_data:
@@ -1206,23 +1413,21 @@ def load_config(
             )
         # Compiler settings belong to the selected target. A malformed
         # sibling must fail its own run without poisoning a healthy one.
-        sibling_compiler = tgt_data.get("compiler", {})
-        unknown_target_compiler = (
-            set(sibling_compiler) - KNOWN_COMPILER_KEYS
-            if isinstance(sibling_compiler, dict)
-            else set()
-        )
-        if unknown_target_compiler:
-            config_warn(
-                f"rebrew-project.toml [targets.{tgt_name}.compiler]: "
-                f"unrecognized keys: {sorted(unknown_target_compiler)}",
-            )
+        sibling_compiler = tgt_data.get("compiler")
+        if isinstance(sibling_compiler, dict) and sibling_compiler:
+            unknown_target_compiler = set(sibling_compiler) - KNOWN_COMPILER_KEYS
+            if unknown_target_compiler:
+                config_warn(
+                    f"rebrew-project.toml [targets.{tgt_name}.compiler]: "
+                    f"unrecognized keys: {sorted(unknown_target_compiler)}",
+                )
 
     if not targets_dict:
         raise ConfigKeyError("rebrew-project.toml has no [targets] section")
     all_target_names = list(targets_dict)
     for tgt_key in all_target_names:
-        validate_target_name(tgt_key, f"rebrew-project.toml [targets] key {tgt_key!r}")
+        if not _is_fast_valid_target_name(tgt_key):
+            validate_target_name(tgt_key, f"rebrew-project.toml [targets] key {tgt_key!r}")
 
     global_compiler = global_compiler_raw
 
@@ -1248,7 +1453,10 @@ def load_config(
     execution_backend = compiler.get("execution_backend", "")
     if "execution_backend" in compiler and (
         not isinstance(execution_backend, str)
-        or execution_backend not in COMPILER_EXECUTION_BACKENDS
+        or (
+            execution_backend not in _FAST_EXECUTION_BACKENDS
+            and execution_backend not in COMPILER_EXECUTION_BACKENDS
+        )
     ):
         raise ConfigError(EXECUTION_BACKEND_ERROR)
     environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
@@ -1259,7 +1467,7 @@ def load_config(
         from rebrew.utils import container_backend
 
         container_backend(environment_backend)
-    if not execution_backend and environment_backend in CONTAINERD_SHIMS:
+    if environment_backend and not execution_backend and environment_backend in CONTAINERD_SHIMS:
         execution_backend = environment_backend
         backend_label = "REBREW_CONTAINER_RUNTIME"
 
@@ -1383,7 +1591,7 @@ def load_config(
         recompile_label = "compiler.recompile_url"
         recompile_from_project = bool(recompile_raw)
     recompile_url_val = validate_http_url(recompile_raw, recompile_label) if recompile_raw else ""
-    if execution_backend in ("unshare", *CONTAINERD_SHIMS) and recompile_url_val:
+    if recompile_url_val and execution_backend in ("unshare", *CONTAINERD_SHIMS):
         # Name where the backend came from: a worker's environment is not the
         # tenant's project file.
         raise ConfigError(
@@ -1409,12 +1617,56 @@ def load_config(
     for _t in targets_dict.values():
         if not isinstance(_t, dict):
             continue
-        for _name in parse_str_list(_t.get("library_modules", []), "library_modules"):
-            if _name:
-                all_library_modules.add(_name)
+        if "library_modules" in _t:
+            all_library_modules.update(parse_str_list(_t["library_modules"], "library_modules"))
+            all_library_modules.discard("")
         _ext = _t.get("external_libs")
-        if isinstance(_ext, dict):
-            all_library_modules.update(k for k in _ext if k)
+        if isinstance(_ext, dict) and _ext:
+            all_library_modules.update(_ext)
+            all_library_modules.discard("")
+
+    # Resolve [metadata] routes once so both cfg and validate_source_directories
+    # share them without re-reading rebrew-project.toml.
+    raw_metadata = raw.get("metadata")
+    fast_routes = _fast_backend_routes({} if raw_metadata is None else raw_metadata)
+    if fast_routes is not None:
+        metadata_reads, metadata_writes = fast_routes
+    else:
+        try:
+            metadata_reads, metadata_writes = backend_routes(raw_metadata)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
+
+    inventory_file = (
+        as_str(tgt["inventory_file"], "", f"targets.{target}.inventory_file")
+        if "inventory_file" in tgt
+        else ""
+    )
+    if not inventory_file and len(targets_dict) > 1:
+        resolved_rev = _fast_resolved_path(reversed_dir)
+        shared_reversed_dir = any(
+            other_name != target
+            and isinstance(other_data, dict)
+            and not str(other_data.get("inventory_file") or "").strip()
+            and _fast_resolved_path(
+                required_path(
+                    root,
+                    other_data.get("reversed_dir"),
+                    f"src/{other_name}",
+                    f"[targets.{other_name}].reversed_dir",
+                )
+            )
+            == resolved_rev
+            for other_name, other_data in targets_dict.items()
+        )
+    else:
+        shared_reversed_dir = False
+
+    binsync_state_raw = (
+        as_str(tgt["binsync_state_dir"], "", f"targets.{target}.binsync_state_dir")
+        if "binsync_state_dir" in tgt
+        else ""
+    )
 
     cfg = ProjectConfig(
         root=root,
@@ -1431,18 +1683,35 @@ def load_config(
         address_comments=parse_address_comment_format(
             project_raw.get("address_comments"), tgt.get("address_comments")
         ),
-        r2_bogus_vas=parse_int_list(tgt.get("r2_bogus_vas", []), "r2_bogus_vas"),
-        check_known_bindings=_as_bool(
-            tgt.get("check_known_bindings"), f"targets.{target}.check_known_bindings"
+        r2_bogus_vas=(
+            parse_int_list(tgt["r2_bogus_vas"], "r2_bogus_vas") if "r2_bogus_vas" in tgt else []
         ),
-        content_window=_content_window(tgt.get("content_window"), target),
+        check_known_bindings=(
+            _as_bool(tgt["check_known_bindings"], f"targets.{target}.check_known_bindings")
+            if "check_known_bindings" in tgt
+            else False
+        ),
+        content_window=(
+            _content_window(tgt["content_window"], target)
+            if "content_window" in tgt
+            else DEFAULT_CONTENT_WINDOW
+        ),
         # project-level defaults
-        project_name=as_str(project_raw.get("name"), "", "project.name"),
-        default_jobs=positive_int(
-            project_raw.get("jobs", DEFAULT_PROJECT_JOBS),
-            DEFAULT_PROJECT_JOBS,
-            "project.jobs",
-            maximum=MAX_PROJECT_JOBS,
+        metadata_backend=metadata_reads[0],
+        metadata_read_backends=metadata_reads,
+        metadata_write_backends=metadata_writes,
+        project_name=as_str(project_raw["name"], "", "project.name")
+        if "name" in project_raw
+        else "",
+        default_jobs=(
+            _fast_positive_int(
+                project_raw["jobs"],
+                DEFAULT_PROJECT_JOBS,
+                "project.jobs",
+                maximum=MAX_PROJECT_JOBS,
+            )
+            if "jobs" in project_raw
+            else DEFAULT_PROJECT_JOBS
         ),
         output_dir=output_dir,
         raw_link=(
@@ -1459,7 +1728,7 @@ def load_config(
         compiler_libs=compiler_libs,
         # User-facing defaults (optimization/codegen). base_cflags are always-on
         # flags prepended by compile_to_obj; they must stay separate.
-        cflags=as_str(compiler.get("cflags"), "", "compiler.cflags"),
+        cflags=as_str(compiler["cflags"], "", "compiler.cflags") if "cflags" in compiler else "",
         cflags_explicit="cflags" in compiler,
         cflags_presets=merge_cflags_presets(
             global_compiler, target_compiler, target_name=target or ""
@@ -1472,90 +1741,107 @@ def load_config(
             "" if profile_flags_style(profile_val) == "posix" else "/nologo /c /MT",
             "compiler.base_cflags",
         ),
-        compile_timeout=positive_int(
-            compiler.get("timeout", DEFAULT_COMPILE_TIMEOUT),
-            DEFAULT_COMPILE_TIMEOUT,
-            "compiler.timeout",
-            maximum=MAX_COMPILE_TIMEOUT,
+        compile_timeout=(
+            _fast_positive_int(
+                compiler["timeout"],
+                DEFAULT_COMPILE_TIMEOUT,
+                "compiler.timeout",
+                maximum=MAX_COMPILE_TIMEOUT,
+            )
+            if "timeout" in compiler
+            else DEFAULT_COMPILE_TIMEOUT
         ),
         recompile_url=recompile_url_val,
         recompile_url_from_project=recompile_from_project,
-        recompile_emit_assembly=_as_bool(
-            compiler.get("recompile_emit_assembly"), "compiler.recompile_emit_assembly"
+        recompile_emit_assembly=(
+            _as_bool(compiler["recompile_emit_assembly"], "compiler.recompile_emit_assembly")
+            if "recompile_emit_assembly" in compiler
+            else False
         ),
-        recompile_retries=non_negative_int(
-            compiler.get("recompile_retries", DEFAULT_RECOMPILE_RETRIES),
-            DEFAULT_RECOMPILE_RETRIES,
-            "compiler.recompile_retries",
-            maximum=MAX_RECOMPILE_RETRIES,
+        recompile_retries=(
+            _fast_non_negative_int(
+                compiler["recompile_retries"],
+                DEFAULT_RECOMPILE_RETRIES,
+                "compiler.recompile_retries",
+                maximum=MAX_RECOMPILE_RETRIES,
+            )
+            if "recompile_retries" in compiler
+            else DEFAULT_RECOMPILE_RETRIES
         ),
-        recompile_concurrency=positive_int(
-            compiler.get("recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY),
-            DEFAULT_RECOMPILE_CONCURRENCY,
-            "compiler.recompile_concurrency",
-            maximum=MAX_RECOMPILE_CONCURRENCY,
+        recompile_concurrency=(
+            _fast_positive_int(
+                compiler["recompile_concurrency"],
+                DEFAULT_RECOMPILE_CONCURRENCY,
+                "compiler.recompile_concurrency",
+                maximum=MAX_RECOMPILE_CONCURRENCY,
+            )
+            if "recompile_concurrency" in compiler
+            else DEFAULT_RECOMPILE_CONCURRENCY
         ),
         # project-specific
-        iat_thunks=parse_int_list(tgt.get("iat_thunks", []), "iat_thunks"),
-        dll_exports=parse_hex_dict(tgt.get("dll_exports", {})),
-        ignored_symbols=parse_str_list(tgt.get("ignored_symbols", []), "ignored_symbols"),
-        library_modules=set(parse_str_list(tgt.get("library_modules", []), "library_modules")),
+        iat_thunks=(parse_int_list(tgt["iat_thunks"], "iat_thunks") if "iat_thunks" in tgt else []),
+        dll_exports=(parse_hex_dict(tgt["dll_exports"]) if "dll_exports" in tgt else {}),
+        ignored_symbols=(
+            parse_str_list(tgt["ignored_symbols"], "ignored_symbols")
+            if "ignored_symbols" in tgt
+            else []
+        ),
+        library_modules=(
+            set(parse_str_list(tgt["library_modules"], "library_modules"))
+            if "library_modules" in tgt
+            else set()
+        ),
         # Library modules are upper-case ("D3DX8"); normalize so lookups
         # against parsed annotations never miss on spelling.
-        external_libs={
-            k.upper(): v
-            for k, v in parse_str_dict(tgt.get("external_libs", {}), "external_libs").items()
-        },
-        external_ranges=parse_va_ranges(
-            tgt.get("external_ranges", []), f"targets.{target}.external_ranges"
+        external_libs=(
+            {k.upper(): v for k, v in parse_str_dict(tgt["external_libs"], "external_libs").items()}
+            if "external_libs" in tgt
+            else {}
         ),
-        crt_sources=parse_str_dict(tgt.get("crt_sources", {}), "crt_sources"),
+        external_ranges=(
+            _fast_parse_va_ranges(tgt["external_ranges"], f"targets.{target}.external_ranges")
+            if "external_ranges" in tgt
+            else []
+        ),
+        crt_sources=(
+            parse_str_dict(tgt["crt_sources"], "crt_sources") if "crt_sources" in tgt else {}
+        ),
         source_ext=source_ext,
-        ghidra_program_path=as_str(
-            tgt.get("ghidra_program_path"), "", f"targets.{target}.ghidra_program_path"
+        ghidra_program_path=(
+            as_str(tgt["ghidra_program_path"], "", f"targets.{target}.ghidra_program_path")
+            if "ghidra_program_path" in tgt
+            else ""
         ),
         ghidra_backend=ghidra_backend_val,
         # Project-relative, as `rebrew metadata backup` reads it: a run from a
         # subdirectory must not export into <cwd>/<dir>.
         binsync_state_dir=(
-            str(root / Path(state).expanduser())
-            if (
-                state := as_str(
-                    tgt.get("binsync_state_dir"), "", f"targets.{target}.binsync_state_dir"
-                )
-            )
+            str(root / Path(binsync_state_raw).expanduser()) if binsync_state_raw else ""
+        ),
+        binsync_user=(
+            as_str(tgt["binsync_user"], "", f"targets.{target}.binsync_user")
+            if "binsync_user" in tgt
             else ""
         ),
-        binsync_user=as_str(tgt.get("binsync_user"), "", f"targets.{target}.binsync_user"),
-        inventory_file=as_str(tgt.get("inventory_file"), "", f"targets.{target}.inventory_file"),
-        shared_reversed_dir=(
-            not as_str(tgt.get("inventory_file"), "", f"targets.{target}.inventory_file")
-            and len(targets_dict) > 1
-            and sum(
-                1
-                for other_name, other_data in targets_dict.items()
-                if isinstance(other_data, dict)
-                and not str(other_data.get("inventory_file") or "").strip()
-                and resolved_path(
-                    required_path(
-                        root,
-                        other_data.get("reversed_dir"),
-                        f"src/{other_name}",
-                        f"[targets.{other_name}].reversed_dir",
-                    )
-                )
-                == resolved_path(reversed_dir)
-            )
-            > 1
-        ),
+        inventory_file=inventory_file,
+        shared_reversed_dir=shared_reversed_dir,
         all_targets=all_target_names,
         target_modules=set(modules_by_target.values()),
         all_library_modules=all_library_modules,
         # lint configuration — validated enums; unknown keys warn like other sections
-        **load_lint_settings(project_raw),
+        **(load_lint_settings(project_raw) if "lint" in project_raw else {}),
     )
 
-    validate_source_directories(root, targets_dict, target, shared_dir_raw)
+    if "pgsql" not in metadata_reads:
+        validate_source_directories(
+            root,
+            targets_dict,
+            target,
+            shared_dir_raw,
+            metadata_root=cfg.metadata_dir,
+            read_backends=metadata_reads,
+            write_backends=metadata_writes,
+        )
 
     if not cfg.crt_sources:
         cfg.crt_sources = detect_crt_sources(root)
@@ -1578,67 +1864,71 @@ def load_config(
         )
 
     # --- [link] section: byte-identical PE reconstruction settings ---
-    link_raw = as_table(raw.get("link", {}), "link")
+    link_raw = link_raw_section
+    if link_raw:
 
-    def _opt_str(key: str) -> str | None:
-        v = link_raw.get(key)
-        if v is None or isinstance(v, str):
-            return v
-        # Unquoted (linker_version = 6.0) is a TOML float, not the string
-        # --fix-headers matches. Fail at load: a silent drop looks like an
-        # unexplained parity mismatch.
-        raise ConfigError(f"Expected string for link.{key}, got {v!r}; quote the version")
+        def _opt_str(key: str) -> str | None:
+            v = link_raw.get(key)
+            if v is None or isinstance(v, str):
+                return v
+            # Unquoted (linker_version = 6.0) is a TOML float, not the string
+            # --fix-headers matches. Fail at load: a silent drop looks like an
+            # unexplained parity mismatch.
+            raise ConfigError(f"Expected string for link.{key}, got {v!r}; quote the version")
 
-    tsaware_raw = link_raw.get("tsaware")
-    if tsaware_raw is None:
-        tsaware_val: bool | None = None
-    elif isinstance(tsaware_raw, bool):
-        tsaware_val = tsaware_raw
-    else:
-        # Match _as_bool: reject stringy "false" (bool("false") is True).
-        raise ConfigError(
-            f"Expected boolean for link.tsaware, got {tsaware_raw!r}; "
-            "write a TOML boolean (true/false)"
-        )
+        tsaware_raw = link_raw.get("tsaware")
+        if tsaware_raw is None:
+            tsaware_val: bool | None = None
+        elif isinstance(tsaware_raw, bool):
+            tsaware_val = tsaware_raw
+        else:
+            # Match _as_bool: reject stringy "false" (bool("false") is True).
+            raise ConfigError(
+                f"Expected boolean for link.tsaware, got {tsaware_raw!r}; "
+                "write a TOML boolean (true/false)"
+            )
 
-    cfg.link = LinkConfig(
-        file_align=parse_optional_int(link_raw.get("file_align"), "link.file_align"),
-        stack_reserve=parse_optional_int(link_raw.get("stack_reserve"), "link.stack_reserve"),
-        stack_commit=parse_optional_int(link_raw.get("stack_commit"), "link.stack_commit"),
-        tsaware=tsaware_val,
-        linker_version=_opt_str("linker_version"),
-        os_version=_opt_str("os_version"),
-        subsystem_version=_opt_str("subsystem_version"),
-        timestamp=parse_optional_int(link_raw.get("timestamp"), "link.timestamp"),
-    )
-    # link.file_align is informational (VC6 /ALIGN cannot raise FileAlignment;
-    # pe_headers.PATCHABLE, which parity iterates, excludes it): warn.
-    if cfg.link.file_align is not None:
-        config_warn(
-            "link.file_align is informational only — FileAlignment cannot be "
-            "patched into the header (it needs a relink) and is not applied by "
-            "round-trip --fix-headers"
+        cfg.link = LinkConfig(
+            file_align=parse_optional_int(link_raw.get("file_align"), "link.file_align"),
+            stack_reserve=parse_optional_int(link_raw.get("stack_reserve"), "link.stack_reserve"),
+            stack_commit=parse_optional_int(link_raw.get("stack_commit"), "link.stack_commit"),
+            tsaware=tsaware_val,
+            linker_version=_opt_str("linker_version"),
+            os_version=_opt_str("os_version"),
+            subsystem_version=_opt_str("subsystem_version"),
+            timestamp=parse_optional_int(link_raw.get("timestamp"), "link.timestamp"),
         )
-    if (
-        cfg.link.stack_reserve is not None
-        and cfg.link.stack_commit is not None
-        and cfg.link.stack_commit > cfg.link.stack_reserve
-    ):
-        raise ConfigError(
-            "rebrew-project.toml link.stack_commit "
-            f"({cfg.link.stack_commit}) exceeds link.stack_reserve "
-            f"({cfg.link.stack_reserve}); the Windows loader rejects that image"
-        )
+        # link.file_align is informational (VC6 /ALIGN cannot raise FileAlignment;
+        # pe_headers.PATCHABLE, which parity iterates, excludes it): warn.
+        if cfg.link.file_align is not None:
+            config_warn(
+                "link.file_align is informational only — FileAlignment cannot be "
+                "patched into the header (it needs a relink) and is not applied by "
+                "round-trip --fix-headers"
+            )
+        if (
+            cfg.link.stack_reserve is not None
+            and cfg.link.stack_commit is not None
+            and cfg.link.stack_commit > cfg.link.stack_reserve
+        ):
+            raise ConfigError(
+                "rebrew-project.toml link.stack_commit "
+                f"({cfg.link.stack_commit}) exceeds link.stack_reserve "
+                f"({cfg.link.stack_reserve}); the Windows loader rejects that image"
+            )
 
     # --- [llm] section: optional LLM-assisted GA seeding ---
     # A present env var wins for endpoint, model, key, and budgets (empty
     # included, matching [compiler] recompile_url); otherwise TOML.
-    llm_raw = as_table(raw.get("llm", {}), "llm")
-    unknown_llm = set(llm_raw) - KNOWN_LLM_KEYS
-    if unknown_llm:
-        config_warn(f"rebrew-project.toml [llm]: unrecognized keys: {sorted(unknown_llm)}")
+    llm_raw = as_table(raw.get("llm", {}), "llm") if "llm" in raw else {}
+    if llm_raw:
+        unknown_llm = set(llm_raw) - KNOWN_LLM_KEYS
+        if unknown_llm:
+            config_warn(f"rebrew-project.toml [llm]: unrecognized keys: {sorted(unknown_llm)}")
 
-    raw_endpoint = as_str(llm_raw.get("endpoint"), "", "llm.endpoint").strip()
+    raw_endpoint = (
+        as_str(llm_raw["endpoint"], "", "llm.endpoint").strip() if "endpoint" in llm_raw else ""
+    )
     # Present env wins (empty disables seeding for the run), matching
     # recompile_url and the api_key/budget knobs beside it. An env-named
     # host is the operator's own, so llm_endpoint_from_project stays False
@@ -1654,7 +1944,9 @@ def load_config(
     else:
         cfg.llm_endpoint = ""
 
-    toml_api_key = as_str(llm_raw.get("api_key"), "", "llm.api_key").strip()
+    toml_api_key = (
+        as_str(llm_raw["api_key"], "", "llm.api_key").strip() if "api_key" in llm_raw else ""
+    )
     if toml_api_key:
         config_warn(
             "[llm].api_key is set in rebrew-project.toml — prefer "
@@ -1665,7 +1957,7 @@ def load_config(
     else:
         cfg.llm_api_key = toml_api_key
 
-    toml_model = as_str(llm_raw.get("model"), "", "llm.model").strip()
+    toml_model = as_str(llm_raw["model"], "", "llm.model").strip() if "model" in llm_raw else ""
     # Present env wins (empty clears the TOML pin; the built-in default
     # applies), matching endpoint/api_key/budgets above. An operator
     # blanking the var must not silently keep billing the project's model.
@@ -1701,15 +1993,8 @@ def load_config(
         cfg.llm_timeout = llm_timeout(llm_budget_value(llm_raw, "timeout", "REBREW_LLM_TIMEOUT"))
 
     # --- [cache] section: compile-cache backend selection ---
-    apply_compile_cache_config(cfg, raw)
-
-    try:
-        cfg.metadata_read_backends, cfg.metadata_write_backends = backend_routes(
-            raw.get("metadata", {})
-        )
-        cfg.metadata_backend = cfg.metadata_read_backends[0]
-    except ValueError as exc:
-        raise ConfigError(str(exc)) from exc
+    if "cache" in raw:
+        apply_compile_cache_config(cfg, raw)
 
     cfg.validate()
     # Affinity cap: a pinned process (taskset/cgroup cpuset) must not run more

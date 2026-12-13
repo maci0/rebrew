@@ -7,13 +7,14 @@ pins the assembly source for its host tree.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, cast, get_args
+from typing import Literal, cast
 lazy from pathlib import Path
 
 #: Flag syntax a toolchain takes: MSVC's ``/I``/``/Fo``/``/c`` or POSIX's
 #: ``-I``/``-o``/``-c``.  Drives config's ``posix_style`` and the default
 #: flag axes an unlisted profile sweeps.
 FlagsStyle = Literal["msvc", "posix"]
+_FLAGS_STYLES: frozenset[str] = frozenset({"msvc", "posix"})
 
 
 def flags_style_from_str(value: object) -> FlagsStyle:
@@ -25,9 +26,9 @@ def flags_style_from_str(value: object) -> FlagsStyle:
     and case are spelling, not meaning: a hand-written overlay's ``"POSIX"``
     is the same declaration, so it normalizes rather than failing load."""
     style = ("msvc" if value is None else str(value)).strip().lower()
-    if style not in ("msvc", "posix"):
+    if style not in _FLAGS_STYLES:
         raise ValueError(f"flags_style must be 'msvc' or 'posix', got {value!r}")
-    return style
+    return cast("FlagsStyle", style)
 
 
 #: How a compiler takes its input and emits its object, beyond flag syntax:
@@ -38,7 +39,7 @@ def flags_style_from_str(value: object) -> FlagsStyle:
 #: ``pipeline`` uses POSIX single-source arguments and disables batch dispatch.
 ArgStyle = Literal["msvc", "posix", "pipeline", "dos", "borland", "watcom"]
 
-ARG_STYLES: frozenset[str] = frozenset(get_args(ArgStyle))
+ARG_STYLES: frozenset[str] = frozenset({"msvc", "posix", "pipeline", "dos", "borland", "watcom"})
 
 
 def arg_style_from_str(value: object) -> ArgStyle:
@@ -57,7 +58,9 @@ def arg_style_from_str(value: object) -> ArgStyle:
 #: stored — consumers switch on the exact string.
 ToolchainRuntime = Literal["native", "wine", "wibo", "zine", "dosbox", "dosemu2", "daze"]
 
-TOOLCHAIN_RUNTIMES: frozenset[str] = frozenset(get_args(ToolchainRuntime))
+TOOLCHAIN_RUNTIMES: frozenset[str] = frozenset(
+    {"native", "wine", "wibo", "zine", "dosbox", "dosemu2", "daze"}
+)
 
 
 def toolchain_runtime_from_str(value: object) -> ToolchainRuntime:
@@ -81,7 +84,7 @@ def toolchain_runtime_from_str(value: object) -> ToolchainRuntime:
 #: plain tar.
 SourceLayout = Literal["tar", "tar-strip1", "7z-strip1"]
 
-SOURCE_LAYOUTS_KNOWN: frozenset[str] = frozenset(get_args(SourceLayout))
+SOURCE_LAYOUTS_KNOWN: frozenset[str] = frozenset({"tar", "tar-strip1", "7z-strip1"})
 
 
 def source_layout_from_str(value: object) -> SourceLayout:
@@ -112,9 +115,13 @@ class ToolchainSpec:
         TOML) funnels here, so consumers may switch on exact strings; typos
         would otherwise silently select MSVC flag axes, the MSVC ``/Fo``
         branch, or skip the PE-runner override and KVM/wine gates."""
-        object.__setattr__(self, "runtime", toolchain_runtime_from_str(self.runtime))
-        object.__setattr__(self, "flags_style", flags_style_from_str(self.flags_style))
-        if self.arg_style is not None:
+        if type(self.runtime) is not str or self.runtime not in TOOLCHAIN_RUNTIMES:
+            object.__setattr__(self, "runtime", toolchain_runtime_from_str(self.runtime))
+        if type(self.flags_style) is not str or self.flags_style not in _FLAGS_STYLES:
+            object.__setattr__(self, "flags_style", flags_style_from_str(self.flags_style))
+        if self.arg_style is not None and (
+            type(self.arg_style) is not str or self.arg_style not in ARG_STYLES
+        ):
             object.__setattr__(self, "arg_style", arg_style_from_str(self.arg_style))
         # ``bits`` is exact-matched (== 16 for the NE loop, in (None, 32) for
         # unshare); a typo like 61 read as 32-bit in init's arch derivation.
@@ -192,7 +199,8 @@ class ToolchainSource:
         """Reject an unknown ``layout`` at construction.
 
         The extractor treats unknown values as plain tar, so typos must fail here."""
-        object.__setattr__(self, "layout", source_layout_from_str(self.layout))
+        if type(self.layout) is not str or self.layout not in SOURCE_LAYOUTS_KNOWN:
+            object.__setattr__(self, "layout", source_layout_from_str(self.layout))
 
     commit: str = ""  # GitHub default-branch commit sha the pin was taken from
     # (codeload URLs); `rebrew toolchain check-updates` compares the live branch

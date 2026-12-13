@@ -296,8 +296,14 @@ def _specs(
     return {row[0]: _posix(*row, **defaults) for row in rows}
 
 
+_TOOLCHAINS_REPO_INIT: Path = toolchains_repo()
+_TOOLCHAINS_REPO_EXISTS: bool = _TOOLCHAINS_REPO_INIT.is_dir()
+
+
 def _vendored(rel: str) -> Path | None:
-    p = toolchains_repo() / rel
+    if not _TOOLCHAINS_REPO_EXISTS:
+        return None
+    p = _TOOLCHAINS_REPO_INIT / rel
     return p if p.exists() else None
 
 

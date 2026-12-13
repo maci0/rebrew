@@ -2963,6 +2963,152 @@ def _fast_driver_error_exit(msg: str) -> bool:
     sys.exit(2)
 
 
+#: Built-in non-withdrawn 32-bit MSVC wine profiles: ``name -> (image, tool_root)``.
+#: Lets ``_fast_build_driver`` handle the hot ``unshare`` + ``wibo``/``zine``
+#: CMake/Ninja path without importing ``rebrew.compiler.toolchain`` /
+#: ``toolchain_data`` / ``toolchain_spec`` (~30 ms). Falls back whenever an
+#: overlay exists or ``rebrew.compiler.toolchain`` is already loaded.
+_FAST_MSVC_WIN32_PROFILES: dict[str, tuple[str, str]] = {
+    "msvc-10.0": ("rebrew/msvc:10.0-win32", "/opt/msvc10.0/VC/bin"),
+    "msvc-10.0-sp1": ("rebrew/msvc:10.0-sp1-win32", "/opt/msvc10.0-sp1/VC/bin"),
+    "msvc-11.0": ("rebrew/msvc:11.0-win32", "/opt/msvc11.0/VC/bin"),
+    "msvc-12.0-u4": ("rebrew/msvc:12.0-u4-win32", "/opt/msvc12.0-u4/msvc12/bin"),
+    "msvc-2.0": ("rebrew/msvc:2.0-win32", "/opt/msvc2.0/bin"),
+    "msvc-4.0": ("rebrew/msvc:4.0-win32", "/opt/msvc4.0/BIN"),
+    "msvc-4.1": ("rebrew/msvc:4.1-win32", "/opt/msvc4.1/bin"),
+    "msvc-4.2": ("rebrew/msvc:4.2-win32", "/opt/msvc4.2/bin"),
+    "msvc-5.0": ("rebrew/msvc:5.0-win32", "/opt/msvc5.0/bin"),
+    "msvc-5.0-sp1": ("rebrew/msvc:5.0-sp1-win32", "/opt/msvc5.0-sp1/bin"),
+    "msvc-5.0-sp2": ("rebrew/msvc:5.0-sp2-win32", "/opt/msvc5.0-sp2/bin"),
+    "msvc-5.0-sp3": ("rebrew/msvc:5.0-sp3-win32", "/opt/msvc5.0-sp3/bin"),
+    "msvc-6.0": ("rebrew/msvc:6.0-win32", "/opt/msvc6.0/VC98/Bin"),
+    "msvc-6.0-sp1": ("rebrew/msvc:6.0-sp1-win32", "/opt/msvc6.0-sp1/VC98/bin"),
+    "msvc-6.0-sp2": ("rebrew/msvc:6.0-sp2-win32", "/opt/msvc6.0-sp2/VC98/bin"),
+    "msvc-6.0-sp3": ("rebrew/msvc:6.0-sp3-win32", "/opt/msvc6.0-sp3/VC98/Bin"),
+    "msvc-6.0-sp4": ("rebrew/msvc:6.0-sp4-win32", "/opt/msvc6.0-sp4/VC98/bin"),
+    "msvc-6.0-sp5": ("rebrew/msvc:6.0-sp5-win32", "/opt/msvc6.0-sp5/VC98/Bin"),
+    "msvc-6.0-sp5-crt": ("rebrew/msvc:6.0-sp5-crt-win32", "/opt/msvc6.0-sp5-crt/VC98/Bin"),
+    "msvc-6.0-sp5-pp": ("rebrew/msvc:6.0-sp5-pp-win32", "/opt/msvc6.0-sp5-pp/VC98/Bin"),
+    "msvc-6.0-sp6": ("rebrew/msvc:6.0-sp6-win32", "/opt/msvc6.0-sp6/VC98/Bin"),
+    "msvc-6.0-win9x": ("rebrew/msvc:6.0-win9x-win32", "/opt/msvc6.0-win9x/Bin"),
+    "msvc-7.0": ("rebrew/msvc:7.0-win32", "/opt/msvc7.0/Vc7/bin"),
+    "msvc-7.0-rtm": ("rebrew/msvc:7.0-rtm-win32", "/opt/msvc7.0-rtm/Vc7/bin"),
+    "msvc-7.0-sp1": ("rebrew/msvc:7.0-sp1-win32", "/opt/msvc7.0-sp1/Vc7/bin"),
+    "msvc-7.1": ("rebrew/msvc:7.1-win32", "/opt/msvc7.1/Vc7/bin"),
+    "msvc-7.1-sp1": ("rebrew/msvc:7.1-sp1-win32", "/opt/msvc7.1-sp1/Vc7/bin"),
+    "msvc-8.0": ("rebrew/msvc:8.0-win32", "/opt/msvc8.0/VC/bin"),
+    "msvc-8.0-portable": ("rebrew/msvc:8.0-portable-win32", "/opt/msvc8.0-portable/bin"),
+    "msvc-8.0-sp1": ("rebrew/msvc:8.0-sp1-win32", "/opt/msvc8.0-sp1/VC/bin"),
+    "msvc-9.0": ("rebrew/msvc:9.0-win32", "/opt/msvc9.0/VC/bin"),
+}
+_HEX_LOWER = frozenset("0123456789abcdef")
+_FAST_NOT_RUN_CODES = frozenset({126, 127, 137, -9})
+
+
+def _is_sha256_image_id(text: str) -> bool:
+    """True when *text* is ``sha256:`` plus 64 lowercase hex digits."""
+    return len(text) == 71 and text.startswith("sha256:") and all(c in _HEX_LOWER for c in text[7:])
+
+
+def _fast_recorded_image_id(image: str) -> str:
+    """Stdlib-only twin of ``unshare.recorded_image_id`` (avoids ``msgspec``/``utils``)."""
+    import json
+    from pathlib import Path
+
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    root = base / "rebrew" / "experimental-unshare"
+    try:
+        tags_raw = (root / "image-tags.json").read_bytes()
+    except OSError:
+        return ""
+    try:
+        tags = json.loads(tags_raw)
+    except ValueError:
+        return ""
+    if not isinstance(tags, dict):
+        return ""
+    image_id = tags.get(image, "")
+    if not isinstance(image_id, str) or not _is_sha256_image_id(image_id):
+        return ""
+    directory = root / "images-v2" / image_id.removeprefix("sha256:")
+    try:
+        info = json.loads((directory / "image.json").read_bytes())
+    except OSError, ValueError:
+        return ""
+    if (
+        isinstance(info, dict)
+        and info.get("Id") == image_id
+        and image in (info.get("RepoTags") or [])
+        and (directory / "rootfs").is_dir()
+    ):
+        return image_id
+    return ""
+
+
+def _fast_unshare_image_id(image: str) -> str | None:
+    """Admit *image* without importing ``rebrew.utils`` or ``msgspec``.
+
+    Returns the admitted ``sha256:...`` id, ``""`` when no image can be
+    admitted, or ``None`` when the caller should fall back to
+    ``rebrew.compiler.toolchain.unshare_image_id`` (custom runtime, new tag
+    recording needed, or long session socket path).
+    """
+    address = os.environ.get("REBREW_UNSHARE_SESSIONS", "")
+    if address:
+        if len(address) < 100 and hasattr(sys.modules.get("socket") or object, "__name__"):
+            import json
+            import socket
+
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
+                    conn.settimeout(30.0)
+                    conn.connect(address)
+                    conn.send(json.dumps({"admit_image": image}).encode("utf-8"))
+                    answer = conn.recv(65536)
+                reply = json.loads(answer) if answer else {}
+                if isinstance(reply, dict):
+                    digest = reply.get("image_id")
+                    if isinstance(digest, str) and _is_sha256_image_id(digest):
+                        return digest
+            except OSError, TimeoutError, ValueError:
+                pass
+        else:
+            return None
+
+    rt_env = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
+    if rt_env not in ("", "docker", "podman"):
+        return None
+    runtime = rt_env or "docker"
+
+    import subprocess
+
+    digest = ""
+    try:
+        r = subprocess.run(
+            [runtime, "image", "inspect", "--format", "{{.Id}}", image],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
+        if r.returncode == 0:
+            candidate = r.stdout.strip()
+            if _is_sha256_image_id(candidate):
+                digest = candidate
+    except OSError, subprocess.TimeoutExpired:
+        digest = ""
+
+    recorded = _fast_recorded_image_id(image)
+    if not digest:
+        return recorded
+    if recorded != digest:
+        return None
+    return digest
+
+
 def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     """Zero-Typer fast path for ``rebrew build driver <cl|link|lib> -- <args>``.
 
@@ -3018,6 +3164,70 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
             else "msvc-6.0"
         )
 
+    # Hot wibo/zine unshare path: avoid importing rebrew.compiler.toolchain,
+    # toolchain_data, toolchain_spec, rebrew.utils, and msgspec when resolving
+    # built-in MSVC win32 profiles without overlays.
+    runner_raw = os.environ.get("REBREW_RUNNER", "").strip().lower().removesuffix(".exe")
+    if (
+        runner_raw in ("wibo", "zine")
+        and name in _FAST_MSVC_WIN32_PROFILES
+        and not os.environ.get("REBREW_TOOLCHAIN_OVERLAY_DIR")
+        and not (root_path / "rebrew-toolchains.toml").exists()
+        and "rebrew.compiler.toolchain" not in sys.modules
+    ):
+        image, tool_root = _FAST_MSVC_WIN32_PROFILES[name]
+        admitted = _fast_unshare_image_id(image)
+        if admitted == "":
+            return _fast_driver_error_exit(
+                "--experimental-unshare requires an admitted immutable image id"
+            )
+        if admitted is not None:
+            unshare_mod = _import_mod("rebrew.compiler.unshare")
+            tool = (PurePosixPath(tool_root) / "CL.EXE").as_posix()
+            root_posix = PurePosixPath(tool_root).parent
+            env = {
+                "INCLUDE": "Z:" + (root_posix / "Include").as_posix().replace("/", "\\"),
+                "LIB": "Z:" + (root_posix / "Lib").as_posix().replace("/", "\\"),
+                "LC_ALL": "C",
+                "TZ": "UTC0",
+                "ZERO_AR_DATE": "1",
+                "REBREW_RUNNER": runner_raw,
+            }
+            command = ["-c", 'exec "${REBREW_PE_RUNNER:-wibo}" "$@"', "sh", tool, *rewritten]
+            session: list[str] | None = (
+                ["/bin/true"]
+                if (os.environ.get(unshare_mod.SESSIONS_ENV) or unshare_mod.in_warm_session_scope())
+                else None
+            )
+            try:
+                root_path.mkdir(parents=True, exist_ok=True)
+                res = unshare_mod.run_unshare(
+                    admitted,
+                    command,
+                    entrypoint="/bin/sh",
+                    workdir=root_path,
+                    mounts=[],
+                    env=env,
+                    timeout=3600,
+                    project_cwd=cwd_path,
+                    session=session,
+                )
+            except (unshare_mod.UnshareError, OSError) as exc:
+                return _fast_driver_error_exit(str(exc))
+            except Exception:
+                return False
+            if res.returncode in _FAST_NOT_RUN_CODES:
+                line = next(
+                    (t.strip() for t in res.stderr.splitlines() if t.strip()),
+                    "no output",
+                )
+                return _fast_driver_error_exit(
+                    f"unshare did not run the compiler (exit {res.returncode}): {line[:300]}"
+                )
+            sys.stdout.write((res.stdout + res.stderr).replace("\r", ""))
+            sys.stdout.flush()
+            sys.exit(int(res.returncode))
+
     tc_mod = _import_mod("rebrew.compiler.toolchain")
     spec = tc_mod.TOOLCHAINS.get(name)
     if (
@@ -3038,7 +3248,7 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     if wine:
         entrypoint = "/usr/bin/wine"
         base_cmd = [tool]
-        session: list[str] | None = ["/usr/bin/wineserver", "-p"]
+        session = ["/usr/bin/wineserver", "-p"]
     else:
         entrypoint = "/bin/sh"
         base_cmd = ["-c", 'exec "${REBREW_PE_RUNNER:-wibo}" "$@"', "sh", tool]
