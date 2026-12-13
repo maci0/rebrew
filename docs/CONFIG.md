@@ -877,6 +877,22 @@ rebrew receives.
   export left behind by a moved checkout does not fail every decompile.  A
   set-but-unusable value is also reported by `cfg effective` under
   `env_errors`, like every other path knob.
+- `COLUMNS`: terminal width in characters (1 to 10000). `rebrew cfg effective`
+  reports a value Rich cannot render. Blank is valid; Rich auto-detects.
+- `FORCE_COLOR`: force color output. Accepted spellings are `0`, `1`, `2`,
+  `3`, `true`, `false`, `yes`, `no`, `on`, and `off` (any case).
+  `rebrew cfg effective` reports any other non-empty spelling, which Rich
+  and Typer would read as force-on. Blank is valid.
+- `NO_COLOR`: presence disables color, whatever the value. `rebrew cfg
+  effective` reports an explicit off spelling (`0`, `false`, `no`, `off`)
+  so a value meant to keep color does not silently disable it. Blank is
+  valid and still counts as present.
+- `SOURCE_DATE_EPOCH`: reproducible-build clock in decimal UTC seconds
+  (0 to 253402300799). `rebrew cfg effective` reports a value outside that
+  range or not in decimal.
+- `RELUMEA_DISPATCH_PROGRESS_FD`: open file descriptor the Relumea dispatch
+  host uses for progress replies. `rebrew cfg effective` reports a value
+  that does not name an open descriptor.
 
 ## Validation
 

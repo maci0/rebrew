@@ -11,7 +11,7 @@ unbounded digit strings, and any accepted ``parse_extern_decl`` result
 must be paste-safe: its type/params carry no ``;``/``{}``/``#`` that
 would escape the declarator.
 
-Same harness body and invariants as ``tests/test_property_gen_stubs.py``
+Same harness body and invariants as ``tests/test_fuzz_gen_stubs.py``
 (Hypothesis drives it in CI; this file is the coverage-guided libFuzzer
 entry point for local/OSSFuzz runs).  Pair assertion across the
 persistence boundary: the same bytes staged as a library CSV must yield

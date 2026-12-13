@@ -33,7 +33,7 @@ build/coverage`); the full gates run in CI.
 |--------------|-----|-----------|------------|
 | **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; `make setup`/`build`/`sbom`/`add-dep` fail when the uv version differs from the pin (older or newer); pass `UV_VERSION=<installed>` to use another uv explicitly |
 | **Python 3.15+** | `.python-version` | Python commands | uv can install the pinned interpreter online. Offline tool targets require it locally. |
-| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` (override: `RESEMBL_DIR=<path>` links it to `../resembl`, since `pyproject.toml` pins that path) | `RESEMBL_REF` (tag `v8.0.1`, CI's `resembl-ref`) and `RESEMBL_SHA` | `make setup` (full sync `--all-extras --group similarity --group m2c`), `make types`, `make test`, `make coverage`, `make audit`, `make release-check` | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. In a linked git worktree whose default `../resembl` is empty, `make doctor` / `ensure-resembl` / `warn-resembl` name an existing primary-checkout sibling that already matches `RESEMBL_SHA` and print `make setup RESEMBL_DIR=<that-path>` so you reuse it instead of cloning a second copy. Day-to-day targets (`test-one`, `lint`, `format`, `gen-*`, `*-check`, `cli-contract`, `platforms`) run `--no-default-groups` and warn `SKIPPED-resembl` instead of failing; bare `uv run --frozen` and bare `uv sync --frozen` also work without the sibling (`[tool.uv] default-groups = []` in `pyproject.toml`, so no path-dep resolution); bare `uv run` without `--frozen`/`--no-sync` re-resolves the lock and fails on the missing sibling with `Distribution not found at: ../resembl` — run `make doctor` first, or add `--frozen`. Use `make setup` for the full gate (extras + similarity + m2c), which does need the sibling. |
+| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` (override: `RESEMBL_DIR=<path>` links it to `../resembl`, since `pyproject.toml` pins that path) | `RESEMBL_REF` (tag `v8.0.1`, CI's `resembl-ref`) and `RESEMBL_SHA` | `make setup` (full sync `--all-extras --group similarity --group m2c`), `make types`, `make test`, `make coverage`, `make audit`, `make release-check` | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. In a linked git worktree whose default `../resembl` is empty, `make doctor` / `ensure-resembl` / `warn-resembl` name an existing primary-checkout sibling that already matches `RESEMBL_SHA` and print `make setup RESEMBL_DIR=<that-path>` so you reuse it instead of cloning a second copy. Day-to-day targets (`test-one`, `lint`, `format`, `gen-*`, `*-check`, `cli-contract`, `platforms`) run `--no-default-groups` and warn `SKIPPED-resembl` instead of failing; bare `uv run --frozen` and bare `uv sync --frozen` also work without the sibling (`[tool.uv] default-groups = []` in `pyproject.toml`, so no path-dep resolution); bare `uv run` without `--frozen`/`--no-sync` re-resolves the lock and fails on the missing sibling with `Distribution not found at: ../resembl`. Run `make doctor` first, or add `--frozen`. Use `make setup` for the full gate (extras + similarity + m2c), which does need the sibling. |
 | **bash** | | `make clone-resembl`, `make setup`, `make smoke-wheel`, and `make biome` | fails, naming bash |
 | **git** | | `make clone-resembl`, `make build`, `make pr-check` (HEAD/`git archive`) | fails, naming git |
 | **curl** | | `make biome` (pinned binary download) | warns in `make doctor`/`make setup`; the installer fails naming curl |
@@ -107,8 +107,8 @@ not relocate it for `make` targets. On a host with an unwritable or absent
 `$HOME` (root-owned home, container, CI sandbox), point `XDG_DATA_HOME` at a
 writable directory first (sync the pinned interpreter there once with
 `make setup` under the same `XDG_DATA_HOME`), for example
-`XDG_DATA_HOME=$PWD/.uv-data make test-one T=tests/test_annotation_roundtrip.py`
-— otherwise every `uv` target dies with
+`XDG_DATA_HOME=$PWD/.uv-data make test-one T=tests/test_annotation_roundtrip.py`.
+Otherwise every `uv` target dies with
 `failed to create directory $HOME/.local/share/uv/python: Permission denied`
 after any `make doctor` soft-warnings. `make setup` and `make build` still
 use uv's default cache; set `XDG_CACHE_HOME` to a writable directory when
@@ -160,7 +160,7 @@ affected command, symbol, route, or format and describe the migration. Use
 `tools/public_surface.py --diff <tag>` to inspect changes to the Python API.
 Library consumers can pin a minor version to avoid breaking updates:
 `~=6.149.0` admits patches only (`6.149.x`), while `~=6.149` admits every
-6.x minor — pin the three-segment form to stay off a breaking minor.
+6.x minor. Pin the three-segment form to stay off a breaking minor.
 
 `src/rebrew/__init__.py` owns `__version__`. Keep it at the last release
 between releases. For a format change, also bump the relevant format version
