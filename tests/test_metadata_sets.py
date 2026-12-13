@@ -289,6 +289,30 @@ class TestDiff:
         assert added["va"] == 0x401060
 
 
+class TestJsonValueTime:
+    def test_a_naive_toml_datetime_reads_as_utc_in_json(self) -> None:
+        """A zone-less TOML datetime must not reach JSON bare.
+
+        Platform parsers read bare ISO text as local time, so a naive
+        ``2026-03-08T02:30:00`` (the spring-forward gap in US zones)
+        would name a different instant to every consumer than the UTC
+        reading this package applies to its own stamps. Aware values
+        keep their offset; a bare date or time names no instant and
+        stays bare (no zone shift onto the previous day).
+        """
+        from datetime import UTC, date, datetime, time, timedelta, timezone
+
+        from rebrew.metadata_sets import _json_value
+
+        naive = _json_value(datetime(2026, 3, 8, 2, 30))  # ruff: ignore[call-datetime-without-tzinfo] -- naive datetime is the input under test
+        assert naive == "2026-03-08T02:30:00+00:00"
+        aware = _json_value(datetime(2026, 1, 1, 7, 0, tzinfo=timezone(timedelta(hours=-5))))
+        assert _json_value(datetime(2026, 1, 1, 12, 0, tzinfo=UTC)) == "2026-01-01T12:00:00+00:00"
+        assert aware == "2026-01-01T07:00:00-05:00"
+        assert _json_value(date(2026, 3, 8)) == "2026-03-08"
+        assert _json_value(time(2, 30)) == "02:30:00"
+
+
 class TestCarryCrlf:
     def test_carry_preserves_the_target_project_line_endings(self, tmp_path: Path) -> None:
         """A CRLF target config must not collapse to LF in the carried project."""

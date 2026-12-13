@@ -248,12 +248,26 @@ def read_metadata_documents(root: Path) -> dict[str, dict[str, Any]]:
 
 
 def _json_value(value: Any) -> Any:
-    """A TOML value as JSON: dates and times as ISO 8601 text, non-finite floats as text."""
+    """A TOML value as JSON: dates and times as ISO 8601 text, non-finite floats as text.
+
+    A naive TOML local datetime is read as UTC, the rule this package
+    applies to every zone-less stamp it stores (:func:`rebrew.metadata
+    .document.stamp_now`): emitting it bare would let a JSON consumer's
+    platform parser (``datetime.fromisoformat``, JS ``Date.parse``) read
+    the same text as the host's local time, an instant hours away across
+    any non-UTC zone or DST transition. Aware values keep their offset;
+    a bare date or time carries no instant and stays bare, so no zone
+    conversion can shift it to the previous day.
+    """
     if isinstance(value, dict):
         return {key: _json_value(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_json_value(item) for item in value]
-    if isinstance(value, dt.datetime | dt.date | dt.time):
+    if isinstance(value, dt.datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            value = value.replace(tzinfo=dt.UTC)
+        return value.isoformat()
+    if isinstance(value, dt.date | dt.time):
         return value.isoformat()
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
