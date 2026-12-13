@@ -32,6 +32,7 @@ lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
 
 import typer
+lazy import lief
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -47,8 +48,10 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
 lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_imports, omf_symbols
-lazy from rebrew.utils import container_runtime, fold_ident
+lazy from rebrew.library.gen_flirt_pat import parse_coff_aliases
+lazy from rebrew.utils import container_runtime, fold_ident, try_parse_int
 
 # IMAGE_FILE_HEADER is 20 bytes; a short import header starts with Sig1=0, Sig2=0xFFFF.
 _IMPORT_SIGNATURE = b"\x00\x00\xff\xff"
@@ -126,8 +129,6 @@ def inspect_import(member: str, body: bytes) -> dict[str, Any]:
 
 
 def _section_row(index: int, section: Any) -> dict[str, Any]:
-    from rebrew.utils import try_parse_int
-
     chars = try_parse_int(section.characteristics) or 0
     align_bits = (chars >> _SCN_ALIGN_SHIFT) & _SCN_ALIGN_MASK
     size = try_parse_int(section.sizeof_raw_data)
@@ -144,12 +145,6 @@ def _section_row(index: int, section: Any) -> dict[str, Any]:
 
 def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
     """Describe a COFF object member: sections and external symbols."""
-    import lief
-
-    from rebrew.formats.coff import load_coff
-    from rebrew.library.gen_flirt_pat import parse_coff_aliases
-    from rebrew.utils import try_parse_int
-
     loaded = load_coff(body)
     if loaded is None:
         return {"member": member, "kind": "unparsed"}
@@ -264,9 +259,14 @@ def definitions_of(row: dict[str, Any], symbol: str) -> list[str]:
 
 
 def _member_selected(member: str, wanted: set[str]) -> bool:
-    return not wanted or bool(
-        {fold_ident(member), fold_ident(PureWindowsPath(member).name)} & wanted
-    )
+    if not wanted:
+        return True
+    if fold_ident(member) in wanted:
+        return True
+    if member.endswith(("/", "\\")):
+        return fold_ident(PureWindowsPath(member).name) in wanted
+    sep = max(member.rfind("\\"), member.rfind("/"))
+    return sep >= 0 and fold_ident(member[sep + 1 :]) in wanted
 
 
 def resolve_archive(library: str, target: str | None, *, json_mode: bool) -> Path:

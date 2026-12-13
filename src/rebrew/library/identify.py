@@ -415,19 +415,37 @@ _SIG_FILE_MODULES = {
 }
 
 
+def _build_prefix_dispatch() -> dict[str, tuple[tuple[tuple[str, ...], str], ...]]:
+    """Group prefix tables by first character, preserving module precedence."""
+    grouped: dict[str, dict[str, list[str]]] = {}
+    for prefixes, module in (
+        (_CRT_PREFIXES, "MSVCRT"),
+        (_ZLIB_PREFIXES, "ZLIB"),
+        (_LIBULTRA_PREFIXES, "LIBULTRA"),
+        (_PSYQ_PREFIXES, "PSYQ"),
+        (_DOLPHIN_PREFIXES, "DOLPHIN"),
+    ):
+        for prefix in prefixes:
+            grouped.setdefault(prefix[0], {}).setdefault(module, []).append(prefix)
+    return {
+        ch: tuple((tuple(items), module) for module, items in by_mod.items())
+        for ch, by_mod in grouped.items()
+    }
+
+
+_PREFIX_BY_FIRST_CHAR = _build_prefix_dispatch()
+
+
 def infer_module(name: str, default: str) -> str:
     """Best-effort module for a bare API name (FLIRT/import backends)."""
     bare = name.lstrip("_")
-    if bare.startswith(_CRT_PREFIXES):
-        return "MSVCRT"
-    if bare.startswith(_ZLIB_PREFIXES):
-        return "ZLIB"
-    if bare.startswith(_LIBULTRA_PREFIXES):
-        return "LIBULTRA"
-    if bare.startswith(_PSYQ_PREFIXES):
-        return "PSYQ"
-    if bare.startswith(_DOLPHIN_PREFIXES):
-        return "DOLPHIN"
+    if not bare:
+        return default
+    groups = _PREFIX_BY_FIRST_CHAR.get(bare[0])
+    if groups is not None:
+        for prefixes, module in groups:
+            if bare.startswith(prefixes):
+                return module
     return default
 
 
@@ -608,6 +626,7 @@ def _flirt_candidates(
 
     # Every module whose signature files declare a name: one, or the set of several.
     declared: dict[str, str | set[str]] = {}
+    declared_get = declared.get
     stride = arch_stride(getattr(info, "arch", ""))
     # Per region, each matched offset's hits (their start names), gathered batch by batch;
     # filtered once below, as one scan over every selected file filters them.
@@ -619,12 +638,19 @@ def _flirt_candidates(
             file_module = _module_from_sig_file(Path(key).name, default_module)
             for sig in file_sigs:
                 for entry in sig.names:
-                    label = entry[0] if isinstance(entry, tuple) else str(entry)
-                    known = declared.setdefault(label, file_module)
-                    if isinstance(known, set):
-                        known.add(file_module)
+                    label = (
+                        entry[0]
+                        if type(entry) is tuple
+                        else (entry[0] if isinstance(entry, tuple) else str(entry))
+                    )
+                    known = declared_get(label)
+                    if known is None:
+                        declared[label] = file_module
                     elif known != file_module:
-                        declared[label] = {known, file_module}
+                        if isinstance(known, set):
+                            known.add(file_module)
+                        else:
+                            declared[label] = {known, file_module}
             if file_sigs:
                 files.append((key, file_sigs))
         matcher = compiled(files) if files else None
@@ -640,13 +666,11 @@ def _flirt_candidates(
         for m in matches:
             # ``?`` (unknown) names sort last, so fall back to the first listed.
             first = m["name"] or m["names"][0]
-            known = source_module or declared.get(first, default_module)
-            libraries = sorted(
-                {
-                    infer_module(first, module)
-                    for module in ([known] if isinstance(known, str) else known)
-                }
-            )
+            known = source_module or declared_get(first, default_module)
+            if isinstance(known, str):
+                libraries = [infer_module(first, known)]
+            else:
+                libraries = sorted({infer_module(first, module) for module in known})
             out.append(
                 LibCandidate(
                     va=m["va"],
@@ -899,10 +923,18 @@ def prepare_library_header(header: Path) -> None:
 
 
 def _library_candidate_row(
-    cfg: Any, header: Path, cand: LibCandidate, source: str
+    cfg: Any,
+    header: Path,
+    cand: LibCandidate,
+    source: str,
+    *,
+    header_file: str | None = None,
 ) -> dict[str, Any]:
     """Build one LIBRARY row. The header file is the row's ``file``."""
-    from rebrew.metadata.functions import identity_file
+    if header_file is None:
+        from rebrew.metadata.functions import identity_file
+
+        header_file = identity_file(header, cfg.metadata_dir)
 
     # The module and the name are raw target-binary text. pe_name_token drops
     # a newline so neither can break out of a later comment or a TOML string.
@@ -911,7 +943,7 @@ def _library_candidate_row(
         "module": pe_name_token(cand.module),
         "va": cand.va,
         "identity": {
-            "file": identity_file(header, cfg.metadata_dir),
+            "file": header_file,
             "kind": "LIBRARY",
             # ``hook@@12`` is ``hook`` and ``__foo`` is ``_foo``.
             "name": c_name_from_symbol(token),
@@ -933,6 +965,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
     auto-writes). Returns the count.
     """
     from rebrew.library.crt_match import SOURCE_AUTO_WRITE_MIN_CONFIDENCE
+    from rebrew.metadata.functions import identity_file
 
     written = 0
     by_module: dict[str, list[LibCandidate]] = {}
@@ -941,6 +974,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
             continue
         by_module.setdefault(cand.module, []).append(cand)
 
+    metadata_dir = cfg.metadata_dir
     rows: list[dict[str, Any]] = []
     for module, cands in sorted(by_module.items()):
         # The module comes from the target's import table (or a .pat stem), so
@@ -949,6 +983,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
         # the same file for one module.
         header = cfg.reversed_dir / library_header_name(module)
         prepare_library_header(header)
+        header_file = identity_file(header, metadata_dir)
         for cand in cands:
             source = ""
             # Finite guard like source_auto_writable: ``inf >= 0.85`` is
@@ -970,7 +1005,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
                 and "\r" not in cand.source_ref
             ):
                 source = cand.source_ref
-            rows.append(_library_candidate_row(cfg, header, cand, source))
+            rows.append(_library_candidate_row(cfg, header, cand, source, header_file=header_file))
             existing.add(cand.va)
             written += 1
     if rows:

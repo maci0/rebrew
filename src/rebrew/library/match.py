@@ -53,6 +53,7 @@ lazy import math
 lazy import re
 lazy import subprocess
 lazy import uuid
+lazy from operator import itemgetter
 lazy from typing import TYPE_CHECKING, Any
 
 import typer
@@ -214,6 +215,16 @@ app = typer.Typer(
 )
 
 
+_OMF_SLOT_WIDTHS: dict[str, int] = {
+    "far16": 4,
+    "far32": 6,
+    "disp16": 2,
+    "disp32": 4,
+    "rel16": 2,
+    "rel32": 4,
+}
+
+
 def index_library(path: Path) -> Index:
     """Index every code symbol in *path* by name -> [(object, body, relocs)]."""
     index: Index = {}
@@ -238,18 +249,7 @@ def index_library(path: Path) -> Index:
                         masked = {
                             byte
                             for offset, kind in slots.items()
-                            for byte in range(
-                                offset,
-                                offset
-                                + {
-                                    "far16": 4,
-                                    "far32": 6,
-                                    "disp16": 2,
-                                    "disp32": 4,
-                                    "rel16": 2,
-                                    "rel32": 4,
-                                }[kind],
-                            )
+                            for byte in range(offset, offset + _OMF_SLOT_WIDTHS[kind])
                         }
                         index.setdefault(symbol, []).append((owner, code, masked))
                 continue
@@ -311,15 +311,52 @@ def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
     return data[prev:n] == body[prev:n]
 
 
-def _equal_under_runs(data: bytes, body: bytes, runs: list[int]) -> bool:
-    """_equal_under_mask against pre-sorted in-window *runs*."""
-    n = min(len(data), len(body))
+def _build_unmasked_intervals(
+    body_len: int, relocs: set[int]
+) -> tuple[tuple[tuple[int, int], ...], int, int]:
+    """Return ``(intervals, max_reloc, in_body_masked)`` for *relocs* over ``[0, body_len)``.
+
+    Coalesces contiguous masked byte offsets (such as 4-byte REL32 slots) into
+    unmasked ``(start, end)`` slices so matching does one C comparison per
+    unmasked span instead of walking every masked byte.
+    """
+    if not relocs:
+        return (), -1, 0
+    max_reloc = max(relocs)
+    in_body = sorted(i for i in relocs if 0 <= i < body_len)
+    if not in_body:
+        return ((0, body_len),), max_reloc, 0
+    intervals: list[tuple[int, int]] = []
     prev = 0
-    for off in runs:
-        if off > prev and data[prev:off] != body[prev:off]:
-            return False
+    for off in in_body:
+        if off > prev:
+            intervals.append((prev, off))
         prev = off + 1
-    return data[prev:n] == body[prev:n]
+    if prev < body_len:
+        intervals.append((prev, body_len))
+    return tuple(intervals), max_reloc, len(in_body)
+
+
+def _pad_start(body: bytes) -> int:
+    """Earliest offset after which *body* consists solely of 0x90/0xCC padding."""
+    i = len(body)
+    while i > 0 and body[i - 1] in (0x90, 0xCC):
+        i -= 1
+    return i
+
+
+def _equal_under_tail_intervals(
+    data: bytes, body: bytes, intervals: tuple[tuple[int, int], ...], n: int
+) -> bool:
+    """True when *data* and *body* match on ``intervals[1:]`` clipped to ``[0, n)``."""
+    for i in range(1, len(intervals)):
+        start, end = intervals[i]
+        if start >= n:
+            break
+        end = min(end, n)
+        if data[start:end] != body[start:end]:
+            return False
+    return True
 
 
 def _record_match(
@@ -330,12 +367,11 @@ def _record_match(
         matches.append(candidate)
 
 
-#: Bucketed view of an Index: entries grouped by first-byte signature.
-#: The matchers scanned every entry per probe (doctor probes once per
-#: span, so an N-function binary paid entries x spans); a probe now
-#: touches only bodies whose unmasked first two bytes can match.
+#: Bucketed view of an Index: entries grouped by first-byte signature, with
+#: precomputed unmasked intervals, reloc upper bound, padding start, and
+#: in-body masked count so probes avoid per-candidate sorting and slicing.
 #: Bodies with a reloc at 0 or 1 sit in the wildcard bucket.
-_Entry = tuple[int, str, str, bytes, set[int]]
+_Entry = tuple[int, str, str, bytes, set[int], int, int, tuple[tuple[int, int], ...], int]
 _Buckets = dict[tuple[int, int], list[_Entry]]
 
 
@@ -357,7 +393,7 @@ _LAST_BUCKETS_LOCK = Lock()
 def _bucket_index(index: Index) -> _Buckets:
     """Entries by (byte0, byte1); reloc-masked heads go to ``(-1, -1)``."""
     global _LAST_BUCKETS
-    total = sum(len(entries) for entries in index.values())
+    total = sum(map(len, index.values()))
     with _LAST_BUCKETS_LOCK:
         cached = _LAST_BUCKETS
         if cached is not None and cached[0] is index and cached[1] == total:
@@ -367,7 +403,20 @@ def _bucket_index(index: Index) -> _Buckets:
     for sym, entries in index.items():
         for obj, body, relocs in entries:
             key = (-1, -1) if len(body) < 2 or 0 in relocs or 1 in relocs else (body[0], body[1])
-            buckets.setdefault(key, []).append((seq, sym, obj, body, relocs))
+            intervals, max_reloc, in_body_masked = _build_unmasked_intervals(len(body), relocs)
+            buckets.setdefault(key, []).append(
+                (
+                    seq,
+                    sym,
+                    obj,
+                    body,
+                    relocs,
+                    max_reloc,
+                    _pad_start(body),
+                    intervals,
+                    in_body_masked,
+                )
+            )
             seq += 1
     with _LAST_BUCKETS_LOCK:
         # A peer may have published buckets for this same index and total
@@ -380,17 +429,27 @@ def _bucket_index(index: Index) -> _Buckets:
     return buckets
 
 
-def _bucket_candidates(buckets: _Buckets, d0: int, d1: int) -> list[_Entry]:
+def _bucket_candidates(buckets: _Buckets, d0: int, d1: int) -> list[_Entry] | tuple[_Entry, ...]:
     """Wildcard + exact-head entries, restored to index order by *seq*.
 
     Insertion order is the verdict order callers and tests observe, so
     the wildcard-first concatenation is re-sorted by the sequence stamped
-    at bucket build. The sort touches only candidates, not the index.
+    at bucket build. When the wildcard bucket is empty (the common case),
+    the already-ordered exact bucket is returned directly without copying.
     """
-    out = list(buckets.get((-1, -1), ()))
+    wild = buckets.get((-1, -1))
     if d0 >= 0 and d1 >= 0:
-        out.extend(buckets.get((d0, d1), ()))
-    elif d0 >= 0:
+        exact = buckets.get((d0, d1))
+        if not wild:
+            return exact if exact is not None else ()
+        if not exact:
+            return wild
+        out = list(wild)
+        out.extend(exact)
+        out.sort(key=itemgetter(0))
+        return out
+    out = list(wild) if wild else []
+    if d0 >= 0:
         for (b0, _b1), entries in buckets.items():
             if b0 == d0:
                 out.extend(entries)
@@ -402,32 +461,8 @@ def _bucket_candidates(buckets: _Buckets, d0: int, d1: int) -> list[_Entry]:
         for key, entries in buckets.items():
             if key != (-1, -1):
                 out.extend(entries)
-    out.sort(key=lambda entry: entry[0])
+    out.sort(key=itemgetter(0))
     return out
-
-
-def _masked_count(relocs: set[int], n: int, cache: dict[tuple[int, int], int]) -> int:
-    """In-window reloc count for *relocs* under *n*, memoized per probe.
-
-    Keyed by ``id(relocs)``: the index's sets are long-lived for the scan,
-    and the caller holds the index, so an id cannot be recycled mid-probe.
-    """
-    key = (id(relocs), n)
-    hit = cache.get(key)
-    if hit is None:
-        hit = sum(1 for i in relocs if 0 <= i < n)
-        cache[key] = hit
-    return hit
-
-
-def _runs_for(relocs: set[int], n: int, cache: dict[tuple[int, int], list[int]]) -> list[int]:
-    """Sorted in-window masks for *relocs*, memoized like the count."""
-    key = (id(relocs), n)
-    hit = cache.get(key)
-    if hit is None:
-        hit = sorted(i for i in relocs if 0 <= i < n)
-        cache[key] = hit
-    return hit
 
 
 def _matches_fixed(
@@ -486,9 +521,17 @@ def match_bytes(
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
     cut = _ratio_cut(min_fixed_fraction)
-    counts: dict[tuple[int, int], int] = {}
-    runs: dict[tuple[int, int], list[int]] = {}
-    for _seq, sym, obj_name, body, relocs in _bucket_candidates(_bucket_index(index), d0, d1):
+    for (
+        _seq,
+        sym,
+        obj_name,
+        body,
+        relocs,
+        max_reloc,
+        _pad,
+        intervals,
+        in_body_masked,
+    ) in _bucket_candidates(_bucket_index(index), d0, d1):
         if len(body) < n_data:
             continue
         if not relocs:
@@ -497,12 +540,19 @@ def match_bytes(
             if body.startswith(data):
                 _record_match(matches, seen, (sym, obj_name))
             continue
-        # Head bucket already guarantees the d0/d1 tests _matches_fixed
-        # repeats; the fixed-share gate and masked compare stay.
-        fixed_count = n_data - _masked_count(relocs, n_data, counts)
-        if not _meets_cut(fixed_count, n_data, cut):
+        # Reject on the first unmasked span before counting relocs or checking
+        # the fixed-share ratio: most candidates in a shared prologue bucket
+        # diverge within the first few bytes.
+        if intervals:
+            s0, e0 = intervals[0]
+            if s0 < n_data:
+                e0_c = min(e0, n_data)
+                if data[s0:e0_c] != body[s0:e0_c]:
+                    continue
+        masked = in_body_masked if max_reloc < n_data else sum(1 for i in relocs if 0 <= i < n_data)
+        if not _meets_cut(n_data - masked, n_data, cut):
             continue
-        if _equal_under_runs(data, body, _runs_for(relocs, n_data, runs)):
+        if _equal_under_tail_intervals(data, body, intervals, n_data):
             _record_match(matches, seen, (sym, obj_name))
     return matches
 
@@ -543,23 +593,36 @@ def match_complete_body(
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
     cut = _ratio_cut(min_fixed_fraction)
-    counts: dict[tuple[int, int], int] = {}
-    runs: dict[tuple[int, int], list[int]] = {}
-    for _seq, sym, obj, body, relocs in _bucket_candidates(_bucket_index(index), d0, d1):
+    for (
+        _seq,
+        sym,
+        obj,
+        body,
+        relocs,
+        max_reloc,
+        pad_start,
+        intervals,
+        in_body_masked,
+    ) in _bucket_candidates(_bucket_index(index), d0, d1):
         if not (n_data <= len(body) <= n_data + 15):
             continue
-        if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
+        if pad_start > n_data:
             continue
-        if relocs and any(i >= n_data for i in relocs):
+        if max_reloc >= n_data:
             continue
         if not relocs:
             if body.startswith(data):
                 _record_match(matches, seen, (sym, obj))
             continue
-        fixed_count = n_data - _masked_count(relocs, n_data, counts)
-        if not _meets_cut(fixed_count, n_data, cut):
+        if intervals:
+            s0, e0 = intervals[0]
+            if s0 < n_data:
+                e0_c = min(e0, n_data)
+                if data[s0:e0_c] != body[s0:e0_c]:
+                    continue
+        if not _meets_cut(n_data - in_body_masked, n_data, cut):
             continue
-        if _equal_under_runs(data, body, _runs_for(relocs, n_data, runs)):
+        if _equal_under_tail_intervals(data, body, intervals, n_data):
             _record_match(matches, seen, (sym, obj))
     return matches
 
@@ -594,20 +657,28 @@ def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
     cut = _ratio_cut(MIN_FIXED_FRACTION)
-    counts: dict[tuple[int, int], int] = {}
-    runs: dict[tuple[int, int], list[int]] = {}
-    for _seq, sym, obj_name, body, relocs in _bucket_candidates(_bucket_index(index), d0, d1):
+    for (
+        _seq,
+        sym,
+        obj_name,
+        body,
+        relocs,
+        _max_reloc,
+        _pad_start,
+        intervals,
+        in_body_masked,
+    ) in _bucket_candidates(_bucket_index(index), d0, d1):
         n = len(body)
         if n < MIN_BYTES or n > n_data or n < best_size:
             continue
         if relocs:
-            # Same exact-zero skip as _matches_fixed: the fixed share
-            # reads only *relocs* and ``n``, so it decides before the
-            # per-byte walk rather than after it.
-            fixed = n - _masked_count(relocs, n, counts)
-            if not _meets_cut(fixed, n, cut):
+            if intervals:
+                s0, e0 = intervals[0]
+                if data[s0:e0] != body[s0:e0]:
+                    continue
+            if not _meets_cut(n - in_body_masked, n, cut):
                 continue
-            matched = _equal_under_runs(data, body, _runs_for(relocs, n, runs))
+            matched = _equal_under_tail_intervals(data, body, intervals, n)
         else:
             matched = data.startswith(body)
         if matched:
@@ -686,6 +757,7 @@ def resolve_native_callees(
     # call sites each with multiple eligible callees.
     binary_info = load_binary(binary)
     cut = _ratio_cut(MIN_FIXED_FRACTION)
+    eligible_by_callee: dict[str, list[tuple[str, bytes, set[int]]]] = {}
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
@@ -728,17 +800,20 @@ def resolve_native_callees(
                     "va": hex(destination),
                     "status": "unresolved",
                 }
-                eligible = [
-                    (obj, code, masks)
-                    for obj, code, masks in index.get(callee, [])
-                    if len(code) >= MIN_BYTES
-                    and " -> " not in obj
-                    and _meets_cut(
-                        len(code) - sum(1 for i in masks if 0 <= i < len(code)),
-                        len(code),
-                        cut,
-                    )
-                ]
+                eligible = eligible_by_callee.get(callee)
+                if eligible is None:
+                    eligible = [
+                        (obj, code, masks)
+                        for obj, code, masks in index.get(callee, [])
+                        if len(code) >= MIN_BYTES
+                        and " -> " not in obj
+                        and _meets_cut(
+                            len(code) - sum(1 for i in masks if 0 <= i < len(code)),
+                            len(code),
+                            cut,
+                        )
+                    ]
+                    eligible_by_callee[callee] = eligible
                 if eligible and destination != va and callee != symbol:
                     outcomes: list[bool | None] = []
                     # One native window covers every eligible length at
@@ -844,10 +919,34 @@ def _findings(
     found: list[dict[str, Any]] = []
     unchecked: list[dict[str, str]] = []
     sizes = native_sizes(cfg)
-    by_len: dict[int, list[tuple[str, str, bytes, set[int]]]] = {}
+    by_len: dict[
+        int,
+        list[
+            tuple[str, str, bytes, set[int], int, int, int, int, tuple[tuple[int, int], ...], int]
+        ],
+    ] = {}
     for sym, entries in index.items():
         for obj, body, relocs in entries:
-            by_len.setdefault(len(body), []).append((sym, obj, body, relocs))
+            blen = len(body)
+            if blen < MIN_BYTES:
+                continue
+            b0 = -1 if 0 in relocs else body[0]
+            b1 = -1 if 1 in relocs else body[1]
+            intervals, max_reloc, in_body_masked = _build_unmasked_intervals(blen, relocs)
+            by_len.setdefault(blen, []).append(
+                (
+                    sym,
+                    obj,
+                    body,
+                    relocs,
+                    b0,
+                    b1,
+                    max_reloc,
+                    _pad_start(body),
+                    intervals,
+                    in_body_masked,
+                )
+            )
     binary_info = None
     binary_error: Exception | None = None
     cut = _ratio_cut(MIN_FIXED_FRACTION)
@@ -891,16 +990,41 @@ def _findings(
         hit: list[tuple[str, str]] = []
         if n_data >= MIN_BYTES:
             seen_hits: set[tuple[str, str]] = set()
-            d0 = data[0] if n_data >= 1 else -1
-            d1 = data[1] if n_data >= 2 else -1
+            d0 = data[0]
+            d1 = data[1]
             for blen in range(n_data, n_data + 16):
                 bucket = by_len.get(blen)
                 if not bucket:
                     continue
-                for sym, obj, body, relocs in bucket:
-                    if _body_matches_complete(
-                        body, relocs, data, n_data, d0, d1, MIN_FIXED_FRACTION, cut
-                    ):
+                for (
+                    sym,
+                    obj,
+                    body,
+                    relocs,
+                    b0,
+                    b1,
+                    max_reloc,
+                    pad_start,
+                    intervals,
+                    in_body_masked,
+                ) in bucket:
+                    if (b0 >= 0 and b0 != d0) or (b1 >= 0 and b1 != d1):
+                        continue
+                    if pad_start > n_data or max_reloc >= n_data:
+                        continue
+                    if not relocs:
+                        if body.startswith(data):
+                            _record_match(hit, seen_hits, (sym, obj))
+                        continue
+                    if intervals:
+                        s0, e0 = intervals[0]
+                        if s0 < n_data:
+                            e0_c = min(e0, n_data)
+                            if data[s0:e0_c] != body[s0:e0_c]:
+                                continue
+                    if not _meets_cut(n_data - in_body_masked, n_data, cut):
+                        continue
+                    if _equal_under_tail_intervals(data, body, intervals, n_data):
                         _record_match(hit, seen_hits, (sym, obj))
         if hit:
             found.append(

@@ -19,6 +19,7 @@ from typing import Self, SupportsIndex, override
 lazy import math
 lazy import threading
 lazy import unicodedata
+lazy from collections.abc import Mapping
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -38,10 +39,24 @@ from rebrew.cli import (
     select_output_fields,
 )
 from rebrew.naming import normalize_name
+lazy from rebrew.c_syntax.parser import find_c_function_definitions
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
+lazy from rebrew.metadata.bindings import (
+    SourceBinding,
+    iter_source_bindings,
+)
+lazy from rebrew.metadata.bindings import (
+    read_source_bindings as read_source_bindings,
+)
 lazy from rebrew.source.discovery import fold_suffix, iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, preset_module_key
+lazy from rebrew.utils import (
+    TerminalTable,
+    floor_places,
+    fold_ident,
+    preset_module_key,
+    read_source_text,
+    try_parse_int,
+)
 
 log = logging.getLogger(__name__)
 
@@ -75,9 +90,12 @@ class CrtSourceEntry:
     module_upper: str = ""
 
     def __post_init__(self) -> None:
-        self.name_raw = fold_ident(self.name.strip())
-        self.name_norm = normalize_name(self.name)
-        self.module_upper = preset_module_key(self.module)
+        if not self.name_raw:
+            self.name_raw = fold_ident(self.name.strip())
+        if not self.name_norm:
+            self.name_norm = normalize_name(self.name)
+        if not self.module_upper:
+            self.module_upper = preset_module_key(self.module)
 
 
 @dataclass(slots=True)
@@ -325,6 +343,7 @@ def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
         return CrtIndex()
 
     entries: list[CrtSourceEntry] = []
+    module_upper = preset_module_key(module)
 
     for file_path in sorted(source_dir.rglob("*")):
         if not file_path.is_file():
@@ -337,25 +356,34 @@ def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
         rel_file = file_path.relative_to(source_dir).as_posix()
 
         try:
-            from rebrew.utils import read_source_text
-
             text = read_source_text(file_path)[0]
         except OSError:
             continue
 
         if suffix in {".c", ".cpp"}:
-            from rebrew.c_syntax.parser import find_c_function_definitions
-
             for func_name, func_line in find_c_function_definitions(text):
                 entries.append(
                     CrtSourceEntry(
-                        name=func_name, file=rel_file, line=func_line, is_asm=False, module=module
+                        name=func_name,
+                        file=rel_file,
+                        line=func_line,
+                        is_asm=False,
+                        module=module,
+                        module_upper=module_upper,
                     )
                 )
 
             stem_name = fold_ident(file_path.stem)
             entries.append(
-                CrtSourceEntry(name=stem_name, file=rel_file, line=0, is_asm=False, module=module)
+                CrtSourceEntry(
+                    name=stem_name,
+                    file=rel_file,
+                    line=0,
+                    is_asm=False,
+                    module=module,
+                    name_raw=stem_name,
+                    module_upper=module_upper,
+                )
             )
         else:
             # PROC matches are monotonic, so count newlines from the previous
@@ -367,7 +395,12 @@ def build_crt_index(source_dir: Path, module: str) -> CrtIndex:
                 last_pos = match.start()
                 entries.append(
                     CrtSourceEntry(
-                        name=match.group(1), file=rel_file, line=line, is_asm=True, module=module
+                        name=match.group(1),
+                        file=rel_file,
+                        line=line,
+                        is_asm=True,
+                        module=module,
+                        module_upper=module_upper,
                     )
                 )
 
@@ -394,7 +427,7 @@ def match_function(
     """Match a single binary function name against a source index."""
     binary_raw = fold_ident(name.strip())
     binary_norm = normalize_name(name)
-    asm_only = is_asm_only(name)
+    asm_only = binary_norm in _ASM_FUNCTIONS_NORMALIZED
     module_upper = preset_module_key(module)
 
     matches: list[CrtMatch] = []
@@ -440,7 +473,9 @@ def match_function(
         else:
             _add(source_entry, 0.85, "filename-based source match")
 
-    return sorted(matches, key=lambda item: (item.confidence, item.source.line), reverse=True)
+    if len(matches) > 1:
+        matches.sort(key=lambda item: (item.confidence, item.source.line), reverse=True)
+    return matches
 
 
 def collect_library_annotations(cfg: ProjectConfig) -> list[tuple[Path, SourceBinding]]:
@@ -455,38 +490,35 @@ def collect_library_annotations(cfg: ProjectConfig) -> list[tuple[Path, SourceBi
     """
     annotations: list[tuple[Path, SourceBinding]] = []
     library_modules = {preset_module_key(m) for m in getattr(cfg, "library_modules", [])}
-    from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    # Read the store once per walk. Otherwise read_source_bindings repeats
-    # resolution and fingerprinting per source.
+    # Read the store once per walk and batch via iter_source_bindings so
+    # large trees do not re-index or re-fingerprint metadata per source.
     metadata_dir = getattr(cfg, "metadata_dir", None)
     function_entries = (
-        load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
-    )
-    data_entries = (
-        load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None
     )
     project_root = getattr(cfg, "root", None)
 
     # Library functions live in `library_*.h` headers as well as .c files;
     # iter_sources only globs cfg.source_ext, so iterate both over one walk.
     tree = scan_files(cfg.reversed_dir)
-    for source_path in iter_sources(cfg.reversed_dir, cfg, scanned=tree) + iter_library_headers(
+    sources = iter_sources(cfg.reversed_dir, cfg, scanned=tree) + iter_library_headers(
         cfg.reversed_dir, cfg, scanned=tree
+    )
+    for source_path, bindings in iter_source_bindings(
+        sources,
+        target=None,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+        include_evidence=False,
     ):
-        for ann in read_source_bindings(
-            source_path,
-            target_name=None,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-            data_entries=data_entries,
-        ):
-            module_key = preset_module_key(ann.module or "")
+        for ann in bindings:
             if ann.kind not in ("FUNCTION", "LIBRARY"):
                 continue
-            if ann.kind != "LIBRARY" and module_key not in library_modules:
+            if ann.kind != "LIBRARY" and preset_module_key(ann.module or "") not in library_modules:
                 continue
             annotations.append((source_path, ann))
 
@@ -508,7 +540,26 @@ def _build_indexes(cfg: ProjectConfig) -> dict[str, list[CrtSourceEntry]]:
     return indexes
 
 
-def _canonical_size(cfg: ProjectConfig, va: int) -> int:
+def _load_canonical_size_inventory(cfg: ProjectConfig) -> Mapping[int, Any]:
+    """Load the discovery inventory once; log and return empty dict on failure."""
+    from rebrew.catalog import cached_function_by_va
+
+    try:
+        return cached_function_by_va(cfg)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        path = ""
+        reversed_dir = getattr(cfg, "reversed_dir", "") or ""
+        if reversed_dir:
+            from rebrew.config import inventory_path_for
+
+            path = str(inventory_path_for(reversed_dir, cfg))
+        log.warning("canonical size inventory unreadable (%s: %s); reporting size 0", path, exc)
+        return {}
+
+
+def _canonical_size(
+    cfg: ProjectConfig, va: int, *, inventory: Mapping[int, Any] | None = None
+) -> int:
     """Best-effort canonical size for *va* from the discovery inventory.
 
     LIBRARY-header annotations often lack a SIZE, so crt-match reported
@@ -517,46 +568,26 @@ def _canonical_size(cfg: ProjectConfig, va: int) -> int:
     rewrite (mtime, size, inode), so a replaced ``function_structure.json``
     is read again instead of serving the first snapshot.
     """
-    from rebrew.catalog import cached_function_by_va
-
-    path = ""
-    try:
-        entry = cached_function_by_va(cfg).get(va)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        # 0 is the caller's "size unknown", so a broken inventory read
-        # would read as a function whose extent is genuinely 0 rather
-        # than as the failed lookup it is.
-        reversed_dir = getattr(cfg, "reversed_dir", "") or ""
-        if reversed_dir:
-            from rebrew.config import inventory_path_for
-
-            path = str(inventory_path_for(reversed_dir, cfg))
-        log.warning("canonical size inventory unreadable (%s: %s); reporting size 0", path, exc)
-        return 0
+    table = _load_canonical_size_inventory(cfg) if inventory is None else inventory
+    entry = table.get(va)
     if entry is None:
         return 0
     # try_parse_int, not int(): int(12.9) truncates the reported extent,
     # int(inf) raises OverflowError.
-    from rebrew.utils import try_parse_int
-
     size = try_parse_int(entry["size"])
     return size if size is not None and size > 0 else 0
 
 
-def match_all(
+def _match_annotations(
     cfg: ProjectConfig,
-    indexes: dict[str, list[CrtSourceEntry]] | None = None,
+    annotations: list[tuple[Path, SourceBinding]],
+    indexes: dict[str, list[CrtSourceEntry]],
 ) -> list[CrtMatch]:
-    """Match all LIBRARY metadata entries against configured CRT source indices.
-
-    *indexes* reuses a caller-built map (``crt-match --all`` already built one
-    for the optional single-VA pass); omitting it builds the indexes once here.
-    """
-    if indexes is None:
-        indexes = _build_indexes(cfg)
     all_matches: list[CrtMatch] = []
+    inventory: Mapping[int, Any] | None = None
+    all_candidates = list(indexes.items())
 
-    for _, ann in collect_library_annotations(cfg):
+    for _, ann in annotations:
         module_key = preset_module_key(ann.module or "")
         # Prefer the annotated name: for LIBRARY headers the name is the
         # mangled hint (e.g. `// _free`) and the derived symbol double-
@@ -574,17 +605,34 @@ def match_all(
                 (ann.module or "", indexes[module_key])
             ]
         else:
-            candidates = list(indexes.items())
+            candidates = all_candidates
 
-        # Resolve the size once per annotation: with no owning index the
-        # fallback below tries every index, and each retry re-derived the
-        # same size (a stat plus fingerprint per call).
-        binary_size = ann.size or _canonical_size(cfg, ann.va)
+        # Resolve the size once per annotation, loading the inventory once per
+        # pass instead of re-stating function_structure.json per library row.
+        binary_size = ann.size
+        if not binary_size:
+            if inventory is None:
+                inventory = _load_canonical_size_inventory(cfg)
+            binary_size = _canonical_size(cfg, ann.va, inventory=inventory)
         for idx_module, index in candidates:
             matches = match_function(binary_name, binary_size, idx_module, index, va=ann.va)
             all_matches.extend(matches)
 
     return all_matches
+
+
+def match_all(
+    cfg: ProjectConfig,
+    indexes: dict[str, list[CrtSourceEntry]] | None = None,
+) -> list[CrtMatch]:
+    """Match all LIBRARY metadata entries against configured CRT source indices.
+
+    *indexes* reuses a caller-built map (``crt-match --all`` already built one
+    for the optional single-VA pass); omitting it builds the indexes once here.
+    """
+    if indexes is None:
+        indexes = _build_indexes(cfg)
+    return _match_annotations(cfg, collect_library_annotations(cfg), indexes)
 
 
 def _safe_confidence(confidence: float) -> float:
@@ -811,9 +859,8 @@ def main(
     if va is None and not all_funcs:
         error_exit("Provide a VA or use --all", json_mode=json_output)
 
-    annotation_map = {
-        ann.va: (source_path, ann) for source_path, ann in collect_library_annotations(cfg)
-    }
+    collected_annotations = collect_library_annotations(cfg)
+    annotation_map = {ann.va: (source_path, ann) for source_path, ann in collected_annotations}
 
     matches: list[CrtMatch] = []
     if va is not None:
@@ -846,7 +893,7 @@ def main(
             matches.extend(match_function(function_name, binary_size, idx_module, index, va=va_int))
 
     if all_funcs:
-        all_matches = match_all(cfg, indexes=indexes)
+        all_matches = _match_annotations(cfg, collected_annotations, indexes)
         seen_keys: set[tuple[int, str, float]] = {
             (m.va, m.source.file, m.confidence) for m in matches
         }

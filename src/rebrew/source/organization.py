@@ -23,8 +23,10 @@ lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
 lazy from rebrew.metadata.storage import input_exists, metadata_store_paths, snapshot_input
 lazy from rebrew.source.c_rename import ParsedSource, c_name_from_symbol
 lazy from rebrew.source.contracts import contract_contexts
-lazy from rebrew.source.discovery import fold_suffix, iter_sources, scan_files
-lazy from rebrew.source.selection import collect_target_sources
+lazy from rebrew.source.discovery import fold_suffix, iter_source_strs, scan_files
+lazy from rebrew.source.discovery import iter_sources as iter_sources
+lazy from rebrew.source.selection import collect_target_source_strs
+lazy from rebrew.source.selection import collect_target_sources as collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
     file_bytes_equal,
@@ -74,33 +76,34 @@ def review_organization(
         raise ValueError("organization destination must stay inside the project")
     inputs: dict[Path, bytes] = {path: path.read_bytes() for path in paths}
     absent_inputs: set[Path] = set()
+    source_rel: dict[Path, str] = {path: path.relative_to(root).as_posix() for path in paths}
+    candidates: set[Path] = set()
+    root_parent = resolved_path(cfgs[0].root).parent
+    for source in paths:
+        for parent in (source.parent, *source.parents):
+            if parent == root_parent:
+                break
+            candidates.add(parent / "rebrew-libraries.toml")
+    seen_meta_dirs: set[Path] = set()
     for cfg in cfgs:
+        candidates.add(cfg.root / "rebrew-project.toml")
         metadata_dir = cfg.metadata_dir
-        candidates = {
-            cfg.root / "rebrew-project.toml",
-            *(
-                metadata_dir / name
-                for name in (
-                    "rebrew-functions.toml",
-                    "rebrew-data.toml",
-                    "rebrew-types.toml",
-                )
-            ),
-        }
-        candidates.update(metadata_store_paths(metadata_dir))
-        root_parent = resolved_path(cfg.root).parent
-        for source in paths:
-            for parent in (source.parent, *source.parents):
-                if parent == root_parent:
-                    break
-                library = parent / "rebrew-libraries.toml"
-                candidates.add(library)
-        for candidate in candidates:
-            if input_exists(candidate):
-                if candidate not in inputs:
-                    inputs[candidate] = snapshot_input(candidate)
-            else:
-                absent_inputs.add(candidate)
+        if metadata_dir not in seen_meta_dirs:
+            seen_meta_dirs.add(metadata_dir)
+            for name in (
+                "rebrew-functions.toml",
+                "rebrew-data.toml",
+                "rebrew-types.toml",
+            ):
+                candidates.add(metadata_dir / name)
+            candidates.update(metadata_store_paths(metadata_dir))
+    for candidate in candidates:
+        if candidate in inputs or candidate in absent_inputs:
+            continue
+        if input_exists(candidate):
+            inputs[candidate] = snapshot_input(candidate)
+        else:
+            absent_inputs.add(candidate)
     definitions: dict[str, dict[str, Any]] = {}
     by_file: dict[Path, list[str]] = {}
     storage: list[dict[str, Any]] = []
@@ -114,8 +117,9 @@ def review_organization(
         text_bytes = text.encode("utf-8", errors="surrogateescape")
         seen: set[str] = set()
         ids = []
+        rel_prefix = "" if shared else f"{source_rel[path]}::"
         for name, start, end in spans:
-            identifier = name if shared else f"{path.relative_to(root).as_posix()}::{name}"
+            identifier = name if shared else f"{rel_prefix}{name}"
             if name in seen:
                 problems.append({"kind": "duplicate_definition", "file": str(path), "name": name})
             seen.add(name)
@@ -186,12 +190,14 @@ def review_organization(
     # error status and static definitions across targets instead of re-parsing
     # every header 3x per target.
     header_parse_cache: dict[str, tuple[bool, list[tuple[str, str, int]]]] = {}
-    paths_strs = {str(p) for p in paths}
-    paths_set = set(paths)
+    path_by_str: dict[str, Path] = {str(p): p for p in paths}
+    paths_strs = set(path_by_str)
     # One walk feeds every target's selection below (the shared tree is the
     # same for all cfgs sharing root/reversed_dir); per-target collect would
     # re-walk it N times.
     _scanned_by_dir: dict[str, Any] = {}
+    _discovered_by_key: dict[tuple[str, str, str], list[str]] = {}
+    _precomputed_hashes: dict[Path, str] = {}
 
     def _scanned_for(dir_path: Any) -> Any:
         key = str(dir_path)
@@ -207,11 +213,21 @@ def review_organization(
         _rev_scanned = _scanned_for(cfg.reversed_dir)
         _shared_dir = getattr(cfg, "shared_dir", None)
         _shared_scanned = _scanned_for(_shared_dir) if _shared_dir is not None else None
-        discovered = iter_sources(
-            cfg.reversed_dir, cfg, scanned=_rev_scanned, shared_scanned=_shared_scanned
+        disc_key = (
+            str(cfg.reversed_dir),
+            str(_shared_dir) if _shared_dir is not None else "",
+            str(getattr(cfg, "source_ext", ".c")),
         )
-        sources, _foreign = collect_target_sources(cfg, target, sources=discovered)
-        active = set(sources) & paths_set
+        discovered_strs = _discovered_by_key.get(disc_key)
+        if discovered_strs is None:
+            discovered_strs = iter_source_strs(
+                cfg.reversed_dir, cfg, scanned=_rev_scanned, shared_scanned=_shared_scanned
+            )
+            _discovered_by_key[disc_key] = discovered_strs
+        own_strs, _foreign_strs = collect_target_source_strs(
+            cfg, target, source_strs=discovered_strs
+        )
+        active = {path_by_str[s] for s in own_strs if s in path_by_str}
         participating = bool(active)
         compiled = {identifier for path in active for identifier in by_file[path]}
         leaks = sorted(all_ids - compiled) if participating else []
@@ -281,101 +297,99 @@ def review_organization(
                     )
         native_order = []
         flags: list[dict[str, Any]] = []
-        metadata_dir = cfg.metadata_dir
-        from rebrew.metadata.functions import load_metadata
-
-        # Read the store once per tree. Otherwise read_source_bindings repeats
-        # resolution and fingerprinting per source.
-        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
-        # Invert header->users once: per-source scans below were O(sources x headers).
-        includes_by_source: dict[Path, list[Path]] = {}
-        for header_path, users in contexts.items():
-            for user in users:
-                if user != header_path:
-                    includes_by_source.setdefault(user, []).append(header_path)
         ordered_active = sorted(active)
-        bindings_by_source = dict(
-            iter_source_bindings(
-                ordered_active,
-                target=target,
-                metadata_dir=metadata_dir,
-                project_root=cfg.root,
-                inventory_only=True,
-                function_entries=function_entries,
-                include_evidence=False,
-            )
-        )
-        from rebrew.compiler.overrides import batch_override_scope
+        if ordered_active:
+            from rebrew.compiler.overrides import batch_override_scope
+            from rebrew.metadata.functions import load_metadata
 
-        with batch_override_scope():
-            for source in ordered_active:
-                annotations = bindings_by_source.get(source, [])
-                settings = set()
-                bound_names = set()
-                # ``by_file`` holds lists; set() per annotation rebuilt the
-                # same set for every row of this source (O(anns x funcs)).
-                source_ids = set(by_file[source])
-                for ann in annotations:
-                    if ann.kind not in FUNCTION_KINDS:
-                        continue
-                    candidate_ids = {
-                        name if shared else f"{source.relative_to(root).as_posix()}::{name}"
-                        for name in {ann.name, c_name_from_symbol(ann.symbol)}
-                    } & source_ids
-                    identifier = next(iter(candidate_ids)) if len(candidate_ids) == 1 else ""
-                    if not identifier:
+            # Read the store once per tree. Otherwise read_source_bindings repeats
+            # resolution and fingerprinting per source.
+            function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+            # Invert header->users once: per-source scans below were O(sources x headers).
+            includes_by_source: dict[Path, list[Path]] = {}
+            for header_path, users in contexts.items():
+                for user in users:
+                    if user != header_path:
+                        includes_by_source.setdefault(user, []).append(header_path)
+            bindings_by_source = dict(
+                iter_source_bindings(
+                    ordered_active,
+                    target=target,
+                    metadata_dir=metadata_dir,
+                    project_root=cfg.root,
+                    inventory_only=True,
+                    function_entries=function_entries,
+                    include_evidence=False,
+                )
+            )
+            with batch_override_scope():
+                for source in ordered_active:
+                    annotations = bindings_by_source.get(source, [])
+                    settings = set()
+                    bound_names = set()
+                    # ``by_file`` holds lists; set() per annotation rebuilt the
+                    # same set for every row of this source (O(anns x funcs)).
+                    source_ids = set(by_file[source])
+                    src_rel_prefix = "" if shared else f"{source_rel[source]}::"
+                    for ann in annotations:
+                        if ann.kind not in FUNCTION_KINDS:
+                            continue
+                        candidate_ids = {
+                            name if shared else f"{src_rel_prefix}{name}"
+                            for name in {ann.name, c_name_from_symbol(ann.symbol)}
+                        } & source_ids
+                        identifier = next(iter(candidate_ids)) if len(candidate_ids) == 1 else ""
+                        if not identifier:
+                            unknown.append(
+                                {
+                                    "target": cfg.target_name,
+                                    "file": str(source),
+                                    "name": ann.name,
+                                    "reason": "binding has no bounded selected definition",
+                                }
+                            )
+                            continue
+                        bound_names.add(identifier)
+                        native_order.append((ann.va, identifier))
+                        definitions[identifier]["bindings"].append(
+                            {
+                                "target": cfg.target_name,
+                                "module": ann.module,
+                                "va": ann.va,
+                                "symbol": ann.symbol,
+                            }
+                        )
+                        settings.add(
+                            resolve_compile_overrides_cached(
+                                cfg,
+                                source.parent,
+                                ann.toolchain or None,
+                                ann.cflags or None,
+                                ann.module,
+                            )
+                        )
+                    for identifier in sorted(source_ids - bound_names):
                         unknown.append(
                             {
                                 "target": cfg.target_name,
-                                "file": str(source),
-                                "name": ann.name,
-                                "reason": "binding has no bounded selected definition",
+                                "definition": identifier,
+                                "reason": "definition has no native binding; retain original TU context",
                             }
                         )
-                        continue
-                    bound_names.add(identifier)
-                    native_order.append((ann.va, identifier))
-                    definitions[identifier]["bindings"].append(
+                    if not settings:
+                        settings.add(
+                            resolve_compile_overrides_cached(cfg, source.parent, None, None, target)
+                        )
+                    flags.append(
                         {
-                            "target": cfg.target_name,
-                            "module": ann.module,
-                            "va": ann.va,
-                            "symbol": ann.symbol,
+                            "source": str(source),
+                            "settings": [
+                                {"toolchain": toolchain, "cflags": cflags}
+                                for toolchain, cflags in sorted(settings, key=str)
+                            ],
+                            "includes": sorted(str(p) for p in includes_by_source.get(source, ())),
                         }
                     )
-                    settings.add(
-                        resolve_compile_overrides_cached(
-                            cfg,
-                            source.parent,
-                            ann.toolchain or None,
-                            ann.cflags or None,
-                            ann.module,
-                        )
-                    )
-                for identifier in sorted(source_ids - bound_names):
-                    unknown.append(
-                        {
-                            "target": cfg.target_name,
-                            "definition": identifier,
-                            "reason": "definition has no native binding; retain original TU context",
-                        }
-                    )
-                if not settings:
-                    settings.add(
-                        resolve_compile_overrides_cached(
-                            cfg, source.parent, None, None, target_module(cfg)
-                        )
-                    )
-                flags.append(
-                    {
-                        "source": str(source),
-                        "settings": [
-                            {"toolchain": toolchain, "cflags": cflags}
-                            for toolchain, cflags in sorted(settings, key=str)
-                        ],
-                        "includes": sorted(str(p) for p in includes_by_source.get(source, ())),
-                    }
-                )
         if (
             destination is not None
             and len(
@@ -405,15 +419,20 @@ def review_organization(
         if raw_link is not None and raw_link.is_file():
             if raw_link not in inputs:
                 inputs[raw_link] = raw_link.read_bytes()
+            raw_hash = _precomputed_hashes.get(raw_link)
+            if raw_hash is None:
+                raw_hash = _precomputed_hashes[raw_link] = hashlib.sha256(
+                    inputs[raw_link]
+                ).hexdigest()
             baseline.update(
                 available=True,
-                sha256=hashlib.sha256(inputs[raw_link]).hexdigest(),
+                sha256=raw_hash,
                 size=len(inputs[raw_link]),
             )
         targets.append(
             {
                 "target": cfg.target_name,
-                "active_inputs": [str(path) for path in sorted(active)],
+                "active_inputs": [str(path) for path in ordered_active],
                 "definition_order": ordered,
                 "contexts": flags,
                 "storage_providers": [item for item in storage if Path(item["source"]) in active],
@@ -441,7 +460,8 @@ def review_organization(
     ):
         raise ValueError("organization review inputs changed while reading")
     input_hashes = {
-        str(path): hashlib.sha256(raw).hexdigest() for path, raw in sorted(inputs.items())
+        str(path): _precomputed_hashes.get(path) or hashlib.sha256(raw).hexdigest()
+        for path, raw in sorted(inputs.items())
     }
     return {
         "input_digest": hashlib.sha256(

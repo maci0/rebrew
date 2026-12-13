@@ -1,6 +1,8 @@
 """Shared target participation for build providers and source-context audits."""
 
+import re
 lazy import os
+lazy import stat
 lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -20,6 +22,11 @@ lazy from rebrew.utils import preset_module_key, resolved_path
 
 _COMPILED_SUFFIXES = frozenset({".c", ".cpp", ".cc", ".cxx"})
 _COMPILED_KINDS = frozenset({"FUNCTION", "LIBRARY"})
+_CLEAN_REL_PATH_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$")
+_WIN_RESERVED_PART_RE = re.compile(
+    r"(?:^|/)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|/|$)",
+    re.IGNORECASE,
+)
 
 
 def _read(path: Path) -> str:
@@ -65,8 +72,9 @@ def collect_target_source_strs(
     discovered_existing: set[str] | frozenset[str] = (
         discovered_strs if sources is None else frozenset()
     )
+    is_posix = os.sep == "/"
     discovered_resolved = False
-    if sources is None and os.sep == "/":
+    if sources is None and is_posix:
         rev_path = Path(cfg.reversed_dir)
         shared_dir = getattr(cfg, "shared_dir", None)
         discovered_resolved = os.fspath(resolved_path(rev_path)) == os.fspath(rev_path) and (
@@ -81,36 +89,46 @@ def collect_target_source_strs(
     root_inside, _, root_base_text = base_facts[binder_root]
     meta_join_prefix = (
         (meta_base_text if meta_base_text.endswith("/") else f"{meta_base_text}/")
-        if discovered_resolved and meta_inside
+        if is_posix and meta_inside
         else ""
     )
     root_join_prefix = (
         (root_base_text if root_base_text.endswith("/") else f"{root_base_text}/")
-        if discovered_resolved and root_inside
+        if is_posix and root_inside
         else ""
     )
-    # Cache (is_library, stored) -> resolved_source_str and track only module keys
-    # per path: collect_target_sources only inspects module membership, so
-    # allocating tens of thousands of SourceBinding objects is pure overhead.
+    # Cache (is_library, stored) -> resolved_source_str and track only whether
+    # each path is bound to target_key (True) or only other modules (False):
+    # collect_target_sources never inspects the full module set, so avoiding
+    # per-file set allocations and SourceBinding objects saves most of the work.
+    target_key = preset_module_key(target_module_name)
     retired_candidates: dict[tuple[str, int], dict[str, object]] = {}
-    deferred_rows: list[tuple[tuple[str, int], str, str, str]] = []
+    deferred_rows: list[tuple[tuple[str, int], bool, str, str]] = []
     compiled_kinds = _COMPILED_KINDS
     compiled_suffixes = _COMPILED_SUFFIXES
     resolved_cache: dict[tuple[bool, str], str] = {}
     resolved_cache_get = resolved_cache.get
-    compiled_modules: dict[str, set[str]] = {}
+    # source_str -> True if bound to target_key, False if bound only to other modules.
+    compiled_modules: dict[str, bool] = {}
     compiled_modules_get = compiled_modules.get
-    mod_key_cache: dict[str, str] = {}
-    mod_key_get = mod_key_cache.get
+    mod_is_target: dict[str, bool] = {}
+    mod_is_target_get = mod_is_target.get
+    real_parents_get = real_parents.get
+    lstat = os.lstat
+    realpath = os.path.realpath
+    is_reg = stat.S_ISREG
+    clean_path_match = _CLEAN_REL_PATH_RE.match
+    win_reserved_search = _WIN_RESERVED_PART_RE.search
 
-    def _index_compiled(kind: str, module: str, stored: str) -> None:
-        is_lib = kind == "LIBRARY"
+    def _resolve_compiled(is_lib: bool, stored: str) -> str:
         cache_key = (is_lib, stored)
         source_str = resolved_cache_get(cache_key)
-        if source_str is None:
-            join_prefix = root_join_prefix if is_lib else meta_join_prefix
+        if source_str is not None:
+            return source_str
+        join_prefix = root_join_prefix if is_lib else meta_join_prefix
+        if join_prefix:
             if (
-                join_prefix
+                discovered_resolved
                 and "\\" not in stored
                 and ".." not in stored
                 and not stored.startswith("/")
@@ -120,69 +138,115 @@ def collect_target_source_strs(
             ):
                 candidate_str = join_prefix + stored
                 if candidate_str in discovered_existing:
-                    source_str = candidate_str
-                    resolved_cache[cache_key] = source_str
-            if source_str is None:
-                source, _rel_filepath = resolve_compiled_source_location(
-                    stored,
-                    kind,
-                    root=binder_root,
-                    metadata_base=binder_meta_base,
-                    reversed_dir=binder_rev_dir,
-                    real_parents=real_parents,
-                    base_facts=base_facts,
-                )
-                source_str = os.fspath(source)
-                if source_str not in discovered_existing and not source.is_file():
-                    raise ValueError(f"compiled source is missing: {source}")
-                resolved_cache[cache_key] = source_str
-        mod_key = mod_key_get(module)
-        if mod_key is None:
-            mod_key = mod_key_cache[module] = preset_module_key(module)
-        mods = compiled_modules_get(source_str)
-        if mods is None:
-            compiled_modules[source_str] = {mod_key}
-        else:
-            mods.add(mod_key)
+                    resolved_cache[cache_key] = candidate_str
+                    return candidate_str
+            # Caller-supplied sources (e.g. contract_contexts) do not populate
+            # discovered_existing, so verify clean relative POSIX paths via a
+            # cached parent realpath check + single lstat instead of full
+            # validate_identity_file + Path.resolve() per file.
+            if (
+                clean_path_match(stored) is not None
+                and ".." not in stored
+                and "./" not in stored
+                and not stored.endswith(".")
+                and win_reserved_search(stored) is None
+            ):
+                candidate_str = join_prefix + stored
+                parent_dir = candidate_str.rsplit("/", 1)[0]
+                parent_real = real_parents_get(parent_dir)
+                if parent_real is None:
+                    parent_real = realpath(parent_dir) == parent_dir
+                    real_parents[parent_dir] = parent_real
+                if parent_real:
+                    try:
+                        st = lstat(candidate_str)
+                    except OSError:
+                        st = None
+                    if st is not None and is_reg(st.st_mode):
+                        resolved_cache[cache_key] = candidate_str
+                        return candidate_str
+        source, _rel_filepath = resolve_compiled_source_location(
+            stored,
+            "LIBRARY" if is_lib else "FUNCTION",
+            root=binder_root,
+            metadata_base=binder_meta_base,
+            reversed_dir=binder_rev_dir,
+            real_parents=real_parents,
+            base_facts=base_facts,
+        )
+        source_str = os.fspath(source)
+        if source_str not in discovered_existing and not source.is_file():
+            raise ValueError(f"compiled source is missing: {source}")
+        resolved_cache[cache_key] = source_str
+        return source_str
 
     for key, row in function_entries.items():
-        rget = row.get
-        kind = rget("kind")
+        kind = row.get("kind")
         if kind not in compiled_kinds:
             continue
-        stored = rget("file") or ""
+        stored = row.get("file") or ""
         if type(stored) is not str:
             stored = str(stored)
         if not stored.endswith(".c"):
-            dot = stored.rfind(".")
-            if dot < 0 or fold_suffix(stored[dot:]) not in compiled_suffixes:
+            if not stored or stored.endswith(".h"):
                 continue
-        bh = rget("binding_history")
+            dot = stored.rfind(".")
+            if dot < 0 or (
+                stored[dot:] not in compiled_suffixes
+                and fold_suffix(stored[dot:]) not in compiled_suffixes
+            ):
+                continue
+        is_lib = kind == "LIBRARY"
+        module = key[0]
+        bh = row.get("binding_history")
         if bh and (
             type(bh) is not list or (isinstance(bh[-1], dict) and bh[-1].get("action") == "retire")
         ):
             retired_candidates[key] = row
-            deferred_rows.append((key, kind, key[0], stored))
+            deferred_rows.append((key, is_lib, module, stored))
             continue
-        _index_compiled(kind, key[0], stored)
+        source_str = resolved_cache_get((is_lib, stored))
+        if source_str is None:
+            source_str = _resolve_compiled(is_lib, stored)
+        is_target = mod_is_target_get(module)
+        if is_target is None:
+            is_target = mod_is_target[module] = preset_module_key(module) == target_key
+        prev = compiled_modules_get(source_str)
+        if prev is None:
+            compiled_modules[source_str] = is_target
+        elif is_target and not prev:
+            compiled_modules[source_str] = True
 
     if deferred_rows:
         retired_set = retired_keys(retired_candidates)
-        for key, kind, module, stored in deferred_rows:
+        for key, is_lib, module, stored in deferred_rows:
             if key not in retired_set:
-                _index_compiled(kind, module, stored)
+                source_str = resolved_cache_get((is_lib, stored))
+                if source_str is None:
+                    source_str = _resolve_compiled(is_lib, stored)
+                is_target = mod_is_target_get(module)
+                if is_target is None:
+                    is_target = mod_is_target[module] = preset_module_key(module) == target_key
+                prev = compiled_modules_get(source_str)
+                if prev is None:
+                    compiled_modules[source_str] = is_target
+                elif is_target and not prev:
+                    compiled_modules[source_str] = True
 
     # data_file_index keys by the NFC, "/"-separated spelling identity_file
     # answers below, as the bindings do.
-    data_modules_by_rel: dict[str, set[str]] = {}
+    data_modules_by_rel: dict[str, bool] = {}
     data_by_rel_get = data_modules_by_rel.get
     for rel, rows in data_file_index(metadata_dir, copy=False, data_entries=data_entries).items():
-        dmods = data_modules_by_rel[rel] = set()
+        has_target = False
         for module, _va, _row in rows:
-            mod_key = mod_key_get(module)
-            if mod_key is None:
-                mod_key = mod_key_cache[module] = preset_module_key(module)
-            dmods.add(mod_key)
+            is_target = mod_is_target_get(module)
+            if is_target is None:
+                is_target = mod_is_target[module] = preset_module_key(module) == target_key
+            if is_target:
+                has_target = True
+                break
+        data_modules_by_rel[rel] = has_target
 
     # One store read for the whole tree: probing it per unbound source made the
     # walk stat and glob the metadata collection once per file. Loaded only
@@ -192,23 +256,27 @@ def collect_target_source_strs(
     meta_root_str = os.fspath(metadata_root)
     meta_prefix = (
         (meta_root_str if meta_root_str.endswith("/") else meta_root_str + "/")
-        if os.sep == "/" and meta_root_str.startswith("/")
+        if is_posix and meta_root_str.startswith("/")
         else ""
     )
     meta_prefix_len = len(meta_prefix)
     source_file_strs = sorted(discovered_strs | compiled_modules.keys())
-    target_key = preset_module_key(target_module_name)
     custom_syntax = bool(getattr(cfg, "address_comments", None))
     own_append = own.append
     foreign_append = foreign.append
+    has_data_modules = bool(data_modules_by_rel)
     for src_str in source_file_strs:
         if src_str in compiled_modules or (discovered_resolved and src_str in discovered_existing):
             resolved_str = src_str
         else:
             resolved_str = os.fspath(resolved_path(Path(src_str)))
-        mods = compiled_modules_get(resolved_str)
-        src_dmods: set[str] | None = None
-        if data_modules_by_rel:
+        compiled_own = compiled_modules_get(resolved_str)
+        if compiled_own is True:
+            own_append(resolved_str)
+            continue
+        data_own: bool | None = None
+        relative = ""
+        if has_data_modules:
             if meta_prefix and resolved_str.startswith(meta_prefix) and "\\" not in resolved_str:
                 # Stored ``file`` values are NFC, as identity_file returns them.
                 relative = resolved_str[meta_prefix_len:]
@@ -216,10 +284,8 @@ def collect_target_source_strs(
                     relative = unicodedata.normalize("NFC", relative)
             else:
                 relative = identity_file(Path(resolved_str), metadata_root)
-            src_dmods = data_by_rel_get(relative)
-        else:
-            relative = ""
-        if not mods and not src_dmods:
+            data_own = data_by_rel_get(relative)
+        if compiled_own is None and data_own is None:
             if unbound_out is not None:
                 unbound_out.append(src_str)
             # An anchor that resolved to no live row still names a module: a
@@ -259,7 +325,7 @@ def collect_target_source_strs(
             else:
                 foreign_append(resolved_str)
             continue
-        if (mods and target_key in mods) or (src_dmods and target_key in src_dmods):
+        if data_own is True:
             own_append(resolved_str)
         else:
             foreign_append(resolved_str)
