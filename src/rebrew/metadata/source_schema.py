@@ -81,7 +81,7 @@ def _is_canonical_identity_file(file: Any) -> bool:
     if not isinstance(file, str) or not file:
         return False
     # ASCII is already NFC; skip normalize on this per-definition load path
-    # (same fast path as ``compiler.cache.fold_name``).
+    # (same fast path as ``rebrew.utils.fold_ident``).
     if not file.isascii() and unicodedata.normalize("NFC", file) != file:
         # Stored identities are NFC; an NFD key never equals the
         # identity_file(...) lookup (selection support_modules).

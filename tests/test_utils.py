@@ -4397,6 +4397,12 @@ class TestProcessEnvSnapshot:
         from rebrew.utils import process_env_locked, process_env_snapshot
 
         monkeypatch.setitem(os.environ, "REBREW_ENV_RACE_A", "keep")
+        # The scrub thread clears the whole mapping, so monkeypatch's
+        # teardown restore (prior value of the one setitem key) would lose
+        # every other key pytest pinned at import (SOURCE_DATE_EPOCH etc.):
+        # save the full mapping and restore it here, under the env lock,
+        # before teardown runs. Threads are joined below first.
+        prior_env = dict(os.environ)
         kept = {"REBREW_ENV_RACE_A": "keep", "PATH": os.environ.get("PATH", "")}
         stop = threading.Event()
         errors: list[str] = []
@@ -4436,6 +4442,9 @@ class TestProcessEnvSnapshot:
         finally:
             stop.set()
             join_all(threads, timeout=5)
+            with process_env_locked():
+                os.environ.clear()
+                os.environ.update(prior_env)
         assert not errors, errors
 
     def test_snapshot_never_tears_paired_publish(self, monkeypatch: pytest.MonkeyPatch) -> None:

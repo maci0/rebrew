@@ -66,7 +66,6 @@ lazy import json
 lazy import math
 lazy import os
 lazy import stat
-lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 lazy from pathlib import Path
 
@@ -78,6 +77,7 @@ from rebrew.utils import (
     BoundedLRU,
     atomic_write_bytes,
     file_lock,
+    fold_ident,
     is_racy_stat,
     path_identity,
     path_is_relative_to,
@@ -1218,10 +1218,12 @@ _DIR_INDEX_LOCK = threading.Lock()
 
 
 def fold_name(name: str) -> str:
-    """Include-component comparison key: NFC-normalized, then case-folded."""
-    # ASCII is already NFC, so the normalize pass is a no-op there; the
-    # include walk folds one component per lookup on this hot path.
-    return name.casefold() if name.isascii() else unicodedata.normalize("NFC", name).casefold()
+    """Include-component comparison key: NFC-normalized, then case-folded.
+
+    Delegates to :func:`rebrew.utils.fold_ident` so the two folds cannot
+    drift (ASCII fast path included).
+    """
+    return fold_ident(name)
 
 
 def _drop_dir_index(directory: str) -> None:

@@ -3476,7 +3476,7 @@ def fold_ident(value: str) -> str:
     """
     # ASCII is already NFC, so the normalize pass is a no-op there; symbol
     # and module names are ASCII in practice, and the fold runs per row in
-    # whole-project passes (``compiler.cache.fold_name`` does the same).
+    # whole-project passes (``compiler.cache.fold_name`` delegates here).
     return value.casefold() if value.isascii() else unicodedata.normalize("NFC", value).casefold()
 
 
