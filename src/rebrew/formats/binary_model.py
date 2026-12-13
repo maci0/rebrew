@@ -187,6 +187,13 @@ class BinaryInfo:
     # Empty means stat identity alone decides.
     _cache_digest: bytes = field(default=b"", repr=False)
 
+    def initialized_data_section(self) -> SectionInfo | None:
+        """Return the conventional data section, including Borland PE's DATA."""
+        section = self.sections.get(".data")
+        if section is None and self.format == "pe":
+            section = self.sections.get("DATA")
+        return section
+
     @property
     def data(self) -> bytes:
         """Raw file bytes, loaded lazily.

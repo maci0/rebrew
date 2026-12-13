@@ -532,3 +532,14 @@ class TestMetadataPathSelection:
         result = CliRunner().invoke(app, ["--data-metadata", "missing.toml", "--json"])
         assert result.exit_code == 2, result.output
         assert "missing.toml" in cli_payload(result)["error"]
+
+
+class TestBorlandDataSection:
+    def test_built_data_va_accepts_borland_pe_section(self, tmp_path: Path) -> None:
+        from bin_util import append_pe_section, make_pe
+
+        from rebrew.data.layout import built_data_va
+
+        built = tmp_path / "borland.exe"
+        built.write_bytes(append_pe_section(make_pe(b"\xc3"), "DATA", b"\x01" * 512))
+        assert built_data_va(built) == 0x402000

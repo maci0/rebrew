@@ -325,8 +325,8 @@ def _shift_report(
     cut_va = parse_va(cut, json_mode=json_output)
     ref = load_binary(Path(cfg.target_binary))
     built = load_binary(dll)
-    ref_data = ref.sections.get(".data")
-    built_data = built.sections.get(".data")
+    ref_data = ref.initialized_data_section()
+    built_data = built.initialized_data_section()
     if ref_data is None or built_data is None:
         error_exit("reference or build has no .data section", json_mode=json_output)
     if not ref_data.va <= cut_va < ref_data.va + ref_data.raw_size:

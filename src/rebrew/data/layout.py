@@ -406,7 +406,7 @@ def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, st
     require the section raise via :func:`data_raw_from_binary` instead.
     """
     info = load_binary(bin_path)
-    sec = info.sections.get(".data")
+    sec = info.initialized_data_section()
     byte_order = ">" if info.endian == "big" else "<"
     if sec is None:
         return b"", None, None, byte_order
@@ -421,7 +421,7 @@ def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, st
 def _reference_data(bin_path: Path) -> tuple[bytes, str, int | None]:
     """(.data raw bytes, byte-order prefix, pointer width or None) from one binary load."""
     info = load_binary(bin_path)
-    sec = info.sections.get(".data")
+    sec = info.initialized_data_section()
     if sec is None:
         raise ValueError("no .data section in the reference binary")
     return (
@@ -1203,7 +1203,7 @@ def fill_data(
     # One load serves both the .data bytes and the arch; two loads re-parsed
     # the whole reference image for one field.
     _info = load_binary(bin_path)
-    _sec = _info.sections.get(".data")
+    _sec = _info.initialized_data_section()
     if _sec is None:
         raise ValueError("no .data section in the reference binary")
     orig = _info.data[_sec.file_offset : _sec.file_offset + _sec.raw_size]
@@ -2487,7 +2487,10 @@ def _built_section_va(dll: Path, section: str) -> int:
 
 def built_data_va(dll: Path) -> int:
     """image-base-correct .data VA of a built DLL (never hardcode)."""
-    return _built_section_va(dll, ".data")
+    section = load_binary(dll).initialized_data_section()
+    if section is None:
+        raise ValueError("no .data section in the built binary")
+    return section.va
 
 
 def built_text_va(dll: Path) -> int:
