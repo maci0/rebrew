@@ -8,7 +8,6 @@ lazy import contextlib
 lazy import hashlib
 lazy from collections.abc import Sequence
 lazy from contextlib import nullcontext
-lazy from copy import deepcopy
 lazy from dataclasses import replace
 lazy from pathlib import Path
 lazy from typing import Any
@@ -53,6 +52,7 @@ lazy from rebrew.metadata.storage import (
     MetadataStore,
     metadata_store,
     metadata_write_lock,
+    read_metadata_readonly,
 )
 lazy from rebrew.utils import (
     is_safe_c_ident,
@@ -382,7 +382,7 @@ def _read(
                 _READ_CACHE.pop(next(iter(_READ_CACHE)))
             _READ_CACHE[key] = sidecar
         return sidecar
-    document = store.read("source metadata")
+    document = read_metadata_readonly(store, "source metadata")
     parse_metadata_doc(
         document,
         known_fields=_FUNCTION_FIELDS,
@@ -494,22 +494,30 @@ def _source_paths(path: Path, version: int) -> tuple[frozenset[str], frozenset[s
         cached = _PATHS_CACHE.get(key)
     if cached is not None:
         return cached
-    current = reader.read(
-        "function metadata",
-        validate=lambda member: parse_metadata_doc(
-            member,
+    if version == FUNCTION_FORMAT_VERSION and fingerprint and len(fingerprint) <= 1:
+        defs, files = _read(reader, fingerprint)
+        result = frozenset(r.file for r in defs), frozenset(r.file for r in files)
+    else:
+        current = reader.read(
+            "function metadata",
+            validate=lambda member: parse_metadata_doc(
+                member,
+                known_fields=_FUNCTION_FIELDS,
+                source=str(path),
+                version=version,
+                deepcopy=False,
+            ),
+        )
+        parse_metadata_doc(
+            current,
             known_fields=_FUNCTION_FIELDS,
             source=str(path),
             version=version,
             deepcopy=False,
-        ),
-    )
-    parse_metadata_doc(
-        current, known_fields=_FUNCTION_FIELDS, source=str(path), version=version, deepcopy=False
-    )
-    source = current.get("source", {"definitions": {}, "files": {}})
-    nfc_source_section(source)
-    result = frozenset(source["definitions"]), frozenset(source["files"])
+        )
+        source = current.get("source", {"definitions": {}, "files": {}})
+        nfc_source_section(source)
+        result = frozenset(source["definitions"]), frozenset(source["files"])
     if fingerprint and reader.fingerprint() == fingerprint:
         with _READ_CACHE_LOCK:
             if key not in _PATHS_CACHE and len(_PATHS_CACHE) >= _PATHS_CACHE_MAX:
@@ -794,18 +802,25 @@ def plan_source_rehome(
     validate_identity_file(destination)
     for path in source_texts:
         validate_identity_file(path)
+    provenance_records, file_records = _load(directory)
     definitions: dict[tuple[str, str, str], AssemblyProvenance] = {}
     files: dict[tuple[str, str], SourceFilePurpose] = {}
-    new_hashes = function_definition_hashes(merged_text)
-    old_hashes = {path: function_definition_hashes(text) for path, text in source_texts.items()}
-    for record in load_source_provenance(directory):
+    new_hashes: dict[str, str] | None = None
+    old_hashes: dict[str, dict[str, str]] = {}
+    for record in provenance_records:
         if record.file == destination and destination not in source_texts:
             raise ValueError(f"destination {destination} has unselected source evidence")
         if record.file in source_texts:
+            if new_hashes is None:
+                new_hashes = function_definition_hashes(merged_text)
             if record.symbol not in new_hashes:
                 raise ValueError(f"merged output has no unique definition for {record.symbol}")
+            file_old_hashes = old_hashes.get(record.file)
+            if file_old_hashes is None:
+                file_old_hashes = function_definition_hashes(source_texts[record.file])
+                old_hashes[record.file] = file_old_hashes
             source_hash = record.source_hash
-            if old_hashes[record.file].get(record.symbol) == source_hash:
+            if file_old_hashes.get(record.symbol) == source_hash:
                 source_hash = new_hashes[record.symbol]
             record = replace(record, file=destination, source_hash=source_hash)
         key = (record.file, record.symbol, record.module)
@@ -814,7 +829,7 @@ def plan_source_rehome(
                 f"conflicting source evidence for {record.file}:{record.symbol}:{record.module}"
             )
         definitions[key] = record
-    for file_record in load_source_files(directory):
+    for file_record in file_records:
         if file_record.file == destination and destination not in source_texts:
             raise ValueError(f"destination {destination} has an unselected support purpose")
         if file_record.file in source_texts:
@@ -884,20 +899,23 @@ def consolidate_source_metadata(
             digest.update(name.encode("utf-8", errors="surrogateescape"))
             digest.update(b"\0missing\0" if raw is None else b"\0present\0" + raw)
         input_digest = digest.hexdigest()
-        store = (
-            selected.read("legacy function metadata", roundtrip=True)
-            if function_raw is not None
-            else tomlkit.document()
-        )
+        if function_raw is not None:
+            store: dict[str, Any] = (
+                dict(read_metadata_readonly(selected, "legacy function metadata"))
+                if dry_run
+                else selected.read("legacy function metadata", roundtrip=True)
+            )
+        else:
+            store = tomlkit.document()
         version = store.get("format", 2)
-        before_store = deepcopy(store)
         if (not isinstance(version, int) or isinstance(version, bool)) or version not in {
             2,
             FUNCTION_FORMAT_VERSION,
         }:
             raise ValueError("source consolidation requires format-2 or current format-3 functions")
+        parsed_functions: dict[Any, Any] | None = None
         if function_raw is not None:
-            parse_metadata_doc(
+            parsed_functions = parse_metadata_doc(
                 store,
                 known_fields=_FUNCTION_FIELDS,
                 source=str(function_path),
@@ -906,7 +924,11 @@ def consolidate_source_metadata(
             )
         imported: dict[str, Any] = {"definitions": {}, "files": {}}
         if source_raw is not None:
-            old_source = legacy.read("legacy source metadata", roundtrip=True)
+            old_source = (
+                read_metadata_readonly(legacy, "legacy source metadata")
+                if dry_run
+                else legacy.read("legacy source metadata", roundtrip=True)
+            )
             if (
                 set(old_source) != {"format", "definitions", "files"}
                 or (
@@ -932,19 +954,18 @@ def consolidate_source_metadata(
             function_raw is None or version != FUNCTION_FORMAT_VERSION or source_raw is not None
         )
         store["format"] = FUNCTION_FORMAT_VERSION
-        parse_metadata_doc(
-            store,
-            source=str(function_path),
-            version=FUNCTION_FORMAT_VERSION,
-            deepcopy=False,
-        )
+        if changed or parsed_functions is None:
+            parsed_functions = parse_metadata_doc(
+                store,
+                source=str(function_path),
+                version=FUNCTION_FORMAT_VERSION,
+                deepcopy=False,
+            )
         report = {
             "dry_run": dry_run,
             "input_digest": input_digest,
             "changed": changed,
-            "functions": len(
-                parse_metadata_doc(store, version=FUNCTION_FORMAT_VERSION, deepcopy=False)
-            ),
+            "functions": len(parsed_functions),
             "definitions": len(records),
             "files": len(files),
             "retired_source_store": source_raw is not None,
@@ -967,7 +988,10 @@ def consolidate_source_metadata(
                         if function_raw is None:
                             selected.remove()
                         else:
-                            selected.write(before_store, "function metadata")
+                            selected.write(
+                                tomlkit.parse(function_raw.decode("utf-8")),
+                                "function metadata",
+                            )
                         _invalidate_after_write(function_path)
                     except OSError as rollback_error:
                         raise OSError(

@@ -29,7 +29,9 @@ import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+lazy import contextlib
 lazy import filecmp
+lazy import os
 lazy import shutil
 lazy from typing import Any
 
@@ -238,21 +240,23 @@ def _repair_free_text_names(
 
     module_key = preset_module_key(module)
     rows = []
+    candidates = [
+        (va, entry, name, stored)
+        for (row_module, va), entry in existing.items()
+        if row_module == module
+        and (name := str(entry.get("name") or ""))
+        and not _FUNCTION_NAME_RE.fullmatch(name)
+        and (stored := str(entry.get("file") or ""))
+        and entry.get("kind") != "LIBRARY"
+    ]
+    if not candidates:
+        return 0
+    candidates.sort(key=lambda item: item[0])
     # One read/parse per source file: many free-text names often share a TU,
     # and re-walking anchors for every VA repeats the same tree-sitter work.
     anchors_by_file: dict[str, dict[int, Any]] = {}
     missing_files: set[str] = set()
-    for (row_module, va), entry in sorted(existing.items()):
-        name = str(entry.get("name") or "")
-        stored = str(entry.get("file") or "")
-        if (
-            row_module != module
-            or not name
-            or _FUNCTION_NAME_RE.fullmatch(name)
-            or not stored
-            or entry.get("kind") == "LIBRARY"
-        ):
-            continue
+    for va, entry, name, stored in candidates:
         source = meta_base / stored
         path_key = str(source)
         if path_key in missing_files:
@@ -287,7 +291,8 @@ def _repair_free_text_names(
                 "fields": _kept_name_note(entry, anchor.name),
             }
         )
-    record_function_rows(meta_base, rows, overwrite_name=True, updated_by="intake")
+    if rows:
+        record_function_rows(meta_base, rows, overwrite_name=True, updated_by="intake")
     return len(rows)
 
 
@@ -330,22 +335,11 @@ def classify_all(
     else:
         meta_base = project
     documented = 0
-    # Two batched metadata writes (fields + statuses) instead of per-function
-    # RMWs, each of which rewrites the whole TOML.
+    # Batched metadata writes instead of per-function RMWs, each of which
+    # rewrites the whole TOML.
     existing = load_metadata(meta_base, deepcopy=False, slim=True)
     if _repair_free_text_names(meta_base, target_module_name, existing):
         existing = load_metadata(meta_base, deepcopy=False, slim=True)
-    # A migrated source has no ADDRESS anchor; only the store row with its
-    # ``file`` shows the VA. Without reading it, a renamed pure-C stub looks
-    # deleted and intake rewrites the canonical file.
-    existing_vas = {
-        ann["va"]
-        for _, annotations in iter_source_bindings(
-            iter_sources(src_dir), target=target_module_name, metadata_dir=meta_base
-        )
-        for ann in annotations
-    }
-    existing_sizes = {(mod, va): fields.get("size") for (mod, va), fields in existing.items()}
     field_updates: list[dict[str, Any]] = []
     status_updates: list[dict[str, Any]] = []
     identity_rows: list[dict[str, Any]] = []
@@ -361,24 +355,50 @@ def classify_all(
     # make every stub look absent and overwrite user files at fcn_<va>.c
     # with a fresh STUB, discarding worked source. classify_all is a
     # writer; fail loudly instead of guessing.
+    dir_entries = list(src_dir.iterdir())
     existing_stubs = {
         child.name
-        for child in src_dir.iterdir()
+        for child in dir_entries
         if child.name.startswith("fcn_") and child.name.endswith(".c")
     }
+    # A migrated source has no ADDRESS anchor; only the store row with its
+    # ``file`` shows the VA. Without reading it, a renamed pure-C stub looks
+    # deleted and intake rewrites the canonical file. Load bindings lazily:
+    # on a rerun where every stub already exists (or a fresh empty directory),
+    # scanning all sources is unnecessary.
+    existing_vas: set[int] | None = set() if not dir_entries else None
+
+    def _get_existing_vas() -> set[int]:
+        nonlocal existing_vas
+        if existing_vas is None:
+            existing_vas = {
+                ann["va"]
+                for _, annotations in iter_source_bindings(
+                    iter_sources(src_dir), target=target_module_name, metadata_dir=meta_base
+                )
+                for ann in annotations
+            }
+        return existing_vas
+
+    # Precompute the metadata-relative prefix for stubs directly under src_dir
+    # so we avoid per-stub Path.resolve() syscalls in identity_file().
+    stub_file_prefix: str | None = None
+    try:
+        sample_id = identity_file(src_dir / "fcn_00000000.c", meta_base)
+        if sample_id.endswith("fcn_00000000.c"):
+            stub_file_prefix = sample_id[: -len("fcn_00000000.c")]
+    except OSError, ValueError:
+        stub_file_prefix = None
+
+    wrote_stubs = False
     for va, size, _name in funcs:
         stub_name = f"fcn_{va:08x}.c"
-        out = src_dir / stub_name
         stub_present = stub_name in existing_stubs
-        if (va in existing_vas or stub_present) and (target_module_name, va) in existing:
+        row_key = (target_module_name, va)
+        prev = existing.get(row_key)
+        if prev is not None and stub_present:
             continue
-        prev = existing.get((target_module_name, va), {})
-        # The stub defines the record's name, so the binding check accepts the pair. A name
-        # no C definition can carry gives way to the placeholder; its text stays in the note.
-        placeholder = f"fcn_{va:08x}"
-        prev_name = str(prev.get("name") or "")
-        c_name = prev_name if is_valid_new_name(prev_name) else placeholder
-        prev_status = str(prev.get("status") or "STUB")
+        prev_status = str(prev.get("status") or "STUB") if prev is not None else "STUB"
         # A rerun (`rebrew intake` on an existing project) must never demote
         # worked functions: write STUB only for entries the store still calls
         # a stub (not EXACT/RELOC/NEAR_MATCHING/...), and replace only the
@@ -388,32 +408,17 @@ def classify_all(
         # a STUB whose ADDRESS anchor contradicts the store's EXACT row.
         if prev_status != "STUB":
             continue
+        vas = _get_existing_vas()
+        if prev is not None and va in vas:
+            continue
+        prev_dict = prev if prev is not None else {}
+        # The stub defines the record's name, so the binding check accepts the pair. A name
+        # no C definition can carry gives way to the placeholder; its text stays in the note.
+        placeholder = f"fcn_{va:08x}"
+        prev_name = str(prev_dict.get("name") or "")
+        c_name = prev_name if is_valid_new_name(prev_name) else placeholder
         reason = blocker_reason(family, size, hint)
-        # Pure C. The ADDRESS anchor binds the identity; the blocker reason is
-        # an ordinary comment.
-        stub = (
-            address_comment(target_module_name, va, syntax=syntax)
-            + "\n\n"
-            + _auto_stub_body(c_name, reason)
-        )
-        if va not in existing_vas and not stub_present:
-            atomic_write_text(out, stub, encoding="utf-8")
-            existing_vas.add(va)
-            existing_stubs.add(stub_name)
-            identity_rows.append(
-                {
-                    "module": target_module_name,
-                    "va": va,
-                    "identity": {
-                        "file": identity_file(out, meta_base),
-                        "symbol": derive_c_symbol(c_name, ""),
-                        "name": c_name,
-                        "kind": "STUB",
-                    },
-                    "fields": _kept_name_note(prev, c_name),
-                }
-            )
-        prev_blocker = str(prev.get("blocker") or "")
+        prev_blocker = str(prev_dict.get("blocker") or "")
         fields: dict[str, Any] = {}
         # A user-supplied blocker survives re-runs; only the auto reason
         # for a fresh/unblocked stub is written.
@@ -422,9 +427,44 @@ def classify_all(
         # Record the disassembly size: without SIZE a stub is untestable
         # (test refuses "Invalid SIZE: 0", verify reports MISSING_SIZE, todo
         # shows a fake "0B diff" quick-win). Never clobber a user-corrected size.
-        if size > 0 and existing_sizes.get((target_module_name, va)) is None:
+        if size > 0 and prev_dict.get("size") is None:
             fields["size"] = size
-        if fields:
+        if va not in vas and not stub_present:
+            out = src_dir / stub_name
+            # Pure C. The ADDRESS anchor binds the identity; the blocker reason is
+            # an ordinary comment.
+            stub = (
+                address_comment(target_module_name, va, syntax=syntax)
+                + "\n\n"
+                + _auto_stub_body(c_name, reason)
+            )
+            # Generated stubs are reproducible on re-run; skip per-file fsync
+            # and sync src_dir once before committing the durable metadata write.
+            atomic_write_text(out, stub, encoding="utf-8", durable=False)
+            wrote_stubs = True
+            vas.add(va)
+            existing_stubs.add(stub_name)
+            row_fields = _kept_name_note(prev_dict, c_name)
+            if fields:
+                row_fields.update(fields)
+            identity_rows.append(
+                {
+                    "module": target_module_name,
+                    "va": va,
+                    "identity": {
+                        "file": (
+                            stub_file_prefix + stub_name
+                            if stub_file_prefix is not None
+                            else identity_file(out, meta_base)
+                        ),
+                        "symbol": derive_c_symbol(c_name, ""),
+                        "name": c_name,
+                        "kind": "STUB",
+                    },
+                    "fields": row_fields,
+                }
+            )
+        elif fields:
             field_updates.append({"module": target_module_name, "va": va, "fields": fields})
         status_updates.append(
             {
@@ -436,10 +476,20 @@ def classify_all(
             }
         )
         documented += 1
+    if wrote_stubs:
+        with contextlib.suppress(OSError):
+            dir_fd = os.open(src_dir, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
     # A placeholder replaces a stored name only together with its stub and note.
-    record_function_rows(meta_base, identity_rows, overwrite_name=True)
-    set_fields_batch(meta_base, field_updates)
-    update_statuses_batch(meta_base, status_updates)
+    if identity_rows:
+        record_function_rows(meta_base, identity_rows, overwrite_name=True)
+    if field_updates:
+        set_fields_batch(meta_base, field_updates)
+    if status_updates:
+        update_statuses_batch(meta_base, status_updates)
     return documented
 
 

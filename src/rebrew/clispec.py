@@ -6,6 +6,7 @@ project, a credential, or the network. ``schema`` is the only caller.
 
 from __future__ import annotations
 
+import functools
 lazy from copy import copy, deepcopy
 lazy from types import UnionType
 lazy from typing import Any, Union, get_args, get_origin
@@ -260,6 +261,42 @@ _HELP_OPTS = frozenset({"--help", "-h"})
 _INJECTED_LOG_OPTS = frozenset({"--version", "-V", "--verbose", "-v", "--quiet", "-q"})
 
 
+def _prune_typer(app: typer.Typer, wanted: list[str], prefix: str = "") -> typer.Typer:
+    """Shallow-copy *app* keeping only branches that can match *wanted*."""
+    pruned = copy(app)
+    kept_cmds = []
+    for cmd in app.registered_commands:
+        name = cmd.name
+        if not name:
+            kept_cmds.append(cmd)
+            continue
+        full = f"{prefix} {name}" if prefix else name
+        if any(_matches(full, item) for item in wanted):
+            kept_cmds.append(cmd)
+    pruned.registered_commands = kept_cmds
+
+    kept_groups = []
+    for group in app.registered_groups:
+        name = group.name
+        sub = group.typer_instance
+        if not isinstance(name, str) or not name or sub is None:
+            kept_groups.append(group)
+            continue
+        full = f"{prefix} {name}" if prefix else name
+        # Keep if any wanted path is inside this group, equals it, or is a prefix of it.
+        if any(_matches(full, item) or item.startswith(full + " ") for item in wanted):
+            if any(item.startswith(full + " ") for item in wanted) and not any(
+                _matches(full, item) for item in wanted
+            ):
+                new_group = copy(group)
+                new_group.typer_instance = _prune_typer(sub, wanted, full)
+                kept_groups.append(new_group)
+            else:
+                kept_groups.append(group)
+    pruned.registered_groups = kept_groups
+    return pruned
+
+
 def build_schema(
     root: typer.Typer, *, path: str | None = None, paths: list[str] | None = None
 ) -> dict[str, Any]:
@@ -268,22 +305,14 @@ def build_schema(
     if wanted and root.registered_callback:
         # Typer reflects every parameter below the root. Keep implicit registrations
         # so Typer still resolves inferred names and flattened plugin groups.
-        names = {item.partition(" ")[0] for item in wanted}
-        root = copy(root)
-        root.registered_commands = [
-            cmd for cmd in root.registered_commands if not cmd.name or cmd.name in names
-        ]
-        root.registered_groups = [
-            group
-            for group in root.registered_groups
-            if not isinstance(group.name, str) or not group.name or group.name in names
-        ]
+        root = _prune_typer(root, wanted)
     click_root = typer.main.get_command(root)
+    desc_cache: dict[Any, tuple[str, Any]] = {}
     # Filter before _command: building every entry then dropping most
     # wasted the per-command args/help work on commands a narrowed
     # ``--path`` schema never returns.
     commands = [
-        _command(name, cmd)
+        _command(name, cmd, desc_cache=desc_cache)
         for name, cmd in _walk(click_root, "")
         if not wanted or any(_matches(name, item) for item in wanted)
     ]
@@ -451,6 +480,39 @@ def build_schema(
     }
 
 
+def _collect_typer_names(app: typer.Typer, prefix: str, out: set[str]) -> None:
+    """Collect visible command paths from *app*, falling back to Click on implicit nodes."""
+    if prefix and (
+        getattr(app.registered_callback, "invoke_without_command", False)
+        or getattr(app.info, "invoke_without_command", False)
+    ):
+        out.add(prefix)
+    for cmd_info in app.registered_commands:
+        if cmd_info.hidden:
+            continue
+        name = cmd_info.name
+        if not name:
+            click_cmd = typer.main.get_command(app)
+            for path, _ in _walk(click_cmd, prefix):
+                out.add(path)
+            return
+        out.add(f"{prefix} {name}" if prefix else name)
+    for grp_info in app.registered_groups:
+        if grp_info.hidden:
+            continue
+        name = grp_info.name
+        sub = grp_info.typer_instance
+        if not isinstance(name, str) or not name or sub is None:
+            click_cmd = typer.main.get_command(app)
+            for path, _ in _walk(click_cmd, prefix):
+                out.add(path)
+            return
+        sub_prefix = f"{prefix} {name}" if prefix else name
+        if getattr(grp_info, "invoke_without_command", False):
+            out.add(sub_prefix)
+        _collect_typer_names(sub, sub_prefix, out)
+
+
 def command_names(root: typer.Typer) -> set[str]:
     """Every command path in *root*, without building any _command entry.
 
@@ -458,8 +520,9 @@ def command_names(root: typer.Typer) -> set[str]:
     set to segment words; a full build_schema there paid a whole
     tree reflection per unmatched multi-word call.
     """
-    click_root = typer.main.get_command(root)
-    return {name for name, _cmd in _walk(click_root, "")}
+    names: set[str] = set()
+    _collect_typer_names(root, "", names)
+    return names
 
 
 def _matches(name: str, path: str | None) -> bool:
@@ -473,21 +536,25 @@ def _walk(cmd: Any, prefix: str) -> list[tuple[str, Any]]:
     from click import Context
 
     found: list[tuple[str, Any]] = []
+    _walk_into(cmd, prefix, found, Context)
+    return found
+
+
+def _walk_into(cmd: Any, prefix: str, found: list[tuple[str, Any]], context_cls: Any) -> None:
     commands = getattr(cmd, "commands", None)
     if isinstance(commands, dict):
         if prefix and getattr(cmd, "invoke_without_command", False):
             found.append((prefix, cmd))
-        ctx = Context(cmd, resilient_parsing=True)
+        ctx = context_cls(cmd, resilient_parsing=True)
         for name in cmd.list_commands(ctx):
             child = cmd.get_command(ctx, name)
             if child is None or getattr(child, "hidden", False):
                 continue
-            path = f"{prefix} {name}".strip()
-            found.extend(_walk(child, path))
-        return found
+            path = f"{prefix} {name}" if prefix else name
+            _walk_into(child, path, found, context_cls)
+        return
     if prefix:
         found.append((prefix, cmd))
-    return found
 
 
 def _effects(path: str) -> str:
@@ -719,7 +786,9 @@ def _output_fields(spec: tuple[tuple[Any, ...], ...]) -> list[dict[str, Any]]:
     return fields
 
 
-def _command(path: str, cmd: Any) -> dict[str, Any]:
+def _command(
+    path: str, cmd: Any, *, desc_cache: dict[Any, tuple[str, Any]] | None = None
+) -> dict[str, Any]:
     effects = _effects(path)
     description = _plain(str(cmd.help or cmd.short_help or path)) or path
     if effects == "non_idempotent":
@@ -821,11 +890,10 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
     else:
         entry["cardinality"] = "single"
         entry["stdout_schema"] = {}
+    params = getattr(cmd, "params", ())
     if path in _REQUIRES_TTY:
         entry["requires_tty"] = True
-    elif path in _WATCH_REQUIRES_TTY and any(
-        "--watch" in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
-    ):
+    elif path in _WATCH_REQUIRES_TTY and any("--watch" in getattr(p, "opts", ()) for p in params):
         entry["x-rebrew-watch-tty"] = {
             "arg": "--watch",
             "tty": "run",
@@ -838,23 +906,24 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             "non_tty": "proceed",
             "bypass_arg": _TTY_PROMPTS[path],
         }
-    args = _args(cmd)
+    args = _args(cmd, params=params, desc_cache=desc_cache)
     if args:
         entry["args"] = args
     bypass = _CONFIRMATION.get(path)
-    if bypass is not None and any(
-        bypass in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
-    ):
+    if bypass is not None and any(bypass in getattr(p, "opts", ()) for p in params):
         entry["confirmation_bypass_arg"] = bypass
     conditional = _CONDITIONAL_CONFIRMATION.get(path)
     if conditional is not None and any(
-        conditional["arg"] in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
+        conditional["arg"] in getattr(p, "opts", ()) for p in params
     ):
         entry["x-rebrew-conditional-confirmation"] = dict(conditional)
     return entry
 
 
+@functools.lru_cache(maxsize=512)
 def _plain(text: str) -> str:
+    if not text:
+        return ""
     # Most help strings carry no Rich markup; skip Text.from_markup then.
     # Strings without "[" cannot carry Rich tags or escapes, so the
     # characters after whitespace collapse match Text.from_markup(...).plain
@@ -869,11 +938,68 @@ def _plain(text: str) -> str:
     return " ".join(plain.split())
 
 
-def _args(cmd: Any) -> list[dict[str, Any]]:
+def _descriptor_info(
+    descriptor: Any, desc_cache: dict[Any, tuple[str, Any]] | None
+) -> tuple[str, Any]:
+    """Return ``(scalar_type, choices)`` for a Typer ``TypeDescriptor``."""
+    cache_key: Any = None
+    if desc_cache is not None:
+        annotation_raw = descriptor.annotation
+        try:
+            cache_key = (type(descriptor), annotation_raw)
+            cached = desc_cache.get(cache_key)
+        except TypeError:
+            cache_key = None
+            cached = None
+        if cached is not None:
+            return cached
+    if descriptor.is_path:
+        scalar = "path"
+    else:
+        annotation = descriptor.annotation
+        origin = get_origin(annotation)
+        if origin is list and (args := get_args(annotation)):
+            annotation = args[0]
+            origin = get_origin(annotation)
+        if origin in (Union, UnionType):
+            non_null = tuple(arg for arg in get_args(annotation) if arg is not type(None))
+            if len(non_null) == 1:
+                annotation = non_null[0]
+                origin = get_origin(annotation)
+        if annotation is bool:
+            scalar = "boolean"
+        elif annotation is int:
+            scalar = "integer"
+        elif annotation is float:
+            scalar = "number"
+        elif isinstance(annotation, type):
+            if issubclass(annotation, bool):
+                scalar = "boolean"
+            elif issubclass(annotation, int):
+                scalar = "integer"
+            elif issubclass(annotation, float):
+                scalar = "number"
+            else:
+                scalar = "string"
+        else:
+            scalar = "string"
+    result = (scalar, descriptor.choices)
+    if desc_cache is not None and cache_key is not None:
+        desc_cache[cache_key] = result
+    return result
+
+
+def _args(
+    cmd: Any,
+    *,
+    params: Any = None,
+    desc_cache: dict[Any, tuple[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     rendered: list[dict[str, Any]] = []
-    for param in getattr(cmd, "params", ()):
-        opts: list[str] = list(getattr(param, "opts", ()) or ())
-        secondary = list(getattr(param, "secondary_opts", ()) or ())
+    if params is None:
+        params = getattr(cmd, "params", ())
+    for param in params:
+        opts = getattr(param, "opts", ()) or ()
         if opts and all(opt in _HELP_OPTS for opt in opts):
             continue
         # Skip the umbrella log flag (not exposed), not a command's own.
@@ -882,39 +1008,45 @@ def _args(cmd: Any) -> list[dict[str, Any]]:
         ):
             continue
         name = opts[0] if opts else (param.name or "arg")
-        spec: dict[str, Any] = {"name": name, "type": _arg_type(param)}
-        shorts = [
-            opt
-            for opt in opts[1:]
-            if len(opt) == 2 and opt.startswith("-") and opt not in _HELP_OPTS
-        ]
-        if shorts:
-            spec["short"] = shorts[0]
-        negatives = [opt for opt in secondary if opt not in opts and opt not in _HELP_OPTS]
-        if len(negatives) == 1:
-            spec["negative"] = negatives[0]
-        elif negatives:
-            spec["negative"] = negatives
+        descriptor = getattr(param, "type_descriptor", None)
+        desc_info = _descriptor_info(descriptor, desc_cache) if descriptor is not None else None
+        spec: dict[str, Any] = {
+            "name": name,
+            "type": _arg_type(param, desc_scalar=desc_info[0] if desc_info is not None else None),
+        }
+        if len(opts) > 1:
+            for opt in opts[1:]:
+                if len(opt) == 2 and opt.startswith("-") and opt not in _HELP_OPTS:
+                    spec["short"] = opt
+                    break
+        secondary = getattr(param, "secondary_opts", ()) or ()
+        if secondary:
+            negatives = [opt for opt in secondary if opt not in opts and opt not in _HELP_OPTS]
+            if len(negatives) == 1:
+                spec["negative"] = negatives[0]
+            elif negatives:
+                spec["negative"] = negatives
         if getattr(param, "required", False):
             spec["required"] = True
         default = _json_default(getattr(param, "default", None))
         if default is not _OMIT:
             spec["default"] = default
         choices = getattr(getattr(param, "type", None), "choices", None)
-        descriptor = getattr(param, "type_descriptor", None)
-        if descriptor is not None and descriptor.choices is not None:
-            choices = descriptor.choices
+        if desc_info is not None and desc_info[1] is not None:
+            choices = desc_info[1]
         if choices:
             spec["enum"] = [choice for choice in choices if _json_default(choice) is not _OMIT]
-        help_text = _plain(str(getattr(param, "help", "") or ""))
-        if help_text:
-            spec["description"] = help_text
+        raw_help = getattr(param, "help", "")
+        if raw_help:
+            help_text = _plain(raw_help if isinstance(raw_help, str) else str(raw_help))
+            if help_text:
+                spec["description"] = help_text
         rendered.append(spec)
     return rendered
 
 
-def _arg_type(param: Any) -> str:
-    scalar = _scalar_type(param)
+def _arg_type(param: Any, *, desc_scalar: str | None = None) -> str:
+    scalar = _scalar_type(param, desc_scalar=desc_scalar)
     multiple = bool(getattr(param, "multiple", False))
     nargs = getattr(param, "nargs", 1)
     if multiple or (isinstance(nargs, int) and nargs < 0):
@@ -922,50 +1054,29 @@ def _arg_type(param: Any) -> str:
     return scalar
 
 
-def _scalar_type(param: Any) -> str:
+def _scalar_type(param: Any, *, desc_scalar: str | None = None) -> str:
     if getattr(param, "is_flag", False):
         return "boolean"
-    type_name = type(getattr(param, "type", None)).__name__.lower()
-    if "bool" in type_name:
-        return "boolean"
-    if "int" in type_name:
-        return "integer"
-    if "float" in type_name:
-        return "number"
-    if "path" in type_name or "file" in type_name:
-        return "path"
+    param_type = getattr(param, "type", None)
+    if param_type is not None:
+        type_name = type(param_type).__name__.lower()
+        if "bool" in type_name:
+            return "boolean"
+        if "int" in type_name:
+            return "integer"
+        if "float" in type_name:
+            return "number"
+        if "path" in type_name or "file" in type_name:
+            return "path"
     # Typer 0.29 builds its Click-compatible parameter lazily, so ``param.type``
     # does not exist while the schema is introspected. Read the same resolved
     # annotation Typer coerces with instead of declaring every value as string.
+    if desc_scalar is not None:
+        return desc_scalar
     descriptor = getattr(param, "type_descriptor", None)
     if descriptor is None:
         return "string"
-    if descriptor.is_path:
-        return "path"
-    annotation = descriptor.annotation
-    origin = get_origin(annotation)
-    if origin is list and (args := get_args(annotation)):
-        annotation = args[0]
-        origin = get_origin(annotation)
-    if origin in (Union, UnionType):
-        non_null = tuple(arg for arg in get_args(annotation) if arg is not type(None))
-        if len(non_null) == 1:
-            annotation = non_null[0]
-            origin = get_origin(annotation)
-    if annotation is bool:
-        return "boolean"
-    if annotation is int:
-        return "integer"
-    if annotation is float:
-        return "number"
-    if isinstance(annotation, type):
-        if issubclass(annotation, bool):
-            return "boolean"
-        if issubclass(annotation, int):
-            return "integer"
-        if issubclass(annotation, float):
-            return "number"
-    return "string"
+    return _descriptor_info(descriptor, None)[0]
 
 
 #: Identity sentinel telling :func:`_json_default`'s callers to omit a field.

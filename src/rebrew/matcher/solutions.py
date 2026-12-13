@@ -201,65 +201,113 @@ _SOLUTION_ENTRY_FIELDS: frozenset[str] | None = frozenset(
 _SOLUTION_ENTRY_FIELDS_LOCK = threading.Lock()
 
 
-def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
+_JSON_DECODER: Any = None
+_MATCHED_PROBE_DECODER: Any = None
+_DECODER_LOCK = threading.Lock()
+
+
+def _json_decoders() -> tuple[Any, Any]:
+    """Return lazily compiled ``(generic_decoder, matched_probe_decoder)``."""
+    global _JSON_DECODER, _MATCHED_PROBE_DECODER
+    with _DECODER_LOCK:
+        if _JSON_DECODER is not None and _MATCHED_PROBE_DECODER is not None:
+            return _JSON_DECODER, _MATCHED_PROBE_DECODER
+
+    class _MatchedProbe(msgspec.Struct):
+        matched: Any = False
+
+    generic = msgspec.json.Decoder()
+    probe = msgspec.json.Decoder(_MatchedProbe)
+    with _DECODER_LOCK:
+        if _JSON_DECODER is None:
+            _JSON_DECODER = generic
+        if _MATCHED_PROBE_DECODER is None:
+            _MATCHED_PROBE_DECODER = probe
+        return _JSON_DECODER, _MATCHED_PROBE_DECODER
+
+
+def _entry_from_record(
+    item: dict[str, Any], *, _ensure_fields: bool = True
+) -> SolutionEntry | None:
     """Build a SolutionEntry from a win record.
 
     Returns None when the record is not a usable win (missing fields, wrong
     types) — a malformed record must not break seeding for the whole batch.
     """
     global _SOLUTION_ENTRY_FIELDS
-    # No unlocked warm path: the lock release that publishes is the barrier
-    # every reader needs after a test-forced rebuild (or first publish).
-    with _SOLUTION_ENTRY_FIELDS_LOCK:
-        known = _SOLUTION_ENTRY_FIELDS
-        if known is None:
-            known = frozenset(f.name for f in dataclasses.fields(SolutionEntry))
-            _SOLUTION_ENTRY_FIELDS = known
+    if _ensure_fields:
+        # No unlocked warm path: the lock release that publishes is the barrier
+        # every reader needs after a test-forced rebuild (or first publish).
+        with _SOLUTION_ENTRY_FIELDS_LOCK:
+            if _SOLUTION_ENTRY_FIELDS is None:
+                _SOLUTION_ENTRY_FIELDS = frozenset(
+                    f.name for f in dataclasses.fields(SolutionEntry)
+                )
     try:
-        entry = SolutionEntry(**{k: v for k, v in item.items() if k in known})
-    except TypeError:
+        symbol = item["symbol"]
+        cflags = item["cflags"]
+        size = item["size"]
+        source_file = item["source_file"]
+    except KeyError:
         return None  # missing required field
+    target = item.get("target", "")
+    score = item.get("score", 0.0)
+    solved_at = item.get("solved_at", "")
+    generations = item.get("generations", 0)
+    mutations = item.get("mutations", ())
+    source_sha = item.get("source_sha", "")
     # JSON round-trips the tuple-typed `mutations` field as a list:
     # normalize it so downstream seeding reads a tuple.
-    if not isinstance(entry.mutations, tuple):
-        if isinstance(entry.mutations, str):
+    if not isinstance(mutations, tuple):
+        if isinstance(mutations, str):
             return None  # a bare string would splat per character
         try:
-            entry = dataclasses.replace(entry, mutations=tuple(entry.mutations))
+            mutations = tuple(mutations)
         except TypeError:
             return None
     # Type-check fields readers rely on and skip bad records: {"size": "abc"}
     # constructs fine but raises TypeError in find_similar's
     # abs(e.size - size), failing "Solution lookup" for the whole batch.
     if (
-        not isinstance(entry.symbol, str)
-        or not entry.symbol
-        or not isinstance(entry.cflags, str)
-        or not isinstance(entry.source_file, str)
-        or not isinstance(entry.target, str)
-        or not isinstance(entry.size, int)
-        or isinstance(entry.size, bool)
-        or not isinstance(entry.generations, int)
-        or isinstance(entry.generations, bool)
-        or not isinstance(entry.solved_at, str)
-        or not isinstance(entry.source_sha, str)
+        not isinstance(symbol, str)
+        or not symbol
+        or not isinstance(cflags, str)
+        or not isinstance(source_file, str)
+        or not isinstance(target, str)
+        or not isinstance(size, int)
+        or isinstance(size, bool)
+        or not isinstance(generations, int)
+        or isinstance(generations, bool)
+        or not isinstance(solved_at, str)
+        or not isinstance(source_sha, str)
     ):
         return None
     # Null score = win with non-finite fitness; the fingerprint is good, so it
     # seeds later runs with the field default instead of being dropped.
-    if entry.score is None:
-        entry = dataclasses.replace(entry, score=0.0)
-    elif not isinstance(entry.score, (int, float)) or isinstance(entry.score, bool):
+    if score is None:
+        score = 0.0
+    elif not isinstance(score, (int, float)) or isinstance(score, bool):
         return None
     else:
         try:
-            if not math.isfinite(entry.score):
+            if not math.isfinite(score):
                 return None
         except OverflowError:
             return None
-    if not all(isinstance(m, str) for m in entry.mutations):
+    if mutations and not all(isinstance(m, str) for m in mutations):
         return None
-    return entry
+    return SolutionEntry(
+        symbol=symbol,
+        cflags=cflags,
+        size=size,
+        source_file=source_file,
+        target=target,
+        score=score,
+        solved_at=solved_at,
+        generations=generations,
+        mutations=mutations,
+        source_sha=source_sha,
+    )
 
 
 def _wins_from_records(path: Path) -> list[SolutionEntry]:
@@ -268,17 +316,53 @@ def _wins_from_records(path: Path) -> list[SolutionEntry]:
     Records that are not usable wins are skipped; the log order makes the
     last entry for a key win.
     """
-    wins: dict[tuple[str, str], SolutionEntry] = {}
-    records = _iter_run_records(path)
+    if not path.exists():
+        return []
     try:
-        for rec in records:
-            if not rec.get("matched"):
+        fh = path.open("rb")
+    except OSError:
+        log.warning("Cannot read GA run log %s — solution seeding disabled", path, exc_info=True)
+        return []
+    decoder, probe_decoder = _json_decoders()
+    wins: dict[tuple[str, str], SolutionEntry] = {}
+    bad_lines = 0
+    with fh:
+        for raw in fh:
+            stripped = raw.strip()
+            if not stripped:
                 continue
-            entry = _entry_from_record(rec)
-            if entry is not None:
-                wins[entry.target, entry.symbol] = entry
-    finally:
-        _close_run_records(records)
+            try:
+                probe = probe_decoder.decode(stripped)
+            except msgspec.ValidationError:
+                continue  # valid JSON, not an object
+            except msgspec.DecodeError:
+                try:
+                    probe = probe_decoder.decode(stripped.decode("utf-8", errors="replace"))
+                except msgspec.ValidationError:
+                    continue
+                except msgspec.DecodeError:
+                    bad_lines += 1
+                    continue
+            if not probe.matched:
+                continue
+            try:
+                rec = decoder.decode(stripped)
+            except ValueError:
+                try:
+                    rec = decoder.decode(stripped.decode("utf-8", errors="replace"))
+                except ValueError:
+                    bad_lines += 1
+                    continue
+            if isinstance(rec, dict):
+                entry = _entry_from_record(rec, _ensure_fields=False)
+                if entry is not None:
+                    wins[entry.target, entry.symbol] = entry
+    if bad_lines:
+        log.warning(
+            "Skipped %d malformed line(s) in GA run log %s — check for truncated writes",
+            bad_lines,
+            path,
+        )
     return sorted(wins.values(), key=lambda e: (e.target, e.symbol))
 
 
@@ -300,21 +384,25 @@ def _iter_run_records(path: Path) -> Generator[dict[str, Any]]:
     if not path.exists():
         return
     try:
-        fh = path.open(encoding="utf-8", errors="replace")
+        fh = path.open("rb")
     except OSError:
         log.warning("Cannot read GA run log %s — solution seeding disabled", path, exc_info=True)
         return
+    decoder, _ = _json_decoders()
     bad_lines = 0
     with fh:
-        for line in fh:
-            line = line.strip()
+        for raw in fh:
+            line = raw.strip()
             if not line:
                 continue
             try:
-                record = msgspec.json.decode(line)
+                record = decoder.decode(line)
             except ValueError:
-                bad_lines += 1
-                continue
+                try:
+                    record = decoder.decode(line.decode("utf-8", errors="replace"))
+                except ValueError:
+                    bad_lines += 1
+                    continue
             if isinstance(record, dict):
                 yield record
     if bad_lines:
@@ -548,7 +636,7 @@ def find_similar(
 
     Returns up to *top_k* entries, sorted by similarity (best first).
     """
-    all_entries = list(load_solutions(project_root) if entries is None else entries)
+    all_entries = load_solutions(project_root) if entries is None else entries
     if not all_entries or top_k <= 0:
         return []
     cflags_norm = _normalize_cflags(cflags)
@@ -579,15 +667,33 @@ def find_similar(
 
     fresh: list[SolutionEntry] = []
     if len(all_entries) > max(top_k * 8, 64):
-        for e in heapq.nsmallest(top_k * 2, all_entries, key=_sort_key):
+        # Narrow candidates by the exact primary key prefix (same_target,
+        # size_diff) before computing _normalize_cflags and the 11-tuple key.
+        k = top_k * 2
+        same = [e for e in all_entries if e.target == target]
+        if len(same) >= k:
+            max_diff = heapq.nsmallest(k, (abs(e.size - size) for e in same))[-1]
+            candidates = [e for e in same if abs(e.size - size) <= max_diff]
+            shortlist = heapq.nsmallest(k, candidates, key=_sort_key)
+        else:
+            need = k - len(same)
+            other = [e for e in all_entries if e.target != target]
+            if len(other) > need:
+                max_diff = heapq.nsmallest(need, (abs(e.size - size) for e in other))[-1]
+                other_cand = [e for e in other if abs(e.size - size) <= max_diff]
+            else:
+                other_cand = other
+            same.sort(key=_sort_key)
+            shortlist = same + heapq.nsmallest(need, other_cand, key=_sort_key)
+        for e in shortlist:
             if not _is_stale(project_root, e):
                 fresh.append(e)
                 if len(fresh) == top_k:
                     return fresh
         fresh.clear()
 
-    all_entries.sort(key=_sort_key)
-    for e in all_entries:
+    sorted_entries = sorted(all_entries, key=_sort_key)
+    for e in sorted_entries:
         if len(fresh) == top_k:
             break
         if not _is_stale(project_root, e):
@@ -651,6 +757,22 @@ _PRUNE_MIN_BYTES = 4 * _TAIL_READ_BYTES
 _TOMBSTONE_FILE = "ga_runs.pruned-keys"
 _TOMBSTONE_RETENTION = 20_000
 
+_RUN_KEY_ENCODER: Any = None
+_RUN_KEY_ENCODER_LOCK = threading.Lock()
+
+
+def _run_key_encoder() -> Any:
+    """Return a lazily cached JSONEncoder matching ``json.dumps(..., sort_keys=True, default=str)``."""
+    global _RUN_KEY_ENCODER
+    with _RUN_KEY_ENCODER_LOCK:
+        if _RUN_KEY_ENCODER is not None:
+            return _RUN_KEY_ENCODER
+    encoder = json.JSONEncoder(sort_keys=True, default=str)
+    with _RUN_KEY_ENCODER_LOCK:
+        if _RUN_KEY_ENCODER is None:
+            _RUN_KEY_ENCODER = encoder
+        return _RUN_KEY_ENCODER
+
 
 def _run_key(record: dict[str, Any]) -> str:
     """Identity of the run a record describes, clock fields aside.
@@ -660,18 +782,26 @@ def _run_key(record: dict[str, Any]) -> str:
     a ``0x…`` string or a decimal string for the same address, and those
     spellings must not look like different runs (or the same run twice).
     """
-    fields = {k: v for k, v in record.items() if k not in _VOLATILE_RECORD_FIELDS}
+    fields = record.copy()
+    fields.pop("ts", None)
+    fields.pop("solved_at", None)
     va = fields.get("va")
     if isinstance(va, str) and va:
         with contextlib.suppress(ValueError):
             fields["va"] = str(parse_int_literal(va.strip()))
     elif isinstance(va, int) and not isinstance(va, bool):
         fields["va"] = str(va)
-    return json.dumps(fields, sort_keys=True, default=str)
+    return _run_key_encoder().encode(fields)
 
 
 def _line_matches_run_key(
-    raw: bytes, key: str, target: str, symbol: str, matched: bool, symbol_needle: bytes | None
+    raw: bytes,
+    key: str,
+    target: str,
+    symbol: str,
+    matched: bool,
+    symbol_needle: bytes | None,
+    decoder: Any = None,
 ) -> bool:
     """True when raw JSONL line *raw* encodes a record matching *key*."""
     if symbol_needle is not None and symbol_needle not in raw and b"\\u" not in raw:
@@ -680,7 +810,7 @@ def _line_matches_run_key(
     if not stripped:
         return False
     try:
-        record = msgspec.json.decode(stripped)
+        record = decoder.decode(stripped) if decoder is not None else msgspec.json.decode(stripped)
     except ValueError:
         return False
     if not isinstance(record, dict):
@@ -699,7 +829,7 @@ def _record_present(path: Path, key: str, target: str, symbol: str, matched: boo
 
     Reads the tail window first; when the tail covers the entire file (size <=
     ``_TAIL_READ_BYTES + _TAIL_ALIGN_BYTES``), skips the full-file scan.
-    Pre-filters raw lines by *symbol* and decoded records by
+    Pre-filters raw chunks and lines by *symbol* and decoded records by
     ``(target, symbol, matched)`` before invoking :func:`_run_key`.
     """
     symbol_needle = (
@@ -707,6 +837,7 @@ def _record_present(path: Path, key: str, target: str, symbol: str, matched: boo
         if symbol and symbol.isascii() and '"' not in symbol and "\\" not in symbol
         else None
     )
+    decoder, _ = _json_decoders()
     try:
         with path.open("rb") as fh:
             fh.seek(0, os.SEEK_END)
@@ -717,12 +848,15 @@ def _record_present(path: Path, key: str, target: str, symbol: str, matched: boo
             aligned = max(0, start - _TAIL_ALIGN_BYTES)
             fh.seek(aligned)
             tail_bytes = fh.read()
-            lines = tail_bytes.splitlines()
-            if aligned:
-                lines = lines[1:]
-            for raw in lines:
-                if _line_matches_run_key(raw, key, target, symbol, matched, symbol_needle):
-                    return True
+            if symbol_needle is None or symbol_needle in tail_bytes or b"\\u" in tail_bytes:
+                lines = tail_bytes.splitlines()
+                if aligned:
+                    lines = lines[1:]
+                for raw in lines:
+                    if _line_matches_run_key(
+                        raw, key, target, symbol, matched, symbol_needle, decoder
+                    ):
+                        return True
             if aligned == 0:
                 return False
             fh.seek(0)
@@ -733,19 +867,27 @@ def _record_present(path: Path, key: str, target: str, symbol: str, matched: boo
                 if not chunk:
                     break
                 remaining -= len(chunk)
-                chunk_lines = (pending + chunk).splitlines(keepends=True)
-                pending = (
-                    chunk_lines.pop()
-                    if chunk_lines and not chunk_lines[-1].endswith(b"\n")
-                    else b""
-                )
-                for raw in chunk_lines:
-                    if _line_matches_run_key(raw, key, target, symbol, matched, symbol_needle):
-                        return True
-            if pending.strip() and _line_matches_run_key(
-                pending, key, target, symbol, matched, symbol_needle
+                buf = pending + chunk
+                nl = buf.rfind(b"\n")
+                if nl == -1:
+                    pending = buf
+                    continue
+                complete = buf[: nl + 1]
+                pending = buf[nl + 1 :]
+                if symbol_needle is None or symbol_needle in complete or b"\\u" in complete:
+                    for raw in complete.splitlines():
+                        if _line_matches_run_key(
+                            raw, key, target, symbol, matched, symbol_needle, decoder
+                        ):
+                            return True
+            if pending.strip() and (
+                symbol_needle is None or symbol_needle in pending or b"\\u" in pending
             ):
-                return True
+                for raw in pending.splitlines():
+                    if _line_matches_run_key(
+                        raw, key, target, symbol, matched, symbol_needle, decoder
+                    ):
+                        return True
     except OSError as exc:
         if path.exists():
             log.warning("cannot read GA run log %s for duplicate check: %s", path, exc)
@@ -961,33 +1103,42 @@ def _prune_loss_records(path: Path) -> None:
     except OSError:
         log.warning("Cannot read GA run log %s for pruning", path, exc_info=True)
         return
+    decoder, probe_decoder = _json_decoders()
     keep: list[bool] = []
+    pruned_keys_rev: list[str] = []
     losses_kept = 0
     for raw_bytes in reversed(raw_lines):
-        parsed: Any = None
-        with contextlib.suppress(ValueError):
-            parsed = msgspec.json.decode(raw_bytes.strip())
-        is_loss = isinstance(parsed, dict) and not bool(parsed.get("matched"))
+        stripped = raw_bytes.strip()
+        is_loss = False
+        if stripped:
+            try:
+                if stripped.isascii():
+                    probe = probe_decoder.decode(stripped)
+                    is_loss = not bool(probe.matched)
+                else:
+                    parsed = decoder.decode(stripped)
+                    is_loss = isinstance(parsed, dict) and not bool(parsed.get("matched"))
+            except ValueError:
+                is_loss = False
         keep_now = not is_loss or losses_kept < _LOSS_RECORD_RETENTION
-        if is_loss and keep_now:
-            losses_kept += 1
+        if is_loss:
+            if keep_now:
+                losses_kept += 1
+            else:
+                parsed_pruned: Any = None
+                with contextlib.suppress(ValueError):
+                    parsed_pruned = decoder.decode(stripped)
+                if isinstance(parsed_pruned, dict):
+                    pruned_keys_rev.append(_run_key(parsed_pruned))
         keep.append(keep_now)
     kept = [raw for raw, keep_now in zip(raw_lines, reversed(keep), strict=True) if keep_now]
     if len(kept) == len(raw_lines):
         return
     # Tombstone pruned losses before the rewrite publishes: a crash between
     # the two leaves a dropped replay (safe) over a duplicated record.
-    pruned_keys: list[str] = []
-    for raw_bytes, keep_now in zip(raw_lines, reversed(keep), strict=True):
-        if keep_now:
-            continue
-        parsed_pruned: Any = None
-        with contextlib.suppress(ValueError):
-            parsed_pruned = msgspec.json.decode(raw_bytes.strip())
-        if isinstance(parsed_pruned, dict):
-            pruned_keys.append(_run_key(parsed_pruned))
-    if pruned_keys:
-        _record_pruned_keys(path, pruned_keys)
+    if pruned_keys_rev:
+        pruned_keys_rev.reverse()
+        _record_pruned_keys(path, pruned_keys_rev)
     # Shared atomic replace, not ``write_text`` + ``os.replace``: this
     # republishes the whole log, wins included (no other copy), and a bare
     # replace leaves blocks in page cache, so a power cut can publish an empty
@@ -1036,7 +1187,7 @@ def load_ga_runs(project_root: Path, *, target: str = "", limit: int = 100) -> l
     # log, but the common unfiltered / dense case reads ~64 KiB instead
     # of the entire (wins-unbounded) history on every ``match history``.
     window = max(_TAIL_ALIGN_BYTES, min(size, limit * 4096 + _TAIL_ALIGN_BYTES))
-    tail = _tail_ga_records(p, size, window, target=target)
+    tail = _tail_ga_records(p, size, window, target=target, limit=limit)
     if tail is not None and len(tail) >= limit:
         return tail[:limit]
     if tail is not None and window >= size:
@@ -1060,7 +1211,7 @@ def load_ga_runs(project_root: Path, *, target: str = "", limit: int = 100) -> l
 
 
 def _tail_ga_records(
-    path: Path, size: int, window: int, *, target: str
+    path: Path, size: int, window: int, *, target: str, limit: int | None = None
 ) -> list[dict[str, Any]] | None:
     """Newest-first matching records in the last *window* bytes, or ``None``.
 
@@ -1076,20 +1227,33 @@ def _tail_ga_records(
             raw = fh.read()
     except OSError:
         return None
+    target_needle = (
+        target.encode("ascii")
+        if target and target.isascii() and '"' not in target and "\\" not in target
+        else None
+    )
+    decoder, _ = _json_decoders()
     out: list[dict[str, Any]] = []
     for line in reversed(raw.splitlines()):
+        if target_needle is not None and target_needle not in line and b"\\u" not in line:
+            continue
         stripped = line.strip()
         if not stripped:
             continue
         try:
-            record = msgspec.json.decode(stripped.decode("utf-8", errors="replace"))
+            record = decoder.decode(stripped)
         except ValueError:
-            continue
+            try:
+                record = decoder.decode(stripped.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
         if not isinstance(record, dict):
             continue
         if target and record.get("target") != target:
             continue
         out.append(record)
+        if limit is not None and len(out) >= limit:
+            break
     return out
 
 

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 lazy import contextlib
 lazy import re
 lazy import warnings
+lazy from operator import itemgetter
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
@@ -74,6 +75,19 @@ lazy from rebrew.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+_NO_CDECL_PROFILES: frozenset[str] = frozenset(
+    {
+        "borland-2.0",
+        "borland-3.1",
+        "borland-5.5",
+        "watcom-2.0-win32",
+        "watcom-2.0-win16",
+        "gcc-14.2.0",
+        "mingw-16.2.0",
+        "clang-18.1.8",
+    }
+)
 
 
 def _decomp_comment_lines(decomp_code: str, decomp_backend: str) -> list[str]:
@@ -148,16 +162,7 @@ def _render_skeleton(
         lines.append("#endif\n")
     elif convention_stub is not None:
         signature = convention_stub
-    elif profile in (
-        "borland-2.0",
-        "borland-3.1",
-        "borland-5.5",
-        "watcom-2.0-win32",
-        "watcom-2.0-win16",
-        "gcc-14.2.0",
-        "mingw-16.2.0",
-        "clang-18.1.8",
-    ):
+    elif profile in _NO_CDECL_PROFILES:
         # TCC/bcc32/wcc/gcc: cdecl is the default convention; __cdecl is
         # a syntax error in TCC 3.1 ("Declaration syntax error").
         signature = f"int {func_name}(void)"
@@ -364,6 +369,28 @@ def _convention_stub(
 
 FuncLookup = dict[int, tuple[str, str]]
 
+
+class _LazyFuncLookup(dict[int, tuple[str, str]]):
+    """Build ``build_function_lookup(cfg)`` lazily on first tail-call lookup."""
+
+    __slots__ = ("_cfg", "_loaded")
+
+    def __init__(self, cfg: ProjectConfig) -> None:
+        super().__init__()
+        self._cfg = cfg
+        self._loaded = False
+
+    def ensure_loaded(self) -> None:
+        if not self._loaded:
+            self._loaded = True
+            try:
+                from rebrew.binary.asm import build_function_lookup
+
+                self.update(build_function_lookup(self._cfg))
+            except Exception:  # best-effort resolution
+                logger.debug("function lookup build failed", exc_info=True)
+
+
 _HEX_ADDR_RE = re.compile(r"0x([0-9a-fA-F]+)")
 _DECOR_RE = re.compile(r"@([0-9]+)\s*$")
 _ANY_NEWLINE_RE = re.compile(r"\r\n|\r|\n")
@@ -410,6 +437,8 @@ def _tail_call_arg_count(
             except Exception:  # best-effort resolution
                 logger.debug("function lookup build failed", exc_info=True)
                 return 0, ""
+        elif isinstance(lazy_lookup, _LazyFuncLookup):
+            lazy_lookup.ensure_loaded()
         name, _status = lazy_lookup.get(target, ("", ""))
         dm = _DECOR_RE.search(name)
         if dm is not None:
@@ -637,7 +666,9 @@ def _stale_size_note(
     (``skeleton --batch``), so the per-function probe does not re-enter
     ``load_binary``/``extract_raw_bytes`` per row; ``None`` keeps the
     single-VA path (one stock parse through the shared cache)."""
-    if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
+    if getattr(cfg, "arch", "") != "x86_32" or (
+        binary_info is None and not cfg.target_binary.exists()
+    ):
         return None
     from rebrew.formats.binary_loader import function_extent_from_disasm
 
@@ -655,24 +686,25 @@ def _stale_size_note(
 
             raw = extract_raw_bytes(cfg.target_binary, va, min(size, 512))
         if raw:
-            import capstone
-
             from rebrew.binary.analysis import capstone_handle
 
-            md = capstone_handle(CS_ARCH_X86, CS_MODE_32, detail=True)
-            insns = list(md.disasm(raw, va))
+            md = capstone_handle(CS_ARCH_X86, CS_MODE_32)
             # Exclude returns reached by conditional jumps from the epilogue count.
             # Multiple remaining returns are evidence of a merged inventory entry.
+            # Every x86-32 conditional jump takes a relative immediate target.
             jcc_targets: set[int] = set()
-            for ins in insns:
-                mnemonic = ins.mnemonic
-                if mnemonic.startswith("j") and not mnemonic.startswith("jmp"):
-                    for op in ins.operands:
-                        if op.type == capstone.x86.X86_OP_IMM:
-                            jcc_targets.add(op.imm)
-            epilogues = {
-                ins.address for ins in insns if ins.mnemonic.startswith("ret")
-            } - jcc_targets
+            ret_addrs: set[int] = set()
+            for addr, _insn_size, mnemonic, op_str in md.disasm_lite(raw, va):
+                if mnemonic.startswith("ret"):
+                    ret_addrs.add(addr)
+                elif (
+                    mnemonic.startswith("j")
+                    and not mnemonic.startswith("jmp")
+                    and op_str.startswith("0x")
+                ):
+                    with contextlib.suppress(ValueError):
+                        jcc_targets.add(int(op_str, 16))
+            epilogues = ret_addrs - jcc_targets
             if len(epilogues) >= 2:
                 return (
                     f"declared size {size}B spans multiple functions "
@@ -848,11 +880,37 @@ _POSSIBLE_FUNCTION_STARTS: set[int] = {
 }
 
 
+#: First-byte opcodes/prefixes that can begin an x86-32 ``jmp`` or ``call``
+#: instruction (direct/indirect/far plus legacy prefixes). Any other leading
+#: byte cannot be a jump/call thunk, skipping Capstone disassembly on 95%+ of
+#: real functions in :func:`list_uncovered`.
+_THUNK_START_BYTES: frozenset[int] = frozenset(
+    {
+        0xE8,
+        0xE9,
+        0xEA,
+        0xEB,
+        0xFF,
+        0x9A,
+        0x66,
+        0x67,
+        0x2E,
+        0x3E,
+        0x26,
+        0x36,
+        0x64,
+        0x65,
+        0xF2,
+        0xF3,
+    }
+)
+
+
 def _is_thunk_bytes(raw: bytes, va: int, md: Any) -> bool:
     """True when *raw* starts with a single ``jmp`` or ``call X; jmp Y`` thunk."""
-    if len(raw) < 2:
+    if len(raw) < 2 or raw[0] not in _THUNK_START_BYTES:
         return False
-    insns = list(md.disasm_lite(raw, va, count=3))
+    insns = list(md.disasm_lite(raw, va, count=2))
     if not insns:
         return False
     mnem0 = insns[0][2]
@@ -965,7 +1023,7 @@ def list_uncovered(
 
         uncovered.append((va, size, name))
 
-    uncovered.sort(key=lambda x: x[1])
+    uncovered.sort(key=itemgetter(1))
     return uncovered
 
 
@@ -1111,10 +1169,9 @@ def _run_batch_mode(
     count = min(batch, len(uncovered))
     created: list[dict[str, Any]] = []
     # Tail-call resolution needs a VA→(name, status) map; building it scans
-    # the whole source tree, so build ONE instance for the whole batch.
-    from rebrew.binary.asm import build_function_lookup
-
-    batch_func_lookup: FuncLookup = build_function_lookup(cfg)
+    # the whole source tree, so populate ONE shared instance lazily on the
+    # first tail call in the batch (zero scan when no function tail-calls).
+    batch_func_lookup: FuncLookup = _LazyFuncLookup(cfg)
     # One target parse for every per-function size probe below, mirroring
     # the one metadata rewrite: the stock helpers only hit the shared
     # loader cache, so a batch paid stat+realpath per row and re-ran the
@@ -1965,9 +2022,8 @@ def main(
 
     va_int = parse_va(va_str, json_mode=json_output)
 
-    # Index by VA: a linear scan over a large structure.json paid O(inventory)
-    # for one lookup on every skeleton invocation.
-    ghidra_entry = {func.va: func for func in ghidra_funcs}.get(va_int)
+    # Reverse scan preserves last-wins semantics without allocating a full dict.
+    ghidra_entry = next((func for func in reversed(ghidra_funcs) if func.va == va_int), None)
 
     size: int
     ghidra_name: str
