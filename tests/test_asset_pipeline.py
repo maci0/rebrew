@@ -38,6 +38,25 @@ ASSETS = ROOT / "assets"
 BRAND = ROOT / "brand"
 PROMO = ROOT / "promo"
 
+#: Absolute author-machine path prefixes no shipped byte may carry:
+#: Linux home, macOS home, root home, both Windows spellings, temp dirs.
+_AUTHOR_PATH_PREFIXES = (
+    b"/home/",
+    b"/Users/",
+    b"/root/",
+    b"\\Users\\",
+    b"C:\\",
+    b"c:\\",
+    b"C:/",
+    b"/tmp/",
+)
+
+
+def _has_author_path(blob: bytes) -> bool:
+    """True when ``blob`` carries an absolute author-machine path."""
+    return any(prefix in blob for prefix in _AUTHOR_PATH_PREFIXES)
+
+
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 _PNG_BIT_DEPTHS = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
@@ -126,6 +145,38 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
             f"bit_depth={bit_depth} color_type={color_type} interlace={interlace} "
             f"requires {expected}"
         )
+    # Each scanline opens with a filter byte 0..4; PNG defines no other
+    # value, so a 5 here is a file every decoder refuses that a
+    # length-only check passed. Walk the (pass) rows the geometry names.
+    passes = (
+        [(width, height)]
+        if interlace == 0
+        else [
+            (
+                (width - x0 + xs - 1) // xs if width > x0 else 0,
+                (height - y0 + ys - 1) // ys if height > y0 else 0,
+            )
+            for x0, y0, xs, ys in (
+                (0, 0, 8, 8),
+                (4, 0, 8, 8),
+                (0, 4, 4, 8),
+                (2, 0, 4, 4),
+                (0, 2, 2, 4),
+                (1, 0, 2, 2),
+                (0, 1, 1, 2),
+            )
+        ]
+    )
+    bits_per_pixel = _PNG_CHANNELS[color_type] * bit_depth
+    pos = 0
+    for pass_wide, pass_high in passes:
+        if not pass_high:
+            continue
+        stride = (pass_wide * bits_per_pixel + 7) // 8
+        for _ in range(pass_high):
+            if raw[pos] > 4:
+                raise ValueError(f"invalid PNG filter byte {raw[pos]} at row offset {pos}")
+            pos += 1 + stride
     return (width, height), bit_depth, color_type
 
 
@@ -308,6 +359,8 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
     }
     _GOVERNING = _SINGLETONS | {b"tEXt", b"zTXt", b"iTXt"}
     for ctype in tags:
+        if not all(65 <= byte <= 90 or 97 <= byte <= 122 for byte in ctype):
+            raise AssertionError(f"{where}: PNG chunk type {ctype!r} is not ASCII letters")
         if ctype not in _CRITICAL and ctype[:1].isupper():
             raise AssertionError(f"{where}: unknown critical PNG chunk {ctype!r}")
     _seen_singletons: set[bytes] = set()
@@ -346,13 +399,48 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
             assert position < first_idat, (
                 f"{where}: {ctype!r} colour chunk follows IDAT and cannot govern it"
             )
+    # PLTE shape: whole RGB entries, 1..256 of them, present exactly on
+    # palette images (required there, optional suggested palette on true
+    # colour). An odd/empty length or a missing palette is a file
+    # decoders refuse or render with no colours; on colour types 2/6 a
+    # suggested palette past 256 entries names no byte either.
+    (_pw, _ph), _pbd, _pct = _png_info(data)
+    _pltes = [payload for ctype, payload in chunk_list if ctype == b"PLTE"]
+    if _pct == 3:
+        assert _pltes, f"{where}: palette PNG without PLTE chunk"
+    for _plte in _pltes:
+        assert len(_plte) % 3 == 0 and _plte, (
+            f"{where}: PLTE length {len(_plte)} is not whole RGB entries"
+        )
+        assert len(_plte) // 3 <= 256, (
+            f"{where}: PLTE has {len(_plte) // 3} entries, past the 256 a byte index names"
+        )
+    if _pct == 3 and _pltes:
+        # A palette index past PLTE has no colour: undefined rendering.
+        # Refuse it here so the fringe helper is not the only reader
+        # that can see it (rendered exports decode through PIL instead).
+        _assert_palette_indices_in_range(data, where)
     declared = False
     for ctype, payload in chunk_list:
+        if ctype == b"PLTE":
+            continue
         if ctype in (b"tEXt", b"zTXt", b"iTXt"):
             # Compressed (zTXt) and UTF-8/translated (iTXt) text carry the
             # same keys a tEXt does; checking tEXt alone let a zTXt ``File``
             # chunk smuggle the author's absolute path past the gate.
             key, _sep, text = _text_chunk_key_value(ctype, payload)
+            # PNG text keyword: 1-79 Latin-1 printable chars, no leading/
+            # trailing/consecutive space, and the separator NUL present.
+            # An empty or oversized keyword is a chunk decoders refuse.
+            assert _sep and 1 <= len(key) <= 79, (
+                f"{where}: {ctype!r} keyword {key[:40]!r} is missing or not 1-79 bytes"
+            )
+            assert key == key.strip(b" ") and b"  " not in key, (
+                f"{where}: {ctype!r} keyword {key!r} has leading/trailing/double space"
+            )
+            assert all(32 <= byte <= 126 or byte >= 161 for byte in key), (
+                f"{where}: {ctype!r} keyword {key!r} is not Latin-1 printable"
+            )
             assert key not in {
                 b"File",
                 b"Date",
@@ -361,24 +449,18 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
                 b"date:modify",
                 b"date:timestamp",
             }, f"{where}: ships author-path/timestamp {ctype!r} {key!r}"
-            assert b"/home/" not in text and b"\\Users\\" not in text, (
-                f"{where}: {ctype!r} {key!r} embeds an author path"
-            )
+            assert not _has_author_path(text), f"{where}: {ctype!r} {key!r} embeds an author path"
         elif ctype == b"eXIf":
             # EXIF rides beside the pixels (Blender ships a resolution-only
             # block): no shipped file needs camera/body/software history, and
             # a string field there can embed the same author path unchecked.
-            assert b"/home/" not in payload and b"\\Users\\" not in payload, (
-                f"{where}: eXIf embeds an author path"
-            )
+            assert not _has_author_path(payload), f"{where}: eXIf embeds an author path"
         elif ctype == b"caBX":
             # C2PA provenance boxes (the ChatGPT-image manifests in
             # mascot/espresso renders): the same author-path refusal as
             # text/EXIF, applied to the raw box bytes. The manifests'
             # timestamps are provenance, not export instants to strip.
-            assert b"/home/" not in payload and b"\\Users\\" not in payload, (
-                f"{where}: caBX embeds an author path"
-            )
+            assert not _has_author_path(payload), f"{where}: caBX embeds an author path"
         elif ctype == b"bKGD":
             # Length is fixed by the colour type (one palette index, one
             # grey sample, or an RGB triple; sample fields are 16-bit in
@@ -535,17 +617,23 @@ def _svg_root_size(data: bytes) -> tuple[int, int]:
             if not (width.isdigit() and height.isdigit()):
                 raise ValueError(f"svg width/height {width!r}x{height!r} are not integer pixels")
             viewbox = attrs.get("viewBox", "")
-            parts = viewbox.split()
-            if len(parts) == 4:
+            # SVG allows comma/space separators; splitting on whitespace
+            # alone read "0,0,10,10" as one part and skipped the aspect
+            # check on a letterboxing root.
+            parts = [part for part in re.split(r"[\s,]+", viewbox.strip()) if part]
+            if viewbox.strip():
+                if len(parts) != 4:
+                    raise ValueError(f"svg viewBox {viewbox!r} is not four numbers")
                 try:
-                    vb_width, vb_height = float(parts[2]), float(parts[3])
+                    vb_min_x, vb_min_y, vb_width, vb_height = (float(part) for part in parts)
                 except ValueError:
-                    vb_width = vb_height = 0.0
-                if (
-                    vb_width > 0
-                    and vb_height > 0
-                    and int(width) * vb_height != int(height) * vb_width
-                ):
+                    raise ValueError(f"svg viewBox {viewbox!r} is not four numbers") from None
+                if vb_width <= 0 or vb_height <= 0:
+                    raise ValueError(
+                        f"svg viewBox {viewbox!r} has non-positive size; the drawing never renders"
+                    )
+                _ = (vb_min_x, vb_min_y)
+                if int(width) * vb_height != int(height) * vb_width:
                     raise ValueError(
                         f"svg viewBox {viewbox!r} aspect disagrees with "
                         f"{width}x{height}; the drawing letterboxes on load"
@@ -832,6 +920,91 @@ class TestPngStructure:
         # Unknown ancillary chunks are skipped by decoders and pass.
         _assert_png_conventions(base(_png_chunk(b"abCD", b"\x00\x01")), "fixture.png")
 
+    def test_png_shape_hand_fixtures_are_refused(self) -> None:
+        # Hand PNGs a decoder refuses but the length/CRC walk passed: a
+        # filter byte past 4, a non-letter chunk type, an odd/empty or
+        # missing PLTE, and a palette index past PLTE (conventions, not
+        # only the fringe helper, must name it).
+        def rgba_filter(filer: int) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+            return (
+                _PNG_SIGNATURE
+                + _png_chunk(b"IHDR", ihdr)
+                + _png_chunk(b"sRGB", b"\x03")
+                + _png_chunk(b"IDAT", zlib.compress(bytes([filer, 0, 0, 0, 255])))
+                + _png_chunk(b"IEND", b"")
+            )
+
+        with pytest.raises(ValueError, match="filter byte"):
+            _png_info(rgba_filter(5))
+        assert _png_info(rgba_filter(4)) == ((1, 1), 8, 6)
+        ihdr6 = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        bad_type = (
+            _PNG_SIGNATURE
+            + _png_chunk(b"IHDR", ihdr6)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"\x00BCD", b"\x00")
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + _png_chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="not ASCII letters"):
+            _assert_png_conventions(bad_type, "fixture.png")
+
+        def palette_png(plte: bytes | None, index: int = 0) -> bytes:
+            ihdr3 = struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0)
+            chunks = _png_chunk(b"IHDR", ihdr3) + _png_chunk(b"sRGB", b"\x03")
+            if plte is not None:
+                chunks += _png_chunk(b"PLTE", plte)
+            return (
+                _PNG_SIGNATURE
+                + chunks
+                + _png_chunk(b"IDAT", zlib.compress(bytes([0, index])))
+                + _png_chunk(b"IEND", b"")
+            )
+
+        with pytest.raises(AssertionError, match="whole RGB entries"):
+            _assert_png_conventions(palette_png(b"\xff\x00\x00\xff"), "fixture.png")
+        with pytest.raises(AssertionError, match="whole RGB entries"):
+            _assert_png_conventions(palette_png(b""), "fixture.png")
+        with pytest.raises(AssertionError, match="without PLTE"):
+            _assert_png_conventions(palette_png(None), "fixture.png")
+        with pytest.raises(AssertionError, match="past PLTE"):
+            _assert_png_conventions(palette_png(b"\xff\x00\x00", index=5), "fixture.png")
+        # Odd PLTE on a true-colour raster (suggested palette) refuses too.
+        odd_suggested = (
+            _PNG_SIGNATURE
+            + _png_chunk(b"IHDR", ihdr6)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"PLTE", b"\xff\x00")
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + _png_chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="whole RGB entries"):
+            _assert_png_conventions(odd_suggested, "fixture.png")
+
+        # Text keyword and author-path shapes: empty keyword, macOS and
+        # Windows drive paths in text/EXIF payloads.
+        def text_png(extra: bytes) -> bytes:
+            return (
+                _PNG_SIGNATURE
+                + _png_chunk(b"IHDR", ihdr6)
+                + _png_chunk(b"sRGB", b"\x03")
+                + extra
+                + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + _png_chunk(b"IEND", b"")
+            )
+
+        with pytest.raises(AssertionError, match="keyword"):
+            _assert_png_conventions(text_png(_png_chunk(b"tEXt", b"\x00hi")), "fixture.png")
+        with pytest.raises(AssertionError, match="author path"):
+            _assert_png_conventions(
+                text_png(_png_chunk(b"tEXt", b"Comment\x00/Users/alice/pic.png")), "fixture.png"
+            )
+        with pytest.raises(AssertionError, match="author path"):
+            _assert_png_conventions(
+                text_png(_png_chunk(b"eXIf", b"C:\\Users\\alice\\pic.png")), "fixture.png"
+            )
+
     def test_text_and_iccp_inflate_bounds_refuse_by_name(self) -> None:
         # A small zTXt inflating past the text cap and an iCCP inflating
         # past the profile cap refuse by name instead of expanding to
@@ -939,6 +1112,26 @@ class TestDeclaredSizes:
         )
         with pytest.raises(ValueError, match="duplicate"):
             _strict_webmanifest(bad_duplicate)
+        # Wrong types and a non-hex colour used to pass the key checks:
+        # the browser drops the manifest on an int theme_color.
+        with pytest.raises(ValueError, match="not a string"):
+            _strict_webmanifest(
+                '{"theme_color": 123,'
+                ' "icons": [{"src": "a.png", "sizes": "1x1", "type": "image/png"}]}'
+            )
+        with pytest.raises(ValueError, match="hex colour"):
+            _strict_webmanifest(
+                '{"theme_color": "espresso",'
+                ' "icons": [{"src": "a.png", "sizes": "1x1", "type": "image/png"}]}'
+            )
+        with pytest.raises(ValueError, match="not image/png"):
+            _strict_webmanifest(
+                '{"icons": [{"src": "a.png", "sizes": "1x1", "type": "image/jpeg"}]}'
+            )
+        with pytest.raises(ValueError, match="package-relative"):
+            _strict_webmanifest(
+                '{"icons": [{"src": "..\\\\evil.png", "sizes": "1x1", "type": "image/png"}]}'
+            )
 
     def test_favicon_file_names_match_dimensions(self) -> None:
         favicons = sorted((ASSETS / "web").glob("favicon-*.png"))
@@ -1139,6 +1332,18 @@ def _strict_webmanifest(text: str) -> dict[str, object]:
     unknown = set(manifest) - {"name", "short_name", "theme_color", "background_color", "icons"}
     if unknown:
         raise ValueError(f"unknown webmanifest keys {sorted(unknown)}")
+    # Every present field must carry its declared type: an int
+    # theme_color or a list name otherwise passes the key checks and
+    # the browser silently drops the whole manifest.
+    for field in ("name", "short_name", "theme_color", "background_color"):
+        if field in manifest and not isinstance(manifest[field], str):
+            raise ValueError(f"webmanifest {field!r} is not a string")
+    for field in ("theme_color", "background_color"):
+        value = manifest.get(field)
+        if isinstance(value, str) and not re.fullmatch(
+            r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", value
+        ):
+            raise ValueError(f"webmanifest {field!r} {value!r} is not a hex colour")
     icons = manifest.get("icons")
     if not isinstance(icons, list) or not icons:
         raise ValueError("webmanifest declares no icons")
@@ -1151,6 +1356,11 @@ def _strict_webmanifest(text: str) -> dict[str, object]:
         for required in ("src", "sizes", "type"):
             if required not in icon:
                 raise ValueError(f"webmanifest icon {index} lacks {required!r}")
+        if icon["type"] != "image/png":
+            raise ValueError(
+                f"webmanifest icon {index} type {icon['type']!r} is not image/png; "
+                "the shipped icon is a PNG payload"
+            )
         sizes = icon["sizes"]
         if not isinstance(sizes, str) or not re.fullmatch(r"[1-9]\d*x[1-9]\d*", sizes):
             raise ValueError(f"webmanifest icon {index} sizes {sizes!r} is not WxH")
@@ -1170,9 +1380,12 @@ def _strict_webmanifest(text: str) -> dict[str, object]:
         if (
             not isinstance(src, str)
             or not src
+            or src != src.strip()
+            or "\\" in src
             or src.startswith(("/", "#", "data:", "http://", "https://"))
             or "://" in src
             or ".." in src.split("/")
+            or "//" in src
         ):
             raise ValueError(f"webmanifest icon {index} src {src!r} is not a package-relative path")
     seen_srcs: set[str] = set()
@@ -1543,6 +1756,50 @@ def _palette_fringed(data: bytes) -> int:
     return fringed
 
 
+def _assert_palette_indices_in_range(data: bytes, where: str) -> None:
+    """Every decoded palette index names a PLTE entry.
+
+    Non-interlaced 8-bit only (the shipped palette shape): an index past
+    PLTE has no colour in any decoder, so it refuses by name here
+    instead of only inside the fringe counter.
+    """
+    (width, height), bit_depth, color_type = _png_info(data)
+    assert color_type == 3 and bit_depth == 8, f"{where}: palette index check needs 8-bit palette"
+    ihdr = next(payload for ctype, payload in _png_chunks(data) if ctype == b"IHDR")
+    assert ihdr[12] == 0, f"{where}: interlaced palette index check not written"
+    palette = next(payload for ctype, payload in _png_chunks(data) if ctype == b"PLTE")
+    entries = len(palette) // 3
+    raw = zlib.decompress(b"".join(p for t, p in _png_chunks(data) if t == b"IDAT"))
+    previous = bytearray(width)
+    position = 0
+    for _row in range(height):
+        filter_type = raw[position]
+        position += 1
+        line = bytearray(raw[position : position + width])
+        position += width
+        for index in range(width):
+            left = line[index - 1] if index else 0
+            up = previous[index]
+            up_left = previous[index - 1] if index else 0
+            if filter_type == 1:
+                line[index] = (line[index] + left) & 0xFF
+            elif filter_type == 2:
+                line[index] = (line[index] + up) & 0xFF
+            elif filter_type == 3:
+                line[index] = (line[index] + (left + up) // 2) & 0xFF
+            elif filter_type == 4:
+                estimate = left + up - up_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+                predictor = left if pa <= pb and pa <= pc else up if pb <= pc else up_left
+                line[index] = (line[index] + predictor) & 0xFF
+            elif filter_type != 0:
+                raise ValueError(f"unknown PNG filter {filter_type}")
+        for palette_index in line:
+            assert palette_index < entries, (
+                f"{where}: palette index {palette_index} past PLTE ({entries} entries)"
+            )
+
+
 def _pixel(data: bytes, width: int, channels: int, x: int, y: int) -> tuple[int, ...]:
     start = (y * width + x) * channels
     return tuple(data[start : start + channels])
@@ -1695,17 +1952,34 @@ def _svg_references(text: str) -> tuple[set[str], set[str], list[str]]:
     ids: set[str] = set()
     refs: set[str] = set()
     external: list[str] = []
+    # Active/external headers no href scan names: a DOCTYPE can define an
+    # external entity a renderer fetches, foreignObject embeds HTML
+    # (<img src> inside it is outside this scan), event-handler attributes
+    # run script, and a bare src names an <image> payload href-less
+    # renderers honour. The one shipped <script> (promo reduced-motion
+    # pause) is carved out by its caller, not here.
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        external.append("DOCTYPE/ENTITY")
+    if "<foreignObject" in text:
+        external.append("foreignObject")
     for match in _SVG_ATTR_RE.finditer(text):
         name = match.group(1)
         value = match.group(2) if match.group(2) is not None else match.group(3)
         if name == "id":
             ids.add(value)
-        elif name in ("href", "xlink:href"):
+        elif name.lower().startswith("on"):
+            external.append(f"event-handler {name}")
+        elif name.lower() in ("href", "xlink:href"):
             target = value.strip()
             if target.startswith("#"):
                 refs.add(target[1:])
             elif not target.lower().startswith("data:"):
                 external.append(target)
+        elif name.lower() == "src":
+            # A src attribute is never a paint server; on image/script it
+            # names a payload outside the file exactly like an href.
+            if value.strip():
+                external.append(value.strip())
         elif name == "aria-labelledby":
             refs |= set(value.split())
     for url in re.findall(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", text):
@@ -1744,6 +2018,22 @@ class TestSvg:
                 text = path.read_text(encoding="utf-8")
                 ids, refs, external = _svg_references(text)
                 assert refs <= ids, f"{path}: dangling internal references {sorted(refs - ids)}"
+                # promo/espresso.svg ships one inline <script> that only
+                # pauses animation for reduced-motion (inert as <img>,
+                # live as <object>, which assets/index.html uses for it).
+                # It is the sole scripted SVG allowed, and only in that
+                # exact harmless form; any other <script> refuses.
+                if path == PROMO / "espresso.svg":
+                    assert text.count("<script") == 1 and "pauseAnimations" in text, (
+                        f"{path}: espresso.svg script is not the reduced-motion pause"
+                    )
+                    # The script element itself is the carve-out: strip
+                    # it, then every other reference check runs unchanged.
+                    text = re.sub(r"<script>.*?</script>", "", text, flags=re.S)
+                    ids, refs, external = _svg_references(text)
+                    assert refs <= ids, f"{path}: dangling internal references {sorted(refs - ids)}"
+                else:
+                    assert "<script" not in text, f"{path}: ships an inline <script>"
                 assert not external, f"{path}: external references {external}"
                 # A CSS ``url(...)`` paint server names no href; an external
                 # one (a webfont, a pattern image) fetches outside the
@@ -1789,6 +2079,28 @@ class TestSvg:
             '<svg width="10" height="10"><use xlink:href="#missing"/></svg>'
         )
         assert refs == {"missing"}
+        # Header/active forms the href scan alone missed: an event
+        # handler runs script, a DOCTYPE entity fetches, foreignObject
+        # embeds HTML, and a bare src names an outside payload.
+        _ids, _refs, external = _svg_references('<svg width="10" height="10" onload="alert(1)"/>')
+        assert external == ["event-handler onload"], external
+        _ids, _refs, external = _svg_references(
+            '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
+            '<svg width="10" height="10"><text>&x;</text></svg>'
+        )
+        assert external == ["DOCTYPE/ENTITY"], external
+        _ids, _refs, external = _svg_references(
+            '<svg width="10" height="10"><foreignObject><img src="evil.png"/></foreignObject></svg>'
+        )
+        assert "foreignObject" in external and "evil.png" in external, external
+        _ids, _refs, external = _svg_references(
+            '<svg width="10" height="10"><image src="evil.png"/></svg>'
+        )
+        assert external == ["evil.png"], external
+        _ids, _refs, external = _svg_references(
+            '<svg width="10" height="10"><a href="javascript:alert(1)"><rect width="1" height="1"/></a></svg>'
+        )
+        assert external == ["javascript:alert(1)"], external
 
     def test_every_shipped_svg_has_an_accessible_name(self) -> None:
         # Every shipped SVG is an image (WCAG 1.1.1): an inline <img> or
@@ -1874,6 +2186,42 @@ class TestHtmlReferences:
             _assert_case_exact(path)
             checked += 1
         assert checked >= 10, f"only {checked} local references checked; the page moved"
+
+    def test_preview_pages_local_references_resolve(self) -> None:
+        # Every local reference form a preview page can carry (link href,
+        # script src, object data, media src/poster, CSS url()) must
+        # resolve case-exactly: a renamed file in any one of them is a
+        # broken favicon/hero/font, and the img/object/a loops above
+        # never saw link/script/CSS references at all.
+        checked = 0
+        for page, base in ((ASSETS / "index.html", ASSETS), (BRAND / "index.html", BRAND)):
+            html = page.read_text(encoding="utf-8")
+            targets = (
+                re.findall(r'<link[^>]*href="([^"]+)"', html)
+                + re.findall(r'<script[^>]*src="([^"]+)"', html)
+                + re.findall(r'<(?:source|video|audio|embed|iframe)[^>]*src="([^"]+)"', html)
+                + re.findall(r'<video[^>]*poster="([^"]+)"', html)
+                + re.findall(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", html)
+            )
+            for srcset in re.findall(r'srcset="([^"]+)"', html):
+                targets.extend(
+                    candidate.strip().split()[0]
+                    for candidate in srcset.split(",")
+                    if candidate.strip()
+                )
+            for target in targets:
+                if target.startswith(
+                    ("http://", "https://", "//", "data:", "#", "mailto:", "javascript:")
+                ):
+                    continue
+                ref = target.split("#")[0].split("?")[0]
+                if not ref:
+                    continue
+                path = base / ref
+                assert path.is_file(), f"{page} references missing {target!r}"
+                _assert_case_exact(path)
+                checked += 1
+        assert checked >= 1, "no preview-page local references checked; the pages moved"
 
     def test_preview_pages_carry_the_brand_head(self) -> None:
         """Both preview pages name the espresso band, not the browser default.
