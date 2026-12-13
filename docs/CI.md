@@ -55,7 +55,8 @@ the lint job runs directly. It does not install `clang-format` or
 ### Test and package gates
 
 - `make coverage` runs the full suite against `COV_FLOOR`; the test job then
-  runs `make gen-fixtures-check` and `make idempotency-check`. The
+  runs `make gen-fixtures-check`, `make gen-dispatch-schema-check`, and
+  `make idempotency-check`. The
   idempotency sweep compares two runs, ignoring timestamps and derived read
   caches; mutating cases must change their scratch project on the first run.
   The sweep rebuilds directories it owns; pass a fresh `--fixture-dir` when
@@ -114,7 +115,7 @@ contexts: `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos
 | Job | Gate |
 |-----|------|
 | `lint` | ruff, ruff format, C format/tidy, unoptimized/optimized/sanitizer C checks, C compile-cost, ty, `uv audit` |
-| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and Biome HTML lint |
+| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, dispatch schema freshness, idempotency sweep, and Biome HTML lint |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |

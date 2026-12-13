@@ -1897,7 +1897,7 @@ class TestCiPins:
                 "cli-contract",
                 "Upload per-test timings (skills)",
                 "junit-skills.xml",
-                "${{ always() && steps.install.outcome == 'success' }}",
+                "${{ !cancelled() && steps.install.outcome == 'success' }}",
             ),
         ):
             steps = ci["jobs"][job_name]["steps"]
@@ -7369,9 +7369,14 @@ unshare() {
         with no step named. Each now appends seconds+exit to a
         ``build/ci-timings/*.tsv`` and uploads it under ``always()``,
         timing only (a failed gate still exits nonzero after its
-        record line, same posture as the lint steps).
+        record line, same posture as the lint steps). The test-tail
+        upload warns on a missing record like its siblings: the tail
+        gates never run after a failed/cancelled coverage step, so
+        requiring the file would mask that verdict.
         """
         ci = _ci_yml_text()
+        wrapped = ci.split("name: test-step-timings", 1)[1].split("- name:", 1)[0]
+        assert "if-no-files-found: warn" in wrapped
         for step_tsv in (
             "pre-commit-steps.tsv",
             "test-steps.tsv",

@@ -875,13 +875,16 @@ jobs:
       - name: Upload test step timings
         # Fixture-freshness / idempotency kept no time record: a growing
         # sweep read only as a longer job. Separate upload so a missing
-        # record there cannot ride a present coverage record.
+        # record there cannot ride a present coverage record. `warn`,
+        # like every sibling timings upload: the tail gates never run
+        # after a failed/cancelled coverage step, so requiring the file
+        # would mask that verdict with a missing-artifact error.
         if: ${{ always() && matrix.python-version == '3.15.2' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-step-timings
           path: build/ci-timings/test-steps.tsv
-          if-no-files-found: error
+          if-no-files-found: warn
           overwrite: true
           compression-level: 0
           retention-days: 14
@@ -1689,7 +1692,9 @@ jobs:
         # Only when install succeeded: a failed sync already named
         # SKIPPED-skills-sync above; requiring the file then would turn
         # that named skip into a second, opaque missing-artifact error.
-        if: ${{ always() && steps.install.outcome == 'success' }}
+        # `!cancelled()`, mirroring the step that writes the record: a
+        # cancelled run skips the sync but still ran `always()` uploads.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-skills
