@@ -97,8 +97,7 @@ lazy from rebrew.errors import (
     ConfigKeyError,
     ConfigNotFoundError,
 )
-lazy from rebrew.metadata.files import metadata_fingerprint
-lazy from rebrew.metadata.storage import backend_routes, metadata_store
+lazy from rebrew.metadata.storage import backend_routes, metadata_fingerprint, metadata_store
 lazy from rebrew.utils import (
     BYTES_PER_MIB,
     COMPILER_EXECUTION_BACKENDS,

@@ -19,6 +19,7 @@ from cachetools import LRUCache
 
 lazy from rebrew.metadata.files import METADATA_FILENAMES
 lazy from rebrew.metadata.files import TomlStore as TomlStore
+lazy from rebrew.metadata.files import metadata_fingerprint as metadata_fingerprint
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.pgsql import PgsqlStore, validate_pgsql_settings
 lazy from rebrew.metadata.replication import JOURNAL_PATH, RoutedStore
