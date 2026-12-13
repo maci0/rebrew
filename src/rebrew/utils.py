@@ -20,7 +20,7 @@ groups its commonly used helpers by purpose.
   ``load_toml_for_write`` / ``load_toml_for_write_strict``, ``read_json_text``
 - **Atomic and locked writes**: ``atomic_write_text`` / ``atomic_write_bytes``,
   ``publish_new_file``, ``atomic_write_locked``, ``unlink_readonly``, ``remove_tree``,
-  ``file_lock`` / ``file_handle_lock``,
+  ``file_lock`` / ``file_handle_lock`` / ``try_file_handle_lock``,
   ``preserve_corrupt``, ``source_backup`` / ``SOURCE_BACKUP_DIRNAME`` (the
   pre-run copy of a source a sweep rewrites in place)
 - **Subprocesses**: ``run_process_group`` (process-tree teardown, timeout,
@@ -4197,6 +4197,34 @@ def file_handle_lock(lock_fh: IO[str], *, shared: bool = False) -> Generator[Non
                 # surfacing this in the caller's finally would mask the
                 # exception that made the body unwind.
                 logger.debug("unlock failed on %s: %s", getattr(lock_fh, "name", "<handle>"), exc)
+
+
+@contextlib.contextmanager
+def try_file_handle_lock(lock_fh: IO[str]) -> Generator[bool]:
+    """Try an exclusive non-blocking lock on *lock_fh*; yield whether it was taken.
+
+    POSIX uses ``flock(LOCK_EX | LOCK_NB)`` and reports contention as
+    ``False`` instead of raising.  Windows has no whole-file non-blocking
+    exclusive probe equivalent to ``flock`` (``msvcrt.locking`` locks only
+    bytes at the current file position), so report ``False`` without
+    locking: a caller that must not block or fail on an unsupported host
+    skips its locked work instead of crashing on a missing ``fcntl``.
+    The lock is released on exit when taken.  Ceiling: the Windows
+    ``False`` is "unknown", not "contended"; the only current caller is
+    the Linux-only unshare export detach, unreachable on Windows today.
+    """
+    if fcntl is None:
+        yield False
+        return
+    try:
+        fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
 
 
 @contextlib.contextmanager

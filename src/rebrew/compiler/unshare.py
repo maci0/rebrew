@@ -16,7 +16,6 @@ import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-lazy import fcntl
 lazy import hashlib
 lazy import logging
 lazy import os
@@ -47,6 +46,7 @@ lazy from rebrew.utils import (
     run_process_group,
     sha256_file,
     tail_text,
+    try_file_handle_lock,
 )
 
 __all__ = [
@@ -168,10 +168,11 @@ def _detach_unused_exports(root: Path, keep: set[str]) -> list[Path]:
             or f"sha256:{directory.name}" in keep
         ):
             continue
-        with (directory / _IN_USE).open("a", encoding="utf-8") as fh:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with (
+            (directory / _IN_USE).open("a", encoding="utf-8") as fh,
+            try_file_handle_lock(fh) as locked,
+        ):
+            if not locked:
                 continue
             target = images / f"{_REMOVING}{directory.name}"
             directory.rename(target)

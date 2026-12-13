@@ -154,6 +154,33 @@ def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
         handle.close()
 
 
+def test_try_file_handle_lock_without_fcntl_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``try_file_handle_lock`` reports contention, never raises, without fcntl.
+
+    The unshare export detach calls it on hosts where a missing ``fcntl``
+    (Windows) previously raised ``ImportError`` out of the tag swap. The
+    platforms job runs this probe on every OS: on POSIX it takes and
+    releases a real lock; with ``fcntl`` hidden it yields ``False``.
+    """
+    import rebrew.utils as utils
+    from rebrew.utils import try_file_handle_lock
+
+    handle = (tmp_path / "probe.lock").open("a+", encoding="utf-8")
+    try:
+        if os.name == "posix":
+            with try_file_handle_lock(handle) as locked:
+                assert locked is True
+            with try_file_handle_lock(handle) as locked_again:
+                assert locked_again is True
+        monkeypatch.setattr(utils, "fcntl", None)
+        with try_file_handle_lock(handle) as locked:
+            assert locked is False
+    finally:
+        handle.close()
+
+
 def test_without_answer_without_sigxcpu(monkeypatch: pytest.MonkeyPatch) -> None:
     import signal
 
