@@ -2699,7 +2699,10 @@ def _latency_avg_ms(total_ms: float, requests: Any) -> float:
     """
     if isinstance(requests, bool) or not isinstance(requests, int | float):
         return 0.0
-    if isinstance(requests, float) and not math.isfinite(requests):
+    # A fractional count is not a count: dividing by 0.5 reports twice the
+    # total as the mean, and 2.9 invents a denominator nobody measured
+    # (like ``ops.http._finite_count``, non-integral floats read as corrupt).
+    if isinstance(requests, float) and not (math.isfinite(requests) and requests.is_integer()):
         return 0.0
     try:
         if requests <= 0:

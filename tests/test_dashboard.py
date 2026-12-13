@@ -5365,6 +5365,19 @@ class TestServedCounters:
         assert totals["client_errors"] == 0
         assert totals["not_modified"] == 0
 
+    def test_latency_avg_refuses_fractional_counts(self) -> None:
+        """A fractional request count is corrupt, not a denominator.
+
+        ``100.0 / 0.5`` reported twice the total as the mean and ``2.9``
+        invented a sample count; integral floats and ints still average.
+        """
+        from rebrew.coverage.dashboard import _latency_avg_ms
+
+        assert _latency_avg_ms(100.0, 0.5) == 0.0
+        assert _latency_avg_ms(100.0, 2.9) == 0.0
+        assert _latency_avg_ms(100.0, 4) == 25.0
+        assert _latency_avg_ms(100.0, 4.0) == 25.0
+
 
 class TestSlowRequestLine:
     """A route that starts costing a second has to say so on the stream."""
