@@ -649,6 +649,7 @@ def main(
         error_exit(
             f"invalid --min-severity {min_severity!r}; expected one of: {', '.join(SEVERITY_ORDER)}",
             json_mode=json_output,
+            kind="usage",
         )
     if directory is None:
         cfg = require_config(target=target, json_mode=json_output)
@@ -671,12 +672,13 @@ def main(
         paged = paged[:limit_val]
     truncated = page_truncated(total, offset_val, len(paged))
     if json_output:
+        page = [{key: row[key] for key in selected} for row in paged] if selected else paged
         json_print(
             {
                 **result,
-                "findings": (
-                    [{key: row[key] for key in selected} for row in paged] if selected else paged
-                ),
+                "findings": page,
+                "items": page,
+                "total": total,
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,

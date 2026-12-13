@@ -317,6 +317,8 @@ class TestSecurityScanCli:
             "root",
             "files_scanned",
             "findings",
+            "items",
+            "total",
             "count",
             "by_severity",
             "offset",
@@ -357,10 +359,12 @@ class TestSecurityScanCli:
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
         assert payload["count"] == len(all_findings)
+        assert payload["total"] == len(all_findings)
         assert payload["offset"] == 0
         assert payload["limit"] == 1
         assert payload["truncated"] is True
         assert payload["findings"] == all_findings[:1]
+        assert payload["items"] == payload["findings"]
         assert payload["by_severity"] == cli_payload(full)["by_severity"]
 
     def test_every_exec_and_spawn_form_is_flagged_once(self, tmp_path: Path) -> None:
@@ -428,6 +432,8 @@ class TestSecurityScanCli:
             "error": "invalid --min-severity 'bogus'; expected one of: high, medium, low",
             "code": 2,
         }
+        last = [line for line in result.stderr.splitlines() if line.strip()][-1]
+        assert '"kind":"usage"' in last
 
     def test_missing_directory_errors(self, tmp_path: Path) -> None:
         result = runner.invoke(

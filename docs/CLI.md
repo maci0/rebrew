@@ -1008,8 +1008,8 @@ code account, or null when `.text` was not measured; `coverage.statuses`
 counts each covered function once; `documented` counts STUB rows marked
 non-targets; `coverage.ghidra_funcs` equals `rebrew status`'s
 `functions.total` (tracked rows plus discovered functions, minus library rows
-and switch arms); `total_items` counts every action before `--offset` and
-`--limit`; `count` is the returned page length.
+and switch arms); `total_items` (also `total`) counts every action before
+`--offset` and `--limit`; `count` is the returned page length.
 
 `start-data` is the unchecked data lane after skipping import slots, BSS, and
 zero-fill tails, unlike the status data table, which counts every named
@@ -1926,9 +1926,10 @@ Each finding carries `rule`, `cwe`, `severity`, `confidence`, `file`, `line`
 everything). `--offset` and `--limit` page the finding rows (file, line,
 rule order); JSON keeps `count` / `by_severity` as the unpaged filtered
 totals and adds `offset`, `limit`, and `truncated`. `--json` prints
-`{"root", "files_scanned", "findings", "count", "by_severity", "offset",
-"limit", "truncated"}`; `by_severity` always has `high`, `medium` and
-`low` keys. No findings exits 0.
+`{"root", "files_scanned", "findings", "items", "total", "count",
+"by_severity", "offset", "limit", "truncated"}` (`items` mirrors the paged
+`findings`; `total` mirrors `count`); `by_severity` always has `high`,
+`medium` and `low` keys. No findings exits 0.
 
 A finding is a review indicator, not proof of an exploitable bug.
 

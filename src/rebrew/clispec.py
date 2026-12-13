@@ -614,6 +614,8 @@ _PAGINATED_FIELDS: dict[str, tuple[tuple[Any, ...], ...]] = {
         ("va", "string"),
         ("matched", "boolean"),
         ("ts", "string"),
+        ("generations", "integer"),
+        ("source_file", "string"),
     ),
     "orphans list": (
         ("module", "string"),

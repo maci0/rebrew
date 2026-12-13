@@ -218,6 +218,7 @@ def coverage_json_payload(
             "statuses": status_counts,
         },
         "total_items": total_items,
+        "total": total_items,
         "count": len(display_items),
         "offset": offset,
         "limit": count,

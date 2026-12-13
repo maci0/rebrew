@@ -261,6 +261,10 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
     solutions = _commands(schema_document)["match solutions"]
     assert solutions["cardinality"] == "unbounded"
     assert solutions["pagination"] == command["pagination"]
+    assert {field["name"] for field in solutions["output_fields"]} >= {
+        "generations",
+        "source_file",
+    }
     findings = _commands(schema_document)["source findings"]
     assert findings["cardinality"] == "unbounded"
     assert findings["pagination"] == command["pagination"]

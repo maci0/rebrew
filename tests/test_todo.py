@@ -2200,6 +2200,7 @@ class TestTodoCli:
         # improve-match item for my_func. ``>= 1`` also passed a collector
         # that duplicated items or emitted a spurious lane.
         assert data["total_items"] == 2
+        assert data["total"] == data["total_items"]
         assert data["count"] == 2
         assert [i["va"] for i in data["items"]] == ["0x00000000", "0x00001000"]
         assert [i["category"] for i in data["items"]] == ["setup", "improve-match"]
