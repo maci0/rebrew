@@ -67,7 +67,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew binsync pull` | Pull Git state and reconcile its fields. Preview with `--dry-run`. |
 | `rebrew binsync export` | Export local state; Git actions are opt-in. |
 | `rebrew binsync import` | Reconcile local state without pulling Git. |
-| `rebrew cache` | Manage the compile cache. Inspect with `rebrew cache stats`. See [apply confirmation](../SKILL.md#apply-confirmation) before `rebrew cache clear`. |
+| `rebrew cache stats` / `clear` | Inspect or delete the compile cache. See [apply confirmation](../SKILL.md#apply-confirmation) before `clear`. |
 
 ## Compile a library function from project sources
 

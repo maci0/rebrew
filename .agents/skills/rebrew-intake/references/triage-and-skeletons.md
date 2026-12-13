@@ -46,9 +46,8 @@ rebrew skeleton 0x<VA> --xrefs          # with caller context from Ghidra
 `--batch N` picks the N smallest eligible functions (`--skip-fragments` skips
 mid-function entries on x86-32; `--min-size 10` is the lower bound,
 `--max-size` an optional upper bound). `--decomp` needs a reachable
-decompiler (`--decompiler`: `auto`, `r2ghidra`, `r2dec`, `ghidra`, `kuna`,
-`m2c`, `angr`; `skeleton` defaults to `auto`, standalone `rebrew decompile`
-to `kuna`); select `angr` explicitly, with `rebrew[prove]` installed. For
+decompiler; see the value list and defaults in
+[SKILL.md](../SKILL.md#5-8-compilation-units-scope-first-skeletons). For
 FLIRT-identified library functions, use the header's configured CRT source
 path (`rebrew library crt-match`; get it from `rebrew cfg detect-crt show`,
 never guess a `toolchain/` tree) or a project `zlib-1.1.3/` tree.

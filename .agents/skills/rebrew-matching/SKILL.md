@@ -134,7 +134,7 @@ launching above the example. `match run` otherwise rejects `--dry-run`
 without `--seed-llm`.
 `match run --seed-llm --dry-run` previews the seed request;
 `match qualifiers --dry-run` lists candidates;
-`match flags`/`toolchains --count` estimates compiles.
+`match flags --count` / `match toolchains --count` estimates compiles.
 
 ## 3. Flag Sweep
 
