@@ -1049,6 +1049,22 @@ class TestKunaBackend:
             assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert "KUNA_SPECS" not in seen["env"]
 
+    def test_kuna_specs_relative_override_is_dropped(self, tmp_path: Path, monkeypatch) -> None:
+        """A relative KUNA_SPECS must not resolve specs against the cwd.
+
+        ``rebrew cfg effective`` refuses it as non-absolute; the decompiler
+        honored it whenever a like-named dir sat under the cwd.
+        """
+        import rebrew.decompiler as dc
+
+        monkeypatch.chdir(tmp_path)
+        specs = tmp_path / "relative" / "specs"
+        specs.mkdir(parents=True)
+        monkeypatch.setenv("KUNA_SPECS", "relative/specs")
+        monkeypatch.setattr(dc, "_WARNED_KUNA_SPECS", {})
+        with pytest.warns(ConfigWarning, match="must be an absolute path"):
+            assert dc._kuna_specs_override() is None
+
     def test_warned_kuna_specs_registry_is_bounded(self, tmp_path: Path, monkeypatch) -> None:
         """Distinct bad KUNA_SPECS paths cannot grow the warn-once latch forever."""
         import rebrew.decompiler as dc

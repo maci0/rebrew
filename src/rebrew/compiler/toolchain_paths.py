@@ -29,7 +29,18 @@ def toolchains_repo() -> Path:
     """
     env = os.environ.get(TOOLCHAINS_DIR_ENV, "").strip()
     if env:
-        return Path(env).expanduser()
+        path = Path(env).expanduser()
+        if not path.is_absolute():
+            # A relative override resolves against whoever's cwd happens to
+            # run the command, so `rebrew cfg effective` reports the same
+            # value `check_env_toolchains_dir` rejects. Fail here with that
+            # knob named instead of probing Dockerfiles under the cwd.
+            from rebrew.errors import ConfigError
+
+            raise ConfigError(
+                f"{TOOLCHAINS_DIR_ENV}={env!r} must be an absolute path (resolved to {path})"
+            )
+        return path
     return _sibling_toolchains_repo_cached()
 
 

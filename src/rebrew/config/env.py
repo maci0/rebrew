@@ -603,11 +603,16 @@ def check_env_display_name(raw: str) -> None:
 def check_env_toolchains_dir(raw: str) -> None:
     """Raise when ``REBREW_TOOLCHAINS_DIR`` names no directory.
 
-    ``compiler.toolchain_paths.toolchains_repo`` returns the value as-is,
-    so a relative or missing override resolves Dockerfiles against the
-    cwd and fails later with a missing-file error that names neither knob.
-    Blank is valid: the sibling checkout wins.
+    A relative override resolves Dockerfiles against the cwd, so it is
+    refused here and in ``compiler.toolchain_paths.toolchains_repo``
+    alike. Blank is valid: the sibling checkout wins.
     """
+    value = raw.strip()
+    if value and not Path(value).expanduser().is_absolute():
+        raise ConfigError(
+            f"REBREW_TOOLCHAINS_DIR={value!r} must be an absolute path "
+            f"(resolved to {Path(value).expanduser()})"
+        )
     check_env_dir("REBREW_TOOLCHAINS_DIR", raw)
 
 
@@ -1091,6 +1096,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_OCI_RUNTIME", container_oci_runtime),
         (DECOMPME_API_ENV, _url_parser(DECOMPME_API_ENV)),
         (REBREW_FLIRT_SIGS_DIR_ENV, partial(check_env_dir, REBREW_FLIRT_SIGS_DIR_ENV)),
+        (
+            KUNA_SPECS_ENV,
+            partial(check_env_absolute_path, name=KUNA_SPECS_ENV),
+        ),
         (KUNA_SPECS_ENV, partial(check_env_dir, KUNA_SPECS_ENV)),
         (
             LLM_PROJECT_ENDPOINT_TRUST_ENV,

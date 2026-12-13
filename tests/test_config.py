@@ -3245,6 +3245,26 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_TOOLCHAINS_DIR": "  "}) == {}
         assert env_knob_errors({}) == {}
 
+    def test_toolchains_dir_relative_is_reported(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A relative REBREW_TOOLCHAINS_DIR fails at cfg time and at use alike.
+
+        ``toolchains_repo`` used to return the value as-is, so a relative
+        override resolved Dockerfiles against the cwd while ``cfg
+        effective`` named a different (not-a-directory) error.
+        """
+        from rebrew.compiler.toolchain_paths import toolchains_repo
+        from rebrew.config import ConfigError, env_knob_errors
+
+        rel = "relative/toolchains"
+        assert "REBREW_TOOLCHAINS_DIR" in env_knob_errors({"REBREW_TOOLCHAINS_DIR": rel})
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", rel)
+        with pytest.raises(ConfigError, match="must be an absolute path"):
+            toolchains_repo()
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(tmp_path))
+        assert toolchains_repo() == tmp_path
+
     def test_ops_numeric_and_dir_knobs_are_reported(self, tmp_path: Path) -> None:
         from rebrew.config import env_knob_errors
 

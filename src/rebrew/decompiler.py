@@ -43,7 +43,7 @@ lazy from rich.text import Text
 from rebrew.errors import RebrewError
 lazy from rebrew import ghidra
 lazy from rebrew.c_syntax.parser import CALLING_CONVENTION
-lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
+lazy from rebrew.config import KUNA_SPECS_ENV, config_warn, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
 lazy from rebrew.utils import (
     argv_operand,
@@ -730,15 +730,27 @@ _WARNED_KUNA_SPECS: dict[str, None] = {}
 def _kuna_specs_override() -> str | None:
     """The operator's ``KUNA_SPECS``, or None when unset, blank, or not a directory.
 
-    A path that is not a directory is not honored: handed to kuna, an export
-    left behind by a moved checkout fails every decompile.  Warn once, the
-    same treatment every other directory-valued env knob gets in
+    A path that is not a directory — or is relative, resolving against the
+    operator's cwd — is not honored: handed to kuna, an export left behind
+    by a moved checkout fails every decompile.  Warn once, the same
+    treatment every other directory-valued env knob gets in
     :func:`rebrew.config.env_dir_path`, which also raises the error
     ``rebrew cfg effective`` reports for a set-but-unusable ``KUNA_SPECS``.
     """
     raw = os.environ.get(KUNA_SPECS_ENV, "")
     path = expand_env_path(raw)
     if path is None:
+        return None
+    if not path.is_absolute():
+        with _WARNED_KUNA_SPECS_LOCK:
+            first = str(path) not in _WARNED_KUNA_SPECS
+            _WARNED_KUNA_SPECS[str(path)] = None
+            while len(_WARNED_KUNA_SPECS) > _WARNED_KUNA_SPECS_MAX:
+                del _WARNED_KUNA_SPECS[next(iter(_WARNED_KUNA_SPECS))]
+        if first:
+            config_warn(
+                f"{KUNA_SPECS_ENV}={raw.strip()!r} must be an absolute path (resolved to {path})"
+            )
         return None
     if not path.is_dir():
         with _WARNED_KUNA_SPECS_LOCK:
