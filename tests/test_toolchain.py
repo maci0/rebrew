@@ -3791,9 +3791,7 @@ class TestDockerBuildProcessGroup:
         assert "--pull=false" not in calls[1]
         assert "--pull" not in calls[1]
 
-    def test_pull_policy_is_required(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_pull_policy_is_required(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Omitting `pull=` must fail at the call site, not silently fetch.
 
         `stream` is likewise required; `pull` having a default let a new

@@ -1296,7 +1296,7 @@ class TestHtmlReferences:
         # must agree, or the hero distorts (or 404s) while every local
         # check passes. Height follows the same aspect as the file.
         text = (ROOT / "README.md").read_text(encoding="utf-8")
-        picture = re.search(r"<picture>(.*?)</picture>", text, re.S)
+        picture = re.search(r"<picture>(.*?)</picture>", text, re.DOTALL)
         assert picture, "README hero <picture> not found"
         block = picture.group(1)
         for url in re.findall(r"https://raw\.githubusercontent\.com/[^\s\"']+", block):

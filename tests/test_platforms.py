@@ -622,7 +622,7 @@ def test_shell_join_matches_host_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     assert shell_join(["rebrew", "intake", "original/my game.exe"]) == (
         'rebrew intake "original/my game.exe"'
     )
-    assert shell_join(["rebrew", "init", "--binary", 'a"b']) == r'rebrew init --binary a\"b'
+    assert shell_join(["rebrew", "init", "--binary", 'a"b']) == r"rebrew init --binary a\"b"
     monkeypatch.setattr("rebrew.utils.os.name", "posix")
     assert shell_join(["rebrew", "init", "--target", "my game"]) == (
         "rebrew init --target 'my game'"

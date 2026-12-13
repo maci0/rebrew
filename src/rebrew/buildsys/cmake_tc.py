@@ -690,7 +690,7 @@ def _borland_args(
     try:
         payload = ("\r\n".join(lines) + "\r\n").encode("cp1252", errors="surrogateescape")
     except UnicodeEncodeError as exc:
-        bad = exc.object[exc.start]  # type: ignore[index]
+        bad = exc.object[exc.start]
         raise ConfigError(
             f"TLINK32 response file cannot name {bad!r} in Windows-1252: "
             "the Borland linker takes ANSI paths only"
