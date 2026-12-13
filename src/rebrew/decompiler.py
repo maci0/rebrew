@@ -1442,6 +1442,15 @@ def complete_backends(incomplete: str) -> list[str]:
 #: endpoint it is configured with did not answer (an outage, retried later).
 DecompilerState = Literal["available", "not-installed", "unreachable"]
 
+#: Reasons that pair with ``not-installed``: the backend is absent from this host.
+_NOT_INSTALLED_REASONS: frozenset[str] = frozenset(
+    {"no-rizin", "no-plugin", "no-kuna", "no-m2c", "no-angr", "no-endpoint"}
+)
+
+#: Reasons that pair with ``unreachable``: the backend exists but cannot be
+#: reached now (an outage, retried later).
+_UNREACHABLE_REASONS: frozenset[str] = frozenset({"endpoint-unreachable", "probe-timed-out"})
+
 #: Stable reasons used by doctor and the dispatch schema.
 #: ``probe-timed-out`` is a waiter that gave up behind a stuck leader probe;
 #: it is unreachable (fail-closed, retryable) without naming a Ghidra endpoint
@@ -1482,8 +1491,17 @@ class BackendState:
     reason: DecompilerReason | None = None
 
     def __post_init__(self) -> None:
-        if (self.reason is None) != (self.state == "available"):
-            raise ValueError(f"backend state {self.state!r} with reason {self.reason!r}")
+        if self.state == "available":
+            if self.reason is not None:
+                raise ValueError(f"backend state {self.state!r} with reason {self.reason!r}")
+        elif self.state == "not-installed":
+            if self.reason not in _NOT_INSTALLED_REASONS:
+                raise ValueError(f"backend state {self.state!r} with reason {self.reason!r}")
+        elif self.state == "unreachable":
+            if self.reason not in _UNREACHABLE_REASONS:
+                raise ValueError(f"backend state {self.state!r} with reason {self.reason!r}")
+        else:
+            raise ValueError(f"unknown backend state {self.state!r}")
 
     def to_dict(self) -> dict[str, str]:
         """``{"name", "state"}`` plus ``reason`` when it is not available."""

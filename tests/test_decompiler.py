@@ -2314,3 +2314,25 @@ class TestBackendState:
         monkeypatch.setenv("REBREW_GHIDRA_MCP_ENDPOINT", "ghidra:8080")
         with pytest.raises(ConfigError):
             decompiler.configured_ghidra_endpoint()
+
+
+class TestBackendStatePairing:
+    """A state/reason pairing the producers never emit is refused at construction."""
+
+    @pytest.mark.parametrize(
+        ("state", "reason"),
+        [
+            ("available", "no-rizin"),
+            ("not-installed", "endpoint-unreachable"),
+            ("not-installed", "probe-timed-out"),
+            ("not-installed", None),
+            ("unreachable", "no-rizin"),
+            ("unreachable", "no-endpoint"),
+            ("unreachable", None),
+        ],
+    )
+    def test_state_reason_pairing_is_enforced(self, state: str, reason: str | None) -> None:
+        from rebrew import decompiler
+
+        with pytest.raises(ValueError, match="backend state"):
+            decompiler.BackendState("ghidra", state, reason)  # ty: ignore[invalid-argument-type]
