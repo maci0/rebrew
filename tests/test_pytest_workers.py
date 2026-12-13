@@ -14,6 +14,7 @@ from parse_util import read_test_file
 from pytest_ansi_env import (
     _selection_paths,
     _warn_missing_test_extras,
+    pytest_configure,
     pytest_load_initial_conftests,
 )
 
@@ -199,6 +200,75 @@ class TestSuiteWorkers:
         pytest_load_initial_conftests(_early(["tests/test_core.py"], xdist=False), None, args)
         assert args == ["tests/test_core.py", "-q"]
         assert capsys.readouterr().out == ""
+
+
+class TestOptimizedRefusal:
+    """``python -O`` refuses test runs but not a collect-only listing."""
+
+    def _run_child(self, *args: str) -> Any:
+        env = {k: v for k, v in os.environ.items() if k != "PYTEST_XDIST_WORKER"}
+        return subprocess.run(
+            [
+                sys.executable,
+                "-O",
+                "-m",
+                "pytest",
+                "tests/test_package_metadata.py::TestDeclaredScripts::test_only_unified_cli_is_installed",
+                "-q",
+                "-p",
+                "no:xdist",
+                "-p",
+                "no:slipcover",
+                "-p",
+                "no:cacheprovider",
+                *args,
+            ],
+            env=env,
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=_CHILD_HANG_BOUND_SECONDS,
+            check=False,
+        )
+
+    def test_optimized_run_refused(self) -> None:
+        result = self._run_child()
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "refusing to run tests under python -O" in result.stdout + result.stderr
+
+    def test_collect_only_spellings_allowed_under_optimized(self) -> None:
+        # Pytest accepts --collectonly/--collect-only/--co for the same
+        # listing; the old argv scan refused the alias spellings while
+        # allowing only the literal ``--collect-only``.
+        for spelling in ("--collectonly", "--collect-only", "--co"):
+            result = self._run_child(spelling)
+            assert result.returncode == 0, (spelling, result.stdout, result.stderr)
+            assert "1 test collected" in result.stdout + result.stderr, spelling
+
+    def test_configure_reads_parsed_collectonly(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Unit pin: pytest_configure consults the parsed namespace, so a
+        # future pytest alias needs no plugin edit.
+        import pytest_ansi_env
+
+        class _Cfg:
+            known_args_namespace = SimpleNamespace(collectonly=True, file_or_dir=[])
+
+        # ``sys.flags`` is read-only; point the plugin's ``sys`` import at a
+        # namespace carrying every attribute the import machinery reads.
+        import sys as _real_sys
+        import types
+
+        fake = types.SimpleNamespace(
+            **{
+                name: getattr(_real_sys.flags, name)
+                for name in dir(_real_sys.flags)
+                if not name.startswith("_")
+            }
+        )
+        fake.optimize = 1
+        monkeypatch.setattr("pytest_ansi_env.sys", fake, raising=False)
+        pytest_configure(_Cfg())  # type: ignore[arg-type]
+        assert {"--collectonly", "--collect-only", "--co"} <= pytest_ansi_env._SERIAL_FLAGS
 
 
 class TestMissingExtrasWarning:

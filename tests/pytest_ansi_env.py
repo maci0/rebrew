@@ -92,8 +92,12 @@ os.environ["COLUMNS"] = "200"
 # suite (and ``__debug__``-guarded production checks): a green run checks
 # nothing. Refuse it here, where every gate loads this plugin, instead of
 # letting `make test`, `make coverage` or a bare `uv run --frozen pytest` pass
-# vacuously. ``--collect-only`` stays allowed: listing names no result.
-_SERIAL_FLAGS = frozenset({"--collect-only", "--pdb", "--trace"})
+# vacuously. Collect-only stays allowed: listing names no result. Pytest
+# spells it ``--collectonly``, ``--collect-only`` and ``--co``; the refusal
+# reads the parsed ``collectonly`` option, not one argv spelling, so an
+# alias cannot be refused for listing nothing (``--co``) or exempted for
+# running tests.
+_SERIAL_FLAGS = frozenset({"--collect-only", "--collectonly", "--co", "--pdb", "--trace"})
 
 #: Match the young-generation GC threshold used by ``rebrew.app.main``.
 #: In a full ``-n auto`` run, the threshold and freeze reduced user-space
@@ -117,7 +121,8 @@ def pytest_configure(config: Any) -> None:
     """Refuse an optimized (`-O`) run: its asserts are stripped, so green is vacuous."""
     import sys
 
-    if sys.flags.optimize and "--collect-only" not in (config.invocation_params.args or ()):
+    collect_only = bool(getattr(config.known_args_namespace, "collectonly", False))
+    if sys.flags.optimize and not collect_only:
         pytest.exit(
             "ERROR: refusing to run tests under python -O (asserts stripped;"
             " re-run without -O / PYTHONOPTIMIZE)",
