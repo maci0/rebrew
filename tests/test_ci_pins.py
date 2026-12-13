@@ -344,6 +344,18 @@ def _agent_skills_md_files() -> tuple[Path, ...]:
 
 
 @cache
+def _package_agents_md_files() -> tuple[Path, ...]:
+    """Per-package instruction markdown under ``src/rebrew`` (``AGENTS.md`` files).
+
+    These files ship no recipes today, but they are the instruction surface
+    a contributor edits next: a timed/profile recipe copied into one would
+    escape both mode gates whole while the root ``AGENTS.md`` is pinned,
+    like the promo/root-doc gap before it. Globbed, not hand-named.
+    """
+    return tuple(sorted((ROOT / "src/rebrew").rglob("AGENTS.md")))
+
+
+@cache
 def _github_workflow_files() -> tuple[Path, ...]:
     return tuple(sorted((ROOT / ".github" / "workflows").glob("*.y*ml")))
 
@@ -7969,6 +7981,7 @@ unshare() {
             *_tools_py_files(),
             *_tools_sh_files(),
             *_agent_skills_md_files(),
+            *_package_agents_md_files(),
             # Same promo/tests + root-instruction surfaces as the
             # sibling bench gate (see there): an unpinned timed recipe
             # in promo/encode.sh or SECURITY.md inherited an ambient
@@ -12480,6 +12493,7 @@ class TestBenchBuildModeGate:
             ROOT / "pyproject.toml",
             *_docs_md_files(),
             *_agent_skills_md_files(),
+            *_package_agents_md_files(),
             # promo/tests shell helpers and the remaining root
             # instruction docs prescribe figures the same way: a
             # timed wrong-mode recipe in promo/encode.sh (the one
@@ -12518,6 +12532,11 @@ class TestBenchBuildModeGate:
         # prescribing recipes. The scanner already fails this content
         # (probe below); the gap was only the surface lists.
         assert Path("promo/encode.sh") in {p.relative_to(ROOT) for p in _promo_sh_files()}
+        # Per-package AGENTS.md files under src/rebrew/ were likewise in
+        # neither gate while the root AGENTS.md was pinned: same gap.
+        assert Path("src/rebrew/compiler/AGENTS.md") in {
+            p.relative_to(ROOT) for p in _package_agents_md_files()
+        }
         probe = tmp_path / "probe.sh"
         probe.write_text(
             "PYTHONOPTIMIZE=1 hyperfine bench_hotpaths.py\n"
