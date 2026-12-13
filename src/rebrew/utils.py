@@ -3861,7 +3861,17 @@ def strip_body(prototype: str) -> str:
             end = prototype.find("*/", i + 2)
             i = len(prototype) if end == -1 else end + 2
             continue
-        if ch in ('"', "'"):
+        if (
+            ch == "'"
+            and 0 < i < len(prototype) - 1
+            and prototype[i - 1].isdigit()
+            and prototype[i + 1].isdigit()
+        ):
+            # A C++ digit separator (1'000) is not a char-literal quote; an
+            # odd count would otherwise hide the body brace inside a
+            # phantom literal that never closes.
+            pass
+        elif ch in ('"', "'"):
             quote = ch
         elif ch == "{":
             return prototype[:i].strip()
@@ -5295,7 +5305,16 @@ def strip_comment_blocks(text: str) -> str:
                     break
             else:
                 buf_append(tok)
-                in_string = tok
+                # A C++ digit separator (1'000) is not a char-literal quote;
+                # an odd count would hide a following /* */ inside a
+                # phantom literal that never closes.
+                if not (
+                    tok == "'"
+                    and 0 < start < n - 1
+                    and line[start - 1].isdigit()
+                    and line[start + 1].isdigit()
+                ):
+                    in_string = tok
                 i = start + 1
 
         joined = "".join(buf)
@@ -5525,10 +5544,15 @@ def is_json_int(value: Any) -> bool:
 
 
 def va_hex(value: object) -> str:
-    """*value* as ``0x%08x`` when an int, else ``str(value)``."""
-    return (
-        f"0x{value:08x}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
-    )
+    """*value* as ``0x%08x`` when an int, else ``str(value)``.
+
+    A negative int keeps the sign outside the prefix (``-0x00000001``):
+    formatting it directly would put the sign inside the digits
+    (``0x-0000001``), which no hex parser reads back.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return f"-0x{-value:08x}" if value < 0 else f"0x{value:08x}"
+    return str(value)
 
 
 def clamped_nonneg_int(value: Any, *, base: int = 10) -> int:

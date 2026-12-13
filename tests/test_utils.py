@@ -49,6 +49,7 @@ from rebrew.utils import (
     retry_log_detail,
     run_process_group,
     strip_bidi_format,
+    va_hex,
     warnings_filters_locked,
     within_char_limit,
 )
@@ -85,6 +86,16 @@ def test_read_source_text_follows_retargeted_symlink(tmp_path: Path) -> None:
     link.unlink()
     link.symlink_to(second)
     assert "second" in read_source_text(link)[0]
+
+
+def test_va_hex_negative_is_well_formed() -> None:
+    """A negative VA renders as ``-0x...``, not the malformed ``0x-...``."""
+    assert va_hex(-1) == "-0x00000001"
+    assert va_hex(-16) == "-0x00000010"
+    assert va_hex(0) == "0x00000000"
+    assert va_hex(0x10) == "0x00000010"
+    assert va_hex(True) == "True"
+    assert va_hex(None) == "None"
 
 
 def test_load_tomllib_strips_utf8_bom(tmp_path: Path) -> None:
@@ -1184,6 +1195,13 @@ class TestStripCommentBlocks:
         src = 'const char *s = "foo\n* note\nbar";\nint x;\n'
         assert strip_comment_blocks(src) == 'const char *s = "foo\n* note\nbar";\nint x;'
 
+    def test_digit_separator_apostrophe_is_not_a_char_literal(self) -> None:
+        """A C++ digit separator (1'000) must not open a char literal and
+        hide the ``/* */`` after it."""
+        from rebrew.utils import strip_comment_blocks
+
+        assert strip_comment_blocks("int x = 1'000; /* c */ int y;") == "int x = 1'000;  int y;"
+
 
 class TestStripBody:
     def test_char_literal_brace_is_not_the_body(self) -> None:
@@ -1211,6 +1229,15 @@ class TestStripBody:
             strip_body("int f(void)\n// trailing comment without brace\n{ return 1; }")
             == "int f(void)\n// trailing comment without brace"
         )
+
+    def test_digit_separator_apostrophe_is_not_a_char_literal(self) -> None:
+        from rebrew.utils import strip_body
+
+        # A C++ digit separator (1'000) is not a quote: with an odd count the
+        # scanner used to open a char literal at the apostrophe and swallow
+        # the body brace, handing BinSync the whole definition.
+        assert strip_body("int f(int x = 1'000) { return x; }") == "int f(int x = 1'000)"
+        assert strip_body("unsigned x = 1'000; int f(void){}") == "unsigned x = 1'000; int f(void)"
 
 
 class TestAtomicWriteParents:
