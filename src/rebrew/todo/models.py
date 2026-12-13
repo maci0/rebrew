@@ -99,8 +99,7 @@ class TodoItem:
 
     def __copy__(self) -> TodoItem:
         """Fast shallow copy bypassing ``__reduce_ex__`` + ``setattr``."""
-        cls = type(self)
-        obj = cls.__new__(cls)
+        obj = object.__new__(type(self))
         obj.category = self.category
         obj.roi_score = self.roi_score
         obj.va = self.va
@@ -468,13 +467,12 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
             first.description += f" — {n_affected} unfinished functions in {filename}"
         suppressed.update(id(item) for item in failures if item is not first)
 
-    isfinite = math.isfinite
     tier_get = _TIER_BY_CAT.get
 
     def order(item: TodoItem) -> tuple[int, int, float, int]:
         roi = item.roi_score
         # comparable_roi: NaN/-inf/huge must not make -roi_score order-dependent.
-        r = roi if (type(roi) is float and isfinite(roi)) else comparable_roi(roi)
+        r = roi if (type(roi) is float and -1e308 <= roi <= 1e308) else comparable_roi(roi)
         return tier_get(item.category, 1), -item.impact_bytes, -r, item.va
 
     kept = [item for item in items if id(item) not in suppressed] if suppressed else list(items)

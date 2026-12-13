@@ -20,14 +20,23 @@ lazy import weakref
 lazy from collections.abc import Iterable
 lazy from typing import Any, Self
 
+lazy from rebrew.compiler import cache as compiler_cache
+lazy from rebrew.compiler.compile import (
+    extract_include_dirs,
+    local_include_order,
+    resolve_include_flags,
+)
+lazy from rebrew.compiler.delphi_compare import is_delphi, program_inputs_digest
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
+lazy from rebrew.compiler.toolchain import TOOLCHAINS
 lazy from rebrew.config import ProjectConfig, compiler_dir, profile_flags_style, source_date_epoch
 lazy from rebrew.metadata.functions import validate_metadata_field
-lazy from rebrew.source.discovery import contained_path, files_with_ext
+lazy from rebrew.source.discovery import contained_path, files_with_ext, source_roots
 lazy from rebrew.utils import (
     BYTES_PER_MIB as BYTES_PER_MIB,
 )
 lazy from rebrew.utils import (
+    cached_source_bytes,
     is_racy_stat,
     path_is_relative_to,
     read_json_text,
@@ -172,8 +181,6 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
     relative_path = getattr(entry, "filepath", "") or ""
     if not relative_path:
         return None
-    from rebrew.source.discovery import source_roots
-
     contained = contained_path(source_roots(cfg), relative_path)
     if contained is None:
         return None
@@ -972,13 +979,12 @@ def _source_body(
             if hit is not None:
                 _SOURCE_MEMO.move_to_end(key)
                 return hit
-    from rebrew.utils import cached_source_bytes
-
     # The annotation scan just read these bytes. Reuse them instead of a
     # second open. 2000 files: 21 ms → the hash alone.
-    data = cached_source_bytes(Path(path_str), mtime_ns, size, ino, ctime_ns)
+    path_obj = Path(path_str)
+    data = cached_source_bytes(path_obj, mtime_ns, size, ino, ctime_ns)
     if data is None:
-        data = Path(path_str).read_bytes()
+        data = path_obj.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if racy:
         # Fresh read above: never serve a prior hit blindly while racy.
@@ -1043,7 +1049,7 @@ def _split_flags(flags: str) -> tuple[str, ...]:
 _ENTRY_INCLUDE_MEMO_LOCK = threading.Lock()
 _ENTRY_INCLUDE_MEMO_MAX = 256
 _ENTRY_INCLUDE_MEMO: OrderedDict[
-    tuple[Any, ...], tuple[tuple[str, ...], tuple[str, ...], str | None]
+    tuple[Any, ...], tuple[tuple[str, ...], tuple[str, ...], str | None, bool]
 ] = OrderedDict()
 
 
@@ -1068,21 +1074,8 @@ def entry_headers_fp(
     decides by. A Delphi entry depends on its whole program, so it
     fingerprints every staged program input instead.
     """
-    from rebrew.compiler.delphi_compare import is_delphi, program_inputs_digest
-
     if is_delphi(cfg, toolchain):
         return program_inputs_digest(filepath)
-    from rebrew.compiler.cache import (
-        forced_include_fingerprint,
-        header_dependency_hash,
-        include_cache_scope,
-    )
-    from rebrew.compiler.compile import (
-        extract_include_dirs,
-        local_include_order,
-        resolve_include_flags,
-    )
-    from rebrew.compiler.toolchain import TOOLCHAINS
 
     compiler_profile = getattr(cfg, "compiler_profile", "") or ""
     spec = TOOLCHAINS.get(toolchain or compiler_profile)
@@ -1090,25 +1083,7 @@ def entry_headers_fp(
     source_dir_str = str(source_dir)
     base_cflags = getattr(cfg, "base_cflags", "") or ""
     shared = getattr(cfg, "shared_dir", None)
-    shared_path: Path | None = None
-    shared_resolved = ""
-    source_resolved = ""
-    if shared is not None:
-        try:
-            shared_path = resolved_path(Path(shared))
-            source_resolved_path = resolved_path(source_dir)
-            shared_resolved = str(shared_path)
-            source_resolved = str(source_resolved_path)
-        except (OSError, ValueError) as exc:
-            # Dropping shared_dir here hashes the source over a different
-            # include path than the compile used, so the mismatch is silent.
-            log.warning(
-                "shared_dir %s could not be resolved against %s (%s); hashing without it",
-                shared,
-                source_dir,
-                exc,
-            )
-            shared_path = None
+    shared_raw = str(shared) if shared is not None else ""
     inc_key = (
         source_dir_str,
         base_cflags,
@@ -1116,8 +1091,7 @@ def entry_headers_fp(
         toolchain or "",
         compiler_profile,
         str(cfg.root),
-        shared_resolved,
-        source_resolved,
+        shared_raw,
         compiler_dir(getattr(cfg, "compiler_includes", None)),
         bool(getattr(cfg, "posix_style", False)),
         id(spec),
@@ -1128,10 +1102,28 @@ def entry_headers_fp(
         if cached_inc is not None:
             _ENTRY_INCLUDE_MEMO.move_to_end(inc_key)
     if cached_inc is not None:
-        flags_tuple, include_dirs_tuple, flags_style = cached_inc
-        flags = list(flags_tuple)
+        flags_tuple, include_dirs_tuple, flags_style, has_forced = cached_inc
         include_dirs = list(include_dirs_tuple)
     else:
+        shared_path: Path | None = None
+        shared_resolved = ""
+        source_resolved = ""
+        if shared is not None:
+            try:
+                shared_path = resolved_path(Path(shared))
+                source_resolved_path = resolved_path(source_dir)
+                shared_resolved = str(shared_path)
+                source_resolved = str(source_resolved_path)
+            except (OSError, ValueError) as exc:
+                # Dropping shared_dir here hashes the source over a different
+                # include path than the compile used, so the mismatch is silent.
+                log.warning(
+                    "shared_dir %s could not be resolved against %s (%s); hashing without it",
+                    shared,
+                    source_dir,
+                    exc,
+                )
+                shared_path = None
         flags = list(_split_flags(base_cflags)) + list(_split_flags(cflags_str))
         flags = resolve_include_flags(flags, source_dir, cfg.root)
         flag_dirs = extract_include_dirs(flags)
@@ -1163,8 +1155,15 @@ def entry_headers_fp(
             if getattr(cfg, "posix_style", False)
             else None
         )
+        has_forced = any(f.startswith(compiler_cache.FORCE_INCLUDE_PREFIXES) for f in flags)
+        flags_tuple = tuple(flags)
         with _ENTRY_INCLUDE_MEMO_LOCK:
-            _ENTRY_INCLUDE_MEMO[inc_key] = (tuple(flags), tuple(include_dirs), flags_style)
+            _ENTRY_INCLUDE_MEMO[inc_key] = (
+                flags_tuple,
+                tuple(include_dirs),
+                flags_style,
+                has_forced,
+            )
             _ENTRY_INCLUDE_MEMO.move_to_end(inc_key)
             while len(_ENTRY_INCLUDE_MEMO) > _ENTRY_INCLUDE_MEMO_MAX:
                 _ENTRY_INCLUDE_MEMO.popitem(last=False)
@@ -1187,11 +1186,17 @@ def entry_headers_fp(
         content = source_bytes.decode("utf-8", errors="surrogateescape")
     except OSError:
         return ""
-    with include_cache_scope():
-        headers = header_dependency_hash(
+    if not has_forced:
+        return compiler_cache.header_dependency_hash(
             content, source_dir_str, include_dirs, flags_style=flags_style
         )
-        forced = forced_include_fingerprint(content, flags, source_dir_str, include_dirs)
+    with compiler_cache.include_cache_scope():
+        headers = compiler_cache.header_dependency_hash(
+            content, source_dir_str, include_dirs, flags_style=flags_style
+        )
+        forced = compiler_cache.forced_include_fingerprint(
+            content, list(flags_tuple), source_dir_str, include_dirs
+        )
     if forced is None:
         return headers
     return hashlib.sha256(f"{headers}:{forced}".encode()).hexdigest()

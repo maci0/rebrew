@@ -2309,7 +2309,7 @@ def source_bindings(
             index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
         )
     if function_entries is None and metadata_dir is not None:
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=not include_evidence)
     prototypes_needed = with_prototypes and syntax.style != "delphi"
     rows = _annotations_from_metadata(
         filepath,

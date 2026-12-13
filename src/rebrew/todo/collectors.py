@@ -432,8 +432,47 @@ def collect_active_functions(
             score = 150.0  # High priority: nothing else can proceed until resolved
             cmd = f"rebrew test 0x{va:08x}"
         else:
-            score = _calc_roi(size, v_match, calc_delta)
-            if (not name or name.startswith("FUN_")) and v_status not in (
+            if (
+                (v_match is None or (type(v_match) is float and -1e308 <= v_match <= 1e308))
+                and (calc_delta is None or type(calc_delta) is int)
+                and type(size) is int
+                and size >= 0
+            ):
+                if v_match is None or v_match <= 0.0:
+                    mp = 0.0
+                elif v_match >= 100.0:
+                    mp = 100.0
+                else:
+                    mp = v_match
+                base_score = 65.0 - (mp * 0.4)
+                modifier = 0.0
+                if calc_delta is not None and calc_delta >= 0:
+                    if calc_delta <= 4:
+                        modifier += 25.0
+                    elif calc_delta <= 20:
+                        modifier += 15.0
+                    elif mp >= 90.0:
+                        modifier -= 15.0
+                elif mp >= 90.0:
+                    modifier -= 15.0
+                if size < 50:
+                    modifier += 15.0
+                elif size < 150:
+                    modifier += 10.0
+                elif size < 300:
+                    modifier += 5.0
+                elif size > 1000:
+                    modifier -= 15.0
+                elif size > 500:
+                    modifier -= 5.0
+                score = base_score + modifier
+                if score > 89.0:
+                    score = 89.0
+                elif score < 1.0:
+                    score = 1.0
+            else:
+                score = _calc_roi(size, v_match, calc_delta)
+            if (not name or (name[0] == "F" and name.startswith("FUN_"))) and v_status not in (
                 "NEAR_MATCHING",
                 "MISSING_SIZE",
             ):
@@ -465,7 +504,7 @@ def collect_active_functions(
                 else:
                     desc = "PROVEN, bytes still differ"
                 cmd = f"rebrew diff 0x{va:08x}"
-            elif blocker and blocker.startswith(ga_prefix):
+            elif blocker and blocker[0] == ga_prefix[0] and blocker.startswith(ga_prefix):
                 # A register-only result is a candidate for symbolic verification.
                 # Without angr, keep the item in the matching queue.
                 if prover_available is None:

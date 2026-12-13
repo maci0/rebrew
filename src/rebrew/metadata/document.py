@@ -797,17 +797,17 @@ def load_metadata_doc(
         # ~half a large store's cache-hit cost. A missing digest (unreadable
         # store) leaves both layers cold for this read.
 
-        def _fp_digest() -> str | None:
+        if len(current_fp) == 1:
+            part0 = current_fp[0]
+            digest: str | None = part0[5] if len(part0) >= 6 and part0[5] != "unreadable" else None
+        else:
             hashes: list[str] = []
             for part in current_fp:
-                if len(part) < 6:
-                    return None
+                if len(part) < 6 or part[5] == "unreadable":
+                    hashes = []
+                    break
                 hashes.append(part[5])
-            if not hashes or "unreadable" in hashes:
-                return None
-            return "\0".join(hashes)
-
-        digest = _fp_digest()
+            digest = "\0".join(hashes) if hashes else None
         if digest is None:
             try:
                 digest = (
@@ -1061,6 +1061,9 @@ def parse_metadata_doc(
     match_key = _META_KEY_MATCH
     is_func_ver = version == FUNCTION_FORMAT_VERSION
     int_fn = int
+    hex_chars = "0123456789abcdefABCDEF"
+    module_cache: dict[str, str] = {}
+    module_cache_get = module_cache.get
     result: dict[tuple[str, int], dict[str, Any]] = {}
     for key, value in doc.items():
         if key == FORMAT_KEY:
@@ -1069,16 +1072,28 @@ def parse_metadata_doc(
             if validate_source:
                 validate_source_metadata(value)
             continue
-        m = match_key(key)
-        if m is None:
+        dot = key.rfind(".0x")
+        if dot > 0:
+            digits = key[dot + 3 :]
+            if 1 <= len(digits) <= 16 and not digits.strip(hex_chars):
+                module = key[:dot]
+            else:
+                m = match_key(key)
+                if m is None:
+                    raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
+                module, digits = m.group(1, 2)
+        else:
+            m = match_key(key)
+            if m is None:
+                raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
+            module, digits = m.group(1, 2)
+        if not module or (type(value) is not dict and not isinstance(value, dict)):
             raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
-        module, digits = m.group(1, 2)
-        if not module or not isinstance(value, dict):
-            raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
-        parsed = (
-            module if module.isascii() else unicodedata.normalize("NFC", module),
-            int_fn(digits, 16),
-        )
+        norm_mod = module_cache_get(module)
+        if norm_mod is None:
+            norm_mod = module if module.isascii() else unicodedata.normalize("NFC", module)
+            module_cache[module] = norm_mod
+        parsed = (norm_mod, int_fn(digits, 16))
         if parsed in result:
             raise ValueError(f"{source}: duplicate metadata keys for {key!r}")
         if check_marker_first and "marker_type" in value:

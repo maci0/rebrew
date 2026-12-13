@@ -1934,10 +1934,25 @@ def _default_session_argv(image_id: str, env: dict[str, str]) -> tuple[str, ...]
     return None
 
 
+def _read_all_fd(fd: int) -> bytes:
+    """Seek *fd* to 0 and read all bytes."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    chunks: list[bytes] = []
+    while True:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b"".join(chunks) if len(chunks) > 1 else (chunks[0] if chunks else b"")
+
+
 def _run_on_pool(pool: _SessionPool, request: _SessionRequest) -> subprocess.CompletedProcess[str]:
     """Execute *request* directly against an in-process :class:`_SessionPool`."""
     deadline = time.monotonic() + request.timeout
-    with _memfd_file("rebrew-stdout") as out, _memfd_file("rebrew-stderr") as err:
+    out_fd = os.memfd_create("rebrew-stdout", os.MFD_CLOEXEC)
+    err_fd = -1
+    try:
+        err_fd = os.memfd_create("rebrew-stderr", os.MFD_CLOEXEC)
         try:
             worker = pool.acquire(request.key, deadline)
         except UnshareError:
@@ -1945,12 +1960,15 @@ def _run_on_pool(pool: _SessionPool, request: _SessionRequest) -> subprocess.Com
             raise
         status = _SIGNALLED_STATUS
         try:
-            status = worker.run(request, [out.fileno(), err.fileno()], deadline)
+            status = worker.run(request, [out_fd, err_fd], deadline)
         finally:
             pool.release(worker, reusable=status < _SIGNALLED_STATUS and status != 125)
-        out.seek(0)
-        err.seek(0)
-        stdout, stderr = _universal_newlines(out.read()), _universal_newlines(err.read())
+        stdout = _universal_newlines(_read_all_fd(out_fd))
+        stderr = _universal_newlines(_read_all_fd(err_fd))
+    finally:
+        os.close(out_fd)
+        if err_fd >= 0:
+            os.close(err_fd)
     return subprocess.CompletedProcess(["warm-session"], status, stdout, stderr)
 
 

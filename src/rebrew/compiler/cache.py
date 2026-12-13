@@ -1285,9 +1285,14 @@ def _drop_dir_index(directory: str) -> None:
     """
     global _dir_index_names
     call_cache = _CALL_DIR_CACHE.get()
-    if call_cache is not None:
+    walk_cache = _CALL_WALK_RESULT_CACHE.get()
+    if call_cache is not None or walk_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
-            call_cache.pop(directory, None)
+            if call_cache is not None:
+                call_cache.pop(directory, None)
+            if walk_cache is not None:
+                for wk in [k for k in walk_cache if k[0] == directory]:
+                    walk_cache.pop(wk, None)
     with _DIR_INDEX_LOCK:
         stale = _DIR_INDEX.pop(directory, None)
         if stale is not None:
@@ -1324,6 +1329,9 @@ _CALL_FORCED_FP_CACHE: ContextVar[
 _CALL_FORCED_TIME_MACRO_CACHE: ContextVar[
     dict[tuple[tuple[str, ...], str | None, tuple[str, ...], bool], bool] | None
 ] = ContextVar("_CALL_FORCED_TIME_MACRO_CACHE", default=None)
+_CALL_WALK_RESULT_CACHE: ContextVar[
+    dict[tuple[str, tuple[str, ...]], tuple[str, str] | None] | None
+] = ContextVar("_CALL_WALK_RESULT_CACHE", default=None)
 _IN_INCLUDE_CACHE_SCOPE: ContextVar[bool] = ContextVar("_IN_INCLUDE_CACHE_SCOPE", default=False)
 #: Set only by :func:`shadow_unchanged` probes: bypass the listing caches so a
 #: create+``utime``-restore (same directory identity, new children) is seen.
@@ -1372,12 +1380,15 @@ def include_cache_scope() -> Generator[None]:
         if _CALL_FORCED_TIME_MACRO_CACHE.get() is None
         else None
     )
+    walk_token = _CALL_WALK_RESULT_CACHE.set({}) if _CALL_WALK_RESULT_CACHE.get() is None else None
     scope_token = _IN_INCLUDE_CACHE_SCOPE.set(True) if not _IN_INCLUDE_CACHE_SCOPE.get() else None
     try:
         yield
     finally:
         if scope_token is not None:
             _IN_INCLUDE_CACHE_SCOPE.reset(scope_token)
+        if walk_token is not None:
+            _CALL_WALK_RESULT_CACHE.reset(walk_token)
         if forced_tm_token is not None:
             _CALL_FORCED_TIME_MACRO_CACHE.reset(forced_tm_token)
         if forced_token is not None:
@@ -1522,25 +1533,41 @@ def _walk_include_path_checked(
     candidate = base_candidate
     call_cache = _CALL_DIR_CACHE.get()
     rp_cache = _CALL_REALPATH_CACHE.get()
+    walk_cache = _CALL_WALK_RESULT_CACHE.get() if not _CALL_FRESH_LISTING.get() else None
+    parts_key = tuple(parts)
+    walk_key = (base_candidate, parts_key)
     st: os.stat_result | None
     first_listing: dict[str, tuple[tuple[str, int], ...]] | None = None
     real_base: str | None = None
-    if call_cache is not None or rp_cache is not None:
+    if call_cache is not None or rp_cache is not None or walk_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
+            if walk_cache is not None and walk_key in walk_cache:
+                cached_walk = walk_cache[walk_key]
+                if cached_walk is None:
+                    return None
+                if lexical is not None:
+                    lexical.append(cached_walk)
+                return Path(cached_walk[1])
             if call_cache is not None:
                 first_listing = call_cache.get(candidate)
             if rp_cache is not None:
                 real_base = rp_cache.get(candidate)
+    can_cache_walk = walk_cache is not None
     if first_listing is not None:
         st = None
     else:
         try:
             directory_st = os.stat(candidate)  # ruff: ignore[os-stat] -- include-walk hot path
         except FileNotFoundError, NotADirectoryError:
+            if can_cache_walk and not _IN_INCLUDE_CACHE_SCOPE.get() and walk_cache is not None:
+                with _CALL_WALK_CACHE_LOCK:
+                    walk_cache[walk_key] = None
             return None
         if not stat.S_ISDIR(directory_st.st_mode):
             return None
         st = directory_st
+        if can_cache_walk and _IN_INCLUDE_CACHE_SCOPE.get() and is_racy_stat(st.st_mtime_ns):
+            can_cache_walk = False
     all_canonical = rp_cache is not None
     last = len(parts) - 1
     for index, part in enumerate(parts):
@@ -1548,6 +1575,7 @@ def _walk_include_path_checked(
             candidate = os.path.join(candidate, part)  # ruff: ignore[os-path-join] -- include-walk hot path
             st = None
             all_canonical = False
+            can_cache_walk = False
             continue
         folded = part.casefold() if part.isascii() else fold_name(part)
         if index == 0 and first_listing is not None:
@@ -1557,18 +1585,28 @@ def _walk_include_path_checked(
         if len(matches) > 1:
             raise ValueError("ambiguous case-insensitive include component")
         if not matches:
+            if can_cache_walk and walk_cache is not None:
+                with _CALL_WALK_CACHE_LOCK:
+                    walk_cache[walk_key] = None
             return None
         child, kind = matches[0]
         if kind == _CHILD_FILE:
             if index != last:
+                if can_cache_walk and walk_cache is not None:
+                    with _CALL_WALK_CACHE_LOCK:
+                        walk_cache[walk_key] = None
                 return None
             candidate = child
             st = None
             continue
         if kind == _CHILD_DIR and index == last:
+            if can_cache_walk and walk_cache is not None:
+                with _CALL_WALK_CACHE_LOCK:
+                    walk_cache[walk_key] = None
             return None
         if kind != _CHILD_DIR:
             all_canonical = False
+            can_cache_walk = False
         try:
             st = os.stat(child)  # ruff: ignore[os-stat] -- include-walk hot path
         except FileNotFoundError, NotADirectoryError:
@@ -1576,6 +1614,7 @@ def _walk_include_path_checked(
             # built): drop it and retry this component against a fresh
             # listing before reporting a miss.
             _drop_dir_index(candidate)
+            can_cache_walk = False
             matches = _folded_children(candidate).get(folded, ())
             if len(matches) != 1:
                 return None
@@ -1589,6 +1628,8 @@ def _walk_include_path_checked(
         mode = st.st_mode
         if not (stat.S_ISREG(mode) if index == last else stat.S_ISDIR(mode)):
             return None
+        if can_cache_walk and _IN_INCLUDE_CACHE_SCOPE.get() and is_racy_stat(st.st_mtime_ns):
+            can_cache_walk = False
         candidate = child
     if all_canonical and rp_cache is not None:
         if real_base is None:
@@ -1600,9 +1641,12 @@ def _walk_include_path_checked(
         resolved = _realpath_cached(rp_cache, candidate)
     else:
         resolved = os.path.realpath(candidate, strict=True)
+    if not os.path.isabs(candidate):  # ruff: ignore[os-path-isabs] -- include-walk hot path
+        candidate = str(Path(candidate).absolute())
+    if can_cache_walk and walk_cache is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            walk_cache[walk_key] = (candidate, resolved)
     if lexical is not None:
-        if not os.path.isabs(candidate):  # ruff: ignore[os-path-isabs] -- include-walk hot path
-            candidate = str(Path(candidate).absolute())
         lexical.append((candidate, resolved))
     return Path(resolved)
 
@@ -2251,6 +2295,7 @@ def _resolve_include_paths_with_stats(
     watch_token = _CALL_DIR_WATCH.set(scan_watch) if _CALL_DIR_WATCH.get() is None else None
     dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    walk_token = _CALL_WALK_RESULT_CACHE.set({}) if _CALL_WALK_RESULT_CACHE.get() is None else None
     try:
         paths, fallback, observed, consistent = _scan_include_closure_impl(
             source_content,
@@ -2291,6 +2336,8 @@ def _resolve_include_paths_with_stats(
             fallback = fallback or msvc_fallback
             consistent = consistent and msvc_consistent
     finally:
+        if walk_token is not None:
+            _CALL_WALK_RESULT_CACHE.reset(walk_token)
         if rp_token is not None:
             _CALL_REALPATH_CACHE.reset(rp_token)
         if dir_token is not None:
@@ -2624,6 +2671,25 @@ def _scan_include_closure_impl(
     # list for every directive, so rebuilding it paid an O(dirs) hash alloc
     # per include line.
     deduped_search_dirs = list(dict.fromkeys(search_dirs))
+    dir_str_cache: dict[Path, str] = {d: os.fspath(d) for d in deduped_search_dirs}
+    dirs_tuple_cache: dict[tuple[Path, ...], tuple[str, ...]] = {}
+    parent_path_cache: dict[str, Path] = {}
+
+    def _dir_str(d: Path) -> str:
+        s = dir_str_cache.get(d)
+        if s is None:
+            s = os.fspath(d)
+            dir_str_cache[d] = s
+        return s
+
+    def _dirs_strs(seq: Sequence[Path]) -> tuple[str, ...]:
+        key = tuple(seq)
+        res = dirs_tuple_cache.get(key)
+        if res is None:
+            res = tuple(_dir_str(d) for d in key)
+            dirs_tuple_cache[key] = res
+        return res
+
     # ``resolved_path(directory)`` per ``#include_next`` probe, cached per dir
     # for the scan: the next-root lookup re-resolved every search dir per
     # include-next directive.
@@ -2731,7 +2797,7 @@ def _scan_include_closure_impl(
                         # conservative per-directory fingerprint rather than
                         # cache an entry whose closure is unknown.
                         if shadow is not None:
-                            shadow.append(("escape", name, tuple(str(d) for d in dirs)))
+                            shadow.append(("escape", name, _dirs_strs(dirs)))
                         fallback = True
                         return True
                 if found is None:
@@ -2739,9 +2805,9 @@ def _scan_include_closure_impl(
                     # the keyed search dirs. Record the miss: re-checking costs a
                     # few stats and invalidates the memo when it appears mid-run.
                     if kind != "next":
-                        misses.append((name, tuple(str(d) for d in dirs)))
+                        misses.append((name, _dirs_strs(dirs)))
                     elif probes is not None:
-                        probes.append((name, tuple(str(d) for d in dirs)))
+                        probes.append((name, _dirs_strs(dirs)))
                     continue
                 spelled, resolved = spelling[0]
                 spelled_path = found if spelled == resolved else Path(spelled)
@@ -2752,7 +2818,7 @@ def _scan_include_closure_impl(
                 if identities is not None:
                     observed_path = spelled_path
                     current_identity = path_identity(observed_path)
-                    if current_identity["resolved"] != str(found):
+                    if current_identity["resolved"] != resolved:
                         raise ValueError(
                             f"{observed_path}: include identity changed while resolving"
                         )
@@ -2764,10 +2830,8 @@ def _scan_include_closure_impl(
                 if kind == "next" and index > current_root:
                     next_found = True
                 if shadow is not None and earlier:
-                    shadow.append(
-                        ("escape" if escaped else "find", name, tuple(str(d) for d in earlier))
-                    )
-                found_str = str(found)
+                    shadow.append(("escape" if escaped else "find", name, _dirs_strs(earlier)))
+                found_str = resolved
                 alias_parent = None
                 if shadow is not None:
                     alias_parent = _include_spelling_parent(spelled) if spelled != resolved else ""
@@ -2775,15 +2839,18 @@ def _scan_include_closure_impl(
                         (
                             "escape-winner" if escaped else "winner",
                             name,
-                            (
-                                spelled,
-                                resolved,
-                                alias_parent,
-                                *(str(directory) for directory in dirs),
-                            ),
+                            (spelled, resolved, alias_parent, *_dirs_strs(dirs)),
                         )
                     )
-                lexical_parent = spelled_path.parent
+                if os.name == "posix" and spelled.startswith("/") and "\\" not in spelled:
+                    parent_str = spelled.rpartition("/")[0] or "/"
+                    lexical_parent = parent_path_cache.get(parent_str)
+                    if lexical_parent is None:
+                        lexical_parent = Path(parent_str)
+                        parent_path_cache[parent_str] = lexical_parent
+                else:
+                    lexical_parent = spelled_path.parent
+                    parent_str = os.fspath(lexical_parent)
                 next_parents = parents
                 if msvc_include_parents and base_dir is not None:
                     next_parents = (base_dir, *(p for p in parents if p != base_dir))
@@ -2792,7 +2859,11 @@ def _scan_include_closure_impl(
                     if track_msvc and base_dir is not None
                     else msvc_parents
                 )
-                visit = (found_str, str(lexical_parent), tuple(str(p) for p in next_parents))
+                visit = (
+                    found_str,
+                    parent_str,
+                    _dirs_strs(next_parents) if next_parents else (),
+                )
                 if visit in visited:
                     if (
                         track_msvc
@@ -2805,7 +2876,7 @@ def _scan_include_closure_impl(
                 visited.add(visit)
                 reached.add(found_str)
                 try:
-                    before = found.stat()
+                    before = os.stat(found_str)  # ruff: ignore[os-stat] -- include-scan hot path
                     cached_read = read_cache.get(found_str) if read_cache is not None else None
                     if cached_read is not None and cached_read[0] == (
                         before.st_mtime_ns,
@@ -2816,7 +2887,7 @@ def _scan_include_closure_impl(
                         after_stat = cached_read[1]
                         raw = cached_read[2]
                         # Re-stat so a race during this scan is still seen.
-                        after = found.stat()
+                        after = os.stat(found_str)  # ruff: ignore[os-stat] -- include-scan hot path
                         if (
                             after.st_mtime_ns,
                             after.st_size,
@@ -2824,10 +2895,10 @@ def _scan_include_closure_impl(
                             after.st_ctime_ns,
                         ) != after_stat:
                             raw = found.read_bytes()
-                            after = found.stat()
+                            after = os.stat(found_str)  # ruff: ignore[os-stat] -- include-scan hot path
                     else:
                         raw = found.read_bytes()
-                        after = found.stat()
+                        after = os.stat(found_str)  # ruff: ignore[os-stat] -- include-scan hot path
                         if read_cache is not None:
                             read_cache[found_str] = (
                                 (
@@ -2883,44 +2954,50 @@ def _scan_include_closure_impl(
                     if found_str in contents and contents[found_str] != raw:
                         consistent = False
                     contents[found_str] = raw
-                # utf-8-sig semantics on top of surrogateescape: a BOM is
-                # framing, not a leading U+FEFF code point.  Decoded as plain
-                # utf-8 it survives ``lstrip()`` (U+FEFF is not whitespace),
-                # so ``_scan_include_specs`` never sees a first-line
-                # ``#include`` in a BOM header and the closure drops it (the
-                # same miss ``read_source_text`` avoids for sources).
-                # ``utf-8-sig`` alone would reject legacy bytes; strip one
-                # BOM explicitly, then surrogateescape the rest as before.
-                header_text = (raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw).decode(
-                    "utf-8", errors="surrogateescape"
-                )
-                # Lazy: resolve only when a branch below needs it. A header whose
-                # parent cannot alias back (identities is None and alias_parent set)
-                # never resolves; resolving unconditionally here broke that saving.
-                resolved_lexical_parent: Path | None = None
-                # One pass over the header: materialize its specs once so the
-                # ambiguity probe and ``_scan`` below share one lexical scan.
-                # Re-iterating above rescanned (mask + scan) every >256K header
-                # a second time; memo hits only saved the small ones.
-                header_specs: tuple[tuple[str, str], ...] | None = (
-                    tuple(_iter_include_specs(header_text)) if identities is not None else None
-                )
-                if (
-                    identities is not None
-                    and header_specs is not None
-                    and (resolved_lexical_parent := lexical_parent.resolve()) != found.parent
-                    and any(kind in {"quote", "next"} for kind, _ in header_specs)
-                ):
-                    raise ValueError(f"{spelled_path}: ambiguous symlinked include parent")
-                scanned = _scan_specs(
-                    header_specs
-                    if header_specs is not None
-                    else tuple(_iter_include_specs(header_text)),
-                    lexical_parent,
-                    found,
-                    next_parents,
-                    next_msvc_parents,
-                )
+                # Fast path for leaf headers: a header without the ASCII bytes
+                # ``include`` (and without ``\`` line-continuations) cannot
+                # carry any ``#include``/``#include_next`` directive.
+                if b"include" not in raw and b"\\" not in raw:
+                    scanned = False
+                else:
+                    # utf-8-sig semantics on top of surrogateescape: a BOM is
+                    # framing, not a leading U+FEFF code point.  Decoded as plain
+                    # utf-8 it survives ``lstrip()`` (U+FEFF is not whitespace),
+                    # so ``_scan_include_specs`` never sees a first-line
+                    # ``#include`` in a BOM header and the closure drops it (the
+                    # same miss ``read_source_text`` avoids for sources).
+                    # ``utf-8-sig`` alone would reject legacy bytes; strip one
+                    # BOM explicitly, then surrogateescape the rest as before.
+                    header_text = (raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw).decode(
+                        "utf-8", errors="surrogateescape"
+                    )
+                    # Lazy: resolve only when a branch below needs it. A header whose
+                    # parent cannot alias back (identities is None and alias_parent set)
+                    # never resolves; resolving unconditionally here broke that saving.
+                    resolved_lexical_parent: Path | None = None
+                    # One pass over the header: materialize its specs once so the
+                    # ambiguity probe and ``_scan`` below share one lexical scan.
+                    # Re-iterating above rescanned (mask + scan) every >256K header
+                    # a second time; memo hits only saved the small ones.
+                    header_specs: tuple[tuple[str, str], ...] | None = (
+                        tuple(_iter_include_specs(header_text)) if identities is not None else None
+                    )
+                    if (
+                        identities is not None
+                        and header_specs is not None
+                        and (resolved_lexical_parent := lexical_parent.resolve()) != found.parent
+                        and any(kind in {"quote", "next"} for kind, _ in header_specs)
+                    ):
+                        raise ValueError(f"{spelled_path}: ambiguous symlinked include parent")
+                    scanned = _scan_specs(
+                        header_specs
+                        if header_specs is not None
+                        else tuple(_iter_include_specs(header_text)),
+                        lexical_parent,
+                        found,
+                        next_parents,
+                        next_msvc_parents,
+                    )
                 if scanned and (
                     (resolved_lexical_parent or lexical_parent.resolve()) != found.parent
                     if alias_parent is None
@@ -3544,6 +3621,7 @@ def compile_cache_key(
     stats_token = (
         _CALL_HEADER_STATS_CACHE.set({}) if _CALL_HEADER_STATS_CACHE.get() is None else None
     )
+    walk_token = _CALL_WALK_RESULT_CACHE.set({}) if _CALL_WALK_RESULT_CACHE.get() is None else None
     try:
         headers, closure_obs = _header_dependency_hash_with_closure(
             source_content, source_dir, include_dirs, flags_style=flags_style
@@ -3584,6 +3662,8 @@ def compile_cache_key(
             # exactly like one written in the source.
             h.update(os.urandom(32))
     finally:
+        if walk_token is not None:
+            _CALL_WALK_RESULT_CACHE.reset(walk_token)
         if stats_token is not None:
             _CALL_HEADER_STATS_CACHE.reset(stats_token)
         if rp_token is not None:

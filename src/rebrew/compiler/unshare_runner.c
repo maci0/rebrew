@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -699,34 +700,39 @@ _Static_assert(
     REQUEST_MAX == (size_t)128 * 1024, // NOLINT(misc-redundant-expression)
     "session REQUEST_MAX must stay 128 KiB (unshare.py _SESSION_REQUEST_MAX)");
 _Static_assert(sizeof(int32_t) == 4, "session reply wire is int32");
-static void child_fail(const char *s) {
-  dprintf(2, "rebrew-unshare: %s: %s\n", s, strerror(errno));
-  _exit(125);
-}
 static pid_t start(char **argv, char **env, const char *cwd, int devnull,
                    int out, int err) {
-  pid_t pid = fork();
-  if (pid < 0) {
-    fail("fork");
-  }
-  if (pid) {
-    return pid;
-  }
-  if (dup2(devnull, 0) < 0 || dup2(out, 1) < 0 || dup2(err, 2) < 0) {
-    _exit(125);
-  }
-  if (chdir(cwd)) {
-    child_fail("process cwd");
-  }
-  if (syscall(SYS_close_range, 3U, ~0U, 0)) {
-    child_fail("close_range");
-  }
   if (!argv || !argv[0]) {
-    child_fail("execve argv");
+    dprintf(err, "rebrew-unshare: execve argv: Invalid argument\n");
+    return -1;
   }
-  execve(argv[0], argv, env);
-  child_fail("execve");
-  return -1;
+  posix_spawn_file_actions_t fa;
+  if (posix_spawn_file_actions_init(&fa)) {
+    fail("posix_spawn_file_actions_init");
+  }
+  int fa_rc = posix_spawn_file_actions_adddup2(&fa, devnull, 0);
+  if (!fa_rc && out != 1) {
+    fa_rc = posix_spawn_file_actions_adddup2(&fa, out, 1);
+  }
+  if (!fa_rc && err != 2) {
+    fa_rc = posix_spawn_file_actions_adddup2(&fa, err, 2);
+  }
+  if (!fa_rc) {
+    fa_rc = posix_spawn_file_actions_addchdir_np(&fa, cwd);
+  }
+  if (fa_rc) {
+    posix_spawn_file_actions_destroy(&fa);
+    errno = fa_rc;
+    fail("posix_spawn_file_actions");
+  }
+  pid_t pid = -1;
+  int rc = posix_spawn(&pid, argv[0], &fa, NULL, argv, env);
+  posix_spawn_file_actions_destroy(&fa);
+  if (rc != 0) {
+    dprintf(err, "rebrew-unshare: spawn: %s\n", strerror(rc));
+    return -1;
+  }
+  return pid;
 }
 static int finish(pid_t pid) {
   int status = 0;
@@ -746,13 +752,17 @@ static int finish(pid_t pid) {
  * Run in the profile environment and return int32 exit status (128 + signal
  * when killed). A malformed request ends the session with status 125. */
 static void serve(json_object *cfg, int channel) {
+  if (fcntl(channel, F_SETFD, FD_CLOEXEC) < 0) {
+    fail("channel cloexec");
+  }
   int devnull = open("/dev/null", O_RDONLY | O_CLOEXEC);
   if (devnull < 0) {
     fail("/dev/null");
   }
   json_object *p = field(cfg, "process");
   char **env = strings(field(p, "env")), **session = strings(field(p, "args"));
-  int status = finish(start(session, env, strfield(p, "cwd"), devnull, 1, 2));
+  pid_t session_pid = start(session, env, strfield(p, "cwd"), devnull, 1, 2);
+  int status = session_pid < 0 ? 125 : finish(session_pid);
   if (status) {
     if (fprintf(stderr, "rebrew-unshare: session start exited with status %d\n",
                 status) < 0) {
@@ -808,7 +818,7 @@ static void serve(json_object *cfg, int channel) {
     pid_t pid = start(argv, env, cwd, devnull, fds[0], fds[1]);
     close(fds[0]);
     close(fds[1]);
-    int32_t result = finish(pid);
+    int32_t result = pid < 0 ? 125 : finish(pid);
     free(argv);
     json_object_put(r);
     /* Wire format (``_SessionWorker.run`` in unshare.py): one little-endian
