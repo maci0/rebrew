@@ -17,7 +17,9 @@ from __future__ import annotations
 import contextlib
 import threading
 from typing import TYPE_CHECKING, Any, override
+lazy import copy
 lazy import gc
+lazy import inspect
 lazy import os
 lazy import sys
 lazy from collections.abc import Callable, Generator, Iterator
@@ -468,6 +470,75 @@ def _get_umbrella() -> typer.Typer:
         return _UMBRELLA
 
 
+#: Cached Click command tree for ``_UMBRELLA``, keyed by its recursive
+#: registration identity tuple.  ``typer.main.get_command(app)`` rebuilds all
+#: ~228 commands (~155 ms) on every ``CliRunner.invoke(app, ...)`` call;
+#: returning a shallow clone keeps each invocation isolated from in-place
+#: ``add_global_options`` mutations while skipping repeated ``get_type_hints``
+#: reflection.  Leaves ``typer.main.get_command`` and ``typer.testing._get_command``
+#: untouched so test harnesses remain compatible.
+_UMBRELLA_CLICK_CACHE_LOCK = threading.Lock()
+_UMBRELLA_CLICK_CACHE: tuple[tuple[Any, ...], Any] | None = None
+_UMBRELLA_GET_GROUP_INSTALLED = False
+
+
+def _umbrella_registrations(typer_app: Any) -> tuple[Any, ...]:
+    """Identity snapshot of *typer_app*'s commands, groups, and callback."""
+    return (
+        typer_app.info,
+        typer_app.registered_callback,
+        tuple(typer_app.registered_commands),
+        tuple(
+            (group, _umbrella_registrations(group.typer_instance))
+            if isinstance(group.typer_instance, typer.Typer)
+            else (group, None)
+            for group in typer_app.registered_groups
+        ),
+    )
+
+
+def _clone_click_command(command: Any) -> Any:
+    """Shallow-copy a Click command/group tree so in-place mutations stay isolated."""
+    cloned = copy.copy(command)
+    cloned.__dict__ = dict(command.__dict__)
+    cloned.params = [copy.copy(p) for p in command.params]
+    children = getattr(command, "commands", None)
+    if children:
+        cloned.commands = {name: _clone_click_command(child) for name, child in children.items()}
+    return cloned
+
+
+def _install_umbrella_click_cache() -> None:
+    """Wrap ``typer.main.get_group`` once to cache ``_UMBRELLA``'s Click tree."""
+    global _UMBRELLA_GET_GROUP_INSTALLED
+    with _UMBRELLA_CLICK_CACHE_LOCK:
+        if _UMBRELLA_GET_GROUP_INSTALLED:
+            return
+        import typer.main as typer_main
+
+        orig_get_group = typer_main.get_group
+
+        def _cached_umbrella_get_group(typer_instance: Any) -> Any:
+            global _UMBRELLA_CLICK_CACHE
+            if typer_instance is not _UMBRELLA:
+                return orig_get_group(typer_instance)
+            key = _umbrella_registrations(typer_instance)
+            with _UMBRELLA_CLICK_CACHE_LOCK:
+                hit = _UMBRELLA_CLICK_CACHE
+                if hit is not None and hit[0] == key:
+                    return _clone_click_command(hit[1])
+            built = orig_get_group(typer_instance)
+            with _UMBRELLA_CLICK_CACHE_LOCK:
+                hit = _UMBRELLA_CLICK_CACHE
+                if hit is not None and hit[0] == key:
+                    return _clone_click_command(hit[1])
+                _UMBRELLA_CLICK_CACHE = (key, built)
+            return _clone_click_command(built)
+
+        vars(typer_main)["get_group"] = _cached_umbrella_get_group
+        _UMBRELLA_GET_GROUP_INSTALLED = True
+
+
 def compose() -> tuple[Context, CoeffectScope]:
     """Build the CLI context and activate every component on the umbrella.
 
@@ -476,6 +547,7 @@ def compose() -> tuple[Context, CoeffectScope]:
     fiber for teardown.
     """
     ctx = _cli_context(_get_umbrella())
+    _install_umbrella_click_cache()
     components, warnings = cli_components()
     for warning in warnings:
         ctx.resolve(CONSOLE_SERVICE).print(f"[yellow]warning:[/yellow] {warning}")
@@ -1422,6 +1494,233 @@ def _render_root_help_fast(argv: list[str]) -> bool:
             )
         )
         sys.stdout.write("\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _redirect_stdout_to_devnull()
+        sys.exit(141)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    return True
+
+
+_FAST_SCALAR_METAVARS: dict[str, str] = {
+    "bool": "",
+    "str": "<str>",
+    "str | None": "<str>",
+    "None | str": "<str>",
+    "int": "<int>",
+    "int | None": "<int>",
+    "None | int": "<int>",
+    "Path": "<Path>",
+    "Path | None": "<Path>",
+    "None | Path": "<Path>",
+}
+
+_LEAF_EXIT_CODES_LINE = (
+    "Exit codes: 0 success; 1 mismatch or failed check where applicable; "
+    "2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+)
+
+
+def _use_color_for_help(argv: list[str]) -> bool:
+    """True when help rendering should emit ANSI color."""
+    if "--no-color" in argv or "NO_COLOR" in os.environ:
+        return False
+    force_color_env = os.environ.get("FORCE_COLOR")
+    if (force_color_env or "").casefold() in {"0", "false", "no", "off"}:
+        return False
+    if force_color_env:
+        return True
+    try:
+        return sys.stdout.isatty()
+    except OSError:
+        return False
+
+
+def _plain_help_width() -> int:
+    """Resolve plain-help terminal width from ``COLUMNS``, defaulting to 80."""
+    cols_env = os.environ.get("COLUMNS")
+    if cols_env and cols_env.isascii() and cols_env.isdigit() and len(cols_env) <= 5:
+        parsed_w = int(cols_env)
+        if 0 < parsed_w <= 10000:
+            return parsed_w
+    return 80
+
+
+def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bool:
+    """Render plain help for a single-command built-in without ``typer._adapters`` or ``rich``.
+
+    Handles ``rebrew [valid-root-opts] <cmd> --help|-h`` when color is off,
+    inspecting the command module's ``app`` and ``main`` signature directly.
+    Falls back to the full Typer/Rich pipeline for any complex option shape,
+    positional argument, custom markup, or color output.
+    """
+    if component.is_group or component.attr:
+        return False
+    prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
+    if prog != "rebrew":
+        return False
+    if _use_color_for_help(argv):
+        return False
+    width = _plain_help_width()
+    if width < 40:
+        return False
+
+    cmd_idx = _root_command_index(argv)
+    if cmd_idx is None or cmd_idx + 2 != len(argv) or argv[cmd_idx + 1] not in ("--help", "-h"):
+        return False
+    prefix = argv[:cmd_idx]
+    if prefix:
+        if any(tok in ("--version", "-V") for tok in prefix):
+            return False
+        if not _only_root_options(prefix):
+            return False
+
+    import importlib
+
+    try:
+        mod = importlib.import_module(component.module)
+    except Exception:
+        return False
+    module_app = getattr(mod, "app", None)
+    main_fn = getattr(mod, "main", None)
+    if not isinstance(module_app, typer.Typer) or not callable(main_fn):
+        return False
+
+    help_text = (getattr(module_app.info, "help", None) or component.help or "").strip()
+    if "[" in help_text:
+        return False
+    epilog_raw = getattr(module_app.info, "epilog", None) or ""
+    epilog_plain = (
+        epilog_raw.replace("[bold]", "")
+        .replace("[/bold]", "")
+        .replace("[dim]", "")
+        .replace("[/dim]", "")
+    )
+    if "[" in epilog_plain:
+        return False
+
+    from typer.models import OptionInfo
+
+    sig = inspect.signature(main_fn)
+    panel_rows: dict[str, list[tuple[str, str, str, str]]] = {
+        "Options": [("--help", "-h", "", "Show this message and exit.")]
+    }
+    declared_flags: set[str] = {"--help", "-h"}
+
+    for param in sig.parameters.values():
+        default = param.default
+        if not isinstance(default, OptionInfo):
+            return False
+        if (
+            default.hidden
+            or default.min is not None
+            or default.max is not None
+            or default.metavar is not None
+            or default.envvar is not None
+            or default.callback is not None
+            or default.is_eager
+            or default.prompt is not False
+            or default.default not in (None, False)
+        ):
+            return False
+        ann = param.annotation
+        ann_key = ann if isinstance(ann, str) else getattr(ann, "__name__", "")
+        meta = _FAST_SCALAR_METAVARS.get(ann_key)
+        if meta is None:
+            return False
+        opt_help = default.help or ""
+        if "[" in opt_help:
+            return False
+        decls = default.param_decls or (f"--{param.name.replace('_', '-')}",)
+        long_opt = ""
+        short_opt = ""
+        for decl in decls:
+            if "/" in decl:
+                return False
+            if decl.startswith("--"):
+                if long_opt:
+                    return False
+                long_opt = decl
+            elif decl.startswith("-"):
+                if short_opt:
+                    return False
+                short_opt = decl
+            else:
+                return False
+        if not long_opt:
+            return False
+        flags = {d for d in (long_opt, short_opt) if d}
+        declared_flags.update(flags)
+        panel = default.rich_help_panel
+        if panel is None:
+            if flags & {"--root", "--target", "--all-targets"}:
+                panel = "Project options"
+            elif flags & {"--json", "--output", "--dry-run", "--apply"}:
+                panel = "Output options"
+            else:
+                panel = "Options"
+        panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+
+    global_specs = [
+        ("--version", "-V", "", "Show version and exit."),
+        ("--verbose", "-v", "", "Increase log verbosity (-v: info, -vv: debug)."),
+        ("--quiet", "-q", "", "Cancel --verbose; leave logs at warning."),
+        ("--no-color", "", "", "Disable color output (same as NO_COLOR=1)."),
+        ("--no-input", "", "", "Disable interactive prompts and terminal-only modes."),
+    ]
+    global_rows = [row for row in global_specs if not ({row[0], row[1]} - {""} & declared_flags)]
+    if global_rows:
+        panel_rows.setdefault("Global options", []).extend(global_rows)
+
+    panel_order = {"Options": 0, "Output options": 1, "Project options": 2, "Global options": 3}
+    ordered_panels = sorted(
+        panel_rows.items(),
+        key=lambda item: panel_order.get(item[0], 0),
+    )
+
+    inner = width - 4
+
+    def _pad_line(text: str, pad: int = 1) -> str:
+        raw = (" " * pad) + text
+        return raw + (" " * max(0, width - len(raw)))
+
+    lines: list[str] = [" " * width]
+    lines.append(_pad_line(f"Usage: rebrew {component.name} [OPTIONS]", 1))
+    lines.append(" " * width)
+    if help_text:
+        for ln in _wrap_rich_words(help_text, width - 2):
+            lines.append(_pad_line(ln, 1))
+        lines.append(" " * width)
+
+    for panel_name, rows in ordered_panels:
+        if not rows:
+            continue
+        w_long = max(len(r[0]) for r in rows)
+        w_short = max(len(r[1]) for r in rows)
+        w_meta = max(len(r[2]) for r in rows)
+        prefix_w = w_long + 1 + w_short + 3 + w_meta + 1
+        help_w = max(1, inner - prefix_w)
+        body: list[str] = []
+        for long_opt, short_opt, meta, opt_help in rows:
+            prefix_str = f"{long_opt:<{w_long}} {short_opt:<{w_short}}   {meta:<{w_meta}} "
+            wrapped = _wrap_rich_words(opt_help, help_w) if opt_help else [""]
+            body.append(f"{prefix_str}{wrapped[0]}")
+            for cont in wrapped[1:]:
+                body.append(f"{' ' * prefix_w}{cont}")
+        lines.extend(_plain_box(panel_name, body, width))
+
+    if "Exit codes:" not in epilog_plain:
+        epilog_plain = (epilog_plain.rstrip() + "\n\n" + _LEAF_EXIT_CODES_LINE).lstrip("\n")
+    epilog_blocks = epilog_plain.split("\n\n")
+    epilog_joined = "\n\n".join(block.rstrip() for block in epilog_blocks)
+    lines.append(" " * width)
+    for ln in _wrap_rich_words(epilog_joined, width - 2):
+        lines.append(_pad_line(ln, 1))
+    lines.append(" " * width)
+
+    try:
+        sys.stdout.write("\n".join(lines) + "\n\n")
         sys.stdout.flush()
     except BrokenPipeError:
         _redirect_stdout_to_devnull()
@@ -2734,6 +3033,14 @@ def main() -> None:
     root_help_only = (
         not component and not version_only and not completing and _asks_only_root_help(argv)
     )
+    if (
+        component
+        and not domain_sub
+        and not completing
+        and not os.environ.get("TRACEPARENT")
+        and _render_subcommand_help_fast(argv, component)
+    ):
+        return
     if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
         return
     honor_force_color_off()

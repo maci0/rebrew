@@ -43,7 +43,6 @@ lazy import inspect
 lazy import os
 lazy import sys
 lazy from functools import partial
-lazy from pathlib import Path
 lazy from types import FunctionType, MethodType
 
 lazy import typer
@@ -803,6 +802,7 @@ def _has_cli_entry_points_on_sys_path() -> bool:
     archive file (``.zip``/``.egg``) appears on ``sys.path``.
     """
     seen_dirs: set[str] = set()
+    ep_suffix = os.sep + "entry_points.txt"
     for entry in sys.path:
         path = entry or "."
         if path in seen_dirs:
@@ -814,18 +814,30 @@ def _has_cli_entry_points_on_sys_path() -> bool:
                     name = item.name
                     if not (
                         name.endswith((".dist-info", ".egg-info"))
-                        or name.lower().endswith((".dist-info", ".egg-info"))
-                        or name.lower() == "egg-info"
+                        or (
+                            name[-1:] in "Oo"
+                            and (
+                                name.lower().endswith((".dist-info", ".egg-info"))
+                                or name.lower() == "egg-info"
+                            )
+                        )
                     ):
                         continue
-                    if not item.is_dir():
-                        continue
                     try:
-                        data = (Path(item.path) / "entry_points.txt").read_bytes()
+                        fd = os.open(item.path + ep_suffix, os.O_RDONLY)
                     except OSError:
                         continue
-                    if b"rebrew.commands" in data or b"rebrew.multicommands" in data:
-                        return True
+                    try:
+                        tail = b""
+                        while chunk := os.read(fd, 65536):
+                            buf = tail + chunk if tail else chunk
+                            if b"rebrew.commands" in buf or b"rebrew.multicommands" in buf:
+                                return True
+                            tail = chunk[-24:]
+                    except OSError:
+                        continue
+                    finally:
+                        os.close(fd)
         except NotADirectoryError:
             return True
         except OSError:
