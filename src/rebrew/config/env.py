@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
-import re
 lazy import ipaddress
+lazy import json
 lazy import os
+lazy import re
+lazy import time
 lazy from collections.abc import Callable, Mapping
 lazy from functools import partial
 lazy from pathlib import Path
@@ -45,7 +47,12 @@ lazy from rebrew.config.constants import (
 lazy from rebrew.errors import (
     ConfigError,
 )
-lazy from rebrew.utils import strip_bidi_format
+lazy from rebrew.utils import (
+    fold_host,
+    parse_decimal_int,
+    parse_finite_float,
+    strip_bidi_format,
+)
 
 
 def validate_http_url(value: str, field_name: str) -> str:
@@ -75,9 +82,24 @@ def validate_http_url(value: str, field_name: str) -> str:
     return text
 
 
-_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
-_ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
+_MODEL_ID_RE: re.Pattern[str] | None = None
+_ALLOWED_HOST_RE: re.Pattern[str] | None = None
 _UNPINNED_MODELS = frozenset({"latest", "auto", "default"})
+_LOOPBACK_EXACT = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+
+
+def _get_model_id_re() -> re.Pattern[str]:
+    global _MODEL_ID_RE
+    if _MODEL_ID_RE is None:
+        _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+    return _MODEL_ID_RE
+
+
+def _get_allowed_host_re() -> re.Pattern[str]:
+    global _ALLOWED_HOST_RE
+    if _ALLOWED_HOST_RE is None:
+        _ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
+    return _ALLOWED_HOST_RE
 
 
 def is_loopback_host(host: str) -> bool:
@@ -93,9 +115,9 @@ def is_loopback_host(host: str) -> bool:
     This is the one classification every key-transport and plain-http gate
     shares, so the gates cannot drift apart on spelling.
     """
-    from rebrew.utils import fold_host
-
     text = host.strip()
+    if text in _LOOPBACK_EXACT:
+        return True
     # Only an ASCII spelling qualifies: ``fold_host`` strips bidi/control
     # characters, which would fold a confusable such as ``local<U+202E>host``
     # to ``localhost`` and admit it as loopback while the resolver sees a
@@ -157,7 +179,7 @@ def validate_llm_model(model: str) -> str:
     """Validate a configured LLM model id, rejecting unpinned aliases and invalid chars."""
     if model.lower() in _UNPINNED_MODELS:
         raise ConfigError(f"LLM model {model!r} is an unpinned alias; set a dated model id")
-    if not _MODEL_ID_RE.fullmatch(model):
+    if not _get_model_id_re().fullmatch(model):
         raise ConfigError(f"LLM model {model!r} has invalid characters or length")
     return model
 
@@ -475,8 +497,6 @@ def _parse_env_int(value: str) -> int:
     :func:`rebrew.utils.parse_int_literal`, which reads addresses).
     Raises ``ValueError`` on malformed input, like ``int()``.
     """
-    from rebrew.utils import parse_decimal_int
-
     return parse_decimal_int(value)
 
 
@@ -608,12 +628,17 @@ def check_env_toolchains_dir(raw: str) -> None:
     alike. Blank is valid: the sibling checkout wins.
     """
     value = raw.strip()
-    if value and not Path(value).expanduser().is_absolute():
+    if not value:
+        return
+    expanded = Path(value).expanduser()
+    if not expanded.is_absolute():
         raise ConfigError(
-            f"REBREW_TOOLCHAINS_DIR={value!r} must be an absolute path "
-            f"(resolved to {Path(value).expanduser()})"
+            f"REBREW_TOOLCHAINS_DIR={value!r} must be an absolute path (resolved to {expanded})"
         )
-    check_env_dir("REBREW_TOOLCHAINS_DIR", raw)
+    if not expanded.is_dir():
+        raise ConfigError(
+            f"REBREW_TOOLCHAINS_DIR={value!r} is not a directory (resolved to {expanded})"
+        )
 
 
 def check_env_positive_int(raw: str, *, name: str, maximum: int | None = None) -> None:
@@ -642,8 +667,6 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
     value = raw.strip()
     if not value:
         return
-    from rebrew.utils import parse_finite_float
-
     try:
         # parse_finite_float refuses ``float()`` spellings no writer emits
         # (underscores, non-ASCII digits) and non-finite results, like the
@@ -661,11 +684,8 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
     if name == "REBREW_CALL_REMAINING":
         if parsed > 31_536_000:
             raise ConfigError(f"{name}={value!r} must be <= 31536000")
-    elif name == "REBREW_CALL_DEADLINE":
-        import time
-
-        if parsed > time.time() + 31_536_000:
-            raise ConfigError(f"{name}={value!r} must be within one year of now")
+    elif name == "REBREW_CALL_DEADLINE" and parsed > time.time() + 31_536_000:
+        raise ConfigError(f"{name}={value!r} must be within one year of now")
 
 
 def check_env_progress_fd(raw: str, *, name: str = "REBREW_PROGRESS_FD") -> None:
@@ -733,8 +753,6 @@ def check_env_recompile_attribution(raw: str) -> None:
     value = raw.strip()
     if not value:
         return
-    import json
-
     try:
         parsed = json.loads(value)
     except ValueError as exc:
@@ -757,11 +775,10 @@ def check_env_recompile_attribution(raw: str) -> None:
 
 def check_env_ops_allowed_hosts(raw: str) -> None:
     """Raise when ``REBREW_OPS_ALLOWED_HOSTS`` holds a non-DNS host or port."""
-    from rebrew.utils import fold_host
-
+    allowed_host_re = _get_allowed_host_re()
     for item in raw.split(","):
         item = item.strip()
-        if item and not _ALLOWED_HOST_RE.fullmatch(fold_host(item)):
+        if item and not allowed_host_re.fullmatch(fold_host(item)):
             raise ConfigError(
                 "REBREW_OPS_ALLOWED_HOSTS must contain exact DNS names and optional ports"
             )
@@ -792,7 +809,7 @@ def check_env_ops_existing_dir(raw: str, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be an absolute path to an existing directory")
 
 
-_TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+_TRACEPARENT_RE: re.Pattern[str] | None = None
 
 
 def check_env_traceparent(raw: str) -> None:
@@ -804,9 +821,12 @@ def check_env_traceparent(raw: str) -> None:
     documented "no parent" spelling the ops tests use.  Mirrors
     ``telemetry.valid_traceparent`` (non-zero trace and span ids).
     """
+    global _TRACEPARENT_RE
     value = raw.strip()
     if not value:
         return
+    if _TRACEPARENT_RE is None:
+        _TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
     match = _TRACEPARENT_RE.fullmatch(value)
     if match is None or match[1] == "0" * 32 or match[2] == "0" * 16:
         raise ConfigError("TRACEPARENT is not a valid version-00 traceparent header")
@@ -863,6 +883,9 @@ def check_env_columns(raw: str) -> None:
         raise ConfigError(f"COLUMNS={raw!r} is not a terminal width (1..10000)")
 
 
+_FORCE_COLOR_VALID = frozenset({"0", "1", "2", "3", "true", "false", "yes", "no", "on", "off"})
+
+
 def check_env_force_color(raw: str) -> None:
     """Raise when ``FORCE_COLOR`` uses a spelling nothing honors as on/off.
 
@@ -874,7 +897,7 @@ def check_env_force_color(raw: str) -> None:
     off-spelling.
     """
     value = raw.strip().casefold()
-    if not value or value in {"0", "1", "2", "3", "true", "false", "yes", "no", "on", "off"}:
+    if not value or value in _FORCE_COLOR_VALID:
         return
     raise ConfigError(
         f"FORCE_COLOR={raw!r} is not a recognized color setting "
@@ -892,7 +915,7 @@ def check_env_no_color(raw: str) -> None:
     Blank is valid: the no-color.org convention treats presence as on.
     """
     value = raw.strip().casefold()
-    if value in {"0", "false", "no", "off"}:
+    if value in ENV_FALSE:
         raise ConfigError(
             f"NO_COLOR={raw!r} disables color by presence alone; "
             "unset NO_COLOR to keep color (use FORCE_COLOR=0 to force it off)"
@@ -1047,11 +1070,18 @@ def check_env_toolchain_pin(raw: str) -> None:
 #: them; a typo surfaces as a spawn failure in a compile). Each parser takes the
 #: raw value, returns ``None``, and raises when unusable. Data so ``rebrew cfg
 #: effective`` reports them with the same validity rules.
+_ENV_KNOB_PARSERS_CACHE: tuple[tuple[str, Callable[[str], Any]], ...] | None = None
+_ENV_KNOB_PARSER_MAP_CACHE: dict[str, tuple[Callable[[str], Any], ...]] | None = None
+
+
 def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     """(name, parser) pairs for the lazily-read env knobs.
 
     Import the compiler and runtime helpers only when building the parser list.
     """
+    global _ENV_KNOB_PARSERS_CACHE
+    if _ENV_KNOB_PARSERS_CACHE is not None:
+        return _ENV_KNOB_PARSERS_CACHE
     from rebrew.compiler.toolchain_paths import TOOLCHAINS_DIR_ENV
     from rebrew.utils import container_oci_runtime, container_runtime
 
@@ -1071,7 +1101,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         if raw.strip():
             validate_llm_model(raw.strip())
 
-    return (
+    parsers: tuple[tuple[str, Callable[[str], Any]], ...] = (
         (ALLOW_PRIVATE_DOWNLOAD_ENV, _bool_parser(ALLOW_PRIVATE_DOWNLOAD_ENV, default=False)),
         (GHIDRA_MCP_ENDPOINT_ENV, _url_parser(GHIDRA_MCP_ENDPOINT_ENV)),
         (STRICT_REPLIES_ENV, _bool_parser(STRICT_REPLIES_ENV, default=False)),
@@ -1195,6 +1225,20 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("FORCE_COLOR", check_env_force_color),
         ("NO_COLOR", check_env_no_color),
     )
+    _ENV_KNOB_PARSERS_CACHE = parsers
+    return parsers
+
+
+def _env_knob_parser_map() -> dict[str, tuple[Callable[[str], Any], ...]]:
+    global _ENV_KNOB_PARSER_MAP_CACHE
+    if _ENV_KNOB_PARSER_MAP_CACHE is not None:
+        return _ENV_KNOB_PARSER_MAP_CACHE
+    grouped: dict[str, list[Callable[[str], Any]]] = {}
+    for name, parser in env_knob_parsers():
+        grouped.setdefault(name, []).append(parser)
+    result = {name: tuple(funcs) for name, funcs in grouped.items()}
+    _ENV_KNOB_PARSER_MAP_CACHE = result
+    return result
 
 
 def env_knob_errors(environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -1205,14 +1249,28 @@ def env_knob_errors(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     resolved configuration.
     """
     env = os.environ if environ is None else environ
+    parser_map = _env_knob_parser_map()
     errors: dict[str, str] = {}
-    for name, parser in env_knob_parsers():
-        if name not in env:
-            continue
-        try:
-            parser(env[name])
-        except ValueError as exc:  # ConfigError is a ValueError
-            errors[name] = str(exc)
+    if len(env) < len(parser_map):
+        for name, raw in env.items():
+            funcs = parser_map.get(name)
+            if funcs is None:
+                continue
+            for parser in funcs:
+                try:
+                    parser(raw)
+                except ValueError as exc:  # ConfigError is a ValueError
+                    errors[name] = str(exc)
+    else:
+        for name, funcs in parser_map.items():
+            if name not in env:
+                continue
+            raw = env[name]
+            for parser in funcs:
+                try:
+                    parser(raw)
+                except ValueError as exc:  # ConfigError is a ValueError
+                    errors[name] = str(exc)
     # Cross-knob rule: with REBREW_MANAGED_RECOMPILE_URL set, the Go managed
     # compile owner refuses to start without REBREW_MANAGED_COMPILE_LIMIT and a
     # non-blank REBREW_MANAGED_COMPILERS.

@@ -25,6 +25,7 @@ import threading
 from typing import override
 lazy import copy
 lazy import json
+lazy import math
 lazy import os
 lazy import stat
 lazy import sys
@@ -44,9 +45,9 @@ lazy from typer._click.core import Parameter as TyperParameter
 lazy from typer._click.exceptions import BadOptionUsage
 lazy from typer._click.exceptions import UsageError as TyperUsageError
 lazy from typer.core import TyperOption
-lazy from typer.models import ParamMeta
+lazy from typer.models import OptionInfo, ParamMeta
 
-from rebrew.utils import console
+lazy from rebrew import telemetry
 lazy from rebrew.config import (
     DEFAULT_LOG_LEVEL,
     ConfigError,
@@ -67,6 +68,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
+    console,
     escape_log_text,
     make_stdout_console,
     parse_int_literal,
@@ -78,6 +80,7 @@ lazy from rebrew.utils import (
     untrusted_literal,
     untrusted_text,
 )
+lazy from rebrew.workspace.va import VA_MAX
 
 log = logging.getLogger(__name__)
 
@@ -113,10 +116,6 @@ class _RedactingFormatter(logging.Formatter):
         line = escape_log_text(super().format(record))
         trace_id = getattr(record, "rebrew_trace_id", None)
         if not trace_id:
-            # Lazy: a formatter import cycle at module load; telemetry is
-            # leaf-light and already imported by the span-opening paths.
-            from rebrew import telemetry
-
             trace_id = telemetry.current_trace_id()
         if trace_id and trace_id != "-":
             line = f"trace_id={trace_id} {line}"
@@ -554,6 +553,23 @@ def attached_output_value(token: str) -> str | None:
     return attached if known else None
 
 
+_GLOBAL_VALUE_FLAGS = frozenset({"--output", "-o"})
+_GLOBAL_SINGLE_TOKENS = frozenset(
+    {
+        "--verbose",
+        "-v",
+        "--quiet",
+        "-q",
+        "--no-color",
+        "--no-input",
+        "--help",
+        "-h",
+        "--version",
+        "-V",
+    }
+)
+
+
 def _only_global_tokens(args: list[str]) -> bool:
     """True when *args* holds only global flags (values included), no command.
 
@@ -561,34 +577,24 @@ def _only_global_tokens(args: list[str]) -> bool:
     through to click's normal eager handling once ``--help`` is appended, and
     ``--version`` keeps winning exactly as the root does.
     """
-    value_flags = {"--output", "-o"}
     index = 0
-    while index < len(args):
+    n = len(args)
+    while index < n:
         token = args[index]
-        if token in value_flags:
+        if token in _GLOBAL_VALUE_FLAGS:
             index += 2
             continue
-        known, _, consumes_next = bundled_short(token)
+        if (
+            token in _GLOBAL_SINGLE_TOKENS
+            or token.startswith("--output=")
+            or (token.startswith("-o") and len(token) > 2 and not token.startswith("--"))
+        ):
+            index += 1
+            continue
+        known, attached, consumes_next = bundled_short(token)
         if consumes_next:
             index += 2
-        elif (
-            token
-            in (
-                "--verbose",
-                "-v",
-                "--quiet",
-                "-q",
-                "--no-color",
-                "--no-input",
-                "--help",
-                "-h",
-                "--version",
-                "-V",
-            )
-            or token.startswith("--output=")
-            or attached_output_value(token) is not None
-            or known
-        ):
+        elif known or attached is not None:
             index += 1
         else:
             return False
@@ -1252,18 +1258,21 @@ def _json_safe(value: Any) -> Any:
     cache row) must read as absent, not raise ``ValueError`` and lose the
     whole report, matching ``rebrew.errors._json_safe``.
     """
-    if type(value) is str:
-        return replace_lone_surrogates(value)
-    if isinstance(value, float):
-        import math
-
+    t = type(value)
+    if t is str:
+        return value if value.isascii() else replace_lone_surrogates(value)
+    if value is None or t is int or t is bool:
+        return value
+    if t is float or isinstance(value, float):
         return value if math.isfinite(value) else None
-    if isinstance(value, dict):
+    if t is dict or isinstance(value, dict):
         return {
-            (replace_lone_surrogates(k) if type(k) is str else k): _json_safe(v)
+            (k if k.isascii() else replace_lone_surrogates(k)) if type(k) is str else k: _json_safe(
+                v
+            )
             for k, v in value.items()
         }
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if t is list or isinstance(value, (list, tuple, set, frozenset)):
         return [_json_safe(item) for item in value]
     return value
 
@@ -1276,16 +1285,30 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     """
     if isinstance(data, list):
         data = {"items": data, "total": len(data)}
-    # ``json.dumps`` escapes lone surrogates (``\udcff`` from a
-    # ``surrogateescape`` filename) instead of failing, but that is not
-    # valid JSON text for strict consumers (``msgspec``, jq's sibling
-    # parsers): sanitize to U+FFFD before encoding, as the metadata
-    # writers already do via ``replace_lone_surrogates``.
-    data = _json_safe(data)
-    if sys.stdout.isatty():
-        text = json.dumps(data, indent=2, allow_nan=False)
-    else:
-        text = json.dumps(data, separators=(",", ":"), allow_nan=False)
+    # Fast path: encode directly in C when the payload has no non-finite floats,
+    # sets, or lone surrogates. ``json.dumps`` (with default ``ensure_ascii=True``)
+    # rejects NaN/Inf via ``allow_nan=False`` (ValueError), rejects sets/frozensets
+    # (TypeError), and escapes every surrogate code unit as ``\ud800..\udfff``.
+    # Only when one of those occurs do we fall back to ``_json_safe`` to replace
+    # lone surrogates with U+FFFD, convert sets to lists, and map NaN/Inf to None.
+    is_tty = sys.stdout.isatty()
+    try:
+        if is_tty:
+            text = json.dumps(data, indent=2, allow_nan=False)
+        else:
+            text = json.dumps(data, separators=(",", ":"), allow_nan=False)
+        if "\\ud" in text:
+            safe_data = _json_safe(data)
+            if is_tty:
+                text = json.dumps(safe_data, indent=2, allow_nan=False)
+            else:
+                text = json.dumps(safe_data, separators=(",", ":"), allow_nan=False)
+    except ValueError, TypeError:
+        safe_data = _json_safe(data)
+        if is_tty:
+            text = json.dumps(safe_data, indent=2, allow_nan=False)
+        else:
+            text = json.dumps(safe_data, separators=(",", ":"), allow_nan=False)
     print(text)
 
 
@@ -1864,6 +1887,20 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
     return [args[help_index]]
 
 
+_GLOBAL_INJECT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("version", ("--version",)),
+    ("verbose", ("--verbose", "-v")),
+    ("quiet", ("--quiet", "-q")),
+    ("no_color", ("--no-color",)),
+    ("no_input", ("--no-input",)),
+)
+_PROJECT_PANEL_OPTS = frozenset({"--root", "--target", "--all-targets"})
+_OUTPUT_PANEL_OPTS = frozenset({"--json", "--output", "--dry-run", "--apply"})
+_GLOBAL_PANEL_OPTS = frozenset({"--version", "--verbose", "--quiet"})
+_GLOBAL_PANEL_HELPS = frozenset({VERSION_HELP, VERBOSE_HELP, QUIET_HELP})
+_PANEL_ORDER = {"Output options": 1, "Project options": 2, "Global options": 3}
+
+
 def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     """Give *cmd* the umbrella's ``--version``/``--verbose``/``--quiet`` flags.
 
@@ -2059,14 +2096,9 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
 
         cmd.parse_args = parse_args
         cmd.__dict__["_rebrew_target_listing"] = True
-    for key, flags in (
-        ("version", ("--version",)),
-        ("verbose", ("--verbose", "-v")),
-        ("quiet", ("--quiet", "-q")),
-        ("no_color", ("--no-color",)),
-        ("no_input", ("--no-input",)),
-    ):
-        if not any(name in param.opts for param in cmd.params for name in flags):
+    existing_opts = {opt for param in cmd.params for opt in param.opts}
+    for key, flags in _GLOBAL_INJECT_SPECS:
+        if existing_opts.isdisjoint(flags):
             cmd.params.append(copy.copy(_global_option(key)))
     # Typer 0.29 labels a flag <bool> and a repeatable option <list[str]> in help. A flag takes no value
     # and each use of a repeatable option takes one, and the wider labels narrow the flag column until
@@ -2082,7 +2114,9 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
 
     cmd.get_help_option = get_help_option
     for param in cmd.params:
-        if isinstance(param, TyperOption) and param.metavar is None:
+        if not isinstance(param, TyperOption):
+            continue
+        if param.metavar is None:
             if param.is_flag and not param.count:
                 param.metavar = ""
             elif (
@@ -2091,30 +2125,21 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 and isinstance(item[0], type)
             ):
                 param.metavar = f"<{item[0].__name__}>"
-        if not isinstance(param, TyperOption) or param.rich_help_panel is not None:
+        if param.rich_help_panel is not None:
             continue
-        flags = set(param.opts)
-        if flags & {"--root", "--target", "--all-targets"}:
+        opts = param.opts
+        if not _PROJECT_PANEL_OPTS.isdisjoint(opts):
             param.rich_help_panel = "Project options"
-        elif flags & {"--json", "--output", "--dry-run", "--apply"}:
+        elif not _OUTPUT_PANEL_OPTS.isdisjoint(opts):
             param.rich_help_panel = "Output options"
         elif (
-            (
-                flags & {"--version", "--verbose", "--quiet"}
-                and param.help
-                in {
-                    VERSION_HELP,
-                    VERBOSE_HELP,
-                    QUIET_HELP,
-                }
-            )
-            or (flags & {"--no-color"} and param.help == NO_COLOR_HELP)
-            or (flags & {"--no-input"} and param.help == NO_INPUT_HELP)
+            (not _GLOBAL_PANEL_OPTS.isdisjoint(opts) and param.help in _GLOBAL_PANEL_HELPS)
+            or ("--no-color" in opts and param.help == NO_COLOR_HELP)
+            or ("--no-input" in opts and param.help == NO_INPUT_HELP)
         ):
             param.rich_help_panel = "Global options"
-    panel_order = {"Output options": 1, "Project options": 2, "Global options": 3}
     cmd.params.sort(
-        key=lambda param: panel_order.get(getattr(param, "rich_help_panel", None) or "", 0)
+        key=lambda param: _PANEL_ORDER.get(getattr(param, "rich_help_panel", None) or "", 0)
     )
     for sub in getattr(cmd, "commands", {}).values():
         add_global_options(sub)
@@ -2609,8 +2634,6 @@ def option_default(value: Any, default: Any) -> Any:
 
     See docs/DEVELOPMENT.md ("Typer behavior in tests") for the full convention.
     """
-    from typer.models import OptionInfo
-
     return default if isinstance(value, OptionInfo) else value
 
 
@@ -2628,8 +2651,6 @@ def parse_va(va_str: str, *, json_mode: bool = False) -> int:
     5000-digit hex string exits as a bad VA instead of tripping the
     interpreter's digit limit inside ``parse_int_literal``.
     """
-    from rebrew.workspace.va import VA_MAX
-
     stripped = va_str.strip()
     digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
     if digits[:2].lower() == "0x":
@@ -2867,24 +2888,33 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     _name: Path | None = None
     _stem: Path | None = None
     _under: Path | None = None
+    is_posix = os.sep == "/"
     for src in sources:
         if _path is None:
-            spellings = [str(src), src.as_posix()]
-            # Outside the source root: only the full path spellings apply.
-            with contextlib.suppress(ValueError, TypeError):
-                _rel = src.relative_to(src_dir)
-                spellings += [str(_rel), _rel.as_posix()]
-            if any(_nfc(s) == arg_norm for s in spellings):
+            src_str = str(src)
+            if _nfc(src_str) == arg_norm or (not is_posix and _nfc(src.as_posix()) == arg_norm):
                 _path = src
+                break
+            # Outside the source root: only the full path spellings apply.
+            try:
+                _rel = src.relative_to(src_dir)
+            except ValueError, TypeError:
+                pass
+            else:
+                rel_str = str(_rel)
+                if _nfc(rel_str) == arg_norm or (
+                    not is_posix and _nfc(_rel.as_posix()) == arg_norm
+                ):
+                    _path = src
+                    break
         if _name is None and _nfc(src.name) in (arg_norm, arg_name):
             _name = src
-        src_stem_nfc = _nfc(src.stem)
-        if _stem is None and src_stem_nfc == target_stem:
-            _stem = src
-        if _under is None and src_stem_nfc.lstrip("_") == arg_stem:
-            _under = src
-        if _path is not None:
-            break
+        if _stem is None or _under is None:
+            src_stem_nfc = _nfc(src.stem)
+            if _stem is None and src_stem_nfc == target_stem:
+                _stem = src
+            if _under is None and src_stem_nfc.lstrip("_") == arg_stem:
+                _under = src
     for found in (_path, _name, _stem, _under):
         if found is not None:
             return found

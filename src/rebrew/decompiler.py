@@ -20,19 +20,19 @@ Usage (internal)::
 """
 
 import logging
-import re
 import threading
-import time
 from dataclasses import dataclass
 from typing import Any, Literal
 lazy import atexit
 lazy import contextlib
 lazy import importlib.util
 lazy import os
+lazy import re
 lazy import shutil
 lazy import subprocess
 lazy import sys
 lazy import tempfile
+lazy import time
 lazy import warnings
 lazy from collections.abc import Callable, Mapping
 lazy from pathlib import Path
@@ -93,16 +93,19 @@ def _timeout_detail(exc: subprocess.TimeoutExpired, *, verb: str) -> str:
 
 def _clean_output(text: str) -> str | None:
     """Strip ANSI codes and trim blank leading/trailing lines."""
-    text = Text.from_ansi(text).plain
+    if "\x1b" in text:
+        text = Text.from_ansi(text).plain
     # ``split_source_lines`` (``\n`` only), not ``str.splitlines``: tool
     # output carrying U+2028/U+0085/VT/FF inside a diagnostic or literal
     # must not gain fabricated lines when rejoined below.
     lines = split_source_lines(text)
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return "\n".join(lines) if lines else None
+    start = 0
+    end = len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join(lines[start:end]) if start < end else None
 
 
 def _find_re_tool() -> str | None:
@@ -768,10 +771,17 @@ def _kuna_specs_override() -> str | None:
 
 #: kuna v1.993+ refuses an address that is an IAT import slot (v1.160 printed an
 #: "external symbol" comment and exited 0).
-_KUNA_IMPORT_RE = re.compile(
-    r"identifies import (\S+) at 0x[0-9a-fA-F]+; the IAT slot contains a loader-written "
-    r"pointer, not a function body"
-)
+_KUNA_IMPORT_RE: Any = None
+
+
+def _get_kuna_import_re() -> Any:
+    global _KUNA_IMPORT_RE
+    if _KUNA_IMPORT_RE is None:
+        _KUNA_IMPORT_RE = re.compile(
+            r"identifies import (\S+) at 0x[0-9a-fA-F]+; the IAT slot contains a loader-written "
+            r"pointer, not a function body"
+        )
+    return _KUNA_IMPORT_RE
 
 
 class KunaProcessError(RebrewError):
@@ -782,8 +792,6 @@ class KunaNoBodyError(RebrewError, ValueError):
     """kuna reports that the address is an import slot, not a function body."""
 
 
-#: kuna builds before v1.993 have no ``--raw-image``: they answer ``unknown option --raw-image``.
-_KUNA_NO_RAW_IMAGE_RE = re.compile(r"unknown option --raw-image")
 #: How kuna reads one NE segment as a flat 16-bit protected-mode image at base 0.
 _KUNA_NE_ARGS = ("--raw-image", "--target", "x86:LE:16:Protected Mode", "--base", "0x0")
 _NE_SEGMENT_SHIFT = 16
@@ -881,7 +889,7 @@ def _run_kuna(
                 )
             return code
         stderr = result.stderr or ""
-        if raw_image and _KUNA_NO_RAW_IMAGE_RE.search(stderr):
+        if raw_image and "unknown option --raw-image" in stderr:
             from rebrew.formats.binary_loader import UnsupportedBinaryFormat
 
             raise UnsupportedBinaryFormat(
@@ -889,7 +897,7 @@ def _run_kuna(
                 "(kuna v1.993 or later is needed)",
                 magic="4d5a",
             )
-        refusal = _KUNA_IMPORT_RE.search(stderr)
+        refusal = _get_kuna_import_re().search(stderr)
         if refusal is not None:
             raise KunaNoBodyError(
                 f"kuna has no function body at 0x{va:08x}: import {refusal.group(1)}"
@@ -968,47 +976,77 @@ def fetch_ghidra(
 #: string/rodata base, ``dat_<hex>`` for a data global, ``sub_<hex>`` for a
 #: callee.  Without a declaration the seed fails to compile and the GA drops
 #: it, so ``--seed-kuna`` silently contributes nothing.
-_KUNA_LABEL_RE = re.compile(r"\b((?:s|dat|sub)_[0-9a-f]{6,})\b")
+_KUNA_LABEL_RE: Any = None
 #: Storage-class line up to the semicolon.  Labels inside it are already
 #: declared. Collect every name before the semicolon in one scan.
-_KUNA_STORAGE_RE = re.compile(r"\b(?:extern|static|typedef)\b[^;\n]*")
-
-
+_KUNA_STORAGE_RE: Any = None
 #: A definition or prototype whose declarator is an address label.
 # A parenthesized pointer (``(*dat_…)``, ``(__cdecl *dat_…)``,
 # ``(* const dat_…)``) already declares the label. The name is not
-# a fresh ``extern int``. Built once at import: ``CALLING_CONVENTION`` is a
-# fixed string here, so a cached factory only re-keyed on every seed.
-_KUNA_DECL_LINE_RE = re.compile(
-    r"^[ \t]*(?!(?:return|if|else|while|for|do|switch|goto|case|sizeof|break|continue)\b)"
-    r"(?:[A-Za-z_]\w*[ \t]+)+"
-    r"(?:\**[ \t]*|\(\s*" + CALLING_CONVENTION + r"\*+\s*(?:(?:const|volatile)\b\s*)*)"
-    r"((?:s|dat|sub)_[0-9a-f]{6,})\b",
-    re.MULTILINE,
-)
-
-
-#: C99 spellings mapped in one pass in :func:`kuna_seed_source` (three
-#: sequential subs scanned the whole seed three times; measured ~2x on a
-#: 2,000-line seed). Replacements are word-bounded and never re-match.
-_KUNA_C99_RE = re.compile(r"\b(bool|true|false|NULL)\b")
+# a fresh ``extern int``. Compiled lazily so importing ``rebrew.decompiler``
+# does not eagerly load ``rebrew.c_syntax.parser`` for ``CALLING_CONVENTION``.
+_KUNA_DECL_LINE_RE: Any = None
+#: C99 spellings mapped in one pass in :func:`kuna_seed_source`.
+_KUNA_C99_RE: Any = None
 _KUNA_C99_SUBS = {"bool": "int", "true": "1", "false": "0", "NULL": "0"}
-
 #: Kuna renders a call through a computed function pointer as
 #: ``(int)(**(void **)(EXPR))(args)``: an int cast applied to a dereferenced
 #: pointer and then called, which no compiler accepts (and the second ``*``
 #: dereferences a ``void *``).  The intended shape is a cast to a function
 #: pointer over a single dereference, followed by the call.
-_KUNA_INDIRECT_CALL_RE = re.compile(
-    r"\(\s*(?P<ret>[A-Za-z_]\w*(?:\s*\*)*)\s*\)\s*"
-    r"\(\s*\*\*\(\s*void\s*\*\*\s*\)\s*"
-    r"\((?P<expr>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*\)\s*\("
-)
+_KUNA_INDIRECT_CALL_RE: Any = None
+
+
+def _get_kuna_label_re() -> Any:
+    global _KUNA_LABEL_RE
+    if _KUNA_LABEL_RE is None:
+        _KUNA_LABEL_RE = re.compile(r"\b((?:s|dat|sub)_[0-9a-f]{6,})\b")
+    return _KUNA_LABEL_RE
+
+
+def _get_kuna_storage_re() -> Any:
+    global _KUNA_STORAGE_RE
+    if _KUNA_STORAGE_RE is None:
+        _KUNA_STORAGE_RE = re.compile(r"\b(?:extern|static|typedef)\b[^;\n]*")
+    return _KUNA_STORAGE_RE
+
+
+def _get_kuna_decl_line_re() -> Any:
+    global _KUNA_DECL_LINE_RE
+    if _KUNA_DECL_LINE_RE is None:
+        _KUNA_DECL_LINE_RE = re.compile(
+            r"^[ \t]*(?!(?:return|if|else|while|for|do|switch|goto|case|sizeof|break|continue)\b)"
+            r"(?:[A-Za-z_]\w*[ \t]+)+"
+            r"(?:\**[ \t]*|\(\s*" + CALLING_CONVENTION + r"\*+\s*(?:(?:const|volatile)\b\s*)*)"
+            r"((?:s|dat|sub)_[0-9a-f]{6,})\b",
+            re.MULTILINE,
+        )
+    return _KUNA_DECL_LINE_RE
+
+
+def _get_kuna_c99_re() -> Any:
+    global _KUNA_C99_RE
+    if _KUNA_C99_RE is None:
+        _KUNA_C99_RE = re.compile(r"\b(bool|true|false|NULL)\b")
+    return _KUNA_C99_RE
+
+
+def _get_kuna_indirect_call_re() -> Any:
+    global _KUNA_INDIRECT_CALL_RE
+    if _KUNA_INDIRECT_CALL_RE is None:
+        _KUNA_INDIRECT_CALL_RE = re.compile(
+            r"\(\s*(?P<ret>[A-Za-z_]\w*(?:\s*\*)*)\s*\)\s*"
+            r"\(\s*\*\*\(\s*void\s*\*\*\s*\)\s*"
+            r"\((?P<expr>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*\)\s*\("
+        )
+    return _KUNA_INDIRECT_CALL_RE
 
 
 def _kuna_indirect_calls(source: str) -> str:
     """Rewrite Kuna's indirect-call rendering into a callable cast."""
-    return _KUNA_INDIRECT_CALL_RE.sub(
+    if "**" not in source or "void" not in source:
+        return source
+    return _get_kuna_indirect_call_re().sub(
         lambda m: f"(({m.group('ret')} (*)())(*(void **)({m.group('expr')})))( ",
         source,
     )
@@ -1023,10 +1061,13 @@ def _kuna_declarations(source: str) -> list[str]:
     A label inside a function body or after ``=`` is a use, even on a line
     that starts with ``static``.
     """
-    names = sorted(set(_KUNA_LABEL_RE.findall(source)))
-    if not names:
+    if "s_" not in source and "dat_" not in source and "sub_" not in source:
         return []
-    name_set = set(names)
+    label_re = _get_kuna_label_re()
+    name_set = set(label_re.findall(source))
+    if not name_set:
+        return []
+    names = sorted(name_set)
     declared: set[str] = set()
     # One scan collects declared labels; both declaration shapes are anchored
     # to a label, so intersect with referenced names before building strings.
@@ -1034,7 +1075,7 @@ def _kuna_declarations(source: str) -> list[str]:
     # one it can collect nothing, and the substring gate (C-speed memmem)
     # skips its full-text scan on the common seed shape.
     if "extern" in source or "static" in source or "typedef" in source:
-        for match in _KUNA_STORAGE_RE.finditer(source):
+        for match in _get_kuna_storage_re().finditer(source):
             # `{` opens a body and `=` an initializer. Labels there are uses.
             # `extern int a, b;` has neither, so every declarator on the line counts.
             head = match.group(0)
@@ -1043,8 +1084,8 @@ def _kuna_declarations(source: str) -> list[str]:
                 at = head.find(marker)
                 if at != -1 and at < cut:
                     cut = at
-            declared.update(_KUNA_LABEL_RE.findall(head[:cut]))
-    declared.update(match.group(1) for match in _KUNA_DECL_LINE_RE.finditer(source))
+            declared.update(label_re.findall(head[:cut]))
+    declared.update(match.group(1) for match in _get_kuna_decl_line_re().finditer(source))
     declared &= name_set
     out: list[str] = []
     for name in names:
@@ -1101,7 +1142,7 @@ def kuna_seed_source(binary: Path, va: int, root: Path) -> str | None:
     raw = _strip_kuna_comments(raw)
 
     fixed, _ = sanitize_tokens(raw)
-    fixed = _KUNA_C99_RE.sub(lambda m: _KUNA_C99_SUBS[m.group(1)], fixed)
+    fixed = _get_kuna_c99_re().sub(lambda m: _KUNA_C99_SUBS[m.group(1)], fixed)
     fixed = _kuna_indirect_calls(fixed)
     declarations = _kuna_declarations(fixed)
     if declarations:
@@ -1481,7 +1522,7 @@ REASON_TEXT: dict[str, str] = {
 }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BackendState:
     """Whether one packaged backend can run here, and if not, why."""
 
@@ -1578,7 +1619,9 @@ def _plugin_loaded(tool: str, command: str) -> bool:
             truncate_text(untrusted_literal(str(exc)), 200),
         )
         return False
-    return command in Text.from_ansi(result.stdout or "").plain
+    stdout = result.stdout or ""
+    plain = Text.from_ansi(stdout).plain if "\x1b" in stdout else stdout
+    return command in plain
 
 
 def _ghidra_answers(endpoint: str) -> bool:
@@ -1640,8 +1683,6 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
     ReVa MCP server opens a session.  Raises :class:`ValueError` for a name
     that is not a packaged backend.
     """
-    import time
-
     key = (name, endpoint)
     wait_deadline = time.monotonic() + _STATE_WAIT_DEADLINE_S
     while True:

@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 lazy import hashlib
-lazy import re
 lazy import struct
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
@@ -37,17 +36,17 @@ lazy from rich.console import Group
 lazy from rich.panel import Panel
 lazy from rich.text import Text
 
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy from rebrew.binary.sections import trim_trailing_padding
+lazy from rebrew.call_progress import ProgressReporter
+lazy from rebrew.cli import (
     EXIT_MISMATCH,
     EXIT_OK,
-    TargetOption,
     console,
     error_exit,
     json_print,
     require_config,
 )
-lazy from rebrew.binary.sections import trim_trailing_padding
-lazy from rebrew.call_progress import ProgressReporter
 lazy from rebrew.compare.coff_reloc import (
     CoffRelocRecord,
     UnresolvedSymbolError,
@@ -92,8 +91,8 @@ app = typer.Typer(
     epilog=_EPILOG,
 )
 
-#: Trailing hex run in a Ghidra auto-name (``_g_1003546c``).
-_TRAILING_HEX_RE = re.compile(r"([0-9a-fA-F]+)$")
+#: ASCII hex digits for trailing-VA scans in :func:`_name_encoded_va`.
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 
 
 def _log() -> Any:
@@ -204,6 +203,10 @@ def _collect_splice_set(
             # store may hold a hand-edited "exact"/"proven " spelling, which the
             # partition below would silently drop into other_count).
             status = ann.status or md.get("status", "STUB")
+            is_matched = status in MATCHED_STATUSES
+            if not is_matched and status != "PROVEN":
+                other_count += 1
+                continue
             # The SAME resolution verify/test use: per-function metadata →
             # nearest rebrew-libraries.toml → module cflags preset → project
             # cflags → "/O2 /Gd" (the manual chain here skipped the preset and
@@ -227,12 +230,10 @@ def _collect_splice_set(
                 cflags=safe_shlex_split(resolved_cflags),
                 toolchain=toolchain or "",
             )
-            if status in MATCHED_STATUSES:
+            if is_matched:
                 splice.append(fn)
-            elif status == "PROVEN":
-                proven.append(fn)
             else:
-                other_count += 1
+                proven.append(fn)
     return splice, proven, other_count
 
 
@@ -293,11 +294,16 @@ def _coff_string_symbols(coff: Any, symbol_names: set[str]) -> dict[str, bytes]:
     if not sg_by_key:
         return {}
     out: dict[str, bytes] = {}
+    sec_bytes_cache: dict[int, bytes] = {}
     for sym in coff.symbols:
         reloc_name = sg_by_key.get(_sg_key(str(sym.name or "")))
         if reloc_name is None or sym.section is None:
             continue
-        sec_data = bytes(sym.section.content)
+        sec_id = id(sym.section)
+        sec_data = sec_bytes_cache.get(sec_id)
+        if sec_data is None:
+            sec_data = bytes(sym.section.content)
+            sec_bytes_cache[sec_id] = sec_data
         start = sym.value
         if start < 0 or start >= len(sec_data):
             continue
@@ -342,6 +348,8 @@ def _extract_from_obj(
     ELF keeps its single string pass and has no dollar labels; anything else
     (Mach-O/OMF/unknown) falls back to the per-helper paths.
     """
+    if not relocs:
+        return {}, {}
     referenced = {r.symbol for r in relocs}
     magic = _read_obj_magic(obj_path, f"for {fn_symbol}", "string/label resolution")
     if magic is None:
@@ -355,6 +363,11 @@ def _extract_from_obj(
             obj_path, fn_symbol, fn_va, referenced=referenced
         )
 
+    need_strings = any("$SG" in s or s.startswith("??_C@") for s in referenced)
+    need_labels = any(s.startswith("$") for s in referenced)
+    if not need_strings and not need_labels:
+        return {}, {}
+
     coff = _parse_lief_obj(
         lief.COFF.parse, obj_path, "COFF", f" for {fn_symbol}", "string/label resolution"
     )
@@ -362,9 +375,9 @@ def _extract_from_obj(
         return {}, {}
     # Only the function's own referenced labels may be mapped -- sibling
     # functions' labels share the section but not this function's layout.
-    return _coff_string_symbols(coff, referenced), _coff_local_labels(
-        coff, fn_symbol, fn_va, referenced
-    )
+    str_syms = _coff_string_symbols(coff, referenced) if need_strings else {}
+    local_labels = _coff_local_labels(coff, fn_symbol, fn_va, referenced) if need_labels else {}
+    return str_syms, local_labels
 
 
 def _read_obj_magic(obj_path: str | Path, target_ctx: str, effect: str) -> bytes | None:
@@ -415,6 +428,7 @@ def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) ->
     if elf is None:
         return {}
     out: dict[str, bytes] = {}
+    sec_bytes_cache: dict[int, bytes] = {}
     for sym in list(getattr(elf, "symbols", None) or []):
         name = str(getattr(sym, "name", "") or "")
         if name not in symbol_names:
@@ -425,7 +439,11 @@ def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) ->
         sec_name = str(getattr(sec, "name", "") or "")
         if not sec_name.startswith((".rodata", ".data", ".sdata")):
             continue
-        sec_data = bytes(sec.content)
+        sec_id = id(sec)
+        sec_data = sec_bytes_cache.get(sec_id)
+        if sec_data is None:
+            sec_data = bytes(sec.content)
+            sec_bytes_cache[sec_id] = sec_data
         sec_va = try_parse_int(getattr(sec, "virtual_address", 0)) or 0
         raw_val = try_parse_int(getattr(sym, "value", 0)) or 0
         start = raw_val - sec_va if sec_va and raw_val >= sec_va else raw_val
@@ -573,15 +591,16 @@ def _name_encoded_va(symbol: str) -> int | None:
     leftover one must fall through as unresolved rather than relocate to
     address 0x123456.
     """
-    if symbol.startswith("$"):
+    if not symbol or symbol[0] == "$":
         return None
-    m = _TRAILING_HEX_RE.search(symbol)
-    if not m:
+    end = len(symbol)
+    idx = end
+    while idx > 0 and symbol[idx - 1] in _HEX_CHARS:
+        idx -= 1
+    run_len = end - idx
+    if not 6 <= run_len <= 8:
         return None
-    suffix = m.group(1)
-    if not 6 <= len(suffix) <= 8:
-        return None
-    va = int(suffix, 16)
+    va = int(symbol[idx:], 16)
     return va if va >= 0x100000 else None
 
 
@@ -721,6 +740,7 @@ def _run_round_trip(
     # per function. Bind them once instead of re-indexing every catalog entry
     # (and copy-merging the data map) per spliced function.
     catalog_factory = build_symbol_resolver_with_extras(funcs_by_va, data_by_name)
+    catalog_resolver = catalog_factory({})
 
     mismatches: list[dict[str, str | None]] = []
     skipped_catalog: list[dict[str, str | None]] = []  # entries we can't splice due to catalog gaps
@@ -728,6 +748,7 @@ def _run_round_trip(
     # .text-relative spans, for the byte-coverage union below.
     spliced_ranges: list[tuple[int, int]] = []
     extra_string_syms: dict[str, int] = {}
+    str_content_cache: dict[bytes, int | None] = {}
     from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
 
     work_dir = writable_temp_dir("rebrew-rt-")
@@ -745,29 +766,54 @@ def _run_round_trip(
                 continue
             # Per-function resolver: local_labels are specific to this
             # function's compiled .obj; string symbols accumulate across
-            # functions.  Rebuild every iteration so both are always live.
+            # functions.  Only re-scan target sections for unseen literal
+            # contents and only rebuild catalog_resolver when extras grow.
             if str_syms:
-                if info is None:
-                    info = load_binary(cfg.target_binary)
-                resolved = _resolve_string_symbols_in_target(info.data, str_syms, info.sections)
-                extra_string_syms.update(resolved)
-            resolve_va = _make_resolver(
-                funcs_by_va,
-                data_by_name,
-                local_labels,
-                _catalog_resolver=catalog_factory(extra_string_syms),
-            )
-            try:
-                patched = apply_coff_relocations(text, relocs, resolve_va, section_va=fn.va)
-            except UnresolvedSymbolError as exc:
-                # Catalog gap: we can't splice but the original bytes are still
-                # in the reasm buffer, so SHA equality is preserved.  Don't count
-                # this as a mismatch by default; --strict-catalog fails the run.
-                skipped_catalog.append(_mismatch(fn, "unresolved_symbol", exc.symbol))
-                continue
-            except NotImplementedError as exc:
-                mismatches.append(_mismatch(fn, "reloc_application_failed", str(exc)))
-                continue
+                unseen_syms: dict[str, bytes] = {}
+                extras_changed = False
+                for sym_name, content in str_syms.items():
+                    if content in str_content_cache:
+                        cached_va = str_content_cache[content]
+                        if cached_va is not None and extra_string_syms.get(sym_name) != cached_va:
+                            extra_string_syms[sym_name] = cached_va
+                            extras_changed = True
+                    else:
+                        unseen_syms[sym_name] = content
+                if unseen_syms:
+                    if info is None:
+                        info = load_binary(cfg.target_binary)
+                    resolved = _resolve_string_symbols_in_target(
+                        info.data, unseen_syms, info.sections
+                    )
+                    for sym_name, content in unseen_syms.items():
+                        va_hit = resolved.get(sym_name)
+                        str_content_cache[content] = va_hit
+                        if va_hit is not None and extra_string_syms.get(sym_name) != va_hit:
+                            extra_string_syms[sym_name] = va_hit
+                            extras_changed = True
+                if extras_changed:
+                    catalog_resolver = catalog_factory(extra_string_syms)
+            if relocs:
+                resolve_va = _make_resolver(
+                    funcs_by_va,
+                    data_by_name,
+                    local_labels,
+                    _catalog_resolver=catalog_resolver,
+                )
+                try:
+                    patched = apply_coff_relocations(text, relocs, resolve_va, section_va=fn.va)
+                except UnresolvedSymbolError as exc:
+                    # Catalog gap: we can't splice but the original bytes are still
+                    # in the reasm buffer, so SHA equality is preserved.  Don't count
+                    # this as a mismatch by default; --strict-catalog fails the run.
+                    skipped_catalog.append(_mismatch(fn, "unresolved_symbol", exc.symbol))
+                    continue
+                except NotImplementedError as exc:
+                    mismatches.append(_mismatch(fn, "reloc_application_failed", str(exc)))
+                    continue
+            else:
+                resolve_va = catalog_resolver
+                patched = text
             if fn.size <= 0:
                 mismatches.append(_mismatch(fn, "oversize", "size <= 0 in metadata"))
                 continue
@@ -790,7 +836,7 @@ def _run_round_trip(
             # genuinely matched function reports a false "oversize" because
             # len(compiled) < SIZE (e.g. cm_ExAllocThemaPredigt: SIZE 176,
             # compiles to 172, 4 trailing padding bytes).
-            original_slice = bytes(original[offset:end])
+            original_slice = original[offset:end]
             trimmed_size = trim_trailing_padding(original_slice, padding=trailing_padding)
             # Compare the compiled code with the trimmed target span. Either
             # length mismatch is reported as "oversize"; a longer candidate
@@ -802,7 +848,7 @@ def _run_round_trip(
             # Split reasons so diagnosis is accurate:
             #   - no relocs applied → compile_drift (wrong code / cflags / size)
             #   - relocs applied → catalog_resolution_drift (wrong symbol VA)
-            if bytes(patched[:trimmed_size]) != original_slice[:trimmed_size]:
+            if patched != original_slice[:trimmed_size]:
                 first_diff = next(
                     (i for i in range(trimmed_size) if patched[i] != original_slice[i]), 0
                 )
@@ -836,7 +882,7 @@ def _run_round_trip(
             # Splice only the verified real-code span; any trailing padding
             # stays untouched in the buffer (already byte-identical to the
             # original), so SHA equality is preserved by construction.
-            reasm[offset : offset + trimmed_size] = patched[:trimmed_size]
+            reasm[offset : offset + trimmed_size] = patched
             spliced_vas.add(f"0x{fn.va:08x}")
             spliced_ranges.append((fn.va - info.text_va, fn.va - info.text_va + trimmed_size))
         reporter.report(len(splice_set), len(splice_set))
@@ -865,13 +911,14 @@ def _run_round_trip(
                     patch[label] = configured_fields[label]
                 elif label in original_fields:
                     patch[label] = original_fields[label]
-            reasm = bytearray(patch_pe_headers(bytes(reasm), patch))
+            patched_bytes = patch_pe_headers(bytes(reasm), patch)
+            reasm = bytearray(patched_bytes)
             header_parity = _header_parity(
-                original, bytes(reasm), configured_fields if configured_fields else None
+                original, patched_bytes, configured_fields if configured_fields else None
             )
 
-    sha_original = hashlib.sha256(bytes(original)).hexdigest()
-    sha_reasm = hashlib.sha256(bytes(reasm)).hexdigest()
+    sha_original = hashlib.sha256(original).hexdigest()
+    sha_reasm = hashlib.sha256(reasm).hexdigest()
     # Match = byte-exactness of the rebuilt PE AND no verification failures.
     # Passthrough fallbacks keep the SHA equal even when a splice fails, but a
     # mismatch (compile drift, oversize, reloc failure, drift) means a function
