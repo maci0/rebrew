@@ -271,11 +271,17 @@ class CompileCache:
         # eviction in ``get_compile_cache`` can close a store being read: each ``match batch
         # --all-targets`` target calls get_compile_cache per compile from its own pool thread.
         #
-        # Serialize close and store access for one SQLite call, never across a compile. Only
-        # ``get_compile_cache`` nests locks: it takes ``_caches_lock`` first, then this lock for
-        # ``is_open`` and evicting ``close``. Store operations must never call back into
-        # ``get_compile_cache``. Both locks are nonreentrant and inversion deadlocks.
+        # Reader-count / condition lock: concurrent ``get``/``put``/``volume``/``count``/``clear``
+        # operations increment ``_active_ops`` and run SQLite I/O in parallel without serializing
+        # on a Python lock; ``close()`` sets ``_closing = True`` (preventing new entrants) and
+        # waits until ``_active_ops == 0`` before tearing down ``self._cache``.  Only
+        # ``get_compile_cache`` nests locks: it takes ``_caches_lock`` first, then ``_store_lock``
+        # for ``is_open`` and evicting ``close``. Store operations never call back into
+        # ``get_compile_cache``.
         self._store_lock = threading.Lock()
+        self._store_cond = threading.Condition(self._store_lock)
+        self._active_ops: int = 0
+        self._closing: bool = False
         # None when the store could not be opened (corrupt SQLite file,
         # unwritable directory): the cache runs disabled instead of raising,
         # so callers keep compiling at full subprocess cost.
@@ -293,6 +299,21 @@ class CompileCache:
             self._figures_unreliable = True
             _warn_cache_failure(f"open ({cache_dir})", exc)
 
+    def _enter_store(self) -> diskcache.Cache | None:
+        """Acquire shared access to ``_cache``; return ``None`` if closed or closing."""
+        with self._store_lock:
+            if self._closing or self._cache is None:
+                return None
+            self._active_ops += 1
+            return self._cache
+
+    def _exit_store(self) -> None:
+        """Release shared access and wake a waiting ``close()`` when drained."""
+        with self._store_lock:
+            self._active_ops -= 1
+            if self._active_ops == 0 and self._closing:
+                self._store_cond.notify_all()
+
     def get(self, key: str) -> bytes | None:
         """Return cached .obj bytes for *key*, or ``None`` on miss.
 
@@ -300,16 +321,16 @@ class CompileCache:
         A failing store (corruption, lock contention timeout) degrades to a
         miss so compilation proceeds via the compiler subprocess.
         """
-        # Read ``_cache`` only under ``_store_lock`` (same rule as
-        # :meth:`is_open`): ``close`` nulls it from another thread, and an
-        # unlocked check-then-lock is a free-threaded data race on the field.
-        try:
-            with self._store_lock:
-                store = self._cache
-                result = store.get(key, default=None) if store is not None else None
-        except Exception as exc:  # degrade to miss, never break compiles
-            _warn_cache_failure("lookup", exc)
-            result = None
+        result: Any = None
+        store = self._enter_store()
+        if store is not None:
+            try:
+                result = store.get(key, default=None)
+            except Exception as exc:  # degrade to miss, never break compiles
+                _warn_cache_failure("lookup", exc)
+                result = None
+            finally:
+                self._exit_store()
         if isinstance(result, bytes):
             with self._counter_lock:
                 self.hits += 1
@@ -320,11 +341,11 @@ class CompileCache:
 
     def put(self, key: str, obj_bytes: bytes) -> None:
         """Store .obj bytes under *key* (skipped when the store is unusable)."""
+        store = self._enter_store()
+        if store is None:
+            return
         try:
-            with self._store_lock:
-                store = self._cache
-                if store is not None:
-                    store.set(key, obj_bytes)
+            store.set(key, obj_bytes)
         except Exception as exc:  # a failed write only costs future hits
             # Stick the unreliable bit like volume/count: a store that
             # accepts no writes must not leave stats() reporting a healthy
@@ -332,22 +353,23 @@ class CompileCache:
             with self._store_lock:
                 self._figures_unreliable = True
             _warn_cache_failure("store", exc)
+        finally:
+            self._exit_store()
 
     @property
     def volume(self) -> int:
         """Total bytes used by the cache on disk."""
+        store = self._enter_store()
+        if store is None:
+            return 0
         try:
-            with self._store_lock:
-                store = self._cache
-                if store is None:
-                    return 0
-                # try_parse_int: bare int() truncates 1.9 MiB-worth of floats
-                # and reads True as 1 byte; a negative volume is not a size.
-                raw_volume = store.volume()
-                parsed = try_parse_int(raw_volume)
-                if parsed is None or parsed < 0:
-                    raise ValueError(f"cache volume is not a non-negative int: {raw_volume!r}")
-                return parsed
+            # try_parse_int: bare int() truncates 1.9 MiB-worth of floats
+            # and reads True as 1 byte; a negative volume is not a size.
+            raw_volume = store.volume()
+            parsed = try_parse_int(raw_volume)
+            if parsed is None or parsed < 0:
+                raise ValueError(f"cache volume is not a non-negative int: {raw_volume!r}")
+            return parsed
         except Exception as exc:
             # Same once-per-process WARNING as lookup/store/clear/close: a
             # DEBUG log here left ``rebrew cache stats`` reporting an empty
@@ -359,19 +381,24 @@ class CompileCache:
                 self._figures_unreliable = True
             _warn_cache_failure("volume", exc)
             return 0
+        finally:
+            self._exit_store()
 
     @property
     def count(self) -> int:
         """Number of entries in the cache."""
+        store = self._enter_store()
+        if store is None:
+            return 0
         try:
-            with self._store_lock:
-                store = self._cache
-                return len(store) if store is not None else 0
+            return len(store)
         except Exception as exc:
             with self._store_lock:
                 self._figures_unreliable = True
             _warn_cache_failure("count", exc)
             return 0
+        finally:
+            self._exit_store()
 
     def clear(self) -> None:
         """Remove all cached entries.
@@ -381,10 +408,13 @@ class CompileCache:
         swallowing the store error would claim success while entries
         remain. A closed/disabled store (``_cache is None``) is a no-op.
         """
-        with self._store_lock:
-            store = self._cache
-            if store is not None:
-                store.clear()
+        store = self._enter_store()
+        if store is None:
+            return
+        try:
+            store.clear()
+        finally:
+            self._exit_store()
 
     def is_open(self) -> bool:
         """True while the store is still usable.
@@ -394,17 +424,24 @@ class CompileCache:
         of handing it to the next compile.
         """
         with self._store_lock:
-            return self._cache is not None
+            return self._cache is not None and not self._closing
 
     def close(self) -> None:
         """Close the underlying diskcache store.
 
-        Waits for an in-flight ``get``/``put`` on another thread to finish
-        first, so the SQLite handle is never torn down under a live lookup.
+        Waits for all in-flight ``get``/``put``/stats operations on other
+        threads to finish first, so the SQLite handle is never torn down under
+        a live lookup.
         """
         with self._store_lock:
+            if self._cache is None:
+                return
+            self._closing = True
+            while self._active_ops > 0:
+                self._store_cond.wait()
             store = self._cache
             if store is None:
+                self._closing = False
                 return
             try:
                 store.close()
@@ -412,6 +449,7 @@ class CompileCache:
                 _warn_cache_failure("close", exc)
             finally:
                 self._cache = None
+                self._closing = False
 
     def stats(self) -> dict[str, int | float]:
         """Return cache statistics as a dict.
@@ -442,11 +480,12 @@ class CompileCache:
             # Prefer the live store's cap when open; fall back to the
             # constructor argument when the store never opened or was closed,
             # so a disabled handle still reports the configured budget.
-            if store is not None:
+            if store is not None and not self._closing:
                 size_limit = getattr(store, "size_limit", self._size_limit)
+                figures_unreliable = self._figures_unreliable
             else:
                 size_limit = self._size_limit
-            figures_unreliable = store is None or self._figures_unreliable
+                figures_unreliable = True
         volume = self.volume
         entries = self.count
         # ``volume`` / ``count`` may stick ``_figures_unreliable`` on a
@@ -1409,12 +1448,15 @@ def _walk_include_path_checked(
     call_cache = _CALL_DIR_CACHE.get()
     rp_cache = _CALL_REALPATH_CACHE.get()
     st: os.stat_result | None
-    if call_cache is not None:
+    first_listing: dict[str, tuple[tuple[str, int], ...]] | None = None
+    real_base: str | None = None
+    if call_cache is not None or rp_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
-            cached_listing = candidate in call_cache
-    else:
-        cached_listing = False
-    if cached_listing:
+            if call_cache is not None:
+                first_listing = call_cache.get(candidate)
+            if rp_cache is not None:
+                real_base = rp_cache.get(candidate)
+    if first_listing is not None:
         st = None
     else:
         try:
@@ -1425,7 +1467,8 @@ def _walk_include_path_checked(
             return None
         st = directory_st
     if rp_cache is not None:
-        real_base = _realpath_cached(rp_cache, candidate)
+        if real_base is None:
+            real_base = _realpath_cached(rp_cache, candidate)
         all_canonical = real_base == candidate
     else:
         all_canonical = False
@@ -1437,7 +1480,10 @@ def _walk_include_path_checked(
             all_canonical = False
             continue
         folded = fold_name(part)
-        matches = _folded_children(candidate, st).get(folded, ())
+        if index == 0 and first_listing is not None:
+            matches = first_listing.get(folded, ())
+        else:
+            matches = _folded_children(candidate, st).get(folded, ())
         if len(matches) > 1:
             raise ValueError("ambiguous case-insensitive include component")
         if not matches:
@@ -1836,7 +1882,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     memo key nor a reached-header stat sees it. Nested quoted includes use
     the winning spelling and can also search its canonical parent.
     """
-    token = _CALL_DIR_CACHE.set({})
+    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     # On POSIX, _DIR_INDEX validates (dev, ino, mtime_ns, ctime_ns, size) with
     # mtime+ctime racy guards — any create, delete, rename, or utime-restore
     # moves ctime_ns and forces a fresh scandir. Non-POSIX keeps fresh re-lists.
@@ -1882,7 +1928,8 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     finally:
         if fresh_token is not None:
             _CALL_FRESH_LISTING.reset(fresh_token)
-        _CALL_DIR_CACHE.reset(token)
+        if token is not None:
+            _CALL_DIR_CACHE.reset(token)
 
 
 def _include_closure_valid(closure: _Closure) -> bool:
@@ -2201,7 +2248,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
         size = st.st_size
         ino = st.st_ino
         ctime_ns = st.st_ctime_ns
-        racy = is_racy_stat(mtime_ns) or is_racy_stat(ctime_ns)
+        racy = is_racy_stat(max(mtime_ns, ctime_ns))
         if not racy:
             memo_key = (p, mtime_ns, size, ino, ctime_ns)
             with _HEADER_DIGEST_LOCK:

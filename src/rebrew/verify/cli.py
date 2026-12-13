@@ -36,6 +36,7 @@ lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 
+lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
 lazy from rebrew.metadata.storage import metadata_store
 
 if TYPE_CHECKING:
@@ -3369,46 +3370,37 @@ def run_verification(
     _batch_objs: dict[int, str] = {}
     batch_images: dict[str, str] = {}
     batch_dirs: list[Path] = []
-    try:
-        from rebrew.compiler.compile import precompile_batch
-        from rebrew.compiler.overrides import batch_override_scope
-        from rebrew.verify.hash import comparison_inputs
+    with batch_image_admission(), warm_session_scope(workers=effective_jobs):
+        try:
+            from rebrew.compiler.compile import precompile_batch
+            from rebrew.compiler.overrides import batch_override_scope
+            from rebrew.verify.hash import comparison_inputs
 
-        with batch_override_scope():
-            roots = source_roots(cfg)
-            for entry in entries_to_verify:
-                source = contained_path(roots, entry.filepath)
-                if source is None:
-                    continue
-                toolchain, flags = resolve_compile_overrides_cached(
-                    cfg, source.parent, entry.toolchain, entry.cflags, entry.module
-                )
-                entry.comparison_inputs = comparison_inputs(
-                    cfg,
-                    source,
-                    b"",
-                    toolchain=toolchain,
-                    cflags=flags,
-                    module=entry.module,
-                    va=entry.va,
-                    context_hash=context.sha256 if context is not None else "",
-                )
+            with batch_override_scope():
+                roots = source_roots(cfg)
+                for entry in entries_to_verify:
+                    source = contained_path(roots, entry.filepath)
+                    if source is None:
+                        continue
+                    toolchain, flags = resolve_compile_overrides_cached(
+                        cfg, source.parent, entry.toolchain, entry.cflags, entry.module
+                    )
+                    entry.comparison_inputs = comparison_inputs(
+                        cfg,
+                        source,
+                        b"",
+                        toolchain=toolchain,
+                        cflags=flags,
+                        module=entry.module,
+                        va=entry.va,
+                        context_hash=context.sha256 if context is not None else "",
+                    )
 
-        # The batch run is the long silent stretch before the Verifying
-        # bar opens below; name the phase so a TTY user is not staring at
-        # a frozen prompt while containers compile. Skipped for JSON
-        # (like the bar) and single-entry runs (precompile_batch no-ops).
-        if json_output or len(entries_to_verify) < 2:
-            _batch_objs = precompile_batch(
-                cfg,
-                entries_to_verify,
-                cache=compile_cache,
-                context=context,
-                lasting=batch_dirs,
-                image_receipts=batch_images,
-            )
-        else:
-            with console.status("Batch precompiling…"):
+            # The batch run is the long silent stretch before the Verifying
+            # bar opens below; name the phase so a TTY user is not staring at
+            # a frozen prompt while containers compile. Skipped for JSON
+            # (like the bar) and single-entry runs (precompile_batch no-ops).
+            if json_output or len(entries_to_verify) < 2:
                 _batch_objs = precompile_batch(
                     cfg,
                     entries_to_verify,
@@ -3417,157 +3409,167 @@ def run_verification(
                     lasting=batch_dirs,
                     image_receipts=batch_images,
                 )
-    except Exception as exc:  # batch is an optimization; never fail the run
-        # An abort can leave this pass's group workers (and their lasting
-        # dirs) running; leave those dirs to the atexit sweep rather than
-        # deleting them under a worker that still reads them.
-        batch_dirs.clear()
-        # Warning, not debug: pre-compile was asked for, and its absence
-        # changes wall time (per-function fallback).  A debug-only line
-        # leaves a slow run with no trace of why the optimization vanished.
-        log.warning("batch pre-compile skipped: %s", exc)
-
-    try:
-        with Progress(
-            TextColumn("[bold blue]Verifying"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TextColumn("[dim]{task.description}"),
-            console=console,
-            # Rich redraws in place; on a pipe or dumb terminal that is a
-            # stream of control bytes a screen reader cannot follow.
-            disable=json_output or not console.is_terminal or console.is_dumb_terminal,
-        ) as progress:
-            task = progress.add_task("functions", total=total)
-            if cached_count > 0:
-                progress.update(task, advance=cached_count, description="cached")
-
-            with interruptible_pool(effective_jobs) as pool:
-                # Bounded submission (as flag_sweep in matcher/compiler.py):
-                # effective_jobs in flight, refilled on completion, so memory
-                # scales with workers, not thousands of queued Futures.
-                futures: dict[concurrent.futures.Future[Any], SourceBinding] = {}
-                entry_iter = iter(entries_to_verify)
-                for _ in range(effective_jobs):
-                    with contextlib.suppress(StopIteration):
-                        e = next(entry_iter)
-                        futures[pool.submit(_verify, e)] = e
-                # Drain-and-refill: wait with FIRST_COMPLETED so refilled pool slots
-                # are re-evaluated immediately instead of stalling idle workers
-                # behind an as_completed snapshot barrier.
-                while futures:
-                    done, _ = concurrent.futures.wait(
-                        futures, return_when=concurrent.futures.FIRST_COMPLETED
+            else:
+                with console.status("Batch precompiling…"):
+                    _batch_objs = precompile_batch(
+                        cfg,
+                        entries_to_verify,
+                        cache=compile_cache,
+                        context=context,
+                        lasting=batch_dirs,
+                        image_receipts=batch_images,
                     )
-                    for future in done:
-                        entry = futures.pop(future)
-                        is_internal_error = False
-                        try:
-                            _entry, result = future.result()
-                        except Exception as exc:
-                            is_internal_error = True
-                            internal_errors += 1
-                            log.warning(
-                                "Internal error verifying %s",
-                                getattr(entry, "name", "?"),
-                                exc_info=True,
-                            )
-                            if internal_errors <= 5:
-                                console.print(
-                                    f"[yellow]warning:[/yellow] internal error verifying "
-                                    f"{untrusted_ident(getattr(entry, 'name', '?'))}: "
-                                    f"{untrusted_ident(exc)}"
-                                )
-                            result = _failed_result("INTERNAL_ERROR", f"INTERNAL_ERROR: {exc}")
+        except Exception as exc:  # batch is an optimization; never fail the run
+            # An abort can leave this pass's group workers (and their lasting
+            # dirs) running; leave those dirs to the atexit sweep rather than
+            # deleting them under a worker that still reads them.
+            batch_dirs.clear()
+            # Warning, not debug: pre-compile was asked for, and its absence
+            # changes wall time (per-function fallback).  A debug-only line
+            # leaves a slow run with no trace of why the optimization vanished.
+            log.warning("batch pre-compile skipped: %s", exc)
+
+        try:
+            with Progress(
+                TextColumn("[bold blue]Verifying"),
+                BarColumn(),
+                MofNCompleteColumn(),
+                TextColumn("[dim]{task.description}"),
+                console=console,
+                # Rich redraws in place; on a pipe or dumb terminal that is a
+                # stream of control bytes a screen reader cannot follow.
+                disable=json_output or not console.is_terminal or console.is_dumb_terminal,
+            ) as progress:
+                task = progress.add_task("functions", total=total)
+                if cached_count > 0:
+                    progress.update(task, advance=cached_count, description="cached")
+
+                with interruptible_pool(effective_jobs) as pool:
+                    # Bounded submission (as flag_sweep in matcher/compiler.py):
+                    # effective_jobs in flight, refilled on completion, so memory
+                    # scales with workers, not thousands of queued Futures.
+                    futures: dict[concurrent.futures.Future[Any], SourceBinding] = {}
+                    entry_iter = iter(entries_to_verify)
+                    for _ in range(effective_jobs):
                         with contextlib.suppress(StopIteration):
                             e = next(entry_iter)
                             futures[pool.submit(_verify, e)] = e
-
-                        name = entry.name
-                        progress.update(task, advance=1, description=name)
-                        settled += 1
-                        reporter.report(cached_count + settled, total)
-
-                        if result.matched:
-                            passed += 1
-                        else:
-                            failed += 1
-                            # A tooling crash fails the gate in BOTH modes: plain
-                            # verify counts it in the failed total (exit 1 below),
-                            # and --compare must not skip it either (fail closed —
-                            # a crashed worker on a previously-EXACT function is a
-                            # gate failure, not a silent pass).
-                            fail_details.append((entry, result.message))
-
-                        # An INTERNAL_ERROR is a tooling failure, not a verification
-                        # verdict — never let it overwrite the function's real STATUS
-                        # in rebrew-functions.toml (an EXACT/NEAR_MATCHING function would
-                        # be permanently demoted to COMPILE_ERROR).  Neither is a
-                        # compile that could not run, remote or local (``result.error``).
-                        if not is_internal_error and result.error is None:
-                            deferred_fixes.append((entry, result.status, result.delta))
-
-                        row = order_result_row(
-                            {
-                                "va": f"0x{entry.va:08x}",
-                                "name": name,
-                                "symbol": _entry_symbol(entry),
-                                "module": getattr(entry, "module", ""),
-                                "filepath": getattr(entry, "filepath", ""),
-                                "size": getattr(entry, "size", 0),
-                                "status": result.status,
-                                "message": result.message,
-                                "passed": result.matched,
-                                "match_percent": result.match_percent,
-                                "delta": result.delta,
-                                **_comparison_fields(result, getattr(entry, "size", 0)),
-                                "diff_lines": result.diff_lines,
-                                "similarity": result.similarity,
-                                "reg_delta": result.reg_delta,
-                                "effective_match": result.effective_match,
-                                "context_hash": result.context_hash,
-                                **(
-                                    {"relocation_bindings": result.relocation_bindings}
-                                    if result.relocation_bindings is not None
-                                    else {}
-                                ),
-                            }
+                    # Drain-and-refill: wait with FIRST_COMPLETED so refilled pool slots
+                    # are re-evaluated immediately instead of stalling idle workers
+                    # behind an as_completed snapshot barrier.
+                    while futures:
+                        done, _ = concurrent.futures.wait(
+                            futures, return_when=concurrent.futures.FIRST_COMPLETED
                         )
-                        row["source"] = _project_source(
-                            cfg,
-                            contained_path(source_roots(cfg), getattr(entry, "filepath", "")),
-                        )
-                        # What this run's remote compile ran with (flags, the
-                        # service's execution provenance), as rebrew test reports
-                        # it; null for a local compile.  Never cached.
-                        row["compile"] = result.remote_compile
-                        if result.instructions is not None:
-                            # --instructions' comparison; never cached either.
-                            row["instructions"] = result.instructions
-                        if result.error is not None:
-                            # The structured backend failure; the cache writers
-                            # skip a row that carries one.
-                            row["error"] = result.error.to_dict()
-                        results.append(row)
-        workers_stopped = True
-    finally:
-        # Drop this pass's batch .obj dirs so long-lived processes don't
-        # accumulate one per --no-cache run. Only once the pool drained (else
-        # the atexit sweep owns them), and only *batch_dirs*: other passes'
-        # interrupted workers may still read theirs.
-        if workers_stopped:
-            try:
-                from rebrew.compiler.compile import cleanup_batch_obj_dirs
+                        for future in done:
+                            entry = futures.pop(future)
+                            is_internal_error = False
+                            try:
+                                _entry, result = future.result()
+                            except Exception as exc:
+                                is_internal_error = True
+                                internal_errors += 1
+                                log.warning(
+                                    "Internal error verifying %s",
+                                    getattr(entry, "name", "?"),
+                                    exc_info=True,
+                                )
+                                if internal_errors <= 5:
+                                    console.print(
+                                        f"[yellow]warning:[/yellow] internal error verifying "
+                                        f"{untrusted_ident(getattr(entry, 'name', '?'))}: "
+                                        f"{untrusted_ident(exc)}"
+                                    )
+                                result = _failed_result("INTERNAL_ERROR", f"INTERNAL_ERROR: {exc}")
+                            with contextlib.suppress(StopIteration):
+                                e = next(entry_iter)
+                                futures[pool.submit(_verify, e)] = e
 
-                cleanup_batch_obj_dirs(only=batch_dirs)
-            except Exception as exc:
-                # Warning, not debug: the dirs leak for the process lifetime
-                # when cleanup fails, and a debug-only line leaves a long-run
-                # verify with no trace of why disk filled (same rule as the
-                # batch pre-compile skip above).
-                logging.getLogger(__name__).warning(
-                    "verify cleanup of batch obj dirs %s failed: %s", batch_dirs, exc
-                )
+                            name = entry.name
+                            progress.update(task, advance=1, description=name)
+                            settled += 1
+                            reporter.report(cached_count + settled, total)
+
+                            if result.matched:
+                                passed += 1
+                            else:
+                                failed += 1
+                                # A tooling crash fails the gate in BOTH modes: plain
+                                # verify counts it in the failed total (exit 1 below),
+                                # and --compare must not skip it either (fail closed —
+                                # a crashed worker on a previously-EXACT function is a
+                                # gate failure, not a silent pass).
+                                fail_details.append((entry, result.message))
+
+                            # An INTERNAL_ERROR is a tooling failure, not a verification
+                            # verdict — never let it overwrite the function's real STATUS
+                            # in rebrew-functions.toml (an EXACT/NEAR_MATCHING function would
+                            # be permanently demoted to COMPILE_ERROR).  Neither is a
+                            # compile that could not run, remote or local (``result.error``).
+                            if not is_internal_error and result.error is None:
+                                deferred_fixes.append((entry, result.status, result.delta))
+
+                            row = order_result_row(
+                                {
+                                    "va": f"0x{entry.va:08x}",
+                                    "name": name,
+                                    "symbol": _entry_symbol(entry),
+                                    "module": getattr(entry, "module", ""),
+                                    "filepath": getattr(entry, "filepath", ""),
+                                    "size": getattr(entry, "size", 0),
+                                    "status": result.status,
+                                    "message": result.message,
+                                    "passed": result.matched,
+                                    "match_percent": result.match_percent,
+                                    "delta": result.delta,
+                                    **_comparison_fields(result, getattr(entry, "size", 0)),
+                                    "diff_lines": result.diff_lines,
+                                    "similarity": result.similarity,
+                                    "reg_delta": result.reg_delta,
+                                    "effective_match": result.effective_match,
+                                    "context_hash": result.context_hash,
+                                    **(
+                                        {"relocation_bindings": result.relocation_bindings}
+                                        if result.relocation_bindings is not None
+                                        else {}
+                                    ),
+                                }
+                            )
+                            row["source"] = _project_source(
+                                cfg,
+                                contained_path(source_roots(cfg), getattr(entry, "filepath", "")),
+                            )
+                            # What this run's remote compile ran with (flags, the
+                            # service's execution provenance), as rebrew test reports
+                            # it; null for a local compile.  Never cached.
+                            row["compile"] = result.remote_compile
+                            if result.instructions is not None:
+                                # --instructions' comparison; never cached either.
+                                row["instructions"] = result.instructions
+                            if result.error is not None:
+                                # The structured backend failure; the cache writers
+                                # skip a row that carries one.
+                                row["error"] = result.error.to_dict()
+                            results.append(row)
+            workers_stopped = True
+        finally:
+            # Drop this pass's batch .obj dirs so long-lived processes don't
+            # accumulate one per --no-cache run. Only once the pool drained (else
+            # the atexit sweep owns them), and only *batch_dirs*: other passes'
+            # interrupted workers may still read theirs.
+            if workers_stopped:
+                try:
+                    from rebrew.compiler.compile import cleanup_batch_obj_dirs
+
+                    cleanup_batch_obj_dirs(only=batch_dirs)
+                except Exception as exc:
+                    # Warning, not debug: the dirs leak for the process lifetime
+                    # when cleanup fails, and a debug-only line leaves a long-run
+                    # verify with no trace of why disk filled (same rule as the
+                    # batch pre-compile skip above).
+                    logging.getLogger(__name__).warning(
+                        "verify cleanup of batch obj dirs %s failed: %s", batch_dirs, exc
+                    )
 
     if internal_errors > 0 and not json_output:
         console.print(
