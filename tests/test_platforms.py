@@ -720,3 +720,77 @@ def test_windows_ghidra_cli_fallback_accepts_extensionless_file(
     monkeypatch.setattr("rebrew.ghidra.cli_backend.os.name", "nt")
     monkeypatch.setattr("rebrew.ghidra.cli_backend.os.access", lambda *args: False)
     assert resolve_ghidra_cli(SimpleNamespace(root=tmp_path)) == str(tools / "ghidra-cli")
+
+
+def test_publish_without_hardlinks_falls_back_to_exclusive_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hardlink-less filesystem (FAT/exFAT) must not crash first-create publishes.
+
+    os.link answers PermissionError there; the stub backup and the
+    library placeholder must still land exactly once and never clobber a
+    name a peer published first.
+    """
+    from rebrew.library.identify import prepare_library_header
+    from rebrew.matching.batch import _publish_stub_backup
+
+    def _no_link(*_args: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "link", _no_link)
+    source = tmp_path / "stub.c"
+    source.write_text("int x;")
+    backup = tmp_path / "stub.c.bak"
+    _publish_stub_backup(source, backup)
+    assert backup.read_text(encoding="utf-8") == "int x;"
+    source.write_text("changed")
+    _publish_stub_backup(source, backup)
+    assert backup.read_text(encoding="utf-8") == "int x;"
+
+    header = tmp_path / "library_foo.h"
+    prepare_library_header(header)
+    header.write_text("authored", encoding="utf-8")
+    prepare_library_header(header)
+    assert header.read_text(encoding="utf-8") == "authored"
+
+
+def test_coordinated_publish_without_hardlinks_lands_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coordinated publish must land once on a hardlink-less filesystem."""
+    from rebrew.metadata.coordinated import CoordinatedStage
+
+    def _no_link(*_args: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "link", _no_link)
+    target = tmp_path / "source.c"
+    stage = CoordinatedStage([target])
+    stage.publish(target, b"published")
+    assert target.read_bytes() == b"published"
+    # A second publish of the same output stays exclusive.
+    with pytest.raises(ValueError):
+        stage.publish(target, b"again")
+
+
+def test_project_exchange_without_main_program_renameat2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A main program with no renameat2 still publishes via the rename fallback."""
+    from rebrew.ops.handlers_analysis import _exchange_project_directories
+
+    def _no_main_program(*_args: object, **_kwargs: object) -> None:
+        raise OSError("no main program handle")
+
+    import ctypes
+
+    monkeypatch.setattr(ctypes, "CDLL", _no_main_program)
+    staged = tmp_path / "staged"
+    project = tmp_path / "project"
+    staged.mkdir()
+    project.mkdir()
+    (staged / "new.txt").write_text("new", encoding="utf-8")
+    (project / "old.txt").write_text("old", encoding="utf-8")
+    _exchange_project_directories(staged, project)
+    assert (project / "new.txt").read_text(encoding="utf-8") == "new"
+    assert (tmp_path / "project.replaced-old" / "old.txt").read_text(encoding="utf-8") == "old"

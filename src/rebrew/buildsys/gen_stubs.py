@@ -68,6 +68,7 @@ lazy from rebrew.utils import (
     is_safe_c_ident,
     load_tomllib,
     parse_c_integer_literal,
+    publish_new_file,
     read_source_text,
     run_process_group,
     safe_shlex_split,
@@ -2456,11 +2457,10 @@ def _publish_selected_stubs(
             ):
                 raise ValueError("selected update inputs changed during publication")
         except BaseException as publication_error:
+            restored = True
             if moved:
                 try:
-                    os.link(backup, target)
-                except FileExistsError as exc:
-                    raise ValueError(f"output preserved; original retained at {backup}") from exc
+                    restored = publish_new_file(backup, target)
                 except OSError as restore_error:
                     # The backup is the only remaining copy of the file the
                     # publication moved aside.  Deleting it here, or letting
@@ -2471,6 +2471,10 @@ def _publish_selected_stubs(
                         f"the original could not be restored ({restore_error}) "
                         f"and is retained at {backup}"
                     ) from publication_error
+            if not restored:
+                raise ValueError(
+                    f"output preserved; original retained at {backup}"
+                ) from publication_error
             backup.unlink(missing_ok=True)
             raise
         else:

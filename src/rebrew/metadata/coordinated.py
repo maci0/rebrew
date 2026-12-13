@@ -21,6 +21,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     fsync_path,
     path_identity,
+    publish_new_file,
     resolved_path,
     sha256_file,
     unlink_readonly,
@@ -148,16 +149,16 @@ class CoordinatedStage(dict[Path, Path]):
                 if hasattr(os, "fchmod"):
                     os.fchmod(output.fileno(), mode)
                 os.fsync(output.fileno())
+            if not publish_new_file(temp, path):
+                raise FileExistsError(f"output exists at {path}")
             if not hasattr(os, "fchmod"):
-                # Link while the temp is still writable, drop the temp name,
-                # then apply the final mode to the published name: applying
-                # a read-only mode first would make the temp name
+                # Publish while the temp is still writable, drop the temp
+                # name, then apply the final mode to the published name:
+                # applying a read-only mode first would make the temp name
                 # undeletable on Windows (DeleteFile honors the bit).
-                os.link(temp, path)
                 _unlink_one_name(temp, survivor=path, survivor_mode=mode)
                 Path(path).chmod(mode)
             else:
-                os.link(temp, path)
                 temp.unlink(missing_ok=True)
             # The directory entry is not durable until the parent is synced;
             # a loss here would drop a source the transaction references.
@@ -217,16 +218,13 @@ class CoordinatedStage(dict[Path, Path]):
             if unchanged:
                 _unlink_one_name(held)
                 return
-            try:
-                # *held* is verified a regular non-symlink above, so the
-                # default follow_symlinks=True names the same file on every
-                # host; requesting False raises NotImplementedError on
-                # Windows where the flag is unimplemented.
-                os.link(held, path)
-            except FileExistsError as exc:
+            # *held* is verified a regular non-symlink above. On a
+            # hardlink-less filesystem the exclusive copy republishes the
+            # same bytes under the name it just vacated.
+            if not publish_new_file(held, path):
                 raise FileExistsError(
                     f"concurrent output retained at {held}; output exists at {path}"
-                ) from exc
+                )
             _unlink_one_name(held, survivor=path, survivor_mode=stat.st_mode & 0o777)
             raise FileExistsError(f"concurrent output preserved at {path}")
         except BaseException:
@@ -462,9 +460,11 @@ def coordinated_transaction(
                             continue
                     if path in staged:
                         # Staged backups are regular files (mkstemp + replace
-                        # of a checked regular source); default link keeps
-                        # Windows, where follow_symlinks=False is unimplemented.
-                        os.link(staged[path], path)
+                        # of a checked regular source). publish_new_file
+                        # falls back to an exclusive copy where the volume
+                        # has no hard links; a lost race keeps the backup.
+                        if not publish_new_file(staged[path], path):
+                            raise FileExistsError(f"output exists at {path}")
                         _unlink_one_name(
                             staged[path],
                             survivor=path,

@@ -49,6 +49,7 @@ lazy from rebrew.utils import (
     fold_ident,
     library_header_name,
     pe_name_token,
+    publish_new_file,
     try_parse_int,
 )
 
@@ -877,11 +878,10 @@ _LIBRARY_BANNER = "/* Library function identities live in rebrew-functions.toml.
 def prepare_library_header(header: Path) -> None:
     """Create an inventory placeholder; library identities live only in metadata.
 
-    Exclusive-create via a staged temp + ``os.link``: a check-then-
-    ``atomic_write_text`` let a peer that created authored declarations
-    between the check and the replace lose them to the banner.
+    Exclusive-create via a staged temp published without clobbering: a
+    check-then-``atomic_write_text`` let a peer that created authored
+    declarations between the check and the replace lose them to the banner.
     """
-    import contextlib
     import os
     import uuid
 
@@ -891,8 +891,7 @@ def prepare_library_header(header: Path) -> None:
     tmp = header.with_name(f".{header.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         atomic_write_text(tmp, _LIBRARY_BANNER, encoding="utf-8")
-        with contextlib.suppress(FileExistsError):
-            os.link(tmp, header)
+        publish_new_file(tmp, header)
     finally:
         tmp.unlink(missing_ok=True)
 

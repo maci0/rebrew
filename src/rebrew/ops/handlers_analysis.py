@@ -1459,7 +1459,9 @@ def _exchange_project_directories(staged: Path, project: Path) -> None:
 
     try:
         renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
-    except AttributeError:
+    except (AttributeError, OSError):
+        # No renameat2 in the main program (other kernels, musl-static
+        # embeddings): the two-rename fallback below publishes the same way.
         renameat2 = None
     if renameat2 is not None:
         # Pin the C signature (int, const char *, int, const char *, unsigned int):

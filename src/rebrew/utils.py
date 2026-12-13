@@ -19,7 +19,7 @@ groups its commonly used helpers by purpose.
   ``detect_source_encoding``, ``read_toml_text``, ``load_tomllib``,
   ``load_toml_for_write`` / ``load_toml_for_write_strict``, ``read_json_text``
 - **Atomic and locked writes**: ``atomic_write_text`` / ``atomic_write_bytes``,
-  ``atomic_write_locked``, ``unlink_readonly``, ``remove_tree``,
+  ``publish_new_file``, ``atomic_write_locked``, ``unlink_readonly``, ``remove_tree``,
   ``file_lock`` / ``file_handle_lock``,
   ``preserve_corrupt``, ``source_backup`` / ``SOURCE_BACKUP_DIRNAME`` (the
   pre-run copy of a source a sweep rewrites in place)
@@ -3267,6 +3267,41 @@ def file_bytes_equal(path: Path, data: bytes) -> bool:
             if chunk != data[offset : offset + len(chunk)]:
                 return False
             offset += len(chunk)
+
+
+def publish_new_file(source: Path, destination: Path) -> bool:
+    """Publish *source* at *destination* only when that name is still free.
+
+    Hard-link first: the name appears complete in one step and a racing
+    publisher wins or loses whole.  Filesystems without hard links
+    (exFAT/FAT32 volumes, some network mounts) answer ``os.link`` with
+    ``PermissionError``/``OSError``; there the copy's destination is
+    created with ``O_EXCL`` instead, which keeps the same no-clobber
+    rule without a check-then-create window.  Returns ``False`` when
+    *destination* already existed (or appeared mid-publish); the caller
+    keeps and removes *source*.
+    """
+    try:
+        os.link(source, destination)
+    except FileExistsError:
+        return False
+    except OSError:
+        try:
+            mode = source.stat().st_mode & 0o777
+            fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        except FileExistsError:
+            return False
+        import shutil
+
+        try:
+            with source.open("rb") as src_fh, os.fdopen(fd, "wb") as dst_fh:
+                shutil.copyfileobj(src_fh, dst_fh)
+        except BaseException:
+            # We created *destination* exclusively above, so the partial
+            # copy is ours to drop; a peer's file can never be named here.
+            destination.unlink(missing_ok=True)
+            raise
+    return True
 
 
 def atomic_write_bytes(

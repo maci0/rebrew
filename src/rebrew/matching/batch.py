@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-lazy import contextlib
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Callable, Sequence
@@ -31,7 +30,12 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.metadata.functions import canonical_status, get_entry, update_source_status
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import atomic_write_text, read_source_text, rel_display_path
+lazy from rebrew.utils import (
+    atomic_write_text,
+    publish_new_file,
+    read_source_text,
+    rel_display_path,
+)
 
 log = logging.getLogger(__name__)
 
@@ -412,15 +416,15 @@ def _pragmas_outside(raw: bytes, start: int, end: int) -> list[bytes]:
 def _publish_stub_backup(filepath: Path, bak_path: Path) -> None:
     """Publish the first stub ``.c.bak`` without replacing or tearing an existing one.
 
-    Stages a full ``copy2`` into a sibling temp, then ``os.link`` to *bak_path*
-    so the backup name appears only after the bytes are complete (a crash mid-
-    copy leaves no ``.c.bak``) and a concurrent second splice cannot overwrite
-    the first stub backup (``FileExistsError`` keeps the winner).
+    Stages a full ``copy2`` into a sibling temp, then publishes it at
+    *bak_path* without clobbering, so the backup name appears only after
+    the bytes are complete (a crash mid-copy leaves no ``.c.bak``) and a
+    concurrent second splice cannot overwrite the first stub backup.
     """
     import os
     import uuid
 
-    # Fast path for retries: link below still serializes the first create.
+    # Fast path for retries: the publish below still serializes first create.
     if bak_path.exists():
         return
     # Unique per call: concurrent splices in one process share the pid, so a
@@ -429,8 +433,7 @@ def _publish_stub_backup(filepath: Path, bak_path: Path) -> None:
     tmp = bak_path.with_name(f".{bak_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         shutil.copy2(filepath, tmp)
-        with contextlib.suppress(FileExistsError):
-            os.link(tmp, bak_path)
+        publish_new_file(tmp, bak_path)
     finally:
         tmp.unlink(missing_ok=True)
 
