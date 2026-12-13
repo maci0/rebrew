@@ -58,7 +58,7 @@ lazy from rebrew.formats.pe_symbols import (
 lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident
+lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident, va_hex
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -1125,13 +1125,6 @@ def _counts(pe: Any) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def _hex(value: object) -> str:
-    """Hex rendering for an address-sized int, else ``str(value)``."""
-    return (
-        f"0x{value:08x}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
-    )
-
-
 def _print_human(info: dict[str, object], binary: Path) -> None:
     """Render the payload as Rich tables on stderr."""
     identity = TerminalTable(
@@ -1142,7 +1135,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
     for key, value in info.items():
         if key in _STRUCTURED_KEYS:
             continue
-        rendered = _hex(value) if key in ("image_base", "entry_point") else str(value)
+        rendered = va_hex(value) if key in ("image_base", "entry_point") else str(value)
         identity.add_row(key, untrusted_ident(rendered))
     console.print(identity)
 
@@ -1167,10 +1160,10 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             entropy = section.get("entropy")
             table.add_row(
                 untrusted_ident(section.get("name", "")),
-                _hex(section.get("virtual_address")),
+                va_hex(section.get("virtual_address")),
                 str(section.get("virtual_size")),
                 str(section.get("raw_size")),
-                _hex(section.get("raw_offset")),
+                va_hex(section.get("raw_offset")),
                 # Floor like _section_entropy: ``:.4f`` nearest reads
                 # 7.99997 (one ulp short of uniform) as a perfect 8.0000,
                 # and a non-finite hand-built row would print verbatim.
@@ -1240,7 +1233,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             ordinal = entry.get("ordinal")
             table.add_row(
                 untrusted_ident(entry.get("name", "")) or "(ordinal only)",
-                _hex(entry.get("va")) if entry.get("va") is not None else "-",
+                va_hex(entry.get("va")) if entry.get("va") is not None else "-",
                 str(ordinal) if ordinal is not None else "-",
                 untrusted_ident(entry.get("forwarder", "")),
             )
@@ -1279,7 +1272,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 untrusted_ident(entry.get("dll", "")),
                 untrusted_ident(entry.get("name") or "(ordinal only)"),
                 str(ordinal) if ordinal is not None else "-",
-                _hex(entry.get("va")),
+                va_hex(entry.get("va")),
             )
         console.print(table)
         if len(delay) > _MAX_TABLE_ROWS:
@@ -1338,7 +1331,7 @@ def _print_va_table(info: dict[str, object], key: str, title: str) -> None:
     table.add_column("#", justify="right")
     table.add_column("VA", justify="right")
     for index, value in enumerate(values[:_MAX_TABLE_ROWS]):
-        table.add_row(str(index), _hex(value) if value is not None else "-")
+        table.add_row(str(index), va_hex(value) if value is not None else "-")
     console.print(table)
     if len(values) > _MAX_TABLE_ROWS:
         console.print(f"[dim]... and {len(values) - _MAX_TABLE_ROWS} more (see --json)[/dim]")

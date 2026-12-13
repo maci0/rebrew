@@ -46,7 +46,7 @@ from rebrew.cli import (
 lazy from rebrew.data.scan import SectionClassifier
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_dict
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import try_parse_int, va_hex
 
 _DEFAULT_LIMIT = 50
 
@@ -136,10 +136,6 @@ def operand(info: BinaryInfo, site: int, kind: str) -> int | None:
     return int.from_bytes(raw, "little")
 
 
-def _hex(va: int | None) -> str | None:
-    return None if va is None else f"0x{va:08x}"
-
-
 def describe_sites(
     info: BinaryInfo,
     sites: dict[int, str],
@@ -155,11 +151,11 @@ def describe_sites(
         target = operand(info, site, sites[site])
         rows.append(
             {
-                "site": _hex(site),
+                "site": va_hex(site),
                 "type": sites[site],
                 "section": classify(site) or None,
                 "symbol": symbols.nearest(site),
-                "target": _hex(target),
+                "target": None if target is None else va_hex(target),
                 "target_section": (None if target is None else classify(target) or None),
                 "target_symbol": None if target is None else symbols.nearest(target),
                 "target_data": None if target is None else data_rows.covering(target),
@@ -193,8 +189,8 @@ def pair_operands(
         pairs[ref_target, operand(built, site, built_sites[site])] += 1
     return [
         {
-            "reference": _hex(ref_target),
-            "built": _hex(built_target),
+            "reference": va_hex(ref_target),
+            "built": None if built_target is None else va_hex(built_target),
             "delta": None if built_target is None else built_target - ref_target,
             "sites": count,
             "reference_data": data_rows.covering(ref_target),

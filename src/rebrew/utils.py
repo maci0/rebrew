@@ -5377,6 +5377,13 @@ def is_json_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def va_hex(value: object) -> str:
+    """*value* as ``0x%08x`` when an int, else ``str(value)``."""
+    return (
+        f"0x{value:08x}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
+    )
+
+
 def clamped_nonneg_int(value: Any, *, base: int = 10) -> int:
     """Parse *value* as a non-negative int, or 0 when unusable or negative.
 

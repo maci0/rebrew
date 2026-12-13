@@ -703,7 +703,12 @@ _VENDORED_TREE_MEMO_MAX = 32
 _VENDORED_TREE_MEMO_LOCK = threading.Lock()
 
 
-def _vendored_tree_verdict(p: Path) -> bool:
+def _is_vendored_toolchain_tree(p: Path) -> bool:
+    """True when *p* lives under the recompile-toolchains checkout.
+
+    Those trees are baked into the docker images byte-identical, so the
+    container needs no bind mount for them - CL/wcc resolve their own
+    includes inside the image."""
     from rebrew.compiler.toolchain_paths import toolchains_repo
 
     root = toolchains_repo()
@@ -741,15 +746,6 @@ def _vendored_tree_verdict(p: Path) -> bool:
         while len(_VENDORED_TREE_MEMO) > _VENDORED_TREE_MEMO_MAX:
             del _VENDORED_TREE_MEMO[next(iter(_VENDORED_TREE_MEMO))]
     return verdict
-
-
-def _is_vendored_toolchain_tree(p: Path) -> bool:
-    """True when *p* lives under the recompile-toolchains checkout.
-
-    Those trees are baked into the docker images byte-identical, so the
-    container needs no bind mount for them - CL/wcc resolve their own
-    includes inside the image."""
-    return _vendored_tree_verdict(p)
 
 
 def _docker_include_rewrite(

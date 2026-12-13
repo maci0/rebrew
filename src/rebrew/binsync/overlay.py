@@ -86,6 +86,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     strip_body,
     try_parse_int,
+    va_hex,
 )
 
 log = logging.getLogger(__name__)
@@ -130,11 +131,6 @@ _JSON_KEYS: tuple[str, ...] = (
 # ---------------------------------------------------------------------------
 
 
-def _hex(va: int) -> str:
-    """Format *va* as the canonical ``0x%08x`` report string."""
-    return f"0x{va:08x}"
-
-
 def _parse_fields(raw: str, *, json_mode: bool) -> set[str]:
     """Parse and validate the ``--fields`` comma list."""
     requested = {part.strip().lower() for part in raw.split(",") if part.strip()}
@@ -150,8 +146,8 @@ def _parse_fields(raw: str, *, json_mode: bool) -> set[str]:
 
 def _conflict(dst_va: int, src_va: int, field: str, local: str, remote: str) -> dict[str, str]:
     return {
-        "va": _hex(dst_va),
-        "src_va": _hex(src_va),
+        "va": va_hex(dst_va),
+        "src_va": va_hex(src_va),
         "field": field,
         "local": local,
         "remote": remote,
@@ -385,7 +381,7 @@ def _apply_global_or_skip(
     try:
         _apply_global_entry(cfg, dst_va, bs_name, entry, section, module)
     except Exception:
-        log.warning("global overlay failed for VA %s", _hex(dst_va), exc_info=True)
+        log.warning("global overlay failed for VA %s", va_hex(dst_va), exc_info=True)
         return False
     return True
 
@@ -493,7 +489,12 @@ def overlay_state(
         if local is None:
             skipped += 1
             rows.append(
-                {"dst_va": _hex(dst_va), "src_va": _hex(src_va), "score": score, "fields": ""}
+                {
+                    "dst_va": va_hex(dst_va),
+                    "src_va": va_hex(src_va),
+                    "score": score,
+                    "fields": "",
+                }
             )
             continue
         local_module = getattr(local, "module", "") or ""
@@ -509,8 +510,8 @@ def overlay_state(
             continue
         applied: list[str] = []
         row: dict[str, Any] = {
-            "dst_va": _hex(dst_va),
-            "src_va": _hex(src_va),
+            "dst_va": va_hex(dst_va),
+            "src_va": va_hex(src_va),
             "score": score,
             "fields": "",
         }
@@ -546,7 +547,7 @@ def overlay_state(
                                 skipped += 1
                         except Exception:
                             log.warning(
-                                "name overlay failed for VA %s", _hex(dst_va), exc_info=True
+                                "name overlay failed for VA %s", va_hex(dst_va), exc_info=True
                             )
                             skipped += 1
                 elif accept_local:
@@ -599,7 +600,9 @@ def overlay_state(
                                 applied.append("prototype")
                         except Exception:
                             log.warning(
-                                "prototype overlay failed for VA %s", _hex(dst_va), exc_info=True
+                                "prototype overlay failed for VA %s",
+                                va_hex(dst_va),
+                                exc_info=True,
                             )
                             skipped += 1
                 elif accept_local:
@@ -705,7 +708,7 @@ def overlay_state(
                 except Exception:
                     log.warning(
                         "overlay field write failed for VA %s",
-                        _hex(int(update["va"])),
+                        va_hex(int(update["va"])),
                         exc_info=True,
                     )
                     skipped += 1
@@ -834,7 +837,7 @@ def overlay_state(
         "applied_comments": applied_comments,
         "applied_ghidra": applied_ghidra,
         "skipped": skipped,
-        "touched_vas": [_hex(va) for va in sorted(touched)],
+        "touched_vas": [va_hex(va) for va in sorted(touched)],
         "conflicts": conflicts,
         "proposed": proposed,
         "rows": rows,
