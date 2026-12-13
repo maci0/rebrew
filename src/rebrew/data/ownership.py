@@ -557,7 +557,10 @@ def enrich_library_owners(
         parser_cfg.parse_signature = False
         parser_cfg.parse_exceptions = False
         parser_cfg.parse_arm64x_binary = False
-        image = lief.PE.parse(str(binary), parser_cfg)
+        try:
+            image = lief.PE.parse(str(binary), parser_cfg)
+        except TypeError:
+            image = lief.PE.parse(str(binary))
         if image is not None:
             imagebase = int(image.optional_header.imagebase)
             imports: dict[int, str] = {}

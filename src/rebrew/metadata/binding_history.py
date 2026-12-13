@@ -243,8 +243,7 @@ def historical_source_paths(
     """
     raw_pairs: set[tuple[bool, str]] = set()
     for row in entries.values():
-        bh = row.get("binding_history")
-        if bh is None or bh == []:
+        if "binding_history" not in row or row["binding_history"] == []:
             continue
         for event in validated_history(row):
             claim = event["previous"]
