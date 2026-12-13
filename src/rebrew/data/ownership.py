@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import io
+lazy import os
+lazy import stat
 lazy from pathlib import Path, PureWindowsPath
 
 lazy import lief
@@ -87,7 +89,7 @@ def _map_sections_lines(lines: list[str]) -> dict[int, list[tuple[int, int, str]
     seg_match = _MAP_SEGMENT_ROW.match
     row_match = _MAP_ROW.match
     for line in lines:
-        if "H" not in line:
+        if ("H " not in line and "H\t" not in line) or ":" not in line:
             continue
         match = seg_match(line)
         # A symbol row named like a hex length (``1H``) fits both patterns;
@@ -262,11 +264,9 @@ def parse_link_map(
     msvc_segments = _map_sections_lines(lines)
     symbols: list[LinkSymbol] = []
     symbols_append = symbols.append
-    row_match = _MAP_ROW.match
-    # Per segment number: sorted (start, end, name) rows and their start list for
-    # bisect. A linear scan per symbol was O(symbols × contributions); large
-    # ``.data$`` / ``.rdata$`` maps pay that on every public.
-    seg_cache: dict[str, tuple[list[int], list[tuple[int, int, str]]]] = {}
+    # Per segment number (int): (starts, ends, names) parallel tuples for
+    # bisect, or empty tuples when unmapped. Single-range segments skip bisect.
+    seg_cache: dict[str, tuple[tuple[int, ...], tuple[int, ...], tuple[str, ...]]] = {}
     seg_cache_get = seg_cache.get
     # Maps raw origin column -> (library, member, is_common, is_function, obj_name) or None (skip).
     origin_cache: dict[str, tuple[str, str, bool, bool, str] | None] = {}
@@ -275,10 +275,49 @@ def parse_link_map(
     for line in lines:
         if ":" not in line:
             continue
-        match = row_match(line)
-        if match is None:
+        parts = line.split(None, 3)
+        if len(parts) != 4:
             continue
-        segment, offset, name, address, raw_origin = match.groups()
+        seg_off, name, address, raw_origin = parts
+        if not (13 <= len(seg_off) <= 21 and seg_off[4] == ":"):
+            continue
+        if not (8 <= len(address) <= 16):
+            continue
+        if (
+            "_" in seg_off
+            or "_" in address
+            or seg_off[0] in "+-"
+            or seg_off[5] in "+-"
+            or address[0] in "+-"
+            or seg_off[1] in "xX"
+            or seg_off[6] in "xX"
+            or address[1] in "xX"
+        ):
+            continue
+        try:
+            va = int(address, 16)
+            offset_value = int(seg_off[5:], 16)
+        except ValueError:
+            continue
+        segment = seg_off[:4]
+        indexed = seg_cache_get(segment)
+        if indexed is None:
+            try:
+                seg_num = int(segment, 16)
+            except ValueError:
+                continue
+            raw_rows = msvc_segments.get(seg_num)
+            if raw_rows:
+                seg_rows = sorted(raw_rows, key=lambda row: row[0])
+                indexed = (
+                    tuple(row[0] for row in seg_rows),
+                    tuple(row[1] for row in seg_rows),
+                    tuple(row[2] for row in seg_rows),
+                )
+            else:
+                indexed = ((), (), ())
+            seg_cache[segment] = indexed
+
         parsed_origin = origin_cache_get(raw_origin)
         if parsed_origin is None and raw_origin not in origin_cache:
             words = raw_origin.split()
@@ -321,26 +360,21 @@ def parse_link_map(
             origin_cache[raw_origin] = parsed_origin
         if parsed_origin is None:
             continue
-        indexed = seg_cache_get(segment)
-        if indexed is None:
-            raw_rows = msvc_segments.get(int(segment, 16), [])
-            seg_rows = sorted(raw_rows, key=lambda row: row[0])
-            indexed = ([row[0] for row in seg_rows], seg_rows)
-            seg_cache[segment] = indexed
-        section = ""
-        starts, seg_rows = indexed
-        if seg_rows:
-            offset_value = int(offset, 16)
+
+        starts, ends, names = indexed
+        n_seg = len(starts)
+        if n_seg == 1:
+            section = names[0] if starts[0] <= offset_value < ends[0] else ""
+        elif n_seg > 1:
             idx = bisect_right(starts, offset_value) - 1
-            if idx >= 0:
-                start, end, section_name = seg_rows[idx]
-                if start <= offset_value < end:
-                    section = section_name
+            section = names[idx] if idx >= 0 and offset_value < ends[idx] else ""
+        else:
+            section = ""
         library, member, is_common, is_function, obj_name = parsed_origin
         symbols_append(
             link_symbol(
                 name,
-                int(address, 16),
+                va,
                 library,
                 member,
                 is_common,
@@ -445,6 +479,8 @@ def _common_definitions(
     from rebrew.formats.archives import parse_archive
 
     members_iter = parse_archive(str(archive))
+    fn_type = lief.COFF.Symbol.COMPLEX_TYPE.FUNCTION
+    ext_class = lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
 
     found: dict[str, list[str]] = {}
     try:
@@ -456,17 +492,17 @@ def _common_definitions(
             if obj is None:
                 continue
             for symbol in obj.symbols:
-                if symbol.complex_type == lief.COFF.Symbol.COMPLEX_TYPE.FUNCTION:
+                if symbol.complex_type == fn_type:
                     continue
-                if symbol.name not in names or (
-                    symbol.storage_class != lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
-                    and symbol.name not in static_names
+                sym_name = symbol.name
+                if sym_name not in names or (
+                    symbol.storage_class != ext_class and sym_name not in static_names
                 ):
                     continue
                 # A zero-valued undefined symbol is a reference. Nonzero COMMON
                 # size, or a real section definition, owns storage in this member.
                 if symbol.section_idx > 0 or (symbol.section_idx == 0 and symbol.value > 0):
-                    bucket = found.setdefault(symbol.name, [])
+                    bucket = found.setdefault(sym_name, [])
                     if basename not in bucket:
                         bucket.append(basename)
     finally:
@@ -513,24 +549,35 @@ def enrich_library_owners(
 
     binary = getattr(cfg, "target_binary", None)
     if binary and Path(binary).is_file() and getattr(cfg, "binary_format", "pe") == "pe":
-        image = lief.PE.parse(str(binary))
+        parser_cfg = lief.PE.ParserConfig()
+        parser_cfg.parse_imports = True
+        parser_cfg.parse_exports = False
+        parser_cfg.parse_rsrc = False
+        parser_cfg.parse_reloc = False
+        parser_cfg.parse_signature = False
+        parser_cfg.parse_exceptions = False
+        parser_cfg.parse_arm64x_binary = False
+        image = lief.PE.parse(str(binary), parser_cfg)
         if image is not None:
+            imagebase = int(image.optional_header.imagebase)
             imports: dict[int, str] = {}
             for import_library in image.imports:
                 library_name = import_library.name
                 if isinstance(library_name, bytes):
                     library_name = decode_binary_name(library_name)
+                prefix = f"linker:{library_name}!"
                 for item in import_library.entries:
                     name = item.name
                     if isinstance(name, bytes):
                         name = decode_binary_name(name)
-                    imports[int(image.optional_header.imagebase) + item.iat_address] = (
-                        f"linker:{library_name}!{name or '#' + str(item.ordinal)}"
+                    imports[imagebase + item.iat_address] = (
+                        f"{prefix}{name or '#' + str(item.ordinal)}"
                     )
-            for entry in scan.globals.values():
-                if entry.va in imports and entry.storage_kind != "span":
-                    entry.storage_kind = "import"
-                    entry.generated_owners.append(imports[entry.va])
+            if imports:
+                for entry in scan.globals.values():
+                    if entry.va in imports and entry.storage_kind != "span":
+                        entry.storage_kind = "import"
+                        entry.generated_owners.append(imports[entry.va])
     image = None  # a TLINK32 map needs its image; only the raw link's map has one
     if link_map is None:
         raw = getattr(cfg, "raw_link", None)
@@ -543,26 +590,35 @@ def enrich_library_owners(
             resolve_backing_owners(scan)
             return
     rows, map_hash = cached_parse_link_map(link_map, image=image)
+    # Single pass over link-map rows builds symbols, function_symbols,
+    # selected archive members, and common_names together.
     symbols: dict[str, LinkSymbol | None] = {}
-    for row in rows:
-        if row.is_function:
-            continue
-        if row.name in symbols and symbols[row.name] != row:
-            # Colliding static/public names cannot be resolved by spelling.
-            symbols[row.name] = None
-        else:
-            symbols[row.name] = row
+    function_symbols: set[str] = set()
     selected: dict[str, set[str]] = {}
     library_names: dict[str, str] = {}
     library_keys: dict[str, str] = {}
+    common_names: set[str] = set()
     for row in rows:
+        if row.is_function:
+            function_symbols.add(row.name)
+        else:
+            existing = symbols.get(row.name)
+            if existing is None and row.name not in symbols:
+                symbols[row.name] = row
+            elif existing != row:
+                # Colliding static/public names cannot be resolved by spelling.
+                symbols[row.name] = None
         if row.library:
             key = library_keys.get(row.library)
             if key is None:
                 key = library_keys[row.library] = library_key(row.library)
-            selected.setdefault(key, set()).add(fold_ident(row.member))
-            library_names[key] = row.library
-    common_names = {row.name for row in rows if row.common}
+                library_names[key] = row.library
+            bucket = selected.get(key)
+            if bucket is None:
+                bucket = selected[key] = set()
+            bucket.add(fold_ident(row.member))
+        if row.common:
+            common_names.add(row.name)
     explicit_names = {entry.link_symbol for entry in scan.globals.values() if entry.link_symbol}
     # Hoisted: the per-archive loop below unioned this set twice per archive.
     wanted_names = common_names | explicit_names
@@ -590,24 +646,57 @@ def enrich_library_owners(
     compilation_db = link_map.parent / "compile_commands.json"
     if compilation_db.is_file():
         try:
+            from rebrew.utils import path_is_relative_to
+
             commands = msgspec.json.decode(read_json_text(compilation_db))
             resolved_root = Path(cfg.root).resolve()
+            resolved_parents: dict[str, Path | None] = {}
+            is_reg = stat.S_ISREG
+            lstat = os.lstat
+            path_split = os.path.split
+            path_isabs = os.path.isabs
+            path_join = os.path.join
             for command in commands:
-                source = Path(command["file"])
-                if not source.is_absolute():
-                    source = Path(command["directory"]) / source
-                if (
-                    inside := project_build_file(cfg, source, resolved_root=resolved_root)
-                ) is not None:
-                    source_objects.setdefault(fold_ident(source.name) + ".obj", set()).add(inside)
+                raw_file = command["file"]
+                source_str = (
+                    raw_file if path_isabs(raw_file) else path_join(command["directory"], raw_file)
+                )
+                parent_str, filename = path_split(source_str)
+                inside: Path | None = None
+                if parent_str and filename and filename not in (".", ".."):
+                    resolved_parent = resolved_parents.get(parent_str)
+                    if resolved_parent is None and parent_str not in resolved_parents:
+                        rp = Path(parent_str).resolve()
+                        resolved_parent = rp if path_is_relative_to(rp, resolved_root) else None
+                        resolved_parents[parent_str] = resolved_parent
+                    if resolved_parent is not None:
+                        try:
+                            if is_reg(lstat(source_str).st_mode):
+                                inside = resolved_parent / filename
+                        except OSError:
+                            pass
+                if inside is None:
+                    inside = project_build_file(cfg, Path(source_str), resolved_root=resolved_root)
+                if inside is not None:
+                    obj_name = filename or Path(source_str).name
+                    obj_key = fold_ident(obj_name) + ".obj"
+                    obj_bucket = source_objects.get(obj_key)
+                    if obj_bucket is None:
+                        source_objects[obj_key] = {inside}
+                    else:
+                        obj_bucket.add(inside)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("cannot resolve data object sources from %s: %s", compilation_db, exc)
-    function_symbols = {row.name for row in rows if row.is_function}
     definitions_by_source: dict[Path, set[str]] = {}
+    link_map_str = str(link_map)
+    is_x86_32 = cfg.arch == "x86_32"
     for entry in scan.globals.values():
-        spellings = ["_" + entry.name, entry.name] if cfg.arch == "x86_32" else [entry.name]
         if entry.link_symbol:
-            spellings = [entry.link_symbol]
+            spellings: tuple[str, ...] = (entry.link_symbol,)
+        elif is_x86_32:
+            spellings = ("_" + entry.name, entry.name)
+        else:
+            spellings = (entry.name,)
         if any(name in function_symbols for name in spellings):
             continue
         linked = next((symbols[name] for name in spellings if name in symbols), None)
@@ -620,7 +709,7 @@ def enrich_library_owners(
                         "symbol": entry.link_symbol,
                         "library": library,
                         "member": member,
-                        "map": str(link_map),
+                        "map": link_map_str,
                         "map_hash": map_hash,
                         "archive_hash": archive_hash,
                         "evidence": "link-map+archive-symbol",
@@ -630,7 +719,7 @@ def enrich_library_owners(
         evidence = {
             "symbol": linked.name,
             "linked_va": f"0x{linked.va:08x}",
-            "map": str(link_map),
+            "map": link_map_str,
             "map_hash": map_hash,
         }
         if linked.library:
@@ -730,7 +819,10 @@ def resolve_backing_owners(scan: ScanResult) -> None:
                 entry.generated_owners.extend(f"{owner} (via {entry.backing})" for owner in owners)
             resolved.add(pending)
 
-    for name in globals_map:
+    for name, entry in globals_map.items():
+        if not entry.backing or entry.generated_owners:
+            resolved.add(name)
+            continue
         _resolve(name)
 
     if cycle_nodes:

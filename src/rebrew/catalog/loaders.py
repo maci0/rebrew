@@ -153,18 +153,25 @@ def _parse_structure_rows(
                     d_fallback["tool_name"] = item.tool_name
                 entry = from_dict(d_fallback)
                 va, size, name, tool_name = entry.va, entry.size, entry.name, entry.tool_name
+            same_name = tool_name == name
+            name_prob: str | None = None
             if name and not (len(name) <= max_chars and name.isascii() and name.isprintable()):
-                problem = name_problem(name)
-                if problem is not None:
-                    dropped[problem] += 1
+                name_prob = name_problem(name)
+                if name_prob is not None:
+                    dropped[name_prob] += 1
                     name = ""
-            if tool_name and not (
-                len(tool_name) <= max_chars and tool_name.isascii() and tool_name.isprintable()
-            ):
-                problem = name_problem(tool_name)
-                if problem is not None:
-                    dropped[problem] += 1
-                    tool_name = ""
+            if tool_name:
+                if same_name:
+                    if name_prob is not None:
+                        dropped[name_prob] += 1
+                        tool_name = ""
+                elif not (
+                    len(tool_name) <= max_chars and tool_name.isascii() and tool_name.isprintable()
+                ):
+                    problem = name_problem(tool_name)
+                    if problem is not None:
+                        dropped[problem] += 1
+                        tool_name = ""
             rows_append((va, size, name, tool_name))
     else:
         try:
@@ -272,10 +279,7 @@ def _classify_ghidra_label(label: str) -> str:
     Returns ``"thunk"`` for ``thunk_*`` prefixed labels, ``"data"`` otherwise
     (switch tables are absorbed into parent functions during grid generation).
     """
-    low = label.lower()
-    if low.startswith("thunk_"):
-        return "thunk"
-    return "data"
+    return "thunk" if label[:6].lower() == "thunk_" else "data"
 
 
 def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
@@ -355,7 +359,7 @@ _function_vas_cache: dict[str, tuple[str, frozenset[int]]] = {}
 _sorted_vas_cache: dict[str, tuple[str, tuple[int, ...]]] = {}
 # VA → entry, same fingerprint: per-function size/name lookups (verify, asm,
 # binsync import) would otherwise rescan the whole inventory.
-_function_by_va_cache: dict[str, tuple[str, dict[int, Mapping[str, Any]]]] = {}
+_function_by_va_cache: dict[str, tuple[str, Mapping[int, Mapping[str, Any]]]] = {}
 
 
 def _bound_derived_caches_locked() -> None:
@@ -444,7 +448,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
             return cached[1]
     funcs: tuple[Mapping[str, Any], ...] = ()
     vas_list: list[int] = []
-    if path:
+    if path and fp:
         file_path = Path(path)
         if file_path.is_file():
             try:
@@ -459,11 +463,14 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
                         UserWarning,
                         stacklevel=2,
                     )
-                funcs = tuple(
-                    MappingProxyType({"va": va, "size": size, "name": name or tool_name})
-                    for va, size, name, tool_name in rows
-                )
-                vas_list = [va for va, _size, _name, _tool_name in rows]
+                proxy = MappingProxyType
+                funcs_list: list[Mapping[str, Any]] = []
+                funcs_append = funcs_list.append
+                vas_append = vas_list.append
+                for va, size, name, tool_name in rows:
+                    funcs_append(proxy({"va": va, "size": size, "name": name or tool_name}))
+                    vas_append(va)
+                funcs = tuple(funcs_list)
             except (OSError, ValueError, KeyError) as exc:
                 logging.getLogger(__name__).warning(
                     "Failed to load function inventory %s (%s); treating as empty", path, exc
@@ -577,24 +584,25 @@ def cached_function_by_va(cfg: ProjectConfig) -> Mapping[int, Mapping[str, Any]]
     with _function_list_cache_lock:
         cached = _function_by_va_cache.get(path)
         if cached is not None and cached[0] == fp:
-            return MappingProxyType(cached[1])
+            return cached[1]
         listed = _function_list_cache.get(path)
     funcs = listed[1] if listed is not None and listed[0] == fp else cached_function_list(cfg)
     by_va: dict[int, Mapping[str, Any]] = {}
     for entry in funcs:
         va = entry.get("va")
         # type() rejects bool: isinstance(True, int) would key the map at VA 1.
-        if type(va) is int:
-            by_va.setdefault(va, entry)
+        if type(va) is int and va not in by_va:
+            by_va[va] = entry
+    view: Mapping[int, Mapping[str, Any]] = MappingProxyType(by_va)
     with _function_list_cache_lock:
         current = _function_list_cache.get(path)
         if current is not None and current[0] == fp:
-            _function_by_va_cache[path] = (fp, by_va)
+            _function_by_va_cache[path] = (fp, view)
             _bound_derived_caches_locked()
-            return MappingProxyType(by_va)
+            return view
         # No list slot (failed read or evicted): publishing would linger
         # unbounded, so return the derivation unmemoized.
-    return MappingProxyType(by_va)
+    return view
 
 
 def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
@@ -792,6 +800,7 @@ def scan_reversed_dir(
         compiled_suffix,
     )
 
+    empty_meta: dict[str, Any] = {}
     bind_row = None
     if cfg is not None:
         # Roots and display prefixes once for every library/compiled bind below:
@@ -802,19 +811,21 @@ def scan_reversed_dir(
         filepath_cache: dict[tuple[bool, str], str] = {}
 
         def bind_row(entry: SourceBinding) -> SourceBinding:
-            meta = metadata.get((entry.module, entry.va), {})
+            meta = metadata.get((entry.module, entry.va))
+            if not meta:
+                return entry
             stored = str(meta.get("file", ""))
+            # Non-compiled identities are returned unchanged by bind_compiled_row.
+            if not stored or not compiled_suffix(stored):
+                return entry
             kind = meta.get("kind", entry.kind)
-            # Only compiled identities derive filepath from *stored*; caching a
-            # non-compiled hit would paste one row's pre-bind filepath onto another.
-            cache_key = (kind == "LIBRARY", stored) if stored and compiled_suffix(stored) else None
-            if cache_key is not None:
-                cached_rel = filepath_cache.get(cache_key)
-                if cached_rel is not None:
-                    entry.filepath = cached_rel
-                    entry.symbol = str(meta.get("symbol") or entry.symbol)
-                    entry.status = str(meta.get("status") or "STUB")
-                    return entry
+            cache_key = (kind == "LIBRARY", stored)
+            cached_rel = filepath_cache.get(cache_key)
+            if cached_rel is not None:
+                entry.filepath = cached_rel
+                entry.symbol = str(meta.get("symbol") or entry.symbol)
+                entry.status = str(meta.get("status") or "STUB")
+                return entry
             bound = bind_compiled_row(
                 cfg,
                 entry,
@@ -825,8 +836,7 @@ def scan_reversed_dir(
                 real_parents=binder_parents,
                 base_facts=binder_facts,
             )
-            if cache_key is not None:
-                filepath_cache[cache_key] = bound.filepath
+            filepath_cache[cache_key] = bound.filepath
             return bound
 
     # Module keys repeat across library headers and inventory rows; fold once.
@@ -854,8 +864,8 @@ def scan_reversed_dir(
             kept = [bind_row(entry) for entry in kept]
         entries.extend(kept)
 
-    seen = {(entry.module, entry.va) for entry in entries}
     if cfg and metadata_root is not None and bind_row is not None:
+        seen = {(entry.module, entry.va) for entry in entries}
         for entry in library_inventory_bindings(
             metadata_root, reversed_dir, function_entries=metadata
         ):
@@ -872,6 +882,8 @@ def scan_reversed_dir(
 
         with similarity_checker(cfg) as check_similarity:
             for entry in entries:
-                entry.similarity = check_similarity(metadata.get((entry.module, entry.va), {}))
+                entry.similarity = check_similarity(
+                    metadata.get((entry.module, entry.va), empty_meta)
+                )
 
     return entries

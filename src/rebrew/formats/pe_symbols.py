@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 lazy import bisect
+lazy import itertools
 lazy import struct
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path, PureWindowsPath
@@ -92,6 +93,7 @@ _MAX_NAME_BYTES = 512
 #: Characters kept in a symbol name; anything else becomes ``_`` so the name is
 #: a valid GAS/m2c label.
 _LABEL_SAFE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+_LABEL_TRANS = {code: "_" for code in range(128) if chr(code) not in _LABEL_SAFE}
 
 
 # ---------------------------------------------------------------------------
@@ -227,20 +229,41 @@ def _image_contains(image: Any, va: int) -> bool:
 class _Image:
     """A parsed PE's section spans and image base, for pointer resolution."""
 
-    def __init__(self, info: BinaryInfo, image_base: int, thunk_size: int) -> None:
+    def __init__(
+        self,
+        info: BinaryInfo | None,
+        image_base: int,
+        thunk_size: int,
+        *,
+        sections: Iterable[Any] | None = None,
+        path: Path | None = None,
+    ) -> None:
         self.image_base = image_base
         self.thunk_size = thunk_size
         # File-content spans for pointer resolution span raw bytes too;
         # distinct from the mapped extent (``size or raw_size``).
         # Merged once: every delay-import slot and CFG/SafeSEH VA probes these.
-        self.span_starts, self.span_ends = _merged_span_ends(
-            [
+        if info is not None:
+            raw_spans = [
                 (sec.va, sec.va + max(sec.size, sec.raw_size))
                 for sec in info.sections.values()
                 if max(sec.size, sec.raw_size) > 0
             ]
-        )
+        elif sections is not None:
+            raw_spans = []
+            for sec in sections:
+                va = _int_or_none(getattr(sec, "virtual_address", None))
+                vsize = _int_or_none(getattr(sec, "virtual_size", None)) or 0
+                raw_size = _int_or_none(getattr(sec, "sizeof_raw_data", None)) or 0
+                extent = max(vsize, raw_size)
+                if va is not None and extent > 0:
+                    start = image_base + va
+                    raw_spans.append((start, start + extent))
+        else:
+            raw_spans = []
+        self.span_starts, self.span_ends = _merged_span_ends(raw_spans)
         self._info = info
+        self._path = path
 
     def resolve(self, value: int | None) -> int | None:
         """Canonical absolute VA for a pointer stored in a PE structure."""
@@ -257,6 +280,10 @@ class _Image:
         """File bytes at *va*, empty when the address is unmapped."""
         if size <= 0:
             return b""
+        if self._info is None:
+            if self._path is None:
+                return b""
+            self._info = load_binary(self._path)
         return extract_bytes_at_va(self._info, va, size, trim_padding=False) or b""
 
 
@@ -387,7 +414,20 @@ def _read_load_config_table(
     table_va = image.resolve(table)
     if table_va is None:
         return [], [f"{label} address ({_pointer_text(table)}) is not mapped"]
-    entries = [va for rva in rvas if _image_contains(image, va := image.image_base + rva)]
+    base = image.image_base
+    starts = getattr(image, "span_starts", None)
+    if starts is not None:
+        ends = image.span_ends
+        bisect_right = bisect.bisect_right
+        entries: list[int] = []
+        entries_append = entries.append
+        for rva in rvas:
+            va = base + rva
+            idx = bisect_right(starts, va) - 1
+            if idx >= 0 and va < ends[idx]:
+                entries_append(va)
+    else:
+        entries = [va for rva in rvas if _image_contains(image, va := base + rva)]
     if len(entries) < count:
         return entries, [
             f"{label} at {table_va:#010x} is unreadable ({len(entries)} of {count} entries read)"
@@ -399,7 +439,7 @@ def _read_safe_seh_entries(
     image: _Image, config: Any, table: int | None, count: int | None
 ) -> tuple[list[int], list[str]]:
     """Handler VAs from the load config's SafeSEH table via LIEF 1.0."""
-    raw_rvas = list(getattr(config, "seh_functions", ()))[:_MAX_TABLE_ENTRIES]
+    raw_rvas = itertools.islice(getattr(config, "seh_functions", ()), _MAX_TABLE_ENTRIES)
     # Same as /guard:cf: bare int() truncates a non-integral float RVA
     # (12.9 → 12) and turns True into 1; skip unusable entries instead.
     rvas = (rva for raw in raw_rvas if (rva := _int_or_none(raw)) is not None)
@@ -410,7 +450,7 @@ def _read_cfg_targets(
     image: _Image, config: Any, table: int | None, count: int | None
 ) -> tuple[list[int], list[str]]:
     """Target VAs from the load config's ``/guard:cf`` function table via LIEF 1.0."""
-    raw_funcs = list(getattr(config, "guard_cf_functions", ()))[:_MAX_TABLE_ENTRIES]
+    raw_funcs = itertools.islice(getattr(config, "guard_cf_functions", ()), _MAX_TABLE_ENTRIES)
     rvas = (rva for fn in raw_funcs if (rva := _int_or_none(getattr(fn, "rva", None))) is not None)
     return _read_load_config_table(image, "/guard:cf target table", table, count, rvas)
 
@@ -559,20 +599,32 @@ def pe_directories(path: str | Path, *, pe: Any | None = None) -> PeDirectories:
         if not is_pe:
             return PeDirectories(notes=(f"not a PE image: {target.name}",))
         try:
-            pe = lief.PE.parse(str(target))
+            parser_cfg = lief.PE.ParserConfig()
+            parser_cfg.parse_exports = True
+            parser_cfg.parse_imports = True
+            parser_cfg.parse_rsrc = False
+            parser_cfg.parse_reloc = False
+            parser_cfg.parse_signature = False
+            parser_cfg.parse_exceptions = False
+            parser_cfg.parse_arm64x_binary = False
+            pe = lief.PE.parse(str(target), parser_cfg)
         except (OSError, ValueError, RuntimeError) as exc:
             return PeDirectories(notes=(f"cannot parse {target.name}: {exc}",))
         if pe is None:
             return PeDirectories(notes=(f"cannot parse {target.name}",))
-    try:
-        info = load_binary(target)
-    except (OSError, ValueError, KeyError) as exc:
-        return PeDirectories(notes=(f"cannot load {target.name}: {exc}",))
 
     optional_header = getattr(pe, "optional_header", None)
     image_base = _int_or_none(getattr(optional_header, "imagebase", 0)) or 0
     pe32_plus = _int_or_none(getattr(optional_header, "magic", None)) == PE32_PLUS_MAGIC
-    image = _Image(info, image_base, _PE32_PLUS_THUNK_SIZE if pe32_plus else _SLOT_SIZE)
+    # Build section spans directly from the already-parsed LIEF PE; only call
+    # load_binary lazily inside _Image.read when a delay-import directory is present.
+    image = _Image(
+        None,
+        image_base,
+        _PE32_PLUS_THUNK_SIZE if pe32_plus else _SLOT_SIZE,
+        sections=as_list(pe, "sections"),
+        path=target,
+    )
 
     exports, export_notes = _read_exports(pe, image_base)
     callbacks, callback_notes = _read_tls_callbacks(pe)
@@ -584,12 +636,13 @@ def pe_directories(path: str | Path, *, pe: Any | None = None) -> PeDirectories:
         if str(getattr(directory, "type", "")).endswith("DELAY_IMPORT_DESCRIPTOR"):
             rva = _int_or_none(getattr(directory, "rva", None))
             if rva:
-                delay_records, delay_notes = _read_delay_imports(image, rva)
+                try:
+                    delay_records, delay_notes = _read_delay_imports(image, rva)
+                except (OSError, ValueError, KeyError) as exc:
+                    delay_notes = [f"cannot load {target.name}: {exc}"]
             break
 
-    entry_rva = _int_or_none(
-        getattr(getattr(pe, "optional_header", None), "addressof_entrypoint", None)
-    )
+    entry_rva = _int_or_none(getattr(optional_header, "addressof_entrypoint", None))
     entrypoint = image_base + entry_rva if entry_rva else None
 
     notes = list(dict.fromkeys(export_notes + callback_notes + delay_notes + config_notes))
@@ -610,6 +663,9 @@ def pe_directories(path: str | Path, *, pe: Any | None = None) -> PeDirectories:
 # Symbol naming
 # ---------------------------------------------------------------------------
 
+_DLL_TOKEN_CACHE: dict[str, str] = {}
+_DLL_TOKEN_CACHE_MAX = 256
+
 
 def _sanitize_identifier(text: str) -> str:
     """*text* as a GAS/m2c-safe label.
@@ -627,11 +683,29 @@ def _sanitize_identifier(text: str) -> str:
     as ``Sleep``.  The fold keeps the base letter of ``é``; the plain
     substitution below would delete it (``caf_``).
     """
-    folded = ascii_fold_preserve_case(text)
-    sanitized = "".join(char if char in _LABEL_SAFE else "_" for char in folded)
-    if sanitized and sanitized[0] in "0123456789":
-        sanitized = "_" + sanitized
-    return sanitized or "sym"
+    folded = text if text.isascii() else ascii_fold_preserve_case(text)
+    sanitized = folded.translate(_LABEL_TRANS)
+    if not sanitized:
+        return "sym"
+    if "0" <= sanitized[0] <= "9":
+        return "_" + sanitized
+    return sanitized
+
+
+def _dll_token(dll: str) -> str:
+    """Normalized DLL stem for :func:`iat_symbol_name`, cached across imports."""
+    cached = _DLL_TOKEN_CACHE.get(dll)
+    if cached is not None:
+        return cached
+    token = PureWindowsPath(dll).name
+    if "." in token:
+        token = token.rsplit(".", 1)[0]
+    token = token.lower() if token.isascii() else ascii_slug(token).lower()
+    token = _sanitize_identifier(token)
+    if len(_DLL_TOKEN_CACHE) >= _DLL_TOKEN_CACHE_MAX:
+        _DLL_TOKEN_CACHE.clear()
+    _DLL_TOKEN_CACHE[dll] = token
+    return token
 
 
 def iat_symbol_name(dll: str, name: str, ordinal: int | None) -> str:
@@ -642,11 +716,7 @@ def iat_symbol_name(dll: str, name: str, ordinal: int | None) -> str:
     by ordinal almost exclusively) is named ``__imp_<dll>_ord<N>`` because it
     has no name to use.
     """
-    token = PureWindowsPath(dll).name
-    if "." in token:
-        token = token.rsplit(".", 1)[0]
-    token = ascii_slug(token).lower()
-    token = _sanitize_identifier(token)
+    token = _dll_token(dll)
     if ordinal is not None:
         return f"__imp_{token}_ord{ordinal}"
     if name:
@@ -767,6 +837,8 @@ def _int_or_none(value: Any) -> int | None:
     ``try_parse_int``'s string path, so unwrapping ``.value`` first
     recovers the numeric field the old local copy read via ``int()``.
     """
+    if type(value) is int:
+        return value
     parsed = try_parse_int(value)
     if parsed is not None:
         return parsed

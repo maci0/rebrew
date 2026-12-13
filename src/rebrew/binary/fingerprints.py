@@ -93,7 +93,15 @@ def _parse_pe(path: Path) -> Any | None:
         return None
 
     try:
-        pe = lief.PE.parse(str(path))
+        parser_cfg = lief.PE.ParserConfig()
+        parser_cfg.parse_exports = True
+        parser_cfg.parse_imports = True
+        parser_cfg.parse_rsrc = False
+        parser_cfg.parse_reloc = False
+        parser_cfg.parse_signature = False
+        parser_cfg.parse_exceptions = False
+        parser_cfg.parse_arm64x_binary = False
+        pe = lief.PE.parse(str(path), parser_cfg)
     except Exception as exc:
         log.debug("LIEF rejected %s: %s", path, exc)
         return None
@@ -134,20 +142,13 @@ def file_hashes(path: str | Path) -> dict[str, str]:
     sha3_384 = hashlib.sha3_384()
     sha3_512 = hashlib.sha3_512()
     crc = 0
+    digests = (md5, sha1, sha256, sha512, sha3_224, sha3_256, sha3_384, sha3_512)
+    crc32 = zlib.crc32
     with Path(path).open("rb") as f:
         while chunk := f.read(_CHUNK_SIZE):
-            for digest in (
-                md5,
-                sha1,
-                sha256,
-                sha512,
-                sha3_224,
-                sha3_256,
-                sha3_384,
-                sha3_512,
-            ):
+            for digest in digests:
                 digest.update(chunk)
-            crc = zlib.crc32(chunk, crc)
+            crc = crc32(chunk, crc)
     return {
         "md5": md5.hexdigest(),
         "sha1": sha1.hexdigest(),
@@ -194,18 +195,22 @@ def export_hash_from_pairs(pairs: Iterable[tuple[int, str]]) -> str:
     table's on-disk order.  No exports hashes the empty string, which
     keeps the value stable for a stripped binary.
     """
-    lines = sorted(f"{ordinal}:{fold_ident(name)}" for ordinal, name in pairs)
-    # Stream into the digest instead of materialising one joined string the
-    # size of every export record.
+    lines = sorted(
+        f"{ordinal}:{name.casefold() if name.isascii() else fold_ident(name)}"
+        for ordinal, name in pairs
+    )
+    # Stream in bounded blocks instead of materialising one joined string the
+    # size of every export record, while avoiding 2*N OpenSSL update calls.
     digest = hashlib.sha256()
-    for index, line in enumerate(lines):
-        if index:
+    block_size = 256
+    for start in range(0, len(lines), block_size):
+        if start:
             digest.update(b"\n")
         # ``surrogatepass``: a name read from a binary or filesystem with
         # ``surrogateescape`` (one lone surrogate per non-UTF-8 byte, e.g. a
         # cp1252 export name) has no strict UTF-8 form and crashed here.
         # Valid text encodes identically either way, so stored hashes stand.
-        digest.update(line.encode("utf-8", "surrogatepass"))
+        digest.update("\n".join(lines[start : start + block_size]).encode("utf-8", "surrogatepass"))
     return digest.hexdigest()
 
 
@@ -225,6 +230,7 @@ def _export_hash_from_pe(pe: Any) -> str | None:
     if entries is None:
         return None
     pairs: list[tuple[int, str]] = []
+    pairs_append = pairs.append
     for entry in entries:
         # try_parse_int: bare int() truncates a float ordinal (12.9 -> 12),
         # reads True as 1, and raises on None/NaN. A missing ordinal keeps
@@ -233,12 +239,18 @@ def _export_hash_from_pe(pe: Any) -> str | None:
         raw_ordinal = getattr(entry, "ordinal", None)
         if raw_ordinal is None:
             ordinal = 0
-        else:
-            ordinal = try_parse_int(raw_ordinal)
-            if ordinal is None or ordinal < 0:
+        elif type(raw_ordinal) is int:
+            if raw_ordinal < 0:
                 continue
-        name = str(getattr(entry, "name", "") or "")
-        pairs.append((ordinal if ordinal is not None else 0, name))
+            ordinal = raw_ordinal
+        else:
+            parsed = try_parse_int(raw_ordinal)
+            if parsed is None or parsed < 0:
+                continue
+            ordinal = parsed
+        raw_name = getattr(entry, "name", "")
+        name = raw_name if type(raw_name) is str else (str(raw_name) if raw_name else "")
+        pairs_append((ordinal, name))
     return export_hash_from_pairs(pairs)
 
 
@@ -397,7 +409,7 @@ def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
     return min(8.0, max(0.0, entropy)) + 0.0
 
 
-def _shannon_entropy(data: bytes) -> float:
+def _shannon_entropy(data: bytes | memoryview) -> float:
     """Shannon entropy of *data* in bits per byte (0.0 for empty input)."""
     total = len(data)
     if not total:
@@ -482,16 +494,19 @@ def _section_entropies_from_loader(path: Path) -> list[dict[str, object]]:
         # is the answer for a format with no sections, not for a failed read.
         log.warning("section_entropies: cannot load %s: %s", path, exc)
         return []
+    raw_view = memoryview(raw)
+    raw_len = len(raw)
     out: list[dict[str, object]] = []
     for name, section in info.sections.items():
         start = section.file_offset
-        end = min(start + section.raw_size, len(raw))
-        chunk = raw[start:end] if 0 <= start < end else b""
-        # Empty chunk is unmeasured, not 0.0: 0.0 is a constant section's
-        # true entropy. Floor, not round: round(7.99997, 4) reports a
-        # perfect 8.0 for a section one ulp short of uniform.
-        raw_entropy = _shannon_entropy(chunk)
-        entropy: float | None = floor_places(raw_entropy, 4) if chunk else None
+        end = min(start + section.raw_size, raw_len)
+        if 0 <= start < end:
+            # Empty chunk is unmeasured, not 0.0: 0.0 is a constant section's
+            # true entropy. Floor, not round: round(7.99997, 4) reports a
+            # perfect 8.0 for a section one ulp short of uniform.
+            entropy: float | None = floor_places(_shannon_entropy(raw_view[start:end]), 4)
+        else:
+            entropy = None
         out.append(
             {
                 "name": name,
@@ -721,6 +736,77 @@ def _backend_hash(backend: Any, data: bytes) -> str | None:
         return None
 
 
+def _file_and_fuzzy_hashes(path: Path) -> tuple[dict[str, str], dict[str, str | None]]:
+    """Stream *path* once to compute both :func:`file_hashes` and fuzzy hashes."""
+    tlsh_mod = _optional_backend("tlsh")
+    ssdeep_mod = _optional_backend("ppdeep")
+    if tlsh_mod is None and ssdeep_mod is None:
+        return file_hashes(path), {}
+
+    backends = tuple(
+        (key, mod) for key, mod in (("tlsh", tlsh_mod), ("ssdeep", ssdeep_mod)) if mod is not None
+    )
+    streamers: list[tuple[str, Any]] = []
+    whole: list[tuple[str, Any]] = []
+    for key, mod in backends:
+        streamer_cls = getattr(mod, "Updater", None) or getattr(mod, "Hash", None)
+        streamer = _make_streamer(streamer_cls)
+        if streamer is not None:
+            streamers.append((key, streamer))
+        else:
+            whole.append((key, mod))
+
+    md5 = hashlib.md5(usedforsecurity=False)
+    sha1 = hashlib.sha1(usedforsecurity=False)
+    sha256 = hashlib.sha256()
+    sha512 = hashlib.sha512()
+    sha3_224 = hashlib.sha3_224()
+    sha3_256 = hashlib.sha3_256()
+    sha3_384 = hashlib.sha3_384()
+    sha3_512 = hashlib.sha3_512()
+    digests = (md5, sha1, sha256, sha512, sha3_224, sha3_256, sha3_384, sha3_512)
+    crc32 = zlib.crc32
+    crc = 0
+    failed: set[str] = set()
+    chunks: list[bytes] = []
+
+    with path.open("rb") as f:
+        while chunk := f.read(_CHUNK_SIZE):
+            for digest in digests:
+                digest.update(chunk)
+            crc = crc32(chunk, crc)
+            if whole:
+                chunks.append(chunk)
+            for key, streamer in streamers:
+                if key in failed:
+                    continue
+                try:
+                    streamer.update(chunk)
+                except Exception as exc:
+                    failed.add(key)
+                    log.warning("fuzzy-hash backend %s failed: %s", key, exc)
+
+    hashes = {
+        "md5": md5.hexdigest(),
+        "sha1": sha1.hexdigest(),
+        "sha256": sha256.hexdigest(),
+        "sha512": sha512.hexdigest(),
+        "sha3_224": sha3_224.hexdigest(),
+        "sha3_256": sha3_256.hexdigest(),
+        "sha3_384": sha3_384.hexdigest(),
+        "sha3_512": sha3_512.hexdigest(),
+        "crc32": f"{crc & 0xFFFFFFFF:08x}",
+    }
+    fuzzy: dict[str, str | None] = {}
+    for key, streamer in streamers:
+        fuzzy[key] = None if key in failed else _backend_stream_hash(streamer, key)
+    if whole:
+        raw = b"".join(chunks)
+        for key, mod in whole:
+            fuzzy[key] = _backend_hash(mod, raw)
+    return hashes, fuzzy
+
+
 def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     """Fingerprint bundle for *path*.
 
@@ -735,8 +821,10 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     :class:`FingerprintError`.
     """
     p = Path(path)
-    if not p.exists():
-        raise FileNotFoundError(f"Binary not found: {p}")
+    try:
+        file_size = p.stat().st_size
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Binary not found: {p}") from None
 
     # One PE parse serves format/arch, imphash, export_hash, rich_header and
     # section_entropies; detect_format_and_arch stays for non-PE formats.
@@ -778,11 +866,12 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
             rich_hash = None
     else:
         rich_hash = rich_header_hash(p)
+    hashes, fuzzy = _file_and_fuzzy_hashes(p)
     bundle: dict[str, object] = {
-        **file_hashes(p),
+        **hashes,
         "format": fmt,
         "arch": arch,
-        "size": p.stat().st_size,
+        "size": file_size,
         "imphash": None if pe is None else _imphash_from_pe(pe),
         "export_hash": None if pe is None else _export_hash_from_pe(pe),
         "rich_header_hash": rich_hash,
@@ -792,7 +881,8 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
             _section_entropies_from_pe(pe) if pe is not None else _section_entropies_from_loader(p)
         ),
     }
-    bundle.update(_fuzzy_hashes(p))
+    if fuzzy:
+        bundle.update(fuzzy)
     return bundle
 
 

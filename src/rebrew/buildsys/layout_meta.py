@@ -303,7 +303,15 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     header_size = e + 4 + 20 + optsz + nsec * 40
     if header_size > len(data):
         raise ValueError("PE section table extends past EOF")
-    binary = lief.PE.parse(io.BytesIO(data))
+    parser_cfg = lief.PE.ParserConfig()
+    parser_cfg.parse_exports = True
+    parser_cfg.parse_imports = True
+    parser_cfg.parse_reloc = True
+    parser_cfg.parse_rsrc = False
+    parser_cfg.parse_signature = False
+    parser_cfg.parse_exceptions = False
+    parser_cfg.parse_arm64x_binary = False
+    binary = lief.PE.parse(io.BytesIO(data), parser_cfg)
     if binary is None:
         raise ValueError("not a PE32 binary")
 
@@ -421,22 +429,36 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
             mask = ((view >= lo_r_va) & (view < hi_r_va)) | ((view >= lo_d_va) & (view < hi_d_va))
             idxs = np.flatnonzero(mask)
             if idxs.size:
-                vals = view[idxs].tolist()
-                op_hits.extend(
-                    (align + idx * 4, int(val))
-                    for idx, val in zip(idxs.tolist(), vals, strict=True)
-                )
+                op_hits.extend(zip((idxs * 4 + align).tolist(), view[idxs].tolist(), strict=True))
         op_hits.sort()
         operands = dict(op_hits)
 
         if tb_len > 8:
             u8 = np.frombuffer(mv, dtype=np.uint8)
             call_sites = np.flatnonzero((u8[2:-6] == 0xE8) | (u8[2:-6] == 0xE9)) + 3
-            for i in call_sites.tolist():
-                rel32 = struct.unpack_from("<I", tb, i)[0]
-                pre = int.from_bytes(tb[i - 3 : i - 1], "big")
-                suf = int.from_bytes(tb[i + 4 : i + 6], "big")
-                calls[i] = (rel32, pre, suf, tb[i - 1])
+            if call_sites.size:
+                rel32_arr = (
+                    u8[call_sites].astype(np.uint32)
+                    | (u8[call_sites + 1].astype(np.uint32) << 8)
+                    | (u8[call_sites + 2].astype(np.uint32) << 16)
+                    | (u8[call_sites + 3].astype(np.uint32) << 24)
+                )
+                pre_arr = (u8[call_sites - 3].astype(np.uint16) << 8) | u8[call_sites - 2]
+                suf_arr = (u8[call_sites + 4].astype(np.uint16) << 8) | u8[call_sites + 5]
+                opc_arr = u8[call_sites - 1]
+                calls = dict(
+                    zip(
+                        call_sites.tolist(),
+                        zip(
+                            rel32_arr.tolist(),
+                            pre_arr.tolist(),
+                            suf_arr.tolist(),
+                            opc_arr.tolist(),
+                            strict=True,
+                        ),
+                        strict=True,
+                    )
+                )
     else:
         for i in range(tb_len - 3):
             v = struct.unpack_from("<I", tb, i)[0]
@@ -531,8 +553,24 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
 
 
 def _from_hex(text: str) -> bytes:
+    if "#" not in text:
+        return bytes.fromhex(text)
+    # Generated .hex files only carry leading '#' comment lines; bytes.fromhex
+    # already ignores ASCII whitespace in C, so skip the header without splitting.
+    pos = 0
+    n = len(text)
+    while pos < n:
+        nl = text.find("\n", pos)
+        end = n if nl == -1 else nl
+        if text[pos:end].lstrip().startswith("#"):
+            pos = end + 1 if nl != -1 else n
+        else:
+            break
+    rest = text[pos:]
+    if "#" not in rest:
+        return bytes.fromhex(rest)
     compact = "".join(
-        line.strip() for line in text.splitlines() if not line.lstrip().startswith("#")
+        line.strip() for line in rest.splitlines() if not line.lstrip().startswith("#")
     )
     return bytes.fromhex(compact)
 
@@ -542,14 +580,20 @@ def _sparse_lines(entries: list[tuple[int, ...]]) -> str:
 
 
 def _parse_sparse(text: str) -> list[tuple[int, ...]]:
+    from rebrew.utils import parse_int_literal
+
     out: list[tuple[int, ...]] = []
+    out_append = out.append
     for line in text.splitlines():
         line = line.strip()
-        if not line or line.startswith("#"):
+        if not line or line[0] == "#":
             continue
-        from rebrew.utils import parse_int_literal
-
-        out.append(tuple(parse_int_literal(x) for x in line.split()))
+        out_append(
+            tuple(
+                int(tok, 16) if tok.startswith("0x") and "_" not in tok else parse_int_literal(tok)
+                for tok in line.split()
+            )
+        )
     return out
 
 
@@ -564,13 +608,14 @@ def write_package(
     paths.
     """
 
-    calls: list[tuple[int, ...]] = []
+    call_lines: list[str] = []
+    call_lines_append = call_lines.append
     for off, (rel32, pre, suf, opcode) in sorted(meta.calls.items()):
         if opcode is None or opcode not in (0xE8, 0xE9):
             raise ValueError(
                 "layout call opcode is unknown; re-extract the reference before writing"
             )
-        calls.append((off, rel32, pre, suf, opcode))
+        call_lines_append(f"0x{off:x} 0x{rel32:x} 0x{pre:x} 0x{suf:x} 0x{opcode:x}")
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     blobs = {
@@ -587,13 +632,13 @@ def write_package(
         atomic_write_text(p, head + blob.hex("\n", -32) + "\n", encoding="utf-8")
         written.append(p)
 
-    ops = sorted(meta.operands.items())
+    op_lines = [f"0x{o:x} 0x{v:x}" for o, v in sorted(meta.operands.items())]
     p = out_dir / "operands.txt"
     atomic_write_text(
         p,
         f"# {meta.target} - .text data-operand map: '.text-relative-offset value'\n"
         "# generated by rebrew build layout; do not hand-edit\n"
-        + _sparse_lines([(o, v) for o, v in ops]),
+        + ("\n".join(op_lines) + "\n" if op_lines else ""),
         encoding="utf-8",
     )
     written.append(p)
@@ -602,7 +647,8 @@ def write_package(
     atomic_write_text(
         p,
         f"# {meta.target} - .text E8/E9 map: '.text-relative-offset rel32 prefix2 suffix2 opcode'\n"
-        "# generated by rebrew build layout; do not hand-edit\n" + _sparse_lines(calls),
+        "# generated by rebrew build layout; do not hand-edit\n"
+        + ("\n".join(call_lines) + "\n" if call_lines else ""),
         encoding="utf-8",
     )
     written.append(p)
@@ -623,10 +669,11 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
     differs from that header's section count raises ``ValueError``.  A missing
     sparse-map file is an ``OSError``.
     """
-    import tomlkit
+    from rebrew.utils import parse_int_literal
 
     pkg = Path(pkg_dir)
-    if not (pkg / "rebrew-layout.toml").exists():
+    toml_path = pkg / "rebrew-layout.toml"
+    if not toml_path.exists():
         raise ValueError(
             f"layout package {pkg} is missing rebrew-layout.toml — expected the text "
             "package from 'rebrew build layout' (layout/<target>/), not a binary"
@@ -638,9 +685,7 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
             raise ValueError(f"layout package missing {name} (run 'rebrew build layout')")
         return _from_hex(p.read_text(encoding="utf-8"))
 
-    structured = tomlkit.parse(
-        (pkg / "rebrew-layout.toml").read_text(encoding="utf-8-sig", newline="")
-    )
+    structured = load_tomllib(toml_path)
     lay = _table(_field(structured, "layout", "rebrew-layout.toml"), "layout")
 
     sections: list[SectionMeta] = []
@@ -673,26 +718,57 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
             )
         )
 
+    u32_max = _U32_MAX
+    u16_max = _U16_MAX
     ops: dict[int, int] = {}
-    for row in _parse_sparse((pkg / "operands.txt").read_text(encoding="utf-8")):
-        if len(row) != 2:
+    for line in (pkg / "operands.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line[0] == "#":
+            continue
+        parts = line.split()
+        if len(parts) != 2:
             raise ValueError("layout operand row must have offset and value")
-        ops[_uint(row[0], "operand offset")] = _uint(row[1], "operand value")
+        t0, t1 = parts
+        v0 = int(t0, 16) if t0.startswith("0x") and "_" not in t0 else parse_int_literal(t0)
+        v1 = int(t1, 16) if t1.startswith("0x") and "_" not in t1 else parse_int_literal(t1)
+        if not 0 <= v0 <= u32_max:
+            _uint(v0, "operand offset")
+        if not 0 <= v1 <= u32_max:
+            _uint(v1, "operand value")
+        ops[v0] = v1
+
     calls: dict[int, tuple[int, int, int, int | None]] = {}
-    for row in _parse_sparse((pkg / "calls.txt").read_text(encoding="utf-8")):
-        if len(row) not in (4, 5):
+    for line in (pkg / "calls.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line[0] == "#":
+            continue
+        parts = line.split()
+        n_parts = len(parts)
+        if n_parts == 4:
+            t0, t1, t2, t3 = parts
+            opcode: int | None = None
+        elif n_parts == 5:
+            t0, t1, t2, t3, t4 = parts
+            opcode = int(t4, 16) if t4.startswith("0x") and "_" not in t4 else parse_int_literal(t4)
+            if opcode not in (0xE8, 0xE9):
+                raise ValueError("layout call opcode must be E8 or E9")
+        else:
             raise ValueError(
                 "layout call row must have offset, rel32, prefix, suffix and optional opcode"
             )
-        opcode = row[4] if len(row) == 5 else None
-        if opcode is not None and opcode not in (0xE8, 0xE9):
-            raise ValueError("layout call opcode must be E8 or E9")
-        calls[_uint(row[0], "call offset")] = (
-            _uint(row[1], "call rel32"),
-            _uint(row[2], "call prefix", _U16_MAX),
-            _uint(row[3], "call suffix", _U16_MAX),
-            opcode,
-        )
+        v0 = int(t0, 16) if t0.startswith("0x") and "_" not in t0 else parse_int_literal(t0)
+        v1 = int(t1, 16) if t1.startswith("0x") and "_" not in t1 else parse_int_literal(t1)
+        v2 = int(t2, 16) if t2.startswith("0x") and "_" not in t2 else parse_int_literal(t2)
+        v3 = int(t3, 16) if t3.startswith("0x") and "_" not in t3 else parse_int_literal(t3)
+        if not 0 <= v0 <= u32_max:
+            _uint(v0, "call offset")
+        if not 0 <= v1 <= u32_max:
+            _uint(v1, "call rel32")
+        if not 0 <= v2 <= u16_max:
+            _uint(v2, "call prefix", u16_max)
+        if not 0 <= v3 <= u16_max:
+            _uint(v3, "call suffix", u16_max)
+        calls[v0] = (v1, v2, v3, opcode)
 
     stamp = _array(_field(lay, "export_stamp", "layout"), "layout.export_stamp")
     if len(stamp) != 2:
@@ -714,7 +790,7 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
         link_options=[_string(o, "layout.link_options entry") for o in link_options],
         sections=sections,
         exports=[
-            _table(e, "layout.exports entry")
+            dict(_table(e, "layout.exports entry"))
             for e in _array(_field(lay, "exports", "layout"), "layout.exports")
         ],
         imports=imports,
