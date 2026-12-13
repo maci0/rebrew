@@ -1050,7 +1050,8 @@ jobs:
           export RUSTC_WORKSPACE_WRAPPER=
           export RUSTDOCFLAGS=
           _t0=$SECONDS
-          _rc=0; uv run --frozen --offline --managed-python --python 3.15.2 --no-default-groups --group dev \
+          _python_pin="$(cat .python-version)"
+          _rc=0; uv run --frozen --offline --managed-python --python "$_python_pin" --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist || _rc=$?

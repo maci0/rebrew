@@ -6428,16 +6428,22 @@ unshare() {
         and the CONTRIBUTING no-make line (the Windows/macOS route) spelled
         a bare `uv run --frozen`, so the same tree ran a different
         interpreter and dependency set after push than locally. All three
-        spellings now carry the managed pin and the dev group.
+        spellings now carry the managed pin and the dev group; the CI step
+        reads the pin from `.python-version` so it cannot drift from the
+        Makefile pin on an interpreter bump.
         """
 
         recipe = _makefile_text().split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
         assert "--managed-python --python $(PYTHON_PIN)" in recipe
         assert "--no-default-groups --group dev" in recipe
-        pin = _python_version_text().strip()
         job = _ci_yml()["jobs"]["platforms"]
         step = next(s for s in job["steps"] if s["name"] == "Run the platform tests")
-        assert f"--managed-python --python {pin}" in step["run"], step["run"]
+        # The CI step derives the pin from .python-version at run time
+        # (like the Makefile's PYTHON_PIN) instead of spelling the patch
+        # literal: a copied literal drifts from .python-version on the
+        # next interpreter bump and silently runs the old pin.
+        assert '_python_pin="$(cat .python-version)"' in step["run"], step["run"]
+        assert '--managed-python --python "$_python_pin"' in step["run"], step["run"]
         assert "--no-default-groups --group dev" in step["run"], step["run"]
 
     def test_precommit_hook_uv_runs_use_the_dev_group(self) -> None:
