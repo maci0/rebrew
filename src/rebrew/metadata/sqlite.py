@@ -2110,8 +2110,11 @@ BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
 #: exported coverage history; no config names them, so `rebrew doctor` could
 #: not warn about them after the export-time warning scrolled past).
 #: `rebrew.coverage.toml.write_coverage_toml` appends the resolved path here;
-#: doctor names every recorded directory still present as uncarried. Like the
-#: receipt, derived state, never in a bundle, and a stale record for a
+#: doctor names every recorded directory still present as uncarried. It rides
+#: in every bundle (``extra_durable_sources``, like the GA log): otherwise a
+#: restored or copied tree loses the only naming record and doctor stops
+#: warning about the off-tree exports, whose history no bundle carries.
+#: Reader tolerates absence/malformed content, and a stale record for a
 #: deleted directory is ignored.
 COVERAGE_EXPORTS_REL = Path(".rebrew") / "coverage-exports.json"
 
@@ -2498,10 +2501,27 @@ def _validate_extra(source: Path) -> None:
                 raise MetadataStorageError(
                     f"{source}: corrupt backup: install record entry is invalid"
                 )
+        elif source.name == "coverage-exports.json":
+            # Derived naming record: doctor tolerates absence/malformed
+            # content (reads as no off-tree exports), so a corrupt record
+            # must not refuse the whole backup — that would leave the
+            # stores unprotected over a file nothing authoritative reads.
+            # Carry the bytes opaque; parse failure only loses the warning.
+            raw = _read_bytes()
+            import json as _json3
+
+            try:
+                _json3.loads(raw)
+            except ValueError:
+                logger.warning(
+                    "%s: malformed coverage-export record carried as-is; "
+                    "doctor reads it as no off-tree exports",
+                    source,
+                )
         elif source.name == "include-closures.json":
-            # ``stamp\nchecksum\nbody`` sidecar (the writer treats mismatch as
-            # a miss): valid iff the body hashes to line two and parses as a
-            # JSON object.
+            # ``stamp\nchecksum\nbody`` sidecar (the writer treats
+            # mismatch as a miss): valid iff the body hashes to line two
+            # and parses as a JSON object.
             raw = _read_bytes()
             lines = raw.split(b"\n", 2)
             if len(lines) != 3:
@@ -2971,6 +2991,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - BinSync baselines and Ghidra sync state preserve reconciliation and
       deduplication history. Transient peer worktrees are excluded.
     - The decomp.me ledger preserves existing uploads and their claim tokens.
+    - The off-tree coverage-export record (``.rebrew/coverage-exports.json``)
+      preserves the only naming of exported history no bundle carries, so a
+      restored tree's doctor still warns about those directories.
     - The journal and replication sidecar preserve pending metadata writes.
     - Verify caches and comparison baselines avoid a full re-verification
       when their source, compiler and binary identities still match.
@@ -3076,6 +3099,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
         uploads = base / _UPLOADS_REL
         if _kept(uploads):
             _add_source(uploads)
+        coverage_exports = base / COVERAGE_EXPORTS_REL
+        if _kept(coverage_exports):
+            _add_source(coverage_exports)
         for name in ("metadata-journal.toml", "metadata-replication.toml"):
             state = base / ".rebrew" / name
             if _kept(state):

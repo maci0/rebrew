@@ -788,9 +788,10 @@ def render_coverage_toml(
 def _record_coverage_export(root_dir: Path, db_directory: Path) -> None:
     """Append *db_directory* to ``<root>/.rebrew/coverage-exports.json``.
 
-    Derived state (like the backup receipt): it names where durable
-    evidence lives so ``rebrew doctor`` can keep warning about it; it is
-    never a bundle member itself. A malformed prior record starts fresh.
+    It names where durable evidence lives so ``rebrew doctor`` can keep
+    warning about it, and it rides in bundles (unlike the backup
+    receipt) so the warning survives restore. A malformed prior record
+    starts fresh.
     """
     from rebrew.utils import atomic_write_bytes
 
@@ -840,9 +841,9 @@ def write_coverage_toml(
     # nowhere rebrew backs up: ``extra_durable_sources`` carries only
     # in-tree ``coverage-*.toml``. Record the resolved path in-tree
     # (``.rebrew/coverage-exports.json``, read by doctor via
-    # ``metadata.sqlite.off_tree_coverage_exports``) so the warning is
-    # not lost when this log line scrolls past. Best-effort: a failed
-    # record must not fail the export.
+    # ``metadata.sqlite.off_tree_coverage_exports``); the record itself
+    # rides in bundles so the warning survives restore. Best-effort: a
+    # failed record must not fail the export.
     if not db_directory.is_relative_to(Path(root_dir).resolve()):
         log.warning(
             "coverage export directory %s is outside the project tree; "

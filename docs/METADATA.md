@@ -347,9 +347,11 @@ on the restored tree. Preserve:
   carried and `rebrew doctor` names it; copy it separately.
 - Off-tree coverage exports (`coverage export --output <absolute path>`):
   the only copy of their retained history. The writer records the resolved
-  directory in `.rebrew/coverage-exports.json` (derived state, never in a
-  bundle) so `rebrew doctor`'s Backup readiness check keeps naming it as
-  uncarried; copy it separately or export inside the tree.
+  directory in `.rebrew/coverage-exports.json`; that naming record rides
+  in every bundle, so `rebrew doctor`'s Backup readiness check keeps
+  naming the export as uncarried after a restore. The export directory
+  itself is still not carried: copy it separately or export inside the
+  tree.
 
 The bundle also includes regenerable caches: `verify_cache.toml`, root and
 per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,
@@ -528,9 +530,9 @@ passing on receipt age alone. A bundle carries in-tree
 before-transfer destination snapshots beside each store, and the `.rebrew/`
 extras above. Never carried, so back them up separately: an absolute `--output`
 coverage export, an absolute/parent-relative target binary, and an out-of-tree
-BinSync state dir. `rebrew doctor` names these under Backup readiness, except the
-absolute `--output` export, whose path lives only in the export command's
-argument. A `--collect-pairs` corpus outside `.rebrew/` is also never carried and
+BinSync state dir. `rebrew doctor` names all of these under Backup readiness:
+the export's resolved directory is recorded in
+`.rebrew/coverage-exports.json` (which rides in bundles) when the export runs. A `--collect-pairs` corpus outside `.rebrew/` is also never carried and
 no check can name it: keep it at `.rebrew/<name>.jsonl`.
 
 Restore procedure: stop all `rebrew` processes, unpack the backup, confirm

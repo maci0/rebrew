@@ -25,6 +25,7 @@ from rebrew.metadata.sqlite import (
     backup_metadata_toml,
     backup_receipt_age,
     backup_receipt_bundle,
+    off_tree_coverage_exports,
     prune_backup_generations,
     read_metadata_database_documents,
     restore_metadata_database,
@@ -2874,12 +2875,47 @@ class TestRestoreSidecarDurability:
         assert cache.read_text(encoding="utf-8") == '[entries]\n"x" = 1\n'
         assert not sidecar.exists()
 
+    def test_coverage_exports_record_rides_backup_and_restore(self, tmp_path: Path) -> None:
+        # The off-tree export record is the only naming of exported
+        # history no bundle carries; a restored tree must keep it so
+        # doctor still warns about those directories.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        export_dir = tmp_path / "elsewhere" / "coverage"
+        export_dir.mkdir(parents=True)
+        record = tmp_path / ".rebrew" / "coverage-exports.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"dirs": [str(export_dir)]}), encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert ".rebrew/coverage-exports.json" in verify_backup_manifest(bundle)
+        restored = tmp_path / "restored"
+        restore_metadata_toml(bundle, restored)
+        assert off_tree_coverage_exports(restored) == (str(export_dir),)
+
+    def test_malformed_coverage_exports_record_does_not_refuse_backup(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Doctor reads a malformed record as "no off-tree exports";
+        # refusing the whole backup over it would leave the stores
+        # unprotected for a file nothing authoritative reads.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        record = tmp_path / ".rebrew" / "coverage-exports.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("{broken", encoding="utf-8")
+        with caplog.at_level("WARNING"):
+            bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert "coverage-export" in caplog.text
+        assert ".rebrew/coverage-exports.json" in verify_backup_manifest(bundle)
+
     def test_verify_backup_leaves_no_receipt(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # A read-only drill copies nothing off-tree, so it must not
-        # mint a fresh receipt: doctor would read it as fresh-backup
-        # evidence for a store that may have changed since the bundle.
+        # A read-only drill copies nothing off-tree, so it must not mint
+        # a fresh receipt: doctor would read it as fresh-backup evidence
+        # for a store that may have changed since the bundle.
         _project(tmp_path, backend="toml")
         (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
