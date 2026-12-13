@@ -50,6 +50,23 @@ _MARK = TOKENS["mark"]
 _RADIUS = TOKENS["radius"][:-2]
 _LINE = TOKENS["line"]
 
+#: Forced-colors (WHCM) sheet for both exports. The browser remaps every
+#: authored fill, so status hues vanish and a chart keyed on color alone
+#: goes blank (WCAG 1.4.1/1.4.11). Text, the map's blocks and legend
+#: swatches (all ``path``) paint CanvasText; hollow blocks (``.hollow``)
+#: keep their hole via even-odd fill, the one shape cue WHCM leaves.
+#: Rects -- canvas ground, panels, bar track and fill, the ``0x`` logo
+#: box -- lose their fills and take a CanvasText stroke instead, so a
+#: bar fill reads as a bordered segment inside its bordered track and
+#: the grounds read as the system Canvas rather than one solid slab.
+_FORCED_COLORS = (
+    "<style>@media (forced-colors: active) { "
+    "text, path { fill: CanvasText; } "
+    "path.hollow { fill-rule: evenodd; } "
+    "rect { fill: none; stroke: CanvasText; } "
+    "}</style>"
+)
+
 
 def _px(token: str) -> int:
     """A type token as SVG user units (1rem = 16px), on the HTML surfaces' scale.
@@ -187,7 +204,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
             '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
             f'height="{height}" viewBox="0 0 715 {height}" role="img" '
             'style="max-width:100%;height:auto" aria-labelledby="title description">'
-            "<style>@media (forced-colors: active) { rect, text { fill: CanvasText; } }</style>"
+            + _FORCED_COLORS
         ),
         '<title id="title">Address-ordered function map</title>',
         f'<desc id="description">{_svg_text(map_description)}</desc>',
@@ -226,8 +243,9 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                 cy += 5
         for state, commands in paths.items():
             if commands:
+                hollow = ' class="hollow"' if state in _HOLLOW else ""
                 parts.append(
-                    f'<path fill="{MAP_COLORS[state][0]}" '
+                    f'<path{hollow} fill="{MAP_COLORS[state][0]}" '
                     f'd="{"".join(commands)}" shape-rendering="crispEdges"/>'
                 )
         y += heights[name]
@@ -242,7 +260,8 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
             legend_x = 24
             legend_y += 22
         hole = "m2 2v5h5v-5z" if state in _HOLLOW else ""
-        parts.append(f'<path fill="{color}" d="M{x} {cy}h9v9h-9z{hole}"/>')
+        hollow = ' class="hollow"' if state in _HOLLOW else ""
+        parts.append(f'<path{hollow} fill="{color}" d="M{x} {cy}h9v9h-9z{hole}"/>')
         parts.append(
             f'<text x="{x + 15}" y="{cy + 9}" font-size="{_CAPTION}" fill="{_MUTED}">{label}</text>'
         )
@@ -532,8 +551,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     parts[0] = (
         '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
         f'height="{height}" viewBox="0 0 715 {height}" role="img" '
-        'style="max-width:100%;height:auto" aria-labelledby="title description">'
-        "<style>@media (forced-colors: active) { rect, text { fill: CanvasText; } }</style>"
+        'style="max-width:100%;height:auto" aria-labelledby="title description">' + _FORCED_COLORS
     )
     parts[2] = f'<desc id="description">{_svg_text(description + " " + " ".join(alt))}</desc>'
     parts[3] = f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>'

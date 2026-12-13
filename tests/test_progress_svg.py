@@ -653,10 +653,16 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     assert map_root.attrib.get("style") == "max-width:100%;height:auto"
     # Forced-colors (WHCM): the browser drops hex fills, so the brand fills
     # vanish and the chart reads blank (WCAG 1.4.11). A style rule repainting
-    # every rect/text in the system CanvasText keeps both exports legible,
-    # the SVG analogue of the HTML .st rule.
+    # text and the map's path blocks in CanvasText, keeping hollow blocks'
+    # even-odd hole, and outlining the rects (grounds, panels, bar track and
+    # fill) instead of filling them, keeps both exports legible: filling
+    # every rect CanvasText would paint one solid slab over the bars and
+    # blocks. The SVG analogue of the HTML .st rule.
     for svg in (chart, render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18")):
-        assert "@media (forced-colors: active) { rect, text { fill: CanvasText; } }" in svg
+        assert (
+            "@media (forced-colors: active) { text, path { fill: CanvasText; } "
+            "path.hollow { fill-rule: evenodd; } rect { fill: none; stroke: CanvasText; } }"
+        ) in svg
 
 
 def test_svg_chrome_and_status_colors_meet_text_contrast() -> None:

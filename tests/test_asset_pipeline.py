@@ -2266,6 +2266,17 @@ class TestHtmlReferences:
         assert 'aria-labelledby="brand-de"' in brand_html
         assert 'id="brand-de"' in brand_html
         assert "a{display:inline-flex;align-items:center;min-height:24px" in assets_html
+        # Forced-colors (WCAG 1.4.11/2.4.7): the brand blue focus ring is
+        # remapped away under WHCM, so both previews repaint it Highlight;
+        # the assets page also keeps its one button and its light/dark
+        # sections legible on the system Canvas.
+        for name, html in (("assets/index.html", assets_html), ("brand/index.html", brand_html)):
+            head = html[: html.find("</head>")]
+            assert "@media (forced-colors: active)" in head, name
+            assert "outline-color:Highlight" in head, name
+        assert "button{background:ButtonFace;color:ButtonText" in assets_html
+        assert "border-color:ButtonText" in assets_html
+        assert "section{background:Canvas!important;color:CanvasText!important}" in assets_html
 
     def test_promo_readme_references_resolve(self) -> None:
         # promo/README.md is the page players land on from the root README:
