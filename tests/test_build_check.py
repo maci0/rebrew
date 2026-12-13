@@ -1177,9 +1177,13 @@ def test_cc_pin_index_hands_out_copies_not_the_cache(
     )
     cc = build_check.parse_compile_commands(build)
     assert cc is not None
-    first, _index = build_check._cc_pin_index(build, cc)
+    first_result = build_check._cc_pin_index(build, cc)
+    assert first_result is not None
+    first, _index = first_result
     key = next(iter(first))
     first[key] = ("evil", "/OPOISON")
-    second, _index2 = build_check._cc_pin_index(build, cc)
+    second_result = build_check._cc_pin_index(build, cc)
+    assert second_result is not None
+    second, _index2 = second_result
     assert second[key] != ("evil", "/OPOISON")
     assert build_check.per_file_pin(tmp_path / "one.c", build) != ("evil", "/OPOISON")

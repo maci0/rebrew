@@ -2310,6 +2310,40 @@ class TestGetCompileCache:
 
 
 class TestCompileToObjCacheIntegration:
+    def test_unshare_cache_receipt(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.compiler.compile import compile_to_obj
+        from rebrew.verify.hash import current_compiler_image
+
+        cfg = _compile_cfg(tmp_path)
+        cfg.execution_backend = "unshare"
+        image = "sha256:" + "ab" * 32
+        monkeypatch.setattr("rebrew.compiler.compile.unshare_image_id", lambda _: image)
+        monkeypatch.setattr("rebrew.compiler.toolchain.unshare_image_id", lambda _: image)
+        source = tmp_path / "f.c"
+        source.write_text("int f(void){return 1;}")
+
+        def compile_once(*args: Any, **kwargs: Any) -> Any:
+            (kwargs["workdir"] / "f.obj").write_bytes(b"obj")
+            return SimpleNamespace(returncode=0, stdout="", stderr="", image_id=image)
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", compile_once)
+        cache = CompileCache(tmp_path / "cache")
+        try:
+            for name in ("cold", "warm"):
+                workdir = tmp_path / name
+                workdir.mkdir()
+                receipts: list[str] = []
+                obj, err = compile_to_obj(
+                    cfg, source, ["/O2"], workdir, cache=cache, image_receipts=receipts
+                )
+                assert obj, err
+                assert receipts == [current_compiler_image(cfg, cfg.compiler_profile)] == [image]
+                monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", pytest.fail)
+            image = "sha256:" + "cd" * 32
+            assert current_compiler_image(cfg, cfg.compiler_profile) != receipts[0]
+        finally:
+            cache.close()
+
     def test_cache_hit_skips_subprocess(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.compiler.compile import compile_to_obj
 

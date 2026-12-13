@@ -2492,7 +2492,9 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     if result.returncode != 125:
         # 125 is the container runtimes' own code; the namespace helper has no such status.
         _refuse_compiler_not_run("unshare", result.returncode, result.stderr, spec.name)
-    return RunResult(result.returncode, result.stdout, result.stderr, backend="unshare")
+    return RunResult(
+        result.returncode, result.stdout, result.stderr, backend="unshare", image_id=admitted
+    )
 
 
 def _run_container_compiler(run: _ToolchainRun) -> RunResult:

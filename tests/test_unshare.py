@@ -153,6 +153,7 @@ class TestUnshareRouting:
             image_id=_IMAGE_ID,
             execution_backend="unshare",
         )
+        assert result.image_id == _IMAGE_ID
         assert (result.returncode, result.backend, images) == (0, "unshare", [_IMAGE_ID])
 
     def test_native_posix_profile_runs_in_the_namespace(
