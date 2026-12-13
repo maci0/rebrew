@@ -4808,7 +4808,7 @@ ghidra plugin, or a Ghidra MCP endpoint. This is the guild-rebrew-style
 
 `rebrew build [OPTIONS] COMMAND [ARGS]…`
 
-Generate build configuration, drive external build tools, and measure linked artifacts. `build driver <cl|link|lib> -- ARG...` forwards tool arguments unchanged. After migrating command paths, regenerate toolchain files and reconfigure CMake; regenerate objdiff configuration with `export objdiff`. `rebrew build <operation> --help` gives exact arguments and examples.
+Generate build configuration, drive external build tools, and measure linked artifacts. `build driver <cl|link|lib|rc> -- ARG...` forwards tool arguments unchanged. After migrating command paths, regenerate toolchain files and reconfigure CMake; regenerate objdiff configuration with `export objdiff`. `rebrew build <operation> --help` gives exact arguments and examples.
 
 | Operation | Purpose |
 | --- | --- |
@@ -4820,7 +4820,7 @@ Generate build configuration, drive external build tools, and measure linked art
 | `rebrew build postlink` | Normalize a built binary's layout onto a reference (post-link fixes). |
 | `rebrew build layout` | Generate linker-script scaffolding (def, layout manifest, IAT seed, data restore). |
 | `rebrew build cmake-toolchain` | Write a CMake toolchain file that drives a docker toolchain via rebrew. |
-| `rebrew build driver` | Run a CMake tool: rebrew build driver <cl&#124;link&#124;lib> -- <arguments>. |
+| `rebrew build driver` | Run a CMake tool: rebrew build driver <cl&#124;link&#124;lib&#124;rc> -- <arguments>. |
 | `rebrew build warm-sessions` | Run a build command with warm Wine sessions for its unshare tool runs. |
 | `rebrew build objdiff-driver` | Rebuild an objdiff base object using its source's toolchain and flags. |
 | `rebrew build cmake-flags` | Emit the per-file CFLAGS a CMake build must compile with. |
@@ -4980,7 +4980,7 @@ GCC profile is rejected before writing, never replaced with MSVC. JSON reports
 
 The generated file points `CMAKE_C_COMPILER`, `CMAKE_LINKER` and `CMAKE_AR` at
 `rebrew`; argument prefixes and generated rule overrides select
-`rebrew build driver <cl|link|lib>`. The driver defaults to Docker; Podman or
+`rebrew build driver <cl|link|lib|rc>`. The driver defaults to Docker; Podman or
 experimental unshare are configurable ([compile backends](TOOLCHAIN.md#compile-backends)).
 Use it with `cmake -B build --toolchain <file> -DCMAKE_BUILD_TYPE=Release`.
 Keep the companion `rules-<toolchain>-docker.cmake` beside it: it preserves
@@ -5004,7 +5004,7 @@ tool unchanged. Tool exit codes propagate.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `MODE` | cl / link / lib | required | Tool to invoke: cl, link, or lib |
+| `MODE` | cl / link / lib / rc | required | Tool to invoke: cl, link, lib, or rc (VC6) |
 | `ARGS` | str… | none | Tool arguments (place flags after --) |
 
 On the explicit `unshare` backend, ordinary single-source object-only `cl`
@@ -6921,7 +6921,7 @@ a host binary. See [TOOLCHAIN.md](TOOLCHAIN.md).
 | `rebrew toolchain list` | List known toolchains and how each is invoked. |
 | `rebrew toolchain status` | Show how one toolchain resolves (image built? vendored tree present?). |
 | `rebrew toolchain detect` | Detect which compiler/toolchain built a binary; check profile alignment. |
-| `rebrew toolchain pull` | Pull a toolchain image with REBREW_CONTAINER_RUNTIME (default docker). |
+| `rebrew toolchain pull` | Pull with REBREW_CONTAINER_RUNTIME or import a registry image for unshare. |
 | `rebrew toolchain vendor` | Assemble the host toolchain tree from the pinned source. |
 | `rebrew toolchain smoke` | Compile the fixed smoke source in each image and verify the object hash matches the golden bytes (reproducibility gate). |
 | `rebrew toolchain build` | Build a toolchain's docker image from the recompile-toolchains checkout. |
@@ -6970,6 +6970,7 @@ image-less toolchain; `null` if neither or the probe failed), `resolved_host`
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, delphi-1.0) |
+| `--unshare` | flag | `False` | Resolve the image ID for unshare. |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew toolchain detect`
@@ -6998,11 +6999,12 @@ profile.
 
 `rebrew toolchain pull [OPTIONS] NAME`
 
-Pull a toolchain image with REBREW_CONTAINER_RUNTIME (default docker).
+Pull with REBREW_CONTAINER_RUNTIME or import a registry image for unshare.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. delphi-1.0) |
+| `--registry-image` | str | unset | Digest-pinned image to import with crane for unshare. |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew toolchain vendor`

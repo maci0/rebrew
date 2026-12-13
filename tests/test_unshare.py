@@ -2583,3 +2583,39 @@ class TestExportRemoval:
             _IMAGE_ID, ["cl"], entrypoint=None, workdir=tmp_path, mounts=[], env={}, timeout=5
         )
         assert held == [True]
+
+
+def test_registry_import_caches_flattened_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(unshare, "_cache_root", lambda: tmp_path)
+    reference = f"ghcr.io/example/msvc@{_IMAGE_ID}"
+    calls: list[list[str]] = []
+
+    def crane(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        if args[3] == "config":
+            metadata = {"os": "linux", "architecture": "amd64", "config": _info()["Config"]}
+            return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+        assert args[3] == "export"
+        with tarfile.open(args[-1], "w") as archive:
+            payload = b"compiler"
+            entry = tarfile.TarInfo("opt/compiler")
+            entry.size = len(payload)
+            entry.mtime = 123
+            archive.addfile(entry, io.BytesIO(payload))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(unshare, "_command", crane)
+    with pytest.raises(unshare.UnshareError, match="pinned"):
+        unshare.import_registry_image("rebrew/msvc", "ghcr.io/example/msvc:latest", timeout=30)
+    assert not unshare.import_registry_image("rebrew/msvc", reference, timeout=30)
+    assert unshare.import_registry_image("rebrew/msvc", reference, timeout=30)
+    assert unshare.recorded_image_id("rebrew/msvc") == _IMAGE_ID
+    compiler = tmp_path / "images-v2" / _IMAGE_ID[7:] / "rootfs/opt/compiler"
+    assert compiler.read_bytes() == b"compiler"
+    assert compiler.stat().st_mtime == 123
+    assert [call[:5] for call in calls] == [
+        ["crane", "--platform", "linux/amd64", "config", reference],
+        ["crane", "--platform", "linux/amd64", "export", reference],
+    ]

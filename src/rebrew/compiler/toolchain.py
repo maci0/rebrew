@@ -951,7 +951,7 @@ def invalidate_toolchain_digest(image: str | None = None) -> None:
     forget_image_tag(image)
 
 
-def unshare_image_id(image: str) -> str:
+def unshare_image_id(image: str, *, record: bool = True) -> str:
     """Image id for an unshare compile of tag *image*, or ``""`` when it cannot be admitted.
 
     The container runtime answers first, so a tag rebuilt outside rebrew
@@ -964,7 +964,7 @@ def unshare_image_id(image: str) -> str:
     digest = cached_image_digest(image, refresh=True)
     if not digest:
         return recorded_image_id(image)
-    if recorded_image_id(image) != digest:
+    if record and recorded_image_id(image) != digest:
         record_image_tag(image, digest)
     return digest
 
@@ -2424,8 +2424,10 @@ def list_toolchains() -> list[dict[str, Any]]:
     ]
 
 
-def pull_toolchain(name: str, timeout: int = 1200) -> tuple[str, bool]:
-    """Pull a toolchain's docker image (docker backend).
+def pull_toolchain(
+    name: str, timeout: int = 1200, *, registry_image: str | None = None
+) -> tuple[str, bool]:
+    """Pull a toolchain image or import a pinned registry image for unshare.
 
     Locally-built images (via ``rebrew toolchain build``) are already
     present and have no registry to pull from; treat that as a successful
@@ -2444,6 +2446,13 @@ def pull_toolchain(name: str, timeout: int = 1200) -> tuple[str, bool]:
             name=name,
         )
     image = spec.image  # narrowed local: the type checker does not narrow into the closure
+    if registry_image is not None:
+        from rebrew.compiler.unshare import UnshareError, import_registry_image
+
+        try:
+            return image, import_registry_image(image, registry_image, timeout=timeout)
+        except (OSError, UnshareError) as exc:
+            raise ToolchainError(str(exc), kind="invocation", name=name) from exc
     if not docker_available():
         raise ToolchainError(
             "docker is not available — cannot pull images",
