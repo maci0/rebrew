@@ -223,6 +223,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "pe_layout_worker.py",
         "fuzz_arch_coff.py",
         "fuzz_binary_imports.py",
+        "fuzz_lib_inspect.py",
         "fuzz_binsync_serial.py",
         "fuzz_discover_eh.py",
         "fuzz_flirt_pat.py",

@@ -1404,6 +1404,7 @@ include = [
     "tests/test_property_image_headers.py",
     "tests/fuzz_c_ast.py",
     "tests/fuzz_layout_meta.py",
+    "tests/fuzz_lib_inspect.py",
     "tests/fuzz_residue.py",
     "tests/fuzz_source_provenance.py",
     "tests/fuzz_security_scan.py",
