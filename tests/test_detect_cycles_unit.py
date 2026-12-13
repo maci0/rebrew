@@ -140,6 +140,39 @@ class TestDetectCycles:
         cycles = dc.detect_cycles(str(tmp_path / "rebrew"))
         assert [set(c) for c in cycles] == [{"rebrew.x.a", "rebrew.x.b"}]
 
+    def test_detects_self_import_cycle(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "rebrew"
+        self._write(pkg, "a.py", "import rebrew.a\n")
+        cycles = dc.detect_cycles(str(pkg))
+        assert cycles == [["rebrew.a"]]
+
+    def test_detects_cycle_through_parent_package_init(self, tmp_path: Path) -> None:
+        # ``from rebrew.child import thing`` loads ``rebrew.child`` first, so
+        # a cycle through the child initializer is a real import cycle.
+        pkg = tmp_path / "rebrew"
+        self._write(pkg, "__init__.py", "from rebrew.child import thing\n")
+        self._write(pkg, "child/__init__.py", "from rebrew import sibling\n")
+        self._write(pkg, "sibling.py", "import rebrew.child\n")
+        cycles = dc.detect_cycles(str(pkg))
+        assert [set(c) for c in cycles] == [{"rebrew.child", "rebrew.sibling"}]
+
+    def test_detects_module_scope_string_load_cycle(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "rebrew"
+        self._write(pkg, "a.py", 'import importlib\nimportlib.import_module("rebrew.b")\n')
+        self._write(pkg, "b.py", "import rebrew.a\n")
+        cycles = dc.detect_cycles(str(pkg))
+        assert [set(c) for c in cycles] == [{"rebrew.a", "rebrew.b"}]
+
+    def test_function_body_string_load_is_not_a_cycle_edge(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "rebrew"
+        self._write(
+            pkg,
+            "a.py",
+            'import importlib\n\n\ndef f() -> object:\n    return importlib.import_module("rebrew.b")\n',
+        )
+        self._write(pkg, "b.py", "import rebrew.a\n")
+        assert dc.detect_cycles(str(pkg)) == []
+
     def test_clean_package_no_cycles(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.chdir(tmp_path)
         pkg = tmp_path / "src" / "rebrew" / "x"

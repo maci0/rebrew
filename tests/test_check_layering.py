@@ -418,6 +418,62 @@ class TestStringLoads:
             ("undeclared package external", "rebrew.cli")
         ]
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            # Decorators, defaults, and bases run when the definition executes.
+            (
+                "import importlib\n\n\ndef deco(f: object) -> object:\n    return f\n\n\n"
+                '@deco(importlib.import_module("rebrew.cli"))\ndef g() -> None:\n    pass\n'
+            ),
+            (
+                "import importlib\n\n\n"
+                'def g(x: object = importlib.import_module("rebrew.cli")) -> None:\n    pass\n'
+            ),
+            ('import importlib\n\n\nclass C(importlib.import_module("rebrew.cli")):\n    pass\n'),
+            # A comprehension's outermost iterable runs eagerly; its element does not.
+            'import importlib\n\n\nvals = [x for x in importlib.import_module("rebrew.cli")]\n',
+            # A lambda's defaults run when the lambda is created; its body does not.
+            'import importlib\n\n\nf = lambda x=importlib.import_module("rebrew.cli"): x\n',
+        ],
+        ids=["decorator", "default", "base", "comprehension-iterable", "lambda-default"],
+    )
+    def test_module_scope_header_load_is_flagged(self, tmp_path: Path, source: str) -> None:
+        pkg = self._pkg(
+            tmp_path,
+            {
+                "errors.py": "class E(Exception):\n    pass\n",
+                "utils.py": "x = 1\n",
+                "cli.py": "console = None\n",
+                "workspace/__init__.py": "",
+                "workspace/config.py": source,
+            },
+        )
+        assert [(v.rule, v.target) for v in cl.check_layering(str(pkg))] == [
+            ("undeclared package external", "rebrew.cli")
+        ]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'import importlib\n\n\nvals = [importlib.import_module("rebrew.cli") for x in range(1)]\n',
+            'import importlib\n\n\nf = lambda: importlib.import_module("rebrew.cli")\n',
+        ],
+        ids=["comprehension-element", "lambda-body"],
+    )
+    def test_deferred_module_scope_load_is_not_flagged(self, tmp_path: Path, source: str) -> None:
+        pkg = self._pkg(
+            tmp_path,
+            {
+                "errors.py": "class E(Exception):\n    pass\n",
+                "utils.py": "x = 1\n",
+                "cli.py": "console = None\n",
+                "workspace/__init__.py": "",
+                "workspace/config.py": source,
+            },
+        )
+        assert cl.check_layering(str(pkg)) == []
+
     def test_non_rebrew_and_dynamic_loads_are_ignored(self, tmp_path: Path) -> None:
         pkg = self._pkg(
             tmp_path,

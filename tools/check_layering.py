@@ -930,46 +930,86 @@ def _string_load_targets(node: ast.AST, known: set[str]) -> set[str]:
     return targets
 
 
-def _expression_calls(node: ast.AST) -> Iterator[ast.Call]:
-    """Calls inside one expression that the statement runs to reach a dependency.
+def _statement_string_load_targets(stmt: ast.stmt, known: set[str]) -> set[str]:
+    """String-load targets in *stmt*'s own header expressions.
 
-    Only calls matter here, not literal elements: a ``values = [0, 1, …]``
-    assignment yields no calls however deeply it is walked, so containers
-    are descended like any other node and a load tucked inside one counts.
-    Lambdas and comprehensions are deferred code, not this statement's.
+    Covers every expression the statement itself evaluates before its suites
+    (its suites are walked as statements of their own): assignment/RHS,
+    return, condition, decorators, defaults, base classes, annotations, and
+    ``with`` items. Only calls matter, not literal elements: a
+    ``values = [0, 1, …]`` assignment yields no calls however deeply it is
+    walked, so containers are descended like any other node and a load
+    tucked inside one counts. Lambdas and comprehensions at module scope do
+    run their outermost iterable/first iterable once at load, so that part
+    counts; the deferred remainder does not.
     """
-    stack: list[ast.AST] = [node]
+    exprs: list[ast.AST] = []
+
+    def _add(value: object) -> None:
+        if isinstance(value, ast.expr):
+            exprs.append(value)
+        elif isinstance(value, list):
+            exprs.extend(item for item in value if isinstance(item, ast.expr))
+
+    for field in ("value", "test", "iter", "subject", "exc", "cause", "msg"):
+        _add(getattr(stmt, field, None))
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        # Decorators run at definition; defaults and bases too. Annotations
+        # count as evaluated unless ``from __future__ import annotations``
+        # deferred them — the checker treats every header uniformly, so a
+        # string load in an annotation is flagged like any other.
+        _add(stmt.decorator_list)
+        if isinstance(stmt, ast.ClassDef):
+            _add(stmt.bases)
+            _add(stmt.keywords)
+        else:
+            args = stmt.args
+            _add([*args.defaults, *[d for d in args.kw_defaults if d is not None]])
+            params = [
+                *args.posonlyargs,
+                *args.args,
+                *args.kwonlyargs,
+                args.vararg,
+                args.kwarg,
+            ]
+            _add([p.annotation for p in params if p is not None and p.annotation is not None])
+            _add(stmt.returns)
+    if isinstance(stmt, ast.AnnAssign):
+        _add(stmt.annotation)
+        _add(stmt.value)
+    if isinstance(stmt, ast.With | ast.AsyncWith):
+        exprs.extend(item.context_expr for item in stmt.items)
+    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+        _add(stmt.target)
+    if isinstance(stmt, ast.ExceptHandler):
+        _add(stmt.type)
+    # ``match`` subject was added above via ``subject``; case guards/patterns
+    # belong to cases (statements in their own right), not this header.
+    targets: set[str] = set()
+    seen: set[int] = set()
+    stack: list[ast.AST] = list(exprs)
     while stack:
         current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, ast.Lambda):
+            # Only defaults evaluate when the lambda is created.
+            args = current.args
+            stack.extend([*args.defaults, *[d for d in args.kw_defaults if d is not None]])
+            continue
         if isinstance(
             current,
-            (
-                ast.ListComp,
-                ast.SetComp,
-                ast.DictComp,
-                ast.GeneratorExp,
-                ast.Lambda,
-            ),
+            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
         ):
+            # Comprehension: only the outermost iterable runs eagerly.
+            gens = current.generators
+            if gens:
+                stack.append(gens[0].iter)
             continue
         if isinstance(current, ast.Call):
-            yield current
+            targets |= _string_load_targets(current, known)
         stack.extend(ast.iter_child_nodes(current))
-
-
-def _statement_string_load_targets(stmt: ast.stmt, known: set[str]) -> set[str]:
-    """String-load targets in *stmt*'s own expressions (its suites are other statements)."""
-    exprs: list[ast.AST] = []
-    for field in ("value", "test", "iter", "subject", "exc", "cause", "msg"):
-        expr = getattr(stmt, field, None)
-        if isinstance(expr, ast.expr):
-            exprs.append(expr)
-    if isinstance(stmt, ast.With):
-        exprs.extend(item.context_expr for item in stmt.items)
-    targets: set[str] = set()
-    for expr in exprs:
-        for call in _expression_calls(expr):
-            targets |= _string_load_targets(call, known)
     return targets
 
 

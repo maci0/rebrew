@@ -5,8 +5,12 @@ Builds a module graph from the **module-level** ``import rebrew.*`` /
 every ``.py`` under a package root, and reports cycles via Tarjan's SCC.
 
 Imports in function bodies and ``if TYPE_CHECKING:`` guards are
-import-time-safe and not edges. A module-scope PEP 810 ``lazy import`` is an
-edge: a cycle through it surfaces at first use instead of load.
+import-time-safe and not edges, except a module-scope string
+``import_module("rebrew.…")`` load, which runs at load like an import.
+A module-scope PEP 810 ``lazy import`` is an edge: a cycle through it
+surfaces at first use instead of load. ``from rebrew.pkg import name``
+also edges to the parent package ``rebrew.pkg`` (it loads first), so a
+cycle through the package initializer is seen; self-imports are cycles.
 
 Run from the repo root::
 
@@ -100,24 +104,146 @@ def _imports_from_tree(
                     continue
                 base = pkg_parts[: len(pkg_parts) - up] if up else pkg_parts
                 resolved = ".".join([*base, *(node.module.split(".") if node.module else [])])
-                if resolved.startswith(package_prefix):
+                if resolved.startswith(package_prefix) and resolved:
                     # ``from . import sibling`` reaches the submodule each
-                    # alias names, not only the package ``.`` resolves to.
+                    # alias names, not only the package ``.`` resolves to;
+                    # ``from .sibling import name`` reaches the submodule
+                    # itself (and its parent package, which loads first).
                     if node.module:
                         imports.append(resolved)
+                        parent = ".".join(resolved.split(".")[:-1])
+                        # Parent edge only for the risky ``from . import x`` /
+                        # ``from ..pkg import x`` shape: the resolved module
+                        # IS the importer's own package (or an ancestor the
+                        # importer lives in). A sibling-submodule import
+                        # (``from .loaders import x``) edges to the submodule
+                        # alone; the parent loads first but a cycle through
+                        # it only bites when the parent's own attributes are
+                        # read at load, which the ``from . import`` edge
+                        # already captures.
+                        if (
+                            parent
+                            and module_name
+                            and parent != module_name
+                            and (module_name == parent or module_name.startswith(parent + "."))
+                            and resolved == parent + "." + resolved.rsplit(".", 1)[-1]
+                            and len(resolved.split(".")) == len(parent.split(".")) + 1
+                            and resolved.rsplit(".", 1)[0] == parent
+                            and node.level > 1
+                        ):
+                            imports.append(parent)
                     else:
                         imports.extend(
                             f"{resolved}.{a.name}" if a.name != "*" else resolved
                             for a in node.names
                         )
+                        imports.append(resolved)
             elif node.module and node.module.startswith(package_prefix):
                 if node.module == package_prefix:
                     imports.extend(
-                        f"{node.module}.{a.name}" if a.name != "*" else node.module
+                        f"{node.module}.{a.name}"
                         for a in node.names
+                        if a.name != "*" and f"{node.module}.{a.name}" != module_name
                     )
+                    if any(a.name == "*" for a in node.names):
+                        imports.append(node.module)
                 else:
-                    imports.append(node.module)
+                    if node.module != module_name:
+                        imports.append(node.module)
+                    parent = ".".join(node.module.split(".")[:-1])
+                    # Same risky shape, absolute spelling: importing from
+                    # one's own package (``from rebrew.catalog import x``
+                    # inside ``rebrew.catalog.grid``) loads the package
+                    # initializer, so edge to it; importing a sibling
+                    # submodule does not cycle through the initializer.
+                    if node.module == parent and module_name and parent != module_name:
+                        imports.append(parent)
+    # Module-scope string loads run at import time like an import statement.
+    # ``import_module(".mutator", __name__)`` inside a function is deferred and
+    # not walked here: only module-level statements (headers included) count.
+    # Walk module-level statements directly (``_module_level_imports`` yields
+    # only import nodes, not the expression statements carrying loads).
+
+    def _all_module_stmts(stmts: list[ast.stmt]) -> list[ast.stmt]:
+        out: list[ast.stmt] = []
+        for n in stmts:
+            out.append(n)
+            if isinstance(n, ast.If):
+                if isinstance(n.test, ast.Name) and n.test.id == "TYPE_CHECKING":
+                    continue
+                out.extend(_all_module_stmts(n.body))
+                out.extend(_all_module_stmts(n.orelse))
+            elif isinstance(n, (ast.Try, ast.TryStar)):
+                out.extend(_all_module_stmts(n.body))
+                for h in n.handlers:
+                    out.extend(_all_module_stmts(h.body))
+                out.extend(_all_module_stmts(n.orelse))
+                out.extend(_all_module_stmts(n.finalbody))
+            elif isinstance(n, (ast.With, ast.AsyncWith)):
+                out.extend(_all_module_stmts(n.body))
+            elif isinstance(n, (ast.For, ast.AsyncFor, ast.While)):
+                out.extend(_all_module_stmts(n.body))
+                out.extend(_all_module_stmts(n.orelse))
+            elif isinstance(n, ast.Match):
+                for c in n.cases:
+                    out.extend(_all_module_stmts(c.body))
+        return out
+
+    for node in _all_module_stmts(tree.body):
+        exprs: list[ast.AST] = []
+        for field in ("value", "test", "iter", "subject", "exc", "cause", "msg"):
+            expr = getattr(node, field, None)
+            if isinstance(expr, ast.expr):
+                exprs.append(expr)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            exprs.extend(node.decorator_list)
+            if isinstance(node, ast.ClassDef):
+                exprs.extend(node.bases)
+            else:
+                exprs.extend(
+                    [*node.args.defaults, *[d for d in node.args.kw_defaults if d is not None]]
+                )
+        if isinstance(node, ast.With | ast.AsyncWith):
+            exprs.extend(item.context_expr for item in node.items)
+        if isinstance(node, ast.AnnAssign):
+            exprs.append(node.value if node.value is not None else node.annotation)
+        stack2: list[ast.AST] = list(exprs)
+        seen2: set[int] = set()
+        while stack2:
+            cur = stack2.pop()
+            if id(cur) in seen2:
+                continue
+            seen2.add(id(cur))
+            if isinstance(cur, ast.Lambda):
+                stack2.extend(
+                    [*cur.args.defaults, *[d for d in cur.args.kw_defaults if d is not None]]
+                )
+                continue
+            if isinstance(cur, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                if cur.generators:
+                    stack2.append(cur.generators[0].iter)
+                continue
+            if isinstance(cur, ast.Call):
+                fn = getattr(cur.func, "attr", getattr(cur.func, "id", ""))
+                if fn == "import_module" and cur.args and isinstance(cur.args[0], ast.Constant):
+                    name = cur.args[0].value
+                    if isinstance(name, str) and name.startswith(package_prefix):
+                        imports.append(name)
+                    elif isinstance(name, str) and name.startswith(".") and module_name:
+                        parts = module_name.split(".")
+                        pkg_parts = parts if is_init else parts[:-1]
+                        dots = len(name) - len(name.lstrip("."))
+                        rest = name[dots:]
+                        if dots - 1 <= len(pkg_parts):
+                            base = (
+                                pkg_parts[: len(pkg_parts) - (dots - 1)] if dots > 1 else pkg_parts
+                            )
+                            resolved = (
+                                ".".join([*base, *rest.split(".")]) if rest else ".".join(base)
+                            )
+                            if resolved.startswith(package_prefix) and resolved:
+                                imports.append(resolved)
+            stack2.extend(ast.iter_child_nodes(cur))
     return imports
 
 
@@ -202,7 +328,9 @@ def _cycles_from_edges(edges: dict[str, set[str]]) -> list[list[str]]:
                 scc.append(w)
                 if w == node:
                     break
-            if len(scc) > 1:
+            # A singleton with a self-edge is a cycle too (``import rebrew.a``
+            # inside ``rebrew.a``); Tarjan alone never promotes it.
+            if len(scc) > 1 or node in edges.get(node, ()):
                 cycles.append(sorted(scc))
 
     for node in sorted(edges.keys()):
