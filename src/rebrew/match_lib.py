@@ -5,8 +5,8 @@ Provides ``rebrew match-lib`` for bulk library identification and verification:
   reader, or accepts individual ``.o``/``.obj`` files directly.
 - Alternatively compiles ``.c``/``.cpp`` translation units from ``--source-dir``
   using the project's configured toolchain overlay, with optional ``--flag-grid``
-  probing across ``{-O0, -O2, -Os} x {"", -fPIC} x {"", -fno-exceptions}`` to
-  auto-detect winning per-library ``cflags``.
+  probing across ``{-O0, -O2, -O3, -O3 -DNDEBUG, -Os} x {"", -fPIC} x {"", -fno-exceptions}``
+  to auto-detect winning per-library ``cflags``.
 - Compares each object symbol against the target binary via
   :func:`rebrew.matcher.parsers.parse_obj_symbol_and_relocs` and
   :func:`rebrew.compare.coff_reloc.smart_reloc_compare` (matching by symbol name
@@ -48,10 +48,24 @@ _AR_MAGIC = b"!<arch>\n"
 _OBJ_MAGICS = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\x4c\x01", b"\x64\x86")
 _ARM_MAPPING_SYM_RE = re.compile(r"^\$[atdx](\.|$)")
 _OPT_FLAG_RE = re.compile(r"^-O[0123szg]?$")
+_SYNTHETIC_NAME_PREFIXES: tuple[str, ...] = ("fcn_", "sub_", "FUN_")
 
-DEFAULT_OPT_LEVELS: tuple[str, ...] = ("-O0", "-O2", "-Os")
+DEFAULT_OPT_LEVELS: tuple[str, ...] = ("-O0", "-O2", "-O3", "-O3 -DNDEBUG", "-Os")
 DEFAULT_PIC_FLAGS: tuple[str, ...] = ("", "-fPIC")
 DEFAULT_EXC_FLAGS: tuple[str, ...] = ("", "-fno-exceptions")
+
+
+def _is_synthetic_name(name: str) -> bool:
+    """True when *name* is an auto-generated stripped placeholder rather than a real symbol."""
+    return not name or name.startswith(_SYNTHETIC_NAME_PREFIXES)
+
+
+def _resolve_include_dirs(include_dirs: list[str] | None) -> list[str] | None:
+    """Resolve relative ``-I`` / ``--include`` paths against CWD before compiling in a tempdir."""
+    if not include_dirs:
+        return include_dirs
+    return [str(Path(d).resolve()) for d in include_dirs]
+
 
 app = typer.Typer(
     help="Match prebuilt archives, objects, or library sources against the target binary.",
@@ -351,7 +365,9 @@ def build_flag_grid(
     for opt, pic, exc in itertools.product(opt_levels, pic_flags, exc_flags):
         tokens = list(base_tokens)
         if opt:
-            tokens.append(opt)
+            for tok in shlex.split(opt):
+                if tok not in tokens:
+                    tokens.append(tok)
         if pic and pic not in tokens:
             tokens.append(pic)
         if exc and exc not in tokens:
@@ -423,7 +439,12 @@ def match_object_files(
         stripped = tf.name.lstrip("_")
         if stripped != tf.name:
             by_name.setdefault(stripped, []).append(tf)
-        by_size.setdefault(tf.size, []).append(tf)
+        # Only stripped / unnamed target functions enter the byte-only size
+        # fallback: on unstripped targets whose real symbol names are known,
+        # scanning by_size for unmatched C++ inlines/templates causes a 100x
+        # slowdown and cross-symbol false positives.
+        if _is_synthetic_name(tf.name):
+            by_size.setdefault(tf.size, []).append(tf)
         name_to_va[tf.name] = tf.va
 
     matched_vas: dict[int, LibraryMatch] = {}
@@ -529,15 +550,18 @@ def _compile_sources_with_flags(
     *,
     toolchain: str | None = None,
     extra_include_dirs: list[str] | None = None,
+    verbose: bool = False,
+    errors_out: list[tuple[str, str]] | None = None,
 ) -> tuple[list[Path], int]:
     """Compile *source_files* with *cflags*; return ``(compiled_objs, failed_count)``."""
     workdir.mkdir(parents=True, exist_ok=True)
+    resolved_includes = _resolve_include_dirs(extra_include_dirs)
     objs: list[Path] = []
     failed = 0
     for idx, src in enumerate(source_files):
         obj_name = f"lib_{idx:04d}_{src.stem}.o"
         tu_tc = _resolve_tu_toolchain(cfg, src, toolchain)
-        obj_path, _err = compile_to_obj(
+        obj_path, err = compile_to_obj(
             cfg,
             src,
             cflags,
@@ -545,12 +569,17 @@ def _compile_sources_with_flags(
             use_cache=True,
             obj_name=obj_name,
             toolchain=tu_tc,
-            extra_include_dirs=extra_include_dirs,
+            extra_include_dirs=resolved_includes,
         )
         if obj_path is not None and Path(obj_path).is_file():
             objs.append(Path(obj_path))
         else:
             failed += 1
+            diag = (err or "").strip() or "compilation failed (no stderr)"
+            if errors_out is not None:
+                errors_out.append((str(src), diag))
+            elif verbose:
+                console.print(f"[yellow]compile failed[/yellow] ({src.name}): {diag}")
     return objs, failed
 
 
@@ -564,10 +593,12 @@ def probe_flag_grid(
     seed_limit: int = 3,
     min_stripped_size: int = 8,
     extra_include_dirs: list[str] | None = None,
+    verbose: bool = False,
 ) -> tuple[str, list[FlagGridResult]]:
     """Probe compiler flag combinations on seed TUs and return ``(winning_cflags, results)``."""
     effective_base = base_cflags if base_cflags is not None else (cfg.cflags or "")
     has_cpp = any(p.suffix.lower() in {".cc", ".cpp", ".cxx"} for p in source_files)
+    resolved_includes = _resolve_include_dirs(extra_include_dirs)
     grid = build_flag_grid(
         effective_base,
         exc_flags=DEFAULT_EXC_FLAGS if has_cpp else ("",),
@@ -586,7 +617,8 @@ def probe_flag_grid(
                 combo,
                 combo_dir,
                 toolchain=toolchain,
-                extra_include_dirs=extra_include_dirs,
+                extra_include_dirs=resolved_includes,
+                verbose=verbose,
             )
             matches = match_object_files(
                 objs, target_funcs, min_stripped_size=min_stripped_size, cflags=combo
@@ -687,7 +719,7 @@ def main(
         bool,
         typer.Option(
             "--flag-grid",
-            help="Probe {-O0, -O2, -Os} x {'', -fPIC} x {'', -fno-exceptions} on seed files to auto-detect winning cflags.",
+            help="Probe {-O0, -O2, -O3, -O3 -DNDEBUG, -Os} x {'', -fPIC} x {'', -fno-exceptions} on seed files to auto-detect winning cflags.",
         ),
     ] = False,
     seed_limit: Annotated[
@@ -751,6 +783,14 @@ def main(
         ),
     ] = False,
     target: str | None = TargetOption,
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose",
+            "-v",
+            help="Show per-TU compiler stderr diagnostics when --source-dir files fail to compile.",
+        ),
+    ] = False,
 ) -> None:
     """Match prebuilt archives/objects or upstream library sources against the target binary."""
     if not archive and source_dir is None:
@@ -772,6 +812,8 @@ def main(
     winning_cflags = cflags if cflags is not None else (cfg.cflags or "")
     compiled_count = 0
     failed_count = 0
+    compile_errors: list[tuple[str, str]] = []
+    resolved_includes = _resolve_include_dirs(include)
 
     with tempfile.TemporaryDirectory(prefix="rebrew-match-lib-") as tmp:
         tmp_path = Path(tmp)
@@ -811,7 +853,8 @@ def main(
                     toolchain=toolchain,
                     seed_limit=seed_limit,
                     min_stripped_size=min_size,
-                    extra_include_dirs=include,
+                    extra_include_dirs=resolved_includes,
+                    verbose=verbose and not json_output,
                 )
             src_objs, failed_count = _compile_sources_with_flags(
                 cfg,
@@ -819,7 +862,9 @@ def main(
                 winning_cflags,
                 tmp_path / "src_objs",
                 toolchain=toolchain,
-                extra_include_dirs=include,
+                extra_include_dirs=resolved_includes,
+                verbose=verbose and not json_output,
+                errors_out=compile_errors if verbose else None,
             )
             compiled_count = len(src_objs)
             src_matches = match_object_files(
@@ -863,6 +908,10 @@ def main(
             payload["winning_cflags"] = winning_cflags
             payload["compiled"] = compiled_count
             payload["failed"] = failed_count
+            if verbose and compile_errors:
+                payload["compile_errors"] = [
+                    {"source": src, "error": err} for src, err in compile_errors
+                ]
         if grid_results:
             payload["flag_grid"] = [r.to_dict() for r in grid_results]
         json_print(payload)
@@ -875,6 +924,9 @@ def main(
     )
     if grid_results:
         console.print(f"Winning cflags: [cyan]{winning_cflags}[/cyan]")
+    if verbose and compile_errors:
+        for src_path, diag in compile_errors:
+            console.print(f"[yellow]compile failed[/yellow] ({Path(src_path).name}): {diag}")
     if apply and not dry_run:
         console.print(
             f"Applied [green]{applied}[/green] LIBRARY entries to rebrew-functions.toml "

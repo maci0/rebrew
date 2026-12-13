@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+- **Breaking:** `rebrew.match_lib.DEFAULT_OPT_LEVELS` now includes `"-O3"` and `"-O3 -DNDEBUG"` (`("-O0", "-O2", "-O3", "-O3 -DNDEBUG", "-Os")`, expanding the default `--flag-grid` from 12 to 20 combinations), and `rebrew.match_lib.main` adds the optional `verbose` (`-v`/`--verbose`) parameter. Callers pinning the old 3-element tuple should pass `opt_levels=("-O0", "-O2", "-Os")` explicitly.
+- **Fixed:** ARM32 ELF relocation handling (`elf-arm` in `_RELOC_TABLES` and typed `CoffRelocRecord` emission in `parsers.py`) stops routing encoded Thumb-2/ARM relocations (`R_ARM_THM_MOVW_ABS_NC`, `R_ARM_THM_MOVT_ABS`, `R_ARM_THM_CALL`, etc.) through x86 `_validate_dir32`, while validating `R_ARM_ABS32` (including Thumb bit-0 function pointers) and ignoring `R_ARM_V4BX`/`R_ARM_NONE`.
+- **Fixed:** Standalone `rebrew test <file>` (`build_name_to_va`) now includes `compiled_source_annotations` from `rebrew-functions.toml` (matching `rebrew test --all` and `rebrew verify`), preventing empty `name_to_va` fail-closed rejections on `.cpp` TUs when `source_ext` is `.c`.
+- **Fixed:** `rebrew status` and `rebrew status --json` now count sourceless `LIBRARY` rows in `rebrew-functions.toml` (written by `rebrew match-lib --apply`).
+- **Fixed:** `rebrew match-lib` resolves relative `-I`/`--include` paths against CWD, surfaces compile stderr under `-v`/`--verbose`, caches parsed ELF objects per `.o` in `parsers.py`, handles ARM Thumb `st_size == 0` symbols with odd `st_value`, and skips the `by_size` stripped fallback for named (unstripped) target functions.
+- **Fixed:** `inventory_path_for` routes multi-target projects sharing `reversed_dir` without explicit `inventory_file` overrides to per-target `bin_dir/function_structure.json` to avoid inventory collisions.
+
 ## [6.153.0] - 2026-12-13
 
 - **Fixed:** Reject relocations with unnamed symbols when extracting object evidence.

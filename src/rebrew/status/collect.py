@@ -1538,6 +1538,8 @@ def _trusted_status_map(
     rel_by_name: dict[str, str | None] = {}
 
     def rel_source(filename: str) -> str | None:
+        if not filename:
+            return None
         if filename in rel_by_name:
             return rel_by_name[filename]
         try:

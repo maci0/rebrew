@@ -492,11 +492,16 @@ def load_data(
         else:
             bucket.append(row)
 
+    sourceless_libs: list[tuple[str, int, dict[str, Any]]] = []
     if same_roots:
         for (module, va), entry in metadata.items():
             eget = entry.get
             raw_file = eget("file")
             if not raw_file or type(raw_file) is not str:
+                if eget("kind") == "LIBRARY" and va >= floor:
+                    mkey = preset_module_key(module) if module else ""
+                    if not module_name or mkey in own_modules:
+                        sourceless_libs.append((module, va, entry))
                 continue
             norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
             if not norm.isascii():
@@ -516,6 +521,10 @@ def load_data(
         for (module, va), entry in metadata.items():
             raw_file = entry.get("file")
             if not raw_file or type(raw_file) is not str:
+                if entry.get("kind") == "LIBRARY" and va >= floor:
+                    mkey = preset_module_key(module) if module else ""
+                    if not module_name or mkey in own_modules:
+                        sourceless_libs.append((module, va, entry))
                 continue
             norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
             if not norm.isascii():
@@ -733,6 +742,13 @@ def load_data(
             continue
         existing[entry.va] = _existing_row(entry.filepath, entry, default_status="STUB")
         covered_vas[entry.va] = entry.filepath
+
+    # Sourceless LIBRARY rows (e.g. written by `rebrew match-lib --apply`,
+    # which carry no `file` key) count as identified library code without
+    # clobbering any source-backed or library-header binding at the same VA.
+    for module, va, entry in sourceless_libs:
+        if va not in existing:
+            existing[va] = _row_from_raw("", module, entry)
 
     check_similarity = None
     for va, values in existing.items():

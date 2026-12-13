@@ -143,6 +143,23 @@ def inventory_path_for(reversed_dir: Path | str, cfg: Any = None) -> Path:
                 exc,
                 rd / FUNCTION_STRUCTURE_JSON,
             )
+    elif getattr(cfg, "shared_reversed_dir", False) and cfg_reversed:
+        try:
+            if resolved_path(rd) == resolved_path(Path(cfg_reversed)):
+                bin_dir = getattr(cfg, "bin_dir", None)
+                if bin_dir and str(bin_dir).strip() and str(bin_dir) != ".":
+                    per_target = Path(bin_dir) / FUNCTION_STRUCTURE_JSON
+                else:
+                    target_name = str(getattr(cfg, "target_name", "") or "").strip()
+                    per_target = (
+                        rd / f"function_structure.{target_name}.json" if target_name else None
+                    )
+                if per_target is not None and (
+                    per_target.exists() or not (rd / FUNCTION_STRUCTURE_JSON).exists()
+                ):
+                    return per_target
+        except OSError, ValueError, TypeError:
+            pass
     return rd / FUNCTION_STRUCTURE_JSON
 
 

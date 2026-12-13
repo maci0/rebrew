@@ -3359,3 +3359,48 @@ class TestNativeTailAccounting:
         assert report.padding_bytes == 12
         assert report.unverified_tail_ranges == []
         assert report.unattributed_bytes == 0
+
+
+def test_status_includes_sourceless_library_rows(tmp_path: Path) -> None:
+    """Sourceless LIBRARY rows in rebrew-functions.toml (from match-lib --apply) count in status."""
+    from bin_util import make_pe
+
+    from rebrew.metadata.functions import update_statuses_batch
+
+    cfg = _make_cfg(tmp_path)
+    cfg.target_binary.write_bytes(make_pe(b"\xc3" * 64))
+    cfg.reversed_dir.mkdir()
+    (cfg.reversed_dir / "function_structure.json").write_text(
+        json.dumps(
+            [
+                {"va": 0x401000, "size": 16, "ghidra_name": "user_fn"},
+                {"va": 0x401010, "size": 32, "ghidra_name": "fcn_00401010"},
+            ]
+        )
+    )
+    write_source(
+        cfg.reversed_dir / "user_fn.c",
+        "/* ADDRESS: TEST 0x401000 */\nvoid user_fn(void) {}\n",
+        metadata_fields={"TEST.0x401000": {"kind": "FUNCTION", "size": 16, "status": "EXACT"}},
+    )
+    # Sourceless LIBRARY row (no `file` key), matching `rebrew match-lib --apply`.
+    update_statuses_batch(
+        cfg.metadata_dir,
+        [
+            {
+                "module": "TEST",
+                "va": 0x401010,
+                "new_status": "EXACT",
+                "updated_by": "match",
+                "fields": {"size": 32, "note": "newlib 10.3"},
+                "identity": {"name": "strcmp", "kind": "LIBRARY", "symbol": "strcmp"},
+            }
+        ],
+    )
+
+    report = collect_status(cfg)
+    assert report.library_identified == 1
+    assert report.status_bytes.get("LIBRARY") == 32
+    assert report.covered_functions == 1
+    assert report.total_functions == 1
+    assert report.matched_bytes == 48

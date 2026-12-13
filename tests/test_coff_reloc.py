@@ -1102,3 +1102,129 @@ def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
         thread.start()
     join_all(threads, timeout=10)
     assert errors == []
+
+
+def test_elf_arm_thumb2_movt_collision_with_catalog_vas() -> None:
+    """R_ARM_THM_MOVT_ABS (type 48) must NOT be routed through x86 _validate_dir32.
+
+    Reproduces ffsdk::socketThread (0x00279b48) where movt r1, #0x27 had
+    (actual - addend) == 0x0127f2c0 - 0x0100f2c0 == 0x00270000, colliding with
+    an unrelated function at 0x00270000 in catalog_vas.
+    """
+    import struct
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    obj_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0100F2C0) + b"\x70\x47\x00\xbf"
+    tgt_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0127F2C0) + b"\x70\x47\x00\xbf"
+    name_to_va = {
+        "receiveThread": 0x002795DC,
+        "HttpCmdManager_qt_metacall": 0x00270000,
+    }
+    rec = CoffRelocRecord(offset=4, type=48, symbol="receiveThread", format="elf-arm")
+    matched, _, _, valid, invalid = smart_reloc_compare(
+        obj_bytes, tgt_bytes, [rec], name_to_va, section_va=0x00279B48
+    )
+    assert matched is True
+    assert valid == [4]
+    assert invalid == []
+
+
+def test_elf_arm_abs32_validates_thumb_bit0_and_rejects_wrong_symbol() -> None:
+    """Typed R_ARM_ABS32 (type 2) validates exact and Thumb bit-0 pointers and rejects wrong VAs."""
+    import struct
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    obj_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0)
+    tgt_thumb_ptr = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x002795DD)  # 0x002795DC | 1
+    tgt_wrong_ptr = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x00270000)
+    name_to_va = {
+        "receiveThread": 0x002795DC,
+        "otherFn": 0x00270000,
+    }
+    rec = CoffRelocRecord(offset=4, type=2, symbol="receiveThread", format="elf-arm")
+
+    matched, _, _, valid, invalid = smart_reloc_compare(
+        obj_bytes, tgt_thumb_ptr, [rec], name_to_va, check_known_bindings=True
+    )
+    assert matched is True
+    assert valid == [4]
+    assert invalid == []
+
+    matched2, _, _, valid2, invalid2 = smart_reloc_compare(
+        obj_bytes, tgt_wrong_ptr, [rec], name_to_va
+    )
+    assert matched2 is False
+    assert valid2 == []
+    assert invalid2 == [4]
+
+
+def test_elf_arm_dict_reloc_guard_and_v4bx_none() -> None:
+    """Untyped dict relocs with reloc_table='elf-arm' mask safely; R_ARM_V4BX is a no-op."""
+    import struct
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    obj_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0100F2C0)
+    tgt_bytes = b"\x00\xbf\x00\xbf" + struct.pack("<I", 0x0127F2C0)
+    name_to_va = {
+        "receiveThread": 0x002795DC,
+        "HttpCmdManager_qt_metacall": 0x00270000,
+    }
+    matched, _, _, valid, invalid = smart_reloc_compare(
+        obj_bytes, tgt_bytes, {4: "receiveThread"}, name_to_va, reloc_table="elf-arm"
+    )
+    assert matched is True
+    assert valid == [4]
+    assert invalid == []
+
+    # R_ARM_V4BX (type 40) is a no-op marker: differing bytes must NOT be masked.
+    v4bx = CoffRelocRecord(offset=4, type=40, symbol="", format="elf-arm")
+    matched_v4, _, _, valid_v4, _ = smart_reloc_compare(obj_bytes, tgt_bytes, [v4bx], name_to_va)
+    assert matched_v4 is False
+    assert valid_v4 == []
+
+
+def test_build_name_to_va_includes_compiled_cpp_metadata_when_source_ext_is_c(
+    tmp_path: Path,
+) -> None:
+    """Standalone build_name_to_va(cfg) loads .cpp FUNCTION rows from rebrew-functions.toml."""
+    from rebrew.compare.coff_reloc import build_name_to_va
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.functions import update_statuses_batch
+
+    src_dir = tmp_path / "src" / "fw"
+    src_dir.mkdir(parents=True)
+    cpp_file = src_dir / "app.cpp"
+    cpp_file.write_text("/* ADDRESS: FW 0x002795dc */\nvoid receiveThread(void) {}\n")
+
+    update_statuses_batch(
+        tmp_path,
+        [
+            {
+                "module": "FW",
+                "va": 0x002795DC,
+                "new_status": "RELOC",
+                "updated_by": "verify",
+                "fields": {"size": 64},
+                "identity": {
+                    "kind": "FUNCTION",
+                    "name": "receiveThread",
+                    "symbol": "_ZN5ffsdk13receiveThreadEv",
+                    "file": "src/fw/app.cpp",
+                },
+            }
+        ],
+    )
+
+    cfg = ProjectConfig(
+        root=tmp_path,
+        target_name="fw",
+        module="FW",
+        reversed_dir=src_dir,
+        source_ext=".c",
+    )
+    mapping = build_name_to_va(cfg)
+    assert mapping.get("receiveThread") == 0x002795DC
+    assert mapping.get("_ZN5ffsdk13receiveThreadEv") == 0x002795DC

@@ -154,6 +154,17 @@ _RELOC_TABLES: dict[str, dict[int, str]] = {
         2: "rel32",  # R_386_PC32
         4: "rel32",  # R_386_PLT32 (a call, linked statically to the function)
     },
+    # ARM32 ELF (AAELF32): only literal-pool R_ARM_ABS32 is a flat 32-bit
+    # pointer. Encoded instruction relocations (R_ARM_THM_CALL, R_ARM_CALL,
+    # R_ARM_JUMP24, R_ARM_THM_JUMP24, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVT_ABS,
+    # etc.) stay outside the table so smart_reloc_compare masks their slot
+    # instead of feeding split-immediate / branch instruction words into x86
+    # _validate_dir32 (where (actual - addend) can collide with catalog_vas).
+    "elf-arm": {
+        0: "none",  # R_ARM_NONE
+        2: "abs32",  # R_ARM_ABS32
+        40: "none",  # R_ARM_V4BX (interworking marker, no address patch)
+    },
 }
 _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 
@@ -164,6 +175,7 @@ _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 _RELOC_BYTE_ORDER: dict[str, str] = {
     "coff-i386": "little",
     "elf-i386": "little",
+    "elf-arm": "little",
     "elf-mips": "big",
     "elf-mipsel": "little",
     "elf-ppc": "big",
@@ -629,7 +641,7 @@ def build_name_to_va(
                 if isinstance(name, str) and name and type(va) is int
             }
         )
-        from rebrew.function_providers import select_source_bindings
+        from rebrew.function_providers import compiled_source_annotations, select_source_bindings
 
         if annotations is None:
             from rebrew.metadata.bindings import iter_source_bindings
@@ -689,6 +701,18 @@ def build_name_to_va(
                                 {name: getattr(ann, name) for name in _ANNOTATION_FACT_FIELDS}
                                 for ann in rows
                             ]
+            # Include compiled-source rows from rebrew-functions.toml (e.g. .cpp
+            # TUs when cfg.source_ext is ".c", matching scan_reversed_dir in
+            # `rebrew verify` and `rebrew test --all`).
+            seen_vas = {ann.va for ann in annotations if getattr(ann, "va", None) is not None}
+            annotations.extend(
+                compiled_source_annotations(
+                    cfg,
+                    metadata=functions,
+                    include_evidence=False,
+                    skip_vas=seen_vas,
+                )
+            )
         selected, _duplicates = select_source_bindings(cfg, annotations)
         ambiguous_names: set[str] = set()
         for ann in selected:
@@ -940,6 +964,8 @@ def _validate_dir32(
         return not strict  # uncatalogued — agreement only, never a bound proof
     expected = (target_va + addend) & 0xFFFFFFFF
     if actual == expected:
+        return True
+    if reloc_table == "elf-arm" and actual == ((target_va | 1) + addend) & 0xFFFFFFFF:
         return True
     if strict or check_known_bindings:
         return False
@@ -1224,6 +1250,8 @@ def relocation_binding_evidence(
                     if rec.format in {"coff-i386", "omf-i386"}
                     else _RELOC_TABLES["elf-i386"].get(rec.type, "unsupported")
                     if rec.format == "elf-i386"
+                    else _RELOC_TABLES["elf-arm"].get(rec.type, "unsupported")
+                    if rec.format == "elf-arm"
                     else _RELOC_TABLES["elf-ppc"].get(rec.type, "unsupported")
                     if rec.format == "elf-ppc"
                     else "unsupported"
@@ -1276,7 +1304,9 @@ def relocation_binding_evidence(
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
-            own_format = record is not None and (mips or record.format in {"elf-i386", "elf-ppc"})
+            own_format = record is not None and (
+                mips or record.format in {"elf-i386", "elf-arm", "elf-ppc"}
+            )
             fmt = record.format if own_format and record is not None else reloc_table
             rec_struct = _reloc_struct(fmt)
             addend = rec_struct.unpack_from(obj_bytes, offset)[0]
@@ -1818,7 +1848,11 @@ def smart_reloc_compare(
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
-                    own = rec.format if rec.format in {"elf-i386", "omf-i386"} else reloc_table
+                    own = (
+                        rec.format
+                        if rec.format in {"elf-i386", "omf-i386", "elf-arm"}
+                        else reloc_table
+                    )
                     kind = (
                         "abs32"
                         if mips_elf or ppc or rec.format == "omf-inferred"
@@ -1870,6 +1904,11 @@ def smart_reloc_compare(
                 valid = True
                 if map_unusable:
                     valid = False
+                elif reloc_table == "elf-arm":
+                    # Untyped ARM32 dict relocs cannot distinguish R_ARM_ABS32
+                    # from encoded Thumb-2/ARM instructions (MOVW/MOVT/BL);
+                    # mask without x86 DIR32 arithmetic to avoid catalog_vas collisions.
+                    valid = not strict
                 elif name_to_va:
                     valid = _validate_dir32(
                         obj_bytes,

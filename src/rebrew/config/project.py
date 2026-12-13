@@ -398,6 +398,8 @@ class ProjectConfig:
     inventory_file: str = (
         ""  # Function inventory path override (default: reversed_dir/function_structure.json)
     )
+    #: True when multiple targets share ``reversed_dir`` without explicit ``inventory_file`` overrides.
+    shared_reversed_dir: bool = False
 
     # --- Lint configuration ---
     lint_naming_convention: str = "none"  # "snake_case", "camelCase", or "none"
@@ -1526,6 +1528,26 @@ def load_config(
         ),
         binsync_user=as_str(tgt.get("binsync_user"), "", f"targets.{target}.binsync_user"),
         inventory_file=as_str(tgt.get("inventory_file"), "", f"targets.{target}.inventory_file"),
+        shared_reversed_dir=(
+            not as_str(tgt.get("inventory_file"), "", f"targets.{target}.inventory_file")
+            and len(targets_dict) > 1
+            and sum(
+                1
+                for other_name, other_data in targets_dict.items()
+                if isinstance(other_data, dict)
+                and not str(other_data.get("inventory_file") or "").strip()
+                and resolved_path(
+                    required_path(
+                        root,
+                        other_data.get("reversed_dir"),
+                        f"src/{other_name}",
+                        f"[targets.{other_name}].reversed_dir",
+                    )
+                )
+                == resolved_path(reversed_dir)
+            )
+            > 1
+        ),
         all_targets=all_target_names,
         target_modules=set(modules_by_target.values()),
         all_library_modules=all_library_modules,
