@@ -94,7 +94,7 @@ app = typer.Typer(
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SymbolRow:
     """One exported symbol.
 
@@ -143,8 +143,8 @@ def _row_from_rich_line(stripped: str) -> SymbolRow | None:
     while (equals := stripped.find("=", search_from)) >= 0:
         address_text, _, comment = stripped[equals + 1 :].partition(";")
         va = _parse_int_or_none(address_text.strip())
-        if va is not None and va >= 0 and stripped[:equals].strip():
-            return _row_from_comment(stripped[:equals].strip(), va, comment.strip())
+        if va is not None and va >= 0 and (name := stripped[:equals].strip()):
+            return _row_from_comment(name, va, comment.strip())
         search_from = equals + 1
     return None
 
@@ -161,40 +161,46 @@ def parse_symbol_addrs(text: str) -> list[SymbolRow]:
     :mod:`csv` consume the whole record after recognizing an address field.
     """
     rows: list[SymbolRow] = []
+    append = rows.append
     lines = io.StringIO(text, newline="")
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("//"):
             continue
-        first, comma, _ = line.partition(",")
-        if comma and _parse_int_or_none(first.strip().strip('"')) is not None:
-            fields = next(csv.reader(chain((line,), lines)))
-            va = _parse_int_or_none(fields[0].strip()) if len(fields) > 1 else None
-            if va is not None and va >= 0:
-                if len(fields) == 2:
-                    name = fields[1].strip()
-                    if name:
-                        rows.append(SymbolRow(va=va, name=name))
-                    continue
-                if len(fields) >= 4:
-                    kind = fields[2].strip()
-                    size_text = fields[3].strip()
-                    size = _parse_int_or_none(size_text) if size_text else None
-                    if (
-                        kind
-                        and " " not in kind
-                        and (not size_text or (size is not None and size >= 0))
-                    ):
-                        rows.append(SymbolRow(va=va, name=fields[1].strip(), kind=kind, size=size))
+        if "," in line:
+            first, _, _ = line.partition(",")
+            if _parse_int_or_none(first.strip().strip('"')) is not None:
+                fields = (
+                    next(csv.reader(chain((line,), lines)))
+                    if '"' in line
+                    else line.rstrip("\r\n").split(",")
+                )
+                va = _parse_int_or_none(fields[0].strip()) if len(fields) > 1 else None
+                if va is not None and va >= 0:
+                    if len(fields) == 2:
+                        name = fields[1].strip()
+                        if name:
+                            append(SymbolRow(va=va, name=name))
                         continue
-                # Legacy unquoted bare line: the whole remainder is the name,
-                # commas included (``0xVA,f,oo``).
-                name = ",".join(fields[1:]).strip()
-                if name:
-                    rows.append(SymbolRow(va=va, name=name))
-                continue
+                    if len(fields) >= 4:
+                        kind = fields[2].strip()
+                        size_text = fields[3].strip()
+                        size = _parse_int_or_none(size_text) if size_text else None
+                        if (
+                            kind
+                            and " " not in kind
+                            and (not size_text or (size is not None and size >= 0))
+                        ):
+                            append(SymbolRow(va=va, name=fields[1].strip(), kind=kind, size=size))
+                            continue
+                    # Legacy unquoted bare line: the whole remainder is the name,
+                    # commas included (``0xVA,f,oo``).
+                    name = ",".join(fields[1:]).strip()
+                    if name:
+                        append(SymbolRow(va=va, name=name))
+                    continue
         if row := _row_from_rich_line(stripped):
-            rows.append(row)
+            append(row)
     return rows
 
 
@@ -205,13 +211,16 @@ def _row_from_comment(name: str, va: int, comment: str) -> SymbolRow:
     size: int | None = None
     detail = ""
     if body:
-        head, _, tail = body.partition(_DETAIL_SEPARATOR)
-        detail = tail.strip()
+        if _DETAIL_SEPARATOR in body:
+            head, _, tail = body.partition(_DETAIL_SEPARATOR)
+            detail = tail.strip()
+        else:
+            head = body
         for token in head.split():
             if token.startswith(_TYPE_PREFIX):
-                kind = token.removeprefix(_TYPE_PREFIX) or KIND_FUNC
+                kind = token[5:] or KIND_FUNC
             elif token.startswith(_SIZE_PREFIX):
-                parsed = _parse_int_or_none(token.removeprefix(_SIZE_PREFIX))
+                parsed = _parse_int_or_none(token[5:])
                 # A negative extent is not a size; store sizeless rather than
                 # a negative int that would size a downstream declaration.
                 size = parsed if parsed is not None and parsed >= 0 else None
@@ -220,10 +229,26 @@ def _row_from_comment(name: str, va: int, comment: str) -> SymbolRow:
 
 def _parse_int_or_none(text: str) -> int | None:
     """Parse a ``0x``-prefixed or decimal integer, or ``None``."""
+    if not text:
+        return None
+    if text.isascii() and "_" not in text:
+        if text[0] == "0" and len(text) > 2 and text[1] in "xX":
+            try:
+                return int(text, 16)
+            except ValueError:
+                return None
+        if text.isdigit():
+            return int(text)
     try:
         return parse_int_literal(text)
     except ValueError:
         return None
+
+
+def _csv_escape_row(cells: list[str]) -> str:
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerow(cells)
+    return buf.getvalue()
 
 
 def format_csv(rows: list[SymbolRow], references: dict[int, list[str]]) -> str:
@@ -233,20 +258,47 @@ def format_csv(rows: list[SymbolRow], references: dict[int, list[str]]) -> str:
     strings from an untrusted binary, and a ``=...`` name opened in a
     spreadsheet would execute as a formula (DDE / ``HYPERLINK`` exfiltration).
     """
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(_DUMP_HEADER)
+    out = [",".join(_DUMP_HEADER) + "\n"]
+    append = out.append
+    refs_get = references.get if references else None
     for row in rows:
-        writer.writerow(
-            [
-                csv_safe_cell("" if row.va is None else f"0x{row.va:08X}"),
-                csv_safe_cell(row.name),
-                csv_safe_cell(row.kind),
-                csv_safe_cell("" if row.size is None else f"0x{row.size:X}"),
-                csv_safe_cell("|".join(references.get(row.va, ())) if row.va is not None else ""),
-            ]
-        )
-    return buffer.getvalue()
+        va_s = "" if row.va is None else f"0x{row.va:08X}"
+        size_s = "" if row.size is None else f"0x{row.size:X}"
+        name = row.name
+        kind = row.kind
+        ref_list = refs_get(row.va) if (refs_get is not None and row.va is not None) else None
+        ref_s = "|".join(ref_list) if ref_list else ""
+        if (
+            name.isascii()
+            and name.isidentifier()
+            and kind.isascii()
+            and kind.isidentifier()
+            and (
+                not ref_s
+                or (
+                    ref_s.isascii()
+                    and (ref_s[0].isalnum() or ref_s[0] == "_")
+                    and "," not in ref_s
+                    and '"' not in ref_s
+                    and "\n" not in ref_s
+                    and "\r" not in ref_s
+                )
+            )
+        ):
+            append(f"{va_s},{name},{kind},{size_s},{ref_s}\n")
+        else:
+            append(
+                _csv_escape_row(
+                    [
+                        va_s,
+                        csv_safe_cell(name),
+                        csv_safe_cell(kind),
+                        size_s,
+                        csv_safe_cell(ref_s),
+                    ]
+                )
+            )
+    return "".join(out)
 
 
 def format_bare_csv(rows: list[SymbolRow]) -> str:
@@ -257,12 +309,18 @@ def format_bare_csv(rows: list[SymbolRow]) -> str:
     :func:`csv_safe_cell` so a leading ``=``/``+``/``-``/``@`` name stays
     inert text when the file is opened in a spreadsheet.
     """
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
+    out: list[str] = []
+    append = out.append
     for row in rows:
-        if row.va is not None:
-            writer.writerow([f"0x{row.va:08X}", csv_safe_cell(row.name)])
-    return buffer.getvalue()
+        va = row.va
+        if va is None:
+            continue
+        name = row.name
+        if name.isascii() and name.isidentifier():
+            append(f"0x{va:08X},{name}\n")
+        else:
+            append(_csv_escape_row([f"0x{va:08X}", csv_safe_cell(name)]))
+    return "".join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -381,9 +439,15 @@ def build_references(rows: list[SymbolRow], binary: Path) -> dict[int, list[str]
     info = load_binary(binary)
     resolve = _site_resolver(rows)
     refs: dict[int, set[str]] = {}
+    refs_get = refs.get
     for xref in scan_references(info):
-        if xref.to_va in targets:
-            refs.setdefault(xref.to_va, set()).add(resolve(xref.from_va))
+        to_va = xref.to_va
+        if to_va in targets:
+            bucket = refs_get(to_va)
+            if bucket is None:
+                refs[to_va] = {resolve(xref.from_va)}
+            else:
+                bucket.add(resolve(xref.from_va))
     return {va: sorted(names) for va, names in refs.items()}
 
 

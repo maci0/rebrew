@@ -18,13 +18,13 @@ Provides ``rebrew match-lib`` for bulk library identification and verification:
 
 from __future__ import annotations
 
-import itertools
 import re
-import shlex
-import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Any
+lazy import itertools
+lazy import shlex
+lazy import tempfile
 
 import typer
 
@@ -268,7 +268,7 @@ def list_obj_defined_functions(obj_path: Path) -> list[str]:
 def _build_fast_byte_reader(binary_path: Path) -> Any:
     """Build a fast in-memory VA->bytes slicer for *binary_path*, falling back to ``extract_raw_bytes``."""
     info = load_binary(binary_path)
-    raw = binary_path.read_bytes()
+    raw = info.data
     sections = []
     for sec in info.sections.values():
         if sec.raw_size > 0:
@@ -319,7 +319,9 @@ def load_target_functions(cfg: ProjectConfig) -> list[TargetFunction]:
             by_va[va] = (size, name)
 
     # 3. Enrich / populate from ELF symtab when unstripped.
-    if bin_path.read_bytes()[:4] == b"\x7fELF":
+    with bin_path.open("rb") as f:
+        is_elf = f.read(4) == b"\x7fELF"
+    if is_elf:
         elf = lief.ELF.parse(str(bin_path))
         if elf is not None:
             is_arm = elf.header.machine_type == lief.ELF.ARCH.ARM
@@ -380,6 +382,8 @@ def _compare_bytes_against_target(
     typed_records: list[Any],
     tf: TargetFunction,
     name_to_va: dict[str, int],
+    *,
+    sorted_offsets: list[int] | None = None,
 ) -> tuple[str | None, int]:
     """Compare *obj_bytes* against *tf*; return ``('EXACT'|'RELOC'|None, reloc_count)``."""
     if len(obj_bytes) != len(tf.raw_bytes) or not obj_bytes:
@@ -405,7 +409,11 @@ def _compare_bytes_against_target(
         if matched and not invalid:
             return "RELOC", len(valid)
 
-    offsets = sorted(reloc_offsets.keys()) if reloc_offsets else [r.offset for r in typed_records]
+    offsets = (
+        sorted_offsets
+        if sorted_offsets is not None
+        else (sorted(reloc_offsets.keys()) if reloc_offsets else [r.offset for r in typed_records])
+    )
     matched, _mc, _tot, valid, invalid = smart_reloc_compare(
         obj_bytes,
         tf.raw_bytes,
@@ -451,12 +459,23 @@ def match_object_files(
             if not obj_bytes:
                 continue
 
+            sorted_offsets = (
+                sorted(reloc_offsets.keys())
+                if reloc_offsets
+                else ([r.offset for r in typed_records] if typed_records else [])
+            )
+
             # 1. Prefer exact symbol-name match (unstripped targets).
             name_candidates = by_name.get(sym) or by_name.get(sym.lstrip("_")) or []
             hit: LibraryMatch | None = None
             for tf in name_candidates:
                 status, rcount = _compare_bytes_against_target(
-                    obj_bytes, reloc_offsets, typed_records, tf, name_to_va
+                    obj_bytes,
+                    reloc_offsets,
+                    typed_records,
+                    tf,
+                    name_to_va,
+                    sorted_offsets=sorted_offsets,
                 )
                 if status is not None:
                     hit = LibraryMatch(
@@ -484,10 +503,18 @@ def match_object_files(
                 byte_hits: list[tuple[TargetFunction, str, int]] = []
                 for tf in size_candidates:
                     status, rcount = _compare_bytes_against_target(
-                        obj_bytes, reloc_offsets, typed_records, tf, name_to_va
+                        obj_bytes,
+                        reloc_offsets,
+                        typed_records,
+                        tf,
+                        name_to_va,
+                        sorted_offsets=sorted_offsets,
                     )
                     if status is not None:
                         byte_hits.append((tf, status, rcount))
+                        if len(byte_hits) > 1:
+                            # Ambiguous: only a unique byte match is accepted.
+                            break
                 if len(byte_hits) == 1:
                     tf, status, rcount = byte_hits[0]
                     hit = LibraryMatch(

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 lazy import bisect
 lazy import collections
+lazy import struct
 lazy from itertools import accumulate
 lazy from pathlib import Path
 lazy from typing import Any
@@ -46,6 +47,7 @@ from rebrew.cli import (
 lazy from rebrew.data.scan import SectionClassifier
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_dict
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.formats.relocations import PE_RELOCATION_WIDTHS
 lazy from rebrew.utils import try_parse_int, va_hex
 
 _DEFAULT_LIMIT = 50
@@ -73,6 +75,8 @@ app = typer.Typer(
 class NameIndex:
     """Sorted ``(va, size, name)`` rows answering "which name covers this VA"."""
 
+    __slots__ = ("_max_ends", "_starts", "rows")
+
     def __init__(self, rows: list[tuple[int, int, str]]) -> None:
         self.rows = sorted(rows)
         self._starts = [va for va, _, _ in self.rows]
@@ -89,9 +93,11 @@ class NameIndex:
     def covering(self, va: int) -> str | None:
         """The latest-starting row whose extent covers *va*."""
         i = bisect.bisect_right(self._starts, va) - 1
-        while i >= 0 and self._max_ends[i] > va:
-            start, size, name = self.rows[i]
-            if va < start + max(size, 1):
+        max_ends = self._max_ends
+        rows = self.rows
+        while i >= 0 and max_ends[i] > va:
+            start, size, name = rows[i]
+            if va < start + (max(1, size)):
                 return name if va == start else f"{name}+{va - start:#x}"
             i -= 1
         return None
@@ -121,12 +127,56 @@ def data_row_index(cfg: Any) -> NameIndex:
 # ---------------------------------------------------------------------------
 
 
+def _make_operand_reader(info: BinaryInfo) -> Any:
+    """Fast VA->pointer reader over *info*'s raw sections, falling back to ``extract_bytes_at_va``."""
+    data = info.data
+    data_len = len(data)
+    sections = sorted(
+        (sec.va, sec.va + sec.raw_size, sec.file_offset)
+        for sec in info.sections.values()
+        if sec.raw_size > 0 and sec.file_offset >= 0 and sec.file_offset + sec.raw_size <= data_len
+    )
+    widths_get = PE_RELOCATION_WIDTHS.get
+    unpack4 = struct.Struct("<I").unpack_from
+    unpack8 = struct.Struct("<Q").unpack_from
+    last_lo = 0
+    last_hi = 0
+    last_delta = 0
+
+    def _read(site: int, kind: str) -> int | None:
+        nonlocal last_lo, last_hi, last_delta
+        width = widths_get(kind)
+        if width is None:
+            return None
+        end = site + width
+        if last_lo <= site and end <= last_hi:
+            off = site + last_delta
+            if width == 4:
+                return int(unpack4(data, off)[0])
+            if width == 8:
+                return int(unpack8(data, off)[0])
+            return int.from_bytes(data[off : off + width], "little")
+        for lo, hi, file_off in sections:
+            if lo <= site and end <= hi:
+                last_lo = lo
+                last_hi = hi
+                last_delta = file_off - lo
+                off = site + last_delta
+                if width == 4:
+                    return int(unpack4(data, off)[0])
+                if width == 8:
+                    return int(unpack8(data, off)[0])
+                return int.from_bytes(data[off : off + width], "little")
+        raw = extract_bytes_at_va(info, site, width, trim_padding=False)
+        if raw is None or len(raw) != width:
+            return None
+        return int.from_bytes(raw, "little")
+
+    return _read
+
+
 def operand(info: BinaryInfo, site: int, kind: str) -> int | None:
     """The pointer a HIGHLOW/DIR64 site holds; None for other types or unread bytes."""
-    from rebrew.formats.relocations import (
-        PE_RELOCATION_WIDTHS,  # lazy: rebrew.formats.relocations imports lief
-    )
-
     width = PE_RELOCATION_WIDTHS.get(kind)
     if width is None:
         return None
@@ -146,19 +196,24 @@ def describe_sites(
     """One row per selected site of *info*: where it is and what its operand targets."""
     # Built once: the section ranges are not rebuilt and re-sorted per probe.
     classify = SectionClassifier(section_dict(info))
+    read_operand = _make_operand_reader(info)
+    sym_nearest = symbols.nearest
+    data_covering = data_rows.covering
     rows: list[dict[str, Any]] = []
+    append = rows.append
     for site in selected:
-        target = operand(info, site, sites[site])
-        rows.append(
+        kind = sites[site]
+        target = read_operand(site, kind)
+        append(
             {
                 "site": va_hex(site),
-                "type": sites[site],
+                "type": kind,
                 "section": classify(site) or None,
-                "symbol": symbols.nearest(site),
+                "symbol": sym_nearest(site),
                 "target": None if target is None else va_hex(target),
                 "target_section": (None if target is None else classify(target) or None),
-                "target_symbol": None if target is None else symbols.nearest(target),
-                "target_data": None if target is None else data_rows.covering(target),
+                "target_symbol": None if target is None else sym_nearest(target),
+                "target_data": None if target is None else data_covering(target),
             }
         )
     return rows
@@ -182,11 +237,15 @@ def pair_operands(
 ) -> list[dict[str, Any]]:
     """Reference vs built operands at shared sites whose reference target is in [start, end)."""
     pairs: collections.Counter[tuple[int, int | None]] = collections.Counter()
-    for site in sorted(ref_sites.keys() & built_sites.keys()):
-        ref_target = operand(reference, site, ref_sites[site])
+    read_ref = _make_operand_reader(reference)
+    read_built = _make_operand_reader(built)
+    # Iterate shared sites in order (Counter aggregation is order-independent,
+    # and we sort the distinct pairs below).
+    for site in ref_sites.keys() & built_sites.keys():
+        ref_target = read_ref(site, ref_sites[site])
         if ref_target is None or not start <= ref_target < end:
             continue
-        pairs[ref_target, operand(built, site, built_sites[site])] += 1
+        pairs[ref_target, read_built(site, built_sites[site])] += 1
     return [
         {
             "reference": va_hex(ref_target),

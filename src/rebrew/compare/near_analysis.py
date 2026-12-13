@@ -121,17 +121,19 @@ def classify_pair(target: Insn, compiled: Insn) -> str:
     # be checked before the same-mnemonic branch: ja/jb differ by mnemonic.
     # Capstone mnemonics carry no space, so the mnemonic pair alone decides
     # (``jump_swap_ok`` keeps the text form for direct callers/tests).
-    if (
-        target.op_str == compiled.op_str
-        and (
-            target.mnemonic.lower(),
-            compiled.mnemonic.lower(),
+    t_mnem = target.mnemonic
+    c_mnem = compiled.mnemonic
+    same_ops = target.op_str == compiled.op_str
+    if same_ops and (
+        (t_mnem, c_mnem) in ALLOWED_JUMP_SWAPS
+        or (
+            not (t_mnem.islower() and c_mnem.islower())
+            and (t_mnem.lower(), c_mnem.lower()) in ALLOWED_JUMP_SWAPS
         )
-        in ALLOWED_JUMP_SWAPS
     ):
         return "equivalent"
-    if target.mnemonic == compiled.mnemonic:
-        if target.op_str == compiled.op_str:
+    if t_mnem == c_mnem:
+        if same_ops:
             # Identical disassembly, different bytes → the same instruction
             # re-encoded with a different opcode form (mov reg,reg as 89 /r
             # vs 8b /r, add reg,reg as 01 /r vs 03 /r).  Not register churn —
@@ -140,7 +142,7 @@ def classify_pair(target: Insn, compiled: Insn) -> str:
         if normalized_operands(target) == normalized_operands(compiled):
             return "register"
         return "structural"
-    if compiled.mnemonic in _EQUIV_FAMILIES.get(target.mnemonic, (target.mnemonic,)):
+    if c_mnem in _EQUIV_FAMILIES.get(t_mnem, (t_mnem,)):
         return "equivalent"
     return "structural"
 
@@ -181,15 +183,25 @@ def _auto_pins(target_insns: list[Insn], compiled_insns: list[Insn]) -> list[tup
     """Anchor pairs for the pinned diff: byte-identical instructions whose
     raw encoding is unique on BOTH sides — reliable landmarks a register or
     encoding churn elsewhere cannot have produced."""
-    from collections import Counter
-
-    t_counts = Counter(i.raw for i in target_insns)
-    c_counts = Counter(i.raw for i in compiled_insns)
-    unique = {raw for raw, n in t_counts.items() if n == 1} & {
-        raw for raw, n in c_counts.items() if n == 1
-    }
-    t_idx = {i.raw: n for n, i in enumerate(target_insns) if i.raw in unique}
-    pins = [(t_idx[c.raw], n) for n, c in enumerate(compiled_insns) if c.raw in unique]
+    t_pos: dict[bytes, int] = {}
+    for idx, insn in enumerate(target_insns):
+        raw = insn.raw
+        if raw in t_pos:
+            t_pos[raw] = -1
+        else:
+            t_pos[raw] = idx
+    c_pos: dict[bytes, int] = {}
+    t_get = t_pos.get
+    for idx, insn in enumerate(compiled_insns):
+        raw = insn.raw
+        t_idx = t_get(raw, -1)
+        if t_idx < 0:
+            continue
+        if raw in c_pos:
+            c_pos[raw] = -1
+        else:
+            c_pos[raw] = idx
+    pins = [(t_pos[raw], c_idx) for raw, c_idx in c_pos.items() if c_idx >= 0]
     return _monotonic_pins(pins)
 
 
@@ -255,15 +267,27 @@ def align_and_classify(
                     mismatch_sites["compiled"] = compiled.va
 
     has_relocs = bool(reloc_offsets)
-    sorted_reloc_offsets = sorted(reloc_offsets)
+    sorted_reloc_offsets = sorted(reloc_offsets) if has_relocs else []
+    n_relocs = len(sorted_reloc_offsets)
+    bisect_left = bisect.bisect_left
     for op in matcher.get_opcodes():
         a0, a1, b0, b1 = op.a_start, op.a_end, op.b_start, op.b_end
-        comp_span = compiled_insns[a0:a1]
-        tgt_span = target_insns[b0:b1]
-        if len(tgt_span) == len(comp_span) and tgt_span:
-            for t, c in zip(tgt_span, comp_span, strict=True):
-                if has_relocs and _insn_reloc_bytes(c, base, sorted_reloc_offsets):
+        c_len = a1 - a0
+        t_len = b1 - b0
+        if t_len == c_len and t_len:
+            for step in range(t_len):
+                t = target_insns[b0 + step]
+                c = compiled_insns[a0 + step]
+                if has_relocs:
+                    off = c.va - base
+                    r_idx = bisect_left(sorted_reloc_offsets, off)
+                    is_reloc = r_idx < n_relocs and sorted_reloc_offsets[r_idx] < off + c.size
+                else:
+                    is_reloc = False
+                if is_reloc:
                     byte_counts["reloc"] += t.size
+                elif t.raw == c.raw:
+                    byte_counts["match"] += t.size
                 else:
                     cat = classify_pair(t, c)
                     byte_counts[cat] += t.size
@@ -275,15 +299,14 @@ def align_and_classify(
                     # accumulator load). Keep byte counts intact, but report the
                     # decoded operand difference as the decisive mismatch.
                     _note("register", t, c)
-        elif tgt_span or comp_span:
+        elif t_len or c_len:
             # Insertion/deletion: the longer side's extra bytes are structural.
-            if len(tgt_span) > len(comp_span):
-                extra = tgt_span
-                _note("structural", extra[0], None)
+            if t_len > c_len:
+                _note("structural", target_insns[b0], None)
+                byte_counts["structural"] += sum(target_insns[i].size for i in range(b0, b1))
             else:
-                extra = comp_span
-                _note("structural", None, extra[0])
-            byte_counts["structural"] += sum(i.size for i in extra)
+                _note("structural", None, compiled_insns[a0])
+                byte_counts["structural"] += sum(compiled_insns[i].size for i in range(a0, a1))
 
     return byte_counts, first_mismatch
 

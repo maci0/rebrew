@@ -865,10 +865,10 @@ def apply_coff_relocations(
     :raises NotImplementedError: Unsupported relocation type.
     """
     buf = bytearray(text)
-    # One HI16→LO16 index for the whole apply: each HI16 otherwise rescans the
-    # tail of *relocs* (O(n²) on MIPS objects with many paired halfwords).
+    # One HI16→LO16 index for the whole apply: built lazily on the first MIPS
+    # record so x86/ARM/PPC objects skip the backward scan and list allocation.
     buf_len = len(buf)
-    mips_lo16_after = _mips_lo16_after(relocs, buf_len)
+    mips_lo16_after: list[int | None] | None = None
     for idx, r in enumerate(relocs):
         # A record of another format decodes by its own table, if it has one.
         coff_i386 = r.format == "coff-i386"
@@ -914,6 +914,8 @@ def apply_coff_relocations(
             pc = section_va + r.offset + _rel32_pc_bias(rec_table)
             value = (target_va + addend - pc) & 0xFFFFFFFF
         elif mips_linked:
+            if mips_lo16_after is None:
+                mips_lo16_after = _mips_lo16_after(relocs, buf_len)
             value = _mips_linked_word(
                 relocs, idx, buf, rec_struct, target_va, lo16_after=mips_lo16_after
             )
@@ -954,16 +956,21 @@ def resolve_exact_then_stripped(name_to_va: dict[str, int], sym_name: str) -> in
     ``rebrew build round-trip`` agree on the same VA when both spellings
     exist in the catalog.
     """
-    if sym_name in name_to_va:
-        return name_to_va[sym_name]
+    va = name_to_va.get(sym_name)
+    if va is not None:
+        return va
+    if not sym_name or (sym_name[0] != "_" and "@" not in sym_name):
+        return None
     c_name = c_name_from_symbol(sym_name)
-    if c_name and c_name != sym_name and c_name in name_to_va:
-        return name_to_va[c_name]
+    if c_name and c_name != sym_name:
+        va = name_to_va.get(c_name)
+        if va is not None:
+            return va
     # Guard against empty/bare-underscore queries — lstrip("_") on "__" yields ""
     # which may collide with a data label named "" or cause confusion in the caller.
     stripped = sym_name.lstrip("_")
-    if stripped and stripped != sym_name and stripped in name_to_va:
-        return name_to_va[stripped]
+    if stripped and stripped != sym_name:
+        return name_to_va.get(stripped)
     return None
 
 
@@ -1077,6 +1084,9 @@ def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     global catalog_va_set_memo
     if not name_to_va:
         return frozenset()
+    memo = catalog_va_set_memo
+    if memo is not None and memo[0] is name_to_va:
+        return memo[1]
     # Build under the lock: workers share ``name_to_va``, so an unlocked
     # ``set(values())`` could iterate a map being published or race the cache.
     with _CATALOG_VA_SET_LOCK:
@@ -1312,13 +1322,6 @@ def relocation_binding_evidence(
     obj_len = len(obj_bytes)
     target_len = len(target_bytes)
     mips_lo16_after: list[int | None] | None = None
-    if (
-        coff_relocs is not None
-        and not isinstance(coff_relocs, dict)
-        and bool(coff_relocs)
-        and isinstance(coff_relocs[0], CoffRelocRecord)
-    ):
-        mips_lo16_after = _mips_lo16_after(cast("Sequence[CoffRelocRecord]", coff_relocs), obj_len)
     for idx, (offset, kind, symbol, record) in enumerate(records):
         if record is not None and record.format == "omf-inferred":
             evidence.append(
@@ -1388,6 +1391,10 @@ def relocation_binding_evidence(
                         section_va + offset,
                     )
                 if kind in _MIPS_LINKED_KIND_NAMES:
+                    if mips_lo16_after is None:
+                        mips_lo16_after = _mips_lo16_after(
+                            cast("Sequence[CoffRelocRecord]", coff_relocs), obj_len
+                        )
                     expected = _mips_linked_word(
                         cast("Sequence[CoffRelocRecord]", coff_relocs),
                         idx,
@@ -1716,15 +1723,14 @@ def smart_reloc_compare(
         (matched, match_count, total_bytes, valid_relocs, invalid_relocs)
 
     """
-    # One probe for every lane this compare reaches, held in a local:
-    # ``numpy_module`` takes its lock on every call (the free-threading
-    # publish barrier), so per-function dispatch re-took it per compare
-    # even though the result is process-fixed once probed.
-    np = numpy_module()
+    # Defer ``numpy_module()`` until a lane actually needs it: exact matches
+    # and masked-equal functions <= 4096 bytes never touch NumPy, so skipping
+    # the lock-guarded probe on entry saves a lock acquire per compare.
+    np: Any = _NP_UNPROBED
     is_seq = isinstance(coff_relocs, (list, tuple))
     is_typed_seq = is_seq and bool(coff_relocs) and isinstance(coff_relocs[0], CoffRelocRecord)
     if is_typed_seq and any(
-        isinstance(rec, CoffRelocRecord) and rec.format == "elf-xtensa" for rec in coff_relocs
+        type(rec) is CoffRelocRecord and rec.format == "elf-xtensa" for rec in coff_relocs
     ):
         records = cast("list[CoffRelocRecord]", coff_relocs)
         # Empty buffers: refuse like the main path below, before any
@@ -1767,6 +1773,7 @@ def smart_reloc_compare(
 
     valid_relocs: list[int] = []
     invalid_relocs: list[int] = []
+    width_by_offset: dict[int, int] = {}
     branch_conflict = False
     is_dict = isinstance(coff_relocs, dict)
 
@@ -1787,10 +1794,59 @@ def smart_reloc_compare(
         if is_typed_seq:
             typed_relocs = cast("Sequence[CoffRelocRecord]", coff_relocs)
             table = _RELOC_TABLES.get(reloc_table, _RELOC_TABLES["coff-i386"])
-            # Index against the full object buffer: HI16 pairing reads addends
-            # from obj_bytes, not the truncated compare window.
-            mips_lo16_after = _mips_lo16_after(typed_relocs, len(obj_bytes))
+            # Index lazily on the first MIPS record against the full object
+            # buffer: HI16 pairing reads addends from obj_bytes, not the
+            # truncated compare window.
+            mips_lo16_after: list[int | None] | None = None
+            slot_limit_4 = min_len - 4
             for idx, rec in enumerate(typed_relocs):
+                if rec.width:
+                    width_by_offset[rec.offset] = rec.width
+                if rec.format == "coff-i386":
+                    r = rec.offset
+                    if not 0 <= r <= slot_limit_4:
+                        if strict:
+                            invalid_relocs.append(r)
+                        continue
+                    if map_unusable:
+                        valid = False
+                    elif name_to_va:
+                        kind = table.get(rec.type)
+                        if kind == "none":
+                            continue
+                        if kind == "abs32":
+                            valid = _validate_dir32(
+                                obj_bytes,
+                                target_bytes,
+                                r,
+                                rec.symbol,
+                                name_to_va,
+                                catalog_vas,
+                                iat_region,
+                                reloc_table,
+                                strict=strict,
+                                check_known_bindings=check_known_bindings,
+                            )
+                        elif kind == "rel32" and section_va is not None:
+                            valid = _validate_rel32(
+                                obj_bytes,
+                                target_bytes,
+                                r,
+                                rec.symbol,
+                                name_to_va,
+                                section_va,
+                                reloc_table,
+                                strict=strict,
+                            )
+                        else:
+                            valid = not strict
+                    else:
+                        valid = True
+                    if valid:
+                        valid_relocs.append(r)
+                    else:
+                        invalid_relocs.append(r)
+                    continue
                 ppc = rec.format in _PPC_FORMATS
                 if ppc and _ppc_no_patch(rec):
                     continue
@@ -1807,6 +1863,8 @@ def smart_reloc_compare(
                 valid = True
                 mips_elf = rec.format in _MIPS_ELF_FORMATS
                 if mips_elf and rec.type in _MIPS_LINKED_KINDS:
+                    if mips_lo16_after is None:
+                        mips_lo16_after = _mips_lo16_after(typed_relocs, len(obj_bytes))
                     rec_struct = _reloc_struct(rec.format)
                     original = rec_struct.unpack_from(obj_bytes, r)[0]
                     actual = rec_struct.unpack_from(target_bytes, r)[0]
@@ -2005,8 +2063,9 @@ def smart_reloc_compare(
         valid_relocs.extend(_infer_aligned_zero_slots(obj_bytes, target_bytes, min_len, np))
 
     # Ambiguous claims cannot inherit the tolerant policy for unknown names.
+    # Only scan when the catalog actually holds an AMBIGUOUS_VA sentinel.
     ambiguous_offsets: set[int] = set()
-    if name_to_va and (is_dict or is_typed_seq):
+    if name_to_va and AMBIGUOUS_VA in catalog_vas and (is_dict or is_typed_seq):
         if is_dict:
             dict_relocs = cast("dict[int, str]", coff_relocs)
             ambiguous_offsets = {
@@ -2028,16 +2087,6 @@ def smart_reloc_compare(
     if ambiguous_offsets:
         valid_relocs = [offset for offset in valid_relocs if offset not in ambiguous_offsets]
         invalid_relocs = sorted(set(invalid_relocs) | ambiguous_offsets)
-
-    width_by_offset: dict[int, int] = (
-        {
-            rec.offset: rec.width
-            for rec in cast("Sequence[CoffRelocRecord]", coff_relocs)
-            if isinstance(rec, CoffRelocRecord) and rec.width
-        }
-        if is_typed_seq
-        else {}
-    )
 
     # Fast zero-NumPy paths for exact matches and masked-equal functions (the
     # overwhelming majority of verify/test comparisons).

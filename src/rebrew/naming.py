@@ -412,11 +412,12 @@ def load_data(
 
     from rebrew.metadata.bindings import DATA_KINDS
     from rebrew.metadata.functions import as_metadata_int
-    from rebrew.workspace.status import stored_status_str
+    from rebrew.workspace.status import KNOWN_STATUSES, stored_status_str
+
+    fast_statuses = KNOWN_STATUSES
 
     def _row_from_raw(filename: str, module: str, entry: dict[str, Any]) -> dict[str, str]:
-        get = entry.get
-        raw_size = get("size")
+        raw_size = entry.get("size")
         if type(raw_size) is int:
             size_str = str(raw_size)
         elif raw_size is None:
@@ -426,12 +427,18 @@ def load_data(
                 size_str = str(as_metadata_int(raw_size))
             except ValueError, TypeError:
                 size_str = "0"
-        status_str = stored_status_str(get("status"))
-        kind = get("kind", "FUNCTION")
+        raw_status = entry.get("status")
+        if raw_status is None:
+            status_str = ""
+        elif type(raw_status) is str and raw_status in fast_statuses:
+            status_str = raw_status
+        else:
+            status_str = stored_status_str(raw_status)
+        kind = entry.get("kind", "FUNCTION")
         kind_str = kind if type(kind) is str else str(kind)
-        blocker = get("blocker", "")
+        blocker = entry.get("blocker", "")
         blocker_str = blocker if type(blocker) is str else str(blocker)
-        raw_delta = get("blocker_delta")
+        raw_delta = entry.get("blocker_delta")
         if raw_delta is None:
             delta_str = ""
         elif type(raw_delta) is int:
@@ -441,9 +448,9 @@ def load_data(
                 delta_str = str(as_metadata_int(raw_delta))
             except ValueError, TypeError:
                 delta_str = ""
-        symbol = get("symbol", "")
+        symbol = entry.get("symbol", "")
         symbol_str = symbol if type(symbol) is str else str(symbol)
-        source = get("source", "")
+        source = entry.get("source", "")
         source_str = source if type(source) is str else str(source)
         return {
             "filename": filename,
@@ -473,6 +480,8 @@ def load_data(
     own_modules = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
     if module_name:
         own_modules.add(preset_module_key(module_name))
+    mod_keys: dict[str, str] = {"": "", module_name: target_key}
+    mod_keys_get = mod_keys.get
     indexed_files: set[str] = set()
     indexed_lib_files: set[str] = set()
     file_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
@@ -483,23 +492,19 @@ def load_data(
     lib_index_get = lib_file_index.get
     nfc_norm = unicodedata.normalize
 
-    def _bucket(
-        index: dict[str, list[tuple[str, int, dict[str, Any]]]], norm: str, row: Any
-    ) -> None:
-        bucket = index.get(norm)
-        if bucket is None:
-            index[norm] = [row]
-        else:
-            bucket.append(row)
-
     sourceless_libs: list[tuple[str, int, dict[str, Any]]] = []
+    has_any_similarity = False
     if same_roots:
         for (module, va), entry in metadata.items():
-            eget = entry.get
-            raw_file = eget("file")
+            if not has_any_similarity and "similarity" in entry:
+                has_any_similarity = True
+            raw_file = entry.get("file")
             if not raw_file or type(raw_file) is not str:
-                if eget("kind") == "LIBRARY" and va >= floor:
-                    mkey = preset_module_key(module) if module else ""
+                if entry.get("kind") == "LIBRARY" and va >= floor:
+                    mkey = mod_keys_get(module)
+                    if mkey is None:
+                        mkey = preset_module_key(module) if module else ""
+                        mod_keys[module] = mkey
                     if not module_name or mkey in own_modules:
                         sourceless_libs.append((module, va, entry))
                 continue
@@ -507,43 +512,79 @@ def load_data(
             if not norm.isascii():
                 norm = nfc_norm("NFC", norm)
             indexed_add(norm)
-            if eget("kind") == "LIBRARY":
-                mkey = preset_module_key(module) if module else ""
+            if entry.get("kind") == "LIBRARY":
+                mkey = mod_keys_get(module)
+                if mkey is None:
+                    mkey = preset_module_key(module) if module else ""
+                    mod_keys[module] = mkey
                 if not module_name or mkey in own_modules:
-                    _bucket(lib_file_index, norm, (module, va, entry))
+                    lb = lib_index_get(norm)
+                    if lb is None:
+                        lib_file_index[norm] = [(module, va, entry)]
+                    else:
+                        lb.append((module, va, entry))
             if not target_key or not module or module == module_name:
-                _bucket(file_index, norm, (module, va, entry))
+                fb = file_index_get(norm)
+                if fb is None:
+                    file_index[norm] = [(module, va, entry)]
+                else:
+                    fb.append((module, va, entry))
             else:
-                mkey = preset_module_key(module)
+                mkey = mod_keys_get(module)
+                if mkey is None:
+                    mkey = preset_module_key(module)
+                    mod_keys[module] = mkey
                 if mkey == target_key:
-                    _bucket(file_index, norm, (module, va, entry))
+                    fb = file_index_get(norm)
+                    if fb is None:
+                        file_index[norm] = [(module, va, entry)]
+                    else:
+                        fb.append((module, va, entry))
     else:
         for (module, va), entry in metadata.items():
+            if not has_any_similarity and "similarity" in entry:
+                has_any_similarity = True
             raw_file = entry.get("file")
             if not raw_file or type(raw_file) is not str:
                 if entry.get("kind") == "LIBRARY" and va >= floor:
-                    mkey = preset_module_key(module) if module else ""
+                    mkey = mod_keys_get(module)
+                    if mkey is None:
+                        mkey = preset_module_key(module) if module else ""
+                        mod_keys[module] = mkey
                     if not module_name or mkey in own_modules:
                         sourceless_libs.append((module, va, entry))
                 continue
             norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
             if not norm.isascii():
                 norm = nfc_norm("NFC", norm)
-            is_lib = entry.get("kind") == "LIBRARY"
-            if is_lib:
+            if entry.get("kind") == "LIBRARY":
                 indexed_lib_add(norm)
-                mkey = preset_module_key(module) if module else ""
+                mkey = mod_keys_get(module)
+                if mkey is None:
+                    mkey = preset_module_key(module) if module else ""
+                    mod_keys[module] = mkey
                 if not module_name or mkey in own_modules:
-                    _bucket(lib_file_index, norm, (module, va, entry))
+                    lb = lib_index_get(norm)
+                    if lb is None:
+                        lib_file_index[norm] = [(module, va, entry)]
+                    else:
+                        lb.append((module, va, entry))
             else:
                 indexed_add(norm)
-                if (
-                    not target_key
-                    or not module
-                    or module == module_name
-                    or preset_module_key(module) == target_key
-                ):
-                    _bucket(file_index, norm, (module, va, entry))
+                if not target_key or not module or module == module_name:
+                    match_mod = True
+                else:
+                    mkey = mod_keys_get(module)
+                    if mkey is None:
+                        mkey = preset_module_key(module)
+                        mod_keys[module] = mkey
+                    match_mod = mkey == target_key
+                if match_mod:
+                    fb = file_index_get(norm)
+                    if fb is None:
+                        file_index[norm] = [(module, va, entry)]
+                    else:
+                        fb.append((module, va, entry))
 
     if source_bindings is not None:
         for cfile, entries in source_bindings:
@@ -750,23 +791,25 @@ def load_data(
         if va not in existing:
             existing[va] = _row_from_raw("", module, entry)
 
-    check_similarity = None
-    for va, values in existing.items():
-        row = metadata.get((values["module"], va))
-        if (
-            row is None
-            or row.get("similarity") is None
-            or not isinstance(row.get("verification"), dict)
-            or not row.get("file")
-        ):
-            continue
-        if check_similarity is None:
-            from rebrew.verify.hash import similarity_checker
+    if has_any_similarity:
+        check_similarity = None
+        meta_get = metadata.get
+        for va, values in existing.items():
+            row = meta_get((values["module"], va))
+            if (
+                row is None
+                or row.get("similarity") is None
+                or not isinstance(row.get("verification"), dict)
+                or not row.get("file")
+            ):
+                continue
+            if check_similarity is None:
+                from rebrew.verify.hash import similarity_checker
 
-            check_similarity = similarity_checker(cfg)
-        score = check_similarity(row)
-        if score is not None:
-            values["similarity"] = str(score)
+                check_similarity = similarity_checker(cfg)
+            score = check_similarity(row)
+            if score is not None:
+                values["similarity"] = str(score)
 
     _clip_to_next_start(ghidra_funcs, existing.keys())
     # Discovery can mistake alignment runs for functions. Keep annotations,
@@ -796,24 +839,25 @@ def load_data(
             )
             text_hi = text_va + text_size
             filtered = []
+            append_filtered = filtered.append
             for func in ghidra_funcs:
-                raw = None
                 # type() rejects bool: ``0 < True < 16`` is true and would
                 # treat a corrupt size as a 1-byte padding candidate.
                 size = func.size if type(func.size) is int else 0
-                va = func.va if type(func.va) is int else None
-                if (
-                    va is not None
-                    and va not in protected
-                    and func.name in ("", f"fcn.{va:08x}")
-                    and 0 < size < 16
-                    and text_va <= va < va + size <= text_hi
-                    and (va + size) % 16 == 0
-                    and va + size in starts
-                ):
-                    raw = extract_bytes_at_va(info, va, size, trim_padding=False)
-                if raw is None or len(raw) != size or not is_x86_padding_bytes(raw):
-                    filtered.append(func)
+                if 0 < size < 16:
+                    va = func.va if type(func.va) is int else None
+                    if (
+                        va is not None
+                        and (va + size) % 16 == 0
+                        and text_va <= va < va + size <= text_hi
+                        and va not in protected
+                        and va + size in starts
+                        and (not func.name or func.name == f"fcn.{va:08x}")
+                    ):
+                        raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+                        if raw is not None and len(raw) == size and is_x86_padding_bytes(raw):
+                            continue
+                append_filtered(func)
             ghidra_funcs = filtered
     return ghidra_funcs, existing, covered_vas
 
@@ -832,17 +876,20 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
         {f.va for f in funcs if type(f.va) is int}.union(va for va in annotated if type(va) is int)
     )
     next_start = dict(pairwise(starts))
+    next_get = next_start.get
     for f in funcs:
         # bool True is an int subclass: max(0, True) is True and would
         # write a 1-byte span (va+True) into the inventory. Non-int or
         # negative sizes are corrupt; treat as unknown extent (0).
-        size = f.size if type(f.size) is int and f.size >= 0 else 0
-        if type(f.va) is not int:
+        va = f.va
+        if type(va) is not int:
             f.size = 0
             continue
-        nxt = next_start.get(f.va)
-        if nxt is not None and f.va + size > nxt:
-            size = nxt - f.va
+        raw_size = f.size
+        size = raw_size if type(raw_size) is int and raw_size >= 0 else 0
+        nxt = next_get(va)
+        if nxt is not None and va + size > nxt:
+            size = nxt - va
         f.size = size
 
 
@@ -869,7 +916,13 @@ def inside_annotated_vas(
         for va, info in existing.items():
             if va > hi_p:
                 continue
-            size = try_parse_int(info.get("size"))
+            raw_sz = info.get("size")
+            if type(raw_sz) is str and raw_sz.isascii() and raw_sz.isdigit():
+                size: int | None = int(raw_sz)
+            elif type(raw_sz) is int:
+                size = raw_sz
+            else:
+                size = try_parse_int(raw_sz)
             if size is None or size <= 0:
                 continue
             end = va + size
@@ -882,11 +935,18 @@ def inside_annotated_vas(
         return hits
     from rebrew.metadata.bindings import span_contains_factory
 
-    spans = [
-        (va, va + size)
-        for va, info in existing.items()
-        if (size := try_parse_int(info.get("size"))) is not None and size > 0
-    ]
+    spans: list[tuple[int, int]] = []
+    append_span = spans.append
+    for va, info in existing.items():
+        raw_sz = info.get("size")
+        if type(raw_sz) is str and raw_sz.isascii() and raw_sz.isdigit():
+            sz: int | None = int(raw_sz)
+        elif type(raw_sz) is int:
+            sz = raw_sz
+        else:
+            sz = try_parse_int(raw_sz)
+        if sz is not None and sz > 0:
+            append_span((va, va + sz))
     if not spans:
         return set()
     inside = span_contains_factory(spans)
