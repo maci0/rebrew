@@ -92,6 +92,12 @@ _PIN_ONLY_REQUIREMENTS = {
 # ``rebrew`` is the package under test, not its own dependency.
 _LOCAL_IMPORTS = {"rebrew"}
 
+# Lock distributions no manifest line reaches: declib's ``setuptools`` edge is
+# pip-check metadata declib never imports (its binsync path uses pyghidra /
+# filelock), and ``[build-system]`` already pins the same artifact for builds.
+# Carrying it as a requirement would install it for every binsync user.
+_LOCK_ONLY_DISTRIBUTIONS = {"setuptools"}
+
 _DEV_TREES = ("tests", "tools")
 
 
@@ -331,6 +337,48 @@ class TestDeclaredDependencies:
             f"nowhere under src/rebrew: {unused} (remove the requirement, or "
             "give it an entry in _PIN_ONLY_REQUIREMENTS with the reason it "
             "still ships)"
+        )
+
+    def test_every_lock_distribution_is_reachable_or_declared_lock_only(self) -> None:
+        """A lock stanza no manifest line reaches is dead weight in every
+        ``uv sync`` and the SBOM: it carries CVE surface no feature uses.
+
+        Reachable means declared directly, or reachable through a declared
+        package's own ``dependencies`` in the lock. ``setuptools`` (declib's
+        unused pip-check edge) is the one declared exception; anything else
+        must be reachable, so a stale lock stanza fails here.
+        """
+        lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+        packages = lock["package"]
+        by_name: dict[str, dict[str, Any]] = {}
+        for package in packages:
+            assert isinstance(package, dict)
+            name = str(package["name"]).lower()
+            by_name.setdefault(name, package)
+        declared: set[str] = set(_declared_distributions())
+        for group in _pyproject()["dependency-groups"].values():
+            for spec in group:
+                declared.add(_requirement_name(spec).lower())
+        reachable: set[str] = set()
+        stack = [name for name in declared if name in by_name]
+        while stack:
+            current = stack.pop()
+            if current in reachable:
+                continue
+            reachable.add(current)
+            for dep in by_name[current].get("dependencies", []):
+                assert isinstance(dep, dict)
+                dep_name = str(dep["name"]).lower()
+                if dep_name in by_name and dep_name not in reachable:
+                    stack.append(dep_name)
+        unreachable = set(by_name) - reachable - _LOCK_ONLY_DISTRIBUTIONS - {"rebrew"}
+        assert not unreachable, (
+            "lock distributions no declared requirement reaches "
+            f"(prune via `uv lock`, or declare why it stays in "
+            f"_LOCK_ONLY_DISTRIBUTIONS): {sorted(unreachable)}"
+        )
+        assert set(by_name) >= _LOCK_ONLY_DISTRIBUTIONS, (
+            "_LOCK_ONLY_DISTRIBUTIONS names a distribution absent from the lock"
         )
 
     def test_dependency_floors_are_present(self) -> None:
