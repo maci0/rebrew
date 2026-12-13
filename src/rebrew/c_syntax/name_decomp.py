@@ -50,7 +50,14 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends
-lazy from rebrew.c_syntax.parser import node_text, unwrap_parens
+lazy from rebrew.c_syntax.parser import (
+    mask_msvc_syntax,
+    node_operator,
+    node_text,
+    parse_c_source,
+    pointer_cast_pointee,
+    unwrap_parens,
+)
 lazy from rebrew.c_syntax.struct_recover import (
     PSEUDO_TYPES,
     TYPE_WIDTHS,
@@ -60,7 +67,7 @@ lazy from rebrew.c_syntax.struct_recover import (
     pointer_element_widths,
     type_width,
 )
-lazy from rebrew.c_syntax.types import parse_structs
+lazy from rebrew.c_syntax.types import parse_structs, rewrite_param_type, type_size
 lazy from rebrew.utils import (
     atomic_write_text,
     parse_int_literal,
@@ -88,15 +95,15 @@ class FieldLayout:
 
 def _struct_def_to_layout(struct: Any, pointer_width: int = 4) -> FieldLayout:
     """Convert a ``rebrew.c_syntax.types.StructDef`` into a ``FieldLayout``."""
-    from rebrew.c_syntax.types import type_size
-
     lay = FieldLayout()
     lay.complete = struct.complete
     ordered = sorted(struct.fields, key=lambda f: f[2])
+    n_fields = len(ordered)
+    fields = lay.fields
     for idx, (field_name, spelling, off) in enumerate(ordered):
-        end = ordered[idx + 1][2] if idx + 1 < len(ordered) else struct.size
+        end = ordered[idx + 1][2] if idx + 1 < n_fields else struct.size
         width = type_size(spelling, pointer_width=pointer_width)
-        lay.fields[off] = (field_name, width if width is not None else max(0, end - off))
+        fields[off] = (field_name, width if width is not None else max(0, end - off))
     lay.size = struct.size
     return lay
 
@@ -126,6 +133,24 @@ def struct_field_layout(definition: str, pointer_width: int = 4) -> FieldLayout:
 _C_BOUND_RE = re.compile(r"\[[^\]]*(?:0[xX]|[+*/%\-<>&|^(?=']|[uUlL])")
 
 
+@lru_cache(maxsize=2048)
+def _cached_definition_layout(
+    name: str, definition: str, pointer_width: int
+) -> tuple[tuple[tuple[int, tuple[str, int]], ...], int, bool]:
+    """Parse one struct definition into an immutable layout tuple for reuse."""
+    parsed = parse_structs(definition, pointer_width=pointer_width)
+    struct = parsed.get(name) or next(iter(parsed.values()), None)
+    if struct is not None and struct.fields:
+        lay = _struct_def_to_layout(struct, pointer_width=pointer_width)
+        if lay.complete and _C_BOUND_RE.search(definition) is not None:
+            packed = struct_field_layout(definition, pointer_width=pointer_width)
+            if packed.complete and lay.fields != packed.fields:
+                lay = packed
+    else:
+        lay = struct_field_layout(definition, pointer_width=pointer_width)
+    return tuple(lay.fields.items()), lay.size, lay.complete
+
+
 def struct_definitions_to_layouts(
     definitions: dict[str, str], pointer_width: int = 4
 ) -> dict[str, FieldLayout]:
@@ -139,18 +164,8 @@ def struct_definitions_to_layouts(
 
     layouts: dict[str, FieldLayout] = {}
     for name, definition in definitions.items():
-        packed = struct_field_layout(definition, pointer_width=pointer_width)
-        parsed = parse_structs(definition, pointer_width=pointer_width)
-        struct = parsed.get(name) or next(iter(parsed.values()), None)
-        if struct is not None and struct.fields:
-            lay = _struct_def_to_layout(struct, pointer_width=pointer_width)
-            disagree = lay.complete and packed.complete and lay.fields != packed.fields
-            if disagree and _C_BOUND_RE.search(definition):
-                layouts[name] = packed
-            else:
-                layouts[name] = lay
-        else:
-            layouts[name] = packed
+        items, size, complete = _cached_definition_layout(name, definition, pointer_width)
+        layouts[name] = FieldLayout(fields=dict(items), size=size, complete=complete)
     return layouts
 
 
@@ -162,19 +177,29 @@ def _match_struct(var_offsets: set[int], layouts: dict[str, FieldLayout]) -> str
     fall inside padding (``gap_*`` arrays) are tolerated — decompilers emit
     misaligned reads — but are not rewritten.  Ties → alphabetically first.
     """
-    candidates = [
-        name
-        for name, lay in layouts.items()
-        if lay.complete
-        and all(off < lay.size for off in var_offsets)
-        and any(
-            lay.fields.get(off) is not None and not lay.fields[off][0].startswith("gap_")
-            for off in var_offsets
-        )
-    ]
-    if not candidates:
+    if not var_offsets:
         return None
-    return min(candidates, key=lambda n: (layouts[n].size, n))
+    max_off = max(var_offsets)
+    best_size: int | None = None
+    best_name: str | None = None
+    for name, lay in layouts.items():
+        if not lay.complete:
+            continue
+        size = lay.size
+        if max_off >= size:
+            continue
+        if best_size is not None and (
+            size > best_size or (size == best_size and best_name is not None and name >= best_name)
+        ):
+            continue
+        fields = lay.fields
+        for off in var_offsets:
+            fld = fields.get(off)
+            if fld is not None and not fld[0].startswith("gap_"):
+                best_size = size
+                best_name = name
+                break
+    return best_name
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +216,9 @@ _CAST_INDEX_WIDTHS = {
     "unsigned int": 4,
 }
 
+_SKIP_NODE_TYPES = frozenset({"comment", "string_literal", "char_literal"})
+_REWRITE_NODE_TYPES = frozenset({"pointer_expression", "subscript_expression", "binary_expression"})
+
 
 def _specifier_type(node: Any, data: bytes) -> str:
 
@@ -206,8 +234,6 @@ def _specifier_type(node: Any, data: bytes) -> str:
 
 
 def _cast_pointee(type_desc: Any, data: bytes) -> tuple[str, int] | None:
-    from rebrew.c_syntax.parser import pointer_cast_pointee
-
     return pointer_cast_pointee(type_desc, data, _specifier_type)
 
 
@@ -262,8 +288,6 @@ def _pointer_vars(text: str, *, parsed: tuple[Any, bytes] | None = None) -> set[
     ``var + N`` arithmetic has no such evidence and a bare ``var + N`` on it
     is integer math, not a member access.
     """
-
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_operator, node_text, parse_c_source
 
     tree, data = parsed if parsed is not None else parse_c_source(mask_msvc_syntax(text))
     root = tree.root_node
@@ -424,21 +448,9 @@ def apply_known_names(
     """
     if not definitions:
         return NamingResult(code=text, applied=[])
-    layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
-    if not layouts:
-        return NamingResult(code=text, applied=[])
-
-    from rebrew.c_syntax.parser import (
-        mask_msvc_syntax,
-        node_operator,
-        node_text,
-        parse_c_source,
-    )
-    from rebrew.c_syntax.types import rewrite_param_type
 
     masked = mask_msvc_syntax(text)
     tree, masked_bytes = parse_c_source(masked)
-    elem_widths = pointer_element_widths(text)
     pointer_vars = _pointer_vars(text, parsed=(tree, masked_bytes))
 
     # Anonymous pointer vars → evidence offsets (temps already excluded).
@@ -463,7 +475,7 @@ def apply_known_names(
             while stack:
                 node = stack.pop()
                 ntype = node.type
-                if ntype in ("comment", "string_literal", "char_literal"):
+                if ntype in _SKIP_NODE_TYPES:
                     continue
                 if ntype == "identifier":
                     ident = node_text(node, raw_bytes)
@@ -485,16 +497,28 @@ def apply_known_names(
                         counts = indexed_offsets.setdefault(index * width, {})
                         counts[width] = counts.get(width, 0) + 1
 
+    candidate_vars = [
+        (var, set(ev.offsets))
+        for var, ev in parsed.anonymous.items()
+        if var in pointer_vars and ev.offsets
+    ]
+    if not candidate_vars:
+        return NamingResult(code=text, applied=[])
+
+    layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
+    if not layouts:
+        return NamingResult(code=text, applied=[])
+
     var_structs: dict[str, str] = {}
-    for var, ev in parsed.anonymous.items():
-        if var not in pointer_vars:
-            continue
-        struct = _match_struct(set(ev.offsets), layouts)
+    for var, offsets_set in candidate_vars:
+        struct = _match_struct(offsets_set, layouts)
         if struct is not None:
             var_structs[var] = struct
 
     if not var_structs:
         return NamingResult(code=text, applied=[])
+
+    elem_widths = pointer_element_widths(text)
 
     # ``vN = a0;`` aliases inherit the match (path-compressed chains).
     alias_of: dict[str, str] = {}
@@ -509,7 +533,7 @@ def apply_known_names(
         stack = [root]
         while stack:
             n = stack.pop()
-            if n.type in ("comment", "string_literal", "char_literal"):
+            if n.type in _SKIP_NODE_TYPES:
                 continue
             if n.type == "assignment_expression":
                 assign_nodes.append(n)
@@ -549,20 +573,22 @@ def apply_known_names(
     extend = rewrite_stack.extend
     while rewrite_stack:
         node = pop()
-        if node.type in ("comment", "string_literal", "char_literal"):
+        ntype = node.type
+        if ntype in _SKIP_NODE_TYPES:
             continue
-        replacement = _rewrite_expr_node(
-            node,
-            raw_bytes,
-            var_structs,
-            layouts,
-            elem_widths,
-            pointer_vars,
-            pointer_width,
-        )
-        if replacement is not None:
-            edits.append((int(node.start_byte), int(node.end_byte), replacement))
-            continue
+        if ntype in _REWRITE_NODE_TYPES:
+            replacement = _rewrite_expr_node(
+                node,
+                raw_bytes,
+                var_structs,
+                layouts,
+                elem_widths,
+                pointer_vars,
+                pointer_width,
+            )
+            if replacement is not None:
+                edits.append((int(node.start_byte), int(node.end_byte), replacement))
+                continue
         extend(reversed(node.named_children))
 
     if edits:
@@ -625,6 +651,23 @@ def _subscript_field(
     return var, name, elem, width
 
 
+def _resolve_cast_index_field(
+    ci: tuple[str, str, int],
+    var_structs: dict[str, str],
+    layouts: dict[str, FieldLayout],
+    pointer_width: int,
+) -> tuple[str, str, str] | None:
+    cast_type, var, index = ci
+    width = _CAST_INDEX_WIDTHS.get(" ".join(cast_type.split()))
+    struct = var_structs.get(var)
+    if pointer_width not in (4, 8) or width is None or struct is None:
+        return None
+    fld = layouts[struct].fields.get(index * width)
+    if fld is None:
+        return None
+    return cast_type, var, fld[0]
+
+
 def _cast_index_field(
     node: Any,
     data: bytes,
@@ -636,15 +679,7 @@ def _cast_index_field(
     ci = _parse_cast_index_subscript(node, data)
     if ci is None:
         return None
-    cast_type, var, index = ci
-    width = _CAST_INDEX_WIDTHS.get(" ".join(cast_type.split()))
-    struct = var_structs.get(var)
-    if pointer_width not in (4, 8) or width is None or struct is None:
-        return None
-    fld = layouts[struct].fields.get(index * width)
-    if fld is None:
-        return None
-    return cast_type, var, fld[0]
+    return _resolve_cast_index_field(ci, var_structs, layouts, pointer_width)
 
 
 def _rewrite_expr_node(
@@ -657,68 +692,73 @@ def _rewrite_expr_node(
     pointer_width: int,
 ) -> str | None:
     """Return the rewritten C expression for *node*, or None to leave unchanged."""
-    from rebrew.c_syntax.parser import node_operator
-
     kind = node.type
 
-    # ``&((T *)var)[idx]`` or ``&var[idx]``
-    if kind == "pointer_expression" and node_operator(node, data) == "&":
-        inner = unwrap_parens(node.child_by_field_name("argument"))
-        if inner is not None and inner.type == "subscript_expression":
-            cif = _cast_index_field(inner, data, var_structs, layouts, pointer_width)
-            if cif is not None:
-                cast_type, var, field_name = cif
-                return f"({cast_type} *)&{var}->{field_name}"
-            sf = _subscript_field(inner, data, var_structs, layouts, elem_widths)
-            if sf is not None:
-                var, name, elem, width = sf
-                if elem == width:
-                    return f"&{var}->{name}"
-                return f"({_elem_type(elem)} *)&{var}->{name}"
-        return None
-
-    # ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
-    if kind == "pointer_expression" and node_operator(node, data) == "*":
-        cast_node = unwrap_parens(node.child_by_field_name("argument"))
-        if cast_node is None or cast_node.type != "cast_expression":
-            return None
-        type_desc = cast_node.child_by_field_name("type")
-        if type_desc is None:
-            return None
-        cast_info = _cast_pointee(type_desc, data)
-        if cast_info is None or cast_info[1] != 1:
-            return None
-        cast_type = cast_info[0]
-        cast_w = type_width(cast_type)
-        if cast_w is None:
-            return None
-        val = unwrap_parens(cast_node.child_by_field_name("value"))
-        if val is None:
+    if kind == "pointer_expression":
+        op = node_operator(node, data)
+        # ``&((T *)var)[idx]`` or ``&var[idx]``
+        if op == "&":
+            inner = unwrap_parens(node.child_by_field_name("argument"))
+            if inner is not None and inner.type == "subscript_expression":
+                cif = _cast_index_field(inner, data, var_structs, layouts, pointer_width)
+                if cif is not None:
+                    cast_type, var, field_name = cif
+                    return f"({cast_type} *)&{var}->{field_name}"
+                sf = _subscript_field(inner, data, var_structs, layouts, elem_widths)
+                if sf is not None:
+                    var, name, elem, width = sf
+                    if elem == width:
+                        return f"&{var}->{name}"
+                    return f"({_elem_type(elem)} *)&{var}->{name}"
             return None
 
-        def _deref(var: str, name: str, width: int) -> str:
-            return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
+        # ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
+        if op == "*":
+            cast_node = unwrap_parens(node.child_by_field_name("argument"))
+            if cast_node is None or cast_node.type != "cast_expression":
+                return None
+            type_desc = cast_node.child_by_field_name("type")
+            if type_desc is None:
+                return None
+            cast_info = _cast_pointee(type_desc, data)
+            if cast_info is None or cast_info[1] != 1:
+                return None
+            cast_type = cast_info[0]
+            cast_w = type_width(cast_type)
+            if cast_w is None:
+                return None
+            val = unwrap_parens(cast_node.child_by_field_name("value"))
+            if val is None:
+                return None
 
-        # ``*(T *)(var + N)``
-        if val.type == "binary_expression" and node_operator(val, data) == "+":
-            hit = _add_offset_field(val, data, var_structs, layouts, elem_widths)
-            return _deref(*hit) if hit is not None else None
+            # ``*(T *)(var + N)``
+            if val.type == "binary_expression" and node_operator(val, data) == "+":
+                hit = _add_offset_field(val, data, var_structs, layouts, elem_widths)
+                if hit is None:
+                    return None
+                var, name, width = hit
+                return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
 
-        # ``*(T *)&var[i]`` / ``*(T *)var[i]``
-        sub = val
-        if sub.type == "pointer_expression" and node_operator(sub, data) == "&":
-            sub = unwrap_parens(sub.child_by_field_name("argument"))
-        if sub is not None and sub.type == "subscript_expression":
-            sf = _subscript_field(sub, data, var_structs, layouts, elem_widths)
-            return _deref(sf[0], sf[1], sf[3]) if sf is not None else None
+            # ``*(T *)&var[i]`` / ``*(T *)var[i]``
+            sub = val
+            if sub.type == "pointer_expression" and node_operator(sub, data) == "&":
+                sub = unwrap_parens(sub.child_by_field_name("argument"))
+            if sub is not None and sub.type == "subscript_expression":
+                sf = _subscript_field(sub, data, var_structs, layouts, elem_widths)
+                if sf is None:
+                    return None
+                var, name, _elem, width = sf
+                return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
+            return None
         return None
 
     # ``((T *)var)[idx]`` or bare ``var[idx]``
     if kind == "subscript_expression":
-        cif = _cast_index_field(node, data, var_structs, layouts, pointer_width)
-        if cif is not None:
-            return f"*(({cif[0]} *)&{cif[1]}->{cif[2]})"
-        if _parse_cast_index_subscript(node, data) is not None:
+        ci = _parse_cast_index_subscript(node, data)
+        if ci is not None:
+            cif = _resolve_cast_index_field(ci, var_structs, layouts, pointer_width)
+            if cif is not None:
+                return f"*(({cif[0]} *)&{cif[1]}->{cif[2]})"
             return None
         sf = _subscript_field(node, data, var_structs, layouts, elem_widths)
         if sf is None:

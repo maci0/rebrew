@@ -471,22 +471,45 @@ def _obsolete_body(
     resolved = resolved_path(old)
     if resolved == source or old.is_symlink() or not old.is_file():
         return None
-    if not resolved.is_relative_to(resolved_path(cfg.root)):
+    own_key = (target_module(cfg), va)
+    res_root = resolved_path(cfg.root)
+    res_meta = resolved_path(metadata_dir)
+    if not resolved.is_relative_to(res_root):
         return None
-    rows = [
-        row
-        for (module, address), row in load_metadata(metadata_dir, deepcopy=False, slim=True).items()
-        if (module, address) != (target_module(cfg), va)
-    ] + list(load_data_metadata(metadata_dir, deepcopy=False).values())
-    for row in rows:
-        base = cfg.root if row.get("kind") == "LIBRARY" else metadata_dir
-        if row.get("file") and resolved_path(base / row["file"]) == resolved:
+    seen_files: set[tuple[bool, str]] = set()
+    for (module, address), row in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
+        if (module, address) == own_key:
+            continue
+        row_file = row.get("file")
+        if not row_file:
+            continue
+        is_lib = row.get("kind") == "LIBRARY"
+        cache_key = (is_lib, row_file)
+        if cache_key in seen_files:
+            continue
+        seen_files.add(cache_key)
+        base = res_root if is_lib else res_meta
+        if resolved_path(base / row_file) == resolved:
             return None
-    if any(
-        resolved_path(metadata_dir / row.file) == resolved
-        for row in load_source_files(metadata_dir)
-    ):
-        return None
+    for row in load_data_metadata(metadata_dir, deepcopy=False).values():
+        row_file = row.get("file")
+        if not row_file:
+            continue
+        is_lib = row.get("kind") == "LIBRARY"
+        cache_key = (is_lib, row_file)
+        if cache_key in seen_files:
+            continue
+        seen_files.add(cache_key)
+        base = res_root if is_lib else res_meta
+        if resolved_path(base / row_file) == resolved:
+            return None
+    for row in load_source_files(metadata_dir):
+        cache_key = (False, row.file)
+        if cache_key in seen_files:
+            continue
+        seen_files.add(cache_key)
+        if resolved_path(res_meta / row.file) == resolved:
+            return None
     text, _ = read_source_text(old)
     names = find_c_function_definitions(text)
     if len(names) != 1 or names[0][0] != current.get("name"):
@@ -499,6 +522,23 @@ def _obsolete_body(
     if _named_by_build(cfg, old):
         return None
     return old
+
+
+_WIDE_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+
+
+def _read_text_if_any_needle(
+    path: Path, needles: tuple[bytes, ...], raw: bytes | None = None
+) -> str | None:
+    """Decode *path* only when one of the ASCII *needles* can appear in its text."""
+    data = path.read_bytes() if raw is None else raw
+    if (
+        needles
+        and not data.startswith(_WIDE_BOMS)
+        and not any(needle in data for needle in needles)
+    ):
+        return None
+    return data.decode(detect_source_encoding(data), errors="replace")
 
 
 def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
@@ -529,13 +569,14 @@ def _named_by_build(cfg: ProjectConfig, path: Path) -> bool:
         if block is not None and any(names_it(token) for token in block.managed):
             return True
     resolved = resolved_path(path)
+    include_needle = (b"include",)
     for source in iter_sources_and_headers(cfg.reversed_dir, cfg):
         if resolved_path(source) == resolved:
             continue
-        text, _ = read_source_text(source)
-        # Most TUs never include another source: skip the include walker when
-        # the literal token cannot appear (same gate as rebase_includes).
-        if "include" not in text:
+        # Most TUs never include another source: skip decoding and the include
+        # walker when the literal token cannot appear (same gate as rebase_includes).
+        text = _read_text_if_any_needle(source, include_needle)
+        if text is None or "include" not in text:
             continue
         if any(names_it(spelling) for _kind, spelling in include_specs(text)):
             return True
@@ -554,6 +595,7 @@ def _change(
     dry_run: bool,
     expected_digest: str | None,
     retarget_references: bool = False,
+    _batch_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     module = target_module(cfg) or ""
     module_key = preset_module_key(module)
@@ -571,7 +613,19 @@ def _change(
 
     # Discovered sources, scanned once: the replacement check below and the
     # reference walk further down both need the same inventory.
-    discovered_sources: list[Path] | None = None
+    discovered_sources: list[Path] | None = (
+        _batch_cache.get("sources") if _batch_cache is not None else None
+    )
+    resolved_by_path: dict[Path, Path] = (
+        _batch_cache.setdefault("resolved_by_path", {}) if _batch_cache is not None else {}
+    )
+
+    def _resolve_cached(p: Path) -> Path:
+        hit = resolved_by_path.get(p)
+        if hit is None:
+            hit = resolved_path(p)
+            resolved_by_path[p] = hit
+        return hit
 
     def pin(path: Path, parsed_text: str | None = None) -> None:
         raw = path.read_bytes()
@@ -580,13 +634,20 @@ def _change(
             if text != parsed_text or not file_bytes_equal(path, raw):
                 raise ValueError(f"binding review input changed while parsing: {path}")
         digest = hashlib.sha256(raw).hexdigest()
-        if inputs.setdefault(resolved_path(path), digest) != digest:
+        if inputs.setdefault(_resolve_cached(path), digest) != digest:
             raise ValueError(f"binding review input changed while parsing: {path}")
 
-    pin(cfg.target_binary)
+    if _batch_cache is not None and "binary_pin" in _batch_cache:
+        bin_path, bin_digest = _batch_cache["binary_pin"]
+        inputs[bin_path] = bin_digest
+    else:
+        pin(cfg.target_binary)
+        if _batch_cache is not None:
+            bin_resolved = _resolve_cached(cfg.target_binary)
+            _batch_cache["binary_pin"] = (bin_resolved, inputs[bin_resolved])
     if source is not None:
-        source = resolved_path(source)
-        if not source.is_relative_to(resolved_path(cfg.root)):
+        source = _resolve_cached(source)
+        if not source.is_relative_to(_resolve_cached(cfg.root)):
             raise ValueError("replacement source must be inside the project")
         replacement_text, replacement_encoding = read_source_text(source)
         text = replacement_text
@@ -602,8 +663,21 @@ def _change(
             or (history[-1]["previous"].get("kind") if history else None)
             or "FUNCTION"
         )
-        discovered_sources = list(iter_sources(cfg.reversed_dir, cfg))
-        game_source = any(resolved_path(p) == source for p in discovered_sources)
+        if discovered_sources is None:
+            discovered_sources = list(iter_sources(cfg.reversed_dir, cfg))
+            if _batch_cache is not None:
+                _batch_cache["sources"] = discovered_sources
+        resolved_source_set: set[Path] | None = (
+            _batch_cache.get("resolved_source_set") if _batch_cache is not None else None
+        )
+        if resolved_source_set is not None:
+            game_source = source in resolved_source_set
+        else:
+            game_source = any(_resolve_cached(p) == source for p in discovered_sources)
+            if _batch_cache is not None and len(resolved_by_path) >= len(discovered_sources):
+                _batch_cache["resolved_source_set"] = {
+                    _resolve_cached(p) for p in discovered_sources
+                }
         if kind == "LIBRARY" and not current.get("kind") and game_source:
             # A retired library claim rebound to the target's own source is game code.
             kind = "FUNCTION"
@@ -671,15 +745,16 @@ def _change(
             ).items():
                 if other_va == va:
                     continue
-                other_key = mod_key_cache.get(other_module)
-                if other_key is None:
-                    other_key = mod_key_cache[other_module] = preset_module_key(other_module)
-                if other_key != module_key:
-                    continue
+                if other_module != module:
+                    other_key = mod_key_cache.get(other_module)
+                    if other_key is None:
+                        other_key = mod_key_cache[other_module] = preset_module_key(other_module)
+                    if other_key != module_key:
+                        continue
                 if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue
                 other_root = cfg.root if other.get("kind") == "LIBRARY" else metadata_dir
-                other_path = resolved_path(other_root / other["file"])
+                other_path = _resolve_cached(other_root / other["file"])
                 if other_path == source:
                     if other.get("name") == name or other.get("symbol") == identity["symbol"]:
                         raise ValueError(
@@ -701,52 +776,85 @@ def _change(
                     )
     old_name = str(current.get("name") or "")
     references = []
-    sources = (
-        discovered_sources
-        if discovered_sources is not None
-        else list(iter_sources(cfg.reversed_dir, cfg))
-    )
-    # A file bound only to another target declares that target's function; the
-    # same placeholder name there is not this binding's caller. Only the
-    # prototype check below reads it, and it runs for a replacement alone.
-    foreign_paths: set[Path] = set()
-    if new_key is not None:
-        _own, foreign = collect_target_sources(cfg, module, sources=sources)
-        foreign_paths = {resolved_path(path) for path in foreign}
-    for path in sources:
-        # ``resolved_path`` memoizes on lstat; the prototype check is
-        # the only consumer, so resolve only on the replacement path.
-        resolved = resolved_path(path) if (new_key is not None or source is not None) else None
-        # The replacement body was already read above; reuse it instead of
-        # hitting the filesystem again for the same bytes.
-        if source is not None and resolved == source:
-            text = replacement_text
-        else:
-            text, _ = read_source_text(path)
-        if (
-            new_key is not None
-            and identity is not None
-            and resolved != source
-            and resolved not in foreign_paths
-        ):
-            _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
-        if not old_name or old_name not in text:
-            continue
-        parsed = ParsedSource.parse(text)
-        sites = [site for site in occurrences(parsed, old_name) if site.role in ORDINARY_ROLES]
-        if sites:
-            pin(path, text)
-            references.append(
-                {
-                    "file": identity_file(path, cfg.root),
-                    "lines": sorted({site.line for site in sites}),
-                }
-            )
+    check_proto = new_key is not None and identity is not None
+    if old_name or check_proto:
+        if discovered_sources is None:
+            discovered_sources = list(iter_sources(cfg.reversed_dir, cfg))
+            if _batch_cache is not None:
+                _batch_cache["sources"] = discovered_sources
+        sources = discovered_sources
+        # A file bound only to another target declares that target's function; the
+        # same placeholder name there is not this binding's caller. Only the
+        # prototype check below reads it, and it runs for a replacement alone.
+        foreign_paths: set[Path] = set()
+        if check_proto:
+            if _batch_cache is not None and "foreign_paths" in _batch_cache:
+                foreign_paths = _batch_cache["foreign_paths"]
+            else:
+                _own, foreign = collect_target_sources(cfg, module, sources=sources)
+                foreign_paths = {_resolve_cached(path) for path in foreign}
+                if _batch_cache is not None:
+                    _batch_cache["foreign_paths"] = foreign_paths
+        # Build ASCII byte needles for fast prefiltering before decoding.
+        needle_strs: list[str] = []
+        if old_name:
+            needle_strs.append(old_name)
+        if check_proto and identity is not None:
+            id_name_str = identity["name"]
+            if id_name_str not in needle_strs:
+                needle_strs.append(id_name_str)
+        ascii_needles = (
+            tuple(s.encode("ascii") for s in needle_strs)
+            if needle_strs and all(s.isascii() for s in needle_strs)
+            else ()
+        )
+        raw_cache: dict[Path, bytes] | None = (
+            _batch_cache.setdefault("raw_bytes", {}) if _batch_cache is not None else None
+        )
+        for path in sources:
+            # ``resolved_path`` memoizes on lstat; the prototype check is
+            # the only consumer, so resolve only on the replacement path.
+            resolved = _resolve_cached(path) if (check_proto or source is not None) else None
+            # The replacement body was already read above; reuse it instead of
+            # hitting the filesystem again for the same bytes.
+            if source is not None and resolved == source:
+                text = replacement_text
+            else:
+                if raw_cache is not None:
+                    raw = raw_cache.get(path)
+                    if raw is None:
+                        raw = path.read_bytes()
+                        raw_cache[path] = raw
+                else:
+                    raw = None
+                text_opt = _read_text_if_any_needle(path, ascii_needles, raw=raw)
+                if text_opt is None:
+                    continue
+                text = text_opt
+            if (
+                check_proto
+                and identity is not None
+                and resolved != source
+                and resolved not in foreign_paths
+            ):
+                _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
+            if not old_name or old_name not in text:
+                continue
+            parsed = ParsedSource.parse(text)
+            sites = [site for site in occurrences(parsed, old_name) if site.role in ORDINARY_ROLES]
+            if sites:
+                pin(path, text)
+                references.append(
+                    {
+                        "file": identity_file(path, cfg.root),
+                        "lines": sorted({site.line for site in sites}),
+                    }
+                )
     if counterpart_va is not None:
         other = get_entry(metadata_dir, counterpart_va, module)
         if other.get("file"):
             root = cfg.root if other.get("kind") == "LIBRARY" else metadata_dir
-            counterpart = resolved_path(root / other["file"])
+            counterpart = _resolve_cached(root / other["file"])
             text, _ = read_source_text(counterpart)
             if str(other.get("name") or "") not in function_definition_hashes(text):
                 raise ValueError("counterpart no longer has its recorded unique definition")
@@ -1070,6 +1178,8 @@ def rebind_batch(
             else nullcontext()
         )
 
+        preview_cache: dict[str, Any] = {}
+
         def _run_op(op: _Operation, *, preview_only: bool) -> dict[str, Any]:
             return _change(
                 cfg,
@@ -1078,6 +1188,7 @@ def rebind_batch(
                 counterpart_va=None,
                 dry_run=preview_only,
                 expected_digest=None,
+                _batch_cache=preview_cache if preview_only else None,
             )
 
         with lock:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from functools import lru_cache
 lazy import stat as stat_mod
 lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
@@ -59,6 +60,11 @@ _EVENT_ACTIONS = frozenset({"retire", "rebind"})
 _REPLACEMENT_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS)
 
 
+@lru_cache(maxsize=4096)
+def _validate_identity_file_cached(value: str) -> str:
+    return validate_identity_file(value)
+
+
 def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     if not isinstance(event, dict) or event.keys() != _EVENT_KEYS:
         raise ValueError("invalid source binding history event")
@@ -85,15 +91,14 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     if not isinstance(replacement, dict) or not (replacement.keys() <= _REPLACEMENT_FIELDS):
         raise ValueError("invalid replacement binding claim")
     for claim in (previous, replacement):
+        if not claim:
+            continue
         for key in FUNCTION_IDENTITY_FIELDS:
-            val = claim.get(key)
-            if val is not None and not isinstance(val, str):
-                raise ValueError(f"binding history {key} must be a string")
-            if val is None and key in claim:
+            if key in claim and type(claim[key]) is not str and not isinstance(claim[key], str):
                 raise ValueError(f"binding history {key} must be a string")
         claim_file = claim.get("file")
         if claim_file:
-            validate_identity_file(claim_file)
+            _validate_identity_file_cached(claim_file)
     counterpart = event["counterpart_va"]
     if (
         not (
@@ -213,7 +218,7 @@ def historical_source_files(
         claim = event["previous"]
         claim_file = claim.get("file")
         if claim_file:
-            rel = validate_identity_file(claim_file)
+            rel = _validate_identity_file_cached(claim_file)
             if claim.get("kind") == "LIBRARY":
                 if res_proj is None:
                     res_proj = resolved_path(project_root)
@@ -238,13 +243,16 @@ def historical_source_paths(
     """
     raw_pairs: set[tuple[bool, str]] = set()
     for row in entries.values():
-        if row.get("binding_history", []) == []:
+        bh = row.get("binding_history")
+        if bh is None or bh == []:
             continue
         for event in validated_history(row):
             claim = event["previous"]
             claim_file = claim.get("file")
             if claim_file:
-                raw_pairs.add((claim.get("kind") == "LIBRARY", validate_identity_file(claim_file)))
+                raw_pairs.add(
+                    (claim.get("kind") == "LIBRARY", _validate_identity_file_cached(claim_file))
+                )
     if not raw_pairs:
         return set()
     res_meta = resolved_path(metadata_dir)
@@ -275,6 +283,35 @@ _RETIRED_CLAIMS_MAX = 4
 _RETIRED_CLAIMS_LOCK = threading.Lock()
 
 
+def _resolve_claim_path(
+    is_lib: bool,
+    raw_file: str,
+    res_meta: Path,
+    res_proj: Path,
+    dir_cache: dict[tuple[Path, str], Path],
+    path_cache: dict[tuple[bool, str], Path],
+    *,
+    validated: bool = False,
+) -> Path:
+    cache_key = (is_lib, raw_file)
+    hit = path_cache.get(cache_key)
+    if hit is not None:
+        return hit
+    root = res_proj if is_lib else res_meta
+    if validated:
+        rel = _validate_identity_file_cached(raw_file)
+        resolved = _resolve_validated_rel(root, rel, dir_cache)
+    else:
+        try:
+            rel = _validate_identity_file_cached(raw_file)
+        except ValueError:
+            resolved = resolved_path(root / raw_file)
+        else:
+            resolved = _resolve_validated_rel(root, rel, dir_cache)
+    path_cache[cache_key] = resolved
+    return resolved
+
+
 def _retired_claims(
     entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
 ) -> _RetiredIndex:
@@ -297,20 +334,46 @@ def _retired_claims(
                 return cached
     by_name: dict[str, list[tuple[Path | None, str | None, Path]]] = {}
     nameless: list[tuple[Path | None, str | None, Path]] = []
+    res_meta: Path | None = None
+    res_proj: Path | None = None
+    dir_cache: dict[tuple[Path, str], Path] = {}
+    path_cache: dict[tuple[bool, str], Path] = {}
     for entry in entries.values():
         if not entry.get("binding_history"):
             continue
+        if res_meta is None:
+            res_meta = resolved_path(metadata_dir)
+            res_proj = resolved_path(project_root)
+        assert res_proj is not None
         current_file = str(entry.get("file") or "")
-        current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
-        current_path = resolved_path(current_root / current_file) if current_file else None
+        current_path = (
+            _resolve_claim_path(
+                entry.get("kind") == "LIBRARY",
+                current_file,
+                res_meta,
+                res_proj,
+                dir_cache,
+                path_cache,
+            )
+            if current_file
+            else None
+        )
         current_name = entry.get("name") if current_file else None
         for event in validated_history(entry):
             previous = event["previous"]
             previous_file = str(previous.get("file") or "")
             if not previous_file:
                 continue
-            root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-            claim = (current_path, current_name, resolved_path(root / previous_file))
+            prev_path = _resolve_claim_path(
+                previous.get("kind") == "LIBRARY",
+                previous_file,
+                res_meta,
+                res_proj,
+                dir_cache,
+                path_cache,
+                validated=True,
+            )
+            claim = (current_path, current_name, prev_path)
             previous_name = previous.get("name")
             if previous_name in (None, ""):
                 nameless.append(claim)
@@ -531,6 +594,51 @@ def _normalise_identity(
     }
 
 
+_ModuleOwnerIndex = tuple[
+    dict[str, list[tuple[str, int, str]]],
+    dict[str, list[tuple[str, int, str]]],
+]
+
+
+def _get_module_owner_index(
+    doc: Any,
+    key_index: dict[tuple[str, int], str],
+    module: str,
+    module_key: str,
+    owner_indexes: dict[str, _ModuleOwnerIndex],
+) -> _ModuleOwnerIndex:
+    """Build or reuse a ``(by_name, by_symbol)`` index for *module_key* via ``peek``."""
+    cached = owner_indexes.get(module_key)
+    if cached is not None:
+        return cached
+    by_name: dict[str, list[tuple[str, int, str]]] = {}
+    by_symbol: dict[str, list[tuple[str, int, str]]] = {}
+    for (other_module, other_va), other_key in key_index.items():
+        if other_module != module and preset_module_key(other_module) != module_key:
+            continue
+        other = peek(doc, other_key)
+        if not other.get("file"):
+            continue
+        item = (other_module, other_va, other_key)
+        other_name = other.get("name")
+        if other_name:
+            bucket = by_name.get(other_name)
+            if bucket is None:
+                by_name[other_name] = [item]
+            else:
+                bucket.append(item)
+        other_sym = other.get("symbol")
+        if other_sym:
+            bucket = by_symbol.get(other_sym)
+            if bucket is None:
+                by_symbol[other_sym] = [item]
+            else:
+                bucket.append(item)
+    built = (by_name, by_symbol)
+    owner_indexes[module_key] = built
+    return built
+
+
 def _apply_change(
     doc: Any,
     directory: Path,
@@ -544,6 +652,11 @@ def _apply_change(
     now: datetime | None,
     retired: dict[Any, bool],
     native_size: int | None = None,
+    key_index: dict[tuple[str, int], str] | None = None,
+    owner_indexes: dict[str, _ModuleOwnerIndex] | None = None,
+    res_meta: Path | None = None,
+    res_proj: Path | None = None,
+    dir_cache: dict[tuple[Path, str], Path] | None = None,
 ) -> dict[str, Any] | None:
     """Apply one validated change to an open metadata document.
 
@@ -552,7 +665,9 @@ def _apply_change(
     replayed apply — a retry after a lost response, a crash-restart of the
     same reviewed change — converges instead of appending a duplicate event.
     """
-    key = resolve_metadata_key(doc, module, va)
+    if key_index is None:
+        key_index = build_metadata_key_index(doc)
+    key = resolve_metadata_key(doc, module, va, index=key_index)
     if key not in doc:
         raise ValueError(f"no native metadata row for {module}.0x{va:x}")
     entry = doc[key]
@@ -568,42 +683,84 @@ def _apply_change(
             return None
         raise ValueError("replacement is already the current source binding")
     if counterpart_va is not None:
-        other_key = resolve_metadata_key(doc, module, counterpart_va)
+        other_key = resolve_metadata_key(doc, module, counterpart_va, index=key_index)
         counterpart = doc.get(other_key, {})
         if other_key not in retired and counterpart.get("file"):
             retired[other_key] = retired_binding(counterpart)
         if not counterpart.get("file") or retired[other_key]:
             raise ValueError("counterpart must have a current source binding in this target")
+    module_key = preset_module_key(module)
     if identity is not None:
-        replacement_root = project_root if identity["kind"] == "LIBRARY" else directory
-        replacement_path = resolved_path(replacement_root / identity["file"])
-        module_key = preset_module_key(module)
-        for (other_module, other_va), other_key in build_metadata_key_index(doc).items():
-            # Same raw spelling as *module* already matches *module_key*; fold
-            # only when the spelling differs (whole-doc rebinds used to fold
-            # every other row's module even when it was identical).
-            if other_va == va or (
-                other_module != module and preset_module_key(other_module) != module_key
-            ):
-                continue
-            # peek reads the other rows without tomlkit-parsing each one; the cheap
-            # name and symbol test runs before the history and path checks.
-            other = peek(doc, other_key)
-            if not other.get("file") or (
-                other.get("name") != identity["name"] and other.get("symbol") != identity["symbol"]
-            ):
-                continue
-            if other_key not in retired:
-                retired[other_key] = retired_binding(other)
-            if retired[other_key]:
-                continue
-            other_root = project_root if other.get("kind") == "LIBRARY" else directory
-            other_path = resolved_path(other_root / validate_identity_file(str(other["file"])))
-            if other_path == replacement_path:
-                raise ValueError(
-                    f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
+        if res_meta is None:
+            res_meta = resolved_path(directory)
+        if res_proj is None:
+            res_proj = resolved_path(project_root)
+        if dir_cache is None:
+            dir_cache = {}
+        replacement_root = res_proj if identity["kind"] == "LIBRARY" else res_meta
+        replacement_path = _resolve_validated_rel(replacement_root, identity["file"], dir_cache)
+        id_name = identity["name"]
+        id_symbol = identity["symbol"]
+        if owner_indexes is not None:
+            by_name, by_symbol = _get_module_owner_index(
+                doc, key_index, module, module_key, owner_indexes
+            )
+            candidates: list[tuple[str, int, str]] = []
+            seen_keys: set[str] = set()
+            for bucket in (by_name.get(id_name), by_symbol.get(id_symbol)):
+                if not bucket:
+                    continue
+                for cand in bucket:
+                    if cand[1] != va and cand[2] not in seen_keys:
+                        seen_keys.add(cand[2])
+                        candidates.append(cand)
+            for other_module, other_va, other_key in candidates:
+                other = peek(doc, other_key)
+                if not other.get("file") or (
+                    other.get("name") != id_name and other.get("symbol") != id_symbol
+                ):
+                    continue
+                if other_key not in retired:
+                    retired[other_key] = retired_binding(other)
+                if retired[other_key]:
+                    continue
+                other_root = res_proj if other.get("kind") == "LIBRARY" else res_meta
+                other_path = _resolve_validated_rel(
+                    other_root, _validate_identity_file_cached(str(other["file"])), dir_cache
                 )
-    previous = {key: clone_plain(value) for key, value in entry.items() if key in _PREVIOUS_FIELDS}
+                if other_path == replacement_path:
+                    raise ValueError(
+                        f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
+                    )
+        else:
+            for (other_module, other_va), other_key in key_index.items():
+                # Same raw spelling as *module* already matches *module_key*; fold
+                # only when the spelling differs (whole-doc rebinds used to fold
+                # every other row's module even when it was identical).
+                if other_va == va or (
+                    other_module != module and preset_module_key(other_module) != module_key
+                ):
+                    continue
+                # peek reads the other rows without tomlkit-parsing each one; the cheap
+                # name and symbol test runs before the history and path checks.
+                other = peek(doc, other_key)
+                if not other.get("file") or (
+                    other.get("name") != id_name and other.get("symbol") != id_symbol
+                ):
+                    continue
+                if other_key not in retired:
+                    retired[other_key] = retired_binding(other)
+                if retired[other_key]:
+                    continue
+                other_root = res_proj if other.get("kind") == "LIBRARY" else res_meta
+                other_path = _resolve_validated_rel(
+                    other_root, _validate_identity_file_cached(str(other["file"])), dir_cache
+                )
+                if other_path == replacement_path:
+                    raise ValueError(
+                        f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
+                    )
+    previous = {k: clone_plain(value) for k, value in entry.items() if k in _PREVIOUS_FIELDS}
     event = {
         "action": "retire" if identity is None else "rebind",
         "reason": reason.strip(),
@@ -612,13 +769,19 @@ def _apply_change(
         "replacement": identity or {},
         "counterpart_va": counterpart_va or 0,
     }
-    entry["binding_history"] = validate_binding_history([*history, event])
+    checked_event: dict[str, Any] = clone_plain(_check_event(event, normalize=True))
+    entry["binding_history"] = [*history, checked_event]
     if native_size is not None and not entry.get("size"):
         entry["size"] = native_size
     for field in (*FUNCTION_IDENTITY_FIELDS, "status", "similarity", "blocker", "blocker_delta"):
         entry.pop(field, None)
     if identity is not None:
         entry.update(identity)
+        if owner_indexes is not None and module_key in owner_indexes:
+            by_name, by_symbol = owner_indexes[module_key]
+            item = (module, va, key)
+            by_name.setdefault(identity["name"], []).append(item)
+            by_symbol.setdefault(identity["symbol"], []).append(item)
     stamp_provenance(entry, "rehome", now=now)
     retired[key] = identity is None
     return event
@@ -735,6 +898,7 @@ def change_source_binding(
 
     def prepare() -> tuple[Any, dict[str, Any]]:
         doc, digest = _load_binding_doc(path, fields, expected_digest, expected_inputs)
+        key_index = build_metadata_key_index(doc)
         event = _apply_change(
             doc,
             directory,
@@ -746,6 +910,7 @@ def change_source_binding(
             counterpart_va=counterpart_va,
             now=now,
             retired={},
+            key_index=key_index,
         )
         body = (
             _already_applied_record(module, va, reason, identity, counterpart_va, now)
@@ -817,7 +982,13 @@ def change_source_bindings_batch(
         doc, digest = _load_binding_doc(
             path, fields, expected_digest, expected_inputs, allow_absent_input=True
         )
+        key_index = build_metadata_key_index(doc)
         retired: dict[Any, bool] = {}
+        rebind_count = sum(1 for c in prepared if c["identity"] is not None)
+        owner_indexes: dict[str, _ModuleOwnerIndex] | None = {} if rebind_count > 1 else None
+        res_meta = resolved_path(metadata_dir)
+        res_proj = resolved_path(root)
+        dir_cache: dict[tuple[Path, str], Path] = {}
         raw_events = [
             _apply_change(
                 doc,
@@ -831,6 +1002,11 @@ def change_source_bindings_batch(
                 now=now,
                 retired=retired,
                 native_size=change["native_size"],
+                key_index=key_index,
+                owner_indexes=owner_indexes,
+                res_meta=res_meta,
+                res_proj=res_proj,
+                dir_cache=dir_cache,
             )
             for change in prepared
         ]

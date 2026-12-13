@@ -504,6 +504,8 @@ def _check_scan_collision(
     new_name: str,
     json_output: bool,
     allow_other_module: bool = False,
+    *,
+    skip_identity: tuple[str, int] | None = None,
 ) -> None:
     """Refuse a new name an active-target annotation already uses (decorated or not).
 
@@ -512,19 +514,32 @@ def _check_scan_collision(
     same file, so the name is not a duplicate symbol in this image.
     """
     own_module = getattr(skip, "module", "") or ""
+    exact_syms = (new_name, f"_{new_name}")
+    # stdcall `_name@N`, vectorcall `name@@N`, fastcall `@name@N`.
+    pref_syms = (f"_{new_name}@", f"{new_name}@@", f"@{new_name}@")
     for e in entries:
         if e is skip:
+            continue
+        if (
+            skip_identity is not None
+            and (
+                getattr(e, "module", ""),
+                getattr(e, "va", 0),
+            )
+            == skip_identity
+        ):
             continue
         if allow_other_module and (getattr(e, "module", "") or "") != own_module:
             continue
         name = getattr(e, "name", "") or ""
+        if name == new_name:
+            error_exit(
+                _DUPLICATE.format(name=new_name, where=getattr(e, "filepath", "?")),
+                json_mode=json_output,
+                kind="usage",
+            )
         symbol = getattr(e, "symbol", "") or ""
-        if (
-            name == new_name
-            or symbol in (new_name, f"_{new_name}")
-            # stdcall `_name@N`, vectorcall `name@@N`, fastcall `@name@N`.
-            or symbol.startswith((f"_{new_name}@", f"{new_name}@@", f"@{new_name}@"))
-        ):
+        if symbol and (symbol in exact_syms or symbol.startswith(pref_syms)):
             error_exit(
                 _DUPLICATE.format(name=new_name, where=getattr(e, "filepath", "?")),
                 json_mode=json_output,
@@ -550,8 +565,7 @@ def _plan_function(
     """Resolve the function identity, then plan its rename."""
     from rebrew.metadata.functions import get_entry
 
-    # A rename reads names and identities, not comparison scores.
-    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False)
+    entries: list[Any] | None = None
     identity = _parse_identity(target_ident)
     if identity is not None:
         module, va = identity
@@ -580,6 +594,10 @@ def _plan_function(
         selected = Selection(KIND_FUNCTION, module, va)
         match = None
     else:
+        # A rename reads names and identities, not comparison scores.
+        entries = scan_reversed_dir(
+            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False
+        )
         matches = _match_functions(cfg, entries, target_ident)
         if len(matches) > 1:
             error_exit(
@@ -626,14 +644,19 @@ def _plan_function(
         moved = filepath.with_name(f"{new_name}{filepath.suffix}")
         if moved.is_file():
             return _already_named_plan(selected, new_name, moved, new_name)
+    if entries is None:
+        # A rename reads names and identities, not comparison scores.
+        entries = scan_reversed_dir(
+            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False
+        )
     # A library header alias can share the compiled definition's native identity.
-    others = [
-        entry
-        for entry in entries
-        if (getattr(entry, "module", ""), getattr(entry, "va", 0)) != (selected.module, selected.va)
-    ]
     _check_scan_collision(
-        others, match, new_name, json_output, allow_other_module=shared_definition
+        entries,
+        match,
+        new_name,
+        json_output,
+        allow_other_module=shared_definition,
+        skip_identity=(selected.module, selected.va),
     )
     plan = plan_symbol_rename(
         cfg,
@@ -735,7 +758,12 @@ def _match_functions(cfg: Any, entries: list[Any], target_ident: str) -> list[An
         rev_rel = Path(cfg.reversed_dir).relative_to(cfg.root)
     except ValueError, TypeError, AttributeError:
         rev_rel = Path(cfg.reversed_dir)
-    target_norm = unicodedata.normalize("NFC", target_ident)
+    target_norm = (
+        target_ident if target_ident.isascii() else unicodedata.normalize("NFC", target_ident)
+    )
+    target_is_ascii = target_norm.isascii()
+    dec_va = int(target_norm) if (target_is_ascii and target_norm.isdigit()) else None
+    has_sep = "/" in target_norm or "\\" in target_norm
     # Resolved once, not per entry: resolve() lstats every path component.
     # resolved_path memoizes on lstat identity.
     rev_root = Path(cfg.reversed_dir) if hasattr(cfg, "reversed_dir") else None
@@ -745,35 +773,60 @@ def _match_functions(cfg: Any, entries: list[Any], target_ident: str) -> list[An
     # The resolved-absolute form can only match an absolute target spelling;
     # name/VA targets (the common rename) skip the per-entry lstat entirely.
     want_absolute = Path(target_norm).is_absolute()
+    if not target_norm:
+        return []
+
+    def _eq(val: str) -> bool:
+        return val == target_norm or (
+            not target_is_ascii
+            and not val.isascii()
+            and unicodedata.normalize("NFC", val) == target_norm
+        )
+
     matches = []
     for e in entries:
         if getattr(e, "is_data", False):
             continue
-        name = getattr(e, "name", "") or ""
-        sym = getattr(e, "symbol", "") or ""
-        fp = str(getattr(e, "filepath", "") or "")
         va = getattr(e, "va", 0)
         if va_ident is not None and va == va_ident:
             matches.append(e)
             continue
-        # ASCII spellings are already NFC; normalize only the rest.
-        forms = {name, sym, fp, Path(fp).name, f"0x{va:x}", f"0x{va:X}", str(va)}
-        if fp:
-            forms |= {
-                (rev_rel / fp).as_posix(),
-                str(rev_rel / fp),
-            }
-            if want_absolute and root_resolved is not None:
-                forms.add(str(resolved_path(root_resolved / rev_rel / fp)))
-            elif want_absolute and rev_resolved is not None:
-                forms.add(str(resolved_path(rev_resolved / fp)))
-        if any(
-            f == target_norm
-            or (f and not f.isascii() and unicodedata.normalize("NFC", f) == target_norm)
-            for f in forms
-            if f
-        ):
+        if dec_va is not None and va == dec_va and str(va) == target_norm:
             matches.append(e)
+            continue
+        name = getattr(e, "name", "") or ""
+        if name and _eq(name):
+            matches.append(e)
+            continue
+        sym = getattr(e, "symbol", "") or ""
+        if sym and _eq(sym):
+            matches.append(e)
+            continue
+        fp = str(getattr(e, "filepath", "") or "")
+        if not fp:
+            continue
+        if _eq(fp):
+            matches.append(e)
+            continue
+        if not has_sep:
+            base = (
+                fp.rsplit("/", 1)[-1]
+                if ("\\" not in fp and not fp.endswith("/"))
+                else Path(fp).name
+            )
+            if base and _eq(base):
+                matches.append(e)
+            continue
+        joined = rev_rel / fp
+        if _eq(joined.as_posix()) or _eq(str(joined)):
+            matches.append(e)
+            continue
+        if want_absolute:
+            if root_resolved is not None:
+                if _eq(str(resolved_path(root_resolved / joined))):
+                    matches.append(e)
+            elif rev_resolved is not None and _eq(str(resolved_path(rev_resolved / fp))):
+                matches.append(e)
     return matches
 
 
@@ -795,25 +848,40 @@ def _plan_data(
     # A rename reads names and identities, not comparison scores.
     entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=False)
     rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
-    scan_files = {
-        (getattr(e, "module", "") or "", getattr(e, "va", 0)): getattr(e, "filepath", "")
-        for e in entries
-        if getattr(e, "is_data", False)
-    }
+    data_scan: list[Any] = []
+    scan_files: dict[tuple[str, int], str] = {}
+    for e in entries:
+        if getattr(e, "is_data", False):
+            data_scan.append(e)
+            scan_files[getattr(e, "module", "") or "", getattr(e, "va", 0)] = getattr(
+                e, "filepath", ""
+            )
     identity = _parse_identity(target_ident)
     va_ident = _parse_va(target_ident)
-    target_norm = unicodedata.normalize("NFC", target_ident)
+    target_norm = (
+        target_ident if target_ident.isascii() else unicodedata.normalize("NFC", target_ident)
+    )
+    target_is_ascii = target_norm.isascii()
     target_module_name = preset_module_key(getattr(cfg, "module", "") or "")
     _mod_key = preset_module_key
     identity_key = (_mod_key(identity[0]), identity[1]) if identity is not None else None
 
-    def named(key: tuple[str, int], row: dict[str, Any]) -> bool:
-        if identity_key is not None:
-            return (_mod_key(key[0]), key[1]) == identity_key
-        stored = unicodedata.normalize("NFC", str(row.get("name") or ""))
-        return target_norm == stored or (va_ident is not None and key[1] == va_ident)
-
-    candidates = [key for key, row in rows.items() if named(key, row)]
+    if identity_key is not None:
+        id_mod, id_va = identity_key
+        candidates = [key for key in rows if key[1] == id_va and _mod_key(key[0]) == id_mod]
+    else:
+        candidates = []
+        for key, row in rows.items():
+            if va_ident is not None and key[1] == va_ident:
+                candidates.append(key)
+                continue
+            raw_name = str(row.get("name") or "")
+            if raw_name == target_norm or (
+                not target_is_ascii
+                and not raw_name.isascii()
+                and unicodedata.normalize("NFC", raw_name) == target_norm
+            ):
+                candidates.append(key)
     own = [key for key in candidates if _mod_key(key[0]) == target_module_name]
     picked = own or candidates
     if len(picked) > 1:
@@ -824,7 +892,6 @@ def _plan_data(
             json_mode=json_output,
             kind="usage",
         )
-    data_scan = [e for e in entries if getattr(e, "is_data", False)]
     if not picked:
         if identity is not None or va_ident is not None:
             error_exit(
