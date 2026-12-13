@@ -438,6 +438,42 @@ class TestBreakClassification:
         removed, changed = self._classify("def f|a: int|-> int", "def f|a: int|b: str = 'x'|-> int")
         assert (removed, changed) == (False, False)
 
+    def test_keyword_only_boundary_is_rendered_and_not_a_break_when_optional(self) -> None:
+        """A bare ``*`` renders, and an optional keyword-only parameter is no break.
+
+        ``_render_args`` dropped the bare ``*``, so ``def f(a, *, b=1)`` read
+        as a plain positional append and a positional parameter inserted
+        after it scored the same. Keyword-only parameters cannot shift a
+        positional slot, so CONTRIBUTING.md needs no note for them; the
+        marker is what keeps the two kinds apart.
+        """
+        source = {
+            Path("src/rebrew/utils.py"): (
+                "def f(a: int) -> int:\n    return a\n\n"
+                "def g(a: int, *, b: int = 1) -> int:\n    return a + b\n"
+            )
+        }
+        surface = public_surface(Path("src/rebrew"), source=source)["utils"]
+        assert surface["g"] == ("def g", "!a: int", "*", "b: int=1", "-> int")
+        _, changed, _ = diff_surfaces(
+            {"utils": {"f": ("def f", "!a: int", "-> int")}},
+            {"utils": {"f": ("def f", "!a: int", "*", "b: int=1", "-> int")}},
+        )
+        assert changed == {}
+        # A required keyword-only parameter still breaks.
+        _, changed, _ = diff_surfaces(
+            {"utils": {"f": ("def f", "!a: int", "*", "-> int")}},
+            {"utils": {"f": ("def f", "!a: int", "*", "!b: int", "-> int")}},
+        )
+        assert changed == {
+            "utils": {
+                "f": (
+                    ("def f", "!a: int", "*", "-> int"),
+                    ("def f", "!a: int", "*", "!b: int", "-> int"),
+                )
+            }
+        }
+
     def test_option_added_mid_list_is_not_a_break(self) -> None:
         removed, changed = self._classify(
             "def f|a: int = 1|dry_run: bool = False|-> int",

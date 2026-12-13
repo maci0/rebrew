@@ -2604,6 +2604,42 @@ class TestReleaseCheck:
         )
         assert self._check(tmp_path, monkeypatch, major, version="2.0.0") == 0
 
+    def test_cli_break_split_over_wrapped_lines_fails_a_minor(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A wrapped bullet joins before scoring, or its verb is invisible.
+
+        Changelog bullets wrap at the house line width: "the `frobnicate`"
+        and "command is removed" land on different physical lines, and the
+        old first-line-only scoring passed the minor cut. A dotted config
+        key name puts a period between the noun and its verb the same way.
+        """
+        wrapped = (
+            "## [Unreleased]\n\n## [1.3.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** the `frobnicate`\n  command is removed; use `frob`.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, wrapped, version="1.3.0") == 1
+        dotted = (
+            "## [Unreleased]\n\n## [1.3.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** config key `toolchains.dir` is renamed to `toolchains.root`.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, dotted, version="1.3.0") == 1
+        meaning = (
+            "## [Unreleased]\n\n## [1.3.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** config key `compiler.timeout` now means seconds.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, meaning, version="1.3.0") == 1
+
+    def test_wrapped_python_break_in_a_patch_still_fails(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """The join feeds the patch gate too, not only the CLI wording."""
+        patched = (
+            "## [Unreleased]\n\n## [1.2.3] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** `rebrew.thing` is\n  gone.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, patched) == 1
+
 
 class TestInstalledWheelAssetRuntime:
     """Proves the built wheel provides working runtime behaviors for packaged assets.

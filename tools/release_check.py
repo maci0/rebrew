@@ -165,6 +165,27 @@ def _problems(version: str, text: str) -> list[str]:
     return problems
 
 
+def _breaking_bullets(lines: list[str]) -> list[str]:
+    """The ``**Breaking:**`` bullets in *lines*, wrapped continuations joined.
+
+    A bullet wraps at the changelog's line width, so "the ``frobnicate``"
+    and "command is removed" land on different lines; scoring the first
+    line only misses every break whose verb lands on the continuation.
+    """
+    bullets: list[str] = []
+    current: list[str] = []
+    for line in lines:
+        if line.startswith("- "):
+            if current:
+                bullets.append(" ".join(current))
+            current = [line] if line.startswith("- **Breaking:**") else []
+        elif current:
+            current.append(line.strip())
+    if current:
+        bullets.append(" ".join(current))
+    return bullets
+
+
 def _bump_problems(version: str, last: str, text: str) -> list[str]:
     """Return every reason the bump itself is the wrong level for the notes.
 
@@ -176,14 +197,10 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
         # Not bumped (reported elsewhere): the dated section is already shipped.
         return problems
     segment = _version_section_heading(version)
-    breaking = [line for line in _section_body(text, segment) if line.startswith("- **Breaking:**")]
+    breaking = _breaking_bullets(_section_body(text, segment))
     # A break under [Unreleased] ships in this release, so a patch cut from it
     # still needs the minor bump.
-    breaking += [
-        line
-        for line in _section_body(text, _UNRELEASED_HEADING)
-        if line.startswith("- **Breaking:**")
-    ]
+    breaking += _breaking_bullets(_section_body(text, _UNRELEASED_HEADING))
     if not breaking:
         return problems
     old, new = _release_segments(last.removeprefix("v")), _release_segments(version)
@@ -197,13 +214,19 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
     # minor may carry Python/format breaks, but a CLI/config break named in a
     # Breaking entry must not ship there. Keyed on the entry wording those
     # breaks use (command/flag/config-key removal, rename, meaning change),
-    # so an ordinary Python-symbol break in a minor stays allowed.
+    # so an ordinary Python-symbol break in a minor stays allowed. The
+    # bridge crosses backtick spans because a dotted key name
+    # (``config key `toolchains.dir` is renamed``) puts a period between the
+    # noun and its verb, but it stops at a period outside backticks so two
+    # sentences cannot pair up.
     cli_config = [
         line
         for line in breaking
         if re.search(
-            r"\b(?:command|flag|config key)\b[^.]*\b(?:removed|renamed|gone|dropped|no longer)\b"
-            r"|\b(?:removed|renamed|gone|dropped)\b[^.]*\b(?:command|flag|config key)\b",
+            r"\b(?:command|flag|config key)\b(?:`[^`]*`|[^.`])*\b(?:removed|renamed|gone|dropped|no longer)\b"
+            r"|\b(?:removed|renamed|gone|dropped)\b(?:`[^`]*`|[^.`])*\b(?:command|flag|config key)\b"
+            r"|\bconfig key\b(?:`[^`]*`|[^.`])*\b(?:renamed|meaning|means)\b"
+            r"|\b(?:renamed|meaning changed|meaning)\b(?:`[^`]*`|[^.`])*\bconfig key\b",
             line,
             re.IGNORECASE,
         )

@@ -163,6 +163,11 @@ def _render_args(args: ast.arguments) -> list[str]:
         parts.append("/")
     if args.vararg:
         parts.append(f"*{_render_arg(args.vararg)}")
+    elif args.kwonlyargs:
+        # A bare ``*`` (no ``*args``) rendering: without it, a keyword-only
+        # parameter reads as a plain positional one and inserting it at the
+        # boundary looks like an appended optional (``_appends_only_optional``).
+        parts.append("*")
     parts += [_render_arg(a, d) for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True)]
     if args.kwarg:
         parts.append(f"**{_render_arg(args.kwarg)}")
@@ -663,6 +668,13 @@ def _appends_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> b
     Compared by membership, so Typer flags may move or appear mid-list;
     positional call compatibility is not checked. With existing **kwargs, the
     whole parameter list must match.
+
+    A parameter added after a rendered bare ``*`` is keyword-only: it cannot
+    shift a positional slot and is not a break (CONTRIBUTING.md), so it may
+    appear anywhere in the keyword-only tail, including inserting it at the
+    boundary. A parameter added before (or instead of) that marker is
+    positional and must only append, so a required parameter inserted at the
+    boundary, or a positional one added before the marker, still breaks.
     """
     if before[0] != after[0] or before[-1] != after[-1]:
         return False
@@ -670,8 +682,25 @@ def _appends_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> b
     new_params = list(after[1:-1])
     if any(p.startswith("**") for p in old_params):
         return old_params == new_params
-    rest = list(new_params)
-    for param in old_params:
+    star = new_params.index("*") if "*" in new_params else len(new_params)
+    positional, keyword_only = (
+        new_params[:star],
+        new_params[star + 1 :] if "*" in new_params else [],
+    )
+    old_star = old_params.index("*") if "*" in old_params else len(old_params)
+    old_positional = old_params[:old_star]
+    old_keyword_only = old_params[old_star + 1 :] if "*" in old_params else []
+    if any(p.startswith("**") for p in positional):
+        return old_params == new_params
+    rest = list(positional)
+    for param in old_positional:
+        if param not in rest:
+            return False
+        rest.remove(param)
+    if any(p.startswith("!") or "=" not in p for p in rest):
+        return False
+    rest = list(keyword_only)
+    for param in old_keyword_only:
         if param not in rest:
             return False
         rest.remove(param)
