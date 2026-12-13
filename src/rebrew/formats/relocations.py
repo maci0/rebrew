@@ -141,6 +141,7 @@ def _elf_spans(info: BinaryInfo) -> list[tuple[int, int]]:
         kinds.X86_PC32: 4,
         kinds.X86_GOT32: 4,
         kinds.X86_PLT32: 4,
+        kinds.X86_32PLT: 4,
         kinds.X86_GLOB_DAT: 4,
         kinds.X86_JUMP_SLOT: 4,
         kinds.X86_RELATIVE: 4,
@@ -153,9 +154,17 @@ def _elf_spans(info: BinaryInfo) -> list[tuple[int, int]]:
         kinds.X86_64_JUMP_SLOT: 8,
         kinds.X86_64_RELATIVE: 8,
         kinds.X86_64_GOTPCREL: 4,
+        kinds.X86_64_GOTPC32: 4,
+        kinds.X86_64_GOTPCRELX: 4,
+        kinds.X86_64_REX_GOTPCRELX: 4,
         kinds.X86_64_32: 4,
         kinds.X86_64_32S: 4,
         kinds.X86_64_IRELATIVE: 8,
+        kinds.X86_64_GOT64: 8,
+        kinds.X86_64_GOTPC64: 8,
+        kinds.X86_64_GOTPCREL64: 8,
+        kinds.X86_64_GOTPLT64: 8,
+        kinds.X86_64_PLTOFF64: 8,
     }
     spans: list[tuple[int, int]] = []
     for entry in binary.relocations:
