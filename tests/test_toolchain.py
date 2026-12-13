@@ -418,6 +418,36 @@ class TestImageMsvcEnv:
         assert image_msvc_env(TOOLCHAINS["mingw-16.2.0"]) == {}
 
 
+class TestContainerHardeningCoverage:
+    def test_every_container_run_site_uses_docker_hardening_args(self) -> None:
+        """A bare container argv would ship without the shared bounds.
+
+        ``docker_hardening_args`` is the one place the cap drop,
+        ``--pull=never`` ban, and resource limits live; its docstring
+        promises every ``docker run`` uses it. Scan the source tree so
+        a new run site that forgets the helper fails here instead of
+        silently compiling without those bounds.
+        """
+        src = Path(__file__).resolve().parents[1] / "src" / "rebrew"
+        offenders: list[str] = []
+        for path in sorted(src.rglob("*.py")):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for index, line in enumerate(lines):
+                stripped = line.strip()
+                if stripped not in {'"run",', '"create",'}:
+                    continue
+                # Container argv sites pair the verb with ``--rm`` or
+                # a container name; CLI command names (``@app.command(
+                # "run"``) and in-process rebrew argv (``"match", "run"``)
+                # do not.
+                window = "\n".join(lines[max(0, index - 6) : index + 12])
+                if "container_runtime(" not in window and "--name" not in window:
+                    continue
+                if "docker_hardening_args(" not in window:
+                    offenders.append(f"{path.relative_to(src)}:{index + 1}: {stripped}")
+        assert offenders == []
+
+
 class TestBindMount:
     def test_host_path_is_absolute_and_resolved(self, tmp_path: Path) -> None:
         # docker resolves a relative -v source against the daemon's cwd; call

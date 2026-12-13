@@ -1289,7 +1289,11 @@ class TestCiPins:
                 if "ci_uv_sync.sh" in step.get("run", "") and "--all-extras" in step["run"]:
                     all_extras.add(name)
         assert all_extras == {"lint", "test"}
-        assert {suffixes[name] for name in all_extras} == {"all-extras"}
+        # Lint and test sync different sets: test also installs --group
+        # m2c, so each needs its own suffix or one job restores the
+        # other's cache without the m2c (or with a stale m2c) build.
+        assert suffixes["lint"] == "all-extras"
+        assert suffixes["test"] == "all-extras-m2c"
         # The package job syncs a third set (--no-default-groups
         # --no-install-project in smoke-wheel), so it needs its own cache key;
         # other jobs sync plainly and share the default (empty) suffix.

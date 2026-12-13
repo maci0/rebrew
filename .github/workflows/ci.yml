@@ -303,7 +303,10 @@ jobs:
         uses: ./.github/actions/uv-env
         with:
           python-version: ${{ matrix.python-version }}
-          cache-suffix: all-extras
+          # Own suffix: this job's sync adds --group m2c over lint's set,
+          # so sharing lint's key would restore a cache built without
+          # the m2c build outputs (and vice versa).
+          cache-suffix: all-extras-m2c
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Cache Rust toolchain
         id: cache-rust
