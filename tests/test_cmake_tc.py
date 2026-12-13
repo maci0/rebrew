@@ -1450,6 +1450,32 @@ def test_borland_link_expands_cmakes_object_response_file(
     ]
 
 
+def test_borland_link_response_file_keeps_windows_backslashes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    proj = _borland_project(tmp_path, monkeypatch)
+    (proj / "build/CMakeFiles").mkdir(parents=True, exist_ok=True)
+    (proj / "build/CMakeFiles/t.rsp").write_text(
+        "CMakeFiles\\t.dir\\a.c.obj CMakeFiles\\t.dir\\b.c.obj\r\n", encoding="ascii", newline=""
+    )
+    seen: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        seen.append(Path(cmd[-1][3:].replace("\\", "/")).read_bytes().decode("ascii"))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    assert (
+        _docker_run(TOOLCHAINS["borland-5.0"], "link", ["@CMakeFiles/t.rsp", "/OUT:game.exe"]) == 0
+    )
+    build = f"{proj}/build"
+    assert seen[0].split("\r\n")[:3] == [
+        r"/LZ:\opt\bcc50\LIB CMakeFiles\t.dir\a.c.obj +",
+        r"CMakeFiles\t.dir\b.c.obj",
+        _to_w(f"{build}/game.exe"),
+    ]
+
+
 def test_borland_link_refuses_a_response_file_outside_the_project(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

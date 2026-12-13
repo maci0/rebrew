@@ -33,7 +33,6 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 lazy import os
 lazy import re
-lazy import shlex
 lazy import stat
 lazy import subprocess
 lazy import sys
@@ -76,6 +75,7 @@ lazy from rebrew.utils import (
     container_runtime,
     file_lock,
     run_process_group,
+    safe_shlex_split,
     tail_text,
 )
 lazy from rebrew.workspace import walk_up_to_root
@@ -665,7 +665,11 @@ def _borland_args(
     for arg in args:
         if arg.startswith("@"):
             source = _response_source(arg[1:], root)
-            flat += shlex.split(source.read_text(encoding="utf-8", errors="surrogateescape"))
+            # safe_shlex_split, not POSIX shlex.split: response paths may
+            # carry Windows backslashes a POSIX split eats as escapes.
+            flat += safe_shlex_split(
+                source.read_text(encoding="utf-8", errors="surrogateescape", newline="")
+            )
         else:
             flat.append(arg)
     flags: list[str] = []
