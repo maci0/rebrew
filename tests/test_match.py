@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import typer
 from source_util import SourceFixture, write_source
 
 from rebrew.matching.batch import StubInfo
@@ -2761,6 +2762,79 @@ class TestGaCeiling:
         assert text == expected
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
         assert (entry or {}).get("blocker") == expected
+
+    def test_single_ga_ceiling_lands_on_the_run_targets_binding(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A function anchored in two modules shares one symbol; the blocker
+        belongs to the module the GA compared, never to the twin at this VA."""
+        from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
+        from rebrew.matching.run import run_single_ga
+        from rebrew.metadata.functions import load_metadata
+
+        class FakeGA:
+            elapsed_sec = 1.0
+            stagnant_gens = 0
+            restarts = 0
+            rng_seed = 7
+            pairs_count = 0
+            generation = 60
+
+            def __init__(self, *a: Any, **k: Any) -> None:
+                pass
+
+            def run(self, clock: Any = None) -> tuple[str, float]:
+                return ("int f(void) { return 1; }", EXACT_SCORE_THRESHOLD + 1)
+
+            def close(self) -> None:
+                pass
+
+        monkeypatch.setattr("rebrew.matching.run.BinaryMatchingGA", FakeGA)
+        monkeypatch.setattr("rebrew.matching.run._classify_ga_ceiling", lambda *a, **k: "register")
+        source = tmp_path / "f.c"
+        source.write_text(
+            "/* ADDRESS: TWIN 0x10002000 */\n/* ADDRESS: SERVER 0x10001000 */\n"
+            "int f(void) { return 0; }\n",
+            encoding="utf-8",
+        )
+        cfg = SimpleNamespace(
+            **vars(self._cfg(tmp_path)), compiler_profile="", compile_timeout=60, posix_style=False
+        )
+        p = SimpleNamespace(
+            cfg=cfg,
+            seed_src=source.read_text(encoding="utf-8"),
+            seed_c=source,
+            target_bytes=b"\xc3" * 4,
+            cl="cl",
+            inc="",
+            cflags="/O2",
+            symbol="_f",
+            va_int=0x10001000,
+            msvc_env=None,
+            cc=None,
+            target_size=4,
+        )
+        with pytest.raises(typer.Exit):
+            run_single_ga(
+                p,
+                out_dir=str(tmp_path / "out"),
+                generations=60,
+                pop_size=4,
+                jobs=1,
+                compare_obj=False,
+                lib=None,
+                ldflags=None,
+                seed=7,
+                json_output=True,
+                extra_seed=None,
+                no_seed=True,
+            )
+        capsys.readouterr()
+        blockers = {
+            key: row["blocker"] for key, row in load_metadata(tmp_path).items() if "blocker" in row
+        }
+        assert list(blockers) == [("SERVER", 0x10001000)], blockers
+        assert blockers[("SERVER", 0x10001000)].startswith("GA_CEILING:")
 
     def test_document_writes_blocker_when_encoding_only(
         self, tmp_path: Path, monkeypatch: Any

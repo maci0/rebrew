@@ -29,7 +29,7 @@ lazy from rebrew.compiler.toolchain import (
     include_cache_scope,
     warm_session_scope,
 )
-lazy from rebrew.config import ProjectConfig
+lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.limits import NO_DELTA
@@ -54,7 +54,6 @@ lazy from rebrew.matching.sweep import (
     BuildParams,
     compile_cflags,
     run_flag_sweep,
-    select_annotation,
     timeout_deadline,
 )
 lazy from rebrew.metadata.bindings import read_source_bindings
@@ -381,9 +380,11 @@ def run_single_ga(
                     "ceiling annotation parse failed for %s: %s", p.seed_c, exc, exc_info=True
                 )
                 annos = []
-            ann = select_annotation(annos, p.symbol) or (annos[0] if annos else None)
-            module = ann.module if ann is not None else ""
-            if module:
+            # The GA compared this target's bytes at p.va_int. A symbol also
+            # names the function's bindings in other modules, so choosing by
+            # symbol wrote the blocker under a twin module at this VA.
+            module = target_module(p.cfg)
+            if any(a.module == module and a.va == p.va_int for a in annos):
                 ceiling_blocker = _maybe_document_ga_ceiling(
                     p.cfg,
                     module,
