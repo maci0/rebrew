@@ -1570,6 +1570,32 @@ class TestHandle:
             assert status == 404, path
             assert "unknown target" in json.loads(body)["error"]
 
+    def test_error_envelope_redacts_personal_data_in_echoed_values(
+        self, dashboard: Dashboard
+    ) -> None:
+        """An unknown ``target``/``status``/query name is caller-supplied.
+
+        The error envelope interpolates it into the ``error`` prose; an
+        email or home path there must not be reflected verbatim into a
+        retained response (or a log recording the body). The stable
+        ``code`` and the unknown-target wording are unchanged.
+        """
+        for path in ("/api/summary", "/api/functions", "/api/sections"):
+            status, _, body = dashboard.handle("GET", path, {"target": ["alice@example.com"]})
+            assert status == 404, path
+            assert "alice@example.com" not in body, path
+            assert "alice" not in json.loads(body)["error"], path
+            assert json.loads(body)["code"] == "unknown_target", path
+        status, _, body = dashboard.handle(
+            "GET", "/api/summary", {"target": ["/home/alice/secret.c"]}
+        )
+        assert status == 404
+        assert "/home/alice" not in body
+        # A normal unknown target still names itself.
+        status, _, body = dashboard.handle("GET", "/api/summary", {"target": ["nope"]})
+        assert status == 404
+        assert json.loads(body)["error"] == "unknown target 'nope'"
+
     def test_every_known_route_dispatches_to_its_own_payload(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -5253,6 +5279,27 @@ class TestParseRejectionLog:
         with caplog.at_level(logging.WARNING, logger="rebrew.coverage.dashboard"):
             self._handler().send_error(400, "Bad request syntax\x1b")
         assert "\x1b" not in caplog.records[0].getMessage()
+
+    def test_personal_data_in_the_message_is_redacted_from_the_body(self) -> None:
+        """The stdlib message quotes the raw request line.
+
+        It reaches the response body, so an email or home path in it must
+        not be reflected verbatim (the log line already escapes it).
+        """
+        handler = self._handler()
+        bodies: list[bytes] = []
+
+        class _Sink:
+            def write(self, data: bytes) -> int:
+                bodies.append(data)
+                return len(data)
+
+        handler.wfile = _Sink()  # type: ignore[assignment]
+        handler.send_error(400, "bad alice@example.com /home/alice/x.c")
+        body = b"".join(bodies).decode("utf-8")
+        assert "alice@example.com" not in body
+        assert "/home/alice" not in body
+        assert json.loads(body)["code"] == "bad_request"
 
 
 class TestLifecycleLines:

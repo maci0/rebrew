@@ -5083,7 +5083,7 @@ Problem: Guild data rows already name `gm_DynastySequenceCounter` in GoldTL, Gol
 
 Proposed capability: a reviewed source-reference binding operation for data, analogous to binding function placeholders to an existing identity. Select explicit destination rows and source/scaffold owners, show every definition/declaration/user and target-specific macro, retain canonical metadata names, and reject ambiguous storage or target ownership. Keep linked-provider and storage-extent proof separate from spelling changes.
 
-Evidence/replay: `/home/maci/Projects/guild-rebrew/.scratch/readability-named-paths/dynasty-rename-preview.json`; `uv run --frozen rebrew data resolve 0x773d68 --width 4 --json`; search C for `g_773d68`. GoldTL raw map places the current scaffold symbol at0x8843f4, while native counter/getter load uses0x773d68. The raw-address getter is object EXACT; replacing its operand with an extern produces a different comparison scope and cannot be presented as an unchanged EXACT result. No source rename or metadata workaround applied.
+Evidence/replay: `<project>/.scratch/readability-named-paths/dynasty-rename-preview.json`; `uv run --frozen rebrew data resolve 0x773d68 --width 4 --json`; search C for `g_773d68`. GoldTL raw map places the current scaffold symbol at0x8843f4, while native counter/getter load uses0x773d68. The raw-address getter is object EXACT; replacing its operand with an extern produces a different comparison scope and cannot be presented as an unchanged EXACT result. No source rename or metadata workaround applied.
 
 ## Account for evidenced data inside executable sections
 

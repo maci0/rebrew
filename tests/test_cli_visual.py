@@ -276,7 +276,7 @@ def test_status_bars_are_labeled(monkeypatch: pytest.MonkeyPatch) -> None:
     render_terminal(
         StatusReport(
             target="server.dll",
-            binary="/home/maci/server.dll",
+            binary="/home/tester/server.dll",
             arch="x86_32",
             total_functions=4,
             covered_functions=4,

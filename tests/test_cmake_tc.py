@@ -35,7 +35,7 @@ from rebrew.workspace import walk_up_to_root
 
 
 def test_to_w() -> None:
-    assert _to_w("/home/maci/x.c") == r"Z:\home\maci\x.c"
+    assert _to_w("/home/tester/x.c") == r"Z:\home\tester\x.c"
     assert _to_w("x.c") == "x.c"
     assert _to_w("") == ""
 
@@ -44,11 +44,11 @@ class TestRewriteArgsCl:
     def test_absolute_include_and_source(self) -> None:
         out = _rewrite_args(
             "cl",
-            ["/nologo", "/I/home/maci/inc", "/Fo/tmp/out.obj", "/home/maci/src.c"],
+            ["/nologo", "/I/home/tester/inc", "/Fo/tmp/out.obj", "/home/tester/src.c"],
         )
-        assert "/I" + r"Z:\home\maci\inc" in out
+        assert "/I" + r"Z:\home\tester\inc" in out
         assert "/Fo" + r"Z:\tmp\out.obj" in out
-        assert r"Z:\home\maci\src.c" in out
+        assert r"Z:\home\tester\src.c" in out
 
     def test_relative_fo_becomes_absolute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -113,11 +113,11 @@ class TestRewriteArgsLink:
     def test_output_and_libpaths(self) -> None:
         out = _rewrite_args(
             "link",
-            ["/OUT:/home/maci/server.dll", "/LIBPATH:/opt/lib", "/home/maci/a.obj"],
+            ["/OUT:/home/tester/server.dll", "/LIBPATH:/opt/lib", "/home/tester/a.obj"],
         )
-        assert "/OUT:" + r"Z:\home\maci\server.dll" in out
+        assert "/OUT:" + r"Z:\home\tester\server.dll" in out
         assert "/LIBPATH:" + r"Z:\opt\lib" in out
-        assert r"Z:\home\maci\a.obj" in out
+        assert r"Z:\home\tester\a.obj" in out
 
     def test_absolute_path_outside_legacy_prefixes(self) -> None:
         """Inputs outside /home,/tmp,/gamatcher still convert (any project root)."""
@@ -166,9 +166,9 @@ class TestRewriteArgsLib:
         assert _rewrite_args("lib", [remove]) == [remove]
 
     def test_out_and_members(self) -> None:
-        out = _rewrite_args("lib", ["/OUT:/home/x.lib", "/home/maci/a.obj"])
+        out = _rewrite_args("lib", ["/OUT:/home/x.lib", "/home/tester/a.obj"])
         assert "/OUT:" + r"Z:\home\x.lib" in out
-        assert r"Z:\home\maci\a.obj" in out
+        assert r"Z:\home\tester\a.obj" in out
 
 
 class TestUnknownToolMode:

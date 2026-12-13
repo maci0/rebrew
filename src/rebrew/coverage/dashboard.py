@@ -164,6 +164,7 @@ lazy from rebrew.utils import (
     is_loopback_bind_host,
     parse_header_q,
     preset_module_key,
+    redact_log_personal_data,
     replace_lone_surrogates,
 )
 lazy from rebrew.utils import (
@@ -1519,8 +1520,14 @@ class Dashboard:
 
         ``code`` is what a client branches on; ``error`` stays prose for the
         dashboard's own error line and for anyone reading the response.
+        Personal data is redacted here, at the one choke point every error
+        passes through: several routes interpolate the caller's own
+        ``target``/``status``/query-name values, and echoing them verbatim
+        would reflect an email or home path back in a retained response
+        (and any log that records the body), as ``bounded`` already does
+        for the ops server.
         """
-        return Dashboard._json(status, {"error": message, "code": code})
+        return Dashboard._json(status, {"error": redact_log_personal_data(message), "code": code})
 
 
 def _scrub_invisible(value: Any) -> Any:
@@ -2432,10 +2439,15 @@ class _Handler(BaseHTTPRequestHandler):
             _trace_id(),
         )
         # Scrub like ``Dashboard._json``: http.server messages quote the request
-        # line, which may carry an RLO.
+        # line, which may carry an RLO. Redact personal data too, as
+        # ``Dashboard._error`` does: the stdlib builds this message from the
+        # raw request line, so an email or home path in it must not be
+        # reflected into the retained response body.
         body = json.dumps(
             {
-                "error": html_safe_text(message) if message else status.phrase,
+                "error": redact_log_personal_data(html_safe_text(message))
+                if message
+                else status.phrase,
                 "code": _HTTP_ERROR_CODES.get(code, "request_error"),
             },
             separators=(",", ":"),

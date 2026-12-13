@@ -327,9 +327,9 @@ class TestInitUser:
         _make_project(tmp_path)
         state = tmp_path / "state"
         monkeypatch.chdir(tmp_path)
-        result = _invoke(state, "--user", "Marcel W. Wysocki", "--json")
+        result = _invoke(state, "--user", "Example Person", "--json")
         assert result.exit_code == 2, result.output
-        assert "invalid BinSync user 'Marcel W. Wysocki'" in cli_payload(result)["error"]
+        assert "invalid BinSync user 'Example Person'" in cli_payload(result)["error"]
         assert not (state / ".git").exists()
 
     @pytest.mark.parametrize("user", ["a/b", "__root__", "x..y", "bad~name"])
@@ -346,7 +346,7 @@ class TestInitUser:
         """A person's ``git config user.name`` has spaces; the default is ``rebrew``."""
         _make_project(tmp_path)
         gitconfig = tmp_path / "gitconfig"
-        gitconfig.write_text("[user]\n\tname = Marcel W. Wysocki\n", encoding="utf-8")
+        gitconfig.write_text("[user]\n\tname = Example Person\n", encoding="utf-8")
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
         state = tmp_path / "state"
         state.mkdir()
