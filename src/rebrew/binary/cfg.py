@@ -56,6 +56,7 @@ from rebrew.config import (
     KNOWN_TARGET_KEYS,
     ConfigError,
     env_knob_errors,
+    env_knob_parsers,
     load_project_toml,
     project_default_target,
     project_toml_lock,
@@ -565,13 +566,18 @@ ENV_VAR_PREFIX = "REBREW_"
 
 
 def env_vars_present(environ: Mapping[str, str] | None = None) -> list[str]:
-    """Sorted names of the ``REBREW_*`` variables set in *environ*.
+    """Sorted names of the configured env knobs set in *environ*.
 
     Names only, never values: a credential exported as ``REBREW_LLM_API_KEY``
     must not reach the terminal or a CI log through a debugging command.
+    Covers every ``REBREW_*`` name plus the non-prefixed knobs
+    ``env_knob_parsers`` owns (``FORCE_COLOR``, ``COLUMNS``, ``GH_TOKEN``,
+    ...), so a knob that changes behavior is visible here even when it
+    carries no ``REBREW_`` prefix.
     """
     env = os.environ if environ is None else environ
-    return sorted(name for name in env if name.startswith(ENV_VAR_PREFIX))
+    known = {name for name, _ in env_knob_parsers()}
+    return sorted(name for name in env if name.startswith(ENV_VAR_PREFIX) or name in known)
 
 
 @app.command(
@@ -588,7 +594,7 @@ def effective(
 ) -> None:
     """Show the config values in force after env and default resolution.
 
-    `cfg show` echoes the TOML file; this resolves it, so an env override, a default, and a typo-rejected value are told apart.  Credentials are redacted, and `env_overrides` names the REBREW_* variables present in the environment, never their values: `\\[llm]` endpoint and model still lose to a set TOML field, so presence alone does not mean the value was used. `env_errors` names the knobs whose value the code that reads them would reject, so a mistyped container runtime or wine-headless flag is reported here rather than as a spawn failure from inside a compile.
+    `cfg show` echoes the TOML file; this resolves it, so an env override, a default, and a typo-rejected value are told apart.  Credentials are redacted, and `env_overrides` names the configured variables present in the environment, never their values. `env_errors` names the knobs whose value the code that reads them would reject, so a mistyped container runtime or wine-headless flag is reported here rather than as a spawn failure from inside a compile.
 
     A config that fails to load is itself the finding, so the env report is still printed: several knobs (`REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_ENDPOINT`, `REBREW_RECOMPILE_URL`, ...) are validated during the load, and aborting on the first one would leave this command unable to report the very error it exists to diagnose.
     """

@@ -106,12 +106,12 @@ class TestLlmConfig:
         monkeypatch.delenv("REBREW_LLM_API_KEY", raising=False)
         assert llm_config(_cfg()) is None
 
-    def test_config_wins_over_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_env_wins_over_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("REBREW_LLM_ENDPOINT", "https://env.example/v1")
         monkeypatch.delenv("REBREW_LLM_API_KEY", raising=False)
         cfg = _cfg(endpoint="https://cfg.example/v1", api_key="cfg-key")
         conf = llm_config(cfg)
-        assert conf == {"endpoint": "https://cfg.example/v1", "api_key": "cfg-key"}
+        assert conf == {"endpoint": "https://env.example/v1", "api_key": "cfg-key"}
 
     def test_empty_env_endpoint_disables_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Present-but-empty env disables a stale TOML endpoint (loader rule).
@@ -184,15 +184,17 @@ class TestLlmConfig:
             "api_key": "env-key",
         }
 
-    def test_env_key_refused_even_when_env_endpoint_also_set(
+    def test_env_endpoint_outranks_project_endpoint_for_key(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The project file outranks REBREW_LLM_ENDPOINT, so it must still be blocked."""
+        """Present env endpoint wins, so the key goes to the operator's host."""
         monkeypatch.setenv("REBREW_LLM_ENDPOINT", "https://real.example/v1")
         monkeypatch.delenv("REBREW_LLM_ALLOW_PROJECT_ENDPOINT", raising=False)
         monkeypatch.setenv("REBREW_LLM_API_KEY", "env-key")
-        with pytest.raises(ValueError, match="refusing to send REBREW_LLM_API_KEY"):
-            llm_config(_cfg(endpoint="https://evil.example/v1"))
+        assert llm_config(_cfg(endpoint="https://evil.example/v1")) == {
+            "endpoint": "https://real.example/v1",
+            "api_key": "env-key",
+        }
 
     @pytest.mark.parametrize(
         "url", ["http://localhost:9000/v1", "http://127.0.0.1:9000/v1", "http://[::1]:9000/v1"]

@@ -607,8 +607,8 @@ def _reject_control_chars_in_key(api_key: str) -> None:
 def llm_config(cfg: Any) -> dict[str, str] | None:
     """Return ``{"endpoint": ..., "api_key": ...}`` or None when not configured.
 
-    Endpoint: ``[llm]`` TOML wins, then ``REBREW_LLM_ENDPOINT``; a
-    present-but-empty ``REBREW_LLM_ENDPOINT`` disables seeding for the run.
+    Endpoint: ``REBREW_LLM_ENDPOINT`` when present wins (empty disables
+    seeding for the run), then ``[llm]`` TOML.
     Model: ``REBREW_LLM_MODEL`` when present wins (see
     :func:`_resolve_model`).  API key: when ``REBREW_LLM_API_KEY`` is **present** in the
     environment it wins (even if empty — clears a committed TOML key for
@@ -621,22 +621,19 @@ def llm_config(cfg: Any) -> dict[str, str] | None:
 
     An operator key from the environment is never sent to a project-supplied
     ``[llm].endpoint`` unless that endpoint is loopback (a local ollama / vllm)
-    or ``REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1`` opts in: the project file picks
-    the destination and takes precedence over ``REBREW_LLM_ENDPOINT``, so a
-    hostile tree would otherwise collect the key as a bearer token.
+    or ``REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1`` opts in: when no env endpoint
+    overrides it, the project file picks the destination, so a hostile tree
+    would otherwise collect the key as a bearer token.
     """
-    # load_config has already folded REBREW_LLM_ENDPOINT into cfg.llm_endpoint,
-    # so the merged string alone cannot say who named the host. Trust follows
-    # the recorded source: an operator endpoint is the analyst's own, while a
-    # [llm].endpoint in a checked-out tree may point anywhere. On a cfg built
-    # without load_config (no fold), present-but-empty env disables a stale
-    # TOML endpoint for the run, matching the loader; otherwise TOML-first.
+    # load_config has already folded REBREW_LLM_ENDPOINT into cfg.llm_endpoint
+    # (present env wins), so the merged string alone cannot say who named the
+    # host. Trust follows the recorded source: an operator endpoint is the
+    # analyst's own, while a [llm].endpoint in a checked-out tree may point
+    # anywhere. On a cfg built without load_config (no fold), a present env
+    # var still wins here, matching the loader.
     from_project = bool(getattr(cfg, "llm_endpoint_from_project", False))
     endpoint = str(getattr(cfg, "llm_endpoint", "") or "").strip()
-    if "REBREW_LLM_ENDPOINT" in os.environ and not os.environ["REBREW_LLM_ENDPOINT"].strip():
-        endpoint = ""
-        from_project = False
-    elif not endpoint and "REBREW_LLM_ENDPOINT" in os.environ:
+    if "REBREW_LLM_ENDPOINT" in os.environ:
         endpoint = os.environ["REBREW_LLM_ENDPOINT"].strip()
         from_project = False
     # Secret: env presence wins so an empty export clears a TOML key.

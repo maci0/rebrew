@@ -1542,27 +1542,26 @@ def load_config(
         )
 
     # --- [llm] section: optional LLM-assisted GA seeding ---
-    # Nonempty project endpoint and model values take precedence. An explicitly
-    # set environment variable takes precedence for the API key and budgets.
+    # A present env var wins for endpoint, model, key, and budgets (empty
+    # included, matching [compiler] recompile_url); otherwise TOML.
     llm_raw = as_table(raw.get("llm", {}), "llm")
     unknown_llm = set(llm_raw) - KNOWN_LLM_KEYS
     if unknown_llm:
         config_warn(f"rebrew-project.toml [llm]: unrecognized keys: {sorted(unknown_llm)}")
 
     raw_endpoint = as_str(llm_raw.get("endpoint"), "", "llm.endpoint").strip()
-    # An empty env disables the TOML endpoint for the run (like key and
-    # budgets) so seeding can be switched off without editing the project.
-    # A non-empty TOML endpoint beats non-empty env (matching.llm_seed's
-    # trust gate needs the project to name its host).
-    if "REBREW_LLM_ENDPOINT" in os.environ and not os.environ["REBREW_LLM_ENDPOINT"].strip():
-        cfg.llm_endpoint = ""
+    # Present env wins (empty disables seeding for the run), matching
+    # recompile_url and the api_key/budget knobs beside it. An env-named
+    # host is the operator's own, so llm_endpoint_from_project stays False
+    # and the env key may go there without the project-endpoint opt-in.
+    if "REBREW_LLM_ENDPOINT" in os.environ:
+        env_endpoint = os.environ["REBREW_LLM_ENDPOINT"].strip()
+        cfg.llm_endpoint = (
+            validate_http_url(env_endpoint, "REBREW_LLM_ENDPOINT") if env_endpoint else ""
+        )
     elif raw_endpoint:
         cfg.llm_endpoint = validate_http_url(raw_endpoint, "llm.endpoint")
         cfg.llm_endpoint_from_project = True
-    elif "REBREW_LLM_ENDPOINT" in os.environ and os.environ["REBREW_LLM_ENDPOINT"].strip():
-        cfg.llm_endpoint = validate_http_url(
-            os.environ["REBREW_LLM_ENDPOINT"].strip(), "REBREW_LLM_ENDPOINT"
-        )
     else:
         cfg.llm_endpoint = ""
 
@@ -1578,17 +1577,13 @@ def load_config(
         cfg.llm_api_key = toml_api_key
 
     toml_model = as_str(llm_raw.get("model"), "", "llm.model").strip()
-    if "REBREW_LLM_MODEL" in os.environ and not os.environ["REBREW_LLM_MODEL"].strip():
-        # Set-but-empty clears the TOML pin, as for endpoint/api_key/budgets:
-        # an operator blanking the var (shell profile, CI templating) must
-        # not silently keep billing the project file's model.
-        cfg.llm_model = ""
-    elif toml_model:
-        cfg.llm_model = toml_model
-    elif "REBREW_LLM_MODEL" in os.environ:
+    # Present env wins (empty clears the TOML pin; the built-in default
+    # applies), matching endpoint/api_key/budgets above. An operator
+    # blanking the var must not silently keep billing the project's model.
+    if "REBREW_LLM_MODEL" in os.environ:
         cfg.llm_model = os.environ["REBREW_LLM_MODEL"].strip()
     else:
-        cfg.llm_model = ""
+        cfg.llm_model = toml_model
 
     if cfg.llm_model:
         validate_llm_model(cfg.llm_model)

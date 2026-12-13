@@ -2032,7 +2032,7 @@ class TestAddTargetSharedScaffold:
 
 class TestCLIEffective:
     def test_json_reports_env_overrides_by_name_only(self, tmp_path: Path, monkeypatch) -> None:
-        """The key comes from the environment; the endpoint keeps the TOML value."""
+        """Key and endpoint both come from the environment when present."""
         _make_project(
             tmp_path,
             '[project]\ndefault_target = "server.dll"\n\n'
@@ -2046,7 +2046,7 @@ class TestCLIEffective:
             result = runner.invoke(cfg_app, ["effective", "--json"])
         assert result.exit_code == 0
         payload = cli_payload(result)
-        assert payload["config"]["llm_endpoint"] == "https://toml.example/v1"
+        assert payload["config"]["llm_endpoint"] == "https://env.example/v1"
         assert payload["config"]["llm_api_key"] == "***"
         assert "s3cret" not in result.stdout
         assert "REBREW_LLM_API_KEY" in payload["env_overrides"]
@@ -2163,8 +2163,11 @@ class TestCLIEffective:
         """
         _make_project(tmp_path, '[project]\ndefault_target = "server.dll"\n\n' + SAMPLE_TOML)
         monkeypatch.chdir(tmp_path)
+        from rebrew.config import env_knob_parsers
+
+        known = {name for name, _ in env_knob_parsers()}
         for name in list(os.environ):
-            if name.startswith("REBREW_"):
+            if name.startswith("REBREW_") or name in known:
                 monkeypatch.delenv(name, raising=False)
         knobs = {
             "REBREW_RECOMPILE_URL": "http://localhost:8000",
@@ -2176,15 +2179,19 @@ class TestCLIEffective:
         for name, value in knobs.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("GH_TOKEN", "not-a-rebrew-knob")
+        monkeypatch.setenv("FORCE_COLOR", "0")
         with pytest.warns(ConfigWarning, match=r"api_key is set but .*endpoint is empty"):
             result = runner.invoke(cfg_app, ["effective", "--json"])
         assert result.exit_code == 0
         assert "s3cret" not in result.stdout
-        assert cli_payload(result)["env_overrides"] == sorted(knobs)
+        assert cli_payload(result)["env_overrides"] == sorted([*knobs, "GH_TOKEN", "FORCE_COLOR"])
 
     def test_toml_value_used_without_env(self, tmp_path: Path, monkeypatch) -> None:
+        from rebrew.config import env_knob_parsers
+
+        known = {name for name, _ in env_knob_parsers()}
         for name in list(os.environ):
-            if name.startswith("REBREW_"):
+            if name.startswith("REBREW_") or name in known:
                 monkeypatch.delenv(name, raising=False)
         _make_project(
             tmp_path,

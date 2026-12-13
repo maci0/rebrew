@@ -861,6 +861,23 @@ def check_env_force_color(raw: str) -> None:
     )
 
 
+def check_env_no_color(raw: str) -> None:
+    """Raise when ``NO_COLOR`` is set to an explicit off spelling.
+
+    ``rebrew`` (and Rich) treat *presence* of ``NO_COLOR`` as disabling
+    color, so ``NO_COLOR=0``/``false``/``no``/``off`` silently disables
+    color the operator meant to keep on. Report that collision here so
+    ``rebrew cfg effective`` names it, matching ``FORCE_COLOR=0`` handling.
+    Blank is valid: the no-color.org convention treats presence as on.
+    """
+    value = raw.strip().casefold()
+    if value in {"0", "false", "no", "off"}:
+        raise ConfigError(
+            f"NO_COLOR={raw!r} disables color by presence alone; "
+            "unset NO_COLOR to keep color (use FORCE_COLOR=0 to force it off)"
+        )
+
+
 def check_env_xvfb_auth(raw: str) -> None:
     """Raise when ``REBREW_XVFB_AUTH`` is present but not an absolute path.
 
@@ -1126,6 +1143,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_XVFB_AUTH", check_env_xvfb_auth),
         ("COLUMNS", check_env_columns),
         ("FORCE_COLOR", check_env_force_color),
+        ("NO_COLOR", check_env_no_color),
     )
 
 

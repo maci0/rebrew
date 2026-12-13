@@ -3258,6 +3258,10 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"FORCE_COLOR": "0"}) == {}
         assert env_knob_errors({"FORCE_COLOR": "true"}) == {}
         assert "FORCE_COLOR" in env_knob_errors({"FORCE_COLOR": "flase"})
+        assert env_knob_errors({"NO_COLOR": ""}) == {}
+        assert env_knob_errors({"NO_COLOR": "1"}) == {}
+        assert "NO_COLOR" in env_knob_errors({"NO_COLOR": "0"})
+        assert "NO_COLOR" in env_knob_errors({"NO_COLOR": "false"})
 
     def test_worker_and_child_knobs_are_reported(self) -> None:
         """Child-command knobs are validated like the operator ones.
