@@ -125,6 +125,7 @@ lazy from rebrew.utils import (
     strip_bidi_format,
     truncate_text,
     try_parse_int,
+    within_char_limit,
 )
 
 logger = logging.getLogger(__name__)
@@ -532,7 +533,10 @@ def _sanitize_source(source: str) -> str:
     on one key, as they bill the same prompt.
     """
     text = _sanitize_full(source)
-    if len(text) > _MAX_SOURCE_CHARS:
+    # NFC-counted (within_char_limit): raw len() made the NFD spelling of
+    # a source at exactly the cap truncate where its NFC twin did not,
+    # changing the prompt (and its cache identity) by spelling alone.
+    if not within_char_limit(text, _MAX_SOURCE_CHARS):
         text = (
             truncate_text(text, _MAX_SOURCE_CHARS)
             + "\n/* ... truncated for LLM seed request ... */\n"

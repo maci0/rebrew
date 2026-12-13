@@ -37,6 +37,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     resolved_path,
     sha256_file_or_none,
+    within_char_limit,
 )
 
 ADDRESS_COMMENT_BODY_MAX_CHARS = 4096
@@ -124,9 +125,13 @@ class AddressCommentFormat:
                 if closing and closing in body:
                     break
                 sample = Template(body).substitute(module="TARGET", va="0x00001000").strip()
+                # NFC-counted like the anchor parser's gate on this same
+                # constant (metadata.anchors): an NFD template body of
+                # 2500 graphemes is 5000 code points and must not fail
+                # config validation for a body the parser would accept.
                 match = (
                     pattern.fullmatch(sample)
-                    if len(sample) <= ADDRESS_COMMENT_BODY_MAX_CHARS
+                    if within_char_limit(sample, ADDRESS_COMMENT_BODY_MAX_CHARS)
                     else None
                 )
                 if match and match["module"] == "TARGET" and match["va"] == "0x00001000":

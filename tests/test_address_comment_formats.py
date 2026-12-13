@@ -66,6 +66,29 @@ class TestCommentFormats:
         with pytest.raises(ConfigError):
             AddressCommentFormat(**kwargs)
 
+    def test_template_body_limit_counts_nfc_characters(self) -> None:
+        """NFD template bodies are counted in NFC characters, like anchors.
+
+        The anchor parser gates this same 4096 limit with
+        ``within_char_limit``; a raw ``len`` counted an NFD body of 2500
+        graphemes as 5000 and rejected a template the parser accepts.
+        """
+        regex = r"ADDRESS:\s+(?P<module>\S+)\s+(?P<va>0x[0-9a-fA-F]+)(?:\s+.*)?"
+        for pad in ("é" * 2500, "e\u0301" * 2500):
+            syntax = AddressCommentFormat(
+                style="cpp",
+                regex=regex,
+                template=f"/* ADDRESS: $module $va {pad} */",
+            )
+            assert syntax.template is not None
+        for pad in ("é" * 5000, "e\u0301" * 5000):
+            with pytest.raises(ConfigError, match="round-trip"):
+                AddressCommentFormat(
+                    style="cpp",
+                    regex=regex,
+                    template=f"/* ADDRESS: $module $va {pad} */",
+                )
+
     def test_delphi_implementation_only_strings_comments_and_forward_declarations(self) -> None:
         syntax = AddressCommentFormat(style="delphi")
         source = (

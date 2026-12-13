@@ -554,6 +554,18 @@ class TestSanitizeSource:
         assert len(safe) < len(huge)
         assert "truncated" in safe
 
+    def test_at_cap_nfd_spelling_not_truncated(self) -> None:
+        """The cap counts NFC characters: NFD at the cap must not truncate.
+
+        Raw ``len`` counted ``"e\\u0301" * 16000`` (32000 code points,
+        16000 NFC characters) as over-cap where its NFC twin was not,
+        changing the prompt by spelling alone.
+        """
+        for src in ("é" * _MAX_SOURCE_CHARS, "e\u0301" * _MAX_SOURCE_CHARS):
+            assert "truncated for LLM" not in _sanitize_source(src)
+        for src in ("é" * (_MAX_SOURCE_CHARS + 10), "e\u0301" * (_MAX_SOURCE_CHARS + 10)):
+            assert "truncated for LLM" in _sanitize_source(src)
+
     def test_build_prompt_uses_sanitized_source(self) -> None:
         prompt = build_prompt("int f(void) { /* ``` */ return 0; }")
         body = prompt.split("<<<C_SOURCE>>>\n", 1)[1].rsplit("\n<<<END_C_SOURCE>>>", 1)[0]
