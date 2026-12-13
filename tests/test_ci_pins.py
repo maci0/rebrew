@@ -11110,6 +11110,20 @@ class TestBenchBuildModeGate:
                 # ``_UNTIMED_EXPLICIT_OPT`` above).
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
+            _xargs_no_fig = _XARGS_RE.search(line) if figure is None else None
+            if _xargs_no_fig is not None and self._EXPLICIT_OPT_TAIL.search(
+                line[_xargs_no_fig.start() :]
+            ):
+                # ``xargs`` runs its command with the piped input, so
+                # ``echo x | xargs -I{} python -O {}`` runs the
+                # interpreter optimized whether or not any figure
+                # token stands on the line; the timed/untimed scans
+                # above anchor at line start and miss the flag after
+                # ``xargs`` options. Same tail shape as the
+                # figure-first xargs scan below; a standard
+                # ``xargs python`` stays clean.
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
             if figure is None:
                 # A timed plain unix-cc compile names no figure token
                 # (``time cc -O0 foo.c``) and no shipped-helper name:
@@ -12376,22 +12390,31 @@ class TestBenchBuildModeGate:
         # prefix scan (figure first) and the ``--`` tail scan never
         # saw the flag, so ``echo tools/bench_hotpaths.py | xargs
         # python -O`` timed shipped code optimized while reading
-        # clean. A standard ``xargs python`` bench, a non-python
-        # ``xargs`` consumer, and prose naming ``python -O`` after a
-        # pipe stay clean.
+        # clean. Naming no figure token at all (``echo x | xargs
+        # -I{} python -O {}``, the placeholder is the operand) read
+        # clean too: the timed/untimed scans anchor at line start.
+        # A standard ``xargs python`` bench, a non-python ``xargs``
+        # consumer, and prose naming ``python -O`` after a pipe stay
+        # clean.
         probe = tmp_path / "probe.sh"
         probe.write_text(
             "echo tools/bench_hotpaths.py | xargs python -O\n"
             "printf '%s\\n' tools/bench_hotpaths.py | xargs -n1 python -O\n"
             "echo tools/bench_hotpaths.py | xargs -I{} python -O {}\n"
             "echo tools/bench_hotpaths.py | xargs python -B -O\n"
+            "echo x | xargs -I{} python -O {}\n"
+            "echo x | xargs -I {} python -B -O {}\n"
+            "echo x | xargs --replace={} python -O {}\n"
+            "echo x | xargs -I{} uv run python -O {}\n"
+            "xargs -I{} python -O {} < list.txt\n"
             "echo tools/bench_hotpaths.py | xargs python\n"
+            "echo x | xargs -I{} python {}\n"
             "echo bench_hotpaths | xargs ls\n"
             "echo 'python -O is forbidden for figures' | tee notes.txt\n",
             encoding="utf-8",
         )
         offenders = self._offenders(probe)
-        assert len(offenders) == 4, offenders
+        assert len(offenders) == 9, offenders
 
     def test_unoptimized_c_gate_targets_are_figure_tokens(self) -> None:
         # Every unoptimized C make target in ``_C_GATE`` must also be a
