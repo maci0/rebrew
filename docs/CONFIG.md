@@ -744,6 +744,8 @@ rebrew receives.
   `podman`, or `nerdctl`). Set it to `edera` or `sbx` to use the
   corresponding containerd shim through nerdctl. An absolute executable path
   selects a custom frontend; a relative path is refused.
+- `REBREW_PE_RUNNER`: executable inside the toolchain image for the fast
+  `unshare` build driver on non-Wine MSVC profiles. Defaults to `wibo`.
 - `REBREW_OCI_RUNTIME`: optional runtime name registered with that frontend,
   such as `runc`, `crun`, or `youki`. Rebrew passes it as `--runtime=NAME`
   for local container runs. Unset uses the frontend's default.
