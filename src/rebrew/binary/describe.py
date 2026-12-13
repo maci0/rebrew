@@ -27,6 +27,7 @@ from typing import Any, NamedTuple
 lazy import bisect
 lazy import heapq
 lazy from collections.abc import Callable
+lazy from operator import attrgetter
 
 import typer
 lazy from rich.panel import Panel
@@ -45,11 +46,14 @@ lazy from rebrew.binary.analysis import (
     StringEntry,
     Xref,
     is_inside,
-    iter_instructions,
+    iter_decoded,
     iter_strings,
     scan_references,
     section_range,
     string_refs,
+)
+lazy from rebrew.binary.analysis import (
+    iter_instructions as iter_instructions,
 )
 lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig, target_module
@@ -329,9 +333,9 @@ def _function_range(info: BinaryInfo, va: int, size: int | None) -> tuple[int, i
         return va, va + size
     end = va
     try:
-        for insn in iter_instructions(info, va, _MAX_FALLBACK_SIZE):
-            end = insn.va + insn.size
-            if insn.mnemonic == "ret":
+        for insn_va, insn_size, mnem, _op_str in iter_decoded(info, va, _MAX_FALLBACK_SIZE):
+            end = insn_va + insn_size
+            if mnem == "ret":
                 break
     except Exception:  # best-effort fallback sizing
         logger.debug("extent fallback walk failed at 0x%08x", va, exc_info=True)
@@ -554,18 +558,32 @@ def build_dossier(
             unread.append({"section": section, "reason": SCAN_FAILED})
             return None
 
+    refs_from_scan = all_refs is None
     if all_refs is None:
         try:
             all_refs = scan_references(info)
         except Exception:  # the sections built on it are named in ``unread``
             logger.debug("reference scan failed for 0x%08x", va, exc_info=True)
             all_refs = None
+    window_refs: list[Xref] | None = None
+    if all_refs is not None:
+        if (
+            refs_from_scan
+            and getattr(scan_references, "__module__", "") == "rebrew.binary.analysis"
+        ):
+            lo = bisect.bisect_left(all_refs, start, key=attrgetter("from_va"))
+            hi = bisect.bisect_left(all_refs, end, lo=lo, key=attrgetter("from_va"))
+            window_refs = all_refs[lo:hi]
+        else:
+            window_refs = [xref for xref in all_refs if start <= xref.from_va < end]
     import_table = _import_table(cfg)
 
     def from_refs(
-        section: str, compute: Callable[[list[Xref]], list[dict[str, Any]]]
+        section: str,
+        compute: Callable[[list[Xref]], list[dict[str, Any]]],
+        source: list[Xref] | None = None,
     ) -> list[dict[str, Any]] | None:
-        refs = all_refs
+        refs = all_refs if source is None else source
         if refs is None:
             unread.append({"section": section, "reason": SCAN_FAILED})
             return None
@@ -578,7 +596,7 @@ def build_dossier(
         if table is None:
             unread.append({"section": "imports", "reason": SCAN_FAILED})
             return None
-        return from_refs("imports", lambda refs: compute(refs, table))
+        return from_refs("imports", lambda refs: compute(refs, table), window_refs)
 
     # Function-level pattern + calling convention (rebrew binary asm show's inference);
     # the skip-vs-decompile decision at a glance. One extent-window
@@ -612,11 +630,14 @@ def build_dossier(
         "callees": from_refs(
             "callees",
             lambda refs: _compute_callees(refs, start, end, names, import_table or {}, range_index),
+            window_refs,
         ),
         "strings": read(
-            "strings", lambda: _compute_strings(info, start, end, all_refs, strings=strings)
+            "strings", lambda: _compute_strings(info, start, end, window_refs, strings=strings)
         ),
-        "globals": from_refs("globals", lambda refs: _compute_globals(info, refs, start, end)),
+        "globals": from_refs(
+            "globals", lambda refs: _compute_globals(info, refs, start, end), window_refs
+        ),
         "imports": from_imports(lambda refs, table: _compute_imports(refs, start, end, table)),
     }
     dossier["unread"] = unread

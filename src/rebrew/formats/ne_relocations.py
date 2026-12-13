@@ -127,7 +127,9 @@ def walk_fixup_chain(raw: bytes, location: int) -> Iterator[int]:
         location = u16(raw, location)
 
 
-def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int, NeFixup]:
+def read_segment_fixups(
+    data: bytes, segment: NeSegment, raw: bytes, *, limit: int | None = None
+) -> dict[int, NeFixup]:
     """Follow a segment's relocation records, one entry per fixed-up location.
 
     A record without the additive flag starts a chain: the location holds the offset of the next
@@ -136,11 +138,12 @@ def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int
     """
     if not segment.flags & SEGMENT_HAS_RELOCATIONS or not segment.on_disk:
         return {}
+    bound = len(data) if limit is None else min(limit, len(data))
     table = segment.file_offset + segment.length
-    if table + 2 > len(data):
+    if table + 2 > bound:
         raise NeParseError(f"segment {segment.index} has a truncated fixup count")
     count = u16(data, table)
-    if table + 2 + count * RELOCATION_RECORD_SIZE > len(data):
+    if table + 2 + count * RELOCATION_RECORD_SIZE > bound:
         raise NeParseError(f"segment {segment.index} has a truncated fixup block")
     fixups: dict[int, NeFixup] = {}
     for index in range(count):
@@ -169,13 +172,18 @@ class _Builder:
         self.segment = segment
         self.raw = data[segment.file_offset : segment.file_offset + segment.length]
         self.image = bytearray(self.raw)
-        self.fixups = read_segment_fixups(data[:fixup_limit], segment, self.raw)
-        self.modules = [module.module for module in parse_imports(data, ne_offset, header)]
+        self.fixups = read_segment_fixups(data, segment, self.raw, limit=fixup_limit)
+        if self.fixups:
+            self.modules = [module.module for module in parse_imports(data, ne_offset, header)]
+            self.entries = {
+                ordinal: (seg, off)
+                for ordinal, seg, off in parse_entry_table(data, ne_offset, header)
+            }
+        else:
+            self.modules = []
+            self.entries = {}
         self.imported_names = ne_offset + header.imported_names_offset
         self.data = data
-        self.entries = {
-            ordinal: (seg, off) for ordinal, seg, off in parse_entry_table(data, ne_offset, header)
-        }
         self.stub_offsets: dict[str, int] = {}
         self.applied = 0
         self.unapplied: dict[str, int] = {}

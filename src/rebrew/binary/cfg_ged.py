@@ -98,6 +98,275 @@ type ImageReader = Callable[[int, int], bytes]
 MAX_CFG_BLOCKS_PER_FUNCTION = 512
 
 
+#: Fast x86-32 conditional jump mnemonics for opcodes 0x70..0x7F (Capstone spelling).
+_X86_JCC_REL8: tuple[str, ...] = (
+    "jo",
+    "jno",
+    "jb",
+    "jae",
+    "je",
+    "jne",
+    "jbe",
+    "ja",
+    "js",
+    "jns",
+    "jp",
+    "jnp",
+    "jl",
+    "jge",
+    "jle",
+    "jg",
+)
+
+#: Fast x86-32 2-byte register-to-register opcodes (ModRM >= 0xC0).
+_X86_REG_REG_MNEM: dict[int, str] = {
+    0x01: "add",
+    0x03: "add",
+    0x29: "sub",
+    0x2B: "sub",
+    0x31: "xor",
+    0x33: "xor",
+    0x39: "cmp",
+    0x3B: "cmp",
+    0x85: "test",
+    0x89: "mov",
+    0x8B: "mov",
+}
+
+
+def _decode_cfg_x86_32(
+    code: bytes, va: int, md: Any
+) -> tuple[list[int], list[int], list[str], dict[int, int]]:
+    """Decode x86-32 instructions into parallel (offs, sizes, mnems) and direct jump target offsets.
+
+    Handles common 1-2 byte register/branch/control opcodes directly in Python
+    and falls back to Capstone ``disasm_lite`` for any other opcode (switching
+    to a single bulk ``disasm_lite`` call if fallback opcodes cluster).
+    """
+    n = len(code)
+    offs: list[int] = []
+    sizes: list[int] = []
+    mnems: list[str] = []
+    # Direct jump instruction index -> target byte offset (relative to va).
+    jump_target_offs: dict[int, int] = {}
+    jcc_table = _X86_JCC_REL8
+    reg_reg = _X86_REG_REG_MNEM
+    cond_jumps = _COND_JUMPS
+    mv = memoryview(code)
+    pos = 0
+    consecutive_fallbacks = 0
+    while pos < n:
+        b0 = code[pos]
+        if 0x40 <= b0 <= 0x5F:
+            offs.append(pos)
+            sizes.append(1)
+            mnems.append(
+                "inc" if b0 < 0x48 else "dec" if b0 < 0x50 else "push" if b0 < 0x58 else "pop"
+            )
+            pos += 1
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0xC3:
+            offs.append(pos)
+            sizes.append(1)
+            mnems.append("ret")
+            pos += 1
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0x90:
+            offs.append(pos)
+            sizes.append(1)
+            mnems.append("nop")
+            pos += 1
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0xCC:
+            offs.append(pos)
+            sizes.append(1)
+            mnems.append("int3")
+            pos += 1
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0xC9:
+            offs.append(pos)
+            sizes.append(1)
+            mnems.append("leave")
+            pos += 1
+            consecutive_fallbacks = 0
+            continue
+        if 0x70 <= b0 <= 0x7F and pos + 2 <= n:
+            rel8 = code[pos + 1]
+            idx = len(offs)
+            offs.append(pos)
+            sizes.append(2)
+            mnems.append(jcc_table[b0 - 0x70])
+            target_va = (va + pos + 2 + (rel8 if rel8 < 128 else rel8 - 256)) & 0xFFFFFFFF
+            if target_va >= 10:
+                jump_target_offs[idx] = target_va - va
+            pos += 2
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0xEB and pos + 2 <= n:
+            rel8 = code[pos + 1]
+            idx = len(offs)
+            offs.append(pos)
+            sizes.append(2)
+            mnems.append("jmp")
+            target_va = (va + pos + 2 + (rel8 if rel8 < 128 else rel8 - 256)) & 0xFFFFFFFF
+            if target_va >= 10:
+                jump_target_offs[idx] = target_va - va
+            pos += 2
+            consecutive_fallbacks = 0
+            continue
+        if b0 in reg_reg and pos + 2 <= n and code[pos + 1] >= 0xC0:
+            offs.append(pos)
+            sizes.append(2)
+            mnems.append(reg_reg[b0])
+            pos += 2
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0xE8 and pos + 5 <= n:
+            offs.append(pos)
+            sizes.append(5)
+            mnems.append("call")
+            pos += 5
+            consecutive_fallbacks = 0
+            continue
+        if b0 == 0xE9 and pos + 5 <= n:
+            idx = len(offs)
+            offs.append(pos)
+            sizes.append(5)
+            mnems.append("jmp")
+            target_va = (
+                va + pos + 5 + int.from_bytes(mv[pos + 1 : pos + 5], "little", signed=True)
+            ) & 0xFFFFFFFF
+            if target_va >= 10:
+                jump_target_offs[idx] = target_va - va
+            pos += 5
+            consecutive_fallbacks = 0
+            continue
+
+        consecutive_fallbacks += 1
+        if consecutive_fallbacks >= 4:
+            # Complex/memory-heavy tail: one bulk disasm_lite call avoids per-insn ctypes overhead.
+            for addr, sz, mnem, op in md.disasm_lite(mv[pos:], va + pos):
+                idx = len(offs)
+                offs.append(addr - va)
+                sizes.append(sz)
+                mnems.append(mnem)
+                if mnem in cond_jumps or mnem == "jmp":
+                    tgt = _parse_direct_target_off(op, va)
+                    if tgt is not None:
+                        jump_target_offs[idx] = tgt
+            break
+        hit = next(md.disasm_lite(mv[pos : min(pos + 16, n)], va + pos, count=1), None)
+        if hit is None:
+            break
+        addr, sz, mnem, op = hit
+        idx = len(offs)
+        offs.append(addr - va)
+        sizes.append(sz)
+        mnems.append(mnem)
+        if mnem in cond_jumps or mnem == "jmp":
+            tgt = _parse_direct_target_off(op, va)
+            if tgt is not None:
+                jump_target_offs[idx] = tgt
+        pos = addr - va + sz
+    return offs, sizes, mnems, jump_target_offs
+
+
+def _parse_direct_target_off(op: str, va: int) -> int | None:
+    """Parse a Capstone bare ``0x<hex>`` jump target into an offset from *va*."""
+    if len(op) > 2 and op[0] == "0" and op[1] == "x":
+        tail = op[2:]
+        if tail.isascii() and tail.isalnum():
+            try:
+                return int(tail, 16) - va
+            except ValueError:
+                return None
+    return None
+
+
+def _build_cfg_fast(
+    code: bytes,
+    va: int,
+    cs_mode: int,
+    cs_arch: int,
+) -> tuple[list[tuple[int, int, list[str]]], list[tuple[int, int]]]:
+    """Direct basic-block and deduplicated-edge segmentation for ``build_cfg`` / ``cfg_similarity``."""
+    if not code:
+        return [], []
+    md = capstone_handle(cs_arch, cs_mode)
+    cond_jumps = _COND_JUMPS
+    end_mnems = _BLOCK_END_MNEMONICS
+    if cs_arch == capstone.CS_ARCH_X86 and cs_mode == capstone.CS_MODE_32:
+        offs, sizes, mnems, jump_target_offs = _decode_cfg_x86_32(code, va, md)
+    else:
+        offs = []
+        sizes = []
+        mnems = []
+        jump_target_offs = {}
+        for addr, sz, mnem, op in md.disasm_lite(code, va):
+            idx = len(offs)
+            offs.append(addr - va)
+            sizes.append(sz)
+            mnems.append(mnem)
+            if mnem in cond_jumps or mnem == "jmp":
+                tgt = _parse_direct_target_off(op, va)
+                if tgt is not None:
+                    jump_target_offs[idx] = tgt
+    n_insns = len(offs)
+    if not n_insns:
+        return [], []
+    index_of_offset = {off: i for i, off in enumerate(offs)}
+    leaders: set[int] = {0}
+    jump_targets: dict[int, int] = {}
+    last_idx = n_insns - 1
+    for i, mnem in enumerate(mnems):
+        if mnem in cond_jumps or mnem == "jmp":
+            leaders.add(i + 1)
+            tgt_off = jump_target_offs.get(i)
+            if tgt_off is not None:
+                target_idx = index_of_offset.get(tgt_off)
+                if target_idx is not None:
+                    leaders.add(target_idx)
+                    jump_targets[i] = target_idx
+        elif mnem in end_mnems or (i < last_idx and offs[i] + sizes[i] != offs[i + 1]):
+            leaders.add(i + 1)
+    leaders.discard(n_insns)
+    starts = sorted(leaders)
+    n_blocks = len(starts)
+    ends = [*starts[1:], n_insns]
+    blocks = [(offs[s], e - s, mnems[s:e]) for s, e in zip(starts, ends, strict=True)]
+    block_of_index = {s: idx for idx, s in enumerate(starts)}
+    edges: list[tuple[int, int]] = []
+    edge_set: set[tuple[int, int]] = set()
+    for idx in range(n_blocks):
+        end = ends[idx]
+        last_i = end - 1
+        has_next = end < n_insns and offs[last_i] + sizes[last_i] == offs[end]
+        last_mnem = mnems[last_i]
+        conditional = last_mnem in cond_jumps
+        if conditional or last_mnem == "jmp":
+            target = jump_targets.get(last_i)
+            if target is not None:
+                pair = (idx, block_of_index[target])
+                if pair not in edge_set:
+                    edge_set.add(pair)
+                    edges.append(pair)
+            if conditional and has_next:
+                pair = (idx, idx + 1)
+                if pair not in edge_set:
+                    edge_set.add(pair)
+                    edges.append(pair)
+        elif last_mnem not in end_mnems and has_next:
+            pair = (idx, idx + 1)
+            if pair not in edge_set:
+                edge_set.add(pair)
+                edges.append(pair)
+    return blocks, edges
+
+
 def build_cfg(
     code: bytes,
     va: int = 0,
@@ -113,11 +382,8 @@ def build_cfg(
     the byte offset into *code* (address - va).  For the absolute-VA render
     view of the same segmentation, see :func:`build_cfg_view`.
     """
-    blocks, edges = _segment_blocks(code, va, cs_mode, cs_arch=cs_arch, render_text=False)
-    return {
-        "blocks": [(b["start"], b["insn_count"], b["mnems"]) for b in blocks],
-        "edges": list(dict.fromkeys((a, b) for a, b, _ in edges)),
-    }
+    blocks, edges = _build_cfg_fast(code, va, cs_mode, cs_arch)
+    return {"blocks": blocks, "edges": edges}
 
 
 def build_cfg_view(
@@ -794,6 +1060,68 @@ def _block_hists(blocks: list[tuple[int, int, list[str]]]) -> list[tuple[dict[st
     return out
 
 
+def _group_unique_hists(
+    blocks: list[tuple[int, int, list[str]]],
+) -> tuple[list[int], list[tuple[dict[str, int], float]], list[list[int]]]:
+    """Deduplicate blocks with identical mnemonic histograms, preserving ascending indices."""
+    key_to_group: dict[Any, int] = {}
+    group_of: list[int] = []
+    unique_hists: list[tuple[dict[str, int], float]] = []
+    group_members: list[list[int]] = []
+    get_group = key_to_group.get
+    sqrt = math.sqrt
+    for idx, (_, _, mnems) in enumerate(blocks):
+        n_m = len(mnems)
+        if n_m == 1:
+            m0 = mnems[0]
+            key: Any = m0
+            gid = get_group(key)
+            if gid is None:
+                gid = len(unique_hists)
+                key_to_group[key] = gid
+                unique_hists.append(({m0: 1}, 1.0))
+                group_members.append([idx])
+            else:
+                group_members[gid].append(idx)
+        elif n_m == 2:
+            m0, m1 = mnems[0], mnems[1]
+            if m0 == m1:
+                key = (m0, 2)
+                gid = get_group(key)
+                if gid is None:
+                    gid = len(unique_hists)
+                    key_to_group[key] = gid
+                    unique_hists.append(({m0: 2}, 2.0))
+                    group_members.append([idx])
+                else:
+                    group_members[gid].append(idx)
+            else:
+                key = (m0, m1) if m0 < m1 else (m1, m0)
+                gid = get_group(key)
+                if gid is None:
+                    gid = len(unique_hists)
+                    key_to_group[key] = gid
+                    unique_hists.append(({m0: 1, m1: 1}, sqrt(2.0)))
+                    group_members.append([idx])
+                else:
+                    group_members[gid].append(idx)
+        else:
+            h: dict[str, int] = {}
+            for m in mnems:
+                h[m] = h.get(m, 0) + 1
+            key = frozenset(h.items())
+            gid = get_group(key)
+            if gid is None:
+                gid = len(unique_hists)
+                key_to_group[key] = gid
+                unique_hists.append((h, sqrt(sum(v * v for v in h.values()))))
+                group_members.append([idx])
+            else:
+                group_members[gid].append(idx)
+        group_of.append(gid)
+    return group_of, unique_hists, group_members
+
+
 def cfg_similarity(
     target_code: bytes,
     candidate_code: bytes,
@@ -825,87 +1153,107 @@ def cfg_similarity(
     n_t = len(tb)
     n_c = len(cb)
     sizes_t = [s for _, s, _ in tb]
-    order_t = sorted(range(n_t), key=lambda i: -sizes_t[i])
+    order_t = sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
     total_weights = sum(sizes_t)
     match_map: dict[int, int] = {}
     score_weight = 0.0
 
-    # Small CFGs (common in near-match diagnostics): pure-Python dict cosine
-    # avoids 5+ NumPy array allocations and BLAS dispatch overhead per call.
-    # Large CFGs without a live numpy probe take the same scalar form so the
-    # greedy match still equals the documented scalar reference.
-    np = None if (n_t <= 16 and n_c <= 16) else numpy_module()
+    # Deduplicate identical block histograms: many basic blocks share the same
+    # mnemonic multiset (e.g. compare+branch, inc+dec), shrinking the cosine
+    # matrix from N_t x N_c to U_t x U_c while preserving exact greedy scores
+    # and smallest-candidate-index tie-breaking.
+    t_group_of, t_unique, _ = _group_unique_hists(tb)
+    _, c_unique, c_members = _group_unique_hists(cb)
+    u_t = len(t_unique)
+    u_c = len(c_unique)
+
+    # Small unique-group grids: pure-Python dict cosine avoids NumPy array
+    # allocations and BLAS dispatch overhead per call.
+    np = None if (u_t * u_c <= 256) else numpy_module()
     if np is None:
-        t_hists = _block_hists(tb)
-        c_hists = _block_hists(cb)
-        used_c = [False] * n_c
-        for ti in order_t:
-            th, tn = t_hists[ti]
+        # Compute U_t x U_c cosines once; each candidate group yields its
+        # smallest remaining candidate index in ascending order.
+        sim_rows: list[list[float]] = []
+        one_cut = 1.0 - _COSINE_ONE_EPS
+        for th, tn in t_unique:
             if not tn:
+                sim_rows.append([0.0] * u_c)
                 continue
-            best_c = -1
-            best_score = 0.0
-            for ci in range(n_c):
-                if used_c[ci]:
-                    continue
-                ch, cn = c_hists[ci]
+            srow: list[float] = []
+            for ch, cn in c_unique:
                 if not cn:
+                    srow.append(0.0)
                     continue
                 small, large = (th, ch) if len(th) <= len(ch) else (ch, th)
                 dot = sum(v * lv for k, v in small.items() if (lv := large.get(k)))
                 if dot:
                     sc = min(dot / (tn * cn), 1.0)
-                    # Snap a cosine a few ulp below 1.0 (identical
-                    # histograms whose sqrt norms do not multiply back
-                    # exactly) to 1.0: floor_pct floors exact values
-                    # now, so 0.9999999999999999 read 99.9.
-                    if sc > 1.0 - _COSINE_ONE_EPS:
+                    if sc > one_cut:
                         sc = 1.0
-                    if sc > best_score:
-                        best_score = sc
+                    srow.append(sc)
+                else:
+                    srow.append(0.0)
+            sim_rows.append(srow)
+
+        c_pos = [0] * u_c
+        c_len = [len(m) for m in c_members]
+        active_uc = [uc for uc in range(u_c) if c_unique[uc][1] > 0.0]
+        for ti in order_t:
+            ut = t_group_of[ti]
+            srow = sim_rows[ut]
+            best_uc = -1
+            best_score = 0.0
+            best_c = n_c
+            for uc in active_uc:
+                sc = srow[uc]
+                if sc > best_score:
+                    best_score = sc
+                    best_uc = uc
+                    best_c = c_members[uc][c_pos[uc]]
+                elif sc == best_score and sc > 0.0:
+                    ci = c_members[uc][c_pos[uc]]
+                    if ci < best_c:
+                        best_uc = uc
                         best_c = ci
-            if best_c >= 0:
+            if best_uc >= 0:
                 match_map[ti] = best_c
-                score_weight += best_score * sizes_t[ti]
-                used_c[best_c] = True
+                score_weight += float(best_score) * sizes_t[ti]
+                nxt = c_pos[best_uc] + 1
+                c_pos[best_uc] = nxt
+                if nxt == c_len[best_uc]:
+                    active_uc.remove(best_uc)
                 if len(match_map) == n_c:
                     break
     else:
-        # Greedy best-match blocks by mnemonic-multiset cosine (vectorized via numpy),
-        # weighted by instruction count.
         vocab: dict[str, int] = {}
         vocab_get = vocab.get
-        for _, _, mnems in tb:
-            for m in mnems:
+        for th, _ in t_unique:
+            for m in th:
                 if vocab_get(m) is None:
                     vocab[m] = len(vocab)
-        for _, _, mnems in cb:
-            for m in mnems:
+        for ch, _ in c_unique:
+            for m in ch:
                 if vocab_get(m) is None:
                     vocab[m] = len(vocab)
         dim = len(vocab)
         if dim == 0:
-            sim_mat = np.zeros((n_t, n_c), dtype=np.float64)
+            sim_mat = np.zeros((u_t, u_c), dtype=np.float64)
         else:
-            mt = np.zeros((n_t, dim), dtype=np.float64)
-            mc = np.zeros((n_c, dim), dtype=np.float64)
+            mt = np.zeros((u_t, dim), dtype=np.float64)
+            mc = np.zeros((u_c, dim), dtype=np.float64)
             mt_mv = memoryview(mt.ravel())
             mc_mv = memoryview(mc.ravel())
             vocab_idx = vocab.__getitem__
             base = 0
-            for _, _, mnems in tb:
-                for m in mnems:
-                    mt_mv[base + vocab_idx(m)] += 1.0
+            for th, _ in t_unique:
+                for m, cnt in th.items():
+                    mt_mv[base + vocab_idx(m)] = float(cnt)
                 base += dim
             base = 0
-            for _, _, mnems in cb:
-                for m in mnems:
-                    mc_mv[base + vocab_idx(m)] += 1.0
+            for ch, _ in c_unique:
+                for m, cnt in ch.items():
+                    mc_mv[base + vocab_idx(m)] = float(cnt)
                 base += dim
-            # Cosine from the un-normalised histograms, divided once like
-            # the scalar lane: pre-normalising each row and letting BLAS
-            # reassociate the dot moved some cosines by 1 ulp, which flips
-            # a near-tie in the greedy match below and with it the edge map.
             nt = np.linalg.norm(mt, axis=1)
             nc = np.linalg.norm(mc, axis=1)
             sim_mat = mt @ mc.T
@@ -913,25 +1261,36 @@ def cfg_similarity(
             np.divide(sim_mat, denom, out=sim_mat, where=denom > 0)
             sim_mat[~(denom > 0)] = 0.0
             np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
-            # Same few-ulp snap to 1.0 as the scalar lane.
             sim_mat[sim_mat > 1.0 - _COSINE_ONE_EPS] = 1.0
 
-        # 1D contiguous mask + reusable row buffer avoids strided column writes
-        # and per-iteration temporary allocations.
-        avail = np.ones(n_c, dtype=np.float64)
-        row = np.empty(n_c, dtype=np.float64)
-        # Order target blocks by size (largest first) for a stable greedy.
+        avail = np.ones(u_c, dtype=np.float64)
+        row = np.empty(u_c, dtype=np.float64)
+        c_pos = [0] * u_c
+        c_len = [len(m) for m in c_members]
+        next_ci = [m[0] for m in c_members]
+        order_shifted = False
         for ti in order_t:
-            np.multiply(sim_mat[ti], avail, out=row)
-            best_c = int(row.argmax())
-            best_score = float(row[best_c])
+            ut = t_group_of[ti]
+            np.multiply(sim_mat[ut], avail, out=row)
+            best_uc = int(row.argmax())
+            best_score = float(row[best_uc])
             if best_score > 0.0:
+                if order_shifted:
+                    tied = np.flatnonzero(row == best_score)
+                    if tied.size > 1:
+                        best_uc = int(min(tied.tolist(), key=next_ci.__getitem__))
+                best_c = next_ci[best_uc]
                 match_map[ti] = best_c
                 score_weight += best_score * sizes_t[ti]
                 if len(match_map) == n_c:
                     break
-                # Zero scores cannot win. argmax keeps the first candidate on ties.
-                avail[best_c] = 0.0
+                nxt = c_pos[best_uc] + 1
+                c_pos[best_uc] = nxt
+                if nxt == c_len[best_uc]:
+                    avail[best_uc] = 0.0
+                else:
+                    next_ci[best_uc] = c_members[best_uc][nxt]
+                    order_shifted = True
 
     node_sim = score_weight / total_weights if total_weights else 0.0
 

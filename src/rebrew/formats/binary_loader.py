@@ -2021,8 +2021,94 @@ class UnsupportedBinaryFormat(RebrewError, ValueError):
 _MAGIC_BYTES = 8
 
 
+_PE_MACHINE_TO_ARCH: dict[int, str] = {
+    0x014C: "x86_32",  # IMAGE_FILE_MACHINE_I386
+    0x8664: "x86_64",  # IMAGE_FILE_MACHINE_AMD64
+    0x01C0: "arm32",  # IMAGE_FILE_MACHINE_ARM
+    0xAA64: "arm64",  # IMAGE_FILE_MACHINE_ARM64
+    0x0266: "mips32",  # IMAGE_FILE_MACHINE_MIPS16
+    0x0166: "mips32",  # IMAGE_FILE_MACHINE_R4000
+    0x01F0: "ppc32",  # IMAGE_FILE_MACHINE_POWERPC
+    0x01F1: "ppc32",  # IMAGE_FILE_MACHINE_POWERPCFP
+    0x01F2: "ppc32",  # IMAGE_FILE_MACHINE_POWERPCBE
+    0x0184: "alpha",  # IMAGE_FILE_MACHINE_ALPHA
+    0x0284: "alpha64",  # IMAGE_FILE_MACHINE_ALPHA64
+    0x0200: "ia64",  # IMAGE_FILE_MACHINE_IA64
+}
+
+_ELF_MACHINE_TO_ARCH: dict[int, str] = {
+    3: "x86_32",  # EM_386
+    62: "x86_64",  # EM_X86_64
+    40: "arm32",  # EM_ARM
+    183: "arm64",  # EM_AARCH64
+    8: "mips32",  # EM_MIPS
+    51: "mips32",  # EM_MIPS_X
+    20: "ppc32",  # EM_PPC
+    21: "ppc64",  # EM_PPC64
+    42: "sh2",  # EM_SH
+    94: "xtensa",  # EM_XTENSA
+}
+
+_MACHO_CPUTYPE_TO_ARCH: dict[int, str] = {
+    7: "x86_32",  # CPU_TYPE_X86
+    0x01000007: "x86_64",  # CPU_TYPE_X86_64
+    12: "arm32",  # CPU_TYPE_ARM
+    0x0100000C: "arm64",  # CPU_TYPE_ARM64
+    18: "ppc32",  # CPU_TYPE_POWERPC
+    0x01000012: "ppc64",  # CPU_TYPE_POWERPC64
+}
+
+_MACHO_THIN_LE = frozenset({b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"})
+_MACHO_THIN_BE = frozenset({b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf"})
+
+
+def _detect_format_and_arch_header(path: Path) -> tuple[str, str | None] | None:
+    """Fast header-only PE/ELF/Mach-O format+arch sniffer without full LIEF parsing.
+
+    Returns ``(fmt, arch)`` when the header is well-formed and unambiguous, or
+    ``None`` to let the caller fall back to LIEF (e.g. malformed/truncated images
+    or Java class files sharing 0xCAFEBABE with Mach-O fat binaries).
+    """
+    with path.open("rb") as fh:
+        head = fh.read(64)
+        if len(head) < 4:
+            return None
+        magic4 = head[:4]
+        # PE: MZ header + e_lfanew -> "PE\0\0" + 2-byte Machine + 20-byte COFF header
+        if head[:2] == b"MZ" and len(head) >= 0x40:
+            e_lfanew = int.from_bytes(head[0x3C:0x40], "little")
+            if e_lfanew >= 0x40:
+                fh.seek(e_lfanew)
+                pe_hdr = fh.read(24)
+                if len(pe_hdr) == 24 and pe_hdr[:4] == b"PE\x00\x00":
+                    machine = int.from_bytes(pe_hdr[4:6], "little")
+                    return "pe", _PE_MACHINE_TO_ARCH.get(machine)
+            return None
+        # ELF: 52-byte ELF32 or 64-byte ELF64 header
+        if magic4 == b"\x7fELF" and len(head) >= 52:
+            ei_class = head[4]
+            ei_data = head[5]
+            if ei_class in (1, 2) and ei_data in (1, 2):
+                e_machine = int.from_bytes(head[18:20], "big" if ei_data == 2 else "little")
+                arch = _ELF_MACHINE_TO_ARCH.get(e_machine, "")
+                if arch == "xtensa" and (ei_class == 2 or ei_data == 2):
+                    raise ValueError("Xtensa support requires little-endian ELF32 images")
+                if arch == "mips32" and ei_class == 2:
+                    arch = "mips64"
+                return "elf", arch
+            return None
+        # Thin Mach-O (28-byte 32-bit or 32-byte 64-bit header)
+        if magic4 in _MACHO_THIN_LE and len(head) >= 28:
+            cputype = int.from_bytes(head[4:8], "little")
+            return "macho", _MACHO_CPUTYPE_TO_ARCH.get(cputype)
+        if magic4 in _MACHO_THIN_BE and len(head) >= 28:
+            cputype = int.from_bytes(head[4:8], "big")
+            return "macho", _MACHO_CPUTYPE_TO_ARCH.get(cputype)
+    return None
+
+
 def detect_format_and_arch(path: Path) -> tuple[str, str | None]:
-    """Detect binary format and architecture: NE and MZ natively, PE/ELF/Mach-O with LIEF.
+    """Detect binary format and architecture: NE and MZ natively, PE/ELF/Mach-O from headers.
 
     Raises ``FileNotFoundError`` if *path* does not exist, or
     :class:`UnsupportedBinaryFormat` (a ``ValueError``) if the format cannot
@@ -2034,6 +2120,9 @@ def detect_format_and_arch(path: Path) -> tuple[str, str | None]:
         return "ne", "x86_16"
     if is_mz(path):
         return "mz", "x86_16"
+    fast = _detect_format_and_arch_header(path)
+    if fast is not None:
+        return fast
     import lief
 
     spath = str(path)

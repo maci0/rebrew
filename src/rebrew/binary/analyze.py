@@ -542,11 +542,16 @@ def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
     from rebrew.config import arch_byte_order
 
     order = arch_byte_order(str(getattr(info, "arch", "") or ""), getattr(info, "endian", "") or "")
+
+    def _read_const(va: int, size: int) -> bytes:
+        off = va_to_file_offset(info, va)
+        return data[off : off + size] if off >= 0 else data[off:][:size]
+
     consts = list(
         find_float_consts(
             code_regions,
             const_regions,
-            lambda va, size: info.data[va_to_file_offset(info, va) :][:size],
+            _read_const,
             byte_order=order,
         )
     )

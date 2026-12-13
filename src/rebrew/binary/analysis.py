@@ -1059,7 +1059,7 @@ def scan_references(
                     if mnemonic != "db" and (target_hex in op_str or "rip" in op_str):
                         lite_refs = (
                             None
-                            if include_indexed
+                            if include_indexed and "[" in op_str
                             else (
                                 _classify_x86_lite(
                                     address,
@@ -1087,7 +1087,7 @@ def scan_references(
                     code_slice, va + start
                 ):
                     if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
-                        if not include_indexed:
+                        if not include_indexed or "[" not in op_str:
                             lite_refs = _classify_x86_lite(
                                 address,
                                 mnemonic,
@@ -1178,7 +1178,7 @@ def data_references(
         ):
             if mnemonic == "db" or not _prints_image_address(op_str, starts, ends):
                 continue
-            if not include_indexed:
+            if not include_indexed or "[" not in op_str:
                 lite_refs = _classify_x86_lite(
                     address,
                     mnemonic,
@@ -1271,7 +1271,7 @@ def reachable_code(
                                 insn_size if info.arch == "x86_64" else None,
                             )
                         )
-                        if screen and not include_indexed
+                        if screen and (not include_indexed or "[" not in op_str)
                         else None
                     )
                     if lite_refs is not None:
