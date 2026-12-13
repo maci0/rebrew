@@ -391,13 +391,19 @@ class TestCallerCounts:
         assert writing.wait(10.0), "flush never reached the write"
 
         remembered = threading.Event()
+        attempting = threading.Event()
 
         def _remember() -> None:
+            attempting.set()
             todo.extern_cache_remember(cache, second, second_stamp, ["g"])
             remembered.set()
 
         remember = threading.Thread(target=_remember)
         remember.start()
+        # Gate on the contender actually running: without the handshake a
+        # starved thread makes ``not remembered.wait`` pass having proved
+        # nothing about the lock.
+        assert attempting.wait(10.0), "remember thread never started"
         assert not remembered.wait(0.2), "remember ran inside the flush window"
         release.set()
         join_all([flush, remember])

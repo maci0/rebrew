@@ -574,8 +574,10 @@ def test_name_cover_flush_serializes_a_concurrent_remember(tmp_path: Path, monke
     assert writing.wait(10.0), "flush never reached the write"
 
     remembered = threading.Event()
+    attempting = threading.Event()
 
     def _remember() -> None:
+        attempting.set()
         data_scan._name_cover_remember(cover, second, data_scan._source_stamp(second))
         remembered.set()
 
@@ -583,6 +585,10 @@ def test_name_cover_flush_serializes_a_concurrent_remember(tmp_path: Path, monke
     remember.start()
     # The record lock makes the source-fact update wait for the flush.
     # Otherwise the flush could clear the dirty flag for an unpersisted update.
+    # Gate on the contender actually running: without the handshake a
+    # starved thread makes the negative wait pass having proved nothing
+    # about the lock.
+    assert attempting.wait(10.0), "remember thread never started"
     assert not remembered.wait(0.2), "remember ran inside the flush window"
     release.set()
     join_all([flush, remember])

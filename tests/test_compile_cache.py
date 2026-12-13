@@ -268,14 +268,19 @@ class TestCompileCache:
         assert in_get.wait(10.0), "get() never entered the store"
 
         closed = threading.Event()
+        attempting_close = threading.Event()
 
         def _close() -> None:
+            attempting_close.set()
             cache.close()
             closed.set()
 
         closer = threading.Thread(target=_close, daemon=True)
         closer.start()
-        # close() must block until the in-flight lookup is done.
+        assert attempting_close.wait(10.0), "close() thread never started"
+        # close() must block until the in-flight lookup is done. Gating on
+        # the closer actually running keeps a starved thread from passing
+        # this negative wait having proved nothing about the lock.
         assert not closed.wait(0.2), "close() tore down the store under a live get()"
 
         release.set()

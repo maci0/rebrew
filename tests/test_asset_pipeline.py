@@ -2045,7 +2045,11 @@ class TestHtmlReferences:
         picture = re.search(r"<picture>(.*?)</picture>", text, re.DOTALL)
         assert picture, "README hero <picture> not found"
         block = picture.group(1)
-        for url in re.findall(r"https://raw\.githubusercontent\.com/[^\s\"']+", block):
+        hero_urls = re.findall(r"https://raw\.githubusercontent\.com/[^\s\"']+", block)
+        # Non-vacuity: an empty findall (renamed host, quoting change)
+        # passed checking no URL at all.
+        assert hero_urls, "README hero <picture> names no raw.githubusercontent URL"
+        for url in hero_urls:
             rel = url.split("/main/", 1)[1]
             path = ROOT / rel
             assert path.is_file(), f"README hero URL names missing {rel!r}"

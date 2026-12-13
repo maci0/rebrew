@@ -1107,8 +1107,10 @@ class TestFlagSetRegistry:
 
         returned: list[Any] = []
         done = threading.Event()
+        attempting = threading.Event()
 
         def _read() -> None:
+            attempting.set()
             returned.append(compiler._flag_set_snapshot())
             done.set()
 
@@ -1116,6 +1118,10 @@ class TestFlagSetRegistry:
         lock.acquire()
         try:
             reader.start()
+            # Gate on the reader actually running: without the handshake a
+            # starved thread makes the negative wait pass having proved
+            # nothing about the lock.
+            assert attempting.wait(10.0), "snapshot reader thread never started"
             assert not done.wait(0.2), "snapshot read while the publish lock was held"
         finally:
             lock.release()

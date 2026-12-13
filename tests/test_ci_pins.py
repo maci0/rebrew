@@ -9774,7 +9774,11 @@ class TestContributorToolPins:
         sync = ROOT / "tools" / "sync_decomp_flags.py"
         assert _repo_text(sync).splitlines()[0] == pinned
         assert sync.stat().st_mode & 0o111, sync
-        for tool in sorted((ROOT / "tools").glob("*.py")):
+        tools = sorted((ROOT / "tools").glob("*.py"))
+        # Non-vacuity: a moved tools/ tree left the glob empty and no
+        # executable tool's shebang was checked.
+        assert tools, "no tools/*.py found; the tree moved"
+        for tool in tools:
             if tool.stat().st_mode & 0o111:
                 first = _repo_text(tool).splitlines()[0]
                 assert first.startswith("#!/usr/bin/env -S uv run --frozen"), (tool, first)
@@ -13028,7 +13032,11 @@ class TestBenchBuildModeGate:
         hotpaths = _repo_text(ROOT / "tools/bench_hotpaths.py")
         assert 'build_mode != "standard"' in hotpaths
         assert "refusing to benchmark under -O" in hotpaths
-        for runner in sorted(ROOT.glob("tools/bench_*.py")):
+        runners = sorted(ROOT.glob("tools/bench_*.py"))
+        # Non-vacuity: a moved tools/ tree left the glob empty and the
+        # per-runner refusal checks never ran.
+        assert runners, "no tools/bench_*.py runners found; the tree moved"
+        for runner in runners:
             text = _repo_text(runner)
             assert "refuse_optimized_mode(parser, BUILD_MODE)" in text, runner
             assert '"build_mode": BUILD_MODE' in text, runner
