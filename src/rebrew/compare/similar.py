@@ -840,6 +840,12 @@ def main(
     query_va = parse_va(va, json_mode=json_output) if va is not None else None
 
     if cluster:
+        if min_cluster_size < MIN_CLUSTER_SIZE:
+            error_exit(
+                f"--min-cluster-size must be at least {MIN_CLUSTER_SIZE}, got {min_cluster_size}",
+                json_mode=json_output,
+                kind="usage",
+            )
         try:
             report = cluster_report(cfg, min_cluster_size, query_va=query_va)
         except ValueError as e:

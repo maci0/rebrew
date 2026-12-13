@@ -705,6 +705,7 @@ def main(
             "--format csv and --json select different output formats; pass one.",
             json_mode=json_output,
             code=EXIT_ERROR,
+            kind="usage",
         )
 
     csv_output = fmt == "csv"

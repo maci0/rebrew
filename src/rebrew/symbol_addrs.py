@@ -455,6 +455,7 @@ def main(
             "--csv and --references select different output formats; pass one.",
             json_mode=json_output,
             code=EXIT_ERROR,
+            kind="usage",
         )
 
     rows, skipped, skipped_va = function_symbol_rows(cfg)
