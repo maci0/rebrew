@@ -82,12 +82,19 @@ done)
 _wav_channels=$(printf '%s\n' "${wav_probe}" | while IFS='=' read -r _k _v; do
   if [ "${_k}" = "channels" ]; then printf '%s\n' "${_v}"; fi
 done)
-if [ "${_wav_rate}" != "48000" ] || [ "${_wav_channels}" != "1" ]; then
-  die "espresso.wav is ${_wav_rate} Hz x ${_wav_channels}ch, not 48000 Hz mono; fix the mix, do not let the encoder resample it"
+_wav_codec=$(printf '%s\n' "${wav_probe}" | while IFS='=' read -r _k _v; do
+  if [ "${_k}" = "codec_name" ]; then printf '%s\n' "${_v}"; fi
+done)
+if [ "${_wav_rate}" != "48000" ] || [ "${_wav_channels}" != "1" ] || [ "${_wav_codec}" != "pcm_s16le" ]; then
+  die "espresso.wav is ${_wav_codec} ${_wav_rate} Hz x ${_wav_channels}ch, not pcm_s16le 48000 Hz mono; fix the mix, do not let the encoder resample/resize it"
 fi
 
 staged=$(mktemp .rebrew.mp4.tmp.XXXXXX)
-trap 'rm -f "${staged}"' EXIT INT TERM
+# EXIT removes the staged file after a die(); INT/TERM must exit (not just
+# remove it and resume a half-finished encode), so the trap names exit 130/143.
+trap 'rm -f "${staged}"' EXIT
+trap 'rm -f "${staged}"; exit 130' INT
+trap 'rm -f "${staged}"; exit 143' TERM
 
 # Reproducibility: ffmpeg's mp4 muxer embeds a wall-clock creation_time
 # in the mvhd/tkhd atoms (and, on some builds, a @timezone tag) unless
@@ -140,6 +147,17 @@ ffmpeg -hide_banner -loglevel error -y -framerate 24 -start_number 1 -i "${frame
 # (catches corrupt frames ffprobe headers hide) plus the stream contract the
 # README promises (1280x720, 24 fps, 240 frames, bt709 tags, 48 kHz mono AAC,
 # 10 s). Compare fields, not bytes: encoder builds differ legitimately.
+# Count read frames, not the container header: nb_frames is what the
+# muxer wrote, so a truncated staged file still probes 240/nb_frames while
+# holding fewer. -count_frames decodes the stream to count, so a short
+# stream the header claims whole refuses here; the decode below catches
+# corruption the probe alone would ride past.
+read_frames=$(ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=nb_read_frames \
+  -of default=nw=1:nk=0 "${staged}") \
+  || die "staged encode does not probe read frames; ${dest} unchanged"
+[ "${read_frames}" = "${expected_video_frames}" ] \
+  || die "staged encode read ${read_frames:-none} frames, not ${expected_video_frames} read frames; ${dest} unchanged"
 ffmpeg -hide_banner -loglevel error -i "${staged}" -f null - \
   || die "staged encode does not decode cleanly; ${dest} unchanged"
 
@@ -202,5 +220,5 @@ awk -v d="${duration}" 'BEGIN { exit !(d >= 9.99 && d <= 10.01) }' \
   || die "staged duration '${duration}s' is not 10s; ${dest} unchanged"
 
 mv "${staged}" "${dest}"
-trap - EXIT INT TERM
+trap - EXIT INT TERM  # clears the staged-file traps above
 printf 'encode.sh: wrote %s (validated staged encode)\n' "${dest}"

@@ -53,6 +53,9 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
     """
     if data[:8] != _PNG_SIGNATURE:
         raise ValueError("bad PNG signature")
+    # Chunk-type letters are ASCII A-Z/a-z; the reserved bit (third
+    # letter uppercase) must be set 0 for PNG itself. A type outside
+    # that alphabet is a chunk no decoder names the same way twice.
     width = height = bit_depth = color_type = interlace = 0
     ihdr_count = 0
     idat = bytearray()
@@ -194,12 +197,23 @@ def _iccp_is_srgb(payload: bytes) -> bool:
     if not separator or not rest or rest[0] != 0:
         return False
     try:
-        profile = zlib.decompress(rest[1:])
+        # Bounded like IDAT: a small iCCP chunk must not inflate without
+        # limit before the sRGB compare can refuse it (zip bomb).
+        inflater = zlib.decompressobj()
+        profile = inflater.decompress(rest[1:], _ICC_PROFILE_MAX + 1)
     except zlib.error:
+        return False
+    if inflater.unconsumed_tail or not inflater.eof:
         return False
     if len(profile) < 132 or profile[16:20] != b"RGB ":
         return False
     (count,) = struct.unpack(">I", profile[128:132])
+    # A tag count past the profile (or a tag span past its end) is a
+    # malformed profile, not an sRGB one: slicing would silently yield a
+    # short tag and the XYZ compare below would still refuse, but only
+    # after walking a bogus count. Refuse it where it is named.
+    if 132 + count * 12 > len(profile):
+        return False
     tags: dict[bytes, bytes] = {}
     for index in range(count):
         entry = profile[132 + index * 12 : 144 + index * 12]
@@ -207,6 +221,8 @@ def _iccp_is_srgb(payload: bytes) -> bool:
             return False
         signature = entry[:4]
         offset, size = struct.unpack(">II", entry[4:12])
+        if offset + size > len(profile):
+            return False
         tags[signature] = profile[offset : offset + size]
     for signature, expected_tail in _SRGB_XYZ.items():
         value = tags.get(signature, b"")
@@ -217,6 +233,14 @@ def _iccp_is_srgb(payload: bytes) -> bool:
 
 
 _DOCS_PNG = ROOT / "docs" / "mascot.png"
+
+#: Largest ICC profile an ``iCCP`` may carry here (shipped profiles are
+#: 480 bytes); the bound stops a crafted chunk inflating without limit.
+_ICC_PROFILE_MAX = 1_048_576
+#: Largest decompressed text chunk the author-path scan reads. Shipped
+#: text is tens of bytes; anything larger refuses by name instead of
+#: inflating unbounded (the IDAT bound's text twin).
+_TEXT_CHUNK_MAX = 1_048_576
 
 #: sRGB primaries + white point as 100000x uint32 (PNG cHRM), gamma 45455.
 _SRGB_CHRM = bytes.fromhex("00007a26000080840000fa00000080e8000075300000ea6000003a9800001770")
@@ -253,6 +277,52 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
     """
     chunk_list = _png_chunks(data)
     tags = [ctype for ctype, _ in chunk_list]
+    # Chunk hygiene the colour checks below relied on implicitly: a
+    # decoder refuses an unknown critical chunk but skips an unknown
+    # ancillary one, so an unknown critical chunk (uppercase first
+    # letter outside IHDR/PLTE/IDAT/IEND) must refuse here by name
+    # instead of riding past every check. Singleton chunks (PLTE, tRNS,
+    # bKGD, hIST, sBIT, pHYs, oFFs, the colour kinds) may appear once;
+    # a second one is order-dependent (decoders take the first or last).
+    # Governing chunks must precede IDAT: a decoder ignores a PLTE/tRNS/
+    # bKGD/colour chunk after the pixels, so the pixels it governs are
+    # not the pixels this gate checked. IDATs must be consecutive for
+    # the same reason. Unknown ancillary chunks are skipped, as a
+    # decoder skips them (caBX C2PA provenance rides in shipped files).
+    _CRITICAL = {b"IHDR", b"PLTE", b"IDAT", b"IEND"}
+    _SINGLETONS = {
+        b"PLTE",
+        b"tRNS",
+        b"bKGD",
+        b"hIST",
+        b"sBIT",
+        b"pHYs",
+        b"oFFs",
+        b"gAMA",
+        b"cHRM",
+        b"sRGB",
+        b"iCCP",
+        b"cICP",
+        b"eXIf",
+        b"caBX",
+    }
+    _GOVERNING = _SINGLETONS | {b"tEXt", b"zTXt", b"iTXt"}
+    for ctype in tags:
+        if ctype not in _CRITICAL and ctype[:1].isupper():
+            raise AssertionError(f"{where}: unknown critical PNG chunk {ctype!r}")
+    _seen_singletons: set[bytes] = set()
+    for ctype in tags:
+        if ctype in _SINGLETONS:
+            assert ctype not in _seen_singletons, f"{where}: duplicate {ctype!r} chunk"
+            _seen_singletons.add(ctype)
+    if b"IDAT" in tags:
+        _idat_positions = [i for i, t in enumerate(tags) if t == b"IDAT"]
+        assert _idat_positions == list(range(_idat_positions[0], _idat_positions[-1] + 1)), (
+            f"{where}: IDAT chunks are not consecutive"
+        )
+        for position, ctype in enumerate(tags):
+            if position > _idat_positions[-1] and ctype in _GOVERNING:
+                raise AssertionError(f"{where}: {ctype!r} chunk follows IDAT and cannot govern it")
     for forbidden in (b"tIME",):
         assert forbidden not in tags, f"{where}: ships a {forbidden!r} timestamp chunk"
     # Colour chunks must not arrive twice or contradict each other: the PNG
@@ -301,6 +371,35 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
             assert b"/home/" not in payload and b"\\Users\\" not in payload, (
                 f"{where}: eXIf embeds an author path"
             )
+        elif ctype == b"caBX":
+            # C2PA provenance boxes (the ChatGPT-image manifests in
+            # mascot/espresso renders): the same author-path refusal as
+            # text/EXIF, applied to the raw box bytes. The manifests'
+            # timestamps are provenance, not export instants to strip.
+            assert b"/home/" not in payload and b"\\Users\\" not in payload, (
+                f"{where}: caBX embeds an author path"
+            )
+        elif ctype == b"bKGD":
+            # Length is fixed by the colour type (one palette index, one
+            # grey sample, or an RGB triple; sample fields are 16-bit in
+            # the chunk at any depth except the palette index). A wrong
+            # length is a chunk a decoder refuses or misreads.
+            (_bw, _bh), _bbd, _bct = _png_info(data)
+            _expected_bkgd = {0: 2, 2: 6, 3: 1, 4: 2, 6: 6}[_bct]
+            assert len(payload) == _expected_bkgd, (
+                f"{where}: bKGD length {len(payload)} != {_expected_bkgd} for colour type {_bct}"
+            )
+        elif ctype == b"pHYs":
+            assert len(payload) == 9, f"{where}: pHYs length {len(payload)} != 9"
+            _ppux, _ppuy, _punit = struct.unpack(">IIB", payload)
+            assert _punit in (0, 1), f"{where}: pHYs unit {_punit} is not 0 or 1"
+            if _punit == 1:
+                assert _ppux and _ppuy, (
+                    f"{where}: pHYs metre unit with zero pixels-per-{_ppux}x{_ppuy}"
+                )
+        elif ctype == b"oFFs":
+            assert len(payload) == 9, f"{where}: oFFs length {len(payload)} != 9"
+            assert payload[8] in (0, 1), f"{where}: oFFs unit {payload[8]} is not 0 or 1"
         elif ctype == b"sRGB":
             assert payload == b"\x03", (
                 f"{where}: sRGB rendering intent {payload.hex()} is not 3 (perceptual)"
@@ -313,16 +412,47 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
             # colour declaration that another decoder may honour instead.
             assert _iccp_is_srgb(payload), f"{where}: iCCP profile does not name sRGB primaries"
         elif ctype == b"gAMA":
+            assert len(payload) == 4, f"{where}: gAMA length {len(payload)} != 4"
             (gamma,) = struct.unpack(">I", payload)
             assert gamma == _SRGB_GAMA, f"{where}: gAMA {gamma} is not the sRGB 45455"
         elif ctype == b"cHRM":
             assert payload == _SRGB_CHRM, f"{where}: cHRM is not the sRGB primaries"
         elif ctype == b"cICP":
-            # colour_primaries=BT709(1), transfer=sRGB(13), matrix=RGB(0), full/tv range
-            assert len(payload) == 4 and payload[:3] == b"\x01\x0d\x00", (
+            # colour_primaries=BT709(1), transfer=sRGB(13), matrix=RGB(0),
+            # range flag 0 (tv) or 1 (full): the shipped renders carry tv.
+            # Any other range byte is a different declared convention.
+            assert len(payload) == 4 and payload[:3] == b"\x01\x0d\x00" and payload[3] in (0, 1), (
                 f"{where}: cICP {payload.hex()} does not name BT.709/sRGB"
             )
             declared = True
+        elif ctype == b"sBIT":
+            # Significant bits: one byte per channel, each 1..sample depth.
+            (_sw, _sh), _sbd, _sct = _png_info(data)
+            assert len(payload) == _PNG_CHANNELS[_sct], (
+                f"{where}: sBIT length {len(payload)} != {_PNG_CHANNELS[_sct]} channels"
+            )
+            assert all(1 <= b <= _sbd for b in payload), (
+                f"{where}: sBIT {payload.hex()} exceeds bit depth {_sbd}"
+            )
+        elif ctype == b"tRNS":
+            # Placement/length is type-specific (palette alphas bounded in
+            # _palette_fringed; RGB/grey one transparent colour here).
+            (_tw, _th), _tbd, _tct = _png_info(data)
+            if _tct == 2:
+                assert len(payload) == 6, f"{where}: RGB tRNS length {len(payload)} != 6"
+            elif _tct == 0:
+                assert len(payload) == 2, f"{where}: grey tRNS length {len(payload)} != 2"
+            elif _tct == 3:
+                pass  # bounded against PLTE in the palette helper
+            else:
+                raise AssertionError(f"{where}: tRNS on colour type {_tct} which has alpha already")
+        elif ctype == b"hIST":
+            (_hw, _hh), _hbd, _hct = _png_info(data)
+            assert _hct == 3, f"{where}: hIST on non-palette colour type {_hct}"
+            _plte = next((p for t, p in chunk_list if t == b"PLTE"), b"")
+            assert len(payload) == 2 * (len(_plte) // 3), (
+                f"{where}: hIST length {len(payload)} != palette entries {len(_plte) // 3}"
+            )
     assert declared, f"{where}: no sRGB/cICP colour declaration; decoders guess the transfer"
 
 
@@ -335,29 +465,43 @@ def _text_chunk_key_value(ctype: bytes, payload: bytes) -> tuple[bytes, bytes, b
     refuses rather than passing unchecked.
     """
     key, separator, rest = payload.partition(b"\x00")
+    # Bound every inflate like IDAT: a tiny zTXt/iTXt carrying megabytes
+    # of comment must refuse by name, not expand without limit while the
+    # author-path scan runs. Uncompressed tEXt is stored, not inflated,
+    # so its payload length is its own bound.
     if ctype == b"zTXt":
         if not separator or not rest or rest[0] != 0:
             raise AssertionError(f"malformed zTXt chunk for key {key!r}")
+        inflater = zlib.decompressobj()
         try:
-            text = zlib.decompress(rest[1:])
+            text = inflater.decompress(rest[1:], _TEXT_CHUNK_MAX + 1)
         except zlib.error as exc:
             raise AssertionError(f"zTXt {key!r} does not inflate: {exc}") from exc
+        if inflater.unconsumed_tail or not inflater.eof or len(text) > _TEXT_CHUNK_MAX:
+            raise AssertionError(f"zTXt {key!r} inflates past {_TEXT_CHUNK_MAX} bytes")
         return key, separator, text
     if ctype == b"iTXt":
         # Skip flags/method, language and translated keyword; what remains
         # is the (possibly compressed) text, as UTF-8 bytes.
         if not separator or len(rest) < 2:
             raise AssertionError(f"malformed iTXt chunk for key {key!r}")
+        if rest[0] not in (0, 1) or rest[1] != 0:
+            raise AssertionError(
+                f"iTXt {key!r} compression flag/method {rest[0]}/{rest[1]} is not 0/0 or 1/0"
+            )
         compressed, remainder = rest[0] == 1, rest[2:]
         _language, sep2, remainder = remainder.partition(b"\x00")
         _translated, sep3, text = remainder.partition(b"\x00")
         if not sep2 or not sep3:
             raise AssertionError(f"malformed iTXt chunk for key {key!r}")
         if compressed:
+            inflater = zlib.decompressobj()
             try:
-                text = zlib.decompress(text)
+                text = inflater.decompress(text, _TEXT_CHUNK_MAX + 1)
             except zlib.error as exc:
                 raise AssertionError(f"iTXt {key!r} does not inflate: {exc}") from exc
+            if inflater.unconsumed_tail or not inflater.eof or len(text) > _TEXT_CHUNK_MAX:
+                raise AssertionError(f"iTXt {key!r} inflates past {_TEXT_CHUNK_MAX} bytes")
         return key, separator, text
     return key, separator, rest
 
@@ -637,6 +781,161 @@ class TestPngStructure:
         assert _palette_fringed(palette_png(bytes([0, 255]))) == 1
         assert _palette_fringed(palette_png(bytes([255, 255]))) == 0
 
+    def test_trns_and_grey_alpha_hand_fixtures_trip_the_fringe_refusal(self) -> None:
+        # RGB/grey have no alpha channel, so the RGBA branch skipped them:
+        # a bright tRNS colour (the texel a decoder makes transparent)
+        # and a bright grey under alpha 0 in grey+alpha both fringed
+        # unchecked. Hand-written 2x1 fixtures for each shape.
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        def typed_png(color_type: int, raw: bytes, trns: bytes | None = None) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", 2, 1, 8, color_type, 0, 0, 0)
+            parts = [_PNG_SIGNATURE, chunk(b"IHDR", ihdr), chunk(b"sRGB", b"\x03")]
+            if trns is not None:
+                parts.append(chunk(b"tRNS", trns))
+            parts.append(chunk(b"IDAT", zlib.compress(raw)))
+            parts.append(chunk(b"IEND", b""))
+            return b"".join(parts)
+
+        # RGB: red is the transparent colour, second texel is green.
+        rgb_trns = typed_png(2, b"\x00\xff\x00\x00\x00\xff\x00", struct.pack(">HHH", 255, 0, 0))
+        assert _trns_fringed(rgb_trns) == 1
+        rgb_ok = typed_png(2, b"\x00\x01\x00\x00\x00\xff\x00", struct.pack(">HHH", 255, 0, 0))
+        assert _trns_fringed(rgb_ok) == 0
+        # Grey: 255 is the transparent sample.
+        grey_trns = typed_png(0, b"\x00\xff\x00", struct.pack(">H", 255))
+        assert _trns_fringed(grey_trns) == 1
+        # Grey+alpha: bright grey (255) under alpha 0 fringes like RGBA.
+        grey_alpha = typed_png(4, b"\x00\xff\x00\x00\xff")
+        width, height, pixels, channels = _png_pixels(grey_alpha)
+        fringed = sum(
+            1
+            for y in range(height)
+            for x in range(width)
+            if _pixel(pixels, width, channels, x, y)[-1] == 0
+            and max(_pixel(pixels, width, channels, x, y)[:-1]) > 1
+        )
+        assert fringed == 1
+        # No tRNS on an RGB raster counts zero, never a skip.
+        assert _trns_fringed(typed_png(2, b"\x00\xff\x00\x00\x00\xff\x00")) == 0
+
+    def test_chunk_hygiene_hand_fixtures_are_refused(self) -> None:
+        # One hand PNG per refusal: unknown critical chunk, duplicate
+        # singleton, governing chunk after IDAT, a tRNS after IDAT on a
+        # palette raster (the fringe helper alone would have read it),
+        # a PLTE past 256 entries, and a short gAMA (a bare struct error
+        # before, a named refusal now). A benign ancillary chunk passes.
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        def base(extra_before: bytes = b"", extra_after: bytes = b"") -> bytes:
+            ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+            return (
+                _PNG_SIGNATURE
+                + chunk(b"IHDR", ihdr)
+                + chunk(b"sRGB", b"\x03")
+                + extra_before
+                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + extra_after
+                + chunk(b"IEND", b"")
+            )
+
+        with pytest.raises(AssertionError, match="unknown critical"):
+            _assert_png_conventions(base(chunk(b"ABCD", b"\x00")), "fixture.png")
+        with pytest.raises(AssertionError, match=r"duplicate b'PLTE'"):
+            # Second PLTE before IDAT on an RGBA raster (suggested palette).
+            _assert_png_conventions(
+                base(chunk(b"PLTE", b"\xff\x00\x00") + chunk(b"PLTE", b"\x00\xff\x00")),
+                "fixture.png",
+            )
+        with pytest.raises(AssertionError, match="follows IDAT"):
+            _assert_png_conventions(
+                base(extra_after=chunk(b"tEXt", b"Comment\x00hi")), "fixture.png"
+            )
+        # Palette tRNS after IDAT: decoders ignore it, so the helper must
+        # not be the only reader -- the conventions gate refuses it.
+        ihdr3 = struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0)
+        late_trns = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr3)
+            + chunk(b"sRGB", b"\x03")
+            + chunk(b"PLTE", bytes([255, 255, 255]))
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+            + chunk(b"tRNS", b"\x00")
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="follows IDAT"):
+            _assert_png_conventions(late_trns, "fixture.png")
+        # Short gAMA beside the shipped sRGB declaration.
+        short_gama = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            + chunk(b"sRGB", b"\x03")
+            + chunk(b"gAMA", b"\x00\x01")
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="gAMA length"):
+            _assert_png_conventions(short_gama, "fixture.png")
+        # A PLTE of 257 entries names an index no byte can hold.
+        big_palette = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr3)
+            + chunk(b"sRGB", b"\x03")
+            + chunk(b"PLTE", bytes([255, 255, 255]) * 257)
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(ValueError, match="past the 256"):
+            _palette_fringed(big_palette)
+        # Unknown ancillary chunks are skipped by decoders and pass.
+        _assert_png_conventions(base(chunk(b"abCD", b"\x00\x01")), "fixture.png")
+
+    def test_text_and_iccp_inflate_bounds_refuse_by_name(self) -> None:
+        # A small zTXt inflating past the text cap and an iCCP inflating
+        # past the profile cap refuse by name instead of expanding to
+        # megabytes while the scan runs (the IDAT zip-bomb twin).
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        def with_extra(extra: bytes) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+            return (
+                _PNG_SIGNATURE
+                + chunk(b"IHDR", ihdr)
+                + chunk(b"sRGB", b"\x03")
+                + extra
+                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + chunk(b"IEND", b"")
+            )
+
+        bulky = chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"A" * (_TEXT_CHUNK_MAX + 1)))
+        with pytest.raises(AssertionError, match="inflates past"):
+            _assert_png_conventions(with_extra(bulky), "fixture.png")
+        bulky_iccp = chunk(b"iCCP", b"p\x00\x00" + zlib.compress(b"\x00" * (_ICC_PROFILE_MAX + 1)))
+        with pytest.raises(AssertionError, match="iCCP profile"):
+            _assert_png_conventions(with_extra(bulky_iccp), "fixture.png")
+        # An iTXt compression method other than 0 is a malformed chunk.
+        bad_method = chunk(b"iTXt", b"K\x00\x01\x02\x00\x00hi")
+        with pytest.raises(AssertionError, match="compression flag/method"):
+            _assert_png_conventions(with_extra(bad_method), "fixture.png")
+
     def test_hand_written_fixture_decodes(self) -> None:
         assert _png_info(_hand_png(3, 2)) == ((3, 2), 8, 6)
 
@@ -859,14 +1158,27 @@ class TestDeclaredSizes:
                 assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
                 checked += 1
                 continue
-            if color_type != 6 or bit_depth not in (8, 16):
+            if color_type in (0, 2):
+                # No alpha channel: a tRNS colour makes matching texels
+                # transparent, and filtering bleeds that colour. The
+                # RGBA branch skipped these types, so a bright tRNS
+                # colour rode the gate unchecked. No tRNS counts zero.
+                fringed = _trns_fringed(path.read_bytes())
+                assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
+                checked += 1
+                continue
+            if color_type not in (4, 6) or bit_depth not in (8, 16):
                 continue
             width, height, pixels, channels = _png_pixels(path.read_bytes())
             fringed = 0
             for y in range(height):
                 for x in range(width):
-                    red, green, blue, alpha = _pixel(pixels, width, channels, x, y)
-                    if alpha == 0 and max(red, green, blue) > 1:
+                    pixel = _pixel(pixels, width, channels, x, y)
+                    # Grey+alpha carries (grey, alpha); RGBA (r,g,b,a).
+                    # Either way alpha is last and colour channels are
+                    # everything before it: a bright grey under alpha 0
+                    # fringes exactly like a bright RGB triple does.
+                    if pixel[-1] == 0 and max(pixel[:-1]) > 1:
                         fringed += 1
             assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
             checked += 1
@@ -937,8 +1249,28 @@ def _strict_webmanifest(text: str) -> dict[str, object]:
             not isinstance(purpose, str)
             or not purpose.split()
             or any(token not in {"any", "maskable", "monochrome"} for token in purpose.split())
+            or len(set(purpose.split())) != len(purpose.split())
         ):
             raise ValueError(f"webmanifest icon {index} purpose {purpose!r} is not recognized")
+        src = icon["src"]
+        # A manifest icon must name a file beside the manifest: an
+        # absolute/data/parent-relative src resolves outside the package
+        # (or nowhere), and a second row naming one src is the silent
+        # last-wins duplicate the sizes checks below cannot see.
+        if (
+            not isinstance(src, str)
+            or not src
+            or src.startswith(("/", "#", "data:", "http://", "https://"))
+            or "://" in src
+            or ".." in src.split("/")
+        ):
+            raise ValueError(f"webmanifest icon {index} src {src!r} is not a package-relative path")
+    seen_srcs: set[str] = set()
+    for icon in icons:
+        src_value = str(icon["src"])
+        if src_value in seen_srcs:
+            raise ValueError(f"webmanifest declares icon src {src_value!r} twice")
+        seen_srcs.add(src_value)
     return manifest
 
 
@@ -1014,6 +1346,13 @@ class TestContainers:
                 f"icon.ico entry {index}: payload {len(payload)} bytes for "
                 f"{xor_bytes + and_bytes} image bytes"
             )
+            # Transparent DIB texels must not carry a bright colour: the
+            # centre/artwork checks read only the visible patch, while a
+            # filtering Windows render bleeds a hidden border colour.
+            fringed = _dib_fringed(payload, width, height)
+            assert fringed == 0, (
+                f"icon.ico entry {index}: {fringed} transparent texels carry hidden colour"
+            )
             seen.add((width, height))
         assert (16, 16) in seen and (256, 256) in seen
 
@@ -1060,6 +1399,24 @@ class TestContainers:
                 struct.unpack(">II", payload[16:24]) if payload[:8] == _PNG_SIGNATURE else None
             ) == expected[chunk_type], f"ICNS {chunk_type!r}: payload is not {expected[chunk_type]}"
             _png_info(payload)
+            # Payloads are shipped PNGs in their own right: the colour
+            # declaration and transparent-fringe rules apply to them as
+            # embedded, not only to the standalone file (only ic09 has a
+            # standalone twin; the other sizes rode unchecked).
+            _assert_png_conventions(payload, f"icon.icns {chunk_type!r}")
+            _pdims, _pbd, _pct = _png_info(payload)
+            if _pct == 6:
+                _pw, _ph, _ppx, _pch = _png_pixels(payload)
+                _pfringed = sum(
+                    1
+                    for _py in range(_ph)
+                    for _pxx in range(_pw)
+                    if _pixel(_ppx, _pw, _pch, _pxx, _py)[-1] == 0
+                    and max(_pixel(_ppx, _pw, _pch, _pxx, _py)[:-1]) > 1
+                )
+                assert _pfringed == 0, (
+                    f"icon.icns {chunk_type!r}: {_pfringed} transparent texels carry hidden colour"
+                )
             offset += length
         assert set(seen) == set(expected), f"ICNS chunk types {sorted(seen)} != shipped ladder"
         # The 512@1x member is the standalone icon.png the README ships.
@@ -1210,6 +1567,8 @@ def _palette_fringed(data: bytes) -> int:
     if not palette or len(palette) % 3:
         raise ValueError("palette PNG without a PLTE of whole RGB entries")
     entries = len(palette) // 3
+    if entries > 256:
+        raise ValueError(f"PLTE has {entries} entries, past the 256 a byte index names")
     if len(transparency) > entries:
         raise ValueError(f"tRNS has {len(transparency)} alphas for {entries} palette entries")
     raw = zlib.decompress(b"".join(p for t, p in _png_chunks(data) if t == b"IDAT"))
@@ -1254,6 +1613,99 @@ def _pixel(data: bytes, width: int, channels: int, x: int, y: int) -> tuple[int,
     return tuple(data[start : start + channels])
 
 
+def _trns_fringed(data: bytes) -> int:
+    """Count texels a ``tRNS`` colour makes transparent carrying that colour.
+
+    RGB (colour type 2) and grey (0) PNGs have no alpha channel: the
+    single ``tRNS`` sample is the transparent colour, and filtering
+    bleeds exactly that colour when a neighbouring texel matches it.
+    Grey+alpha (4) needs no helper (grey under alpha 0 is read from the
+    raster by the RGBA branch). Raises ``ValueError`` for a layout this
+    decoder is not written for, so a new shape refuses, not skips. The
+    comparison is at sample depth: 16-bit samples compare as 16-bit
+    fields, 8-bit in the file's stored (zero-extended) field.
+    """
+    (width, height), bit_depth, color_type = _png_info(data)
+    assert color_type in (0, 2), "tRNS helper called on a non-tRNS PNG"
+    ihdr = next(payload for ctype, payload in _png_chunks(data) if ctype == b"IHDR")
+    assert ihdr[12] == 0, "interlaced tRNS PNG not decoded by the tRNS helper"
+    transparency = next((p for t, p in _png_chunks(data) if t == b"tRNS"), None)
+    if transparency is None:
+        return 0
+    if color_type == 2:
+        assert len(transparency) == 6, f"RGB tRNS length {len(transparency)} != 6"
+        transparent = struct.unpack(">HHH", transparency)
+    else:
+        assert len(transparency) == 2, f"grey tRNS length {len(transparency)} != 2"
+        transparent = struct.unpack(">H", transparency)
+    raw = zlib.decompress(b"".join(p for t, p in _png_chunks(data) if t == b"IDAT"))
+    channels = _PNG_CHANNELS[color_type]
+    # _png_pixels keeps the high byte of 16-bit samples; compare here on
+    # the stored fields so an 8-bit tRNS colour (zero-extended to 16 bits
+    # in the chunk) matches an 8-bit texel exactly, never its neighbour.
+    bytes_per_sample = 2 if bit_depth == 16 else 1
+    stride = width * channels * bytes_per_sample
+    if bit_depth == 8:
+        # Stored fields are the 8-bit samples; the chunk zero-extends them.
+        transparent = tuple(v & 0xFF for v in transparent)
+    fringed = 0
+    previous = bytearray(stride)
+    position = 0
+    filter_bytes = channels * bytes_per_sample
+    for _row in range(height):
+        filter_type = raw[position]
+        position += 1
+        line = bytearray(raw[position : position + stride])
+        position += stride
+        for index in range(stride):
+            left = line[index - filter_bytes] if index >= filter_bytes else 0
+            up = previous[index]
+            up_left = previous[index - filter_bytes] if index >= filter_bytes else 0
+            if filter_type == 1:
+                line[index] = (line[index] + left) & 0xFF
+            elif filter_type == 2:
+                line[index] = (line[index] + up) & 0xFF
+            elif filter_type == 3:
+                line[index] = (line[index] + (left + up) // 2) & 0xFF
+            elif filter_type == 4:
+                estimate = left + up - up_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+                predictor = left if pa <= pb and pa <= pc else up if pb <= pc else up_left
+                line[index] = (line[index] + predictor) & 0xFF
+            elif filter_type != 0:
+                raise ValueError(f"unknown PNG filter {filter_type}")
+        for x in range(width):
+            samples: list[int] = []
+            for c in range(channels):
+                start = (x * channels + c) * bytes_per_sample
+                if bytes_per_sample == 2:
+                    samples.append(struct.unpack(">H", bytes(line[start : start + 2]))[0])
+                else:
+                    samples.append(line[start])
+            if tuple(samples) == transparent and max(transparent) > (1 if bit_depth == 8 else 257):
+                fringed += 1
+        previous = line
+    return fringed
+
+
+def _dib_fringed(payload: bytes, width: int, height: int) -> int:
+    """Count DIB texels with alpha 0 carrying a bright BGRA colour.
+
+    The ICO directory/centre checks read only the centre patch; a
+    transparent border carrying the mark's colour fringes on every
+    Windows taskbar render while its centre still matches. Same
+    near-black residue allowance (every channel <= 1) as the PNG gate.
+    """
+    xor = payload[40 : 40 + width * height * 4]
+    assert len(xor) == width * height * 4
+    fringed = 0
+    for index in range(width * height):
+        blue, green, red, alpha = xor[index * 4 : index * 4 + 4]
+        if alpha == 0 and max(red, green, blue) > 1:
+            fringed += 1
+    return fringed
+
+
 def _centre_mean(data: bytes, width: int, height: int, channels: int) -> tuple[float, ...]:
     """Mean RGBA in an 8x8 patch at the exact centre, alpha defaulting opaque."""
     samples = [
@@ -1291,6 +1743,47 @@ def _centre_of_png(data: bytes) -> tuple[float, ...]:
     return _centre_mean(pixels, width, height, channels)
 
 
+#: ``name="value"`` / ``name='value'`` attribute spellings in SVG text.
+_SVG_ATTR_RE = re.compile(r"""([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def _svg_references(text: str) -> tuple[set[str], set[str], list[str]]:
+    """(ids, internal refs, external refs) for one SVG text, quote-agnostic.
+
+    Attribute values in single quotes are as legal XML as double ones,
+    so the scans name both (and ``url( '...' )`` with spaces): a
+    single-quoted ``href`` or ``id`` must not hide a reference the
+    double-quote scan alone would miss. ``@import`` in a style block
+    fetches outside the file without any ``url()``/``href`` at all, so
+    it is an external reference by construction.
+    """
+    ids: set[str] = set()
+    refs: set[str] = set()
+    external: list[str] = []
+    for match in _SVG_ATTR_RE.finditer(text):
+        name = match.group(1)
+        value = match.group(2) if match.group(2) is not None else match.group(3)
+        if name == "id":
+            ids.add(value)
+        elif name in ("href", "xlink:href"):
+            target = value.strip()
+            if target.startswith("#"):
+                refs.add(target[1:])
+            elif not target.lower().startswith("data:"):
+                external.append(target)
+        elif name == "aria-labelledby":
+            refs |= set(value.split())
+    for url in re.findall(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)", text):
+        target = url.strip()
+        if target.startswith("#"):
+            refs.add(target[1:])
+        elif not target.lower().startswith("data:"):
+            external.append(target)
+    if r"@import" in text:
+        external.append("@import")
+    return ids, refs, external
+
+
 class TestSvg:
     """Shipped SVGs parse as XML (a truncated or mismatched tag refuses)."""
 
@@ -1314,34 +1807,53 @@ class TestSvg:
         for root in (ASSETS, BRAND, PROMO):
             for path in sorted(root.rglob("*.svg")):
                 text = path.read_text(encoding="utf-8")
-                ids = set(re.findall(r'id="([^"]+)"', text))
-                refs = set(re.findall(r'href="#([^"]+)"', text))
-                refs |= set(re.findall(r"url\(#([^)]+)\)", text))
-                for labelledby in re.findall(r'aria-labelledby="([^"]+)"', text):
-                    refs |= set(labelledby.split())
+                ids, refs, external = _svg_references(text)
                 assert refs <= ids, f"{path}: dangling internal references {sorted(refs - ids)}"
-                external = [
-                    target
-                    for target in re.findall(r'(?:href|xlink:href)="([^"]+)"', text)
-                    if not target.startswith(("#", "data:"))
-                ]
                 assert not external, f"{path}: external references {external}"
                 # A CSS ``url(...)`` paint server names no href; an external
                 # one (a webfont, a pattern image) fetches outside the
                 # package exactly like an external href does. Quoted and
                 # bare forms both count; only ``#fragment`` paints and
                 # ``data:`` payloads stay inside the file.
-                for target in re.findall(r"url\(\s*['\"]?([^)'\"]+)", text):
-                    assert target.startswith(("#", "data:")), (
-                        f"{path}: external CSS url() reference {target!r}"
-                    )
+                # (external CSS url()/@import forms are in `external` above,
+                # via _svg_references.)
                 # Duplicate ids make every url(#x)/href=#x paint resolution
                 # order-dependent (browsers take the first), so a second
                 # definition silently wins over the first.
-                id_list = re.findall(r'id="([^"]+)"', text)
+                id_list = [
+                    m.group(2) if m.group(2) is not None else m.group(3)
+                    for m in _SVG_ATTR_RE.finditer(text)
+                    if m.group(1) == "id"
+                ]
                 assert len(id_list) == len(set(id_list)), f"{path}: duplicate id attributes"
                 checked += 1
         assert checked >= 10, f"only {checked} SVGs checked; the tree moved"
+
+    def test_svg_reference_hand_fixtures_trip_the_refusals(self) -> None:
+        # Single-quoted attributes, spaced url(), and @import are legal
+        # spellings the double-quote-only scan missed: each must name
+        # the external/dangling reference, and the internal control
+        # (single-quoted id + href) must resolve.
+        _ids, refs, external = _svg_references(
+            "<svg width='10' height='10'><image href='evil.png'/></svg>"
+        )
+        assert external == ["evil.png"] and not refs
+        _ids, refs, external = _svg_references(
+            '<svg width="10" height="10"><rect fill="url( \'https://evil/x.svg#p\' )"/></svg>'
+        )
+        assert external == ["https://evil/x.svg#p"]
+        _ids, refs, external = _svg_references(
+            '<svg width="10" height="10"><style>@import "https://evil/x.css";</style></svg>'
+        )
+        assert external == ["@import"]
+        ids, refs, external = _svg_references(
+            "<svg width='10' height='10'><defs><g id='a'/></defs><use href='#a'/></svg>"
+        )
+        assert ids == {"a"} and refs == {"a"} and not external
+        _ids, refs, _external = _svg_references(
+            '<svg width="10" height="10"><use xlink:href="#missing"/></svg>'
+        )
+        assert refs == {"missing"}
 
     def test_every_shipped_svg_has_an_accessible_name(self) -> None:
         # Every shipped SVG is an image (WCAG 1.1.1): an inline <img> or
@@ -1631,19 +2143,55 @@ class TestPromoVideo:
     """The shipped promo matches the contract promo/README.md promises."""
 
     def _probe(self, name: str) -> dict[str, str]:
+        # One probe per stream kind: fields merged across streams with
+        # setdefault took codec_name/width from whichever stream ffprobe
+        # printed first, so a file leading with audio would read its
+        # video fields from nowhere (a KeyError, not a named refusal).
         if shutil.which("ffprobe") is None:
             pytest.skip(
                 "SKIPPED-ffmpeg: ffprobe not on PATH "
                 "(promo mp4 contract test skips; tests/test_asset_pipeline.py)"
             )
-        raw = subprocess.run(
+
+        def probe(selector: str, entries: str) -> dict[str, str]:
+            raw = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    selector,
+                    "-show_entries",
+                    entries,
+                    "-of",
+                    "default=nw=1:nk=0",
+                    str(PROMO / name),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            out: dict[str, str] = {}
+            for line in raw.splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    out[key] = value
+            return out
+
+        video = probe(
+            "v:0",
+            "stream=codec_name,width,height,avg_frame_rate,nb_frames,"
+            "color_primaries,color_transfer,color_space,color_range",
+        )
+        audio = probe("a:0", "stream=codec_name,sample_rate,channels")
+        fields = {**video, "audio_codec": audio.get("codec_name", "")}
+        fields["sample_rate"] = audio.get("sample_rate", "")
+        fields["channels"] = audio.get("channels", "")
+        duration_raw = subprocess.run(
             [
                 "ffprobe",
                 "-v",
                 "error",
-                "-show_entries",
-                "stream=codec_name,width,height,avg_frame_rate,nb_frames,"
-                "color_primaries,color_transfer,color_space,color_range,sample_rate,channels",
                 "-show_entries",
                 "format=duration",
                 "-of",
@@ -1654,11 +2202,9 @@ class TestPromoVideo:
             text=True,
             check=True,
         ).stdout
-        fields: dict[str, str] = {}
-        for line in raw.splitlines():
-            if "=" in line:
-                key, value = line.split("=", 1)
-                fields.setdefault(key, value)
+        for line in duration_raw.splitlines():
+            if line.startswith("duration="):
+                fields["duration"] = line.split("=", 1)[1]
         return fields
 
     def _assert_fully_decodable(self, name: str) -> None:
@@ -1795,6 +2341,18 @@ class TestPromoVideo:
         assert 'die "espresso.wav is' in script, (
             "encode must refuse an off-contract soundtrack before mixing, "
             "not silently resample it to 48 kHz mono"
+        )
+        assert "pcm_s16le" in script, (
+            "encode must pin the WAV codec, not only its rate/channels: a "
+            "float or compressed mix at 48 kHz mono is a different source"
+        )
+        assert "-count_frames" in script and "nb_read_frames" in script, (
+            "staged validation must count read frames, not the header "
+            "nb_frames a truncated encode still claims"
+        )
+        assert "exit 130" in script and "exit 143" in script, (
+            "INT/TERM traps must exit after removing the staged file, "
+            "not resume a half-finished encode"
         )
         # The old in-place form encoded straight onto rebrew.mp4; the staged
         # form must name only the temp file as an output.
