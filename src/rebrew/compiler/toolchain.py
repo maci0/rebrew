@@ -1924,7 +1924,10 @@ def _nerdctl_task_exited(runtime: str, container_id: str, exit_code: int) -> boo
             errors="replace",
             timeout=10,
         )
-    except OSError, subprocess.SubprocessError:
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.getLogger(__name__).debug(
+            "nerdctl inspect for task-exit check failed (%s); treating as not exited", exc
+        )
         return False
     return result.returncode == 0 and result.stdout.strip() == f"exited {exit_code}"
 

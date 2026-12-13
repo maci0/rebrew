@@ -819,3 +819,14 @@ class TestApply:
         result = _invoke([str(yaml_path), "--apply"])
         assert result.exit_code == 2
         assert "rebrew-project.toml" in result.output
+
+    def test_corrupt_project_config_is_refused_not_replaced(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, yaml_path = self._project(tmp_path, monkeypatch)
+        corrupt = b'[targets."other.exe"]\nbinary = "other.exe"\nbroken = [\n'
+        (project / "rebrew-project.toml").write_bytes(corrupt)
+        result = _invoke([str(yaml_path), "--apply"])
+        assert result.exit_code != 0
+        assert "rebrew-project.toml" in result.output
+        assert (project / "rebrew-project.toml").read_bytes() == corrupt

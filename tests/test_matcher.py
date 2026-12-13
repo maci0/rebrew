@@ -155,6 +155,18 @@ def test_list_obj_symbols_unparseable_coff_warns(
     assert "cannot detect object format" in caplog.text
 
 
+def test_list_obj_symbols_unparseable_omf_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An OMF-detected object that fails to parse warns instead of silently listing none."""
+    obj_path = tmp_path / "test.obj"
+    # 0x88 with a plausible length detects as OMF, but holds no code record.
+    obj_path.write_bytes(bytes([0x88, 0x04, 0x00, 0x00, 0xFF, 0xFF]))
+    with caplog.at_level("WARNING"):
+        assert list_obj_symbols(obj_path) == []
+    assert "cannot parse OMF object" in caplog.text
+
+
 def test_parse_coff_obj_trims_padding(tmp_path: Path) -> None:
     """Test that trailing 0xCC/0x90 is trimmed but not 0x00."""
     code = b"\x55\x8b\xec\xc2\x0c\x00\xcc\xcc\x90"

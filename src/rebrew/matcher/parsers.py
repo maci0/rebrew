@@ -972,7 +972,8 @@ def list_obj_symbols(obj_path: str | Path) -> list[str]:
 
         try:
             return omf_symbols(path_str)
-        except Omf16Error:
+        except Omf16Error as exc:
+            log.warning("cannot parse OMF object %s (%s); listing no symbols", obj_path, exc)
             return []
 
     if fmt == "coff":
