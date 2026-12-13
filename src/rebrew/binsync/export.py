@@ -282,12 +282,19 @@ def _write_typedefs_toml(path: Path, typedefs: dict[str, tuple[str, str]]) -> No
 # ---------------------------------------------------------------------------
 
 
-def _validate_binsync_dir(outdir: Path) -> list[str]:
+def _validate_binsync_dir(
+    outdir: Path,
+    *,
+    known_valid_funcs: set[str] | None = None,
+    validated_globals: list[tuple[int, str, int, str, str | None]] | None = None,
+) -> list[str]:
     """Validate a written declib BinSync state directory; return warning strings."""
     warnings: list[str] = []
     funcs_dir = outdir / serial.FUNCTIONS_DIR
     if funcs_dir.is_dir():
         for toml_path in funcs_dir.glob("*.toml"):
+            if known_valid_funcs is not None and toml_path.name in known_valid_funcs:
+                continue
             func = serial.load_artifact(toml_path, "function")
             if func is None:
                 warnings.append(f"{toml_path.name}: unparseable Function artifact")
@@ -296,11 +303,16 @@ def _validate_binsync_dir(outdir: Path) -> list[str]:
                 warnings.append(f"{toml_path.name}: missing addr")
             if not func.name:
                 warnings.append(f"{toml_path.name}: missing name")
-    gv = outdir / serial.GLOBAL_VARS_FILE
-    if gv.exists():
-        for gvar in serial.load_many(gv, "global_variable"):
-            if gvar.addr is None or not gvar.name:
+    if validated_globals is not None:
+        for addr, name, *_rest in validated_globals:
+            if addr is None or not name:
                 warnings.append("global_vars.toml: entry missing addr/name")
+    else:
+        gv = outdir / serial.GLOBAL_VARS_FILE
+        if gv.exists():
+            for gvar in serial.load_many(gv, "global_variable"):
+                if gvar.addr is None or not gvar.name:
+                    warnings.append("global_vars.toml: entry missing addr/name")
     return warnings
 
 
@@ -581,6 +593,7 @@ def export_state(
             if key.startswith("global.")
         ]
         written_funcs: list[str] = []
+        valid_func_files: set[str] = set()
         comment_artifacts: list[tuple[int, int, str]] = []
         metadata_comments: dict[int, tuple[int, str]] = {}
         identity_warnings: list[str] = [
@@ -595,6 +608,8 @@ def export_state(
         )
         exported_from: dict[int, str] = {}
         function_keys = keys_by_va(local_records, "function")
+        import stat as stat_mod
+
         for entry in all_func_entries:
             va = entry.va
             name = getattr(entry, "symbol", "") or getattr(entry, "name", "") or f"func_{va:08x}"
@@ -627,19 +642,41 @@ def export_state(
                     f"exported as func_{va:08x}"
                 )
             name = fields.get("name", name)
+            size_val = _as_nonneg_int(fields.get("size"), field=f"function {key} size")
+            proto_val = str(fields.get("prototype") or "")
+            stack_vars_raw = fields.get("stack_vars") or {}
             func_path = outdir / "functions" / f"{va:08x}.toml"
             if not dry_run:
-                _write_function_toml(
-                    func_path,
-                    name=name,
-                    va=va,
-                    size=_as_nonneg_int(fields.get("size"), field=f"function {key} size"),
-                    prototype=str(fields.get("prototype") or ""),
-                    locals_map={
-                        _as_int(k, field=f"function {key} stack_vars offset"): v
-                        for k, v in (fields.get("stack_vars") or {}).items()
-                    },
-                )
+                remote_fields = remote_records.get(key)
+                unchanged = False
+                if (
+                    remote_fields is not None
+                    and remote_fields.get("name") == name
+                    and (remote_fields.get("size") or 0) == size_val
+                    and str(remote_fields.get("prototype") or "") == proto_val
+                    and (remote_fields.get("stack_vars") or {}) == stack_vars_raw
+                ):
+                    try:
+                        st = func_path.lstat()
+                        unchanged = stat_mod.S_ISREG(st.st_mode) and bool(
+                            st.st_mode & stat_mod.S_IWUSR
+                        )
+                    except OSError:
+                        unchanged = False
+                if not unchanged:
+                    _write_function_toml(
+                        func_path,
+                        name=name,
+                        va=va,
+                        size=size_val,
+                        prototype=proto_val,
+                        locals_map={
+                            _as_int(k, field=f"function {key} stack_vars offset"): v
+                            for k, v in stack_vars_raw.items()
+                        },
+                    )
+                if name:
+                    valid_func_files.add(func_path.name)
             written_funcs.append(str(func_path))
 
             # rebrew provenance comments live in comments.toml (upstream's home
@@ -778,7 +815,11 @@ def export_state(
         # Validation warnings (non-fatal)
         warnings_list: list[str] = list(identity_warnings)
         if not dry_run:
-            warnings_list += _validate_binsync_dir(outdir)
+            warnings_list += _validate_binsync_dir(
+                outdir,
+                known_valid_funcs=valid_func_files,
+                validated_globals=globals_list if globals_list else None,
+            )
         for w in warnings_list:
             console.print(f"[yellow]warning:[/yellow] {w}", markup=False)
 

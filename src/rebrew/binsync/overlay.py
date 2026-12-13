@@ -757,6 +757,7 @@ def overlay_state(
             # per call). Matched VAs are unique (match_globals_by_content maps
             # only once-occurring blobs), so no read sees an earlier write.
             data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+            deferred_globals: list[tuple[int, dict[str, Any]]] = []
             for src_va, (dst_va, section) in sorted(mapping.items()):
                 entry = globals_by_va.get(src_va, {})
                 bs_name = (entry.get("name") or "").strip()
@@ -790,11 +791,71 @@ def overlay_state(
                         _proposal(dst_va, src_va, "global", local_name, bs_name, action_label)
                     )
                     applied_globals += 1
-                elif _apply_global_or_skip(cfg, dst_va, bs_name, entry, section, mod):
-                    applied_globals += 1
-                    touched.add(dst_va)
                 else:
-                    skipped += 1
+                    if local_name and local_name != bs_name:
+                        from rebrew.binsync.importer import rename_global
+
+                        try:
+                            reason = rename_global(cfg, mod, dst_va, local_name, bs_name)
+                        except Exception:
+                            log.warning(
+                                "global overlay rename failed for VA %s",
+                                va_hex(dst_va),
+                                exc_info=True,
+                            )
+                            skipped += 1
+                            continue
+                        if reason is not None:
+                            log.warning(
+                                "global overlay rename refused for VA %s: %s",
+                                va_hex(dst_va),
+                                reason,
+                            )
+                            skipped += 1
+                            continue
+                    gfields: dict[str, Any] = {"name": bs_name, "section": section}
+                    if entry.get("type"):
+                        gfields["type"] = str(entry["type"]).strip()
+                    parsed_size = try_parse_int(entry.get("size") or 0)
+                    if parsed_size is not None and parsed_size > 0:
+                        gfields["size"] = parsed_size
+                    deferred_globals.append(
+                        (
+                            dst_va,
+                            {
+                                "module": mod,
+                                "va": dst_va,
+                                "fields": gfields,
+                                "updated_by": "binsync-import",
+                            },
+                        )
+                    )
+            if deferred_globals:
+                from rebrew.metadata.data import set_data_fields_batch
+
+                try:
+                    set_data_fields_batch(
+                        cfg.metadata_dir, [update for _va, update in deferred_globals]
+                    )
+                except Exception:
+                    log.warning(
+                        "batched global overlay write failed; writing each global", exc_info=True
+                    )
+                    for dst_va, update in deferred_globals:
+                        try:
+                            set_data_fields_batch(cfg.metadata_dir, [update])
+                        except Exception:
+                            log.warning(
+                                "global overlay failed for VA %s", va_hex(dst_va), exc_info=True
+                            )
+                            skipped += 1
+                            continue
+                        applied_globals += 1
+                        touched.add(dst_va)
+                else:
+                    for dst_va, _update in deferred_globals:
+                        applied_globals += 1
+                        touched.add(dst_va)
 
     # One tree walk + type-block parse for structs/enums/typedefs.
     type_files = type_names = None

@@ -1487,6 +1487,8 @@ def _check_stored_rows(
     project_root: Path,
     annos: list[SourceBinding],
     function_entries: dict[tuple[str, int], dict[str, Any]],
+    *,
+    syntax: Any = None,
 ) -> list[SourceBinding] | None:
     """Refuse the source and drop contradicted function rows as :func:`source_bindings` does.
 
@@ -1500,7 +1502,6 @@ def _check_stored_rows(
     a function or variable no stored row of this file holds: the caller reads
     that source in full.
     """
-    from rebrew.config import address_comments_for_file
     from rebrew.metadata.binding_history import (
         historical_source_anchor,
         retired_source_elsewhere,
@@ -1508,7 +1509,10 @@ def _check_stored_rows(
     )
 
     text, _ = read_source_text(src)
-    syntax = address_comments_for_file(src, module=target, project_root=project_root)
+    if syntax is None:
+        from rebrew.config import address_comments_for_file
+
+        syntax = address_comments_for_file(src, module=target, project_root=project_root)
     forbidden = metadata_comments(text, syntax=syntax)
     if forbidden:
         line, forbidden_key = forbidden[0]
@@ -1637,6 +1641,7 @@ def iter_source_bindings(
     metadata_root: Path | None = None
     metadata_root_str = ""
     metadata_ready = False
+    syntax_cache: dict[tuple[Path, str], Any] = {}
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
         # Reuse store indexes across files.
@@ -1720,13 +1725,27 @@ def iter_source_bindings(
                     )
                 )
                 annos.sort(key=lambda ann: ann.va)
-                checked = (
-                    _check_stored_rows(
-                        src, target, metadata_dir, project_root, annos, function_entries
+                if check_sources:
+                    syn_key = (src.parent, src.suffix.casefold())
+                    cached_syntax = syntax_cache.get(syn_key)
+                    if cached_syntax is None:
+                        from rebrew.config import address_comments_for_file
+
+                        cached_syntax = address_comments_for_file(
+                            src, module=target, project_root=project_root
+                        )
+                        syntax_cache[syn_key] = cached_syntax
+                    checked = _check_stored_rows(
+                        src,
+                        target,
+                        metadata_dir,
+                        project_root,
+                        annos,
+                        function_entries,
+                        syntax=cached_syntax,
                     )
-                    if check_sources
-                    else annos
-                )
+                else:
+                    checked = annos
                 if checked is not None:
                     if checked:
                         results.append((src, checked))
@@ -2260,6 +2279,8 @@ def source_bindings(
             filepath,
             index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
         )
+    if function_entries is None and metadata_dir is not None:
+        function_entries = load_metadata(metadata_dir, deepcopy=False)
     prototypes_needed = with_prototypes and syntax.style != "delphi"
     rows = _annotations_from_metadata(
         filepath,

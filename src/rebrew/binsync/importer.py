@@ -226,7 +226,15 @@ def rename_struct_member(cfg: Any, record: str, old_name: str, new_name: str) ->
     return None
 
 
-def rename_global(cfg: Any, module: str, va: int, old_name: str, new_name: str) -> str | None:
+def rename_global(
+    cfg: Any,
+    module: str,
+    va: int,
+    old_name: str,
+    new_name: str,
+    *,
+    stored_file: str | None = None,
+) -> str | None:
     """Rename the global bound to row ``module.va`` in the sources and the store.
 
     Goes through the project rename engine (:mod:`rebrew.source.rename_ops`), so the
@@ -238,7 +246,11 @@ def rename_global(cfg: Any, module: str, va: int, old_name: str, new_name: str) 
     from rebrew.source.discovery import contained_path, source_roots
     from rebrew.source.rename_ops import KIND_DATA, Selection, apply_rename_plan, plan_symbol_rename
 
-    stored = str(get_data_entry(cfg.metadata_dir, va, module).get("file") or "")
+    stored = (
+        stored_file
+        if stored_file is not None
+        else str(get_data_entry(cfg.metadata_dir, va, module).get("file") or "")
+    )
     definition = contained_path(source_roots(cfg), stored) if stored else None
     try:
         plan = plan_symbol_rename(
@@ -986,22 +998,19 @@ def import_state(
                     if local_filepath:
                         fp = Path(cfg.reversed_dir) / local_filepath
                         if _inside_project(fp, cfg) and fp.exists():
-                            from rebrew.metadata.functions import set_fields
-
+                            entry_mod = _entry_module(cfg, local)
+                            queued = function_fields.setdefault((entry_mod, va), {})
                             origins = dict(
-                                _stored_entry(_entry_module(cfg, local), va).get("origins") or {}
+                                queued.get("origins")
+                                or _stored_entry(entry_mod, va).get("origins")
+                                or {}
                             )
                             origins["ghidra"] = {
                                 **origin,
                                 "value_hash": sync_value_hash("ghidra", bs_name),
                             }
-                            set_fields(
-                                cfg.metadata_dir,
-                                va,
-                                {"ghidra": bs_name, "origins": origins},
-                                module=_entry_module(cfg, local),
-                                updated_by="binsync-import",
-                            )
+                            queued["ghidra"] = bs_name
+                            queued["origins"] = origins
                         else:
                             # Mirrors the prototype branch: a GHIDRA field that
                             # was never written is a skipped row, not a
@@ -1100,7 +1109,14 @@ def import_state(
             applied_globals += 1
             continue
         if "name" in changes and local is not None and local_name:
-            reason = rename_global(cfg, mod, va, local_name, str(changes["name"]))
+            reason = rename_global(
+                cfg,
+                mod,
+                va,
+                local_name,
+                str(changes["name"]),
+                stored_file=str(store_entry.get("file") or ""),
+            )
             if reason is not None:
                 skipped += 1
                 skipped_details.append(

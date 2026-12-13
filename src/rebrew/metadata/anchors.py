@@ -580,7 +580,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
         return []
 
     out: list[AddressAnchor] = []
-    decl_cache: dict[int, tuple[str, str]] = {}
+    decl_cache: dict[int, tuple[str, str, str]] = {}
     for module, va, line, line_end in anchors_raw:
         if line_end >= n:
             return None
@@ -615,64 +615,135 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             return None
         cached_decl = decl_cache.get(target_line)
         if cached_decl is not None:
-            name, sig = cached_decl
+            name, kind, sig = cached_decl
         else:
             if source[p] == "#":
                 return None
+            decl_line_end = source.find("\n", p)
+            if decl_line_end < 0:
+                decl_line_end = n
             brace = source.find("{", p)
-            if brace < 0 or source.find(";", p, brace) >= 0:
-                return None
-            line_end = source.find("\n", p)
-            if line_end < 0:
-                line_end = n
-            # A ';' or '}' on the anchored line may end another top-level item there
-            # (`int f() {} int g_x;`): the full parse decides, as _parse_address_anchors does.
-            if source.find(";", p, line_end) >= 0 or source.find("}", p, line_end) >= 0:
-                return None
-            header = source[p:brace]
-            if (
-                "/*" in header
-                or "//" in header
-                or '"' in header
-                or "'" in header
-                or "#" in header
-                or "}" in header
-            ):
-                return None
-            simple = _simple_c_function_header(header)
-            if simple is not None:
-                name, sig = simple
+            semi_on_line = source.find(";", p, decl_line_end)
+            if semi_on_line >= 0 and (brace < 0 or semi_on_line < brace):
+                # Trivial single-declarator file-scope data declaration on one line
+                # (e.g. ``int g0;`` or ``int g0 = 0;``): handle without tree-sitter.
+                if source[semi_on_line + 1 : decl_line_end].strip():
+                    return None
+                decl = source[p:semi_on_line]
+                if (
+                    "(" in decl
+                    or ")" in decl
+                    or "{" in decl
+                    or "}" in decl
+                    or "," in decl
+                    or "[" in decl
+                    or "]" in decl
+                    or "/*" in decl
+                    or "//" in decl
+                    or '"' in decl
+                    or "'" in decl
+                    or "#" in decl
+                    or ":" in decl
+                ):
+                    return None
+                eq = decl.find("=")
+                if eq >= 0:
+                    if decl.find("=", eq + 1) >= 0:
+                        return None
+                    lhs = decl[:eq].rstrip()
+                else:
+                    lhs = decl.rstrip()
+                ident_match = _TRAILING_IDENT_RE.search(lhs)
+                if ident_match is None:
+                    return None
+                ident_start = ident_match.start()
+                if ident_start > 0 and (
+                    lhs[ident_start - 1].isalnum() or lhs[ident_start - 1] == "_"
+                ):
+                    return None
+                name = ident_match.group(0)
+                if name in _C_HEADER_KEYWORDS:
+                    return None
+                type_part = lhs[:ident_start].strip()
+                if (
+                    not type_part
+                    or "typedef" in type_part
+                    or "struct" in type_part
+                    or "union" in type_part
+                    or "enum" in type_part
+                    or "__declspec" in type_part
+                    or "__attribute" in type_part
+                ):
+                    return None
+                kind, sig = "DATA", ""
             else:
-                masked_header = mask_msvc_syntax(header)
-                tree, parsed_bytes = parse_c_source(masked_header + "{}")
-                root = tree.root_node
-                if root.has_error or root.named_child_count != 1:
+                if brace < 0 or source.find(";", p, brace) >= 0:
                     return None
-                fn = root.named_children[0]
-                if fn.type != "function_definition":
+                # Allow a single-line function body (`int f(void) { ...; }`) when the
+                # line contains exactly one '{' and one '}' with nothing trailing after '}'.
+                # Any other ';' or '}' on the anchored line (e.g. `int f() {} int g_x;`)
+                # falls back to tree-sitter.
+                if brace < decl_line_end:
+                    close_brace = source.rfind("}", brace + 1, decl_line_end)
+                    if close_brace >= 0:
+                        if (
+                            source.find("{", brace + 1, decl_line_end) >= 0
+                            or source.find("}", brace + 1, close_brace) >= 0
+                            or source[close_brace + 1 : decl_line_end].strip()
+                        ):
+                            return None
+                    elif source.find(";", brace + 1, decl_line_end) >= 0:
+                        return None
+                elif (
+                    source.find(";", p, decl_line_end) >= 0
+                    or source.find("}", p, decl_line_end) >= 0
+                ):
                     return None
-                declarator = fn.child_by_field_name("declarator")
-                body_node = fn.child_by_field_name("body")
-                if declarator is None or body_node is None:
+                header = source[p:brace]
+                if (
+                    "/*" in header
+                    or "//" in header
+                    or '"' in header
+                    or "'" in header
+                    or "#" in header
+                    or "}" in header
+                ):
                     return None
-                raw_header = (
-                    parsed_bytes
-                    if masked_header is header
-                    else header.encode("utf-8", errors="surrogateescape")
-                )
-                name = _find_function_name_in_node(declarator, raw_header)
-                if not name:
-                    return None
-                sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
-                    "utf-8", errors="surrogateescape"
-                )
-                sig = " ".join(sig_text.split())
-            decl_cache[target_line] = (name, sig)
-        out.append(AddressAnchor(module, va, line, target_line, name, "FUNCTION", sig))
+                simple = _simple_c_function_header(header)
+                if simple is not None:
+                    name, sig = simple
+                else:
+                    masked_header = mask_msvc_syntax(header)
+                    tree, parsed_bytes = parse_c_source(masked_header + "{}")
+                    root = tree.root_node
+                    if root.has_error or root.named_child_count != 1:
+                        return None
+                    fn = root.named_children[0]
+                    if fn.type != "function_definition":
+                        return None
+                    declarator = fn.child_by_field_name("declarator")
+                    body_node = fn.child_by_field_name("body")
+                    if declarator is None or body_node is None:
+                        return None
+                    raw_header = (
+                        parsed_bytes
+                        if masked_header is header
+                        else header.encode("utf-8", errors="surrogateescape")
+                    )
+                    name = _find_function_name_in_node(declarator, raw_header)
+                    if not name:
+                        return None
+                    sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    )
+                    sig = " ".join(sig_text.split())
+                kind = "FUNCTION"
+            decl_cache[target_line] = (name, kind, sig)
+        out.append(AddressAnchor(module, va, line, target_line, name, kind, sig))
     if out:
-        store_source_value(
-            "anchored_definitions_memo", source, {a.name: a.definition_line for a in out}
-        )
+        fn_defs = {a.name: a.definition_line for a in out if a.kind == "FUNCTION"}
+        if fn_defs:
+            store_source_value("anchored_definitions_memo", source, fn_defs)
     return out
 
 

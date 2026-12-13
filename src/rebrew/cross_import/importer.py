@@ -595,7 +595,7 @@ def import_shared_function(
         raise ValueError("apply_status_updates_fn is required")
 
     from rebrew.metadata.bindings import SourceBinding
-    from rebrew.metadata.functions import remove_field, update_field
+    from rebrew.metadata.functions import remove_field
 
     src_flags = source_flags(cfg_src, target_path, src_va, annotations=src_anns)
     # No source-dir /I (unlike the copy path): relative #includes resolve from
@@ -694,15 +694,22 @@ def import_shared_function(
                 message = (
                     f"{message} (retargeted {module} 0x{dst_va:x} onto the 0x{src_va:x} body)"
                 ).strip()
-        if body is not None:
-            update_field(
-                cfg_dst.metadata_dir, dst_va, "size", body, module, updated_by="cross-import"
-            )
+        fields_to_set: dict[str, Any] = {}
+        if body is not None and not result.matched:
+            fields_to_set["size"] = body
         if cflags and cflags != inherited:
-            update_field(
-                cfg_dst.metadata_dir, dst_va, "cflags", cflags, module, updated_by="cross-import"
+            fields_to_set["cflags"] = cflags
+        if fields_to_set:
+            from rebrew.metadata.functions import set_fields
+
+            set_fields(
+                cfg_dst.metadata_dir,
+                dst_va,
+                fields_to_set,
+                module=module,
+                updated_by="cross-import",
             )
-        else:
+        if not (cflags and cflags != inherited):
             remove_field(cfg_dst.metadata_dir, dst_va, "cflags", module)
         apply_status_updates_fn([(entry, result.status, result.delta)], cfg_dst)
     if result.matched and dst_file:
@@ -1042,12 +1049,19 @@ def import_function(
                     kind="FUNCTION",
                     name=copied_name,
                     symbol=copied_symbol,
+                    size=body or 0,
                     overwrite_name=True,
                 )
             if body is not None:
-                update_field(
-                    cfg_dst.metadata_dir, dst_va, "size", body, module, updated_by="cross-import"
-                )
+                if not result.matched:
+                    update_field(
+                        cfg_dst.metadata_dir,
+                        dst_va,
+                        "size",
+                        body,
+                        module,
+                        updated_by="cross-import",
+                    )
                 message = f"{message} {_merged_entry_note(body)}".strip()
             apply_status_updates_fn([(entry, result.status, result.delta)], cfg_dst)
     except _FailedReplacement as failed:
