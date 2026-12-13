@@ -735,6 +735,25 @@ class TestLiveProjectCoverage:
         second = load_project_coverage(tmp_path, refresh=True)
         assert second is first
 
+    def test_failure_reason_with_surrogateescape_path_still_versions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A failure reason is str(exc) over a path carrying a
+        # surrogateescape byte (U+DCFF for a non-UTF-8 disk byte); the
+        # version digest over it must encode with surrogateescape, not
+        # raise UnicodeEncodeError inside load_project_coverage.
+        _project(tmp_path)
+        bad = tmp_path / "caf\udcff.exe"
+
+        def _fail(*args: Any, **kwargs: Any) -> Any:
+            raise ValueError(f"cannot open {bad}: permission denied")
+
+        monkeypatch.setattr(coverage_project, "_target_view", _fail)
+        view = load_project_coverage(tmp_path)
+        assert not view.snapshots
+        assert "caf\udcff.exe" in view.failures["good"]
+        assert view.versions[0][1]
+
 
 class TestPortableHistoryMigration:
     def test_selected_import_ignores_broken_sibling_and_preview_writes_nothing(

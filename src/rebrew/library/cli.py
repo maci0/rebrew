@@ -320,7 +320,7 @@ def bind_source_cmd(
                 "va": address,
             },
             sort_keys=True,
-        ).encode()
+        ).encode(encoding="utf-8")
     ).hexdigest()
     if (
         store.digest() != digest
@@ -878,7 +878,7 @@ def adopt_cmd(
                 "reason": reason.strip(),
             },
             sort_keys=True,
-        ).encode()
+        ).encode(encoding="utf-8")
     ).hexdigest()
 
     def _emit_adopt(action: Any) -> None:

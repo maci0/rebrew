@@ -490,7 +490,16 @@ class PdbPlan:
     unnamed: list[str] = field(default_factory=list)
 
 
+def _utf8_len(name: str) -> int | None:
+    """UTF-8 byte length of *name*, or ``None`` when it holds a lone surrogate."""
+    try:
+        return len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+
+
 def _record_size(fixed: int, name: str) -> int:
+    # Callers have already refused an unencodable name (_utf8_len is None).
     raw = _RECORD_HEADER + fixed + len(name.encode("utf-8")) + 1
     return (raw + _RECORD_ALIGN - 1) // _RECORD_ALIGN * _RECORD_ALIGN
 
@@ -515,8 +524,10 @@ def build_plan(
 
     *rows* are placed by VA into *sections* (1-based segment numbers); a row
     outside every section, or whose name holds a NUL (CodeView names are
-    NUL-terminated), is reported and left out.  ``S_GPROC32.PtrEnd`` is the
-    module-stream offset of its ``S_END``, computed from the record sizes.
+    NUL-terminated) or a lone surrogate (strict UTF-8 record sizing refuses
+    it, and the YAML document ``yaml2pdb`` reads would mangle it), is
+    reported and left out.  ``S_GPROC32.PtrEnd`` is the module-stream offset
+    of its ``S_END``, computed from the record sizes.
     """
     types = TypeTable(pointer_size=pointer_size)
     plan = PdbPlan(document={})
@@ -529,7 +540,14 @@ def build_plan(
     for row in sorted(rows, key=lambda r: (r.va or 0, r.name)):
         if row.va is None:
             continue
-        if "\x00" in row.name or not row.name:
+        display_row = row.display_name or row.name
+        if (
+            "\x00" in row.name
+            or not row.name
+            or "\x00" in display_row
+            or _utf8_len(display_row) is None
+            or _utf8_len(row.name) is None
+        ):
             plan.unnamed.append(f"0x{row.va:08X}")
             continue
         located = _locate(sections, row.va - image_base)
@@ -539,7 +557,7 @@ def build_plan(
         segment, section = located
         sect_offset = row.va - image_base - section.virtual_address
         is_function = row.kind == KIND_FUNC
-        display = row.display_name or row.name
+        display = display_row
         publics.append(
             {
                 "Kind": "S_PUB32",

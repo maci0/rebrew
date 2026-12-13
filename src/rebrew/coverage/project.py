@@ -590,17 +590,26 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 f"{root}: configuration changed while coverage was being read"
             )
         if changed:
+            # Explicit surrogateescape: a failure reason is str(exc) over a
+            # path that may carry one of those code points for a non-UTF-8
+            # disk byte, which a bare .encode() refuses (the same hazard
+            # metadata_transfer._rows spells out).  repr(fingerprint) alone
+            # would escape them, but the reason line interpolates verbatim.
             versions = tuple(
                 (
                     f"project:{target}",
-                    hashlib.sha256(repr(item.fingerprint).encode()).hexdigest(),
+                    hashlib.sha256(
+                        repr(item.fingerprint).encode("utf-8", errors="surrogateescape")
+                    ).hexdigest(),
                     sum(row[3] for row in item.fingerprint),
                 )
                 for target, item in sorted(state.targets.items())
             ) + tuple(
                 (
                     f"project:{target}",
-                    hashlib.sha256(f"{state.config_key!r}:{reason}".encode()).hexdigest(),
+                    hashlib.sha256(
+                        f"{state.config_key!r}:{reason}".encode("utf-8", errors="surrogateescape")
+                    ).hexdigest(),
                     0,
                 )
                 for target, reason in sorted(failures.items())

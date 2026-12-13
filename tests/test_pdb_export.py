@@ -19,8 +19,15 @@ from typer.testing import CliRunner
 
 import rebrew.binary.pdb_export as pdb_export
 from rebrew.app.main import app
-from rebrew.binary.pdb_export import TypeTable, read_debug_identity
+from rebrew.binary.pdb_export import (
+    DebugIdentity,
+    Section,
+    TypeTable,
+    build_plan,
+    read_debug_identity,
+)
 from rebrew.binary.pdb_info import extract_pdb_info
+from rebrew.symbol_addrs import SymbolRow
 
 runner = CliRunner()
 
@@ -387,3 +394,32 @@ class TestTypeTable:
     )
     def test_unsupported_stays_untyped(self, spelling: str) -> None:
         assert TypeTable(pointer_size=4).type_for(spelling, None) == 0
+
+
+class TestBuildPlanUnencodableNames:
+    def test_lone_surrogate_name_is_reported_and_left_out(self) -> None:
+        # A name carrying a surrogateescape byte (U+DCFF) cannot encode as
+        # UTF-8 for record sizing and would mangle in the YAML document;
+        # build_plan must report it like a NUL name, not abort the export.
+        section = Section(
+            name=".text",
+            virtual_address=0x1000,
+            virtual_size=0x1000,
+            raw_size=0x1000,
+            raw_pointer=0x400,
+            characteristics=0,
+        )
+        bad = SymbolRow(va=0x401000, name="caf\udcff", size=16)
+        bad_display = SymbolRow(va=0x401020, name="good", size=16, display_name="bad\udcff")
+        good = SymbolRow(va=0x401040, name="fine", size=16)
+        plan = build_plan(
+            DebugIdentity(kind="none"),
+            machine="x86",
+            image_base=0x400000,
+            sections=[section],
+            rows=[bad, bad_display, good],
+            data={},
+            pointer_size=4,
+        )
+        assert plan.unnamed == ["0x00401000", "0x00401020"]
+        assert plan.functions == 1

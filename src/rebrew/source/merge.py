@@ -1830,7 +1830,7 @@ def _merge_definitions(
                         "accepted_unresolved_includes": sorted(set(accepted_includes)),
                     },
                     sort_keys=True,
-                ).encode()
+                ).encode(encoding="utf-8")
             ).hexdigest()
             payload["input_digest"] = digest
             payload["accepted_unresolved_includes"] = sorted(set(accepted_includes))

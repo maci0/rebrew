@@ -850,7 +850,7 @@ def same_va_preview_rows(
         digest_lines.append(
             f"{row['dst_va']}|{row['src_va']}|{row['src_masked_sha256']}|{row['dst_masked_sha256']}"
         )
-    inputs_digest = hashlib.sha256("\n".join(digest_lines).encode()).hexdigest()
+    inputs_digest = hashlib.sha256("\n".join(digest_lines).encode(encoding="utf-8")).hexdigest()
     return rows, inputs_digest
 
 
@@ -968,5 +968,5 @@ def interior_preview_rows(
             f"{row['va']}|{row['head_va']}|{row['head_offset']}|{row['head_end']}"
             f"|{row['external_callers']}|{row['prologue']}"
         )
-    inputs_digest = hashlib.sha256("\n".join(digest_lines).encode()).hexdigest()
+    inputs_digest = hashlib.sha256("\n".join(digest_lines).encode(encoding="utf-8")).hexdigest()
     return rows, inputs_digest
