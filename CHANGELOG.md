@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Added:** Library inspect lists OMF modules and decoded code symbols. Library match can index supported OMF code records and account for fixup slots. Comparisons retain direct external names when every relocation slot in an OMF function is a supported 32-bit fixup.
 - **Fixed:** Data placement checks accept Borland PE images with a `DATA` section, including when scoring a cut.
 
 - **Perf:** Full-stack CPU, memory, and I/O optimizations across binary analysis, formats, compiler cache, matcher/verify, metadata/BinSync, C syntax, coverage, and CLI startup (`b39de21a..64a97e77`): single-pass table-driven x86-32 CFG decoder and unique-histogram dedup (`cfg_blocks` 5.12x), O(1) float-constant slice and window-scoped xrefs, header-only format sniffing, stat-validated POSIX `_DIR_INDEX` and per-call shadow cache (`verify_cached` 1.36x), pure-Python x86-32 reloc mnemonic decode, O(delta) GA pair-corpus tail scan, single-RTT SQLite/PgSQL reads and digest-keyed `lazydoc`/`replication` caches, batch data-layout splicing, skip-unchanged BinSync export and batched overlay/import writes, lexical `rebase_includes` (28.9x) and `__asm` scanner (12.1x), single-line anchor fast path (4.06x), zero-copy ASCII dashboard JSON, shared coverage tree scans, and fast `rebrew --help` startup (1.84x wall, -49% peak heap).

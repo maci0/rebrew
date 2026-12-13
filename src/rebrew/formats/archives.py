@@ -96,7 +96,48 @@ def _resolve_member_name(
         return decode_binary_name(long_bytes)
 
 
-def parse_archive(lib_path: str) -> Generator[tuple[str, bytes]]:
+def _omf_archive_members(data: bytes | mmap.mmap, path: str) -> Iterator[tuple[str, bytes]]:
+    """Walk page-aligned modules up to LIBEND (TIS OMF, Appendix 2)."""
+    page = int.from_bytes(data[1:3], "little") + 3
+    if not (16 <= page <= 32768 and page & (page - 1) == 0 and page <= len(data)):
+        raise ValueError(f"{path}: invalid OMF library page size")
+    dictionary = int.from_bytes(data[3:7], "little") or len(data)
+    if not page <= dictionary <= len(data):
+        raise ValueError(f"{path}: invalid OMF library dictionary offset")
+    pos = page
+    while pos + 3 <= dictionary:
+        start = pos
+        name = ""
+        module_end = False
+        while pos + 3 <= dictionary:
+            kind = data[pos]
+            length = int.from_bytes(data[pos + 1 : pos + 3], "little")
+            end = pos + 3 + length
+            if end > dictionary:
+                break
+            if kind == 0xF1 and pos == start:
+                return
+            if not length or kind in {0xF0, 0xF1}:
+                break
+            if pos == start:
+                if kind not in {0x80, 0x82} or length < 3:
+                    break
+                name_size = data[pos + 3]
+                if name_size != length - 2:
+                    break
+                name = decode_binary_name(data[pos + 4 : end - 1])
+            elif kind in {0x8A, 0x8B}:
+                yield name, data[start:end]
+                pos = (end + page - 1) & -page
+                module_end = True
+                break
+            pos = end
+        if not module_end:
+            raise ValueError(f"{path}: invalid or truncated OMF member at offset {start}")
+    raise ValueError(f"{path}: missing OMF library end record")
+
+
+def parse_archive(lib_path: str, *, allow_omf: bool = False) -> Generator[tuple[str, bytes]]:
     """Parse an ar archive (.lib / .a) and yield (member_name, obj_data).
 
     The ``!<arch>`` layout is shared by MSVC COFF .lib files and GNU/IDO
@@ -122,11 +163,21 @@ def parse_archive(lib_path: str) -> Generator[tuple[str, bytes]]:
             # mmap refuses a zero-length mapping; an empty file is not ``!<arch>``.
             raise ValueError(f"{lib_path} is not a valid archive")
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
-            yield from parse_archive_bytes(mapped, lib_path)
+            yield from parse_archive_bytes(mapped, lib_path, allow_omf=allow_omf)
 
 
-def parse_archive_bytes(data: bytes | mmap.mmap, lib_path: str) -> Iterator[tuple[str, bytes]]:
+def parse_archive_bytes(
+    data: bytes | mmap.mmap, lib_path: str, *, allow_omf: bool = False
+) -> Iterator[tuple[str, bytes]]:
     """Read members from the same archive bytes a caller can fingerprint."""
+
+    if data[:1] == b"\xf0":
+        if not allow_omf:
+            raise ValueError(
+                f"{lib_path}: OMF library unsupported here. Try rebrew library inspect."
+            )
+        yield from _omf_archive_members(data, lib_path)
+        return
 
     # Slice compare: ``mmap.mmap`` has no ``startswith``.
     if data[:8] != b"!<arch>\n":

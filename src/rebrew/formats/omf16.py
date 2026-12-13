@@ -67,6 +67,8 @@ class Omf16Module:
     use32: bool = False  # a code SEGDEF sets the ACBP P bit (Borland C++ 5.0)
     # Code offset -> slot kind from FIXUPP records on code LEDATA.
     fixups: dict[int, str] = field(default_factory=dict)
+    external_fixups: dict[int, int] = field(default_factory=dict)
+    externals: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -134,7 +136,7 @@ _FIXUP_LOCATIONS: dict[int, tuple[int, str, str]] = {
 }
 
 
-def _fixup_slots(body: bytes, t: int, base: int) -> dict[int, str]:
+def _fixup_slots(body: bytes, t: int, base: int, external_fixups: dict[int, int]) -> dict[int, str]:
     """Slots a FIXUPP (0x9C) or FIXUPP32 (0x9D) body patches, keyed by code offset.
 
     *base* is the offset of the LEDATA the record follows. Location types
@@ -167,10 +169,10 @@ def _fixup_slots(body: bytes, t: int, base: int) -> dict[int, str]:
             else:
                 i += 1
         if not fixdata & 0x08:  # target datum
-            if i < body_len and body[i] & 0x80 and i + 1 < body_len:
-                i += 2
-            else:
-                i += 1
+            index, i = _omf_index(body, i)
+            if i <= end and fixdata & 0x07 == 0x06:
+                # Direct EXTDEF target with no record displacement.
+                external_fixups[base + (locat & 0x3FF)] = index
         if not fixdata & 0x04:  # target displacement
             i += disp_width
         location = get_loc((locat >> 10) & 0x0F)
@@ -223,6 +225,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
     names = mod.names
     fullmatch = _PRINTABLE_ASCII.fullmatch
 
+    has_other_externals = False
     ledata_base: int | None = None  # offset of the last code LEDATA, for FIXUPP
     pos = 0
     data_len = len(data)
@@ -269,7 +272,17 @@ def parse_omf16(data: bytes) -> Omf16Module:
             saw_code = True
             c2_bodies.append(body)
         elif t in (0x9C, 0x9D) and ledata_base is not None:
-            fixups.update(_fixup_slots(body, t, ledata_base))
+            fixups.update(_fixup_slots(body, t, ledata_base, mod.external_fixups))
+        elif t in (0x8C, 0xB4):  # EXTDEF / LEXTDEF
+            i = 0
+            while i < len(body) - 1:
+                name_end = i + 1 + body[i]
+                if name_end >= len(body) - 1:
+                    break
+                mod.externals.append(body[i + 1 : name_end].decode("latin-1"))
+                _, i = _omf_index(body, name_end)
+        elif t in (0xB0, 0xB8, 0xBC):  # Other records in the external index space
+            has_other_externals = True
         elif t == 0x96:
             # LNAMES: every name counts toward the index, the empty one too;
             # the last byte is the checksum.
@@ -335,6 +348,8 @@ def parse_omf16(data: bytes) -> Omf16Module:
             code_chunk = body[header_len:-1]  # trailing byte = checksum
             mod.code_records.append(code_chunk)
             code += code_chunk
+    if has_other_externals:
+        mod.external_fixups.clear()
     mod.code = bytes(code)
     return mod
 
@@ -592,11 +607,18 @@ def omf_symbols(obj_path: str | Path, *, data: bytes | None = None) -> list[str]
         data = _read_capped(path)
     mod = _get_memo_entry(path, data).mod
     # ``mod.publics`` is a dict: membership is O(1), so this stays linear.
-    return [*mod.publics, *(name for name in mod.names if name not in mod.publics)]
+    return [
+        *mod.publics,
+        *(name for name in mod.names[: len(mod.code_records)] if name not in mod.publics),
+    ]
 
 
 def parse_obj_omf16(
-    obj_path: str | Path, symbol: str, *, data: bytes | None = None
+    obj_path: str | Path,
+    symbol: str,
+    *,
+    data: bytes | None = None,
+    external_fixups: dict[int, str] | None = None,
 ) -> tuple[bytes | None, dict[int, str]]:
     """Extract ``(code_bytes, reloc_offsets)`` for *symbol* from a 16-bit OMF.
 
@@ -612,7 +634,18 @@ def parse_obj_omf16(
     if data is None:
         data = _read_capped(path)
     entry = _get_memo_entry(path, data)
-    return _match_symbol_entry(entry, symbol)
+    code, slots = _match_symbol_entry(entry, symbol)
+    if external_fixups is not None and code is not None and entry.mod.use32:
+        mod = entry.mod
+        for candidate in _symbol_candidates(symbol):
+            if candidate in mod.publics:
+                start = mod.publics[candidate]
+                for relative in slots:
+                    index = mod.external_fixups.get(start + relative, 0)
+                    if 0 < index <= len(mod.externals):
+                        external_fixups[relative] = mod.externals[index - 1]
+                break
+    return code, slots
 
 
 __all__ = [

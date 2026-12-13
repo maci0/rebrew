@@ -98,3 +98,53 @@ class TestLongNameRefNonAsciiDigits:
         assert _resolve_member_name("/²".encode(), b"foo", "x.lib") is None
         assert _resolve_member_name("/١٢".encode(), b"0123456789ABfoo", "x.lib") is None
         assert _resolve_member_name(b"/0", b"foo.obj/\n", "x.lib") == "foo.obj"
+
+
+class TestOmfArchive:
+    def test_inspect_and_match_member_with_fixup(self, tmp_path: Path) -> None:
+        from rebrew.compare.coff_reloc import relocation_binding_evidence
+        from rebrew.library.inspect import inspect_archive
+        from rebrew.library.match import index_library
+        from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+        def _record(kind: int, body: bytes) -> bytes:
+            raw = bytes([kind]) + (len(body) + 1).to_bytes(2, "little") + body
+            return raw + bytes([-sum(raw) & 0xFF])
+
+        code = b"\xe8\x00\x00\x00\x00\xc3"
+        module = b"".join(
+            [
+                _record(0x80, b"\x05demo1"),
+                _record(0x96, b"\x04TEXT\x04CODE"),
+                _record(0x98, b"\x21\x06\x00\x01\x02\x00"),
+                _record(0x90, b"\x00\x01\x05_demo\x00\x00\x00"),
+                _record(0xA0, b"\x01\x00\x00" + code),
+                _record(0x8C, b"\x07_callee\x00"),
+                _record(0x9D, b"\xa4\x01\x56\x01"),
+                _record(0x8A, b"\x00"),
+            ]
+        )
+        header = b"\xf0\x0d\x00" + bytes(13)
+        archive = header + module + bytes(-len(module) % 16) + b"\xf1\x00\x00"
+        path = tmp_path / "borland.lib"
+        path.write_bytes(archive)
+
+        with pytest.raises(ValueError, match="OMF library unsupported"):
+            list(parse_archive(str(path)))
+        assert inspect_archive(path) == [
+            {"member": "demo1", "kind": "omf", "code_symbols": ["_demo"]}
+        ]
+        assert index_library(path)["_demo"] == [("borland.lib:demo1", code, {1, 2, 3, 4})]
+        obj = tmp_path / "demo.obj"
+        obj.write_bytes(module)
+        _, _, typed = parse_obj_symbol_and_relocs(obj, "_demo")
+        unresolved = relocation_binding_evidence(code, code, typed, {})
+        assert [
+            (row["kind"], row["symbol"], row["typed"], row["status"]) for row in unresolved
+        ] == [("rel32", "_callee", True, "UNRESOLVED")]
+        bound = relocation_binding_evidence(
+            code, code, typed, {"_callee": 0x401005}, section_va=0x401000
+        )
+        assert bound[0]["status"] == "VALIDATED"
+        with pytest.raises(ValueError, match="truncated OMF member"):
+            list(parse_archive_bytes(header + module[:-2], str(path), allow_omf=True))

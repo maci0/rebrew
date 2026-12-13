@@ -148,9 +148,23 @@ def parse_obj_symbol_and_relocs(
 
         assert data is not None
         if is_omf16(data):
-            code, reloc_dict = parse_obj_omf16(obj_path, symbol, data=data)
+            external_fixups: dict[int, str] = {}
+            code, reloc_dict = parse_obj_omf16(
+                obj_path, symbol, data=data, external_fixups=external_fixups
+            )
             if code is not None:
-                return code, reloc_dict, []
+                # Pass typed records only when they cover the complete mask.
+                types = {"disp32": 0x06, "rel32": 0x14}
+                omf_records = (
+                    [
+                        CoffRelocRecord(off, types[kind], external_fixups[off], "omf-i386")
+                        for off, kind in reloc_dict.items()
+                    ]
+                    if external_fixups.keys() == reloc_dict.keys()
+                    and all(kind in types for kind in reloc_dict.values())
+                    else []
+                )
+                return code, reloc_dict, omf_records
             # The built-in parser handles 16-bit MSVC near/far records;
             # objconv is the fallback when it cannot extract the symbol.
         # objconv into a TemporaryDirectory: the .coff is removed per OMF compile.

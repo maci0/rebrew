@@ -79,6 +79,7 @@ lazy from rebrew.formats.binary_loader import (
     load_binary,
 )
 lazy from rebrew.formats.coff import load_coff
+lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_symbols, parse_obj_omf16
 lazy from rebrew.library.gen_flirt_pat import parse_archive, parse_coff_aliases, parse_coff_obj
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -219,11 +220,39 @@ def index_library(path: Path) -> Index:
     aliases: list[tuple[str, str, str]] = []
     members = None
     try:
-        members = parse_archive(str(path))
+        members = parse_archive(str(path), allow_omf=True)
         # The generator holds fd+mmap; close it on the error path below
         # instead of leaving both pinned until collection.
         for member_name, obj in members:
             owner = f"{path.name}:{member_name}"
+            if obj[:1] in {b"\x80", b"\x82"}:
+                if not is_omf16(obj):
+                    continue
+                try:
+                    symbols = omf_symbols(owner, data=obj)
+                except Omf16Error:
+                    continue
+                for symbol in symbols:
+                    code, slots = parse_obj_omf16(owner, symbol, data=obj)
+                    if code:
+                        masked = {
+                            byte
+                            for offset, kind in slots.items()
+                            for byte in range(
+                                offset,
+                                offset
+                                + {
+                                    "far16": 4,
+                                    "far32": 6,
+                                    "disp16": 2,
+                                    "disp32": 4,
+                                    "rel16": 2,
+                                    "rel32": 4,
+                                }[kind],
+                            )
+                        }
+                        index.setdefault(symbol, []).append((owner, code, masked))
+                continue
             loaded = load_coff(obj)
             if loaded is None:
                 continue
@@ -616,7 +645,7 @@ def resolve_native_callees(
         if archive.name not in needed_archives:
             continue
         prefix = f"{archive.name}:"
-        members = parse_archive(str(archive))
+        members = parse_archive(str(archive), allow_omf=True)
         try:
             for member, data in members:
                 key = f"{prefix}{member}"
@@ -633,7 +662,11 @@ def resolve_native_callees(
     # re-parsing the same bytes for each symbol was pure N+1 work.
     loaded_by_owner: dict[str, Any] = {}
     for owner, blobs in contents.items():
-        loaded_by_owner[owner] = load_coff(blobs[0]) if len(blobs) == 1 else None
+        loaded_by_owner[owner] = (
+            load_coff(blobs[0])
+            if len(blobs) == 1 and blobs[0][:1] not in {b"\x80", b"\x82"}
+            else None
+        )
     # Defined i386 symbols by owner once: each match used to walk that owner's
     # full symbol table again for the same name.
     defined_by_owner: dict[str, dict[str, Any]] = {}

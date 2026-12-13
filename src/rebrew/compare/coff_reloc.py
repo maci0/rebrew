@@ -176,6 +176,9 @@ _U32_LE = struct.Struct("<I")
 _U32_BE = struct.Struct(">I")
 
 
+_RELOC_TABLES["omf-i386"] = _RELOC_TABLES["coff-i386"]
+
+
 def _reloc_struct(reloc_table: str) -> struct.Struct:
     """Precompiled 4-byte uint32 struct for *reloc_table*'s relocation slots."""
     return _U32_LE if _RELOC_BYTE_ORDER.get(reloc_table, "little") == "little" else _U32_BE
@@ -1218,7 +1221,7 @@ def relocation_binding_evidence(
                 if rec.format in _MIPS_ELF_FORMATS
                 else (
                     table.get(rec.type, "unsupported")
-                    if rec.format == "coff-i386"
+                    if rec.format in {"coff-i386", "omf-i386"}
                     else _RELOC_TABLES["elf-i386"].get(rec.type, "unsupported")
                     if rec.format == "elf-i386"
                     else _RELOC_TABLES["elf-ppc"].get(rec.type, "unsupported")
@@ -1800,7 +1803,7 @@ def smart_reloc_compare(
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
-                    own = "elf-i386" if rec.format == "elf-i386" else reloc_table
+                    own = rec.format if rec.format in {"elf-i386", "omf-i386"} else reloc_table
                     kind = (
                         "abs32" if mips_elf or ppc else _RELOC_TABLES.get(own, table).get(rec.type)
                     )
