@@ -500,6 +500,8 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
     what its value runs.
     """
     b_source = encode_source(s)
+    if not _QUERY_SWITCH_STMT.may_match(b_source):
+        return None
     tree = parse_c_ast(b_source)
     caps = _pick_switch_caps(tree, rng)
     if caps is None:
@@ -540,6 +542,8 @@ def _pick_pure_switch(
 ) -> tuple[bytes, ts.Node, ts.Node, ts.Node, bytes] | None:
     """Pick a switch whose condition has no side effects, returning ``(b_source, stmt, cond_node, body, cond_text)``."""
     b_source = encode_source(s)
+    if not _QUERY_SWITCH_STMT.may_match(b_source):
+        return None
     caps = _pick_switch_caps(parse_c_ast(b_source), rng)
     if caps is None:
         return None
@@ -730,6 +734,8 @@ def mut_move_switch_default(s: str, rng: random.Random) -> str | None:
     path is the first or last jne target.
     """
     b_source = encode_source(s)
+    if not _QUERY_SWITCH_STMT.may_match(b_source):
+        return None
     tree = parse_c_ast(b_source)
     caps = _pick_switch_caps(tree, rng)
     if caps is None:
@@ -763,6 +769,8 @@ def mut_move_switch_default(s: str, rng: random.Random) -> str | None:
 def mut_if_chain_to_switch(s: str, rng: random.Random) -> str | None:
     """Convert an if/else-if equality chain into a switch statement."""
     b_source = encode_source(s)
+    if not QUERY_IF_STMT.may_match(b_source) or b"==" not in b_source:
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(QUERY_IF_STMT)
@@ -867,6 +875,8 @@ def mut_if_chain_to_switch(s: str, rng: random.Random) -> str | None:
 def mut_switch_add_explicit_default(s: str, rng: random.Random) -> str | None:
     """Add an explicit default case to a switch that lacks one."""
     b_source = encode_source(s)
+    if not _QUERY_SWITCH_STMT.may_match(b_source):
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(_QUERY_SWITCH_STMT)
@@ -911,6 +921,8 @@ def mut_switch_add_explicit_default(s: str, rng: random.Random) -> str | None:
 def mut_wrap_in_else(s: str, rng: random.Random) -> str | None:
     """Wrap statements after an early-exit if into an else block."""
     b_source = encode_source(s)
+    if not QUERY_IF_STMT.may_match(b_source):
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(QUERY_IF_STMT)
@@ -981,6 +993,8 @@ def mut_wrap_in_else(s: str, rng: random.Random) -> str | None:
 def mut_switch_break_to_return(s: str, rng: random.Random) -> str | None:
     """Replace switch break statements with the trailing return statement."""
     b_source = encode_source(s)
+    if not _QUERY_SWITCH_STMT.may_match(b_source):
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(_QUERY_SWITCH_STMT)
@@ -1199,6 +1213,8 @@ def mut_ternary_lift_constant(s: str, rng: random.Random) -> str | None:
     so the rewrite cannot change the result.
     """
     b_source = encode_source(s)
+    if not QUERY_CONDITIONAL.may_match(b_source):
+        return None
     tree = parse_c_ast(b_source)
 
     candidates: list[tuple[ts.Node, str, str, str]] = []
@@ -1253,6 +1269,8 @@ def mut_compare_negate_to_ternary(s: str, rng: random.Random) -> str | None:
     rewritten the same way, ``(a == b ? -1 : 0)``, so the value is unchanged.
     """
     b_source = encode_source(s)
+    if b"-" not in b_source or (b"==" not in b_source and b"!=" not in b_source):
+        return None
     tree = parse_c_ast(b_source)
 
     candidates: list[tuple[ts.Node, ts.Node]] = []

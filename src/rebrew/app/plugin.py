@@ -37,10 +37,13 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
-from typing import Any, Protocol, override, runtime_checkable
+from dataclasses import dataclass
+from typing import Any, NamedTuple, Protocol, override, runtime_checkable
 lazy import inspect
+lazy import os
+lazy import sys
 lazy from functools import partial
+lazy from pathlib import Path
 lazy from types import FunctionType, MethodType
 
 lazy import typer
@@ -210,7 +213,6 @@ class Panel:
     )
 
 
-@dataclass(slots=True)
 class _Effect:
     """One tracked context transformation: its inverse, and the key it binds.
 
@@ -223,10 +225,13 @@ class _Effect:
     ``armed`` and run the inverse twice.
     """
 
-    dispose: Disposer
-    key: str | None = None
-    armed: bool = True
-    _gate: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    __slots__ = ("_gate", "armed", "dispose", "key")
+
+    def __init__(self, dispose: Disposer, key: str | None = None, armed: bool = True) -> None:
+        self.dispose = dispose
+        self.key = key
+        self.armed = armed
+        self._gate = threading.Lock()
 
     def revert(self) -> None:
         with self._gate:
@@ -396,8 +401,7 @@ class Component(Protocol):
         """Install this component's effects on *ctx*."""
 
 
-@dataclass(slots=True)
-class _Entry:
+class _Entry(NamedTuple):
     """A registered component whose specification is not yet satisfied."""
 
     component: Component
@@ -772,6 +776,63 @@ class CliComponent(Component):
             _track_registration(app, is_group=False, registered=registered_command, ctx=ctx)
 
 
+def _can_fast_scan_cli_entry_points() -> bool:
+    """True when direct ``entry_points.txt`` scanning matches ``importlib.metadata``."""
+    reg_mod = sys.modules.get("rebrew.registry")
+    if reg_mod is not None:
+        raw_ep = reg_mod.__dict__.get("entry_points")
+        if raw_ep is not None and type(raw_ep).__name__ != "LazyImport":
+            im_meta = sys.modules.get("importlib.metadata")
+            if im_meta is None or raw_ep is not getattr(im_meta, "entry_points", None):
+                return False
+    for finder in sys.meta_path:
+        if hasattr(finder, "find_distributions") and (
+            getattr(finder, "__name__", None) != "PathFinder"
+            or getattr(finder, "__module__", None) != "_frozen_importlib_external"
+        ):
+            return False
+    return True
+
+
+def _has_cli_entry_points_on_sys_path() -> bool:
+    """Return True if any distribution on ``sys.path`` may declare CLI plugin entry points.
+
+    Scans ``.dist-info``/``.egg-info`` directories for ``entry_points.txt`` files
+    mentioning ``rebrew.commands`` or ``rebrew.multicommands`` without importing
+    ``importlib.metadata`` or ``zipfile``. Falls back (returns True) when an
+    archive file (``.zip``/``.egg``) appears on ``sys.path``.
+    """
+    seen_dirs: set[str] = set()
+    for entry in sys.path:
+        path = entry or "."
+        if path in seen_dirs:
+            continue
+        seen_dirs.add(path)
+        try:
+            with os.scandir(path) as entries:
+                for item in entries:
+                    name = item.name
+                    if not (
+                        name.endswith((".dist-info", ".egg-info"))
+                        or name.lower().endswith((".dist-info", ".egg-info"))
+                        or name.lower() == "egg-info"
+                    ):
+                        continue
+                    if not item.is_dir():
+                        continue
+                    try:
+                        data = (Path(item.path) / "entry_points.txt").read_bytes()
+                    except OSError:
+                        continue
+                    if b"rebrew.commands" in data or b"rebrew.multicommands" in data:
+                        return True
+        except NotADirectoryError:
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def entry_point_components(existing: set[str]) -> tuple[list[CliComponent], list[str]]:
     """Third-party CLI components from the plugin entry-point groups.
 
@@ -781,6 +842,9 @@ def entry_point_components(existing: set[str]) -> tuple[list[CliComponent], list
     entry-point declarations are skipped with a registry warning; valid
     declarations that fail to load mount an ``[unavailable]`` stub on apply.
     """
+    if _can_fast_scan_cli_entry_points() and not _has_cli_entry_points_on_sys_path():
+        return [], []
+
     from rebrew.registry import entry_point_registrations
 
     components: list[CliComponent] = []

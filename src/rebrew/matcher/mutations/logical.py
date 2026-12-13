@@ -42,6 +42,8 @@ def _bin_cond_if_ops(b_source: bytes, op: bytes) -> list[tuple[Any, Any, Any, An
     Shared by the ``&&``/``||`` splitters so both walk the same query and
     apply the same capture/else rules; only the operator filter differs.
     """
+    if op not in b_source or not QUERY_BIN_COND_IF.may_match(b_source):
+        return []
     tree = parse_c_ast(b_source)
     cursor = query_cursor(QUERY_BIN_COND_IF)
     matches = cursor.matches(tree.root_node)
@@ -114,6 +116,8 @@ def mut_split_or_condition(s: str, rng: random.Random) -> str | None:
 def mut_merge_nested_ifs(s: str, rng: random.Random) -> str | None:
     """Merge nested if(a) { if(b) } into a single if(a && b) condition."""
     b_source = encode_source(s)
+    if not QUERY_NESTED_IF_P3.may_match(b_source):
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(QUERY_NESTED_IF_P3)
@@ -161,6 +165,8 @@ def mut_merge_nested_ifs(s: str, rng: random.Random) -> str | None:
 def mut_extract_condition_to_var(s: str, rng: random.Random) -> str | None:
     """Hoist an if-condition into a temporary variable assignment."""
     b_source = encode_source(s)
+    if not QUERY_BIN_COND_IF.may_match(b_source):
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(QUERY_BIN_COND_IF)
@@ -217,6 +223,8 @@ def mut_extract_condition_to_var(s: str, rng: random.Random) -> str | None:
 def mut_loop_condition_extraction(s: str, rng: random.Random) -> str | None:
     """Rewrite while(cond) as while(1) { if(!cond) break; ... }."""
     b_source = encode_source(s)
+    if not QUERY_WHILE_LOOP.may_match(b_source):
+        return None
 
     tree = parse_c_ast(b_source)
     cursor = query_cursor(QUERY_WHILE_LOOP)
@@ -617,6 +625,8 @@ def mut_if_else_call_to_ternary_arg(s: str, rng: random.Random) -> str | None:
     Reduces AST use-count, which can change MSVC6 register allocation.
     """
     b_source = encode_source(s)
+    if not _QUERY_IF_ELSE_CALL.may_match(b_source):
+        return None
     tree = parse_c_ast(b_source)
     cursor = query_cursor(_QUERY_IF_ELSE_CALL)
     matches = cursor.matches(tree.root_node)
@@ -738,6 +748,8 @@ def mut_hoist_common_tail(s: str, rng: random.Random) -> str | None:
     merge return paths.
     """
     b_source = encode_source(s)
+    if not _QUERY_IF_ELSE_COMPOUND.may_match(b_source):
+        return None
     tree = parse_c_ast(b_source)
     cursor = query_cursor(_QUERY_IF_ELSE_COMPOUND)
     matches = cursor.matches(tree.root_node)

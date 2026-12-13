@@ -1311,10 +1311,11 @@ def _quick_validate_ast_checks(source: str) -> bool:
     # an expression; absent that token, only statement containers need traversal.
     prune_exprs = "({" not in source
     containers = _VALIDATE_STMT_CONTAINERS
+    has_colon = ":" in source
     for child in tree.root_node.named_children:
         if child.type != "function_definition":
             continue
-        labels: set[bytes] = set()
+        labels: set[bytes] | None = set() if has_colon else None
         body = child.child_by_field_name("body")
         stack = [body] if (prune_exprs and body is not None) else [child]
         while stack:
@@ -1334,7 +1335,7 @@ def _quick_validate_ast_checks(source: str) -> bool:
                         if not prune_exprs or stype in containers:
                             stack.append(sub)
                 continue
-            if ntype == "labeled_statement":
+            if labels is not None and ntype == "labeled_statement":
                 label_node = node.child_by_field_name("label")
                 if label_node is not None and label_node.text is not None:
                     label: bytes = label_node.text
@@ -1571,6 +1572,8 @@ def mut_if_to_ternary(s: str, rng: random.Random) -> str | None:
     Changes:  if (c) x = a; else x = b;  ->  x = (c) ? a : b;
     """
     b_source = encode_source(s)
+    if not QUERY_IF_ASSIGN_ELSE.may_match(b_source):
+        return None
     cursor = query_cursor(QUERY_IF_ASSIGN_ELSE)
     tree = parse_c_ast(b_source)
     matches = cursor.matches(tree.root_node)
@@ -1861,13 +1864,22 @@ def mut_compound_assign_toggle(s: str, rng: random.Random) -> str | None:
 def mut_demorgan(s: str, rng: random.Random) -> str | None:
     """Apply De Morgan's law: !(a && b) <-> (!a || !b)."""
     b_source = encode_source(s)
+    can_and = QUERY_DEMORGAN_NOT_AND.may_match(b_source)
+    can_or = QUERY_DEMORGAN_NOT_OR.may_match(b_source)
+    if not can_and and not can_or:
+        return None
     tree = parse_c_ast(b_source)
 
-    and_cursor = query_cursor(QUERY_DEMORGAN_NOT_AND)
-    and_matches = [(m, "and") for m in and_cursor.matches(tree.root_node)]
-
-    or_cursor = query_cursor(QUERY_DEMORGAN_NOT_OR)
-    or_matches = [(m, "or") for m in or_cursor.matches(tree.root_node)]
+    and_matches = (
+        [(m, "and") for m in query_cursor(QUERY_DEMORGAN_NOT_AND).matches(tree.root_node)]
+        if can_and
+        else []
+    )
+    or_matches = (
+        [(m, "or") for m in query_cursor(QUERY_DEMORGAN_NOT_OR).matches(tree.root_node)]
+        if can_or
+        else []
+    )
 
     all_matches = and_matches + or_matches
     if not all_matches:
@@ -1899,11 +1911,21 @@ def mut_demorgan(s: str, rng: random.Random) -> str | None:
 def mut_postpre_increment(s: str, rng: random.Random) -> str | None:
     """Toggle i++ <-> ++i and i-- <-> --i."""
     b_source = encode_source(s)
+    can_inc = QUERY_POST_INCREMENT.may_match(b_source)
+    can_dec = QUERY_POST_DECREMENT.may_match(b_source)
+    if not can_inc and not can_dec:
+        return None
     tree = parse_c_ast(b_source)
 
     candidates: list[tuple[dict[str, ts.Node], bytes]] = []
 
-    for q in [QUERY_POST_INCREMENT, QUERY_POST_DECREMENT]:
+    queries_to_run = []
+    if can_inc:
+        queries_to_run.append(QUERY_POST_INCREMENT)
+    if can_dec:
+        queries_to_run.append(QUERY_POST_DECREMENT)
+
+    for q in queries_to_run:
         cursor = query_cursor(q)
         for m in cursor.matches(tree.root_node):
             caps = first_caps(m[1])

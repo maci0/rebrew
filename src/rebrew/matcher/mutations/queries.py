@@ -33,6 +33,8 @@ _NODE_REQUIRED_TOKENS: dict[str, bytes] = {
     "labeled_statement": b":",
     "break_statement": b"break",
     "continue_statement": b"continue",
+    "pointer_declarator": b"*",
+    "ms_call_modifier": b"__",
 }
 
 
@@ -64,9 +66,63 @@ def _matching_paren_is_optional(s: str, open_idx: int) -> bool:
     return True
 
 
+def _split_top_level_branches(inner: str) -> list[str]:
+    """Split a top-level ``[ (a ...) (b ...) ]`` body into balanced parenthesized branches."""
+    branches: list[str] = []
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == ";":
+            while i < n and inner[i] != "\n":
+                i += 1
+            continue
+        if ch != "(":
+            i += 1
+            continue
+        start = i
+        depth = 0
+        in_str = False
+        esc = False
+        while i < n:
+            c = inner[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif c == '"':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    break
+            i += 1
+        branches.append(inner[start:i])
+    return branches
+
+
 def _extract_required_tokens(source: str) -> tuple[bytes, ...]:
     """Extract literal byte tokens guaranteed to appear in any C source matching *source*."""
     s = source.strip()
+    if s.startswith("[") and s.endswith("]"):
+        branches = _split_top_level_branches(s[1:-1])
+        if not branches:
+            return ()
+        common: set[bytes] | None = None
+        for branch in branches:
+            btoks = set(_extract_required_tokens(branch))
+            common = btoks if common is None else common & btoks
+            if not common:
+                return ()
+        if not common:
+            return ()
+        return tuple(sorted(common, key=lambda x: (-len(x), x)))
     if not s.startswith("("):
         return ()
     pdepth = 0
@@ -173,7 +229,11 @@ class LazyQuery:
     def may_match(self, source: bytes) -> bool:
         """Fast byte prefilter; False guarantees this query cannot match *source*."""
         req = self._required
-        return not req or all(tok in source for tok in req)
+        if not req:
+            return True
+        if len(req) == 1:
+            return req[0] in source
+        return all(tok in source for tok in req)
 
     def get(self) -> Any:
         """Return the compiled query, compiling on first use.

@@ -394,6 +394,12 @@ def node_operator(node: Any, source_bytes: bytes) -> str:
 def unwrap_parens(node: Any) -> Any:
     """Strip surrounding ``parenthesized_expression`` nodes (comments ignored)."""
     while node is not None and node.type == "parenthesized_expression":
+        if node.named_child_count == 1:
+            child = node.named_child(0)
+            if child is None or child.type == "comment":
+                return node
+            node = child
+            continue
         inner = [c for c in node.named_children if c.type != "comment"]
         if len(inner) != 1:
             return node
@@ -411,15 +417,15 @@ def pointer_cast_pointee(
     *specifier_type* supplies the normalized base-type text, so callers keep
     their own text-decoding choice.
     """
-    base = specifier_type(type_desc, data)
-    if not base:
-        return None
     decl = type_desc.child_by_field_name("declarator")
     stars = 0
     while decl is not None and decl.type == "abstract_pointer_declarator":
         stars += 1
         decl = decl.child_by_field_name("declarator")
     if stars == 0 or decl is not None:
+        return None
+    base = specifier_type(type_desc, data)
+    if not base:
         return None
     if stars == 1:
         return base, 1
@@ -2437,16 +2443,24 @@ class ExternVar:
     is_definition: bool = field(default=False, compare=False)
 
 
-def _variable_name(node: Any, source: bytes) -> str | None:
-    """Follow a declarator's name, excluding parameters and initializers."""
+def _variable_name_node(node: Any) -> Any:
+    """Follow a declarator's identifier node, excluding parameters and initializers."""
     while node is not None:
         if node.type == "identifier":
-            return node_text(node, source)
+            return node
         inner = node.child_by_field_name("declarator")
         if inner is None and node.type == "parenthesized_declarator":
-            inner = next(iter(node.named_children), None)
+            inner = node.named_child(0) if node.named_child_count else None
         node = inner
     return None
+
+
+def _variable_name(node: Any, source: bytes) -> str | None:
+    """Follow a declarator's name, excluding parameters and initializers."""
+    ident = _variable_name_node(node)
+    if ident is None:
+        return None
+    return source[ident.start_byte : ident.end_byte].decode("utf-8", errors="surrogateescape")
 
 
 def declares_function(node: Any) -> bool:
@@ -2600,7 +2614,9 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
     cached = _recall_variable_tree(source)
     if cached is not None:
         return cached
-    if not any(marker in source for marker in _VARIABLE_TREE_MARKERS):
+    if not ("_asm" in source or _has_cc_keyword(source)) or not any(
+        marker in source for marker in _VARIABLE_TREE_MARKERS
+    ):
         parsed = parse_c_source(source)
         _store_variable_tree(source, parsed)
         return parsed
@@ -2837,7 +2853,7 @@ def find_extern_variables(
     is invisible while only ``extern`` is parsed.  Off by default because the
     existing callers ask specifically about declarations.
     """
-    if not source or not source.strip():
+    if not source or source.isspace():
         return []
     if not include_definitions and "extern" not in source:
         return []
@@ -2863,15 +2879,48 @@ def find_extern_variables(
     type_decode_cache: dict[bytes, str] = {}
     type_node_types = _DECL_TYPE_NODE_TYPES
 
-    def _handle_declaration(node: Any) -> None:
+    def _handle_declaration(node: Any, at_file_scope: bool) -> None:
         if node.has_error:
             # Error recovery splices tokens from neighbouring lines into the
             # declaration (`a];` became a type with an unmatched `]`), so
             # neither its name nor its type can be trusted.
             return
+        named = node.named_children
+        # Ultra-common fast path: ``extern <single-type> <identifier>;``
+        if (
+            len(named) == 3
+            and named[0].type == "storage_class_specifier"
+            and src_bytes[named[0].start_byte : named[0].end_byte] == b"extern"
+            and named[1].type in type_node_types
+            and named[2].type == "identifier"
+        ):
+            t0 = named[1]
+            raw_t = src_bytes[t0.start_byte : t0.end_byte]
+            type_str = type_decode_cache.get(raw_t)
+            if type_str is None:
+                type_str = raw_t.decode("utf-8", errors="surrogateescape")
+                type_decode_cache[raw_t] = type_str
+            ident = named[2]
+            results.append(
+                ExternVar(
+                    name=src_bytes[ident.start_byte : ident.end_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    ),
+                    type_str=type_str,
+                    array_suffix="",
+                    declaration=src_bytes[node.start_byte : node.end_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    ),
+                    line=node.start_point[0] + 1,
+                    end_line=node.end_point[0] + 1,
+                    is_definition=False,
+                )
+            )
+            return
+
         has_extern = False
         type_nodes: list[Any] = []
-        for child in node.children:
+        for child in named:
             ctype = child.type
             if ctype == "storage_class_specifier":
                 if src_bytes[child.start_byte : child.end_byte] == b"extern":
@@ -2884,7 +2933,6 @@ def find_extern_variables(
 
         # A definition qualifies only at file scope: a local `int i = 0;`
         # inside a function body is not a global and must not be reported.
-        at_file_scope = _file_scope(node)
         if not (has_extern or (include_definitions and at_file_scope)):
             return
 
@@ -2932,38 +2980,58 @@ def find_extern_variables(
                 decl = (
                     child.child_by_field_name("declarator") if ctype == "init_declarator" else child
                 )
-                name = _variable_name(decl, src_bytes)
-                if name is None:
+                name_node = _variable_name_node(decl)
+                if name_node is None:
                     continue
+                name = src_bytes[name_node.start_byte : name_node.end_byte].decode(
+                    "utf-8", errors="surrogateescape"
+                )
                 # Remove names from the declarator, leaving its pointer and
                 # parameter types. Named parameters do not change its type.
-                removed: list[tuple[int, int]] = []
+                removed: list[tuple[int, int]] = [(name_node.start_byte, name_node.end_byte)]
                 stack = [decl]
                 while stack:
                     part = stack.pop()
-                    if part.type == "identifier" and name == node_text(part, src_bytes):
-                        removed.append((part.start_byte, part.end_byte))
-                    if part.type == "parameter_declaration":
+                    ptype = part.type
+                    if ptype == "parameter_declaration":
                         parameter = part.child_by_field_name("declarator")
-                        parameter_name = _variable_name(parameter, src_bytes)
-                        if parameter_name:
-                            pending = [parameter]
-                            while pending:
-                                parameter_node = pending.pop()
-                                if (
-                                    parameter_node.type == "identifier"
-                                    and node_text(parameter_node, src_bytes) == parameter_name
-                                ):
-                                    removed.append(
-                                        (parameter_node.start_byte, parameter_node.end_byte)
-                                    )
-                                pending.extend(parameter_node.named_children)
-                    stack.extend(part.named_children)
-                spelling = src_bytes[decl.start_byte : decl.end_byte]
-                for start, end in sorted(set(removed), reverse=True):
-                    spelling = (
-                        spelling[: start - decl.start_byte] + spelling[end - decl.start_byte :]
-                    )
+                        if parameter is not None:
+                            if parameter.type == "identifier":
+                                removed.append((parameter.start_byte, parameter.end_byte))
+                            else:
+                                p_ident = _variable_name_node(parameter)
+                                if p_ident is not None:
+                                    removed.append((p_ident.start_byte, p_ident.end_byte))
+                                if parameter.named_child_count:
+                                    stack.extend(parameter.named_children)
+                        continue
+                    if ptype == "parameter_list" or (
+                        part.named_child_count
+                        and ptype
+                        not in (
+                            "identifier",
+                            "primitive_type",
+                            "type_identifier",
+                            "number_literal",
+                        )
+                    ):
+                        stack.extend(part.named_children)
+                decl_start = decl.start_byte
+                decl_end = decl.end_byte
+                if len(removed) == 1:
+                    s, e = removed[0]
+                    spelling = src_bytes[decl_start:s] + src_bytes[e:decl_end]
+                else:
+                    removed.sort()
+                    pieces: list[bytes] = []
+                    pos = decl_start
+                    for s, e in removed:
+                        if s > pos:
+                            pieces.append(src_bytes[pos:s])
+                        pos = max(pos, e)
+                    if pos < decl_end:
+                        pieces.append(src_bytes[pos:decl_end])
+                    spelling = b"".join(pieces)
                 compact = " ".join(spelling.decode("utf-8", errors="surrogateescape").split())
                 compact = compact.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
                 results.append(
@@ -3081,21 +3149,47 @@ def find_extern_variables(
     for _variant_index, (variant_tree, _raw, _regions) in enumerate(
         _conditional_trees(tree, src_bytes)
     ):
-        pending = [variant_tree.root_node]
-        while pending:
-            cur = pending.pop()
-            kind = cur.type
-            if kind in _skip_ext:
+        for top in variant_tree.root_node.named_children:
+            tkind = top.type
+            if tkind in _skip_ext:
                 continue
-            if kind == "declaration":
-                _handle_declaration(cur)
+            if tkind == "declaration":
+                _handle_declaration(top, True)
                 continue
-            if kind == "function_definition" and (
-                (function_filter is not None and not function_filter(cur.start_point[0] + 1))
-                or src_bytes.find(b"extern", cur.start_byte, cur.end_byte) < 0
-            ):
+            if tkind == "function_definition":
+                if (
+                    function_filter is not None and not function_filter(top.start_point[0] + 1)
+                ) or src_bytes.find(b"extern", top.start_byte, top.end_byte) < 0:
+                    continue
+                pending = list(reversed(top.named_children))
+                while pending:
+                    cur = pending.pop()
+                    kind = cur.type
+                    if kind in _skip_ext:
+                        continue
+                    if kind == "declaration":
+                        _handle_declaration(cur, False)
+                        continue
+                    pending.extend(reversed(cur.named_children))
                 continue
-            pending.extend(reversed(cur.named_children))
+            # Preprocessor block or other container at file scope: track scope per node.
+            pending_scoped: list[tuple[Any, bool]] = [(top, tkind.startswith("preproc_"))]
+            while pending_scoped:
+                cur, is_top = pending_scoped.pop()
+                kind = cur.type
+                if kind in _skip_ext:
+                    continue
+                if kind == "declaration":
+                    _handle_declaration(cur, _file_scope(cur))
+                    continue
+                if kind == "function_definition":
+                    if (
+                        function_filter is not None and not function_filter(cur.start_point[0] + 1)
+                    ) or src_bytes.find(b"extern", cur.start_byte, cur.end_byte) < 0:
+                        continue
+                    pending_scoped.extend((c, False) for c in reversed(cur.named_children))
+                    continue
+                pending_scoped.extend((c, is_top) for c in reversed(cur.named_children))
     if _variant_index:
         unique: dict[tuple[str, str, int, int, str], ExternVar] = {}
         for variable in results:
