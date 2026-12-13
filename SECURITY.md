@@ -1488,5 +1488,27 @@ These are checked behaviors, not guarantees beyond their stated scope.
   publishes under a lock so concurrent ops probes cannot receive a
   peer's buckets (commit f93958c53, `_LAST_BUCKETS_LOCK` in
   `src/rebrew/library/match.py`); and the config fingerprint is routed
-  through metadata storage (commit b65aae542, `metadata_fingerprint`
-  re-exported by `src/rebrew/metadata/storage.py`).
+  through metadata storage (commit b65aae542,
+  `metadata_fingerprint` re-exported by
+  `src/rebrew/metadata/storage.py`).
+- **Post-sync hardening (2026-12-13, commits since afe59ae7e).**
+  Pasted-command hints force-quote cmd metacharacters on Windows
+  (commit 9f6b343a7, `shell_quote` in `src/rebrew/utils.py`):
+  a value carrying `& | < > ^` is force-quoted after `list2cmdline`,
+  so a binary- or config-derived path copied into cmd cannot split
+  into a second command; `%VAR%` expansion inside double quotes
+  stays unquotable. The include-closure walk shares header reads
+  only behind a before/after stat pair and re-reads on any change,
+  never memoizing a failed read (commit b6cb7ab22, `read_cache` in
+  `src/rebrew/compiler/cache.py` `scan_include_closure`);
+  backup-bundle verification streams digests with a size pre-check
+  instead of loading members whole (commit b6cb7ab22, `_file_digests`
+  in `src/rebrew/metadata/sqlite.py`). The status/todo/cross-import
+  CLIs moved from `__init__.py` into `cli.py` modules (commit
+  0b6c04828); the `contained_path` writes they drive now live in
+  `src/rebrew/cross_import/importer.py`. A non-Linux CI leg now
+  names the pinned-Rust cache/report/install skips instead of
+  reading green as installed (commit 5fc6bdbed, `SKIPPED-rust` in
+  `.github/workflows/ci.yml`), and the benchmark harness refuses
+  int stand-ins for bool labels (commit e56d7df33,
+  `tools/bench_hotpaths.py`). See `docs/THREAT_MODEL.md` section 9.
