@@ -19,7 +19,7 @@ rebrew lint --quiet                     # errors only
 rebrew orphans list # find orphaned rows using source and inventory evidence
 rebrew orphans prune --dry-run # preview prune while holding back earned results
 rebrew verify --prune-orphans --dry-run # preview the same prune inside a verify pass
-rebrew verify --prune-orphans           # deletes orphan blocks; --dry-run / --no-promote only counts
+rebrew verify --prune-orphans           # prune inside a verify pass (same guards as orphans prune)
 rebrew orphans drop 0x<VA> --dry-run # preview one VA's block (functions + data)
 rebrew orphans drop 0x<VA> # can delete a bound row. Apply only with explicit authorization, as there is no undo.
 rebrew types check # struct layouts vs decompiler evidence

@@ -178,9 +178,12 @@ digests, conflict reports, and related-target overlays:
 - **MCP unreachable for a structural op**: check that Ghidra + ReVa run and
   the endpoint is right; field sync (state dir) works without MCP.
 - **MCP unreachable after a successful chained pull**: the local import
-  already applied when the creation step reports "MCP unreachable". Once Ghidra is up, preview
-  `rebrew sync create-functions --dry-run` and confirm the standalone
-  selection includes the missing functions before applying.
+  already applied when the creation step reports "MCP unreachable", but the
+  chained creations did not run. Once Ghidra is up, preview
+  `rebrew sync pull --create-missing --create-functions --dry-run` (same
+  selection as the failed chain) before re-applying without `--dry-run`;
+  standalone `rebrew sync create-functions --dry-run` selects a different
+  set (discovery entries), so do not rely on it alone.
 - **New function in the state not in Ghidra**: let the BinSync Ghidra plugin
   watch the dir, or run `rebrew sync pull --state-dir D
   --create-missing --create-functions`.
