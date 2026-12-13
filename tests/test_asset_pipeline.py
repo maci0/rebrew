@@ -1223,6 +1223,9 @@ class TestHtmlReferences:
         assert "border-radius:2px" in assets_html
         assert "border-radius:4px" not in assets_html
         assert "font-size:20px" not in brand_html[: brand_html.find("</head>")]
+        assert 'property="og:image" content="social-light.png"' in assets_html
+        assert 'name="twitter:card" content="summary_large_image"' in assets_html
+        assert 'name="twitter:image" content="social-light.png"' in assets_html
         # The assets favicon resolves beside the page; the brand preview
         # stays self-contained, so its mark rides as a data URI.
         assert (ASSETS / "web/favicon.svg").is_file()

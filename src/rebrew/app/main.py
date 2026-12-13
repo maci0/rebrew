@@ -59,6 +59,7 @@ lazy from rebrew.cli import (
     honor_force_color_off,
     run_cli,
 )
+lazy from rebrew.theme import RICH_STYLES
 lazy from rebrew.utils import make_stdout_console, process_env_locked, try_parse_int
 
 if TYPE_CHECKING:
@@ -1217,13 +1218,13 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     out = Console(
         theme=Theme(
             {
-                "option": "bold cyan",
-                "switch": "bold green",
-                "negative_option": "bold magenta",
-                "negative_switch": "bold red",
-                "types": "bold yellow",
+                "option": f"bold {RICH_STYLES['blue']}",
+                "switch": f"bold {RICH_STYLES['green']}",
+                "negative_option": f"bold {RICH_STYLES['red']}",
+                "negative_switch": f"bold {RICH_STYLES['red']}",
+                "types": f"bold {RICH_STYLES['yellow']}",
                 "types_sep": "dim",
-                "usage": "yellow",
+                "usage": RICH_STYLES["yellow"],
             }
         ),
         highlighter=highlighter,
@@ -1255,7 +1256,7 @@ def _render_root_help_fast(argv: list[str]) -> bool:
             highlighter("-h"),
             "",
             "",
-            Text(style="bold yellow", overflow="fold"),
+            Text(style=f"bold {RICH_STYLES['yellow']}", overflow="fold"),
             highlighter(Text.from_markup("Show this message and exit.")),
         )
         out.print(
@@ -1314,7 +1315,7 @@ def _render_root_help_fast(argv: list[str]) -> bool:
                 highlighter(short_opt),
                 "",
                 "",
-                Text(metavar, style="bold yellow", overflow="fold"),
+                Text(metavar, style=f"bold {RICH_STYLES['yellow']}", overflow="fold"),
                 help_text,
             )
         out.print(
@@ -1349,7 +1350,9 @@ def _render_root_help_fast(argv: list[str]) -> bool:
                 pad_edge=False,
                 padding=(0, 1),
             )
-            cmd_table.add_column(style="bold cyan", no_wrap=True, width=max_cmd_len)
+            cmd_table.add_column(
+                style=f"bold {RICH_STYLES['blue']}", no_wrap=True, width=max_cmd_len
+            )
             cmd_table.add_column("Description", justify="left", no_wrap=False, ratio=10)
             for comp in cmds:
                 first_para = (comp.help or "").strip().split("\n\n")[0].strip()

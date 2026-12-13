@@ -323,6 +323,19 @@ class TestTokenSeparation:
             assert _luminance(TOKENS[role]) <= surface
 
 
+class TestRootHelpTokens:
+    """Fast root help paints with RICH_STYLES, not stock Rich."""
+
+    def test_fast_root_help_uses_rich_styles_tokens(self) -> None:
+        source = Path(__file__).resolve().parents[1].joinpath("src/rebrew/app/main.py").read_text()
+        for stock in ("bold cyan", "bold green", "bold magenta", "bold red", "bold yellow"):
+            assert stock not in source
+        assert "RICH_STYLES['blue']" in source
+        assert "RICH_STYLES['green']" in source
+        assert "RICH_STYLES['red']" in source
+        assert "RICH_STYLES['yellow']" in source
+
+
 class TestTokenCoverage:
     """Every colour a surface can paint is held to a floor by the tables above."""
 
