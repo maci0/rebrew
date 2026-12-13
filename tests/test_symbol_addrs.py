@@ -72,6 +72,12 @@ def _patch(
 
 
 class TestSymbolAddrs:
+    def test_rich_detail_keeps_quotes_next_to_commas(self) -> None:
+        first = symbol_addrs.SymbolRow(va=0x1000, name="first", detail=',"')
+        second = symbol_addrs.SymbolRow(va=0x2000, name="second")
+        text = "\n".join(symbol_addrs.format_symbol(row) for row in (first, second))
+        assert symbol_addrs.parse_symbol_addrs(text) == [first, second]
+
     def test_writes_sorted_rich_symbols(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

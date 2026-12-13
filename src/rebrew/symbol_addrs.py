@@ -42,6 +42,7 @@ lazy import bisect
 lazy import csv
 lazy import io
 lazy from collections.abc import Callable
+lazy from itertools import chain
 lazy from typing import Any
 
 import typer
@@ -156,42 +157,42 @@ def parse_symbol_addrs(text: str) -> list[SymbolRow]:
     lines (the ``--csv`` output) parse too, as ``func`` rows.  Comment-only and
     blank lines are skipped, which is what drops the forwarded-export notes.
 
-    Records are read with :mod:`csv` over the whole text, not line by
-    line: the writers quote a name holding a newline, so a line split
-    truncates it at the embedded break (and its tail line parses as a
-    second, bogus row).  A record whose first field is not an address is
-    rejoined with commas and read as a rich line, which restores an
-    unquoted rich name holding commas; a CSV record keeps its decoded
-    fields, so a name holding ``=``/``;`` is never routed to the rich
-    parser.
+    Parse rich lines verbatim. CSV names can contain newlines, so let
+    :mod:`csv` consume the whole record after recognizing an address field.
     """
     rows: list[SymbolRow] = []
-    for fields in csv.reader(io.StringIO(text, newline="")):
-        if not fields:
+    lines = io.StringIO(text, newline="")
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
             continue
-        va = _parse_int_or_none(fields[0].strip()) if len(fields) > 1 else None
-        if va is not None and va >= 0:
-            if len(fields) == 2:
-                name = fields[1].strip()
+        first, comma, _ = line.partition(",")
+        if comma and _parse_int_or_none(first.strip().strip('"')) is not None:
+            fields = next(csv.reader(chain((line,), lines)))
+            va = _parse_int_or_none(fields[0].strip()) if len(fields) > 1 else None
+            if va is not None and va >= 0:
+                if len(fields) == 2:
+                    name = fields[1].strip()
+                    if name:
+                        rows.append(SymbolRow(va=va, name=name))
+                    continue
+                if len(fields) >= 4:
+                    kind = fields[2].strip()
+                    size_text = fields[3].strip()
+                    size = _parse_int_or_none(size_text) if size_text else None
+                    if (
+                        kind
+                        and " " not in kind
+                        and (not size_text or (size is not None and size >= 0))
+                    ):
+                        rows.append(SymbolRow(va=va, name=fields[1].strip(), kind=kind, size=size))
+                        continue
+                # Legacy unquoted bare line: the whole remainder is the name,
+                # commas included (``0xVA,f,oo``).
+                name = ",".join(fields[1:]).strip()
                 if name:
                     rows.append(SymbolRow(va=va, name=name))
                 continue
-            if len(fields) >= 4:
-                kind = fields[2].strip()
-                size_text = fields[3].strip()
-                size = _parse_int_or_none(size_text) if size_text else None
-                if kind and " " not in kind and (not size_text or (size is not None and size >= 0)):
-                    rows.append(SymbolRow(va=va, name=fields[1].strip(), kind=kind, size=size))
-                    continue
-            # Legacy unquoted bare line: the whole remainder is the name,
-            # commas included (``0xVA,f,oo``).
-            name = ",".join(fields[1:]).strip()
-            if name:
-                rows.append(SymbolRow(va=va, name=name))
-            continue
-        stripped = ",".join(fields).strip()
-        if not stripped or stripped.startswith("//"):
-            continue
         if row := _row_from_rich_line(stripped):
             rows.append(row)
     return rows
