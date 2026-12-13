@@ -899,6 +899,21 @@ def check_env_no_color(raw: str) -> None:
         )
 
 
+def check_env_binsync_python(raw: str) -> None:
+    """Raise when ``REBREW_BINSYNC_PYTHON`` names no interpreter file.
+
+    The BinSync acceptance test runs its peer under this interpreter and
+    skips when it cannot import ``binsync``; a mistyped export otherwise
+    reads as an unexplained skip. Blank is valid: the test skips by design.
+    """
+    _check_env_existing_path(
+        raw,
+        name="REBREW_BINSYNC_PYTHON",
+        is_dir=False,
+        message="must be an absolute path to an existing file",
+    )
+
+
 def check_env_xvfb_auth(raw: str) -> None:
     """Raise when ``REBREW_XVFB_AUTH`` is present but not an absolute path.
 
@@ -1173,6 +1188,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("TRACEPARENT", check_env_traceparent),
         ("SSL_CERT_FILE", check_env_ssl_cert_file),
         ("SSL_CERT_DIR", check_env_ssl_cert_dir),
+        ("REBREW_BINSYNC_PYTHON", check_env_binsync_python),
         ("REBREW_XVFB_AUTH", check_env_xvfb_auth),
         ("XAUTHORITY", check_env_xauthority),
         ("COLUMNS", check_env_columns),

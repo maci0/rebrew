@@ -2909,6 +2909,18 @@ class TestTargetNameValidation:
         cfg = SimpleNamespace(module="", target_name=NFD_NAME)
         assert target_module(cfg) == "CAF"
 
+    def test_non_string_module_fails_instead_of_deriving(self) -> None:
+        """A present non-string module is a typo to name, not a default to use.
+
+        ``module = 42`` warns and derives ``SRV`` today, so verify/todo/status
+        filter under a module nobody wrote and report an empty project.
+        """
+        from rebrew.config.schema import target_module_value
+
+        for bad in (42, True, ["SRV"]):
+            with pytest.raises(ConfigError, match="Expected string for targets.srv.module"):
+                target_module_value(bad, "srv", "targets.srv.module")
+
     def test_nfd_key_loads_and_nfd_argument_selects_it(self, tmp_path: Path) -> None:
         """Both sides normalize: an NFD key and an NFD --target are one target."""
         toml = (
@@ -3044,6 +3056,21 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"XAUTHORITY": "~/.Xauthority"}) == {}
         assert env_knob_errors({"XAUTHORITY": ""}) == {}
         assert "XAUTHORITY" in env_knob_errors({"XAUTHORITY": "relative/.Xauthority"})
+
+    def test_binsync_python_knob_is_reported(self, tmp_path: Path) -> None:
+        """A mistyped ``REBREW_BINSYNC_PYTHON`` names the typo, not a silent skip."""
+        from rebrew.config import env_knob_errors
+
+        interp = tmp_path / "python"
+        interp.write_bytes(b"")
+        assert env_knob_errors({"REBREW_BINSYNC_PYTHON": str(interp)}) == {}
+        assert env_knob_errors({"REBREW_BINSYNC_PYTHON": ""}) == {}
+        assert "REBREW_BINSYNC_PYTHON" in env_knob_errors(
+            {"REBREW_BINSYNC_PYTHON": "relative/python"}
+        )
+        assert "REBREW_BINSYNC_PYTHON" in env_knob_errors(
+            {"REBREW_BINSYNC_PYTHON": str(tmp_path / "absent")}
+        )
 
     def test_wineprefix_unset_or_absolute_passes(self, tmp_path: Path) -> None:
         from rebrew.config import check_env_wineprefix

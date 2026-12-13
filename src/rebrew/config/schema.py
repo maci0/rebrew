@@ -60,11 +60,10 @@ def target_module_value(raw: Any, target: str, field_name: str) -> str:
     elif isinstance(raw, str):
         text = raw.strip() or derived
     else:
-        config_warn(
-            f"Expected string for {field_name}, got {type(raw).__name__}; "
-            f"using default {derived!r}",
-        )
-        text = derived
+        # A present non-string names a module the operator meant; using the
+        # derived default would filter every function out of
+        # verify/todo/status under a module nobody wrote.
+        raise ConfigError(f"Expected string for {field_name}, got {type(raw).__name__} ({raw!r})")
     if not text:
         raise ConfigError(
             f"rebrew-project.toml {field_name} is empty and {target!r} has no "

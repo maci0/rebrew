@@ -96,6 +96,7 @@ lazy from rebrew.config.env import DEFAULT_LOG_LEVEL as DEFAULT_LOG_LEVEL
 lazy from rebrew.config.env import (
     PE_RUNNERS,
     check_env_absolute_path,
+    check_env_binsync_python,
     check_env_cache_home,
     check_env_dir,
     check_env_display,
@@ -250,6 +251,7 @@ __all__ = [
     "arch_pointer_size",
     "check_address_comment_pattern",
     "check_env_absolute_path",
+    "check_env_binsync_python",
     "check_env_cache_home",
     "check_env_dir",
     "check_env_display",
