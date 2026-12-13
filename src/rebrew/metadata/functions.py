@@ -997,13 +997,18 @@ def _history_event(row: Any) -> dict[str, str]:
     }
 
 
-def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str, str]]:
+def _merge_status_history(
+    old: Any, new: list[dict[str, str]], *, replay_window: bool = True
+) -> list[dict[str, str]]:
     if not isinstance(old, list):
         raise ValueError("status_history must be an array")
     events = [_history_event(row) for row in [*old, *new]]
-    # Exact dedup, then replay-window dedup: a transition repeated with a
-    # fresh stamp (crash-retry / flap) is one event. Keep the earliest stamp
-    # so the merged row is stable across replays.
+    # Exact dedup, then (for live writers) replay-window dedup: a transition
+    # repeated with a fresh stamp (crash-retry / flap) is one event. Keep the
+    # earliest stamp so the merged row is stable across replays. Snapshot
+    # import passes replay_window=False: its stamps are the evidence, so a
+    # near-duplicate row must land verbatim or be an exact duplicate, never
+    # silently dropped while the import still reports a change.
     unique: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
     for row in events:
         key = tuple(sorted(row.items()))
@@ -1014,6 +1019,8 @@ def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str,
         row
         for _key, row in sorted(unique.items(), key=lambda item: (item[1]["changed_at"], item[0]))
     ]
+    if not replay_window:
+        return deduped[-_HISTORY_RETENTION:]
     merged: list[dict[str, str]] = []
     last_seen: dict[tuple[str, str, str], datetime] = {}
     for row in deduped:
@@ -1044,7 +1051,7 @@ def load_status_history(directory: Path | str | Any, module: str) -> list[dict[s
         history = entry.get("status_history")
         if history is None or history == []:
             continue
-        for event in _merge_status_history(history, []):
+        for event in _merge_status_history(history, [], replay_window=False):
             rows.append({"va": va, **event})
     return sorted(rows, key=lambda row: (row["changed_at"], row["va"]))
 
@@ -1077,7 +1084,9 @@ def import_status_history(
         module = nfc_module(module)
         return sum(
             _merge_status_history(
-                old := stored.get((module, va), {}).get("status_history", []), events
+                old := stored.get((module, va), {}).get("status_history", []),
+                events,
+                replay_window=False,
             )
             != old
             for va, events in prepared.items()
@@ -1091,7 +1100,7 @@ def import_status_history(
         for va, events in prepared.items():
             _, entry = _ensure_entry_table(doc, module, va, index)
             old = entry.get("status_history", [])
-            merged = _merge_status_history(old, events)
+            merged = _merge_status_history(old, events, replay_window=False)
             if old != merged:
                 entry["status_history"] = merged
                 changed += 1

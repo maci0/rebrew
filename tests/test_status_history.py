@@ -80,6 +80,18 @@ class TestStatusHistory:
         assert load_status_history(tmp_path, "OTHER") == []
         assert load_status_history(tmp_path, "GAME") == [_event()]
 
+    def test_import_lands_near_duplicate_stamp_verbatim(self, tmp_path: Path) -> None:
+        """Snapshot rows are evidence: a same-transition row minutes later is
+        not a live-writer replay. Dropping it while reporting a change would
+        leave the coverage-export guard blocking on history that can never
+        import. Exact repeats still dedupe, so a rerun is a no-op."""
+        near = {**_event(), "changed_at": "2026-10-10T12:03:00+00:00"}
+        assert import_status_history(tmp_path, "GAME", [_event()]) == 1
+        assert import_status_history(tmp_path, "GAME", [near], dry_run=True) == 1
+        assert import_status_history(tmp_path, "GAME", [near]) == 1
+        assert import_status_history(tmp_path, "GAME", [near]) == 0
+        assert load_status_history(tmp_path, "GAME") == [_event(), near]
+
     def test_invalid_import_is_all_or_nothing(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             import_status_history(
