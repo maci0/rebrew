@@ -2663,6 +2663,23 @@ def active_connections() -> int:
         return _ACTIVE_CONNECTIONS
 
 
+def _finite_count(value: Any) -> int:
+    """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises.
+
+    Twin of ``rebrew.ops.http._finite_count``: a fractional, non-finite,
+    bool, negative, or past-2**53 float count reads as 0 rather than
+    truncating to an invented count or crashing the snapshot. Negatives
+    read as 0: counters only increase.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0
+    if isinstance(value, float):
+        return (
+            int(value) if math.isfinite(value) and value.is_integer() and 0 <= value <= 2**53 else 0
+        )
+    return max(value, 0)
+
+
 def _finite_ms(value: Any) -> float:
     """A non-negative latency reading as a finite float, ``0.0`` when unusable.
 
@@ -2754,14 +2771,14 @@ def served_totals() -> dict[str, Any]:
             # sample counters fall back to ``requests``.
             samples = entry.get("latency_samples", entry["requests"])
             per_route[route] = {
-                "requests": int(entry["requests"]),
-                "server_errors": int(entry["server_errors"]),
-                "client_errors": int(entry["client_errors"]),
+                "requests": _finite_count(entry["requests"]),
+                "server_errors": _finite_count(entry["server_errors"]),
+                "client_errors": _finite_count(entry["client_errors"]),
                 "latency_ms_total": _finite_ms(latency_ms),
                 "latency_ms_max": _finite_ms(entry["latency_ms_max"]),
                 "latency_ms_avg": _latency_avg_ms(latency_ms, samples),
-                "slow_requests": int(entry["slow_requests"]),
-                "unmeasured_latency": int(entry.get("unmeasured_latency", 0)),
+                "slow_requests": _finite_count(entry["slow_requests"]),
+                "unmeasured_latency": _finite_count(entry.get("unmeasured_latency", 0)),
             }
         totals = {
             "requests": _Handler._requests,

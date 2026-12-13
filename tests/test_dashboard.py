@@ -3398,7 +3398,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11744), ("br", 10443), ("gzip", None)],
+        [("zstd", 11743), ("br", 10424), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -5465,6 +5465,42 @@ class TestServedCounters:
         assert _latency_avg_ms(100.0, 2.9) == 0.0
         assert _latency_avg_ms(100.0, 4) == 25.0
         assert _latency_avg_ms(100.0, 4.0) == 25.0
+
+    def test_per_route_counters_refuse_corrupt_counts(self) -> None:
+        """Bare int() truncated 2.9 to 2 and raised on inf in the snapshot.
+
+        A corrupt/torn per-route entry must read its counters as 0 (like
+        ``ops.http._finite_count``), not truncate a fractional count into
+        an invented one or crash ``served_totals`` mid-snapshot.
+        """
+        from rebrew.coverage.dashboard import _finite_count, _Handler, served_totals
+
+        assert _finite_count(2.9) == 0
+        assert _finite_count(float("inf")) == 0
+        assert _finite_count(True) == 0
+        assert _finite_count(-3) == 0
+        assert _finite_count(4.0) == 4
+        assert _finite_count(7) == 7
+        _Handler.reset_served_totals()
+        try:
+            _Handler._per_route["/unknown"] = {
+                "requests": 2.9,
+                "server_errors": float("inf"),
+                "client_errors": True,
+                "latency_ns_total": 0,
+                "latency_ms_max": 0.0,
+                "slow_requests": "x",
+                "latency_samples": 0,
+                "unmeasured_latency": 1.5,
+            }
+            entry = served_totals()["per_route"]["/unknown"]
+            assert entry["requests"] == 0
+            assert entry["server_errors"] == 0
+            assert entry["client_errors"] == 0
+            assert entry["slow_requests"] == 0
+            assert entry["unmeasured_latency"] == 0
+        finally:
+            _Handler.reset_served_totals()
 
 
 class TestSlowRequestLine:

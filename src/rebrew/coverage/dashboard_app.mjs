@@ -572,12 +572,16 @@ function renderSummary(s) {
   // else the same 0.0 the server reports for a missing .text. Floor to
   // 0.1 and clamp like the server (floor_pct): toFixed rounds to nearest,
   // so 99.99% would display as a false 100.0% and a negative or >100
-  // payload would print outside the percent domain. Floor the decimal
-  // text, not the binary product: Math.floor(28.999999999999996 * 10)
-  // drops a whole tenth (a computed 29% reads 28.9%).
+  // payload would print outside the percent domain. Floor the raw
+  // double with a 1e-10 nudge, not the toFixed(10) text: that text
+  // rounds a value 4e-11 below a tenth (28.99999999996) up onto it,
+  // while the bare product drops a whole tenth on computed-ratio dust
+  // (0.29 * 100 = 28.999999999999996). The nudge sits between the two:
+  // dust is ~1e-14 below the boundary, a genuine below-tenth share
+  // from byte counts is a whole scaled unit below it.
   const coverageText = (v) => {
     const n = Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0;
-    const tenths = Math.floor(Number(n.toFixed(10)) * 10 + 1e-9);
+    const tenths = Math.floor(n * 10 + 1e-10);
     return (tenths / 10).toFixed(1) + "%";
   };
   const cards = [
