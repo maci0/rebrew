@@ -117,19 +117,23 @@ _CountSpec = tuple[
 def _prepare_score_inputs(
     sigs_a: list[dict[str, Any]],
     sigs_b: list[dict[str, Any]],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[_CountSpec]]:
-    """Encode signature lists into scaled histogram matrices, norms, and count specs."""
+) -> tuple[np.ndarray, np.ndarray, list[_CountSpec]]:
+    """Encode signature lists into unit-norm histogram matrices and count specs."""
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     vocab_set: set[str] = set()
+    vocab_update = vocab_set.update
     for s in sigs_a:
-        vocab_set.update(s["histogram"])
+        vocab_update(s["histogram"])
     for s in sigs_b:
-        vocab_set.update(s["histogram"])
+        vocab_update(s["histogram"])
     vocab = sorted(vocab_set)
     vmap = {m: i for i, m in enumerate(vocab)}
 
     dim = len(vocab)
+    max_safe = MAX_SAFE_INT
+    clean = clean_count
+    int_type = int
 
     def _hist_rows(sigs: list[dict[str, Any]]) -> np.ndarray:
         n_sigs = len(sigs)
@@ -141,32 +145,36 @@ def _prepare_score_inputs(
         base = 0
         for s in sigs:
             for m, c in s["histogram"].items():
-                if type(c) is int:
-                    if 0 < c < MAX_SAFE_INT:
+                if type(c) is int_type:
+                    if 0 < c < max_safe:
                         mv[base + vmap_get(m)] = c
                     elif c > 0:
-                        mv[base + vmap_get(m)] = clean_count(c)
+                        mv[base + vmap_get(m)] = clean(c)
                 else:
-                    cleaned = clean_count(c)
+                    cleaned = clean(c)
                     if cleaned > 0.0:
                         mv[base + vmap_get(m)] = cleaned
             base += dim
         return rows
 
     ha, hb = _hist_rows(sigs_a), _hist_rows(sigs_b)
-    # Scale rows by their max (cancels in the cosine) so a 1e308 count cannot
-    # overflow the norm/matmul into inf/inf = NaN.
+    # Scale rows by their max (prevents 1e308 overflow in squared norm), then
+    # L2-normalize once per row so ``ha @ hb.T`` is already the scaled cosine
+    # term without allocating an N*M outer-product norm matrix, doing N*M
+    # divides, or scaling every cell of the N*M matrix by 0.6 * 100.0.
     for hist in (ha, hb):
         if hist.size:
             scale = hist.max(axis=1, keepdims=True)
             np.divide(hist, scale, out=hist, where=scale > 0)
-    na = np.linalg.norm(ha, axis=1)
-    nb = np.linalg.norm(hb, axis=1)
+            norms = np.sqrt(np.einsum("ij,ij->i", hist, hist))[:, None]
+            np.divide(hist, norms, out=hist, where=norms > 0)
+    if ha.size:
+        ha *= 60.0
 
     def _count_vec(sigs: list[dict[str, Any]], key: str) -> np.ndarray:
         return np.array(
             [
-                float(v) if type(v := s[key]) is int and 0 < v < MAX_SAFE_INT else clean_count(v)
+                float(v) if type(v := s[key]) is int_type and 0 < v < max_safe else clean(v)
                 for s in sigs
             ],
             dtype=float,
@@ -190,32 +198,24 @@ def _prepare_score_inputs(
                 count_specs.append((left, right, ub, ib, None, None))
         else:
             count_specs.append((left, right, None, None, None, None))
-    return ha, hb, na, nb, count_specs
+    return ha, hb, count_specs
 
 
 def _score_block(
     block: np.ndarray,
-    na_rows: np.ndarray,
-    nb: np.ndarray,
+    _na_rows: np.ndarray | None,
+    _nb: np.ndarray | None,
     rows: slice,
     count_specs: list[_CountSpec],
     *,
     round_floor: bool = True,
 ) -> None:
-    """Finish one row-block of raw dot products into floored 0-100 scores in place."""
+    """Finish one row-block of 60*-scaled cosine dot products into floored 0-100 scores in place."""
 
-    norms = np.multiply.outer(na_rows, nb)
-    np.divide(block, norms, out=block, where=norms > 0)
-    np.clip(block, 0.0, 1.0, out=block)
-    # Identical histograms: ``sqrt(n)*sqrt(n)`` is not exact ``n``, so the
-    # cosine lands a few ulp below 1.0. Snap like compare.similar._cosine /
-    # cfg_ged before weighting; otherwise a perfect match scores 99.999999
-    # and the old round-then-floor papered over it by also lifting true
-    # just-below-95 scores onto the ``--min-score`` cut.
-    block[block > 1.0 - _COSINE_ONE_EPS] = 1.0
-    # Preserve operation order at the report's threshold edges.
-    block *= 0.6
-    block *= 100.0
+    # All histogram entries are >= 0, so scaled cosines are >= 0; snapping
+    # values above ``60.0 * (1.0 - _COSINE_ONE_EPS)`` both fixes sqrt rounding
+    # noise on identical histograms and clamps any > 60.0 ulp overshoot.
+    block[block > 60.0 * (1.0 - _COSINE_ONE_EPS)] = 60.0
     for left, right, ub_opt, ib_opt, pre_table, ia_opt in count_specs:
         if pre_table is not None and ia_opt is not None:
             block += pre_table[ia_opt[rows]]
@@ -250,14 +250,14 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     if not sigs_a or not sigs_b:
         return np.zeros((len(sigs_a), len(sigs_b)), dtype=float)
 
-    ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
+    ha, hb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
     # In place from here (each N×M temporary is megabytes at ~2000 functions).
-    # Zero-norm rows have all-zero products, so skipping their division yields 0.0.
     cos: np.ndarray = ha @ hb.T
-    rows_per_block = max(1, _SCORE_BLOCK_CELLS // len(sigs_b))
-    for start in range(0, len(sigs_a), rows_per_block):
-        rows = slice(start, start + rows_per_block)
-        _score_block(cos[rows], na[rows], nb, rows, count_specs)
+    n_a, n_b = len(sigs_a), len(sigs_b)
+    rows_per_block = max(1, _SCORE_BLOCK_CELLS // n_b)
+    for start in range(0, n_a, rows_per_block):
+        rows = slice(start, min(n_a, start + rows_per_block))
+        _score_block(cos[rows], None, None, rows, count_specs)
     return cos
 
 
@@ -272,24 +272,24 @@ def _best_matches(
         # No candidates: every A row is unmatched (-1, 0.0) instead of dividing
         # by n_b. aggregate_similarity guards earlier; tests call this directly.
         return np.full(n_a, -1, dtype=np.intp), np.zeros(n_a, dtype=float)
-    ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
+    ha, hb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
     hb_t = np.ascontiguousarray(hb.T)
-    all_finite = bool(np.isfinite(na).all() and np.isfinite(nb).all())
     scale_f = float(10**_SCORE_NOISE_DECIMALS)
     best_idx = np.empty(n_a, dtype=np.intp)
     best_scores = np.empty(n_a, dtype=float)
     rows_per_block = max(1, _SCORE_BLOCK_CELLS // n_b)
+    block_cap = min(rows_per_block, n_a)
+    block_full = np.empty((block_cap, n_b), dtype=float)
+    row_ar_full = np.arange(block_cap)
     for start in range(0, n_a, rows_per_block):
         stop = min(n_a, start + rows_per_block)
+        n_rows = stop - start
         rows = slice(start, stop)
-        block: np.ndarray = ha[rows] @ hb_t
-        _score_block(block, na[rows], nb, rows, count_specs, round_floor=False)
-        if not all_finite:
-            # Non-finite cells (corrupt signature) read as 0.0 like the scalar
-            # lanes; argmax would otherwise pick them and poison overall/mean.
-            np.nan_to_num(block, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        block = block_full[:n_rows]
+        np.matmul(ha[rows], hb_t, out=block)
+        _score_block(block, None, None, rows, count_specs, round_floor=False)
         idx = np.argmax(block, axis=1)
-        row_ar = np.arange(stop - start)
+        row_ar = row_ar_full[:n_rows]
         raw_max = block[row_ar, idx]
         # Floor is monotone, so an earlier column can only tie the raw argmax
         # after 6-decimal flooring if it lies within 2e-6 of raw_max. Floor
@@ -361,25 +361,35 @@ def aggregate_similarity(
 
     from rebrew.utils import floor_pct
 
-    def _positive_size(record: dict[str, Any]) -> int:
-        # Ints only, like clean_count: no truncated floats, no bools.
-        size = record.get("size")
-        return int(size) if isinstance(size, int) and not isinstance(size, bool) else 0
-
     sig_a: list[dict[str, Any]] = []
     meta_a: list[tuple[int, int, str]] = []  # (va, size, name)
+    sig_a_append = sig_a.append
+    meta_a_append = meta_a.append
+    int_type = int
     for f in funcs_a:
-        size = _positive_size(f)
-        if f.get("signature") is not None and size > 0:
-            sig_a.append(f["signature"])
-            meta_a.append((f["va"], size, f["name"]))
+        sig = f.get("signature")
+        if sig is not None:
+            size = f.get("size")
+            if type(size) is int_type and size > 0:
+                sig_a_append(sig)
+                meta_a_append((f["va"], size, f["name"]))
+            elif isinstance(size, int_type) and not isinstance(size, bool) and size > 0:
+                sig_a_append(sig)
+                meta_a_append((f["va"], int(size), f["name"]))
     sig_b: list[dict[str, Any]] = []
     meta_b: list[tuple[int, int, str]] = []
+    sig_b_append = sig_b.append
+    meta_b_append = meta_b.append
     for f in funcs_b:
-        size = _positive_size(f)
-        if f.get("signature") is not None and size > 0:
-            sig_b.append(f["signature"])
-            meta_b.append((f["va"], size, f["name"]))
+        sig = f.get("signature")
+        if sig is not None:
+            size = f.get("size")
+            if type(size) is int_type and size > 0:
+                sig_b_append(sig)
+                meta_b_append((f["va"], size, f["name"]))
+            elif isinstance(size, int_type) and not isinstance(size, bool) and size > 0:
+                sig_b_append(sig)
+                meta_b_append((f["va"], int(size), f["name"]))
 
     n_a, n_b = len(sig_a), len(sig_b)
     if n_a == 0 or n_b == 0:

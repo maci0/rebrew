@@ -1363,14 +1363,43 @@ def match_text(
     )
 
 
+_FLIRT_WINDOW = 1024
+_PAD_WINDOW_BY_BYTE: tuple[bytes | None, ...] = tuple(
+    bytes(_FLIRT_WINDOW)
+    if b == 0x00
+    else b"\xcc" * _FLIRT_WINDOW
+    if b == 0xCC
+    else b"\x90" * _FLIRT_WINDOW
+    if b == 0x90
+    else None
+    for b in range(256)
+)
+
+
 def offset_hits(matcher: Any, code_data: bytes, *, stride: int) -> dict[int, list[tuple[str, ...]]]:
     """Each probed offset of *code_data* that a signature of *matcher* matches, with the
     names each matching signature gives its first byte (:func:`_hit_starts`).  The hits
     of several matchers over the same code merge offset by offset, and
     :func:`matches_at` filters them as one matcher's."""
     found: dict[int, list[tuple[str, ...]]] = {}
-    for offset in iter_match_offsets(len(code_data), stride=stride, min_window=_MIN_MATCH_WINDOW):
-        hits = matcher.match(code_data[offset : offset + 1024])
+    n = len(code_data)
+    win = _FLIRT_WINDOW
+    match_fn = matcher.match
+    startswith = code_data.startswith
+    pad_by_byte = _PAD_WINDOW_BY_BYTE
+    pad_cache: dict[int, list[tuple[str, ...]] | None] = {}
+    for offset in iter_match_offsets(n, stride=stride, min_window=_MIN_MATCH_WINDOW):
+        b0 = code_data[offset]
+        pad = pad_by_byte[b0]
+        if pad is not None and offset + win <= n and startswith(pad, offset):
+            if b0 not in pad_cache:
+                pad_hits = match_fn(pad)
+                pad_cache[b0] = _hit_starts(pad_hits) if pad_hits else None
+            cached = pad_cache[b0]
+            if cached is not None:
+                found[offset] = cached
+            continue
+        hits = match_fn(code_data[offset : offset + win])
         if hits:
             found[offset] = _hit_starts(hits)
     return found

@@ -186,18 +186,41 @@ def floored_dice_percent(matched_blocks: int, total_symbols: int) -> float:
 
 def align_texts(target: list[str], candidate: list[str]) -> dict[str, int | float]:
     """Count normalized matching instructions and non-equal alignment hunks."""
-    aligner = AlignedMatcher(a=candidate, b=target, autojunk=False)
-    pairs = sum(block.size for block in aligner.get_matching_blocks())
-    total = len(target) + len(candidate)
+    n_t = len(target)
+    n_c = len(candidate)
+    total = n_t + n_c
+    if candidate == target:
+        return {
+            "aligned_pairs": n_t,
+            "target_instructions": n_t,
+            "candidate_instructions": n_c,
+            "hunks": 0,
+            "similarity": 1.0 if total else 0.0,
+        }
+    pairs = 0
+    hunks = 0
+    i = 0
+    j = 0
+    for op in LCSseq.opcodes(candidate, target):
+        if op.tag == "equal":
+            ai = op.src_start
+            bj = op.dest_start
+            if i < ai or j < bj:
+                hunks += 1
+            pairs += op.src_end - ai
+            i = op.src_end
+            j = op.dest_end
+    if i < n_c or j < n_t:
+        hunks += 1
     # Unit-interval ratio floored to 6dp in integers (like ``record_alignment``'s
     # percent): ``2 * pairs / total`` as a float can round a just-below-1 share
     # (19999/20000) up to 1.0 while an instruction still differs.
     similarity = (2_000_000 * pairs // total) / 1_000_000 if total else 0.0
     return {
         "aligned_pairs": pairs,
-        "target_instructions": len(target),
-        "candidate_instructions": len(candidate),
-        "hunks": sum(op[0] != "equal" for op in aligner.get_opcodes()),
+        "target_instructions": n_t,
+        "candidate_instructions": n_c,
+        "hunks": hunks,
         "similarity": similarity,
     }
 

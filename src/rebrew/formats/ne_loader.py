@@ -395,12 +395,18 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 seeded_vas.add(seg.base_va + off)
         if not candidates:
             continue
-        # Each candidate ends at the first ret/retf closing a balanced run,
-        # bounded by segment end and decode budget.
+        # Each candidate ends at the first ret/retf/jmp closing a balanced run,
+        # bounded by segment end and decode budget. Cache decoded instruction
+        # boundaries -> (end_off, insns_to_end, found_epilog) per segment so
+        # overlapping candidates reuse shared tails in O(1) instead of
+        # re-disassembling O(k^2 * L) bytes.
         budget = min(SWEEP_DECODE_BUDGET, SWEEP_DECODE_PER_BYTE * len(raw))
         warned = False
         mv = memoryview(raw)
         raw_len = len(raw)
+        decoded_tail: dict[int, tuple[int, int, bool]] = {}
+        tail_get = decoded_tail.get
+        epilog_ends = _EPILOG_MNEMS
         # Seeded entries are known function starts: they are decoded first and charged like the
         # guessed prologs, since the file sets how many there are.
         for start in sorted(candidates, key=lambda off: (seg.base_va + off not in seeded_vas, off)):
@@ -420,23 +426,56 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
             size = 0
             insn_count = 0
             found_epilog = False
+            natural_end = False
+            visited: list[int] = []
+            visited_append = visited.append
             chunk = 128
             while pos < limit:
+                cached = tail_get(pos)
+                if cached is not None and cached[0] <= limit:
+                    end_off, tail_insns, tail_epilog = cached
+                    size = end_off - start
+                    insn_count += tail_insns
+                    found_epilog = tail_epilog
+                    natural_end = True
+                    break
                 end = min(limit, pos + chunk)
                 chunk_va = seg.base_va + pos
                 advanced = 0
+                hit_cache = False
                 for addr, insn_size, mnemonic, _op_str in md.disasm_lite(mv[pos:end], chunk_va):
+                    insn_off = addr - seg.base_va
+                    if insn_off != pos:
+                        cached = tail_get(insn_off)
+                        if cached is not None and cached[0] <= limit:
+                            end_off, tail_insns, tail_epilog = cached
+                            size = end_off - start
+                            insn_count += tail_insns
+                            found_epilog = tail_epilog
+                            natural_end = True
+                            hit_cache = True
+                            break
+                    visited_append(insn_off)
                     insn_count += 1
                     size = addr - va + insn_size
                     advanced = addr + insn_size - chunk_va
-                    if _is_epilog(mnemonic):
+                    if mnemonic in epilog_ends:
                         found_epilog = True
+                        natural_end = True
                         break
-                if found_epilog or advanced == 0 or end >= limit:
+                if found_epilog or hit_cache:
+                    break
+                if advanced == 0 or end >= limit:
+                    if advanced == 0 or end >= raw_len:
+                        natural_end = True
                     break
                 pos += advanced
                 if chunk < 4096:
                     chunk *= 4
+            if natural_end and visited:
+                end_off = start + size
+                for k, off in enumerate(visited):
+                    decoded_tail[off] = (end_off, insn_count - k, found_epilog)
             budget -= size
             # Keep only credible bodies: a ret/retf epilog or a long run. A
             # lone `enter`/`push bp` in data decodes to 1-2 instructions.
@@ -448,26 +487,14 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                         va=va, segment=seg.index, offset=start, size=size, name=f"sub_{va:05x}"
                     )
                 )
-    # De-duplicate overlaps: an inner prolog (`push bp`/`enter`) truncates the
-    # outer function there, but only when the outer body ends at a ret/jmp
-    # right before it; otherwise it is a false prolog and the outer span stands.
+    # De-duplicate overlaps: pass 1 stops every candidate at its first epilog
+    # (ret/retf/retn/jmp), so no strict prefix of a pass-1 body ends at an
+    # epilog. Only a seeded entry can truncate an overlapping outer span.
     funcs.sort(key=lambda f: (f.va, f.size))
     deduped: list[NeFunction] = []
     for f in funcs:
         if deduped and f.va < deduped[-1].va + deduped[-1].size:
             prev = deduped[-1]
-            if f.va > prev.va and f.va - prev.va >= 3:
-                new_size = f.va - prev.va
-                # Verify the truncated outer body ends at a ret/jmp.
-                seg_off = info.ne_segments[prev.segment - 1].file_offset
-                body = data[seg_off + prev.offset : seg_off + prev.offset + new_size]
-                last_mnem = ""
-                for _, _, mnem, _ in md.disasm_lite(body, prev.va):
-                    last_mnem = mnem
-                if last_mnem in _EPILOG_MNEMS:
-                    prev.size = new_size
-                    deduped.append(f)
-                    continue
             # A seeded entry is a real function start: the outer span ends there.
             if f.va in seeded_vas and f.va > prev.va:
                 prev.size = f.va - prev.va

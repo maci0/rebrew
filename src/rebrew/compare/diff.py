@@ -220,20 +220,22 @@ def _resolve_global_names(
     if not name_by_va:
         return
 
-    def _sub(disasm: str) -> str:
-        def _rep(m: re.Match[str]) -> str:
-            va = int(m.group(0), 16)
-            return name_by_va.get(va, m.group(0))
+    name_get = name_by_va.get
 
-        return _HEX_ADDR_RE.sub(_rep, disasm)
+    def _rep(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        return name_get(int(tok, 16), tok)
 
+    hex_sub = _HEX_ADDR_RE.sub
     for row in instructions:
         if not isinstance(row, dict):
             continue
         for side in ("target", "candidate"):
             obj = row.get(side)
-            if isinstance(obj, dict) and obj.get("disasm"):
-                obj["disasm"] = _sub(obj["disasm"])
+            if isinstance(obj, dict):
+                disasm = obj.get("disasm")
+                if disasm and "0x" in disasm:
+                    obj["disasm"] = hex_sub(_rep, disasm)
 
 
 def _missing_global_hints(instructions: list[dict[str, Any]]) -> list[dict[str, str]]:
