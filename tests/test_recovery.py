@@ -2985,6 +2985,21 @@ class TestRestoreDrill:
         assert receipt is not None
         assert receipt[0] < 60
 
+    def test_identical_backup_rerun_keeps_receipt_bytes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A re-run publishing the identical bundle leaves the receipt
+        byte-identical, stamp included: the scheduled backup and the
+        retry-after-crash rerun converge instead of churning the tree."""
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        off_tree = _off_tree(tmp_path, "off-tree")
+        backup_metadata_toml(tmp_path, off_tree)
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        first = receipt.read_bytes()
+        backup_metadata_toml(tmp_path, off_tree)
+        assert receipt.read_bytes() == first
+
     def test_future_receipt_beyond_skew_tolerance_ages(self, tmp_path: Path) -> None:
         # A receipt stamped a day+ ahead (wall clock stepped back after
         # the backup, or the receipt restored onto a slow-clock host)

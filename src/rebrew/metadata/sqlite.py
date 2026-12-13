@@ -2169,18 +2169,39 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int, bundle: Path
     recorded backup, which is the honest state. The receipt is written
     through the shared atomic/fsynced replace, never a bare write.
     ``recorded_at_ns`` is when the backup ran, never ``SOURCE_DATE_EPOCH``.
+    A re-run publishing the identical bundle keeps the stamp already
+    recorded, so the receipt is left byte-identical.
     """
     import json as _json
 
     from rebrew.utils import atomic_write_bytes
 
     receipt = root / BACKUP_RECEIPT_REL
+    # An identical re-run (scheduled backup, retry after a crash past the
+    # publish) converges on the receipt the first run left: same backend,
+    # file count and bundle, so keep its stamp instead of rewriting the
+    # receipt with a fresh one. The stamp still proves the bundle that
+    # exists was published at that instant; refreshing it would only churn
+    # the tree on every retry.
+    try:
+        held = _json.loads(receipt.read_bytes())
+    except OSError, ValueError:
+        held = None
+    recorded_at_ns = time.time_ns()
+    if (
+        isinstance(held, dict)
+        and held.get("backend") == backend
+        and held.get("files") == files
+        and held.get("bundle") == os.fspath(bundle)
+        and type(held.get("recorded_at_ns")) is int
+    ):
+        recorded_at_ns = held["recorded_at_ns"]
     payload = _json.dumps(
         {
             "backend": backend,
             "bundle": os.fspath(bundle),
             "files": files,
-            "recorded_at_ns": time.time_ns(),
+            "recorded_at_ns": recorded_at_ns,
         },
         separators=(",", ":"),
         sort_keys=True,
