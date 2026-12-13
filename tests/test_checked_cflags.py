@@ -109,6 +109,30 @@ def test_plain_flags_are_kept(given_flags: str, expected: str) -> None:
         "--dependency-file=/tmp/x",
         "-plugin-arg-x-y",
         "-fplugin-arg-x-y",
+        # File-writing coverage/profile/dump/module options and glued
+        # comma pass-through tails: the payload rides in the token tail, so
+        # the whole-token ``(?:$|[=])`` pass-through arm missed
+        # ``-Wp,<tail>`` (gcc splits ``-Wp,-MD,foo.d`` on the comma and writes
+        # ``foo.d``), and these write ``.gcno``/dump/module files under a
+        # relative name. ``-Wall`` stays allowed: no comma, no pass-through.
+        "-Wa,--output=foo.o",
+        "-Wp,-MD,foo.d",
+        "-Wl,--output=foo.o",
+        "-ftest-coverage",
+        "--coverage",
+        "-fprofile-generate",
+        "-fprofile-use",
+        "-fprofile-arcs",
+        "-fprofile-instr-generate=foo.profraw",
+        "-fdump-tree-all",
+        "-fdump-foo",
+        "-serialize-diagnosticsfoo.dia",
+        "-serialize-diagnostics=foo.dia",
+        "-fmodule-file=foo.pcm",
+        "-fmodules-cache-path=cache",
+        "-fstack-usage",
+        "-cc1",
+        "-cc1as",
         "-pass-exit-codes",
         "--",
         "-",

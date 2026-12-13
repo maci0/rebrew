@@ -679,6 +679,23 @@ _CFLAGS_REFUSED_POSIX = re.compile(
     r"-{1,2}(?:o|I|L|l|B|T|x|M|include|isystem|iquote|specs|wrapper"
     r"|Xlinker|fplugin|dump|output|save-temps|aux-info|dumpbase|dumpdir"
     r"|print-prog-name|print-file-name|print-search-dirs|dependency-file)"
+    # Glued pass-through tails: ``-Wa,<tail>``/``-Wp,<tail>``/``-Wl,<tail>``
+    # carry the payload after the comma in the same token (gcc splits on
+    # the comma), so the ``(?:$|[=])`` arm below misses them -- e.g.
+    # ``-Wp,-MD,foo.d`` writes a dependency file. A tail without the comma
+    # is not a pass-through (``-Wall`` is a warning flag), so only the
+    # comma form is refused here.
+    r"|-{1,2}(?:Wa|Wp|Wl),.+"
+    # File-writing coverage/profile/dump/module options: ``-ftest-coverage``/
+    # ``--coverage`` write ``.gcno``, ``-fdump-*`` writes ``*.original`` et al.,
+    # ``-serialize-diagnostics<file>``/``-fmodule-file=<file>``/``-fprofile-*``
+    # name their output in the token tail (relative names need no ``/``).
+    r"|-{1,2}(?:ftest-coverage|fprofile-arcs|fprofile-generate|fprofile-use"
+    r"|fprofile-instr-generate|fprofile-instr-use|fprofile-correction"
+    r"|fbranch-probabilities|fauto-profile|fcoverage-notes|coverage"
+    r"|fmodule-file|fmodules-cache-path|fstack-usage"
+    r"|cc1|cc1as)(?:$|[=])"
+    r"|-{1,2}fdump-.+|-{1,2}serialize-diagnostics.+"
     r"|-{1,2}(?:imacros|idirafter|iwithprefix|iwithprefixbefore|iprefix|isysroot|sysroot"
     r"|resource-dir|ivfsoverlay|internal-isystem|gcc-toolchain"
     r"|Xpreprocessor|Xassembler|Xassembler-with-cpp|Xcompiler|Xclang|mllvm"
