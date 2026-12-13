@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+## [6.154.2] - 2026-12-14
+
+- **Fixed:** Give Wine prefix initialization enough unshare overlay space for MSVC linking. Wibo keeps its existing limit.
+- **Fixed:** Update versioned install examples and make the decompile dispatch smoke test independent of installed backends.
+
 ## [6.154.1] - 2026-12-14
 
 - **Fixed:** Increase the bounded unshare overlay for Wine prefix initialization so MSVC can link without running out of space. Wibo keeps its existing limit.
