@@ -29,7 +29,11 @@ def test_schema_is_json_without_config(tmp_path: Path, monkeypatch: pytest.Monke
     assert document["clispec"] == "0.3"
     assert document["name"] == "rebrew"
     assert document["version"]
-    assert document["output"] == {"tty": "text", "piped": "text"}
+    assert document["output"] == {
+        "tty": "text",
+        "piped": "text",
+        "streams": "text reports to stderr; JSON and data exports to stdout",
+    }
     for key in _REQUIRED:
         assert key in document
     assert document["commands"]

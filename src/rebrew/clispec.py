@@ -285,7 +285,11 @@ def build_schema(
         "name": "rebrew",
         "version": __version__,
         "description": "Compiler-in-the-loop decompilation workbench.",
-        "output": {"tty": "text", "piped": "text"},
+        "output": {
+            "tty": "text",
+            "piped": "text",
+            "streams": "text reports to stderr; JSON and data exports to stdout",
+        },
         "global_args": [
             {
                 "name": "--output",
