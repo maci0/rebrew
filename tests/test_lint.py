@@ -4622,3 +4622,21 @@ def test_file_lint_reuses_batch_metadata_directory(
         preloaded_data_metadata={},
     )
     assert any(code == "E001" for _, code, _ in result.errors)
+
+
+def test_stat_tuple_distinguishes_same_stat_rewrite(tmp_path: Path) -> None:
+    import os
+
+    from rebrew.lint import _stat_tuple
+
+    path = tmp_path / "same_stat.c"
+    path.write_text("int aaa;\n")
+    first = _stat_tuple(path)
+    assert first is not None and len(first) == 5
+    path.write_text("int bbb;\n")
+    os.utime(path, ns=(first[1], first[1]))
+    assert _stat_tuple(path) != first
+    aged = first[1] - 10_000_000_000
+    os.utime(path, ns=(aged, aged))
+    aged_tuple = _stat_tuple(path)
+    assert aged_tuple is not None and len(aged_tuple) == 4

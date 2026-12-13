@@ -1672,15 +1672,33 @@ _CMAKE_CACHE_MIN_SOURCES = 64
 _CMAKE_CACHE_VERSION = 1
 
 
-def _cmake_stat_tuple(path_str: str) -> list[int] | None:
-    """Return ``[ino, mtime_ns, ctime_ns, size]`` for *path_str*, or ``None``."""
+def _cmake_stat_tuple(path_str: str) -> list[Any] | None:
+    """Return ``[ino, mtime_ns, ctime_ns, size]`` for *path_str*, or ``None``.
+
+    Inside the racily-clean window the stat alone cannot tell a same-size
+    rewrite apart, so the tuple gains a content-hash suffix (the lint /
+    inventory rule): fresh and aged forms differ in length, which is a
+    miss, never a wrong hit.
+    """
     from pathlib import Path
 
+    path = Path(path_str)
     try:
-        st = Path(path_str).stat()
+        st = path.stat()
     except OSError:
         return None
-    return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+    result: list[Any] = [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+    try:
+        racy = _load_cmd_main("rebrew.utils", "is_racy_stat")(st.st_mtime_ns)
+    except Exception:
+        racy = False
+    if racy:
+        try:
+            digest = _load_cmd_main("rebrew.utils", "sha256_file_or_none")(path, _st=st)
+        except Exception:
+            digest = None
+        result.append(digest or "unreadable")
+    return result
 
 
 def _cmake_store_token(store_path: Any) -> Any:

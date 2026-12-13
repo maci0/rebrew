@@ -1775,32 +1775,44 @@ class BoundedLRU[K, V]:
             return value
 
 
-# ``(spelling, mtime_ns, size, ino)`` -> resolved path.  The stat is from
-# ``lstat``, so a content edit or a symlink retarget misses and resolves
-# again.  That changed-final-component case is what header and source
-# identity need.  Sized like the source-text memo: at 2048 a 5.5k-file tree
-# evicted every entry before its next pass and re-resolved each source.
-_RESOLVED_PATHS: BoundedLRU[tuple[str, int, int, int], Path] = BoundedLRU(_SOURCE_TEXT_MEMO_MAX)
+# ``(spelling, mtime_ns, size, ino, ctime_ns)`` -> resolved path.  The stat
+# is from ``lstat``, so a content edit or a symlink retarget misses and
+# resolves again.  That changed-final-component case is what header and
+# source identity need.  Sized like the source-text memo: at 2048 a
+# 5.5k-file tree evicted every entry before its next pass and re-resolved
+# each source.
+_RESOLVED_PATHS: BoundedLRU[tuple[str, int, int, int, int], Path] = BoundedLRU(
+    _SOURCE_TEXT_MEMO_MAX
+)
 
 
 def resolved_path(path: Path) -> Path:
     """Return *path* resolved, memoized on its spelling and ``lstat`` identity.
 
-    The key is ``(spelling, mtime_ns, size, ino)``.  A relative spelling
-    includes the current directory.  ``OSError`` from ``lstat`` falls through
-    to ``Path.resolve()`` and is not memoized.  The memo stores the resolved
-    path, not file bytes: callers that need to notice a content edit still
-    ``stat`` the result.
+    The key is ``(spelling, mtime_ns, size, ino, ctime_ns)``.  A relative
+    spelling includes the current directory.  ``OSError`` from ``lstat``
+    falls through to ``Path.resolve()`` and is not memoized.  The memo
+    stores the resolved path, not file bytes: callers that need to notice a
+    content edit still ``stat`` the result.
+
+    Inside the racily-clean window the ``lstat`` identity can repeat for a
+    different resolution (a same-size symlink retarget in one coarse tick,
+    or a link whose mtime was restored): never serve or publish a hit
+    there, the same rule the source-text memo applies — a stale resolved
+    path would key source/header identity on the wrong file for the rest
+    of the process.
     """
     try:
         st = path.lstat()
     except OSError:
         return path.resolve()
     spelling = str(path) if path.is_absolute() else f"{Path.cwd()}\0{path}"
-    key = (spelling, st.st_mtime_ns, st.st_size, st.st_ino)
-    hit = _RESOLVED_PATHS.get(key)
-    if hit is not None:
-        return hit
+    key = (spelling, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    racy = is_racy_stat(st.st_mtime_ns)
+    if not racy:
+        hit = _RESOLVED_PATHS.get(key)
+        if hit is not None:
+            return hit
     if (
         not stat.S_ISLNK(st.st_mode)
         and path.name
@@ -1810,7 +1822,8 @@ def resolved_path(path: Path) -> Path:
         resolved = resolved_path(path.parent) / path.name
     else:
         resolved = path.resolve()
-    _RESOLVED_PATHS.put(key, resolved)
+    if not racy:
+        _RESOLVED_PATHS.put(key, resolved)
     return resolved
 
 

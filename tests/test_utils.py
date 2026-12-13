@@ -4101,6 +4101,28 @@ class TestSourceMemoPreservedMtime:
         assert source_hash(path) != first_hash
 
 
+class TestResolvedPathRacyRetarget:
+    def test_same_stat_symlink_retarget_is_reresolved(self, tmp_path: Path) -> None:
+        from rebrew.utils import _RESOLVED_PATHS, resolved_path
+
+        _RESOLVED_PATHS.clear()
+        real1 = tmp_path / "real1"
+        real2 = tmp_path / "real2"
+        real1.mkdir()
+        real2.mkdir()
+        (real1 / "g.c").write_text("int a;\n")
+        (real2 / "g.c").write_text("int a;\n")
+        link = tmp_path / "l2.c"
+        link.symlink_to(real1 / "g.c")
+        assert resolved_path(link) == (real1 / "g.c").resolve()
+        st = link.lstat()
+        link.unlink()
+        link.symlink_to(real2 / "g.c")
+        os.utime(link, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+        assert resolved_path(link) == (real2 / "g.c").resolve()
+        _RESOLVED_PATHS.clear()
+
+
 class TestPresetModuleKeyMemo:
     """The bounded fold keeps its exact result and serves a repeat from the memo."""
 

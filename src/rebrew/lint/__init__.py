@@ -71,7 +71,9 @@ lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
     context_thread_pool,
+    is_racy_stat,
     resolved_path,
+    sha256_file_or_none,
     try_parse_int,
     untrusted_ident,
 )
@@ -82,15 +84,25 @@ _FILE_LINT_CACHE_VERSION = 3
 _FILE_LINT_CACHE_MIN_FILES = 64
 
 
-def _stat_tuple(path: Path | None) -> list[int] | None:
-    """Return ``[size, mtime_ns, ctime_ns, ino]`` for *path*, or None if missing."""
+def _stat_tuple(path: Path | None) -> list[Any] | None:
+    """Return ``[size, mtime_ns, ctime_ns, ino]`` for *path*, or None if missing.
+
+    Inside the racily-clean window a same-size rewrite can share that stat
+    while its bytes differ, so a content-hash suffix joins the tuple (the
+    ``project_toml`` / inventory rule): a fresh mint differs from its aged
+    form, which is a cache miss, never a wrong hit.  An unreadable racy
+    file carries a distinct marker rather than hashing like an aged one.
+    """
     if path is None:
         return None
     try:
         st = path.stat()
     except OSError:
         return None
-    return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+    result: list[Any] = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+    if is_racy_stat(st.st_mtime_ns):
+        result.append(sha256_file_or_none(path, _st=st) or "unreadable")
+    return result
 
 
 def _file_lint_cache_path(metadata_dir: Path, target_name: str) -> Path:
@@ -756,17 +768,12 @@ def main(
             store_lint_cache=w031_store_lint_cache,
         )
     misses = 0
-    os_stat = os.stat
     try:
         for cfile_str in c_file_strs:
             total += 1
-            st: list[int] | None = None
+            st: list[Any] | None = None
             if cached_files is not None:
-                try:
-                    _st = os_stat(cfile_str)
-                    st = [_st.st_size, _st.st_mtime_ns, _st.st_ctime_ns, _st.st_ino]
-                except OSError:
-                    st = None
+                st = _stat_tuple(Path(cfile_str))
             if cached_files is not None and st is not None:
                 entry = cached_files.get(cfile_str)
                 if isinstance(entry, list) and len(entry) == 10 and entry[0] == st:
@@ -832,6 +839,7 @@ def main(
             if (
                 cached_files is not None
                 and st is not None
+                and not (len(st) > 4 or is_racy_stat(st[1]))
                 and len(section_hits) == prev_hits_len
                 and not any(code in ("E000", "E013") for _, code, _ in result.errors)
                 and not any(code == "W021" for _, code, _ in result.warnings)
