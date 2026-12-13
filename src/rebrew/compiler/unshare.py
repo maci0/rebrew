@@ -1291,9 +1291,11 @@ class _SessionWorker:
             if self._stopped:
                 return
             self._stopped = True
-        self.interrupt()
-        self._channel.close()
+        channel_closed = False
         try:
+            self.interrupt()
+            self._channel.close()
+            channel_closed = True
             try:
                 self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
             except subprocess.TimeoutExpired:
@@ -1314,6 +1316,12 @@ class _SessionWorker:
             # A second interrupt (or a still-unkillable helper) must not skip
             # the bundle removal: the stopped claim above makes a retry a
             # no-op, so this finally is the only release left for the tree.
+            # The channel close runs here too because an interrupt in
+            # ``interrupt()`` itself lands before the close above; the flag
+            # keeps the success path to a single close.
+            if not channel_closed:
+                with contextlib.suppress(OSError):
+                    self._channel.close()
             self._in_use.close()
             try:
                 _remove_bundle(self._bundle)
