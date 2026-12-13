@@ -24,7 +24,7 @@ default_target = "target_name"           # Default target when --target is not p
 [targets.target_name]
 binary = "original/target.dll"          # Target binary (relative to project root)
 format = "pe"                            # Binary format: pe, elf, macho, ne, mz
-arch = "x86_32"                          # Architecture: x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, xtensa, alpha, alpha64, ia64 (PE-only layout presets)
+arch = "x86_32"                          # Architecture: xtensa, x86_16, x86_32, x86_64, arm32, arm32-thumb, thumb, arm64, mips32, mips64, ppc32, ppc64, sh2, alpha, alpha64, ia64 (any ARCH_PRESETS key; alpha/alpha64/ia64 are PE-only layout presets)
 # module = "TARGET_NAME"                 # Defaults to target key uppercased, non-[A-Za-z0-9_] stripped
 reversed_dir = "src/target_name"         # Where reversed .c files live
 # inventory_file = "db/inventory-target.json"  # Function-inventory override
@@ -141,6 +141,7 @@ broken profiles or partial configurations.
 | `x86_32` | `CS_ARCH_X86, CS_MODE_32` | 4 | `0xCC, 0x90` |
 | `x86_64` | `CS_ARCH_X86, CS_MODE_64` | 8 | `0xCC, 0x90` |
 | `arm32` | `CS_ARCH_ARM, CS_MODE_ARM` | 4 | `0x00` |
+| `arm32-thumb`, `thumb` | `CS_ARCH_ARM, CS_MODE_THUMB` | 4 | `0x00` |
 | `arm64` | `CS_ARCH_ARM64, CS_MODE_ARM` | 8 | `0x00` |
 | `mips32` | `CS_ARCH_MIPS, CS_MODE_MIPS32` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 4 | `0x00` |
 | `mips64` | `CS_ARCH_MIPS, CS_MODE_MIPS64` (+ `CS_MODE_BIG_ENDIAN` by default; see below) | 8 | `0x00` |

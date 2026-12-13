@@ -1285,6 +1285,29 @@ class TestStatusReferenceLines:
             )
 
 
+class TestArchitectureLists:
+    """Arch enumerations name every ``ARCH_PRESETS`` key.
+
+    The Thumb presets (``arm32-thumb``, ``thumb``) shipped without updating
+    the prose lists, which kept naming fourteen arches. Pin each list to
+    the preset keys so the next preset cannot drift silently.
+    """
+
+    def test_documented_arch_lists_name_every_preset(self) -> None:
+        from rebrew.config.constants import ARCH_PRESETS
+
+        config = _repo_text(ROOT / "docs" / "CONFIG.md")
+        cli = _repo_text(ROOT / "docs" / "CLI.md")
+        for name in ARCH_PRESETS:
+            assert f"`{name}`" in config, f"CONFIG.md arch lists omit {name}"
+            assert name in cli, f"CLI.md arch lists omit {name}"
+        example = _repo_text(ROOT / "rebrew-project.toml.example")
+        template = _repo_text(ROOT / "src" / "rebrew" / "init_profiles.py")
+        for name in ARCH_PRESETS:
+            assert f'"{name}"' in example, f"example arch list omits {name}"
+            assert name in template, f"init template arch list omits {name}"
+
+
 class TestCellStateMarks:
     """``docs/COVERAGE_DOCUMENT.md`` names the marks the surfaces actually paint.
 
