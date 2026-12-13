@@ -916,7 +916,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   BOM+legacy payload included; seed corpus
   `tests/fixtures/source_encoding/`, commit 9d98c9ea7),
   `tests/fuzz_binary_loader.py` (unified `load_binary` sniff-and-dispatch,
-  commit c68c18757), `tests/fuzz_flirt_sig.py` (FLIRT `.sig`/`.pat`
+  commit c68c18757), `tests/fuzz_object_evidence.py` (COFF object-evidence
+  selection `object_function` in `src/rebrew/object_evidence.py`: arbitrary
+  `.obj` bytes raise only the documented `ValueError`; out-of-range
+  function/literal section indices are refused as incomplete evidence,
+  commit 683f4d348; seed corpus `tests/fixtures/object_evidence/`), `tests/fuzz_flirt_sig.py` (FLIRT `.sig`/`.pat`
   parser, commit dd4bd4b31), `tests/fuzz_metadata_sqlite.py` (isolated
   metadata SQLite reader, commit d8b7aa527),
   `tests/fuzz_pascal_syntax.py` (Delphi scanner + anchor binder, commit
@@ -943,7 +947,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **Ops idempotency reclaim.** An `Idempotency-Key` claim still held when the
   handler produces no reply is freed (`_abandon_idempotency` in
   `src/rebrew/ops/http.py`, commit 00f4048fa), so retries do not get
-  `idempotency-key-in-progress` forever.
+  `idempotency-key-in-progress` forever, and in-flight gate churn is
+  bounded by the request's own monotonic deadline (commit 27faafc3e).
 - **CI installer pins and stalls.** `tools/ci_apt_install.sh` resolves bare
   apt names through the `APT_PINS` noble pins (commit 10553b16d);
   `tools/ci_install_biome.sh`/`ci_install_bun.sh` refuse a dest not ending
