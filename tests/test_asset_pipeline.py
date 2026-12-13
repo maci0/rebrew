@@ -27,6 +27,7 @@ import struct
 import subprocess
 import wave
 import zlib
+from compression import zstd
 from pathlib import Path
 from xml.parsers.expat import ParserCreate
 
@@ -161,6 +162,47 @@ def _hand_png(width: int, height: int) -> bytes:
     )
 
 
+#: sRGB XYZ primaries as s15Fixed16 in an ICC profile (``rXYZ``/``gXYZ``/``bXYZ``).
+_SRGB_XYZ = {
+    b"rXYZ": bytes.fromhex("00006fa0000038f20000038f"),
+    b"gXYZ": bytes.fromhex("000062960000b789000018da"),
+    b"bXYZ": bytes.fromhex("000024a000000f850000b6c4"),
+}
+
+
+def _iccp_is_srgb(payload: bytes) -> bool:
+    """True when an ``iCCP`` chunk decompresses to an sRGB ICC profile.
+
+    The chunk is ``name NUL compression(0) profile``; the profile's tag
+    table at offset 128 names each tag's offset/size, and the three
+    primary tags must carry the sRGB XYZ values byte for byte.
+    """
+    _name, separator, rest = payload.partition(b"\x00")
+    if not separator or not rest or rest[0] != 0:
+        return False
+    try:
+        profile = zlib.decompress(rest[1:])
+    except zlib.error:
+        return False
+    if len(profile) < 132 or profile[16:20] != b"RGB ":
+        return False
+    (count,) = struct.unpack(">I", profile[128:132])
+    tags: dict[bytes, bytes] = {}
+    for index in range(count):
+        entry = profile[132 + index * 12 : 144 + index * 12]
+        if len(entry) != 12:
+            return False
+        signature = entry[:4]
+        offset, size = struct.unpack(">II", entry[4:12])
+        tags[signature] = profile[offset : offset + size]
+    for signature, expected_tail in _SRGB_XYZ.items():
+        value = tags.get(signature, b"")
+        # XYZType: signature + reserved + three s15Fixed16 values.
+        if len(value) != 20 or value[8:20] != expected_tail:
+            return False
+    return True
+
+
 _DOCS_PNG = ROOT / "docs" / "mascot.png"
 
 #: sRGB primaries + white point as 100000x uint32 (PNG cHRM), gamma 45455.
@@ -196,11 +238,33 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
     reason, so they are refused. Render-provenance text (``Scene``,
     render times) is kept: it names the source, not the author.
     """
-    tags = [ctype for ctype, _ in _png_chunks(data)]
+    chunk_list = _png_chunks(data)
+    tags = [ctype for ctype, _ in chunk_list]
     for forbidden in (b"tIME",):
         assert forbidden not in tags, f"{where}: ships a {forbidden!r} timestamp chunk"
+    # Colour chunks must not arrive twice or contradict each other: the PNG
+    # spec allows only one of each, and decoders disagree on which they
+    # honour (a wrong ``iCCP`` beside a correct ``sRGB`` picks the profile
+    # in some pipelines and the rendering intent in others). Blender ships
+    # several declaration kinds side by side (``cICP``/``iCCP``/``sRGB`` on
+    # the rendered stills), so coexistence is allowed exactly when every
+    # declaration present is verified below to name sRGB -- then whichever
+    # a decoder honours, it gets the same transfer. The shipped ``sRGB``
+    # intent byte is 3 (perceptual), the intent the sRGB specification and
+    # the ``gAMA``/``cHRM`` companions name.
+    first_seen: dict[bytes, int] = {}
+    for position, ctype in enumerate(tags):
+        if ctype in {b"sRGB", b"gAMA", b"cHRM", b"cICP", b"iCCP"}:
+            assert ctype not in first_seen, f"{where}: duplicate {ctype!r} colour chunk"
+            first_seen[ctype] = position
+    if b"IDAT" in tags:
+        first_idat = tags.index(b"IDAT")
+        for ctype, position in first_seen.items():
+            assert position < first_idat, (
+                f"{where}: {ctype!r} colour chunk follows IDAT and cannot govern it"
+            )
     declared = False
-    for ctype, payload in _png_chunks(data):
+    for ctype, payload in chunk_list:
         if ctype == b"tEXt":
             key = payload.split(b"\x00", 1)[0]
             assert key not in {
@@ -215,7 +279,16 @@ def _assert_png_conventions(data: bytes, where: str) -> None:
                 f"{where}: tEXt {key!r} embeds an author path"
             )
         elif ctype == b"sRGB":
+            assert payload == b"\x03", (
+                f"{where}: sRGB rendering intent {payload.hex()} is not 3 (perceptual)"
+            )
             declared = True
+        elif ctype == b"iCCP":
+            # An iCCP passes only when its embedded profile names sRGB
+            # primaries (the Blender ``Embedded Profile`` export ships sRGB
+            # XYZ tags): an unexamined profile is a second, unverified
+            # colour declaration that another decoder may honour instead.
+            assert _iccp_is_srgb(payload), f"{where}: iCCP profile does not name sRGB primaries"
         elif ctype == b"gAMA":
             (gamma,) = struct.unpack(">I", payload)
             assert gamma == _SRGB_GAMA, f"{where}: gAMA {gamma} is not the sRGB 45455"
@@ -241,7 +314,15 @@ def _all_pngs() -> list[Path]:
 
 
 def _svg_root_size(data: bytes) -> tuple[int, int]:
-    """Root ``<svg>`` width/height as integers; anything else is a refusal."""
+    """Root ``<svg>`` width/height as integers; anything else is a refusal.
+
+    A ``viewBox`` whose aspect disagrees with ``width``/``height`` also
+    refuses: the default ``preserveAspectRatio`` letterboxes the drawing
+    into the viewport, so the SVG an author sees is not the rectangle its
+    consumers reserve (and its PNG sibling, rasterised full-bleed, is a
+    different crop). ``-assets/mark.svg`` pairs a 16x16 viewBox with a
+    512x512 viewport at equal aspect.
+    """
     parser = ParserCreate()
     size: list[tuple[int, int]] = []
 
@@ -250,6 +331,22 @@ def _svg_root_size(data: bytes) -> tuple[int, int]:
             width, height = attrs.get("width", ""), attrs.get("height", "")
             if not (width.isdigit() and height.isdigit()):
                 raise ValueError(f"svg width/height {width!r}x{height!r} are not integer pixels")
+            viewbox = attrs.get("viewBox", "")
+            parts = viewbox.split()
+            if len(parts) == 4:
+                try:
+                    vb_width, vb_height = float(parts[2]), float(parts[3])
+                except ValueError:
+                    vb_width = vb_height = 0.0
+                if (
+                    vb_width > 0
+                    and vb_height > 0
+                    and int(width) * vb_height != int(height) * vb_width
+                ):
+                    raise ValueError(
+                        f"svg viewBox {viewbox!r} aspect disagrees with "
+                        f"{width}x{height}; the drawing letterboxes on load"
+                    )
             size.append((int(width), int(height)))
 
     parser.StartElementHandler = start
@@ -327,13 +424,77 @@ class TestPngStructure:
         data = (
             _PNG_SIGNATURE
             + chunk(b"IHDR", ihdr)
-            + chunk(b"sRGB", b"\x00")
+            + chunk(b"sRGB", b"\x03")
             + chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
             + chunk(b"tEXt", b"File\x00/home/someone/project/scene.blend")
             + chunk(b"IDAT", zlib.compress(raw))
             + chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="author-path"):
+            _assert_png_conventions(data, "fixture.png")
+
+    def test_wrong_srgb_intent_fixture_is_refused(self) -> None:
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        data = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"sRGB", b"\x00")
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="rendering intent"):
+            _assert_png_conventions(data, "fixture.png")
+
+    def test_non_srgb_iccp_profile_fixture_is_refused(self) -> None:
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        bogus_profile = b"bogus-not-an-icc-profile"
+        iccp = b"Embedded Profile\x00\x00" + zlib.compress(bogus_profile)
+        data = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"sRGB", b"\x03")
+            + chunk(b"iCCP", iccp)
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="iCCP profile"):
+            _assert_png_conventions(data, "fixture.png")
+
+    def test_late_colour_chunk_fixture_is_refused(self) -> None:
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(payload))
+                + tag
+                + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        data = (
+            _PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"sRGB", b"\x03")
+            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
+            + chunk(b"IEND", b"")
+        )
+        with pytest.raises(AssertionError, match="follows IDAT"):
             _assert_png_conventions(data, "fixture.png")
 
     def test_hand_written_fixture_decodes(self) -> None:
@@ -485,6 +646,79 @@ class TestDeclaredSizes:
     def test_apple_touch_icon_is_180(self) -> None:
         (width, height), _, _ = _png_info((ASSETS / "web" / "apple-touch-icon.png").read_bytes())
         assert (width, height) == (180, 180)
+
+    def test_maskable_icon_keeps_artwork_in_the_safe_zone(self) -> None:
+        # A maskable icon is cropped by the platform to the central circle
+        # (80% of the side); artwork past that circle is clipped on the
+        # home screen while the plain icon looks fine. Every pixel that
+        # differs from the corner background must sit inside the circle.
+        manifest = _strict_webmanifest(
+            (ASSETS / "web" / "site.webmanifest").read_text(encoding="utf-8")
+        )
+        icons = manifest["icons"]
+        assert isinstance(icons, list)
+        maskable = [
+            icon
+            for icon in icons
+            if isinstance(icon, dict) and "maskable" in str(icon.get("purpose", "")).split()
+        ]
+        assert maskable, "webmanifest declares no maskable icon; the safe zone went unchecked"
+        for icon in maskable:
+            path = ASSETS / "web" / str(icon["src"])
+            width, height, pixels, channels = _png_pixels(path.read_bytes())
+            background = _pixel(pixels, width, channels, 0, 0)
+            centre_x, centre_y = (width - 1) / 2, (height - 1) / 2
+            radius = 0.4 * width
+            outside = 0
+            for y in range(height):
+                for x in range(width):
+                    if _pixel(pixels, width, channels, x, y) == background:
+                        continue
+                    if (x - centre_x) ** 2 + (y - centre_y) ** 2 > radius**2:
+                        outside += 1
+            assert outside == 0, f"{path.name}: {outside} pixels outside the maskable safe zone"
+
+    def test_transparent_texels_carry_no_visible_colour(self) -> None:
+        # Fully transparent pixels must not carry a colour a filtering
+        # decoder can bleed into the visible halo. Two shipped families
+        # carry hidden colour by design and stay out of the count: the
+        # rendered stills keep their render-backdrop RGB under alpha 0
+        # (the still composites over that backdrop colour, so the hidden
+        # RGB is the edge colour, not a fringe source), and near-black
+        # residue (every channel <= 1, an exporter rounding artefact)
+        # cannot tint a halo. What refuses is a bright hidden colour
+        # under alpha 0 in a logo/icon raster, where the halo would show
+        # against the page. The rendered family is named by root-relative
+        # path so a same-named logo cannot ride the exemption.
+        rendered = {
+            "assets/mascot.png",
+            "assets/illustrated-logo-dark.png",
+            "assets/illustrated-logo-light.png",
+            "brand/machine/brass.png",
+            "brand/machine/espresso.png",
+        } | {
+            f"brand/{tree}/{stem}{variant}.png"
+            for tree in ("machine", "studio")
+            for stem in ("espresso-logo", "brass-logo", "brass", "espresso")
+            for variant in ("-dark", "-light", "")
+        }
+        checked = 0
+        for path in _all_pngs():
+            if str(path.relative_to(ROOT)) in rendered:
+                continue
+            _dims, bit_depth, color_type = _png_info(path.read_bytes())
+            if color_type != 6 or bit_depth not in (8, 16):
+                continue
+            width, height, pixels, channels = _png_pixels(path.read_bytes())
+            fringed = 0
+            for y in range(height):
+                for x in range(width):
+                    red, green, blue, alpha = _pixel(pixels, width, channels, x, y)
+                    if alpha == 0 and max(red, green, blue) > 1:
+                        fringed += 1
+            assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
+            checked += 1
+        assert checked >= 10, f"only {checked} RGBA PNGs; transparent-fringe check went vacuous"
 
     def test_promo_still_sizes(self) -> None:
         # encode.sh xfades the scene into end-card.png and README/assets
@@ -681,6 +915,164 @@ class TestContainers:
             "icon.icns 512px payload differs from icon.png"
         )
 
+    def test_desktop_ico_dib_artwork_matches_the_favicon_raster(self) -> None:
+        # The desktop icon's DIB entries are the same artwork as the web
+        # favicon PNG payloads at each size (both derive from the mark);
+        # geometry checks alone pass a stale or wrong image filed under
+        # the right sizes. Centre colours must agree entry by entry, and
+        # the DIB alpha corner must never be opaque where the PNG corner
+        # is transparent.
+        favicon_entries = {
+            (width, height): payload
+            for width, height, payload in self._ico_entries(ASSETS / "web" / "favicon.ico")
+        }
+        for width, height, payload in self._ico_entries(ASSETS / "icon.ico"):
+            png_payload = favicon_entries[(width, height)]
+            dib_centre = _dib_centre_mean(payload, width, height)
+            png_centre = _centre_of_png(png_payload)
+            for channel, (dib_value, png_value) in enumerate(
+                zip(dib_centre, png_centre, strict=True)
+            ):
+                assert abs(dib_value - png_value) <= 2, (
+                    f"icon.ico {width}px channel {channel}: DIB centre {dib_value} != "
+                    f"favicon PNG centre {png_value}"
+                )
+            xor = payload[40 : 40 + width * height * 4]
+            # Bottom-left texel is the first BGRA quad; its alpha must be 0
+            # because the favicon PNG corner (top-left, transparent) and the
+            # DIB corner agree on a transparent corner under vertical flip.
+            assert xor[3] == 0, f"icon.ico {width}px: corner texel is opaque in the DIB"
+
+    def test_icns_artwork_centres_match_the_favicon_raster(self) -> None:
+        # Each ICNS payload must be the same artwork as the favicon raster
+        # at that size, not merely a PNG of the right dimensions.
+        favicon_entries = {
+            (width, height): payload
+            for width, height, payload in self._ico_entries(ASSETS / "web" / "favicon.ico")
+        }
+        expected = {
+            b"icp4": (16, 16),
+            b"icp5": (32, 32),
+            b"icp6": (64, 64),
+            b"ic07": (128, 128),
+            b"ic08": (256, 256),
+        }
+        data = (ASSETS / "icon.icns").read_bytes()
+        offset = 8
+        while offset < len(data):
+            chunk_type = data[offset : offset + 4]
+            (length,) = struct.unpack(">I", data[offset + 4 : offset + 8])
+            payload = data[offset + 8 : offset + length]
+            if chunk_type in expected:
+                size = expected[chunk_type]
+                icns_centre = _centre_of_png(payload)
+                png_centre = _centre_of_png(favicon_entries[size])
+                for channel, (icns_value, png_value) in enumerate(
+                    zip(icns_centre, png_centre, strict=True)
+                ):
+                    assert abs(icns_value - png_value) <= 2, (
+                        f"icon.icns {chunk_type!r} channel {channel}: centre {icns_value} != "
+                        f"favicon {size} centre {png_value}"
+                    )
+            offset += length
+
+
+def _png_pixels(data: bytes) -> tuple[int, int, bytes, int]:
+    """Unfiltered samples of a PNG, for pixel-level refusals.
+
+    Shipped rasters are 8- or 16-bit RGB/RGBA; 16-bit sources (the web
+    icon ladder) decode by keeping the high byte of each sample. Any
+    other bit depth, or a palette layout, refuses here, so a new sample
+    format must extend the helper rather than ride past the pixel checks.
+    """
+    (width, height), bit_depth, color_type = _png_info(data)
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
+    assert bit_depth in (8, 16), f"bit depth {bit_depth} not decoded by the pixel helper"
+    assert color_type != 3, "palette PNG not decoded by the pixel helper"
+    bytes_per_sample = bit_depth // 8
+    stride = width * channels * bytes_per_sample
+    filter_bytes = channels * bytes_per_sample
+    raw = zlib.decompress(
+        b"".join(payload for ctype, payload in _png_chunks(data) if ctype == b"IDAT")
+    )
+    out = bytearray()
+    previous = bytearray(stride)
+    position = 0
+
+    def paeth(left: int, up: int, up_left: int) -> int:
+        estimate = left + up - up_left
+        pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+        if pa <= pb and pa <= pc:
+            return left
+        return up if pb <= pc else up_left
+
+    for _row in range(height):
+        filter_type = raw[position]
+        position += 1
+        line = bytearray(raw[position : position + stride])
+        position += stride
+        for index in range(stride):
+            left = line[index - filter_bytes] if index >= filter_bytes else 0
+            up = previous[index]
+            up_left = previous[index - filter_bytes] if index >= filter_bytes else 0
+            if filter_type == 1:
+                line[index] = (line[index] + left) & 0xFF
+            elif filter_type == 2:
+                line[index] = (line[index] + up) & 0xFF
+            elif filter_type == 3:
+                line[index] = (line[index] + (left + up) // 2) & 0xFF
+            elif filter_type == 4:
+                line[index] = (line[index] + paeth(left, up, up_left)) & 0xFF
+            elif filter_type != 0:
+                raise ValueError(f"unknown PNG filter {filter_type}")
+        out += line
+        previous = line
+    if bytes_per_sample == 2:
+        out = out[0::2]
+    return width, height, bytes(out), channels
+
+
+def _pixel(data: bytes, width: int, channels: int, x: int, y: int) -> tuple[int, ...]:
+    start = (y * width + x) * channels
+    return tuple(data[start : start + channels])
+
+
+def _centre_mean(data: bytes, width: int, height: int, channels: int) -> tuple[float, ...]:
+    """Mean RGBA in an 8x8 patch at the exact centre, alpha defaulting opaque."""
+    samples = [
+        _pixel(data, width, channels, x, y)
+        for y in range(height // 2 - 4, height // 2 + 4)
+        for x in range(width // 2 - 4, width // 2 + 4)
+    ]
+    means = [sum(sample[k] for sample in samples) / len(samples) for k in range(channels)]
+    while len(means) < 4:
+        means.append(255.0)
+    return tuple(means)
+
+
+def _dib_centre_mean(payload: bytes, width: int, height: int) -> tuple[float, ...]:
+    """Mean RGBA of a 32-bpp ICO DIB's centre patch (BGRA, bottom-up rows)."""
+    xor = payload[40 : 40 + width * height * 4]
+    assert len(xor) == width * height * 4
+
+    def dib_pixel(x: int, y: int) -> tuple[int, ...]:
+        bottom_row = height - 1 - y
+        start = (bottom_row * width + x) * 4
+        blue, green, red, alpha = xor[start : start + 4]
+        return (red, green, blue, alpha)
+
+    samples = [
+        dib_pixel(x, y)
+        for y in range(height // 2 - 4, height // 2 + 4)
+        for x in range(width // 2 - 4, width // 2 + 4)
+    ]
+    return tuple(sum(sample[k] for sample in samples) / len(samples) for k in range(4))
+
+
+def _centre_of_png(data: bytes) -> tuple[float, ...]:
+    width, height, pixels, channels = _png_pixels(data)
+    return _centre_mean(pixels, width, height, channels)
+
 
 class TestSvg:
     """Shipped SVGs parse as XML (a truncated or mismatched tag refuses)."""
@@ -717,6 +1109,20 @@ class TestSvg:
                     if not target.startswith(("#", "data:"))
                 ]
                 assert not external, f"{path}: external references {external}"
+                # A CSS ``url(...)`` paint server names no href; an external
+                # one (a webfont, a pattern image) fetches outside the
+                # package exactly like an external href does. Quoted and
+                # bare forms both count; only ``#fragment`` paints and
+                # ``data:`` payloads stay inside the file.
+                for target in re.findall(r"url\(\s*['\"]?([^)'\"]+)", text):
+                    assert target.startswith(("#", "data:")), (
+                        f"{path}: external CSS url() reference {target!r}"
+                    )
+                # Duplicate ids make every url(#x)/href=#x paint resolution
+                # order-dependent (browsers take the first), so a second
+                # definition silently wins over the first.
+                id_list = re.findall(r'id="([^"]+)"', text)
+                assert len(id_list) == len(set(id_list)), f"{path}: duplicate id attributes"
                 checked += 1
         assert checked >= 10, f"only {checked} SVGs checked; the tree moved"
 
@@ -883,6 +1289,38 @@ class TestHtmlReferences:
             checked += 1
         assert checked >= 4, f"only {checked} promo references checked; the page moved"
 
+    def test_readme_hero_references_match_shipped_files(self) -> None:
+        # The root README hero is served from raw.githubusercontent URLs
+        # naming these exact files; the <img> width reserves the layout
+        # box. The URL file, the reserved width and the shipped pixels
+        # must agree, or the hero distorts (or 404s) while every local
+        # check passes. Height follows the same aspect as the file.
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        picture = re.search(r"<picture>(.*?)</picture>", text, re.S)
+        assert picture, "README hero <picture> not found"
+        block = picture.group(1)
+        for url in re.findall(r"https://raw\.githubusercontent\.com/[^\s\"']+", block):
+            rel = url.split("/main/", 1)[1]
+            path = ROOT / rel
+            assert path.is_file(), f"README hero URL names missing {rel!r}"
+            _assert_case_exact(path)
+        img = re.search(r"<img[^>]*>", block)
+        assert img, "README hero has no <img> fallback"
+        tag = img.group(0)
+        src = re.search(r'src="([^"]+)"', tag)
+        assert src, "README hero img has no src"
+        rel = src.group(1).split("/main/", 1)[1]
+        width_attr = re.search(r'\bwidth="(\d+)"', tag)
+        assert width_attr, "README hero img reserves no width"
+        (file_w, file_h), _, _ = _png_info((ROOT / rel).read_bytes())
+        # The declared width is the displayed width of the 1390x320 hero;
+        # displayed height is not declared, so only the width ratio is
+        # pinned (display width must be under the natural width).
+        assert int(width_attr.group(1)) <= file_w, (
+            f"README hero reserves {width_attr.group(1)}px for a {file_w}px file"
+        )
+        assert file_w == 1390 and file_h == 320, f"{rel}: hero is {file_w}x{file_h}, not 1390x320"
+
     def test_brand_index_embeds_match_their_attributes(self) -> None:
         # brand/index.html is a self-contained preview: every image is a data
         # URI, so nothing on disk backs it. The embedded PNG/SVG must still
@@ -912,6 +1350,41 @@ class TestHtmlReferences:
                 )
             else:
                 raise AssertionError(f"img is neither an embedded PNG nor SVG: {tag[:120]}")
+        # Each embedded PNG is the shipped file's artwork: byte-equal for
+        # the editions rendered beside the page, except the one preview
+        # banner re-encoded at 1208x408, which must still be the banner
+        # master's pixels (same aspect family, same centre colour). The
+        # embedded SVGs are generator output (``translate(0 0) scale(...)``
+        # wrappers) rather than copies of the Inkscape files beside them,
+        # so size/colour checks above are their contract; byte identity
+        # would refuse every shipped embed.
+        on_disk_pngs = [path for root in (ASSETS, BRAND) for path in sorted(root.rglob("*.png"))]
+        on_disk_bytes = {path.read_bytes() for path in on_disk_pngs}
+        embedded_pngs = 0
+        for tag in tags:
+            match = re.search(r'src="data:image/png;base64,([^"]+)"', tag)
+            if not match:
+                continue
+            payload = base64.b64decode(match.group(1))
+            embedded_pngs += 1
+            if payload in on_disk_bytes:
+                continue
+            width, height, pixels, channels = _png_pixels(payload)
+            centre = _centre_mean(pixels, width, height, channels)
+            matched = False
+            for path in on_disk_pngs:
+                candidate = path.read_bytes()
+                (cand_w, cand_h), _, _ = _png_info(candidate)
+                if width * cand_h != height * cand_w:
+                    continue
+                cand_centre = _centre_of_png(candidate)
+                if all(abs(a - b) <= 2 for a, b in zip(centre, cand_centre, strict=True)):
+                    matched = True
+                    break
+            assert matched, f"brand/index.html PNG embed ({width}x{height}) matches no shipped PNG"
+        assert embedded_pngs >= 2, (
+            f"only {embedded_pngs} embedded PNGs; identity check went vacuous"
+        )
 
 
 class TestPromoVideo:
@@ -973,6 +1446,33 @@ class TestPromoVideo:
         # with untagged colour (primaries/range unknown) while rebrew.mp4
         # is pinned bt709/tv, so players guessed its colour conversion.
         self._assert_mp4_contract("espresso-cartoon.mp4")
+
+    def test_promo_mp4s_are_faststart(self) -> None:
+        # Both shipped videos are linked for direct playback (README links
+        # espresso-cartoon.mp4; promo/README.md plays rebrew.mp4), so the
+        # moov atom must precede mdat or a player cannot start until the
+        # whole file downloads. encode.sh pins +faststart for rebrew.mp4;
+        # the cartoon, retagged in place after the fact, shipped its moov
+        # at the end.
+        for name in ("rebrew.mp4", "espresso-cartoon.mp4"):
+            data = (PROMO / name).read_bytes()
+            moov = data.find(b"moov")
+            mdat = data.find(b"mdat")
+            assert moov != -1 and mdat != -1, f"{name}: missing moov/mdat atom"
+            assert moov < mdat, f"{name}: moov follows mdat; the file cannot stream"
+
+    def test_blend_sources_decompress_to_the_pinned_blender_version(self) -> None:
+        # The .blend files are the native sources every rendered promo PNG
+        # and mp4 derives from, but nothing opened them: a truncated or
+        # foreign file at a .blend path shipped undetected. Each shipped
+        # source is a zstd frame whose payload is a Blender file of the
+        # version promo/README.md pins (5.3.1).
+        blends = sorted(PROMO.glob("*.blend")) + sorted(BRAND.rglob("*.blend"))
+        assert blends, "no .blend sources found; the tree moved"
+        for path in blends:
+            raw = zstd.decompress(path.read_bytes())
+            assert raw.startswith(b"BLENDER"), f"{path}: decompresses to non-Blender bytes"
+            assert b"v0503" in raw[:20], f"{path}: not a Blender 5.3 file: {raw[:20]!r}"
 
     def test_espresso_wav_source_contract(self) -> None:
         # encode.sh mixes this file; a wrong-rate or stereo replacement would
