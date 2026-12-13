@@ -18,7 +18,9 @@ lazy from rebrew.binary.sections import (
     get_globals,
     has_back_jumps,
     sections_from_info,
-    trim_trailing_padding,
+)
+lazy from rebrew.binary.sections import (
+    trim_trailing_padding as trim_trailing_padding,
 )
 lazy from rebrew.catalog.loaders import load_ghidra_data_labels
 lazy from rebrew.catalog.models import GhidraDataLabel
@@ -327,18 +329,22 @@ def _build_cells(
     if unit_bytes <= 0 or columns <= 0:
         return cells
     col = 0
+    unit_m1 = unit_bytes - 1
+    cells_append = cells.append
     for seg_start, seg_end, state, seg_fns, seg_label, seg_parent in segments:
         remaining = seg_end - seg_start
         if remaining <= 0:
             continue
-        seg_cols = (remaining + unit_bytes - 1) // unit_bytes
+        cols_left = (remaining + unit_m1) // unit_bytes
         cur = seg_start
-        cols_left = seg_cols
 
         while cols_left > 0:
-            take_cols = min(cols_left, columns - col)
-            take_bytes = min(seg_end - cur, take_cols * unit_bytes)
-            span = (take_bytes + unit_bytes - 1) // unit_bytes
+            avail = columns - col
+            take_cols = min(avail, cols_left)
+            rem_bytes = seg_end - cur
+            max_bytes = take_cols * unit_bytes
+            take_bytes = min(max_bytes, rem_bytes)
+            span = (take_bytes + unit_m1) // unit_bytes
             cell_end = cur + take_bytes
             cell_dict: dict[str, Any] = {
                 "start": cur,
@@ -351,8 +357,10 @@ def _build_cells(
                 cell_dict["label"] = seg_label
             if seg_parent:
                 cell_dict["parent_function"] = seg_parent
-            cells.append(cell_dict)
-            col = (col + span) % columns
+            cells_append(cell_dict)
+            col += span
+            if col >= columns:
+                col %= columns
             cols_left -= span
             cur = cell_end
     return cells
@@ -599,13 +607,21 @@ def build_coverage_data(
             e_updated_at = e.updated_at
 
         reg = reg_get(va) if reg_get is not None else None
-        canonical_size = try_parse_int(reg.get("canonical_size", 0) if reg is not None else 0)
-        parsed_e_size = try_parse_int(e_size)
+        if reg is not None:
+            reg_field = reg.get
+            raw_cs = reg_field("canonical_size", 0)
+            canonical_size = raw_cs if type(raw_cs) is int else try_parse_int(raw_cs)
+        else:
+            reg_field = None
+            canonical_size = 0
+        parsed_e_size = e_size if type(e_size) is int else try_parse_int(e_size)
         if canonical_size is None or canonical_size <= 0:
             f_entry = funcs_by_va_get(va)
-            canonical_size = (
-                try_parse_int(f_entry["size"]) if f_entry is not None else parsed_e_size
-            )
+            if f_entry is not None:
+                raw_fs = f_entry["size"]
+                canonical_size = raw_fs if type(raw_fs) is int else try_parse_int(raw_fs)
+            else:
+                canonical_size = parsed_e_size
         elif (
             parsed_e_size is not None
             and e_status in matched_statuses
@@ -630,10 +646,12 @@ def build_coverage_data(
         ):
             backed_size, zero_fill = walk_extents[sec_name]
             if not zero_fill and file_off >= 0 and text_off < backed_size:
-                hash_size = min(canonical_size, backed_size - text_off)
+                rem_backed = backed_size - text_off
+                hash_size = min(rem_backed, canonical_size)
                 next_index = start_idx + 1
                 if next_index < n_starts:
-                    hash_size = min(hash_size, function_starts[next_index] - va)
+                    gap_to_next = function_starts[next_index] - va
+                    hash_size = min(hash_size, gap_to_next)
                 raw = bin_data[file_off : file_off + hash_size].rstrip(b"\x90\xcc")
                 if raw:
                     fn_hash = hashlib.sha256(raw).hexdigest()
@@ -652,17 +670,17 @@ def build_coverage_data(
             "textOffset": text_off,
             "sha256": fn_hash,
             "files": [x.filepath for x in elist],
-            "detected_by": reg.get("detected_by", []) if reg is not None else [],
-            "size_by_tool": reg.get("size_by_tool", {}) if reg is not None else {},
+            "detected_by": reg_field("detected_by", []) if reg_field is not None else [],
+            "size_by_tool": reg_field("size_by_tool", {}) if reg_field is not None else {},
             # The registry has one source (the inventory, list_name); the
             # document keeps the field, empty, for its readers.
             "ghidra_name": "",
-            "list_name": reg.get("list_name", "") if reg is not None else "",
-            "is_thunk": reg.get("is_thunk", False) if reg is not None else False,
-            "is_export": reg.get("is_export", False) if reg is not None else False,
+            "list_name": reg_field("list_name", "") if reg_field is not None else "",
+            "is_thunk": reg_field("is_thunk", False) if reg_field is not None else False,
+            "is_export": reg_field("is_export", False) if reg_field is not None else False,
             "blocker": e_blocker,
             "blockerDelta": e_blocker_delta,
-            "size_reason": reg.get("size_reason", "") if reg is not None else "",
+            "size_reason": reg_field("size_reason", "") if reg_field is not None else "",
             "updated_by": e_updated_by,
             "updated_at": e_updated_at,
         }
@@ -691,12 +709,15 @@ def build_coverage_data(
         # off` never advances the segment loop, spinning forever.
         # Store the converted int so a numeric string cannot pass the
         # guard into the cell arithmetic.
-        size = try_parse_int(gdata.get("size", 4)) or 0
+        raw_gsize = gdata.get("size", 4)
+        size = (raw_gsize if type(raw_gsize) is int else try_parse_int(raw_gsize)) or 0
         if size > 0:
             placed_globals.append((va, gdata, size))
     placed_globals.sort(key=lambda item: item[0])
     placed_global_vas = [item[0] for item in placed_globals]
 
+    bisect_left = bisect.bisect_left
+    bisect_right = bisect.bisect_right
     for sec_name, sec_data in sections.items():
         sec_va = sec_data["va"]
         # The walk bound, not the claimed size: sec_data["size"] keeps the claim.
@@ -720,8 +741,8 @@ def build_coverage_data(
                         "name": fname,
                     }
         else:
-            lo = bisect.bisect_left(placed_global_vas, sec_va)
-            hi = bisect.bisect_left(placed_global_vas, sec_va + sec_size)
+            lo = bisect_left(placed_global_vas, sec_va)
+            hi = bisect_left(placed_global_vas, sec_va + sec_size)
             for va, gdata, size in placed_globals[lo:hi]:
                 off = va - sec_va
                 items_by_off[off] = {
@@ -735,7 +756,9 @@ def build_coverage_data(
                 }  # Estimated from the declaration type (pointer-sized default)
 
         item_starts = sorted(items_by_off)
+        n_items = len(item_starts)
         segments: list[tuple[int, int, str, list[str], str | None, str | None]] = []
+        segments_append = segments.append
         off = 0
         idx = 0
 
@@ -763,6 +786,7 @@ def build_coverage_data(
                     boundary_starts.append(reg_off)
         boundary_starts.extend(va - sec_va for va in import_thunks if 0 <= va - sec_va < sec_size)
         boundary_starts = sorted(set(boundary_starts))
+        n_boundaries = len(boundary_starts)
 
         # Iteratively absorb jump tables and out-of-line code into parents. Each
         # round absorbs only bytes strictly between an end and the next start,
@@ -791,12 +815,14 @@ def build_coverage_data(
                     # absorption never crosses one.  bisect_left: an end
                     # touching the next start yields an empty gap rather than
                     # skipping it and re-absorbing that body later.
-                    bis_idx = bisect.bisect_left(boundary_starts, func_end_off)
-                    next_func_off = (
-                        boundary_starts[bis_idx] if bis_idx < len(boundary_starts) else sec_size
-                    )
+                    bis_idx = bisect_left(boundary_starts, func_end_off)
+                    next_func_off = boundary_starts[bis_idx] if bis_idx < n_boundaries else sec_size
 
-                    if _find_ghidra_data_label(sec_va + func_end_off, embedded_index) is not None:
+                    if (
+                        embedded_index is not None
+                        and _find_ghidra_data_label(sec_va + func_end_off, embedded_index)
+                        is not None
+                    ):
                         continue
                     gap_bytes = text_data[func_end_off:next_func_off]
                     if not gap_bytes:
@@ -810,7 +836,11 @@ def build_coverage_data(
                     if pad_len == 0:
                         continue
 
-                    dl_result = _find_ghidra_data_label(sec_va + func_end_off, label_index)
+                    dl_result = (
+                        _find_ghidra_data_label(sec_va + func_end_off, label_index)
+                        if label_index is not None
+                        else None
+                    )
                     is_switch_data = False
                     if dl_result is not None:
                         label_va, dl_info = dl_result
@@ -870,47 +900,69 @@ def build_coverage_data(
                 end_off = item_off + item_data["size"]
                 func_end_to_name[end_off] = item_data["name"]
 
+        is_text_with_data = sec_name == ".text" and text_data is not None
+        has_embedded_starts = bool(embedded_starts)
+        n_embedded_starts = len(embedded_starts)
+        has_thunks = bool(thunk_offsets)
+
         while off < sec_size:
-            while idx < len(item_starts) and item_starts[idx] < off:
+            while idx < n_items and item_starts[idx] < off:
                 idx += 1
 
-            if idx < len(item_starts) and item_starts[idx] == off:
+            if idx < n_items and item_starts[idx] == off:
                 item = items_by_off[off]
                 s = off
                 # Clamp to the next item's start: an overlapping (r2/rizin)
                 # size that reaches past the neighbor would otherwise swallow
                 # the neighbor's cell and miscredit its bytes.
-                next_start = item_starts[idx + 1] if idx + 1 < len(item_starts) else sec_size
-                end = min(sec_size, off + item["size"], next_start)
+                next_start = item_starts[idx + 1] if idx + 1 < n_items else sec_size
+                item_size = item["size"]
+                end = off + item_size
+                end = min(end, sec_size)
+                end = min(end, next_start)
                 state = item["status"].lower()
-                verified_end = min(end, s + item.get("verified_extent", item["size"]))
-                segments.append((s, verified_end, state, [item["name"]], None, None))
+                ver_ext = item.get("verified_extent", item_size)
+                verified_end = s + ver_ext
+                verified_end = min(verified_end, end)
+                segments_append((s, verified_end, state, [item["name"]], None, None))
                 if verified_end < end:
-                    segments.append((verified_end, end, "unknown", [item["name"]], None, None))
+                    segments_append((verified_end, end, "unknown", [item["name"]], None, None))
                 off = end
                 continue
 
-            next_off = item_starts[idx] if idx < len(item_starts) else sec_size
-            gap_end = min(sec_size, off + unit_bytes, next_off)
+            next_off = item_starts[idx] if idx < n_items else sec_size
+            gap_end = off + unit_bytes
+            gap_end = min(gap_end, sec_size)
+            gap_end = min(gap_end, next_off)
             # Classify gap: padding, ghidra label, thunk, jump table, or unclassified
             gap_state = "none"
             gap_label: str | None = None
             gap_parent: str | None = None
-            if sec_name == ".text" and text_data is not None:
-                next_label = bisect.bisect_right(embedded_starts, off)
-                if next_label < len(embedded_starts):
-                    gap_end = min(gap_end, embedded_starts[next_label])
-                embedded_label = _find_ghidra_data_label(sec_va + off, embedded_index)
+            if is_text_with_data and text_data is not None:
+                if has_embedded_starts:
+                    next_label = bisect_right(embedded_starts, off)
+                    if next_label < n_embedded_starts and embedded_starts[next_label] < gap_end:
+                        gap_end = embedded_starts[next_label]
+                cur_va = sec_va + off
+                embedded_label = (
+                    _find_ghidra_data_label(cur_va, embedded_index)
+                    if embedded_index is not None
+                    else None
+                )
                 gap_bytes = text_data[off:gap_end]
                 if embedded_label is not None:
                     label_va, label_info = embedded_label
                     gap_end = min(next_off, sec_size, label_va + label_info.size - sec_va)
                     gap_state = "data"
                     gap_label = label_info.label or None
-                elif gap_bytes and trim_trailing_padding(gap_bytes) == 0:
+                elif gap_bytes and not gap_bytes.rstrip(b"\x90\xcc"):
                     gap_state = "padding"
                 else:
-                    dl_result = _find_ghidra_data_label(sec_va + off, label_index)
+                    dl_result = (
+                        _find_ghidra_data_label(cur_va, label_index)
+                        if label_index is not None
+                        else None
+                    )
                     if dl_result is not None:
                         label_va, dl_info = dl_result
                         gap_state = dl_info.state
@@ -918,19 +970,21 @@ def build_coverage_data(
                         # Extend gap to cover full label region (merge into one segment)
                         label_end_off = (label_va + dl_info.size) - sec_va
                         gap_end = min(sec_size, label_end_off, next_off)
-                    elif (sec_va + off) in thunk_offsets:
+                    elif has_thunks and cur_va in thunk_offsets:
                         gap_state = "thunk"
-                        gap_label = thunk_offsets[sec_va + off] or None
+                        gap_label = thunk_offsets[cur_va] or None
                         # Extend to thunk's canonical size from registry.
                         raw_thunk = (
-                            registry[sec_va + off].get("canonical_size", 0)
-                            if registry and (sec_va + off) in registry
+                            registry[cur_va].get("canonical_size", 0)
+                            if registry and cur_va in registry
                             else 0
                         )
-                        thunk_size = try_parse_int(raw_thunk)
+                        thunk_size = (
+                            raw_thunk if type(raw_thunk) is int else try_parse_int(raw_thunk)
+                        )
                         if thunk_size is None or thunk_size <= 0:
                             thunk_size = 0
-                        if (sec_va + off) in import_thunks:
+                        if cur_va in import_thunks:
                             thunk_size = IMPORT_THUNK_SIZE
                         if thunk_size > 0:
                             gap_end = min(sec_size, off + thunk_size, next_off)
@@ -956,7 +1010,7 @@ def build_coverage_data(
                 prev = segments[-1]
                 segments[-1] = (prev[0], gap_end, gap_state, [], gap_label, gap_parent or prev[5])
             else:
-                segments.append((off, gap_end, gap_state, [], gap_label, gap_parent))
+                segments_append((off, gap_end, gap_state, [], gap_label, gap_parent))
             off = gap_end
 
         cells = _build_cells(segments, unit_bytes, columns)
@@ -977,7 +1031,7 @@ def build_coverage_data(
         sec_starts = [start for start, _ in sec_ranges]
         unplaced: list[int] = []
         for va in globals_dict:
-            idx = bisect.bisect_right(sec_starts, va) - 1
+            idx = bisect_right(sec_starts, va) - 1
             if idx < 0 or va >= sec_ranges[idx][1]:
                 unplaced.append(va)
         unplaced.sort()
@@ -995,18 +1049,19 @@ def build_coverage_data(
     thunk_bytes = 0
     data_bytes = 0
     func_cell_bytes = 0
-    text_sec = sections.get(".text", {})
-    for cell in text_sec.get("cells", []):
-        cell_state = cell.get("state")
-        cell_size = cell["end"] - cell["start"]
-        if cell_state == "padding":
-            padding_bytes += cell_size
-        elif cell_state == "data":
-            data_bytes += cell_size
-        elif cell_state == "thunk":
-            thunk_bytes += cell_size
-        elif cell_state != "none":
-            func_cell_bytes += cell_size
+    text_sec = sections.get(".text")
+    if text_sec is not None:
+        for cell in text_sec.get("cells", ()):
+            cell_state = cell["state"]
+            cell_size = cell["end"] - cell["start"]
+            if cell_state == "padding":
+                padding_bytes += cell_size
+            elif cell_state == "data":
+                data_bytes += cell_size
+            elif cell_state == "thunk":
+                thunk_bytes += cell_size
+            elif cell_state != "none":
+                func_cell_bytes += cell_size
 
     # Coverage = all accounted-for bytes (functions + padding + data + thunks)
     adjusted_covered = func_cell_bytes + padding_bytes + data_bytes + thunk_bytes

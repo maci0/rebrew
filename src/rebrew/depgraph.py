@@ -190,6 +190,162 @@ def _dot_label(label: str) -> str:
 
 
 _EXTERN_FUNC_CANDIDATE_RE = re.compile(r"\bextern\b[^;]*\(")
+_DEPGRAPH_QUERY: Any = None
+_TRIVIAL_TOP_LEVEL = frozenset(
+    {"comment", "type_definition", "struct_specifier", "enum_specifier", "union_specifier"}
+)
+
+
+def _depgraph_ts_query() -> Any:
+    """Return the cached tree-sitter query matching identifiers and declarations."""
+    global _DEPGRAPH_QUERY
+    if _DEPGRAPH_QUERY is None:
+        import tree_sitter_c
+        from tree_sitter import Language, Query
+
+        _DEPGRAPH_QUERY = Query(
+            Language(tree_sitter_c.language()), "(identifier) @id (declaration) @decl"
+        )
+    return _DEPGRAPH_QUERY
+
+
+def _fast_parse_externs_and_uses(
+    text: str,
+    cached_externs: list[str] | None,
+    cursor: Any,
+    strip_cc_fn: Any,
+    parse_c_source_fn: Any,
+    find_fn_name: Any,
+) -> tuple[list[str], list[str], dict[str, set[str]], set[str]] | None:
+    """Single-pass tree-sitter extraction of extern functions and per-function uses.
+
+    Returns ``(raw_names, externs, fn_uses_by_name, global_uses)`` when the file
+    is plain error-free C without ``#`` directives, ``asm``, or shadowed externs;
+    returns ``None`` to fall back to the full ``find_extern_function_names`` +
+    ``find_variable_roles`` path.
+    """
+    if '"C"' in text or "#" in text or "asm" in text:
+        return None
+    cleaned = strip_cc_fn(text)
+    if cached_externs is None and "extern" not in cleaned:
+        return [], [], {}, set()
+    try:
+        tree, src_bytes = parse_c_source_fn(cleaned)
+    except ImportError:
+        return [], [], {}, set()
+    root = tree.root_node
+    if root.has_error:
+        return None
+
+    raw_names: list[str] = []
+    fn_defs: list[tuple[str, Any, Any]] = []
+    global_inits: list[Any] = []
+    need_externs = cached_externs is None
+    trivial = _TRIVIAL_TOP_LEVEL
+
+    for child in root.named_children:
+        ctype = child.type
+        if ctype == "declaration":
+            has_extern = False
+            saw_fn = False
+            for sub in child.named_children:
+                stype = sub.type
+                if (
+                    stype == "storage_class_specifier"
+                    and sub.end_byte - sub.start_byte == 6
+                    and src_bytes[sub.start_byte : sub.end_byte] == b"extern"
+                ):
+                    has_extern = True
+                elif stype == "function_declarator":
+                    if need_externs and has_extern and not saw_fn:
+                        decl_id = sub.child_by_field_name("declarator")
+                        if decl_id is not None and decl_id.type == "identifier":
+                            raw_names.append(
+                                src_bytes[decl_id.start_byte : decl_id.end_byte].decode(
+                                    "utf-8", errors="surrogateescape"
+                                )
+                            )
+                        else:
+                            fn_n = find_fn_name(sub, src_bytes)
+                            if fn_n:
+                                raw_names.append(fn_n)
+                        saw_fn = True
+                elif stype == "init_declarator":
+                    if has_extern:
+                        return None
+                    val = sub.child_by_field_name("value")
+                    if val is not None:
+                        global_inits.append(val)
+                elif has_extern and stype in ("pointer_declarator", "parenthesized_declarator"):
+                    return None
+        elif ctype == "function_definition":
+            body = child.child_by_field_name("body")
+            if body is None:
+                return None
+            if need_externs and b"extern" in src_bytes[body.start_byte : body.end_byte]:
+                return None
+            decl = child.child_by_field_name("declarator")
+            if decl is None:
+                return None
+            if decl.type == "function_declarator":
+                decl_id = decl.child_by_field_name("declarator")
+                if decl_id is not None and decl_id.type == "identifier":
+                    fn_name: str | None = src_bytes[decl_id.start_byte : decl_id.end_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    )
+                else:
+                    fn_name = find_fn_name(decl, src_bytes)
+            else:
+                fn_name = find_fn_name(decl, src_bytes)
+            if fn_name:
+                fn_defs.append((fn_name, decl, body))
+        elif ctype not in trivial:
+            return None
+
+    externs = (
+        [n for n in raw_names if n not in _NOISE_CALLEES]
+        if need_externs
+        else (cached_externs or [])
+    )
+    if not externs:
+        return raw_names, externs, {}, set()
+
+    bytes_to_name = {n.encode("utf-8"): n for n in externs}
+    b2n_get = bytes_to_name.get
+    captures = cursor.captures
+    global_uses: set[str] = set()
+    for init_node in global_inits:
+        for id_node in captures(init_node).get("id", ()):
+            hit = b2n_get(src_bytes[id_node.start_byte : id_node.end_byte])
+            if hit is not None:
+                global_uses.add(hit)
+
+    fn_uses_by_name: dict[str, set[str]] = {}
+    for fn_name, decl, body in fn_defs:
+        params = decl.child_by_field_name("parameters")
+        if params is not None:
+            for id_node in captures(params).get("id", ()):
+                if src_bytes[id_node.start_byte : id_node.end_byte] in bytes_to_name:
+                    return None
+        caps = captures(body)
+        if "decl" in caps:
+            for local_decl in caps["decl"]:
+                for id_node in captures(local_decl).get("id", ()):
+                    if src_bytes[id_node.start_byte : id_node.end_byte] in bytes_to_name:
+                        return None
+        used: set[str] = set()
+        used_add = used.add
+        for id_node in caps.get("id", ()):
+            hit = b2n_get(src_bytes[id_node.start_byte : id_node.end_byte])
+            if hit is not None:
+                used_add(hit)
+        prev = fn_uses_by_name.get(fn_name)
+        if prev is None:
+            fn_uses_by_name[fn_name] = used
+        else:
+            prev.update(used)
+
+    return raw_names, externs, fn_uses_by_name, global_uses
 
 
 def binary_call_edges(info: Any, ranges: list[tuple[int, int, str]]) -> list[tuple[str, str]]:
@@ -282,7 +438,13 @@ def build_graph(
     import os
     import unicodedata
 
-    from rebrew.c_syntax.parser import find_extern_function_names, find_variable_roles
+    from rebrew.c_syntax.parser import (
+        find_extern_function_names,
+        find_function_name_in_node,
+        find_variable_roles,
+        parse_c_source,
+        strip_cc,
+    )
     from rebrew.metadata.bindings import (
         DATA_KINDS,
         iter_source_bindings,
@@ -527,14 +689,22 @@ def build_graph(
     else:
         _add_unindexed(sources)
 
+    ts_cursor: Any = None
+    if parse_indices:
+        try:
+            from tree_sitter import QueryCursor
+
+            ts_cursor = QueryCursor(_depgraph_ts_query())
+        except ImportError:
+            ts_cursor = None
+
     def _parse_one(
         rec_idx: int,
     ) -> tuple[
         int,
         bool,
         list[str],
-        dict[str, int],
-        dict[int, set[str]],
+        dict[str, set[str]],
         set[str],
     ]:
         cfile, _rel_name, _fn_annos, cached_externs, stamp = file_records[rec_idx]
@@ -542,39 +712,55 @@ def build_graph(
             text = read_source_text(cfile)[0]
         except OSError as exc:
             log.warning("skipping unreadable source %s: %s", cfile, exc)
-            return rec_idx, False, [], {}, {}, set()
+            return rec_idx, False, [], {}, set()
+        if cached_externs is None and (
+            "extern" not in text
+            or "(" not in text
+            or ('"C"' not in text and _EXTERN_FUNC_CANDIDATE_RE.search(text) is None)
+        ):
+            if extern_cache is not None and stamp is not None:
+                extern_cache_remember(extern_cache, cfile, stamp, [])
+            return rec_idx, True, [], {}, set()
+        if ts_cursor is not None:
+            fast = _fast_parse_externs_and_uses(
+                text,
+                cached_externs,
+                ts_cursor,
+                strip_cc,
+                parse_c_source,
+                find_function_name_in_node,
+            )
+            if fast is not None:
+                raw_names, externs, fn_uses_by_name, global_uses = fast
+                if cached_externs is None and extern_cache is not None and stamp is not None:
+                    extern_cache_remember(extern_cache, cfile, stamp, raw_names)
+                return rec_idx, True, externs, fn_uses_by_name, global_uses
         if cached_externs is None:
-            if (
-                "extern" not in text
-                or "(" not in text
-                or ('"C"' not in text and _EXTERN_FUNC_CANDIDATE_RE.search(text) is None)
-            ):
-                raw_names: list[str] = []
-            else:
-                raw_names = find_extern_function_names(text)
+            raw_names = find_extern_function_names(text)
             if extern_cache is not None and stamp is not None:
                 extern_cache_remember(extern_cache, cfile, stamp, raw_names)
             externs = [n for n in raw_names if n not in _NOISE_CALLEES]
         else:
             externs = cached_externs
-        lines_by_name: dict[str, int] = {}
-        function_uses: dict[int, set[str]] = {}
-        global_uses: set[str] = set()
+        fn_uses_by_name = {}
+        global_uses = set()
         if externs:
+            lines_by_name: dict[str, int] = {}
+            function_uses: dict[int, set[str]] = {}
             find_variable_roles(
                 text,
                 function_uses=function_uses,
                 global_uses=global_uses,
                 function_lines=lines_by_name,
             )
-        return rec_idx, True, externs, lines_by_name, function_uses, global_uses
+            for fn_name, line in lines_by_name.items():
+                fn_uses_by_name[fn_name] = function_uses.get(line, set())
+        return rec_idx, True, externs, fn_uses_by_name, global_uses
 
-    parsed_by_idx: dict[
-        int, tuple[bool, list[str], dict[str, int], dict[int, set[str]], set[str]]
-    ] = {}
+    parsed_by_idx: dict[int, tuple[bool, list[str], dict[str, set[str]], set[str]]] = {}
     for rec_idx in parse_indices:
-        _, ok, externs, lines_by_name, function_uses, global_uses = _parse_one(rec_idx)
-        parsed_by_idx[rec_idx] = (ok, externs, lines_by_name, function_uses, global_uses)
+        _, ok, externs, fn_uses_by_name, global_uses = _parse_one(rec_idx)
+        parsed_by_idx[rec_idx] = (ok, externs, fn_uses_by_name, global_uses)
 
     if extern_cache is not None:
         flush_extern_cache(extern_cache)
@@ -582,13 +768,12 @@ def build_graph(
     for rec_idx, (cfile, rel_name, fn_annos, _cached_externs, _stamp) in enumerate(file_records):
         parsed = parsed_by_idx.get(rec_idx)
         if parsed is not None:
-            ok, externs, lines_by_name, function_uses, global_uses = parsed
+            ok, externs, fn_uses_by_name, global_uses = parsed
             if not ok:
                 continue
         else:
             externs = []
-            lines_by_name = {}
-            function_uses = {}
+            fn_uses_by_name = {}
             global_uses = set()
 
         stem = cfile.stem
@@ -607,9 +792,8 @@ def build_graph(
             if not externs:
                 callees: list[str] = []
             else:
-                line = lines_by_name.get(name)
-                if line is not None:
-                    fn_uses = function_uses.get(line)
+                fn_uses = fn_uses_by_name.get(name)
+                if fn_uses is not None:
                     if fn_uses:
                         callees = [n for n in externs if n in global_uses or n in fn_uses]
                     else:
@@ -699,9 +883,12 @@ def build_graph(
                 }
                 _register_spellings(name_lookup, label, key)
 
+    name_lookup_get = name_lookup.get
+    edges_append = edges.append
     for caller_key, callees in file_callers:
         for callee in callees:
-            callee_key = name_lookup.get(fold_ident(callee), callee)
+            folded = callee.lower() if callee.isascii() else fold_ident(callee)
+            callee_key = name_lookup_get(folded, callee)
             if callee_key not in nodes:
                 nodes[callee_key] = {
                     "status": "UNKNOWN",
@@ -711,7 +898,7 @@ def build_graph(
                     "symbol": callee,
                 }
             if caller_key != callee_key:  # no self-edges
-                edges.append((caller_key, callee_key))
+                edges_append((caller_key, callee_key))
 
     va_lookup = {va: name for name, info in nodes.items() if (va := info["va"]) is not None}
 

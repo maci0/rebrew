@@ -97,6 +97,28 @@ class TodoItem:
     impact_bytes: int = 0
     affected_functions: int = 0
 
+    def __copy__(self) -> TodoItem:
+        """Fast shallow copy bypassing ``__reduce_ex__`` + ``setattr``."""
+        cls = type(self)
+        obj = cls.__new__(cls)
+        obj.category = self.category
+        obj.roi_score = self.roi_score
+        obj.va = self.va
+        obj.name = self.name
+        obj.size = self.size
+        obj.filename = self.filename
+        obj.description = self.description
+        obj.command = self.command
+        obj.byte_delta = self.byte_delta
+        obj.difficulty = self.difficulty
+        obj.status = self.status
+        obj.match_percent = self.match_percent
+        obj.mutations = self.mutations
+        obj.blocker = self.blocker
+        obj.impact_bytes = self.impact_bytes
+        obj.affected_functions = self.affected_functions
+        return obj
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON output."""
         # A hand-edited cache can pass match_percent=nan/inf through
@@ -304,6 +326,17 @@ def comparable_roi(score: Any) -> float:
         return 0.0
 
 
+_DEFINITION_CATS = frozenset(
+    {CAT_COMPILE_ERROR, CAT_IMPROVE_MATCH, CAT_FIX_DELTA, CAT_RUN_PROVER, CAT_NAKED}
+)
+_TIER_BY_CAT = {
+    CAT_SETUP: 0,
+    CAT_EXACT_ONLY: 2,
+    CAT_POSTLINK: 2,
+    CAT_DOCUMENTED: 3,
+}
+
+
 def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> float:
     """Estimate effort for breaking ties between equally sized work scopes.
 
@@ -312,34 +345,37 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
     Therefore, rewrite tasks (low match) win effort ties over near-match tasks,
     unless the near-match task has a small, actionable byte delta.
     """
-    if match_pct is None or isinstance(match_pct, bool):
-        match_pct = 0.0
     # Clamp to 0-100: above 100 (corrupt row) makes the base score negative,
     # ranking it easier than a fresh function. Non-finite reads as 0.0
     # (max/min with NaN is order-dependent). Compare before isfinite so a
     # huge int clamps instead of overflowing.
     if type(match_pct) is float:
-        if not math.isfinite(match_pct) or match_pct <= 0:
-            match_pct = 0.0
-        elif match_pct >= 100:
-            match_pct = 100.0
+        if not math.isfinite(match_pct) or match_pct <= 0.0:
+            mp = 0.0
+        elif match_pct >= 100.0:
+            mp = 100.0
+        else:
+            mp = match_pct
+    elif match_pct is None or type(match_pct) is bool:
+        mp = 0.0
     elif type(match_pct) is int:
-        match_pct = 0.0 if match_pct <= 0 else 100.0 if match_pct >= 100 else float(match_pct)
-    elif isinstance(match_pct, float) and not math.isfinite(match_pct):
-        match_pct = 0.0
+        mp = 0.0 if match_pct <= 0 else 100.0 if match_pct >= 100 else float(match_pct)
+    elif isinstance(match_pct, bool) or (
+        isinstance(match_pct, float) and not math.isfinite(match_pct)
+    ):
+        mp = 0.0
     else:
         try:
             if match_pct <= 0:
-                match_pct = 0.0
+                mp = 0.0
             elif match_pct >= 100:
-                match_pct = 100.0
+                mp = 100.0
             else:
-                match_pct = float(match_pct)
+                mp = float(match_pct)
         except OverflowError, TypeError:
-            match_pct = 0.0
+            mp = 0.0
 
-    base_score = 65.0 - (match_pct * 0.4)
-
+    base_score = 65.0 - (mp * 0.4)
     modifier = 0.0
 
     # A negative delta is corrupt input (byte deltas are magnitudes), not a
@@ -351,6 +387,10 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
             modifier += 25.0
         elif delta <= 20:
             modifier += 15.0
+        elif mp >= 90.0:
+            modifier -= 15.0
+    elif mp >= 90.0:
+        modifier -= 15.0
 
     # Size bands need a known non-negative extent. A negative or non-int
     # size (hand-edited metadata, ``True`` as int) used to hit ``size < 50``
@@ -369,21 +409,24 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
         elif size > 500:
             modifier -= 5.0
 
-    if match_pct >= 90.0 and (delta is None or type(delta) is not int or delta < 0 or delta > 20):
-        modifier -= 15.0
-
     final_score = base_score + modifier
-    return min(89.0, max(1.0, final_score))
+    if final_score > 89.0:
+        return 89.0
+    if final_score < 1.0:
+        return 1.0
+    return final_score
 
 
 def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
     """Rank unfinished scope first and collapse shared translation-unit errors."""
     from rebrew.utils import merged_span_bytes
 
-    audits = {CAT_EXACT_ONLY, CAT_POSTLINK}
-    definitions = {CAT_COMPILE_ERROR, CAT_IMPROVE_MATCH, CAT_FIX_DELTA, CAT_RUN_PROVER, CAT_NAKED}
+    data_cats = DATA_CATEGORIES
+    definitions = _DEFINITION_CATS
     files: dict[str, list[TodoItem]] = {}
     errors: dict[str, list[TodoItem]] = {}
+    files_get = files.get
+    errors_get = errors.get
     for item in items:
         # Same corrupt-size rule as calculate_roi: bool True is an int
         # subclass (max(0, True) == True → impact 1), and a float size
@@ -391,12 +434,23 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
         # non-negative int extent counts.
         size = item.size
         item.impact_bytes = size if type(size) is int and size > 0 else 0
-        is_code = item_domain(item) == "code"
-        item.affected_functions = int(item.category != CAT_SETUP and is_code)
-        if item.filename and is_code and item.category in definitions:
-            files.setdefault(item.filename, []).append(item)
-            if item.category == CAT_COMPILE_ERROR:
-                errors.setdefault(item.filename, []).append(item)
+        cat = item.category
+        is_code = cat not in data_cats
+        item.affected_functions = 1 if (is_code and cat != CAT_SETUP) else 0
+        if is_code and cat in definitions:
+            fn = item.filename
+            if fn:
+                bucket = files_get(fn)
+                if bucket is None:
+                    files[fn] = [item]
+                else:
+                    bucket.append(item)
+                if cat == CAT_COMPILE_ERROR:
+                    ebucket = errors_get(fn)
+                    if ebucket is None:
+                        errors[fn] = [item]
+                    else:
+                        ebucket.append(item)
     suppressed: set[int] = set()
     for filename, failures in errors.items():
         affected = files[filename]
@@ -408,18 +462,24 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
                 if type(item.size) is int and item.size > 0
             ]
         )
-        first.affected_functions = len(affected)
-        if len(affected) > 1:
-            first.description += f" — {len(affected)} unfinished functions in {filename}"
+        n_affected = len(affected)
+        first.affected_functions = n_affected
+        if n_affected > 1:
+            first.description += f" — {n_affected} unfinished functions in {filename}"
         suppressed.update(id(item) for item in failures if item is not first)
 
-    def order(item: TodoItem) -> tuple[int, int, float, int]:
-        cat = item.category
-        tier = 0 if cat == CAT_SETUP else 3 if cat == CAT_DOCUMENTED else 2 if cat in audits else 1
-        # comparable_roi: NaN/-inf/huge must not make -roi_score order-dependent.
-        return tier, -item.impact_bytes, -comparable_roi(item.roi_score), item.va
+    isfinite = math.isfinite
+    tier_get = _TIER_BY_CAT.get
 
-    return sorted((item for item in items if id(item) not in suppressed), key=order)
+    def order(item: TodoItem) -> tuple[int, int, float, int]:
+        roi = item.roi_score
+        # comparable_roi: NaN/-inf/huge must not make -roi_score order-dependent.
+        r = roi if (type(roi) is float and isfinite(roi)) else comparable_roi(roi)
+        return tier_get(item.category, 1), -item.impact_bytes, -r, item.va
+
+    kept = [item for item in items if id(item) not in suppressed] if suppressed else list(items)
+    kept.sort(key=order)
+    return kept
 
 
 # ---------------------------------------------------------------------------

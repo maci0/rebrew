@@ -249,10 +249,24 @@ def build_function_registry(
     has_exports = bool(exports)
     has_bogus = bool(r2_bogus)
     for func in funcs:
-        parsed = _inventory_row_fields(func)
-        if parsed is None:
-            raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
-        va, list_size, name_str = parsed
+        raw_va = func["va"]
+        raw_size = func["size"]
+        raw_name = func["name"]
+        if (
+            type(raw_va) is int
+            and raw_va >= 0
+            and type(raw_size) is int
+            and raw_size >= 0
+            and type(raw_name) is str
+        ):
+            va = raw_va
+            list_size = raw_size
+            name_str = raw_name
+        else:
+            parsed = _inventory_row_fields(func)
+            if parsed is None:
+                raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
+            va, list_size, name_str = parsed
         if has_iat and va in iat_vas:
             continue
         if name_str.startswith("case."):
@@ -294,6 +308,11 @@ def count_inventory(registry: dict[int, RegistryEntry]) -> tuple[int, int]:
 
     Shared by the catalog CLI and ``rebrew verify`` so both print the same counts.
     """
-    listed = sum(1 for entry in registry.values() if "list" in entry["detected_by"])
-    thunks = sum(1 for entry in registry.values() if entry["is_thunk"])
+    listed = 0
+    thunks = 0
+    for entry in registry.values():
+        if "list" in entry["detected_by"]:
+            listed += 1
+        if entry["is_thunk"]:
+            thunks += 1
     return listed, thunks
