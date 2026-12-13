@@ -115,7 +115,12 @@ Operators control these trust boundaries.
   mtime, a 24-hour age threshold (`STALE_TEMP_DIR_AGE_S` in
   `src/rebrew/compiler/temp_dirs.py`), and a clock-step tolerance of half the
   threshold (floored at 1 hour, capped at 12, so 36 hours at the default,
-  commit cb56c9ec3); a future newest mtime is never swept.
+  commit cb56c9ec3); since commit 0ef3c75f1, stamps past
+  `now` plus that tolerance are ignored as corrupt evidence
+  (`_newest_mtime(..., not_after=now + _CLOCK_STEP_TOLERANCE_S)`
+  in `src/rebrew/compiler/temp_dirs.py`), so one far-future stamp
+  cannot pin an abandoned sandbox forever, while a tree whose
+  every stamp is implausible reads as unknown age and is kept.
 - **Headless X displays.** Rebrew starts Xvfb with a private
   MIT-MAGIC-COOKIE-1 file (0600, owned by this user) and scrubs
   secret-bearing variables (names ending `_API_KEY`/`_SECRET`/`_TOKEN`, plus
@@ -280,7 +285,9 @@ channel) by hand; the attestation identifies what CI built. See the
   target), a directory, device or fifo, or a file over 8 MiB
   (`_MAX_RESPONSE_BYTES`) (`src/rebrew/buildsys/cmake_tc.py`
   `_response_source` / `_rewrite_response_files`, called from `_docker_run`
-  and `_unshare_run`). The bound is the project root, not the build
+  and `_unshare_run`); its host-path rewrite case-folds the extension when
+  recognizing globbed spellings (`_is_globbed_host_path`, commit f72c6514b),
+  so an uppercase `.OBJ`/`.C` glob cannot escape the rewrite. The bound is the project root, not the build
   directory, so any regular file in the tree can be read and rewritten into
   staging.
 - No claim that the warm-sessions control socket is authenticated.
@@ -565,7 +572,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   parse raises `MetadataStorageError` instead of serving the stale parse,
   and a copy whose stored text no longer parses is dropped and re-parsed.
 - **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` also fails instead of warn-and-drop.
-- **Config load fails fast on malformed values (c4c08d250).** `parse_defines`/`parse_str_list`/`parse_str_dict`/`parse_source_ext`/`as_str`/`safe_int`/`_bounded_int`/`parse_optional_int` (`src/rebrew/config/schema.py`) raise `ConfigError` on a present-but-malformed value instead of warning and falling back to a default or dropping the entry. Absent keys keep their defaults; an over-ceiling bounded int still clamps with a warning. `rebrew cfg effective` likewise reports a relative `XDG_CACHE_HOME`/`LOCALAPPDATA` (`check_env_cache_home`), a non-local `DISPLAY` (`check_env_display_name`), and a `REBREW_TOOLCHAINS_DIR` naming no directory (`check_env_toolchains_dir`) in `src/rebrew/config/env.py`; runtime cache/toolchain resolution is unchanged.
+- **Config load fails fast on malformed values (c4c08d250).** `parse_defines`/`parse_str_list`/`parse_str_dict`/`parse_source_ext`/`as_str`/`safe_int`/`_bounded_int`/`parse_optional_int` (`src/rebrew/config/schema.py`) raise `ConfigError` on a present-but-malformed value instead of warning and falling back to a default or dropping the entry. Absent keys keep their defaults; an over-ceiling bounded int still clamps with a warning. `rebrew cfg effective` likewise reports a relative `XDG_CACHE_HOME`/`LOCALAPPDATA` (`check_env_cache_home`), a non-local `DISPLAY` (`check_env_display_name`), and a `REBREW_TOOLCHAINS_DIR` naming no directory (`check_env_toolchains_dir`) in `src/rebrew/config/env.py`; runtime `xdg_cache_home` resolution is unchanged, but since commit
+  82af7695f `toolchains_repo` (`src/rebrew/compiler/toolchain_paths.py`) also
+  raises `ConfigError` on a relative `REBREW_TOOLCHAINS_DIR` at use time and
+  a relative `KUNA_SPECS` is dropped with a one-time warning
+  (`_kuna_specs_override` in `src/rebrew/decompiler.py`), so a relative
+  override no longer resolves Dockerfiles or kuna specs against the cwd.
 - **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads. The metadata writer refuses a negative (or bool) `blocker_delta` instead of persisting a `-5B diff` quick-win (commit 993cdc58a, `src/rebrew/metadata/functions.py`).
 - **SQLite schema type guards.** The SQLite metadata schema carries
   `typeof(path) = 'text'` (plus embedded-NUL and backslash refusals) and
@@ -1140,7 +1152,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   non-zero ids; `telemetry.py`), the span id is server-minted — no source,
   token or body crosses. Outbound recompile/ops-staging GETs and supervised
   children propagate the open span's `traceparent` the same way (commit
-  d423e330d); the Ghidra MCP endpoint receives none. Dashboard `/api/health` also degrades (HTTP 503, body retained) while telemetry is currently losing spans (`telemetry.export_losing()` in `src/rebrew/telemetry.py`, commit 704b14ba2): spans dropped/failed since the collector last accepted a batch degrade the probe, lifetime totals alone do not.
+  d423e330d); the Ghidra MCP endpoint receives none. Dashboard `/api/health` also degrades (HTTP 503, body retained) while telemetry is currently losing spans (`telemetry.export_losing()` in `src/rebrew/telemetry.py`, commit 704b14ba2): spans dropped/failed since the collector last accepted a batch degrade the probe, lifetime totals alone do not; a loss is logged
+  once per loss episode, not once per exporter lifetime, and a recovery
+  logs the reconnect (commit 64e45ff5c, `_mark_losing`/`_mark_recovered`
+  in `src/rebrew/telemetry.py`, `_losing_since` in `src/rebrew/cli.py`).
 - **Backup carry for the include-closure sidecar.** Metadata bundles carry
   `.rebrew/include-closures.json`, validated by its self-check
   (`stamp\nchecksum\nbody`) at `_validate_extra` and restored `0600`
@@ -1157,7 +1172,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `.rebrew/prune-snapshots/<store path>.before-prune` via
   `preserve_prune_snapshot` (commit 5ae761532) and ride bundles like SQLite
   `.before-prune` snapshots, so a prune mistake is restorable as under
-  `orphans prune`. `--collect-pairs` corpora (.rebrew/*.jsonl) ride beside a nested `metadata_dir` as well as at the root (commit 88463a289, `extra_durable_sources` in `src/rebrew/metadata/sqlite.py`), and a backup/restore listing error propagates instead of reading as empty (commits d5570de25/f1f90c28b). An absolute `--output` outside the tree remains the
+  `orphans prune`; a retried prune against an unchanged store converges
+  (`preserve_sqlite_before_prune` snapshots aside before comparing, commit
+  53c832026), and the SQLite `.before-restore` sidecar is fsynced (file,
+  then parent directory) before the live database is displaced (commit
+  8480f9be5, `restore_metadata_database` in
+  `src/rebrew/metadata/sqlite.py`). `--collect-pairs` corpora (.rebrew/*.jsonl) ride beside a nested `metadata_dir` as well as at the root (commit 88463a289, `extra_durable_sources` in `src/rebrew/metadata/sqlite.py`), and a backup/restore listing error propagates instead of reading as empty (commits d5570de25/f1f90c28b). An absolute `--output` outside the tree remains the
   operator's separate copy — but its naming record
   (`.rebrew/coverage-exports.json`) now rides in every bundle, so the
   uncarried warning survives restore (commit 12cb2b233,
@@ -1438,5 +1458,27 @@ These are checked behaviors, not guarantees beyond their stated scope.
   head bytes (commit 0758098f2, src/rebrew/library/match.py).
   A broken racy-stat clock now fails closed on the fast-dispatch
   CMake path (commit 3c0c6a041, _cmake_stat_tuple in
-  src/rebrew/app/main.py), and failed extern parses warn instead
-  of vanishing at DEBUG (src/rebrew/data/annotate.py).
+  src/rebrew/app/main.py), and failed extern parses warn at
+  WARNING instead of vanishing at DEBUG (src/rebrew/data/annotate.py).
+- **Post-sync hardening (2026-12-13, commits since 1161968d1).**
+  Stale-scratch sweep ignores implausibly-future mtimes as corrupt
+  evidence instead of letting one far-future stamp pin a sandbox
+  forever (commit 0ef3c75f1, `_newest_mtime` in
+  `src/rebrew/compiler/temp_dirs.py`). A relative
+  `REBREW_TOOLCHAINS_DIR` raises `ConfigError` at use time and a
+  relative `KUNA_SPECS` is dropped with a one-time warning
+  (commit 82af7695f). Telemetry export loss logs once per loss
+  episode, not once per exporter lifetime, and recovers loudly
+  (commit 64e45ff5c). A supervised ops call with no caller deadline
+  is bounded at 3720 s (commit 01e2623e8, `CHILD_CALL_CEILING_SECONDS`
+  in `src/rebrew/ops/supervise.py`). Dash-led source names are
+  refused at the rewrite gate and `./`-prefixed at self-invocation
+  (commit f55c6c9dc). Globbed CMake host paths case-fold the
+  extension (commit f72c6514b). The SQLite `.before-restore`
+  sidecar is fsynced before the live database is displaced
+  (commit 8480f9be5), repeated prune snapshots converge
+  (commit 53c832026), trimmed-side benchmark verdicts read
+  inconclusive (commit 6714b1c95, `compare_verdict` in
+  `tools/bench_hotpaths.py`), and the shipped-asset gate plus
+  `promo/encode.sh` refuse decoder-skipped shapes (commit
+  8062ab6a8).
