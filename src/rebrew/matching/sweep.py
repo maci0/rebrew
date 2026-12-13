@@ -418,7 +418,21 @@ def _run_flag_sweep_for(
     )
 
 
-def _build_candidate(p: BuildParams, cl_cmd: str, inc_dir: str, profile: str, **kwargs: Any) -> Any:
+def _build_candidate(
+    p: BuildParams,
+    cl_cmd: str,
+    inc_dir: str,
+    profile: str,
+    *,
+    clock: Callable[[], float] | None = None,
+    **kwargs: Any,
+) -> Any:
+    # An injected clock means replay: raise the per-compile bound (both the
+    # raw ``timeout`` and the docker-path ``timeout_override``) so a slow
+    # replay machine cannot flip this compile's verdict by timing it out,
+    # exactly as the flag-sweep combos and the GA candidates already do.
+    # *clock* is consumed here, never forwarded to the compile seam.
+    replay = clock is not None
     return compile_seam.build_candidate_obj_only(
         p.seed_src,
         cl_cmd,
@@ -427,11 +441,11 @@ def _build_candidate(p: BuildParams, cl_cmd: str, inc_dir: str, profile: str, **
         p.symbol,
         env=p.msvc_env,
         cache=p.cc,
-        timeout=MAX_COMPILE_TIMEOUT if kwargs.get("clock") is not None else p.cfg.compile_timeout,
+        timeout=MAX_COMPILE_TIMEOUT if replay else p.cfg.compile_timeout,
         extra_include_dirs=[str(p.seed_c.parent.resolve())],
         profile=profile,
         cfg=p.cfg,
-        timeout_override=MAX_COMPILE_TIMEOUT if kwargs.get("clock") is not None else None,
+        timeout_override=MAX_COMPILE_TIMEOUT if replay else None,
         **kwargs,
     )
 
@@ -495,6 +509,7 @@ def run_single_flag_sweep(
         p.inc,
         getattr(p.cfg, "compiler_profile", ""),
         posix_style=getattr(p.cfg, "posix_style", False),
+        clock=clock,
     )
     if res.ok and res.obj_bytes:
         obj_bytes = res.obj_bytes
@@ -777,12 +792,21 @@ def sweep_candidate_count(
 
 
 def run_single_toolchain_sweep(
-    p: BuildParams, json_output: bool, only: str = "", exclude: str = ""
+    p: BuildParams,
+    json_output: bool,
+    only: str = "",
+    exclude: str = "",
+    *,
+    clock: Callable[[], float] | None = None,
 ) -> None:
     """Compile the seed with each registered MSVC profile and report the best.
 
     A profile the remote compile service has not installed is left out and
     named in the report's ``not_installed``.
+
+    *clock* signals replay to :func:`_build_candidate` (the default is the
+    real monotonic clock): an injected virtual clock raises the per-compile
+    bound so a slow replay machine scores the same profiles as the run did.
     """
     toolchains, not_installed = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
@@ -805,7 +829,7 @@ def run_single_toolchain_sweep(
     )
     results: list[tuple[float, bool, int, int, str]] = []
     for profile, cl_cmd, inc_dir in toolchains:
-        res = _build_candidate(p, cl_cmd, inc_dir, profile)
+        res = _build_candidate(p, cl_cmd, inc_dir, profile, clock=clock)
         if not (res.ok and res.obj_bytes):
             results.append((float("inf"), False, 0, 0, profile))
             continue

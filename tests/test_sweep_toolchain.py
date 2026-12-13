@@ -143,6 +143,48 @@ def test_toolchain_sweep_orders_best_first(monkeypatch, capsys) -> None:
     assert out["results"][1]["toolchain"] == "bad"
 
 
+def test_toolchain_sweep_replay_raises_compile_bound(monkeypatch, capsys) -> None:
+    """An injected *clock* raises each profile compile's bound (replay).
+
+    Without it, a slow replay machine times a profile compile out under
+    ``cfg.compile_timeout`` and scores that profile inf where the original
+    run scored it; production (no clock) keeps the configured bound.
+    """
+    from rebrew.config.constants import MAX_COMPILE_TIMEOUT
+
+    monkeypatch.setattr(
+        "rebrew.matching.sweep._vendored_msvc_toolchains",
+        lambda cfg, cl, inc, *a, **k: [("good", "wine good", "/good")],
+    )
+    monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda cfg: {"_f": 0x1000})
+    seen: list[dict] = []
+
+    def _fake_build(src, cl_cmd, inc_dir, cflags, symbol, **kw):
+        seen.append(kw)
+        return _FakeRes(b"\x55\x8b\xec\x5d\xc3")
+
+    monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
+    monkeypatch.setattr(
+        "rebrew.matching.sweep.score_candidate",
+        lambda t, obj, rel, **kw: SimpleNamespace(total=0.0),
+    )
+    monkeypatch.setattr(
+        "rebrew.matching.sweep.smart_reloc_compare",
+        lambda obj, tgt, rel, name_to_va=None, section_va=None, iat_region=None, **kw: (
+            True,
+            len(obj),
+            len(tgt),
+            [],
+            [],
+        ),
+    )
+
+    run_single_toolchain_sweep(_make_params(), json_output=True, clock=lambda: 1000.0)
+    assert seen and seen[0]["timeout"] == MAX_COMPILE_TIMEOUT
+    assert seen[0]["timeout_override"] == MAX_COMPILE_TIMEOUT
+    assert "clock" not in seen[0]
+
+
 def test_toolchain_flag_sweep_reports_per_toolchain(monkeypatch, capsys) -> None:
     """`match toolchains --flags` combines both dimensions: each
     toolchain gets its own flag sweep and the best flags are reported."""

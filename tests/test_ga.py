@@ -1903,6 +1903,50 @@ class TestFlagSweepIncludeDirs:
         assert seen["deadline"] == 1120.0
         assert seen["clock"] is clock
 
+    def test_single_sweep_replay_raises_similarity_compile_bound(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The similarity compile after the sweep honors the replay bound.
+
+        ``run_single_flag_sweep`` raises the per-compile timeout for its
+        sweep combos when a *clock* is injected, but the follow-up
+        ``_build_candidate`` similarity compile used to drop the clock: on
+        the docker path it then ran under ``cfg.compile_timeout``, so a slow
+        replay machine timed it out and reported no structural similarity
+        where the original run reported one.  Production (no clock) keeps
+        the configured bound.
+        """
+        from rebrew.config.constants import MAX_COMPILE_TIMEOUT
+        from rebrew.matching.sweep import run_single_flag_sweep
+
+        seen: dict = {}
+
+        def _fake_build(*a: Any, **k: Any) -> Any:
+            seen.update(k)
+            return SimpleNamespace(ok=True, obj_bytes=b"\xc3", reloc_offsets=None)
+
+        monkeypatch.setattr("rebrew.matching.sweep.flag_sweep", lambda *a, **k: [(0.0, "/O2")])
+        monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
+        p = SimpleNamespace(
+            seed_src="int f(void){return 0;}",
+            target_bytes=b"\xc3",
+            va_int=0x401000,
+            cl="cl",
+            inc="",
+            cflags="/O2",
+            symbol="_f",
+            seed_c=tmp_path / "src" / "fn.c",
+            msvc_env={},
+            cc=None,
+            cfg=SimpleNamespace(compile_timeout=60),
+        )
+
+        run_single_flag_sweep(p, "quick", 1, False, clock=lambda: 1000.0)
+
+        assert seen["timeout"] == MAX_COMPILE_TIMEOUT
+        assert seen["timeout_override"] == MAX_COMPILE_TIMEOUT
+        assert "clock" not in seen
+
     def test_single_sweep_without_a_budget_passes_no_deadline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
