@@ -61,7 +61,9 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
     for source in sources:
         result = run_process_group(
             [
+                # -P: the project cwd must not shadow the installed package.
                 sys.executable,
+                "-P",
                 "-m",
                 "rebrew.app.main",
                 "test",

@@ -50,6 +50,7 @@ class TestCheckpoint:
     ) -> None:
         def measure(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
             assert "--all-targets" in command and "--no-promote" in command
+            assert command[1:3] == ["-P", "-m"]  # project cwd cannot shadow the package
             assert kwargs["cwd"] == checkpoint_project
             reports = {
                 "a": {

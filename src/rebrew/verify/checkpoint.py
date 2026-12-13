@@ -62,7 +62,16 @@ def _child_failure_detail(stderr: str) -> str:
 def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
     main = directory.relative_to(root) / METADATA_FILENAME
     dropins = main.with_suffix(".d")
-    listing = git_text(root, "ls-tree", "-rz", revision, "--", main.as_posix(), dropins.as_posix())
+    listing = git_text(
+        root,
+        "ls-tree",
+        "-rz",
+        "--end-of-options",
+        revision,
+        "--",
+        main.as_posix(),
+        dropins.as_posix(),
+    )
     rows: Rows = {}
     for entry in listing.split("\0"):
         if not entry:
@@ -76,7 +85,7 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
             raise ValueError(f"{path}: expected a regular metadata file at {revision}")
         # git_text decodes utf-8 (not utf-8-sig), so a committed BOM survives
         # as U+FEFF and tomllib rejects it; the file readers strip it.
-        blob_text = git_text(root, "cat-file", "blob", sha).lstrip("\ufeff")
+        blob_text = git_text(root, "cat-file", "blob", "--end-of-options", sha).lstrip("\ufeff")
         try:
             try:
                 raw_doc = rtoml.loads(blob_text)
@@ -121,8 +130,11 @@ _VERIFY_TIMEOUT_SECONDS = 3600
 
 def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
     """Run the child verify; a timeout is a named refusal, not an empty verdict."""
+    # -P keeps the project cwd off sys.path so a rebrew/ tree inside the
+    # project cannot shadow the installed rebrew.app.main (code exec).
     command = [
         sys.executable,
+        "-P",
         "-m",
         "rebrew.app.main",
         "verify",

@@ -165,7 +165,9 @@ def _build_view(
 def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str, Any]]]:
     run = run_process_group(
         [
+            # -P: the project cwd must not shadow the installed package.
             sys.executable,
+            "-P",
             "-m",
             "rebrew.app.main",
             "test",
