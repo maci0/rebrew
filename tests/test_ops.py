@@ -11096,6 +11096,9 @@ def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
         assert _post("wrong") == 429
         # Correct token is also refused while throttled (no compare oracle).
         assert _post("token") == 429
+        snapshot, _buckets, _per_op = server.metrics_snapshot()
+        assert snapshot["auth_failures"] == _AUTH_FAIL_BURST
+        assert snapshot["auth_throttled"] == 2
     finally:
         server.shutdown()
         serve.join(timeout=WAIT_SECONDS)

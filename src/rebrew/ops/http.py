@@ -285,6 +285,13 @@ class OpsServer(ThreadingHTTPServer):
             # ``record_request``; like the dashboard's ``timeouts`` they count
             # as neither client nor server error, because the peer stopped.
             self._timeouts = 0
+            # Auth failures (401) and throttled refusals (429) from
+            # ``_require_bearer``.  Without these an operator pivots from a
+            # ``client_error`` spike to logs that cannot say whether it is
+            # token guessing or ordinary caller mistakes; the health/metrics
+            # surface must name the attack-shaped signal directly.
+            self._auth_failures = 0
+            self._auth_throttled_total = 0
             self.concurrency = concurrency
             # Per-op breakdown, bounded by the op set: one entry per known op
             # plus "/unknown" for paths outside it.  Without it a metric anomaly
@@ -667,6 +674,8 @@ class OpsServer(ThreadingHTTPServer):
             return count >= _AUTH_FAIL_BURST
 
     def _record_auth_failure(self, peer: str) -> None:
+        with self._metrics_lock:
+            self._auth_failures = getattr(self, "_auth_failures", 0) + 1
         now = ops_binding("time", time).monotonic()
         with self._auth_fail_lock:
             entry = self._auth_fails.get(peer)
@@ -763,6 +772,8 @@ class OpsServer(ThreadingHTTPServer):
                 "slow_requests": self._slow_requests,
                 "unhandled_errors": self._unhandled_errors,
                 "timeouts": self._timeouts,
+                "auth_failures": getattr(self, "_auth_failures", 0),
+                "auth_throttled": getattr(self, "_auth_throttled_total", 0),
                 "uptime_seconds": uptime,
                 "latency_exemplar": self._slowest_exemplar,
             }
@@ -1280,6 +1291,8 @@ class OpsHandler(BaseHTTPRequestHandler):
 
         peer = str(self.client_address[0])
         if server._auth_throttled(peer):
+            with server._metrics_lock:
+                server._auth_throttled_total = getattr(server, "_auth_throttled_total", 0) + 1
             ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
             return _reject_unauth(
                 AUTH_THROTTLED,
@@ -1716,6 +1729,8 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "slow_requests": snapshot.get("slow_requests", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
                     "timeouts": snapshot.get("timeouts", 0),
+                    "auth_failures": snapshot.get("auth_failures", 0),
+                    "auth_throttled": snapshot.get("auth_throttled", 0),
                     "trace_spans_queued": _export_stats["queued"],
                     "trace_spans_dropped": _export_stats["dropped"],
                     "trace_spans_failed": _export_stats["failed"],
@@ -1812,6 +1827,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_timeouts_total Handler faults that timed out before a response was written.",
                 "# TYPE rebrew_ops_timeouts_total counter",
                 f"rebrew_ops_timeouts_total {snapshot.get('timeouts', 0)}",
+                "# HELP rebrew_ops_auth_failures_total Requests refused 401 for a missing/wrong bearer token.",
+                "# TYPE rebrew_ops_auth_failures_total counter",
+                f"rebrew_ops_auth_failures_total {snapshot.get('auth_failures', 0)}",
+                "# HELP rebrew_ops_auth_throttled_total Requests refused 429 after the peer exhausted its auth-failure burst.",
+                "# TYPE rebrew_ops_auth_throttled_total counter",
+                f"rebrew_ops_auth_throttled_total {snapshot.get('auth_throttled', 0)}",
                 "# HELP rebrew_ops_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
                 "# TYPE rebrew_ops_trace_spans_dropped_total counter",
                 f"rebrew_ops_trace_spans_dropped_total {_export_stats['dropped']}",

@@ -1126,6 +1126,13 @@ def serve_command(
                 left,
                 SERVE_DRAIN_SECONDS,
             )
+        _stats = telemetry.export_stats()
+        if _stats["dropped"] or _stats["failed"]:
+            logger.warning(
+                "ops serve stopped with %d trace span(s) dropped and %d failed to export",
+                _stats["dropped"],
+                _stats["failed"],
+            )
         call_scans.clear()
         restore_log()
         stop_telemetry()
