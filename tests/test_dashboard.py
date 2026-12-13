@@ -1042,6 +1042,21 @@ class TestReload:
     def test_lazy_chunk_warms_on_first_intent(self) -> None:
         _run_script("dashboard_lazy_warm.mjs", core_only=True)
 
+    def test_status_reference_repaints_when_chunk_arrives(self, tmp_path: Path) -> None:
+        """A chunk landing via a tab switch must paint the status meanings.
+
+        The disclosure toggle repaints on open, but a reference already
+        open when the chunk arrives (the tab-switch path) kept its
+        Loading… row forever.
+        """
+        views = tmp_path / "views.js"
+        views.write_text(VIEWS_JS_WIRE, encoding="utf-8")
+        _run_script(
+            "dashboard_status_reference_arrival.mjs",
+            core_only=True,
+            args=(str(views),),
+        )
+
     def test_lazy_chunk_sees_core_globals_across_the_import_boundary(self, tmp_path: Path) -> None:
         """Classic core const/let must be on globalThis for the module chunk.
 
@@ -3261,7 +3276,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11655), ("br", 10339), ("gzip", None)],
+        [("zstd", 11656), ("br", 10356), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(

@@ -33,6 +33,15 @@ function loadStatusReference() {
   if (!statusReferenceByStatus || globalThis.STATUS_REFERENCE) return;
   renderStatusReference(statusReferenceByStatus);
 }
+// Paint on arrival: the core shows a Loading… row from the last summary
+// until this chunk lands, and the usual arrival is a tab switch or warm
+// import, not the disclosure toggle (which repaints when it opens). Without
+// this, an already-open reference keeps its Loading… row forever. The
+// statuses live on globalThis (see the core's Object.assign): this chunk
+// can evaluate before the core's ``let`` binding exists.
+if (globalThis.statusReferenceByStatus) {
+  renderStatusReference(globalThis.statusReferenceByStatus);
+}
 // The legend's open-contents rules ride this chunk with the meanings they
 // style: the shell keeps only the closed disclosure's chrome above the
 // fold. Importing this chunk is the intent that opens the disclosure or a
