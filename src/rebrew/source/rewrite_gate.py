@@ -14,6 +14,7 @@ lazy from typing import Any
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
 lazy from rebrew.utils import (
+    argv_operand,
     file_bytes_equal,
     run_process_group,
     sha256_file,
@@ -67,7 +68,7 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                 "-m",
                 "rebrew.app.main",
                 "test",
-                str(source),
+                argv_operand(source),
                 "--no-promote",
                 "--source-targets",
                 "--object-evidence",

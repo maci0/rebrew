@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from rebrew.app.main import app
 from rebrew.config import ProjectConfig
+from rebrew.utils import argv_operand
 
 _BEFORE = "int choose(int x) {\n    if (x) return 1;\n    return 0;\n}\n"
 _AFTER = _BEFORE.replace("if (x) return 1;", "if (x) { return 1; }")
@@ -180,7 +181,10 @@ class TestReviewFixes:
         }
         payload = _json.dumps({"targets": {"good": {"results": [row]}, "empty": {"results": []}}})
 
-        def fake_run(*args: Any, **kwargs: Any) -> Any:
+        seen: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: Any) -> Any:
+            seen.append(argv)
             return subprocess.CompletedProcess([], 0, payload, "")
 
         with (
@@ -188,6 +192,9 @@ class TestReviewFixes:
             pytest.raises(ValueError, match="invalid or incomplete"),
         ):
             rewrite_gate._measure(tmp_path, [source])
+        # A dash-led source name must reach the child as a file operand,
+        # not as a rebrew test option (argument injection).
+        assert seen and seen[0][seen[0].index("test") + 1] == argv_operand(source)
 
     def test_static_data_is_outside_the_import_scope(self, tmp_path: Path) -> None:
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, target_name="main", module="MAIN")

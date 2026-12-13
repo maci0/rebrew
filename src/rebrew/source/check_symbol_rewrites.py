@@ -38,6 +38,7 @@ lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
+    argv_operand,
     console,
     git_text,
     read_source_text,
@@ -175,7 +176,7 @@ def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str,
             cfg.target_name,
             "--no-promote",
             "--json",
-            str(path),
+            argv_operand(path),
         ],
         cwd=cfg.root,
         timeout=600,
