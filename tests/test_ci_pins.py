@@ -4681,6 +4681,14 @@ class TestCiPins:
         for var in ("rust_ver", "cargo_ver", "rustup_ver", "maturin_ver"):
             assert var + "=$$(("[:-1] in build, var
             assert "|| echo n/a" in build, var
+            # `rustup --version` prints a second `info:` line, so an
+            # uncapped capture spills it onto its own buildinfo line:
+            # the shipped manifest is `key=value` per line (verify-dist
+            # and build-repro parse it that way), and a bare spill line
+            # belongs to no key. Capture the first line only, with the
+            # `n/a` fallback kept for a missing or empty probe.
+            assert "| head -n 1" in build, var
+            assert f'[ -n "$${var}" ] || {var}=n/a' in build, var
         for key in (
             'echo "rustc=$$rust_ver"',
             'echo "rust-version=$(RUST_VERSION)"',

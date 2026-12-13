@@ -2442,10 +2442,10 @@ build: warn-uv-version
 	uv_ver=$$(uv --version); \
 	py_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" --version); \
 	zlib_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" -c 'import zlib; print(zlib.ZLIB_VERSION)'); \
-	rust_ver=$$(rustc --version 2>/dev/null || echo n/a); \
-	cargo_ver=$$(cargo --version 2>/dev/null || echo n/a); \
-	rustup_ver=$$(rustup --version 2>/dev/null || echo n/a); \
-	maturin_ver=$$(maturin --version 2>/dev/null || echo n/a); \
+	rust_ver=$$(rustc --version 2>/dev/null | head -n 1 || echo n/a); [ -n "$$rust_ver" ] || rust_ver=n/a; \
+	cargo_ver=$$(cargo --version 2>/dev/null | head -n 1 || echo n/a); [ -n "$$cargo_ver" ] || cargo_ver=n/a; \
+	rustup_ver=$$(rustup --version 2>/dev/null | head -n 1 || echo n/a); [ -n "$$rustup_ver" ] || rustup_ver=n/a; \
+	maturin_ver=$$(maturin --version 2>/dev/null | head -n 1 || echo n/a); [ -n "$$maturin_ver" ] || maturin_ver=n/a; \
 	{ \
 	  echo "name=rebrew"; \
 	  echo "version=$$ver"; \
