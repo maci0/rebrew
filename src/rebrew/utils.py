@@ -2042,6 +2042,10 @@ def join_under(root: str, text: str) -> str:
 
 _LINK_OUT_RE = re.compile(r"/out:[^ ]+", re.IGNORECASE)
 _LINK_PDB_RE = re.compile(r"/pdb:[^ ]+", re.IGNORECASE)
+#: cmd.exe command separators/redirects that split a bare pasted argument
+#: even without spaces.  ``%`` is deliberately absent: quoting does not stop
+#: ``%VAR%`` expansion, and a lone ``%`` (no closing partner) is literal.
+_CMD_METACHAR_RE = re.compile(r"[&|^<>]")
 
 
 def link_command_template(command_text: str) -> str:
@@ -4427,10 +4431,45 @@ def shell_quote(text: str) -> str:
     before either a quote or the closing delimiter.  A newline cannot
     occupy one pasted line, so it stays verbatim (``list2cmdline`` leaves
     it unquoted too).
+
+    ``list2cmdline`` alone is argv quoting, not cmd.exe quoting: it leaves
+    ``& | < > ^`` bare, and cmd splits on them even with no spaces
+    (``rebrew intake a&b`` runs ``b`` as a second command).  A value
+    carrying a cmd metacharacter is force-quoted with the same MSVC
+    escaping ``list2cmdline`` applies once quoting is needed (backslash
+    runs double before a quote or the closing delimiter); ``%`` is left
+    alone, since cmd expands ``%VAR%`` even inside double quotes and no
+    quoting helps there.
     """
     if os.name == "nt":
-        return subprocess.list2cmdline([text]) if "\n" not in text and "\r" not in text else text
+        if "\n" in text or "\r" in text:
+            return text
+        quoted = subprocess.list2cmdline([text])
+        if quoted == text and _CMD_METACHAR_RE.search(text):
+            quoted = _windows_force_quote(text)
+        return quoted
     return shlex.quote(text)
+
+
+def _windows_force_quote(text: str) -> str:
+    """*text* double-quoted with MSVC escaping (see :func:`shell_quote`)."""
+    out = ['"']
+    backslashes = 0
+    for ch in text:
+        if ch == "\\":
+            backslashes += 1
+            continue
+        if backslashes:
+            out.append("\\" * (backslashes * 2))
+            backslashes = 0
+        if ch == '"':
+            out.append('\\"')
+        else:
+            out.append(ch)
+    if backslashes:
+        out.append("\\" * (backslashes * 2))
+    out.append('"')
+    return "".join(out)
 
 
 def shell_join(argv: list[str]) -> str:

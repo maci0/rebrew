@@ -22,7 +22,7 @@ from rebrew.config import (
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import process_env_snapshot, resolved_path, try_parse_int
+lazy from rebrew.utils import process_env_snapshot, resolved_path, shell_quote, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -990,12 +990,12 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
 def _windows_quote(path: Path) -> str:
     """Path spelled for cmd/PowerShell: MS C runtime quoting when it needs it.
 
-    A bare double-quote wrap breaks on an embedded ``"`` and on a trailing
-    backslash (the backslash escapes the closing quote under
-    ``CommandLineToArgvW``); :func:`subprocess.list2cmdline` is that rule —
-    the same one ``rebrew.utils.shell_quote`` uses for Windows hints.
+    Delegates to :func:`rebrew.utils.shell_quote` so a path carrying a cmd
+    metacharacter (``&``, ``|``) is quoted for the pasted line, not only
+    for argv parsing.  Only called on the Windows branch of
+    :func:`_mkdir_fix` / :func:`_touch_fix`.
     """
-    return subprocess.list2cmdline([str(path)])
+    return shell_quote(str(path))
 
 
 def _mkdir_fix(directory: Path, *, prefix: str = "Create the directory: ") -> str:

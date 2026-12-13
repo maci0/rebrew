@@ -601,6 +601,13 @@ def test_shell_quote_matches_host_shell(monkeypatch: pytest.MonkeyPatch) -> None
     assert shell_quote('a"b') == r"a\"b"
     assert shell_quote("C:\\dir with space\\") == r'"C:\dir with space\\"'
     assert shell_quote("") == '""'
+    # cmd splits a bare pasted argument on & | < > ^ even with no spaces
+    # (``list2cmdline`` is argv quoting, not cmd quoting), so a hint naming
+    # ``a&b`` would run ``b`` as a second command; force-quote those.
+    assert shell_quote("a&b") == '"a&b"'
+    assert shell_quote("a|b") == '"a|b"'
+    assert shell_quote("a^b") == '"a^b"'
+    assert shell_quote("x|y\\") == r'"x|y\\"'
     monkeypatch.setattr("rebrew.utils.os.name", "posix")
     assert shell_quote("a b") == "'a b'"
     assert shell_quote("plain") == "plain"
