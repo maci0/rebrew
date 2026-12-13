@@ -314,7 +314,7 @@ def _request_context() -> tuple[str, str]:
     return request_id, line or "-"
 
 
-def _warn_request(message: str, *args: Any) -> None:
+def _warn_request(message: str, *args: Any, exc_info: Any = None) -> None:
     """Warn with the request in flight named first, like the error lines are.
 
     A route's own warning (a byte count past the section size) explains a
@@ -327,7 +327,7 @@ def _warn_request(message: str, *args: Any) -> None:
     # Concatenate first so the format string stays a lazy template (a
     # ``+`` in the call trips G003); the id cannot be a caller placeholder.
     template = "%s trace_id=%s " + message
-    log.warning(template, _request_context()[0], _trace_id(), *args)
+    log.warning(template, _request_context()[0], _trace_id(), *args, exc_info=exc_info)
 
 
 #: Both log streams (access lines on ``console``, errors on ``log``) start with
@@ -1232,7 +1232,12 @@ class Dashboard:
                     # No representation: the caller must not answer 304 for a
                     # read that would now 500. Log so the unreadable source is
                     # debuggable; a silent False hides why revalidation broke.
-                    log.warning(
+                    # Via _warn_request, not a plain warning: off the server
+                    # the formatter still prefixes the stamped id, but the
+                    # dashboard's own logger uses the plain EscapingFormatter,
+                    # so the id must ride in the message like every sibling
+                    # warning or the line pivots to no request.
+                    _warn_request(
                         "dashboard revalidation read failed for %s: %s", path, exc, exc_info=True
                     )
                     return False

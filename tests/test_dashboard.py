@@ -4210,6 +4210,42 @@ class TestHostValidation:
         finally:
             dashboard._load = original  # type: ignore[method-assign]
 
+    def test_revalidation_failure_warning_carries_request_and_trace(
+        self, dashboard: Dashboard, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The revalidation warning pivots to its request, like sibling warnings.
+
+        A plain ``log.warning`` here carried no ids: the dashboard logger's
+        own formatter is not the correlated one, so the line joined no
+        access line or span. Via ``_warn_request`` it names both, and keeps
+        the traceback (``exc_info``) the plain call already carried.
+        """
+        from rebrew.coverage.dashboard import _stamp_request
+
+        def _boom(_source: object) -> dict[str, object]:
+            raise OSError("coverage source unreadable")
+
+        original = dashboard._load
+        dashboard._load = _boom  # type: ignore[method-assign]
+        _stamp_request("r4242", "GET /api/targets")
+        try:
+            with caplog.at_level(logging.WARNING, logger="rebrew.coverage.dashboard"):
+                assert dashboard.has_representation("/api/targets", {}) is False
+        finally:
+            dashboard._load = original  # type: ignore[method-assign]
+            _stamp_request("-", "")
+        assert len(caplog.records) == 1
+        record = caplog.records[0]
+        assert record.levelno == logging.WARNING
+        message = record.getMessage()
+        assert message.startswith("r4242 trace_id=")
+        assert (
+            "dashboard revalidation read failed for /api/targets: coverage source unreadable"
+            in message
+        )
+        assert record.exc_info is not None
+        assert record.exc_info[0] is OSError
+
     def test_handler_etag_read_before_query(self, dashboard: Dashboard) -> None:
         """Coverage rebuilt mid-query must not tag the old body with the new ETag."""
         import os
