@@ -101,7 +101,7 @@ def run_catalog(
     identified_pct = floor_pct(covered, text_size)
 
     if summary:
-        from rebrew.status import collect_status
+        from rebrew.status.collect import collect_status
 
         # Progress is `rebrew status`'s: one computation, library code excluded.
         progress = collect_status(cfg)
@@ -119,7 +119,7 @@ def run_catalog(
             # Same figure and words as `rebrew status`. Identified counts every
             # annotated function, stubs included; the code account is matched
             # functions, identified libraries, and alignment padding.
-            from rebrew.status import CODE_ACCOUNT_CAPTION, code_account_headline
+            from rebrew.status.collect import CODE_ACCOUNT_CAPTION, code_account_headline
 
             accounted = progress.accounted_text_bytes
             console.print(

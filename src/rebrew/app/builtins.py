@@ -127,7 +127,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         ),
         CliComponent(
             name="import-related",
-            module="rebrew.cross_import",
+            module="rebrew.cross_import.cli",
             help="Import matched functions from another target (same code, different VAs).",
             panel="",
         ),
@@ -984,13 +984,13 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     ),
     CliComponent(
         name="status",
-        module="rebrew.status",
+        module="rebrew.status.cli",
         help="At-a-glance reversing progress overview.",
         panel=Panel.ANALYSIS,
     ),
     CliComponent(
         name="todo",
-        module="rebrew.todo",
+        module="rebrew.todo.cli",
         help="Prioritized actions by overall impact, then estimated effort.",
         panel=Panel.ANALYSIS,
     ),

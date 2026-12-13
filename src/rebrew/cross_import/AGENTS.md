@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `angr_analysis`
 
 ## Contracts
 
-- `__init__.py` owns the CLI (`app`/`main_entry()`); `matching.py` and `importer.py` never import it.
+- `cli.py` owns the CLI (`app`/`main_entry()`); `__init__.py` holds the library wrappers only, and `matching.py`/`importer.py` never import `cli` or the package.

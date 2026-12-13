@@ -8,4 +8,4 @@ Externals (the only allowed imports from other Rebrew packages): `angr_analysis`
 
 ## Contracts
 
-- `__init__.py` owns the CLI; `models.py`, `collectors.py`, and `render.py` never import it or CLI command modules.
+- `cli.py` owns the CLI; `__init__.py` holds library re-exports plus the `collect_all`/`render_matched_headline` seam. `models.py`, `collectors.py`, and `render.py` never import `cli` or CLI command modules.

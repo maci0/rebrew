@@ -87,10 +87,12 @@ def _collect_library_candidates(*args: Any) -> list[TodoItem]:
 
 
 def _collect_data_drift(*args: Any) -> list[TodoItem]:
+    from rebrew.status.collect import postlink_copied_ranges, span_is_copied
+
     return collect_data_drift(
         *args,
-        copied_ranges_fn=status_cmd.postlink_copied_ranges,
-        span_is_copied_fn=status_cmd.span_is_copied,
+        copied_ranges_fn=postlink_copied_ranges,
+        span_is_copied_fn=span_is_copied,
     )
 
 
@@ -2171,19 +2173,19 @@ class TestTodoCli:
     ) -> object:
         from typer.testing import CliRunner
 
-        from rebrew.todo import app
+        from rebrew.todo.cli import app
 
         cfg = _make_cfg(tmp_path)
-        monkeypatch.setattr("rebrew.todo.require_config", lambda **kw: cfg)
+        monkeypatch.setattr("rebrew.todo.cli.require_config", lambda **kw: cfg)
         if load_raises is not None:
 
             def _boom(*_a: object, **_k: object) -> object:
                 raise load_raises
 
-            monkeypatch.setattr("rebrew.todo.load_data", _boom)
+            monkeypatch.setattr("rebrew.todo.cli.load_data", _boom)
         else:
             monkeypatch.setattr(
-                "rebrew.todo.load_data",
+                "rebrew.todo.cli.load_data",
                 lambda cfg, **_kw: (ghidra_funcs or [], existing or {}, covered_vas or {}),
             )
         return CliRunner().invoke(app, args or [])
@@ -2284,10 +2286,10 @@ class TestTodoCli:
     ) -> None:
         from typer.testing import CliRunner
 
-        from rebrew.todo import app
+        from rebrew.todo.cli import app
 
         monkeypatch.setattr(
-            "rebrew.todo.require_config",
+            "rebrew.todo.cli.require_config",
             lambda **_kwargs: pytest.fail("field validation must precede project loading"),
         )
         result = CliRunner().invoke(app, ["--json", "--fields", "va,not_a_field"])
@@ -2307,7 +2309,7 @@ class TestTodoCli:
             run_one("alpha")
             return True
 
-        monkeypatch.setattr("rebrew.todo.all_targets_run", sweep)
+        monkeypatch.setattr("rebrew.todo.cli.all_targets_run", sweep)
         result = self._invoke(
             tmp_path,
             monkeypatch,
@@ -2564,10 +2566,10 @@ class TestTodoCli:
         STUB stays in STUB; ``documented`` names that subset, not a seventh bucket.
         """
 
-        import rebrew.status
+        import rebrew.todo.cli as todo_cli
 
         monkeypatch.setattr(
-            rebrew.status,
+            todo_cli,
             "load_verify_statuses",
             lambda _cfg, raw=None: {0x2000: "NEAR_MATCHING"},
         )
@@ -2933,9 +2935,9 @@ class TestDataDrift:
                 }
             ],
         )
-        monkeypatch.setattr("rebrew.status.postlink_copied_ranges", lambda _cfg: [(0x1000, 0x1004)])
+        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(0x1000, 0x1004)])
         assert _collect_data_drift(cfg) == []
-        monkeypatch.setattr("rebrew.status.postlink_copied_ranges", lambda _cfg: [])
+        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [])
         assert _collect_data_drift(cfg)[0].size == 4
 
     def test_drift_symbol_surfaces(self, tmp_path: Path) -> None:

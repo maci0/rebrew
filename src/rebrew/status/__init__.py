@@ -34,8 +34,6 @@ lazy from rebrew.cli import (
 lazy from rebrew.config import ProjectConfig as ProjectConfig
 lazy from rebrew.formats.binary_model import BinaryInfo as BinaryInfo
 lazy from rebrew.source.discovery import iter_sources as iter_sources
-lazy from rebrew.status.cli import app as app
-lazy from rebrew.status.cli import main as main
 lazy from rebrew.status.collect import CODE_ACCOUNT_CAPTION as CODE_ACCOUNT_CAPTION
 lazy from rebrew.status.collect import SourceData as SourceData
 lazy from rebrew.status.collect import StatusReport as StatusReport
@@ -74,7 +72,6 @@ __all__ = [
     "TargetOption",
     "VerifyInfo",
     "all_targets_run",
-    "app",
     "attach_file_similarity",
     "classify_text_gaps",
     "classify_unattributed_ranges",
@@ -96,7 +93,6 @@ __all__ = [
     "load_verify_details",
     "load_verify_info",
     "load_verify_statuses",
-    "main",
     "main_entry",
     "native_tail_span",
     "option_default",
@@ -110,10 +106,6 @@ __all__ = [
 
 def main_entry() -> None:
     """Run the Typer CLI application."""
-    from rebrew.cli import run_standalone
+    from rebrew.status.cli import main_entry as _cli_main_entry
 
-    run_standalone(main)
-
-
-if __name__ == "__main__":
-    main_entry()
+    _cli_main_entry()

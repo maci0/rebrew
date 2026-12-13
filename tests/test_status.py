@@ -1629,7 +1629,8 @@ class TestStatusCli:
 
         from typer.testing import CliRunner
 
-        from rebrew.status import StatusReport, app
+        from rebrew.status import StatusReport
+        from rebrew.status.cli import app
 
         cfg = SimpleNamespace(
             root=tmp_path,
@@ -1641,9 +1642,9 @@ class TestStatusCli:
             module="SERVER",
             source_ext=".c",
         )
-        monkeypatch.setattr("rebrew.status.require_config", lambda **kw: cfg)
+        monkeypatch.setattr("rebrew.status.cli.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
-            "rebrew.status.collect_status",
+            "rebrew.status.cli.collect_status",
             lambda cfg: StatusReport(target="SERVER", binary="fake.dll", arch="x86"),
         )
         result = CliRunner().invoke(app, ["--json"])

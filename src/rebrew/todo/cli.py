@@ -7,8 +7,39 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import AllTargetsOption, TargetOption
-from rebrew.todo.render import CATEGORY_COLORS
+from rebrew.cli import (
+    AllTargetsOption,
+    TargetOption,
+    all_targets_run,
+    console,
+    error_exit,
+    json_print,
+    option_default,
+    require_config,
+    require_non_negative,
+    select_output_fields,
+)
+from rebrew.naming import external_vas, inside_annotated_vas, load_data, scope_to_target
+from rebrew.status.collect import (
+    collect_status,
+    effective_status,
+    load_cache_raw,
+    load_verify_statuses,
+)
+
+# ``collect_all`` and ``render_matched_headline`` stay on the package seam:
+# the package injects status/library collaborators, and tests patch
+# ``rebrew.todo.collect_all`` / ``rebrew.todo.load_data`` through this module.
+from rebrew.todo import collect_all, render_matched_headline
+from rebrew.todo.models import (
+    CAT_DOCUMENTED,
+    NON_TARGET_MARKERS,
+    TODO_FIELDS,
+    coverage_counts,
+    coverage_json_payload,
+)
+from rebrew.todo.render import CATEGORY_COLORS, render_stats_header, render_todo_panel
+from rebrew.utils import floor_pct
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -66,26 +97,24 @@ def main(
     all_targets: bool = AllTargetsOption,
 ) -> None:
     """Show prioritized actions ranked by affected extent, then estimated effort."""
-    import rebrew.todo as _pkg
-
-    category = _pkg.option_default(category, None)
-    fields = _pkg.option_default(fields, None)
-    json_mode = _pkg.option_default(json_output, False)
-    selected = _pkg.select_output_fields(fields, _pkg.TODO_FIELDS, json_mode=json_mode)
+    category = option_default(category, None)
+    fields = option_default(fields, None)
+    json_mode = option_default(json_output, False)
+    selected = select_output_fields(fields, TODO_FIELDS, json_mode=json_mode)
     selected_fields = list(selected) or None
-    count = _pkg.require_non_negative(
-        _pkg.option_default(count, 20), "--limit", json_mode=json_mode
+    count = require_non_negative(
+        option_default(count, 20), "--limit", json_mode=json_mode
     )
-    offset = _pkg.require_non_negative(
-        _pkg.option_default(offset, 0), "--offset", json_mode=json_mode
+    offset = require_non_negative(
+        option_default(offset, 0), "--offset", json_mode=json_mode
     )
-    if category is not None and category not in _pkg.CATEGORY_COLORS:
-        _pkg.error_exit(
-            f"Unknown category {category!r}; choose one of: {', '.join(_pkg.CATEGORY_COLORS)}",
+    if category is not None and category not in CATEGORY_COLORS:
+        error_exit(
+            f"Unknown category {category!r}; choose one of: {', '.join(CATEGORY_COLORS)}",
             json_mode=json_output,
         )
-    all_targets = _pkg.option_default(all_targets, False)
-    if _pkg.all_targets_run(
+    all_targets = option_default(all_targets, False)
+    if all_targets_run(
         target=target,
         all_targets=all_targets,
         json_mode=json_output,
@@ -101,30 +130,30 @@ def main(
         ),
     ):
         return
-    cfg = _pkg.require_config(target=target, json_mode=json_output)
+    cfg = require_config(target=target, json_mode=json_output)
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import scan_files
 
     tree = scan_files(cfg.reversed_dir)
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     try:
-        loaded = _pkg.load_data(cfg, tree=tree, metadata=function_entries)
+        loaded = load_data(cfg, tree=tree, metadata=function_entries)
         ghidra_funcs, existing, covered_vas = loaded
         # Before scoping: external .lib rows carry library modules
         # (D3DX8, MSVCRT, …) and leave the denominator as identified
         # external code whatever the module — the flag is
         # `targets.<name>.external_libs` (same rule as `rebrew status`).
-        library_vas = _pkg.external_vas(existing, getattr(cfg, "external_libs", None))
-        existing = _pkg.scope_to_target(existing, cfg)
+        library_vas = external_vas(existing, getattr(cfg, "external_libs", None))
+        existing = scope_to_target(existing, cfg)
         # Switch arms and split bodies inside an annotated function (library
         # rows included) are not functions: the rule `rebrew status` uses.
-        pseudo_vas = _pkg.inside_annotated_vas(ghidra_funcs, existing)
+        pseudo_vas = inside_annotated_vas(ghidra_funcs, existing)
         # The linker supplies these functions. Before filtering, one server
         # library header accounted for 11 of the top 20 suggested actions.
         existing = {va: info for va, info in existing.items() if va not in library_vas}
     except (OSError, json.JSONDecodeError, KeyError) as exc:
-        _pkg.error_exit(f"Failed to load project data: {exc}", json_mode=json_output)
-    all_items = _pkg.collect_all(
+        error_exit(f"Failed to load project data: {exc}", json_mode=json_output)
+    all_items = collect_all(
         cfg,
         ghidra_funcs,
         existing,
@@ -138,12 +167,6 @@ def main(
     # Overlay verify cache on annotation statuses (same logic + target guard
     # as rebrew.status.collect. A different target's cache must not leak into this
     # project's coverage stats).
-    from rebrew.status import (
-        collect_status,
-        effective_status,
-        load_cache_raw,
-        load_verify_statuses,
-    )
 
     # One validated cache read serves the per-VA overlay here and the
     # collect_status pass below; loading twice re-hashed the whole cache
@@ -164,7 +187,7 @@ def main(
         if (
             s == "STUB"
             and canonical_status(ann_status or "") == "STUB"
-            and any(m in info.get("blocker", "") for m in _pkg.NON_TARGET_MARKERS)
+            and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
         ):
             documented += 1
         status_counts[s] = status_counts.get(s, 0) + 1
@@ -195,11 +218,11 @@ def main(
                 text_bytes = progress.total_text_bytes
                 accounted_bytes = progress.accounted_text_bytes
                 byte_coverage_pct = progress.byte_coverage_pct
-    exact, reloc, proven, matching, stub = _pkg.coverage_counts(status_counts)
+    exact, reloc, proven, matching, stub = coverage_counts(status_counts)
     denominator = total_funcs
     # Function ratio. PROVEN bytes still differ from the target. This is
     # `StatusReport.matched_pct`, not the code account.
-    pct = _pkg.floor_pct(exact + reloc, denominator)
+    pct = floor_pct(exact + reloc, denominator)
     if byte_coverage_pct is not None:
         pct_label = f"{byte_coverage_pct}% of .text"
     else:
@@ -211,15 +234,15 @@ def main(
         # Documented non-targets are audit info, not work — hide them from the
         # default actionable list (still visible via `-c documented` and the
         # coverage stats below).
-        all_items = [i for i in all_items if i.category != _pkg.CAT_DOCUMENTED]
+        all_items = [i for i in all_items if i.category != CAT_DOCUMENTED]
 
     page = all_items[offset:]
     display_items = page[:count]
     truncated = len(page) > count
 
     if json_output:
-        _pkg.json_print(
-            _pkg.coverage_json_payload(
+        json_print(
+            coverage_json_payload(
                 total_funcs=total_funcs,
                 covered=covered,
                 exact=exact,
@@ -245,12 +268,12 @@ def main(
     if denominator > 0 or text_bytes > 0:
         # One bar. With a known .text it is the code account; otherwise the
         # function ratio, labeled as functions. Per-row Match % is neither.
-        _pkg.render_matched_headline(
+        render_matched_headline(
             exact + reloc, denominator, accounted_bytes=accounted_bytes, text_bytes=text_bytes
         )
 
     if stats or not display_items:
-        _pkg.render_stats_header(
+        render_stats_header(
             status_counts,
             covered=covered,
             total_funcs=total_funcs,
@@ -261,15 +284,15 @@ def main(
             stub=stub,
             documented=documented,
             denominator=denominator,
-            out_console=_pkg.console,
+            out_console=console,
         )
 
     if not display_items:
-        _pkg.console.print("No action items found.")
+        console.print("No action items found.")
         return
 
-    _pkg.render_todo_panel(
-        display_items, all_items, status_counts, pct_label, offset, out_console=_pkg.console
+    render_todo_panel(
+        display_items, all_items, status_counts, pct_label, offset, out_console=console
     )
 
 

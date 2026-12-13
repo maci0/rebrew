@@ -91,7 +91,7 @@ lazy from rebrew.metadata.bindings import (
     min_valid_va_for,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.status import StatusReport, collect_status
+lazy from rebrew.status.collect import StatusReport, collect_status
 lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
 
 # Aliased: tests patch this seam to cap the write pool; keep it local.

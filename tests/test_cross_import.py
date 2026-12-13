@@ -24,6 +24,7 @@ from source_util import SourceFixture, write_source, write_store_fixture
 import rebrew.cross_import as ci
 import rebrew.cross_import.matching as ci_matching
 from rebrew.compiler.toolchain import TOOLCHAINS, image_present
+from rebrew.cross_import.cli import app as import_related_app
 
 # Hand-crafted 32-bit x86 blobs: shared prologue/epilogue, distinct bodies.
 F1 = bytes.fromhex("55 8b ec 8b 05 00 00 00 00 5d c3")  # mov eax, [x]
@@ -1287,7 +1288,7 @@ class TestCLI:
 
         self._project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        result = CliRunner().invoke(ci.app, ["--from", "SRC", "--bindiff-review", flag, "--json"])
+        result = CliRunner().invoke(import_related_app, ["--from", "SRC", "--bindiff-review", flag, "--json"])
         assert result.exit_code == 2
         assert "separate read-only report" in result.output
 
@@ -1310,7 +1311,7 @@ class TestCLI:
         _patch_matching(monkeypatch, "unmatched_dest_bytes", lambda cfg, va: {A_F2: call})
         before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
         result = CliRunner().invoke(
-            ci.app,
+            import_related_app,
             [
                 "--from",
                 "SRC",
@@ -1348,7 +1349,7 @@ class TestCLI:
         _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va: {A_F1: F1})
         _patch_matching(monkeypatch, "unmatched_dest_bytes", lambda cfg, va: {B_F1: F1})
         monkeypatch.setitem(sys.modules, "angr", None)
-        result = CliRunner().invoke(ci.app, ["--from", "SRC", "--bindiff-review", "--json"])
+        result = CliRunner().invoke(import_related_app, ["--from", "SRC", "--bindiff-review", "--json"])
         assert result.exit_code == 2
         assert "[prove]" in cli_payload(result)["error"]
 

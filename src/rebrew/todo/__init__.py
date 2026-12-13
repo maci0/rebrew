@@ -64,8 +64,6 @@ lazy from rebrew.naming import (
 lazy from rebrew.naming import (
     scope_to_target as scope_to_target,
 )
-lazy from rebrew.todo.cli import app as app
-lazy from rebrew.todo.cli import main as main
 lazy from rebrew.todo.collectors import collect_all as _collect_all_impl
 lazy from rebrew.todo.models import (
     CAT_COMPILE_ERROR,
@@ -162,25 +160,25 @@ def collect_all(
         return infer_module(name, mod)
 
     def _copied_ranges(target_cfg: ProjectConfig) -> list[tuple[int, int]]:
-        if "rebrew.status" not in sys.modules:
+        if "rebrew.status.collect" not in sys.modules and "rebrew.status" not in sys.modules:
             raw_link = getattr(target_cfg, "raw_link", None)
             if not raw_link or not Path(raw_link).is_file():
                 return []
-        from rebrew.status import postlink_copied_ranges
+        from rebrew.status.collect import postlink_copied_ranges
 
         return postlink_copied_ranges(target_cfg)
 
     def _span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
-        if not copied and "rebrew.status" not in sys.modules:
+        if not copied and "rebrew.status.collect" not in sys.modules and "rebrew.status" not in sys.modules:
             return False
-        from rebrew.status import span_is_copied
+        from rebrew.status.collect import span_is_copied
 
         return span_is_copied(va, size, copied)
 
     def _find_built_image(
         root: Path, binary_name: str, explicit: Path | None = None
     ) -> Path | None:
-        from rebrew.status import find_built_image
+        from rebrew.status.collect import find_built_image
 
         return find_built_image(root, binary_name, explicit)
 
@@ -217,7 +215,7 @@ def render_matched_headline(
     matched: int, total: int, *, accounted_bytes: int = 0, text_bytes: int = 0
 ) -> None:
     """Print the same progress line ``rebrew status`` prints."""
-    from rebrew.status import CODE_ACCOUNT_CAPTION, code_account_headline
+    from rebrew.status.collect import CODE_ACCOUNT_CAPTION, code_account_headline
 
     _render_matched_headline_impl(
         matched,
@@ -232,9 +230,9 @@ def render_matched_headline(
 
 def main_entry() -> None:
     """Run the Typer CLI application."""
-    from rebrew.cli import run_standalone
+    from rebrew.todo.cli import main_entry as _cli_main_entry
 
-    run_standalone(main)
+    _cli_main_entry()
 
 
 if __name__ == "__main__":
@@ -269,7 +267,6 @@ __all__ = [
     "PROVE_MAX_FUNC_BYTES",
     "TODO_FIELDS",
     "TodoItem",
-    "app",
     "begin_extern_cache",
     "calculate_roi",
     "caller_boost",
@@ -291,7 +288,6 @@ __all__ = [
     "flush_extern_cache",
     "item_domain",
     "load_verify_entries",
-    "main",
     "main_entry",
     "rank_by_impact",
     "render_matched_headline",

@@ -49,7 +49,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     from rebrew.status import StatusReport
 
     monkeypatch.setattr(
-        "rebrew.status.collect_status",
+        "rebrew.status.collect.collect_status",
         lambda cfg: StatusReport(
             target="T",
             total_functions=4,

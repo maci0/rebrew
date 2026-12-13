@@ -2394,7 +2394,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
         def _run_status() -> None:
             if json_output and not all_targets and _fast_status_json(target):
                 return
-            _load_cmd_main("rebrew.status")(
+            _load_cmd_main("rebrew.status.cli")(
                 json_output=json_output, target=target, all_targets=all_targets
             )
 
@@ -2459,7 +2459,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 and _fast_todo_json(count, offset, fields, category, target)
             ):
                 return
-            _load_cmd_main("rebrew.todo")(
+            _load_cmd_main("rebrew.todo.cli")(
                 count=count,
                 offset=offset,
                 fields=fields,

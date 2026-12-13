@@ -149,11 +149,13 @@ class TestTargetOptionContract:
 
     def test_batch_tools_declare_all_targets(self) -> None:
         """The batch tools carry the --all-targets escape hatch."""
-        from rebrew import lint, status, todo
+        from rebrew import lint
+        from rebrew.status import cli as status_cli
+        from rebrew.todo import cli as todo_cli
         from rebrew.verify import cli as verify
         from rebrew.verify import test as testmod
 
-        for mod in (verify, testmod, lint, status, todo):
+        for mod in (verify, testmod, lint, status_cli, todo_cli):
             assert "all_targets" in inspect.signature(mod.main).parameters, mod.__name__
 
 
@@ -295,7 +297,7 @@ class TestStatusAllTargetsCli:
     def test_sweep_renders_every_target(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew.status import app as status_app
+        from rebrew.status.cli import app as status_app
 
         _project(tmp_path)
         monkeypatch.chdir(tmp_path)
@@ -307,7 +309,7 @@ class TestStatusAllTargetsCli:
     def test_json_envelope_per_target(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew.status import app as status_app
+        from rebrew.status.cli import app as status_app
 
         _project(tmp_path)
         monkeypatch.chdir(tmp_path)
@@ -322,7 +324,7 @@ class TestStatusAllTargetsCli:
     def test_mutual_exclusion_with_target(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew.status import app as status_app
+        from rebrew.status.cli import app as status_app
 
         _project(tmp_path)
         monkeypatch.chdir(tmp_path)
