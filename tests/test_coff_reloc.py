@@ -1219,6 +1219,43 @@ def test_elf_arm_dict_reloc_guard_and_v4bx_none() -> None:
     assert valid_v4 == []
 
 
+def test_elf_arm_thumb2_call_and_jump24_reloc_masks() -> None:
+    """R_ARM_THM_CALL (10) and R_ARM_THM_JUMP24 (30) mask branch immediates while guarding opcodes."""
+    import struct
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    name_to_va = {"callee": 0x08001000, "tail_callee": 0x08002000}
+
+    # Thumb-2 bl #0 (f7ff fffe) vs bl <target> (f002 f914) -> R_ARM_THM_CALL (type 10)
+    obj_bl = b"\x00\xbf" + struct.pack("<HH", 0xF7FF, 0xFFFE)
+    tgt_bl = b"\x00\xbf" + struct.pack("<HH", 0xF002, 0xF914)
+    rec_bl = CoffRelocRecord(offset=2, type=10, symbol="callee", format="elf-arm")
+    matched, _, _, valid, invalid = smart_reloc_compare(obj_bl, tgt_bl, [rec_bl], name_to_va)
+    assert matched is True
+    assert valid == [2]
+    assert invalid == []
+
+    # Corrupted opcode bits (not bl/blx: 0xE002 instead of 0xF002) must be rejected.
+    bad_bl = b"\x00\xbf" + struct.pack("<HH", 0xE002, 0xF914)
+    assert not smart_reloc_compare(obj_bl, bad_bl, [rec_bl], name_to_va)[0]
+
+    # Thumb-2 b.w #0 (f7ff bffe) vs b.w <target> (f001 b810) -> R_ARM_THM_JUMP24 (type 30)
+    obj_bw = b"\x00\xbf" + struct.pack("<HH", 0xF7FF, 0xBFFE)
+    tgt_bw = b"\x00\xbf" + struct.pack("<HH", 0xF001, 0xB810)
+    rec_bw = CoffRelocRecord(offset=2, type=30, symbol="tail_callee", format="elf-arm")
+    matched_bw, _, _, valid_bw, invalid_bw = smart_reloc_compare(
+        obj_bw, tgt_bw, [rec_bw], name_to_va
+    )
+    assert matched_bw is True
+    assert valid_bw == [2]
+    assert invalid_bw == []
+
+    # Turning b.w into bl (bit 14 of hw2 flipped) must be rejected by R_ARM_THM_JUMP24 mask.
+    bad_bw = b"\x00\xbf" + struct.pack("<HH", 0xF001, 0xF810)
+    assert not smart_reloc_compare(obj_bw, bad_bw, [rec_bw], name_to_va)[0]
+
+
 def test_build_name_to_va_includes_compiled_cpp_metadata_when_source_ext_is_c(
     tmp_path: Path,
 ) -> None:
