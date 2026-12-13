@@ -544,7 +544,11 @@ class ProjectConfig:
             if self.root is not None and self.root in self.reversed_dir.parents:
                 outermost = self.root
             else:
-                outermost = parent.parent if parent.name == "src" else parent
+                outermost = (
+                    parent.parent
+                    if parent.parser.normcase(parent.name) == parent.parser.normcase("src")
+                    else parent
+                )
         if self.root is not None and "pgsql" in self.metadata_read_backends:
             raw = load_tomllib(self.root / "rebrew-project.toml")
             validate_source_directories(

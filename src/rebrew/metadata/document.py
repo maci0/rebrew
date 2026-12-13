@@ -49,6 +49,21 @@ SHARED_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
 }
 
 
+def _is_src_dir(path: Path) -> bool:
+    """Whether *path* is named ``src``, under its parser's case rules.
+
+    On a case-insensitive filesystem (Windows, default macOS) ``SRC`` is the
+    same entry as ``src``; on POSIX the two spellings are distinct trees and
+    must not be conflated, so the fold is the parser's own ``normcase``.
+    """
+    return path.parser.normcase(path.name) == path.parser.normcase("src")
+
+
+def _is_functions_store(path: Path) -> bool:
+    """Whether *path* names the functions store, under its parser's case rules."""
+    return path.parser.normcase(path.name) == path.parser.normcase("rebrew-functions.toml")
+
+
 def resolve_metadata_dir(directory: Path | str | Any) -> Path:
     """Resolve *directory* to a :class:`pathlib.Path`, extracting ``cfg.metadata_dir`` if given config."""
     if isinstance(directory, Path):
@@ -61,11 +76,11 @@ def resolve_metadata_dir(directory: Path | str | Any) -> Path:
         if hasattr(directory, "root") and directory.root is not None:
             return Path(getattr(directory, "root"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
         rev = Path(getattr(directory, "reversed_dir"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
-        return rev.parent.parent if rev.parent.name == "src" else rev.parent
+        return rev.parent.parent if _is_src_dir(rev.parent) else rev.parent
     else:
         p = Path(directory)
     if (
-        p.name == "src"
+        _is_src_dir(p)
         and not metadata_store(p / "rebrew-functions.toml").exists()
         and not metadata_store(p / "rebrew-data.toml").exists()
         and (
@@ -188,7 +203,7 @@ def parse_stamp(value: str, *, field: str) -> datetime:
 
 def metadata_format(path: Path) -> int:
     """Select the current schema and refuse the retired separate source store."""
-    if path.name == "rebrew-functions.toml":
+    if _is_functions_store(path):
         if metadata_store(path.parent / "rebrew-source.toml").exists():
             raise ValueError(
                 "separate rebrew-source.toml is retired; run rebrew source consolidate --dry-run"
@@ -554,7 +569,7 @@ def _write_slim_doc_cache(
     digest: str | None = None,
 ) -> None:
     """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
-    if digest is None or path.name != "rebrew-functions.toml":
+    if digest is None or not _is_functions_store(path):
         return
     omit = _SLIM_OMIT_FIELDS
     rows: list[list[Any]] = []
@@ -741,7 +756,7 @@ def load_metadata_doc(
         # reader.
         fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
         cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
-        use_slim = slim and path.name == "rebrew-functions.toml"
+        use_slim = slim and _is_functions_store(path)
         with _METADATA_DOC_CACHE_LOCK:
             publish_seq = _METADATA_DOC_PUBLISH_SEQ
             cached = cache.get(path)

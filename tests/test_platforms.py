@@ -873,3 +873,64 @@ def test_restore_sidecar_unlink_clears_readonly(
     # Path.unlink again, still patched, but now writable so it passes.
     unlink_readonly(sidecar, missing_ok=True)
     assert not sidecar.exists()
+
+
+def test_metadata_names_fold_under_case_insensitive_parser(tmp_path: Path) -> None:
+    """``SRC``/``REBREW-FUNCTIONS.TOML`` name the same tree/store on Windows, a distinct one on POSIX.
+
+    The fold is the path parser's own ``normcase``: a Windows-flavoured path
+    folds, a POSIX path keeps ``SRC`` and ``src`` distinct.  ``resolve_metadata_dir``
+    climbs from ``src`` only under that rule, so a POSIX ``SRC`` tree is never
+    adopted as the source dir, and ``metadata_format`` selects the functions
+    schema only for the spelling its filesystem treats as that file.
+    """
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    from rebrew.metadata.document import (
+        _is_functions_store,
+        _is_src_dir,
+        resolve_metadata_dir,
+    )
+
+    win_src = PureWindowsPath(r"C:\proj\SRC")
+    assert _is_src_dir(win_src)  # ty: ignore[invalid-argument-type]
+    assert not _is_src_dir(PurePosixPath("/proj/SRC"))
+    assert _is_src_dir(PurePosixPath("/proj/src"))
+    win_store = PureWindowsPath(r"C:\proj\REBREW-FUNCTIONS.TOML")
+    assert _is_functions_store(win_store)  # ty: ignore[invalid-argument-type]
+    assert not _is_functions_store(PurePosixPath("/proj/REBREW-FUNCTIONS.TOML"))
+
+    # POSIX spelling still climbs from the real ``src``.
+    (tmp_path / "src").mkdir()
+    (tmp_path / "rebrew-functions.toml").write_text("format = 3\n", encoding="utf-8")
+    assert resolve_metadata_dir(tmp_path / "src") == tmp_path
+
+
+def test_kvm_probe_requires_character_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regular file at ``/dev/kvm`` is not KVM: no ``--device`` reaches docker.
+
+    The stated probe is a readable character device; ``exists()`` alone passed
+    any file (and, on Windows, a stray ``\\dev\\kvm`` entry), which made docker
+    fail the dosemu2 compile instead of omitting the device.
+    """
+    import stat as _stat
+
+    from rebrew.compiler import toolchain as toolchain_module
+
+    kvm_file = tmp_path / "kvm"
+    kvm_file.write_bytes(b"not a device")
+    regular_stat = kvm_file.stat()
+    monkeypatch.setattr(toolchain_module.Path, "stat", lambda self: regular_stat)
+    monkeypatch.setattr(toolchain_module.os, "access", lambda path, mode: True)
+    args = toolchain_module.docker_hardening_args(kvm=True)
+    assert "--device" not in args
+    # A character device passes when readable.
+    monkeypatch.setattr(
+        toolchain_module.Path,
+        "stat",
+        lambda self: type("S", (), {"st_mode": _stat.S_IFCHR | 0o600})(),
+    )
+    args = toolchain_module.docker_hardening_args(kvm=True)
+    assert "--device" in args and args[args.index("--device") + 1] == "/dev/kvm"

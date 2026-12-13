@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any, ClassVar, Self
@@ -27,6 +28,19 @@ from rebrew.toolchain_cli.smoke import DOCKER_BUILD_TIMEOUT_S
 
 #: Dockerfile ENTRYPOINT wrapper; image-entrypoint gate scans every toolchain.
 _DOCKERFILE_ENTRYPOINT_RE = re.compile(r'^ENTRYPOINT \["([^"]+)"\]', re.MULTILINE)
+
+
+def _kvm_stat_result(path: Path) -> Any:
+    """Stat stand-in: ``/dev/kvm`` is a character device, everything else missing."""
+    if str(path) == "/dev/kvm":
+        return _FakeKvmStat()
+    raise OSError("missing")
+
+
+class _FakeKvmStat:
+    """Minimal ``os.stat_result`` stand-in carrying a character-device mode."""
+
+    st_mode = stat.S_IFCHR | 0o600
 
 
 class _FakeProc:
@@ -453,7 +467,12 @@ class TestRunToolchain:
     def test_kvm_device_only_for_dosemu(self, tmp_path: Path, monkeypatch, runtime, kvm) -> None:
         calls = _monkey_docker(monkeypatch)
         monkeypatch.setattr(
-            "rebrew.compiler.toolchain.Path.exists", lambda self: str(self) == "/dev/kvm"
+            "rebrew.compiler.toolchain.Path.stat",
+            lambda self: _kvm_stat_result(self),
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.os.access",
+            lambda path, mode: str(path) == "/dev/kvm",
         )
         spec = ToolchainSpec(name="dos", image="rebrew/dos:1", runtime=runtime)
         assert run_toolchain(spec, ["-c", "f.c"], workdir=tmp_path).ok
@@ -467,7 +486,10 @@ class TestRunToolchain:
         """Without /dev/kvm a dosemu2 compile passes no --device: docker fails
         outright on a missing device node."""
         calls = _monkey_docker(monkeypatch)
-        monkeypatch.setattr("rebrew.compiler.toolchain.Path.exists", lambda self: False)
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.Path.stat",
+            lambda self: (_ for _ in ()).throw(OSError("missing")),
+        )
         spec = ToolchainSpec(name="dos", image="rebrew/dos:1", runtime="dosemu2")
         assert run_toolchain(spec, ["-c", "f.c"], workdir=tmp_path).ok
         assert "/dev/kvm" not in calls[0]

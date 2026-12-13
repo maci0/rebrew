@@ -35,6 +35,7 @@ lazy import logging
 lazy import math
 lazy import os
 lazy import shutil
+lazy import stat
 lazy import subprocess
 lazy import tempfile
 lazy import time
@@ -1710,7 +1711,20 @@ def docker_hardening_args(
         "--cpus=2",
     ]
     if kvm:
-        available = Path("/dev/kvm").exists() if kvm_available is None else kvm_available
+        if kvm_available is None:
+            # Capability probe the docstring states: a readable character
+            # device. A regular file at that path (or, on Windows, a stray
+            # ``\dev\kvm`` entry) must not pass ``--device`` to docker, which
+            # would then fail the dosemu2 compile outright.
+            kvm_path = Path("/dev/kvm")
+            try:
+                kvm_stat = kvm_path.stat()
+            except OSError:
+                available = False
+            else:
+                available = stat.S_ISCHR(kvm_stat.st_mode) and os.access(kvm_path, os.R_OK)
+        else:
+            available = kvm_available
         if available:
             args += ["--device", "/dev/kvm"]
     shim = CONTAINERD_SHIMS.get(container_backend(backend))
