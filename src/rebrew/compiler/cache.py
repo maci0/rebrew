@@ -326,6 +326,11 @@ class CompileCache:
                 if store is not None:
                     store.set(key, obj_bytes)
         except Exception as exc:  # a failed write only costs future hits
+            # Stick the unreliable bit like volume/count: a store that
+            # accepts no writes must not leave stats() reporting a healthy
+            # (possibly empty) cache once the warn-once latch is spent.
+            with self._store_lock:
+                self._figures_unreliable = True
             _warn_cache_failure("store", exc)
 
     @property

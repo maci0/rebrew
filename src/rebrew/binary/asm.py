@@ -270,8 +270,10 @@ def build_function_lookup(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
                     lookup[entry.va] = (display, entry.status)
             except OSError, KeyError, ValueError, TypeError:
                 # The file drops out of the VA map, so calls to it resolve to
-                # the raw Ghidra name with nothing saying the source failed.
-                logger.debug("VA map: skipping %s", cfile, exc_info=True)
+                # the raw Ghidra name. WARNING, not DEBUG (dropped by default):
+                # an unreadable source file is indistinguishable from one with
+                # no resolved names unless the skip is surfaced.
+                logger.warning("VA map: skipping %s", cfile, exc_info=True)
                 continue
 
     return lookup
@@ -284,7 +286,9 @@ def _build_import_map(bin_path: Path) -> dict[int, str]:
 
         return parse_import_table(bin_path)
     except Exception:  # recon aid, never block disasm
-        logger.debug("import map build failed for %s", bin_path, exc_info=True)
+        # WARNING, not DEBUG: an empty map from a failed parse reads exactly
+        # like a binary with no imports, hiding the failure by default.
+        logger.warning("import map build failed for %s", bin_path, exc_info=True)
         return {}
 
 
@@ -306,7 +310,9 @@ def _build_string_map(bin_path: Path, *, info: Any | None = None) -> dict[int, s
             strings = iter_strings(loaded, min_len=4, section_names=[".text"])
         return {s.va: s.text for s in strings}
     except Exception:
-        logger.debug("string map build failed for %s", bin_path, exc_info=True)
+        # WARNING, not DEBUG: an empty map from a failed parse reads exactly
+        # like a binary with no strings, hiding the failure by default.
+        logger.warning("string map build failed for %s", bin_path, exc_info=True)
         return {}
 
 

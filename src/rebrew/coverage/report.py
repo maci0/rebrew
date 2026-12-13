@@ -1099,7 +1099,10 @@ def _ne_summary(cfg: ProjectConfig, *, binary_info: Any | None = None) -> dict[s
             "vmt_tables": len(vmt),
         }
     except Exception as exc:  # best-effort summary
-        logging.getLogger(__name__).debug("NE summary failed: %s", exc)
+        # WARNING, not DEBUG: None here is also the legitimate non-NE answer,
+        # so a failed NE parse is indistinguishable from a non-NE target at
+        # the default level without this line.
+        logging.getLogger(__name__).warning("NE summary failed for %s: %s", bin_p, exc)
         return None
 
 
@@ -1767,7 +1770,12 @@ def _render_graph(
                         ranges = _ne_ranges(info)
                         edges.extend(binary_call_edges(info, ranges))
                 except Exception as exc:  # best-effort augmentation
-                    logging.getLogger(__name__).debug("NE edge augmentation failed: %s", exc)
+                    # WARNING, not DEBUG: the graph then renders with no NE
+                    # edges, reading exactly like a stub-only project with
+                    # no call edges at the default level.
+                    logging.getLogger(__name__).warning(
+                        "NE edge augmentation failed for %s: %s", bin_path, exc
+                    )
         if trusted is not None:
             edges = [(a, b) for a, b in edges if a in nodes and b in nodes]
             dispatch_edges = [(a, b) for a, b in dispatch_edges if a in nodes and b in nodes]
