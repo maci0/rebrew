@@ -10289,6 +10289,17 @@ class TestDecompilersOffered:
         else:
             monkeypatch.setenv("REBREW_GHIDRA_MCP_ENDPOINT", ghidra)
         monkeypatch.setattr(decompiler, "_ghidra_answers", lambda _endpoint: answers)
+        # angr/m2c availability comes from installed extras, not PATH stubs;
+        # pin both absent so the vocabulary rows are deterministic here.
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: False)
+        import importlib.util
+
+        real_find_spec = importlib.util.find_spec
+        monkeypatch.setattr(
+            importlib.util,
+            "find_spec",
+            lambda name, *a, **k: None if name == "m2c" else real_find_spec(name, *a, **k),
+        )
 
     @staticmethod
     def _no_work(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -10512,8 +10523,10 @@ class TestDecompilersOffered:
             (
                 {},
                 [
+                    {"name": "angr", "state": "not-installed", "reason": "no-angr"},
                     {"name": "ghidra", "state": "not-installed", "reason": "no-endpoint"},
                     {"name": "kuna", "state": "not-installed", "reason": "no-kuna"},
+                    {"name": "m2c", "state": "not-installed", "reason": "no-m2c"},
                     {"name": "r2dec", "state": "not-installed", "reason": "no-rizin"},
                     {"name": "r2ghidra", "state": "not-installed", "reason": "no-rizin"},
                 ],
@@ -10526,8 +10539,10 @@ class TestDecompilersOffered:
                     "ghidra": "http://ghidra.internal:8080/mcp/message",
                 },
                 [
+                    {"name": "angr", "state": "not-installed", "reason": "no-angr"},
                     {"name": "ghidra", "state": "unreachable", "reason": "endpoint-unreachable"},
                     {"name": "kuna", "state": "available"},
+                    {"name": "m2c", "state": "not-installed", "reason": "no-m2c"},
                     {"name": "r2dec", "state": "not-installed", "reason": "no-plugin"},
                     {"name": "r2ghidra", "state": "available"},
                 ],
@@ -10536,8 +10551,10 @@ class TestDecompilersOffered:
                 # The production image: a static rizin without plugins, kuna, no Ghidra.
                 {"rizin": True, "kuna": True},
                 [
+                    {"name": "angr", "state": "not-installed", "reason": "no-angr"},
                     {"name": "ghidra", "state": "not-installed", "reason": "no-endpoint"},
                     {"name": "kuna", "state": "available"},
+                    {"name": "m2c", "state": "not-installed", "reason": "no-m2c"},
                     {"name": "r2dec", "state": "not-installed", "reason": "no-plugin"},
                     {"name": "r2ghidra", "state": "not-installed", "reason": "no-plugin"},
                 ],
@@ -10545,8 +10562,10 @@ class TestDecompilersOffered:
             (
                 {"ghidra": "http://ghidra.internal:8080/mcp/message", "answers": True},
                 [
+                    {"name": "angr", "state": "not-installed", "reason": "no-angr"},
                     {"name": "ghidra", "state": "available"},
                     {"name": "kuna", "state": "not-installed", "reason": "no-kuna"},
+                    {"name": "m2c", "state": "not-installed", "reason": "no-m2c"},
                     {"name": "r2dec", "state": "not-installed", "reason": "no-rizin"},
                     {"name": "r2ghidra", "state": "not-installed", "reason": "no-rizin"},
                 ],

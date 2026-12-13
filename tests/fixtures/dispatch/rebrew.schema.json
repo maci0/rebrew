@@ -6464,9 +6464,11 @@
         "properties": {
           "backend": {
             "enum": [
+              "angr",
               "auto",
               "ghidra",
               "kuna",
+              "m2c",
               "r2dec",
               "r2ghidra"
             ],
@@ -6661,9 +6663,11 @@
           },
           "backend": {
             "enum": [
+              "angr",
               "auto",
               "ghidra",
               "kuna",
+              "m2c",
               "r2dec",
               "r2ghidra"
             ],
@@ -15496,9 +15500,11 @@
           },
           "decompiler": {
             "enum": [
+              "angr",
               "auto",
               "ghidra",
               "kuna",
+              "m2c",
               "r2dec",
               "r2ghidra"
             ],
@@ -18107,8 +18113,10 @@
               "properties": {
                 "name": {
                   "enum": [
+                    "angr",
                     "ghidra",
                     "kuna",
+                    "m2c",
                     "r2dec",
                     "r2ghidra"
                   ],

@@ -29,6 +29,7 @@ lazy from rebrew import telemetry
 lazy from rebrew.call_progress import PROGRESS_FD_ENV, ProgressPipe
 lazy from rebrew.cli import CONFLICTING_EXTERNS_KIND, EXIT_ERROR, console, error_exit
 lazy from rebrew.compiler.compile import current_remote_compiles
+lazy from rebrew.decompiler import PACKAGED_BACKEND_MAP
 lazy from rebrew.metadata.bindings import DATA_KINDS, BindingConflictError
 lazy from rebrew.ops.requests import (
     AnalyseRequest,
@@ -207,7 +208,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "dfc079a2588e2a592d5fde9566d10d5737f079ad3103ff9ba913787ca35f244c"
+DISPATCH_SCHEMA_SHA256 = "3a6045443c2b1a925e2e5edfb1cdcddd654e42bb6341396a29bb2beefc72c9f3"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -344,8 +345,10 @@ XREFS_MAX_KINDS = 64
 NASM_ARCH = "x86_32"
 
 #: Backends ``decompile`` and ``structs`` accept (the backend's
-#: ``DecompileRequest`` list).
-DECOMPILER_BACKENDS = frozenset({"auto", "ghidra", "kuna", "r2dec", "r2ghidra"})
+#: ``DecompileRequest`` list). Derived from the packaged backend map so a
+#: registered backend (``m2c``, ``angr``) cannot be selectable on the CLI
+#: yet refused by ops, and the ``auto`` probe cannot silently drop one.
+DECOMPILER_BACKENDS = frozenset({"auto", *PACKAGED_BACKEND_MAP})
 
 #: The :data:`DECOMPILER_BACKENDS` entry that picks among the available backends.
 AUTO_DECOMPILER = "auto"
