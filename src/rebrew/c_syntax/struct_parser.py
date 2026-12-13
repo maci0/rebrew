@@ -48,6 +48,13 @@ _STRUCT_BODY_SCAN_RE = re.compile(
 _BLANK_BODIES_CACHE_MAX = 16
 
 
+_K_TYPEDEF = frozenset({"typedef"})
+_K_TYPEDEF_STRUCT = frozenset({"typedef", "struct"})
+_K_TYPEDEF_ENUM = frozenset({"typedef", "enum"})
+_K_TYPEDEF_BOTH = frozenset({"typedef", "struct", "enum"})
+_K_ENUM = frozenset({"enum"})
+
+
 @lru_cache(maxsize=_BLANK_BODIES_CACHE_MAX)
 def _blank_bodies_bytes_inplace(code_bytes: bytes) -> bytes | None:
     """Blank top-level function bodies and large initializers in-place with spaces.
@@ -56,7 +63,7 @@ def _blank_bodies_bytes_inplace(code_bytes: bytes) -> bytes | None:
     slices the original bytes identically. Preserves any block containing
     ``struct``, ``enum``, ``typedef``, or ``#``.
     """
-    if b"{" not in code_bytes:
+    if b"{" not in code_bytes or (b")" not in code_bytes and b"=" not in code_bytes):
         return None
     depth = 0
     body_start = -1
@@ -148,8 +155,45 @@ def _blank_bodies_bytes_inplace(code_bytes: bytes) -> bytes | None:
     return bytes(buf)
 
 
+def _top_level_type_def_nodes(root: Any, code_bytes: bytes) -> list[Any]:
+    """Collect outermost type/struct/enum nodes in document order without a full-AST query.
+
+    Direct top-level ``type_definition`` and ``declaration`` nodes are already
+    in ``start_byte`` order; only non-trivial containers (e.g. ``preproc_if``,
+    ``linkage_specification``, ``function_definition`` containing a type
+    keyword) fall back to :func:`_sorted_type_def_nodes` on that subtree.
+    """
+    out: list[Any] = []
+    append = out.append
+    extend = out.extend
+    for child in root.named_children:
+        ctype = child.type
+        if ctype == "type_definition":
+            append(child)
+        elif ctype == "declaration":
+            type_node = child.child_by_field_name("type")
+            if type_node is not None and type_node.type in ("struct_specifier", "enum_specifier"):
+                append(type_node)
+            else:
+                chunk = code_bytes[child.start_byte : child.end_byte]
+                if b"struct" in chunk or b"enum" in chunk or b"typedef" in chunk:
+                    extend(_sorted_type_def_nodes(child))
+        elif ctype == "comment":
+            continue
+        elif ctype in ("struct_specifier", "enum_specifier"):
+            append(child)
+        else:
+            chunk = code_bytes[child.start_byte : child.end_byte]
+            if b"struct" in chunk or b"enum" in chunk or b"typedef" in chunk:
+                extend(_sorted_type_def_nodes(child))
+    return out
+
+
 def _iter_definition_nodes(
-    code_bytes: bytes, encoding: str | None
+    code_bytes: bytes,
+    encoding: str | None,
+    *,
+    wanted: bytes | None = None,
 ) -> Iterator[tuple[frozenset[str], str, Any, bytes]]:
     """Yield ``(kinds, text, node, code_bytes)`` for type blocks in *code_bytes*.
 
@@ -159,7 +203,10 @@ def _iter_definition_nodes(
     """
     if get_ts_parser() is None:
         return
-    if b"typedef" not in code_bytes and b"struct" not in code_bytes and b"enum" not in code_bytes:
+    if wanted is not None:
+        if wanted not in code_bytes:
+            return
+    elif b"typedef" not in code_bytes and b"struct" not in code_bytes and b"enum" not in code_bytes:
         return
     if encoding is None:
         encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
@@ -167,46 +214,57 @@ def _iter_definition_nodes(
     tree, _ = parse_c_source(blanked if blanked is not None else code_bytes)
     if blanked is not None and tree.root_node.has_error:
         tree, _ = parse_c_source(code_bytes)
-    nodes = _sorted_type_def_nodes(tree.root_node)
+    nodes = _top_level_type_def_nodes(tree.root_node, code_bytes)
 
     prev_end = -1
     for node in nodes:
-        if node.start_byte < prev_end:
+        start_b = node.start_byte
+        if start_b < prev_end:
             continue
-        prev_end = node.end_byte
+        end_b = node.end_byte
+        prev_end = end_b
         if node.has_error:
             continue
         ntype = node.type
         if ntype == "type_definition":
-            span = code_bytes[node.start_byte : node.end_byte]
+            span = code_bytes[start_b:end_b]
             has_body = b"{" in span
             if b"\x00" in span or (has_body and span.count(b"{") != span.count(b"}")):
                 continue
-            kinds = {"typedef"}
-            if has_body and b"struct" in span:
-                kinds.add("struct")
-            if has_body and b"enum" in span:
-                kinds.add("enum")
+            if has_body:
+                has_struct = b"struct" in span
+                has_enum = b"enum" in span
+                if has_struct and has_enum:
+                    kinds = _K_TYPEDEF_BOTH
+                elif has_struct:
+                    kinds = _K_TYPEDEF_STRUCT
+                elif has_enum:
+                    kinds = _K_TYPEDEF_ENUM
+                else:
+                    kinds = _K_TYPEDEF
+            else:
+                kinds = _K_TYPEDEF
         else:
-            if not (node.parent and node.parent.type != "type_definition"):
+            parent = node.parent
+            if parent is None or parent.type == "type_definition":
                 continue
-            if b"{" not in code_bytes[node.start_byte : node.end_byte]:
+            if b"{" not in code_bytes[start_b:end_b]:
                 continue
-            end_byte = node.end_byte
+            end_byte = end_b
             next_sibling = node.next_sibling
-            if next_sibling and next_sibling.type == ";":
+            if next_sibling is not None and next_sibling.type == ";":
                 end_byte = next_sibling.end_byte
-            span = code_bytes[node.start_byte : end_byte]
+            span = code_bytes[start_b:end_byte]
             if b"\x00" in span or span.count(b"{") != span.count(b"}"):
                 continue
-            kinds = {"struct", "typedef"} if ntype == "struct_specifier" else {"enum"}
+            kinds = _K_TYPEDEF_STRUCT if ntype == "struct_specifier" else _K_ENUM
         # Like read_source_text: undefined CP1252 bytes → U+FFFD, not a
         # UnicodeDecodeError skipping the rest of the file.
-        yield frozenset(kinds), span.decode(encoding, errors="replace"), node, code_bytes
+        yield kinds, span.decode(encoding, errors="replace"), node, code_bytes
 
 
 def _read_definition_nodes(
-    filepath: Path, *, strict: bool = False
+    filepath: Path, *, strict: bool = False, wanted: bytes | None = None
 ) -> Iterator[tuple[frozenset[str], str, Any, bytes]]:
     """Yield :func:`_iter_definition_nodes` over *filepath*'s bytes."""
     try:
@@ -216,11 +274,11 @@ def _read_definition_nodes(
             raise
         logger.warning("cannot read %s for type definitions: %s", filepath, exc)
         return
-    yield from _iter_definition_nodes(code_bytes, None)
+    yield from _iter_definition_nodes(code_bytes, None, wanted=wanted)
 
 
 def _definition_blocks(
-    filepath: Path, *, strict: bool = False
+    filepath: Path, *, strict: bool = False, wanted: bytes | None = None
 ) -> Iterator[tuple[frozenset[str], str]]:
     """Yield ``(kinds, text)`` for every type block in *filepath* in AST order.
 
@@ -230,7 +288,9 @@ def _definition_blocks(
     :func:`extract_enums_from_file`.  One walk classifies every block, so a
     caller that needs all three views does not traverse the tree three times.
     """
-    for kinds, text, _node, _code_bytes in _read_definition_nodes(filepath, strict=strict):
+    for kinds, text, _node, _code_bytes in _read_definition_nodes(
+        filepath, strict=strict, wanted=wanted
+    ):
         yield kinds, text
 
 
@@ -247,7 +307,9 @@ def extract_named_structs_from_file(filepath: Path, *, strict: bool = False) -> 
     from rebrew.c_syntax.parser import node_text
 
     out: dict[str, str] = {}
-    for kinds, definition, node, code_bytes in _read_definition_nodes(filepath, strict=strict):
+    for kinds, definition, node, code_bytes in _read_definition_nodes(
+        filepath, strict=strict, wanted=b"struct"
+    ):
         if "struct" not in kinds or node.type != "type_definition":
             continue
         specifier = node.child_by_field_name("type")
@@ -273,7 +335,8 @@ def _iter_definitions(
     each extended through a following ``;``.
     """
     wanted = "typedef" if all_type_defs else keyword.decode("ascii")
-    for kinds, text in _definition_blocks(filepath, strict=strict):
+    wanted_bytes = None if all_type_defs else keyword
+    for kinds, text in _definition_blocks(filepath, strict=strict, wanted=wanted_bytes):
         if wanted in kinds:
             yield text
 

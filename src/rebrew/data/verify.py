@@ -76,6 +76,11 @@ def verify_data_bytes(
     placement_symbols: dict[str, int] | None = (built_symbols or {}) if need_placement else None
     resolved: dict[tuple[str, int], tuple[int, str]] = {}
     by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
+    selected_sections = _expanded_sections(sections)
+    expected_get = expected.get
+    actual_get = actual.get
+    sizes_get = sizes.get
+    sha256 = hashlib.sha256
     for module, va, fields in iter_data_symbols(db, section=None, deepcopy=False):
         if not module_visible_in_scope(module, scope):
             continue
@@ -85,12 +90,13 @@ def verify_data_bytes(
             direct = _built_va(place_name, fields, placement_symbols)
             if direct is not None:
                 resolved[module, va] = (direct, "link-symbol")
-        if not fields.get("name"):
+        raw_name = fields.get("name")
+        if not raw_name:
             continue
-        name = str(fields["name"])
+        name = raw_name if type(raw_name) is str else str(raw_name)
         size = data_symbol_size(fields, arch=arch)
         if "size" not in fields and "type" not in fields:
-            size = sizes.get(va, 0)
+            size = sizes_get(va, 0)
         row: dict[str, Any] = {
             "module": module,
             "va": f"0x{va:x}",
@@ -100,19 +106,18 @@ def verify_data_bytes(
         }
         definition_hash = data_definition_hash(module, va, fields, arch=arch)
         row["definition_hash"] = definition_hash
-        digest = hashlib.sha256(definition_hash.encode())
-        for label, data in (("reference", expected.get(va)), ("built", actual.get(va))):
-            digest.update(label.encode())
-            # memoryview slice: hashing data[:size] copied the span first.
-            digest.update(
-                b"missing" if data is None else hashlib.sha256(memoryview(data)[:size]).digest()
-            )
+        exp = expected_get(va)
+        got = actual_get(va)
+        digest = sha256(definition_hash.encode())
+        digest.update(b"reference")
+        # memoryview slice: hashing data[:size] copied the span first.
+        digest.update(b"missing" if exp is None else sha256(memoryview(exp)[:size]).digest())
+        digest.update(b"built")
+        digest.update(b"missing" if got is None else sha256(memoryview(got)[:size]).digest())
         row["input_hash"] = digest.hexdigest()
         results.append(row)
         row_meta.append((name, va, fields))
-        exp = expected.get(va)
-        got = actual.get(va)
-        if not _section_selected(str(fields.get("section") or ""), sections):
+        if (fields.get("section") or "") not in selected_sections:
             continue
         if size <= 0 or va not in sizes or exp is None or len(exp) < size:
             continue
@@ -174,16 +179,17 @@ def verify_data_bytes(
                     resolved[child_key] = (parent_placed_va + delta, "backing-offset")
                     queue.append(child_key)
         for row, (_, va, fields) in zip(results, row_meta, strict=True):
-            if not _section_selected(str(fields.get("section") or ""), sections):
+            if (fields.get("section") or "") not in selected_sections:
                 continue
             key = row["module"], va
             placement = resolved.get(key)
             if (
                 placement is None
                 and fields.get("storage_kind") == "span"
-                and key in (span_placements or {})
+                and span_placements is not None
+                and key in span_placements
             ):
-                placement = ((span_placements or {})[key], "section-relative-span")
+                placement = (span_placements[key], "section-relative-span")
             if placement is None and image_identical:
                 placement = (va, "identical-image")
             if placement is None:
@@ -192,7 +198,7 @@ def verify_data_bytes(
             built_va, method = placement
             row["built_va"] = f"0x{built_va:x}"
             row["placement_method"] = method
-            row["input_hash"] = hashlib.sha256(
+            row["input_hash"] = sha256(
                 f"{row['input_hash']}:{method}:{built_va}".encode()
             ).hexdigest()
             if built_va != va:
@@ -247,11 +253,20 @@ def link_map_symbols(
         from rebrew.data.ownership import parse_link_map
 
         rows = parse_link_map(text, include_imports=True, image=image)
-    values: dict[str, set[int]] = {}
+    # None marks a name seen at two distinct VAs (ambiguous); avoids allocating
+    # a set[int] per link-map symbol.
+    values: dict[str, int | None] = {}
+    values_get = values.get
     for sym in rows:
         if not sym.is_function:
-            values.setdefault(sym.name, set()).add(sym.va)
-    return {name: next(iter(v)) for name, v in values.items() if len(v) == 1}
+            sname = sym.name
+            sva = sym.va
+            prev = values_get(sname, -1)
+            if prev == -1:
+                values[sname] = sva
+            elif prev is not None and prev != sva:
+                values[sname] = None
+    return {name: va for name, va in values.items() if va is not None}
 
 
 # PE images from MSVC keep BSS as the .data tail and the IAT inside .rdata.
@@ -261,6 +276,15 @@ _SECTION_ALIAS = {".bss": ".data", ".idata": ".rdata"}
 
 def _canonical_section(name: str) -> str:
     return _SECTION_ALIAS.get(name, name)
+
+
+def _expanded_sections(sections: tuple[str, ...]) -> frozenset[str]:
+    """Return *sections* plus any aliased metadata section names that map into them."""
+    expanded = set(sections)
+    for alias, target in _SECTION_ALIAS.items():
+        if target in expanded:
+            expanded.add(alias)
+    return frozenset(expanded)
 
 
 def _section_selected(declared: str, sections: tuple[str, ...]) -> bool:
@@ -296,22 +320,27 @@ def section_symbol_bytes(
     info = load_binary(binary_path)
     # Hoist verbatim: both reads are invariant over the symbol loop.
     size_arch = getattr(info, "arch", "") or getattr(cfg, "arch", "x86_32")
+    selected_sections = _expanded_sections(sections)
+    sections_get = info.sections.get
+    info_data = info.data
+    is_bytes_data = type(info_data) is bytes
     by_va: dict[int, bytes] = {}
     sizes: dict[int, int] = {}
+    sizes_get = sizes.get
     for module, va, val in iter_data_symbols(db, section=None, deepcopy=False):
         declared = str(val.get("section") or "")
-        if not _section_selected(declared, sections):
+        if declared not in selected_sections:
             continue
         if not val.get("name"):
             continue
         if not module_visible_in_scope(module, scope):
             continue
         size = data_symbol_size(val, arch=size_arch)
-        if size <= sizes.get(va, 0):
+        if size <= sizes_get(va, 0):
             continue
-        sec = info.sections.get(declared)
+        sec = sections_get(declared)
         if sec is None:
-            sec = info.sections.get(_canonical_section(declared))
+            sec = sections_get(_canonical_section(declared))
         if sec is None:
             continue
         offset = va - sec.va
@@ -337,10 +366,12 @@ def section_symbol_bytes(
         if offset + size > sec.raw_size:
             file_n = sec.raw_size - offset
             start = sec.file_offset + offset
-            by_va[va] = bytes(info.data[start : start + file_n]) + b"\x00" * (size - file_n)
+            head = info_data[start : start + file_n]
+            by_va[va] = (head if is_bytes_data else bytes(head)) + b"\x00" * (size - file_n)
             sizes[va] = size
             continue
         start = sec.file_offset + offset
-        by_va[va] = bytes(info.data[start : start + size])
+        chunk = info_data[start : start + size]
+        by_va[va] = chunk if is_bytes_data else bytes(chunk)
         sizes[va] = size
     return by_va, sizes
