@@ -852,10 +852,17 @@ def _unshare_run(
     assert root is not None  # driver_main validated the project root
     assert spec.image is not None
     assert spec.tool_root is not None
+    from rebrew.compiler.unshare import SESSIONS_ENV, in_warm_session_scope
+
     epoch = source_date_epoch()
     wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, ToolMode(mode), wine, epoch is not None)
-    session = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"] if wine else None
+    if wine:
+        session: list[str] | None = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"]
+    elif os.environ.get(SESSIONS_ENV) or in_warm_session_scope():
+        session = ["/bin/true"]
+    else:
+        session = None
     with _response_dir(spec, mode, args, root) as rsp_dir:
         command.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
         result = run_toolchain(

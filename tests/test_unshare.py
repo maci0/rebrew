@@ -2643,3 +2643,324 @@ class TestExportRemoval:
             _IMAGE_ID, ["cl"], entrypoint=None, workdir=tmp_path, mounts=[], env={}, timeout=5
         )
         assert held == [True]
+
+
+class TestPrepareBackendAndImageMemo:
+    def test_prepare_backend_memoizes_and_invalidates_on_env_or_stat_change(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        cache = tmp_path / "cache"
+        helper = tmp_path / "runner"
+        helper.write_bytes(b"runner-v1")
+        calls: list[Path] = []
+
+        def fake_helper(root: Path) -> Path:
+            calls.append(root)
+            return helper
+
+        monkeypatch.setattr(unshare, "_cache_root", lambda: cache)
+        monkeypatch.setattr(unshare, "_helper", fake_helper)
+        unshare._invalidate_helper_memo()
+        try:
+            assert unshare.prepare_backend() == helper
+            assert unshare.prepare_backend() == helper
+            assert len(calls) == 1
+
+            # Changing PKG_CONFIG_PATH invalidates the memo.
+            monkeypatch.setenv("PKG_CONFIG_PATH", "/custom/pkgconfig")
+            assert unshare.prepare_backend() == helper
+            assert len(calls) == 2
+
+            # Replacing the helper binary invalidates via stat check.
+            helper.write_bytes(b"runner-v2-longer")
+            assert unshare.prepare_backend() == helper
+            assert len(calls) == 3
+
+            # Explicit invalidation forces re-verification.
+            unshare._invalidate_helper_memo()
+            assert unshare.prepare_backend() == helper
+            assert len(calls) == 4
+        finally:
+            unshare._invalidate_helper_memo()
+
+    def test_image_memo_reuses_parsed_manifest_until_changed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        export = tmp_path / "images-v2" / _IMAGE_ID.removeprefix("sha256:")
+        (export / "rootfs").mkdir(parents=True)
+        manifest = export / "image.json"
+        manifest.write_text(json.dumps(_info()), encoding="utf-8")
+
+        decodes = 0
+        orig_decode = unshare.msgspec.json.decode
+
+        def counting_decode(data: Any) -> Any:
+            nonlocal decodes
+            decodes += 1
+            return orig_decode(data)
+
+        monkeypatch.setattr(unshare.msgspec.json, "decode", counting_decode)
+        unshare._IMAGE_META_CACHE.clear()
+        try:
+            rootfs1, info1 = unshare._image(tmp_path, _IMAGE_ID)
+            rootfs2, info2 = unshare._image(tmp_path, _IMAGE_ID)
+            assert rootfs1 == rootfs2 == export / "rootfs"
+            assert info1 == info2
+            assert decodes == 1
+
+            # Updating manifest bytes changes stat signature and re-decodes.
+            updated = _info()
+            updated["Config"]["Env"].append("EXTRA=1")
+            manifest.write_text(json.dumps(updated), encoding="utf-8")
+            _, info3 = unshare._image(tmp_path, _IMAGE_ID)
+            assert "EXTRA=1" in info3["Config"]["Env"]
+            assert decodes == 2
+        finally:
+            unshare._IMAGE_META_CACHE.clear()
+
+
+class TestWarmSessionScope:
+    def test_scope_tracks_nesting_and_closes_pool_on_exit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        closed: list[int] = []
+        orig_close = unshare._SessionPool.close
+
+        def spy_close(self: unshare._SessionPool) -> None:
+            closed.append(self._limit)
+            orig_close(self)
+
+        monkeypatch.setattr(unshare._SessionPool, "close", spy_close)
+        assert not unshare.in_warm_session_scope()
+        with unshare.warm_session_scope(workers=3):
+            assert unshare.in_warm_session_scope()
+            outer_pool = unshare._WARM_SESSION_POOL.get()
+            assert outer_pool is not None and outer_pool._limit == 3
+            with unshare.warm_session_scope(workers=1):
+                assert unshare._WARM_SESSION_POOL.get() is outer_pool
+            # Inner exit must not close the outer pool.
+            assert closed == []
+        assert not unshare.in_warm_session_scope()
+        assert closed == [3]
+
+    def test_warm_session_scope_reuses_worker_across_workdirs_and_discards_on_signal(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        rootfs = tmp_path / "rootfs"
+        (rootfs / "bin").mkdir(parents=True)
+        (rootfs / "bin/true").write_bytes(b"")
+        cache = tmp_path / "cache"
+        monkeypatch.setattr(unshare, "_cache_root", lambda: cache)
+        monkeypatch.setattr(unshare, "_image", lambda *_: (rootfs, _info()))
+
+        started: list[unshare._SessionKey] = []
+        stopped: list[unshare._SessionKey] = []
+        runs: list[tuple[str, tuple[str, ...]]] = []
+        next_rc = [0, 0, 137, 0]
+
+        class _FakeWorker:
+            def __init__(self, key: unshare._SessionKey) -> None:
+                self.key = key
+                started.append(key)
+
+            def run(self, request: unshare._SessionRequest, fds: list[int], deadline: float) -> int:
+                runs.append((request.cwd, request.args))
+                os.write(fds[0], f"cwd={request.cwd}\n".encode())
+                return next_rc.pop(0)
+
+            def interrupt(self) -> None:
+                pass
+
+            def stop(self) -> None:
+                stopped.append(self.key)
+
+        monkeypatch.setattr(unshare, "_SessionWorker", _FakeWorker)
+        w1 = tmp_path / "runs" / "w1"
+        w2 = tmp_path / "runs" / "w2"
+        w3 = tmp_path / "runs" / "w3"
+        w4 = tmp_path / "runs" / "w4"
+        for d in (w1, w2, w3, w4):
+            d.mkdir(parents=True)
+
+        with unshare.warm_session_scope(workers=2):
+            r1 = unshare.run_unshare(
+                _IMAGE_ID,
+                ["a.c"],
+                entrypoint=None,
+                workdir=w1,
+                mounts=[],
+                env={"REBREW_RUNNER": "wibo"},
+                timeout=10,
+            )
+            r2 = unshare.run_unshare(
+                _IMAGE_ID,
+                ["b.c"],
+                entrypoint=None,
+                workdir=w2,
+                mounts=[],
+                env={"REBREW_RUNNER": "wibo"},
+                timeout=10,
+            )
+            # Both calls share one warm worker with session=("/bin/true",) mounted at runs/.
+            assert r1.returncode == 0 and f"cwd={w1.resolve()}" in r1.stdout
+            assert r2.returncode == 0 and f"cwd={w2.resolve()}" in r2.stdout
+            assert len(started) == 1
+            assert started[0].session == ("/bin/true",)
+            assert started[0].workdir == str((tmp_path / "runs").resolve())
+
+            # Signalled status (>= 128) discards the worker; next call spawns a fresh one.
+            r3 = unshare.run_unshare(
+                _IMAGE_ID,
+                ["crash.c"],
+                entrypoint=None,
+                workdir=w3,
+                mounts=[],
+                env={"REBREW_RUNNER": "wibo"},
+                timeout=10,
+            )
+            assert r3.returncode == 137
+            assert len(stopped) == 1
+
+            r4 = unshare.run_unshare(
+                _IMAGE_ID,
+                ["c.c"],
+                entrypoint=None,
+                workdir=w4,
+                mounts=[],
+                env={"REBREW_RUNNER": "wibo"},
+                timeout=10,
+            )
+            assert r4.returncode == 0
+            assert len(started) == 2
+
+        # Exiting warm_session_scope stops the remaining worker.
+        assert len(stopped) == 2
+
+
+class TestWiboWarmSessionCmake:
+    def test_cmake_unshare_passes_true_session_for_wibo_when_warm(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from types import SimpleNamespace
+
+        from rebrew.buildsys import cmake_tc
+        from rebrew.compiler import toolchain
+
+        (tmp_path / "rebrew-project.toml").touch()
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("REBREW_RUNNER", "wibo")
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        spec = TOOLCHAINS["msvc-6.0"]
+
+        seen_sessions: list[list[str] | None] = []
+
+        def fake_run(spec_arg: Any, argv: Any, **kwargs: Any) -> SimpleNamespace:
+            seen_sessions.append(kwargs.get("session"))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(toolchain, "run_toolchain", fake_run)
+
+        # Under REBREW_UNSHARE_SESSIONS -> ["/bin/true"]
+        monkeypatch.setenv(unshare.SESSIONS_ENV, str(tmp_path / "control"))
+        assert cmake_tc._unshare_run(spec, "cl", [], image_id=_IMAGE_ID) == 0
+
+        # Under in-process warm_session_scope -> ["/bin/true"]
+        monkeypatch.delenv(unshare.SESSIONS_ENV, raising=False)
+        with unshare.warm_session_scope(workers=1):
+            assert cmake_tc._unshare_run(spec, "cl", [], image_id=_IMAGE_ID) == 0
+
+        assert seen_sessions == [["/bin/true"], ["/bin/true"]]
+
+
+class TestPrivateTmpfsOverlay:
+    def test_live_tmpfs_overlay_and_warm_session_scope(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory,
+    ) -> None:
+        rootfs = _native_rootfs(tmp_path_factory, tmp_path)
+        cache = _native_cache(tmp_path_factory, tmp_path / "cache")
+        # Copy /bin/probe to /bin/true-like init? No, build a tiny /bin/true in rootfs
+        # or reuse /bin/probe with empty args if /bin/true absent.
+        true_src = tmp_path / "true.c"
+        true_src.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        cc = shutil.which("gcc") or shutil.which("cc")
+        if not cc:
+            pytest.skip("no C compiler available")
+        compiled = subprocess.run(
+            [cc, "-O2", "-static", str(true_src), "-o", str(rootfs / "bin/true")],
+            capture_output=True,
+            text=True,
+        )
+        if compiled.returncode != 0:
+            pytest.skip("static C runtime not installed")
+        (rootfs / "bin/true").chmod(0o755)
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+        monkeypatch.setattr(unshare, "_image", lambda *_: (rootfs, _info()))
+        sdk = tmp_path / "sdk"
+        sdk.mkdir()
+        (sdk / "value.h").write_text("SEVEN\n", encoding="utf-8")
+        env = {
+            "HOST_NET": str(Path("/proc/self/ns/net").readlink()),
+            "REBREW_RUNNER": "wibo",
+        }
+        runs_dir = tmp_path / "warm_runs"
+        w1 = runs_dir / "w1"
+        w2 = runs_dir / "w2"
+        w1.mkdir(parents=True)
+        w2.mkdir(parents=True)
+
+        try:
+            with unshare.warm_session_scope(workers=1):
+                r1 = unshare.run_unshare(
+                    _IMAGE_ID,
+                    ["count"],
+                    entrypoint=None,
+                    workdir=w1,
+                    mounts=[(str(sdk), "/sdk/include")],
+                    env=env,
+                    timeout=_NATIVE_RUN_TIMEOUT,
+                )
+                r2 = unshare.run_unshare(
+                    _IMAGE_ID,
+                    ["count"],
+                    entrypoint=None,
+                    workdir=w2,
+                    mounts=[(str(sdk), "/sdk/include")],
+                    env=env,
+                    timeout=_NATIVE_RUN_TIMEOUT,
+                )
+            # Fresh run outside warm_session_scope also succeeds on overlayfs hosts
+            # using the private tmpfs upper/work mount.
+            r_fresh = unshare.run_unshare(
+                _IMAGE_ID,
+                [],
+                entrypoint=None,
+                workdir=w1,
+                mounts=[(str(sdk), "/sdk/include")],
+                env=env,
+                timeout=_NATIVE_RUN_TIMEOUT,
+            )
+        except unshare.UnshareError as exc:
+            if any(
+                s in str(exc)
+                for s in (
+                    "clone user/pid: Operation not permitted",
+                    "unshare: Operation not permitted",
+                    "rootless overlay mount (requires user-namespace overlayfs): Operation not permitted",
+                    "Function not implemented",
+                    "Permission denied",
+                )
+            ):
+                pytest.skip(f"host disables rootless namespace/overlay support: {exc}")
+            raise
+        # Counter incremented 1 -> 2 proves w1 and w2 shared one live warm sandbox.
+        assert r1.returncode == 0 and r1.stdout == "1\n"
+        assert r2.returncode == 0 and r2.stdout == "2\n"
+        assert r_fresh.returncode == 0 and r_fresh.stdout == "OK\n"
+        assert (w1 / "output").read_text(encoding="utf-8") == "MATCH"
+        # Rootfs remains untouched (overlay mutations stayed in private tmpfs).
+        assert not (rootfs / "home/rebrew/written").exists()
+        assert list((cache / "rebrew/tmp").iterdir()) == []

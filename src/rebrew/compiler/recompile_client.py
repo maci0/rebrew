@@ -20,6 +20,7 @@ import threading
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, cast, get_args, runtime_checkable
+lazy import atexit
 lazy import contextlib
 lazy import json
 lazy import math
@@ -28,6 +29,7 @@ lazy import re
 lazy import secrets
 lazy import time
 lazy import unicodedata
+lazy import weakref
 lazy from collections.abc import Callable, Generator, Mapping
 lazy from contextlib import nullcontext
 lazy from datetime import datetime
@@ -918,6 +920,30 @@ def _http_date(text: str | None) -> datetime | None:
     return when
 
 
+_GATE_CLIENTS_LOCK = threading.Lock()
+_LIVE_SERVICE_GATES: Any = None
+_GATES_ATEXIT_REGISTERED = False
+
+
+def _close_all_service_gates() -> None:
+    """Close every live :class:`ServiceGate`'s pooled HTTP client on process exit."""
+    with _GATE_CLIENTS_LOCK:
+        gates = list(_LIVE_SERVICE_GATES) if _LIVE_SERVICE_GATES is not None else []
+    for gate in gates:
+        gate.close()
+
+
+def _track_service_gate(gate: ServiceGate) -> None:
+    global _LIVE_SERVICE_GATES, _GATES_ATEXIT_REGISTERED
+    with _GATE_CLIENTS_LOCK:
+        if _LIVE_SERVICE_GATES is None:
+            _LIVE_SERVICE_GATES = weakref.WeakSet()
+        _LIVE_SERVICE_GATES.add(gate)
+        if not _GATES_ATEXIT_REGISTERED:
+            atexit.register(_close_all_service_gates)
+            _GATES_ATEXIT_REGISTERED = True
+
+
 class ServiceGate:
     """Paces the compiles one process sends one recompile service.
 
@@ -933,6 +959,26 @@ class ServiceGate:
         self._slots = threading.BoundedSemaphore(concurrency)
         self._lock = threading.Lock()
         self._not_before = 0.0
+        self._client: Any = None
+        _track_service_gate(self)
+
+    def pooled_client(self, timeout: float) -> Any:
+        """Return this gate's persistent ``httpx.Client``, recreating if closed."""
+        import httpx
+
+        with self._lock:
+            if self._client is None or getattr(self._client, "is_closed", False):
+                self._client = httpx.Client(timeout=timeout, trust_env=False)
+            return self._client
+
+    def close(self) -> None:
+        """Close the gate's pooled ``httpx.Client`` if one was created."""
+        with self._lock:
+            client = self._client
+            self._client = None
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.close()
 
     def hold_off(self, seconds: float) -> None:
         """Start no attempt for *seconds* from now (a later hold-off already set stands)."""
@@ -1705,10 +1751,12 @@ def compile_source(
 
     def _run_attempt() -> RecompileResult:
         nonlocal bundle_checked, runner_checked, pending
-        # One client for POST + GET.  Injected clients are not closed here.
+        # One client for POST + GET.  Injected and gate-pooled clients are not closed here.
         cm: Any = (
             nullcontext(client)
             if client is not None
+            else nullcontext(gate.pooled_client(timeout))
+            if gate is not None
             else httpx.Client(timeout=timeout, trust_env=False)
         )
         with gate.attempt(deadline, wait) if gate is not None else nullcontext(), cm as http:

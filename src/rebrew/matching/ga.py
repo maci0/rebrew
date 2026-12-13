@@ -24,6 +24,7 @@ lazy from typing import TYPE_CHECKING, Any, Self, cast
 lazy import msgspec
 
 lazy from rebrew.compiler.cache import CacheBackend, header_dependency_hash, source_digest
+lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import capstone_target_config
@@ -1273,8 +1274,22 @@ class BinaryMatchingGA:
                 if not math.isfinite(self.elapsed_sec):
                     self.elapsed_sec = 0.0
 
-        # One executor for the whole run, not one pool per generation.
-        with interruptible_pool(self.num_jobs) as executor:
+        can_batch = (
+            self.compare_obj
+            and type(self).compile_source is BinaryMatchingGA.compile_source
+            and "compile_source" not in self.__dict__
+            and getattr(compile_seam.build_candidate_obj_only, "__module__", "")
+            == "rebrew.matcher.compiler"
+            and compile_seam.can_batch_candidates(profile=self.profile, cfg=self.cfg)
+        )
+        batch_chunk_size = 12
+
+        # One executor, image-admission scope, and warm session pool for the whole run.
+        with (
+            batch_image_admission(),
+            warm_session_scope(workers=self.num_jobs),
+            interruptible_pool(self.num_jobs) as executor,
+        ):
             for gen in range(self._start_generation, self.num_generations):
                 if deadline is not None and now() > deadline:
                     break
@@ -1284,37 +1299,129 @@ class BinaryMatchingGA:
                 # skip compile_source and its per-generation cache lookup.
                 # Full SHA-256 hex key: 32-bit truncation gives ~10 collision
                 # pairs at ~300k sources (birthday bound), mixing scores.
-                submitted: dict[str, Future[BuildResult]] = {}
-                pending: list[tuple[Future[BuildResult], str, str]] = []
-                for src in self.population:
-                    src_hash = source_digest(src)
-                    with self._memo_lock:
-                        memoized = self._lru_get(self._fitness_memo, src_hash)
-                    if memoized is not None:
-                        scored_pop.append((memoized, src))
-                        continue
-                    fut = submitted.get(src_hash)
-                    if fut is None:
-                        fut = executor.submit(self.compile_source, src)
-                        submitted[src_hash] = fut
-                    pending.append((fut, src, src_hash))
-                # Collect in submission order: scoring appends --collect-pairs
-                # lines and updates the LRU memo, so thread timing must not
-                # order them under one seed.
-                for fut, src, src_hash in pending:
-                    try:
-                        res = fut.result()
-                    except (
-                        FileNotFoundError,
-                        OSError,
-                        ValueError,
-                        RuntimeError,
-                        subprocess.SubprocessError,
-                    ) as exc:
-                        res = BuildResult(
-                            ok=False, error_msg=f"exception during compilation: {exc}"
-                        )
-                    scored_pop.append((self._compute_fitness(res, src_hash, src), src))
+                if can_batch:
+                    gen_entries: list[tuple[str, str, str, BuildResult | None]] = []
+                    uncached_order: list[tuple[str, str]] = []
+                    seen_uncached: set[str] = set()
+                    for src in self.population:
+                        src_hash = source_digest(src)
+                        with self._memo_lock:
+                            memoized = self._lru_get(self._fitness_memo, src_hash)
+                        if memoized is not None:
+                            scored_pop.append((memoized, src))
+                            continue
+                        cache_key = self._cache_key(src)
+                        with self._memo_lock:
+                            cached_res = self._lru_get(self.cache, cache_key)
+                        if cached_res is not None:
+                            gen_entries.append(
+                                (src, src_hash, cache_key, cast("BuildResult", cached_res))
+                            )
+                            continue
+                        gen_entries.append((src, src_hash, cache_key, None))
+                        if cache_key not in seen_uncached:
+                            seen_uncached.add(cache_key)
+                            uncached_order.append((cache_key, src))
+
+                    batch_results: dict[str, BuildResult] = {}
+                    if len(uncached_order) >= 2:
+                        chunk_futs: list[
+                            tuple[list[tuple[str, str]], Future[list[BuildResult]]]
+                        ] = []
+                        for start in range(0, len(uncached_order), batch_chunk_size):
+                            chunk = uncached_order[start : start + batch_chunk_size]
+                            chunk_srcs = [s for _, s in chunk]
+                            fut_batch = executor.submit(
+                                compile_seam.build_candidates_batch,
+                                chunk_srcs,
+                                self.cl_cmd,
+                                self.inc_dir,
+                                self.cflags,
+                                self.symbol,
+                                env=self.env,
+                                cache=self.compile_cache,
+                                timeout=self.compile_timeout,
+                                timeout_override=self.compile_timeout,
+                                extra_include_dirs=self.extra_include_dirs,
+                                posix_style=getattr(self, "posix_style", False),
+                                profile=self.profile,
+                                cfg=self.cfg,
+                                chunk_size=batch_chunk_size,
+                            )
+                            chunk_futs.append((chunk, fut_batch))
+                        for chunk, fut_batch in chunk_futs:
+                            try:
+                                built = fut_batch.result()
+                            except (
+                                FileNotFoundError,
+                                OSError,
+                                ValueError,
+                                RuntimeError,
+                                subprocess.SubprocessError,
+                            ) as exc:
+                                built = [
+                                    BuildResult(
+                                        ok=False, error_msg=f"exception during compilation: {exc}"
+                                    )
+                                    for _ in chunk
+                                ]
+                            for (ckey, _csrc), res in zip(chunk, built, strict=True):
+                                batch_results[ckey] = res
+                                if not res.ok:
+                                    with self._memo_lock:
+                                        existing = self.cache.get(ckey)
+                                        if existing is None or not existing.ok:
+                                            self._lru_put(self.cache, ckey, res)
+                    elif len(uncached_order) == 1:
+                        ckey, csrc = uncached_order[0]
+                        try:
+                            batch_results[ckey] = self.compile_source(csrc)
+                        except (
+                            FileNotFoundError,
+                            OSError,
+                            ValueError,
+                            RuntimeError,
+                            subprocess.SubprocessError,
+                        ) as exc:
+                            batch_results[ckey] = BuildResult(
+                                ok=False, error_msg=f"exception during compilation: {exc}"
+                            )
+
+                    for src, src_hash, cache_key, cached_res in gen_entries:
+                        res = cached_res if cached_res is not None else batch_results[cache_key]
+                        scored_pop.append((self._compute_fitness(res, src_hash, src), src))
+                else:
+                    submitted: dict[str, Future[BuildResult]] = {}
+                    pending: list[tuple[Future[BuildResult], str, str]] = []
+                    for src in self.population:
+                        src_hash = source_digest(src)
+                        with self._memo_lock:
+                            memoized = self._lru_get(self._fitness_memo, src_hash)
+                        if memoized is not None:
+                            scored_pop.append((memoized, src))
+                            continue
+                        fut = submitted.get(src_hash)
+                        if fut is None:
+                            fut = executor.submit(self.compile_source, src)
+                            submitted[src_hash] = fut
+                        pending.append((fut, src, src_hash))
+                    # Collect in submission order: scoring appends --collect-pairs
+                    # lines and updates the LRU memo, so thread timing must not
+                    # order them under one seed.
+                    for fut, src, src_hash in pending:
+                        try:
+                            res = fut.result()
+                        except (
+                            FileNotFoundError,
+                            OSError,
+                            ValueError,
+                            RuntimeError,
+                            subprocess.SubprocessError,
+                        ) as exc:
+                            res = BuildResult(
+                                ok=False, error_msg=f"exception during compilation: {exc}"
+                            )
+                        scored_pop.append((self._compute_fitness(res, src_hash, src), src))
 
                 scored_pop.sort()
                 if not scored_pop:

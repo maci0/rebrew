@@ -55,7 +55,11 @@ lazy from rebrew.utils import (
 )
 
 lazy from .core import EXACT_SCORE_THRESHOLD, BuildResult
-lazy from .parsers import extract_function_from_binary, parse_obj_symbol_and_relocs
+lazy from .parsers import (
+    extract_function_from_binary,
+    parse_coff_bytes_symbol_and_relocs,
+    parse_obj_symbol_and_relocs,
+)
 
 log = logging.getLogger(__name__)
 
@@ -775,22 +779,30 @@ def build_candidate_obj_only(
                 shared_path = Path(shared)
                 if shared_path.is_dir():
                     candidate_includes.append(str(resolved_path(shared_path)))
+            compile_kwargs: dict[str, Any] = {
+                "obj_name": "cand.obj",
+                # Compiled from a temp copy: the original's parent dir must
+                # reach the container for relative #include (rebrew diff / flag sweep).
+                "extra_include_dirs": candidate_includes,
+                # `rebrew match toolchains` swaps the compiler per iteration:
+                # the profile, not the project default, drives the image.
+                "toolchain": profile,
+                "timeout": timeout_override,
+            }
+            if cache is not None and extra_include_dirs:
+                compile_kwargs["use_cache"] = True
+                compile_kwargs["cache"] = cache
+                compile_kwargs["cache_source_dir"] = Path(extra_include_dirs[0])
+            else:
+                # Without a real source directory, keying on this run's temp
+                # source dir would never read back and would only evict others.
+                compile_kwargs["use_cache"] = False
             obj_file, err = compile_to_obj(
                 cast("_ProjectConfig", cfg),
                 src_path,
                 safe_shlex_split(cflags),
                 workdir,
-                # The key hashes this run's temp source dir: a stored entry is never
-                # read back and only evicts others.
-                use_cache=False,
-                obj_name="cand.obj",
-                # Compiled from a temp copy: the original's parent dir must
-                # reach the container for relative #include (rebrew diff / flag sweep).
-                extra_include_dirs=candidate_includes,
-                # `rebrew match toolchains` swaps the compiler per iteration:
-                # the profile, not the project default, drives the image.
-                toolchain=profile,
-                timeout=timeout_override,
+                **compile_kwargs,
             )
             if obj_file is None:
                 return BuildResult(ok=False, error_msg=f"Compile failed: {err}")
@@ -917,12 +929,25 @@ def build_candidate_obj_only(
                             ),
                             error_msg=hit.error_msg,
                         )
-                with tempfile.TemporaryDirectory(prefix="matcher_hit_") as _td:
-                    obj_path = Path(_td) / "cand.obj"
-                    obj_path.write_bytes(cached_obj)
-                    parsed = _obj_result(
-                        obj_path, symbol, cfg=cfg, section_va=section_va, profile=profile
+                coff_hit = (
+                    None if is_xtensa else parse_coff_bytes_symbol_and_relocs(cached_obj, symbol)
+                )
+                if coff_hit is not None:
+                    code, relocs, typed = coff_hit
+                    parsed = (
+                        BuildResult(
+                            ok=True, obj_bytes=code, reloc_offsets=relocs, typed_relocs=typed
+                        )
+                        if code is not None
+                        else BuildResult(ok=False, error_msg=f"Symbol {symbol} not found in .obj")
                     )
+                else:
+                    with tempfile.TemporaryDirectory(prefix="matcher_hit_") as _td:
+                        obj_path = Path(_td) / "cand.obj"
+                        obj_path.write_bytes(cached_obj)
+                        parsed = _obj_result(
+                            obj_path, symbol, cfg=cfg, section_va=section_va, profile=profile
+                        )
                 if obj_memo_key is not None and parsed.ok:
                     stored = BuildResult(
                         ok=parsed.ok,
@@ -1004,6 +1029,181 @@ def build_candidate_obj_only(
                     )
 
         return _obj_result(obj_path, symbol, cfg=cfg, section_va=section_va, profile=profile)
+
+
+def can_batch_candidates(*, profile: str = "", cfg: Any = None) -> bool:
+    """True when *profile*/*cfg* supports multi-candidate ``compile_batch_objs``."""
+    if cfg is None or getattr(cfg, "arch", "") == "xtensa":
+        return False
+    from rebrew.compiler.compile import compiler_not_offered, recompile_url
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    resolved_profile = profile or getattr(cfg, "compiler_profile", "")
+    if not resolved_profile or resolved_profile not in docker_backed_profiles():
+        return False
+    if recompile_url(cfg) is not None:
+        return False
+    spec = TOOLCHAINS.get(resolved_profile)
+    if spec is None or spec.image is None or spec.effective_arg_style not in ("posix", "msvc"):
+        return False
+    return compiler_not_offered(cfg, resolved_profile) is None
+
+
+def build_candidates_batch(
+    sources: list[str],
+    cl_cmd: str,
+    inc_dir: str,
+    cflags: str,
+    symbol: str,
+    *,
+    env: dict[str, str] | None = None,
+    source_ext: str = ".c",
+    cache: CacheBackend | None = None,
+    timeout: int = 60,
+    extra_include_dirs: list[str] | None = None,
+    posix_style: bool = False,
+    profile: str = "",
+    cfg: Any = None,
+    section_va: int | None = None,
+    timeout_override: int | None = None,
+    chunk_size: int = 12,
+) -> list[BuildResult]:
+    """Compile multiple GA candidates sharing one toolchain/flags/includes in batches.
+
+    Stages up to *chunk_size* candidates (``cand_0.c .. cand_{K-1}.c``) into a
+    single workdir and compiles them with one :func:`compile_batch_objs` call
+    (works under Docker, Podman, unshare, Wine, and wibo). Any candidate not
+    produced by the batch falls back individually to
+    :func:`build_candidate_obj_only`, preserving exact error messages and
+    semantics.
+    """
+    if not sources:
+        return []
+
+    def _single(src: str) -> BuildResult:
+        return build_candidate_obj_only(
+            src,
+            cl_cmd,
+            inc_dir,
+            cflags,
+            symbol,
+            env=env,
+            source_ext=source_ext,
+            cache=cache,
+            timeout=timeout,
+            extra_include_dirs=extra_include_dirs,
+            posix_style=posix_style,
+            profile=profile,
+            cfg=cfg,
+            section_va=section_va,
+            timeout_override=timeout_override,
+        )
+
+    if len(sources) < 2 or not can_batch_candidates(profile=profile, cfg=cfg):
+        return [_single(src) for src in sources]
+
+    from rebrew.compiler.compile import (
+        compile_batch_objs,
+        effective_compile_flags,
+        extract_include_dirs,
+    )
+    from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    resolved_profile = profile or getattr(cfg, "compiler_profile", "")
+    spec = TOOLCHAINS[resolved_profile]
+    candidate_includes = list(extra_include_dirs or [])
+    shared = getattr(cfg, "shared_dir", None)
+    if shared is not None:
+        shared_path = Path(shared)
+        if shared_path.is_dir():
+            candidate_includes.append(str(resolved_path(shared_path)))
+
+    src_parent = Path(candidate_includes[0]) if candidate_includes else Path.cwd()
+    all_flags = effective_compile_flags(
+        cast("_ProjectConfig", cfg),
+        spec,
+        cflags,
+        src_parent,
+        extra_include_dirs=candidate_includes,
+    )
+    inc_prefix = "-I" if spec.flags_style == "posix" else "/I"
+    flag_inc_dirs = extract_include_dirs(all_flags)
+    seen_inc: set[str] = set()
+    mounts: list[tuple[str, str]] = []
+    batch_flags = list(all_flags)
+    cfg_root = resolved_path(Path(getattr(cfg, "root", Path.cwd())))
+    for inc in candidate_includes:
+        try:
+            rp = resolved_path(Path(inc))
+        except OSError:
+            continue
+        rp_str = str(rp)
+        if rp_str not in seen_inc:
+            seen_inc.add(rp_str)
+            batch_flags.append(f"{inc_prefix}{rp_str}")
+            if rp == cfg_root or rp.is_relative_to(cfg_root):
+                mounts.append((rp_str, rp_str))
+    for inc in flag_inc_dirs:
+        try:
+            rp = resolved_path(Path(inc))
+        except OSError:
+            continue
+        rp_str = str(rp)
+        if rp_str not in seen_inc:
+            seen_inc.add(rp_str)
+            if rp == cfg_root or rp.is_relative_to(cfg_root):
+                mounts.append((rp_str, rp_str))
+
+    batch_timeout = (
+        timeout_override
+        if timeout_override is not None
+        else int(getattr(cfg, "compile_timeout", timeout) or timeout)
+    )
+    exec_backend = getattr(cfg, "execution_backend", "") or None
+    step = max(2, chunk_size)
+    results: list[BuildResult] = []
+    for start in range(0, len(sources), step):
+        chunk = sources[start : start + step]
+        if len(chunk) < 2:
+            results.append(_single(chunk[0]))
+            continue
+        workdir = writable_temp_dir("matcher_batch_")
+        try:
+            src_names: list[str] = []
+            for idx, src in enumerate(chunk):
+                name = f"cand_{idx}{source_ext}"
+                (workdir / name).write_text(
+                    src, encoding="utf-8", errors="surrogateescape", newline=""
+                )
+                src_names.append(name)
+            objs, _err = compile_batch_objs(
+                spec,
+                src_names,
+                batch_flags,
+                workdir,
+                mounts,
+                batch_timeout,
+                execution_backend=exec_backend,
+                project_root=getattr(cfg, "root", None),
+            )
+            chunk_results: list[BuildResult | None] = [None] * len(chunk)
+            for idx, name in enumerate(src_names):
+                obj_path_str = objs.get(name)
+                if obj_path_str is not None:
+                    chunk_results[idx] = _obj_result(
+                        obj_path_str, symbol, cfg=cfg, section_va=section_va, profile=profile
+                    )
+        finally:
+            try:
+                remove_temp_dir(workdir)
+            except OSError as exc:
+                log.warning(
+                    "could not remove temp dir %s (leaving for stale sweep): %s", workdir, exc
+                )
+        for idx, res in enumerate(chunk_results):
+            results.append(res if res is not None else _single(chunk[idx]))
+    return results
 
 
 def build_candidate(

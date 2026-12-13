@@ -46,6 +46,7 @@ __all__ = [
     "detect_obj_format_data",
     "extract_function_from_binary",
     "list_obj_symbols",
+    "parse_coff_bytes_symbol_and_relocs",
     "parse_obj_relocs_full",
     "parse_obj_symbol_and_relocs",
     "parse_obj_symbol_bytes",
@@ -382,6 +383,30 @@ def _build_parsed_coff(
         data=raw_data,
         sections=sections,
         sym_lookup=sym_lookup,
+    )
+
+
+def parse_coff_bytes_symbol_and_relocs(
+    data: bytes, symbol: str
+) -> tuple[bytes | None, dict[int, str] | None, list[CoffRelocRecord]] | None:
+    """Parse in-memory COFF object bytes via ``lief.COFF.parse(data)``.
+
+    Returns ``(code, reloc_offsets, records)`` when *data* is a COFF object
+    (avoiding a temporary directory write+read+rmtree on compile-cache hits),
+    or ``None`` for non-COFF formats (OMF16, ELF, Mach-O) so callers fall back
+    to the file-backed parser.
+    """
+    if len(data) < 4 or detect_obj_format_data(data[:4]) != "coff":
+        return None
+    try:
+        coff = lief.COFF.parse(data)
+    except Exception as exc:
+        log.debug("LIEF in-memory COFF parse failed: %s", exc)
+        return None, None, []
+    if coff is None:
+        return None, None, []
+    return _extract_from_parsed_coff(
+        _build_parsed_coff("", coff, (0, 0, 0, 0), None, shared_data=data), symbol
     )
 
 

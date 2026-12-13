@@ -778,7 +778,7 @@ static void serve(json_object *cfg, int channel) {
 }
 struct child_context {
   json_object *cfg;
-  const char *rootfs, *lower, *upper, *overlay_work;
+  const char *rootfs, *lower, *overlay_work;
   int go_read, go_write, ready_read, ready_write, parentfd, channel;
 };
 /* The context crosses the clone() boundary as one opaque pointer; a
@@ -786,7 +786,7 @@ struct child_context {
  * uninitialized memory in the child. Pin the field count so the
  * initializer must grow with the struct. */
 _Static_assert(sizeof(struct child_context) == sizeof(json_object *) +
-                                                   4 * sizeof(const char *) +
+                                                   3 * sizeof(const char *) +
                                                    6 * sizeof(int),
                "child_context size changed; update its initializer in run()");
 static int init_child(void *opaque) {
@@ -817,12 +817,28 @@ static int init_child(void *opaque) {
                   strlen(strfield(c->cfg, "hostname")))) {
     fail("hostname");
   }
-  /* Disposable Wine state must not flush the host filesystem on teardown. */
+  /* Keep disposable overlay state in a private bounded tmpfs: teardown frees
+   * it in-kernel with no host disk I/O or mode-000 rmtree walk, and rootless
+   * overlayfs works even when the host cache directory sits on overlayfs. */
+  if (mount("tmpfs", c->overlay_work, "tmpfs", MS_NOSUID | MS_NODEV,
+            "size=512m,mode=700")) {
+    fail("overlay tmpfs mount");
+  }
+  char tmp_upper[PATH_MAX], tmp_work[PATH_MAX];
+  if (snprintf(tmp_upper, sizeof(tmp_upper), "%s/u", c->overlay_work) >=
+          (int)sizeof(tmp_upper) ||
+      snprintf(tmp_work, sizeof(tmp_work), "%s/w", c->overlay_work) >=
+          (int)sizeof(tmp_work)) {
+    reject("overlay tmpfs path size");
+  }
+  if (mkdir(tmp_upper, 0700) || mkdir(tmp_work, 0700)) {
+    fail("overlay tmpfs mkdir");
+  }
   char overlay[PATH_MAX * 3 + 128];
   if (snprintf(overlay, sizeof(overlay),
                "lowerdir=%s,upperdir=%s,workdir=%s,userxattr,index=off,xino="
                "off,volatile",
-               c->lower, c->upper, c->overlay_work) >= (int)sizeof(overlay)) {
+               c->lower, tmp_upper, tmp_work) >= (int)sizeof(overlay)) {
     reject("overlay paths size");
   }
   if (mount("overlay", c->rootfs, "overlay", MS_NODEV | MS_NOSUID, overlay)) {
@@ -887,7 +903,7 @@ static int wait_serving(pid_t pid, int channel) {
   return wait_child(pid);
 }
 static int run(json_object *cfg, const char *config_path, int channel) {
-  char cfg_real[PATH_MAX], lower[PATH_MAX], rootfs[PATH_MAX], upper[PATH_MAX],
+  char cfg_real[PATH_MAX], lower[PATH_MAX], rootfs[PATH_MAX],
       overlay_work[PATH_MAX], candidate[PATH_MAX];
   if (!realpath(config_path, cfg_real)) {
     fail("config path");
@@ -907,17 +923,17 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   if (!realpath(candidate, lower)) {
     fail("rootfs path");
   }
-  const char *names[] = {"rootfs", "upper", "overlay-work"};
-  char *paths_out[] = {rootfs, upper, overlay_work};
-  for (int i = 0; i < 3; i++) {
+  const char *names[] = {"rootfs", "overlay-work"};
+  char *paths_out[] = {rootfs, overlay_work};
+  for (int i = 0; i < 2; i++) {
     if (snprintf(candidate, sizeof(candidate), "%s/%s", cfg_real, names[i]) >=
             (int)sizeof(candidate) ||
         !realpath(candidate, paths_out[i])) {
       fail("runtime directory");
     }
   }
-  const char *values[] = {lower, rootfs, upper, overlay_work};
-  for (int i = 0; i < 4; i++) {
+  const char *values[] = {lower, rootfs, overlay_work};
+  for (int i = 0; i < 3; i++) {
     if (strchr(values[i], ',') || strchr(values[i], ':') ||
         strchr(values[i], '\\') || strchr(values[i], '\n') ||
         strchr(values[i], '\r')) {
@@ -932,9 +948,9 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   if (parentfd < 0) {
     fail("pidfd_open");
   }
-  struct child_context context = {cfg,          rootfs,   lower,  upper,
-                                  overlay_work, go[0],    go[1],  ready[0],
-                                  ready[1],     parentfd, channel};
+  struct child_context context = {cfg,          rootfs,  lower,  overlay_work,
+                                  go[0],        go[1],   ready[0], ready[1],
+                                  parentfd,     channel};
   enum { STACK_BYTES = 1024 * 1024 };
   void *stack = malloc(STACK_BYTES);
   if (!stack) {
